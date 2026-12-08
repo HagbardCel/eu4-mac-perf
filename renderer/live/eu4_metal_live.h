@@ -1,0 +1,19 @@
+#ifndef EU4_METAL_LIVE_H
+#define EU4_METAL_LIVE_H
+
+/* Public surface of the E.3a live Metal initialization shim
+ * (renderer/live/eu4_metal_live.mm). Zero test globals or E.3b/E.3c state. */
+
+#include "live_patch.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+const Eu4LiveSite *eu4_live_sites(int *count);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // EU4_METAL_LIVE_H

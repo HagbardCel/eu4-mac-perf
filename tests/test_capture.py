@@ -671,22 +671,9 @@ class CaptureTests(unittest.TestCase):
                             library=library, require_target=True)
 
     def _assert_worker_controls(self, scratch, directory, request):
-        exe, library = (list(request[role].values()) for role in ("executable", "library"))
-        operator = dict(procedure=str(scratch), deadline=time.time() + 100, limit=30,
-                        files=dict(exe=exe, **dict.fromkeys(("library", "placement", "isolate", "window_probe"), library)))
-        target, primary, alternate = (scratch / name for name in ("target", "primary", "alternate"))
-        target.write_text(json.dumps(request["executable"]))
-        display = mock.Mock()
-        display.find_display.return_value = SimpleNamespace(
-            main=False, hidpi=False, width=1920, height=1200, pixel_width=1920, pixel_height=1200,
-            name="EU4 Test", display_id=8, origin_x=1728, origin_y=0)
-        display.launch_environment.return_value = {"SDL_VIDEO_WINDOW_POS": "1755,27", "EU4_DISPLAY_MODE": "background"}
-        display.DisplayError = RuntimeError
-        lease = mock.MagicMock()
-        lease.__enter__.return_value = lease
-        lease.child_fds.return_value = (1,)
-        automation = SimpleNamespace(gfx_display=display, campaign_guard=SimpleNamespace(CampaignRefusal=RuntimeError),
-                                     launch_lease=SimpleNamespace(acquire=mock.Mock(return_value=lease), LeaseError=RuntimeError))
+        exe = [request["executable"]["path"], request["executable"]["sha256"]]
+        operator, target, primary, alternate, display, lease, automation = (
+            support.operator_fixture(scratch, request["executable"], request["library"]))
 
         def settings(_user_data, *, run_dir):
             alternate.write_bytes(b"modified")
@@ -738,3 +725,52 @@ class CaptureTests(unittest.TestCase):
                     self.assertEqual(alternate.read_bytes(), b"original")
             self.assertEqual(lease.__exit__.call_count, 3)
             spawn.assert_not_called()
+
+    def test_gl_process_owner_lifecycle_controls(self):
+        """E3-11: run_capture preserves strict placement + loaded-library gates."""
+        for scenario in ("before_placement", "missing_lsof", "early_exit",
+                         "cancelled", "clean_success"):
+            with self.subTest(scenario=scenario):
+                scratch = support.scratch(self, prefix=f"gl-owner-{scenario}-").resolve()
+                exe, lib, place, iso, target, out, _settings, prepared, request = (
+                    support.mock_process_fixture(scratch, library_name="libcapture.dylib", blobs=True))
+                lib_sha = prepared["library"]["sha256"]
+
+                def make_game(*_a, **_kw):
+                    def on_poll(game):
+                        if scenario == "early_exit":
+                            return 0
+                        if scenario in ("before_placement", "missing_lsof") and game.polls >= 3:
+                            return 0
+                        return game.code
+                    return support.FakeGame(42424, on_poll=on_poll, on_init=lambda: (
+                        out / "observation.json").write_text(json.dumps({
+                            "pid": 42424, "process": {"library_sha256": lib_sha}})))
+
+                fake_run = support.fake_process_run(
+                    lib, place, iso, placed=(scenario != "before_placement"),
+                    loaded=(scenario != "missing_lsof"))
+
+                with (mock.patch.object(original_process, "TARGET", target),
+                      mock.patch.object(original_process.subprocess, "Popen", side_effect=make_game),
+                      mock.patch.object(original_process.process, "run", side_effect=fake_run),
+                      mock.patch.object(original_process.time, "sleep")):
+                    receipt = original_process.run_capture(
+                        request, out, executable=exe, library=lib, duration=30,
+                        lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"},
+                        cancelled=(lambda: True) if scenario == "cancelled" else None)
+
+                if scenario == "clean_success":
+                    self.assertTrue(receipt["ok"])
+                    self.assertTrue(receipt["isolated"])
+                    self.assertTrue(receipt["loaded"])
+                    self.assertTrue(receipt["observed"])
+                else:
+                    self.assertFalse(receipt["ok"])
+                    self.assertFalse(receipt["observed"])
+                    if scenario == "before_placement":
+                        self.assertFalse(receipt["isolated"])
+                    elif scenario == "missing_lsof":
+                        self.assertFalse(receipt["loaded"])
+                    elif scenario == "cancelled":
+                        self.assertEqual(receipt["failure"], "capture cancelled")

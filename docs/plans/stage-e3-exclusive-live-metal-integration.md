@@ -63,7 +63,7 @@ Do **not** transfer ownership of existing shared helpers (`eu4_io_read_file` sta
 **Required build-closure updates (T13):** When `renderer/adapter_metal_common.mm` is introduced in E.3b, add it to both `CMakeLists.txt` and `compile_metal` in `validation/qualify.py` (trusted validator update).
 
 ### 2.4 Ordinary Reserve-Before-Allocate Registry, Unified Texture/Target Records & Scoped Shader Admission (Resolves U07, U08 & U09)
-Expose **ordinary direct C functions** on `Eu4LiveMetalAdapter *` (no vtable — T11) with leak-free ordering and unified alias ownership:
+Expose **ordinary direct C functions** on `Eu4LiveMetalAdapter *` (no vtable — T11) with leak-free ordering and unified alias ownership (E.3a uses a fixed single-slot fallback record for reserve-before-allocate and duplicate/occupied refusal without dynamic allocation, expanding to multi-record target/texture storage in E.3b):
 1. **Reserve-before-allocate creation (eliminates nonexistent standalone destroy rollback — U07):** Because `renderer/metal/backend.h` has **no** standalone `metal_incremental_destroy_buffer` / `metal_incremental_destroy_texture` functions (buffer/texture destruction happens via `EU4_OP_BUFFER_DESTROY` / `EU4_OP_TEXTURE_DESTROY` on `metal_incremental_execute`), creation functions:
    - Step 1: Validate `engine_ptr` is not already live and **pre-reserve** the registry slot (failing cleanly before any GPU allocation if duplicate/OOM).
    - Step 2: Allocate GPU resource (`metal_incremental_create_*`).
@@ -178,7 +178,7 @@ void eu4_live_metal_shutdown(Eu4LiveMetalAdapter *adapter);
 
 /* Reserve-before-allocate resource/registry API — no vtable (T11) and no
  * nonexistent standalone buffer/texture destroy functions (U07).
- * - E.3a implements only adopt/shutdown + fallback-texture create/destroy.
+ * - E.3a implements adopt/shutdown and fallback creation. Shutdown owns fallback release.
  * - E.3b adds remaining buffer/texture/target/shader helpers as demanded.
  * - Create reserves registry slot BEFORE backend allocation (eliminating
  *   compensating rollback destruction).
@@ -247,9 +247,22 @@ void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
 
 ## 4. Verification, Negative Controls, and LOC Accounting (Reconciled, T14, T16 & T18)
 
-1. **Host controls (V01):** `adopt(nil)` refuses cleanly; partial init cleans up once; **reserve-before-allocate controls** (registry reservation failure performs zero backend allocations; native allocation failure discards the reserved entry; successful creation publishes exactly one live mapping; normal destruction retires the backend allocation via typed lifecycle ops before removing the mapping); unified pointer-reuse control (`ptr -> id1`, `eu4_live_metal_destroy_texture_or_target(ptr)`, create `ptr -> id2 != id1`, verify `id1` dead); checkpoint boundary + `omit_selected_op` on defined storage reaches and stops at identical boundary; terminal failure refuses retrospective `checkpoint_readback`; presentation refuses `EU4_ATTACHMENT_UNDEFINED` color target (V04) and `nextDrawable == nil`; late presentation callback after timeout writes safely to ARC-retained `Eu4PresentRecord`.
+1. **Host controls (V01).** E.3a exercises nil-layer refusal, partial
+   initialization cleanup, reservation and backend allocation refusal,
+   pointer retry, and teardown of the full fallback ownership chain.
+   E.3b adds individual resource retirement and reuse, checkpoint boundary
+   and omission controls, and readback refusal after terminal failure.
+   E.3c adds undefined-target and nil-drawable refusal and late presentation
+   callback ownership.
 2. **E.3a acceptance.**
    - **Initialization:** Verify every authoritative init postcondition within the bounded interval, with no original GL operation, unexpected GL or resolver trap, premature guard, or unverified indirect transfer. Any such event invalidates the affected initialization claim. Zero reported traps alone establishes only the observed trap count.
+   - **Artifact qualification:** Run both ARM64 and Rosetta hosts and verify
+     interposition and executable identity with the x86-64 deployment dylib.
+     Bind the controls to the deployed SHA-256 and linker map. Acceptance
+     requires an operator-authorized bounded authentic observation on that
+     digest, including the native initialization witness, process cleanup and
+     display restoration. Verify the retained output with
+     `tools.capture verify --current`.
    - **Continuation:** An expected unsupported-entry guard after successful initialization establishes the continuation boundary. Report the entry separately. If external termination ends the interval after successful initialization without reaching a guard, subsequent reachability remains unknown. Neither outcome requires progression beyond the E.3a scope.
    - **Guard controls:** Deliberately exercise each required guard, including the vertex-buffer guard, to verify it stops before consequential effects. Record these as negative controls separate from ordinary initialization.
    - **Operational closure:** Require clean settlement through the §2.2 process owner, including applicable termination and reaping and verified display and settings restoration. Report cleanup failure as failed operational closure even when initialization postconditions passed. Report whether engine `_GfxShutdown` was observed separately from external termination. An otherwise clean bounded run can close without observing natural engine shutdown.

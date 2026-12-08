@@ -80,3 +80,30 @@ target_compile_options(eu4-function-host PRIVATE
   -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all)
 target_link_options(eu4-function-host PRIVATE
   -fsanitize=undefined -fno-sanitize-recover=all)
+
+# Bounded exclusive-Metal live dylib (E.3a) and its host-control suite share
+# one maintained source and framework list while keeping x86_64 isolated.
+set(EU4_LIVE_SOURCES
+  renderer/live/eu4_metal_live.mm
+  renderer/live/live_patch.cpp
+  renderer/live/metal_live_adapter.mm
+  renderer/engine/gfx_init_metal.cpp
+  renderer/metal/backend.mm
+  renderer/workload.mm)
+
+add_library(eu4-metal-live SHARED ${EU4_LIVE_SOURCES})
+set_target_properties(eu4-metal-live PROPERTIES OSX_ARCHITECTURES x86_64)
+target_link_options(eu4-metal-live PRIVATE
+  -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-metal-live.map)
+
+add_executable(eu4-live-host validation/live_host.mm ${EU4_LIVE_SOURCES})
+target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING)
+
+foreach(target eu4-metal-live eu4-live-host)
+  target_include_directories(${target} PRIVATE renderer tools)
+  target_compile_options(${target} PRIVATE
+    $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc> -Wno-deprecated-declarations -Wall)
+  target_link_libraries(${target} PRIVATE
+    "-framework AppKit" "-framework Metal" "-framework QuartzCore"
+    "-framework OpenGL" "-framework Foundation")
+endforeach()

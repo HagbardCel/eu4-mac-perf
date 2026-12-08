@@ -1,8 +1,10 @@
-"""Launcher trusted-path admission, without starting DSH."""
+"""Launcher trusted-path admission and live-capture mode binding, without starting DSH."""
 
 from __future__ import annotations
 
+import json
 import unittest
+from unittest import mock
 
 from dsh import run as LAUNCHER
 from tests import support
@@ -22,3 +24,43 @@ class LauncherPathTests(unittest.TestCase):
                             (root, {temp}), (trusted / "inside", {trusted}), (link, {temp})):
             with self.subTest(path=str(path)), self.assertRaises(SystemExit):
                 LAUNCHER.protect(path, candidate, roots, overlap=True)
+
+    def test_live_capture_mode_binding(self):
+        root = support.scratch(self).resolve()
+        paths = {k: root / k for k in ("candidate", "validator", "git_dir", "home",
+                                       "evidence", "tmp", "dsh", "proc", "exe", "lib", "place", "iso", "probe")}
+        for k in ("candidate", "validator", "git_dir", "home", "evidence", "tmp", "proc"):
+            paths[k].mkdir()
+        for k in ("dsh", "exe", "lib", "place", "iso", "probe"):
+            paths[k].write_bytes(k.encode())
+        base_argv = ["--workspace", str(paths["candidate"]), "--validator", str(paths["validator"]),
+                     "--validator-commit", "a" * 40, "--live-exe", str(paths["exe"]),
+                     "--live-placement-lib", str(paths["place"]), "--live-isolate-lib", str(paths["iso"]),
+                     "--live-window-probe", str(paths["probe"]), "--live-display-procedure", str(paths["proc"]),
+                     "--live-capture-lib", str(paths["lib"])]
+
+        def run_cli(argv):
+            resolved = {"candidate": paths["candidate"], "validator": paths["validator"],
+                        "git_dir": str(paths["git_dir"]), "git_common": root,
+                        "home": paths["home"], "profile": paths["home"] / "profiles/eu4", "evidence": paths["evidence"]}
+            trusted = {"qualification_tmp": paths["tmp"], "home": paths["home"],
+                       "path": "/usr/bin:/bin", "dsh": paths["dsh"]}
+            with (mock.patch.object(LAUNCHER, "resolve", return_value=resolved),
+                  mock.patch.object(LAUNCHER, "validate", return_value=trusted),
+                  mock.patch.object(LAUNCHER, "writable_roots", return_value=set()),
+                  mock.patch.object(LAUNCHER, "hold_lock", return_value=0),
+                  mock.patch.object(LAUNCHER, "admit", return_value={"branch": "b", "head": "b" * 40}),
+                  mock.patch.object(LAUNCHER, "run_once", return_value=""),
+                  mock.patch.object(LAUNCHER, "git", side_effect=[
+                      "23e8b99c79231fe5b9de7844d152edcbfd51bc9a\n", ""]),
+                  mock.patch.object(LAUNCHER, "compose"),
+                  mock.patch.object(LAUNCHER, "register_workspace"),
+                  mock.patch.object(LAUNCHER.os, "execvpe") as exec_mock):
+                LAUNCHER.main(argv)
+            return json.loads(exec_mock.call_args.args[2]["EU4_DSH_BINDINGS"])
+
+        self.assertEqual(run_cli(base_argv)["live"]["capture"]["mode"], "gl")
+        self.assertEqual(run_cli(base_argv + ["--live-capture-mode", "metal-live"])["live"]["capture"]["mode"],
+                         "metal-live")
+        with self.assertRaises(SystemExit):
+            LAUNCHER.main(base_argv[:-4] + ["--live-capture-mode", "metal-live"])

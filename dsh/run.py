@@ -233,6 +233,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--live-window-probe", help="operator-built placement probe")
     parser.add_argument("--live-timeout", type=float, default=120)
     parser.add_argument("--live-capture-lib", type=Path, help="approved original rendering interposer")
+    parser.add_argument("--live-capture-mode", choices=("gl", "metal-live"), default="gl",
+                        help="operator-authorized rendering acquisition mode (default: gl)")
     parser.add_argument("--live-display-procedure", type=Path, help="pinned operator procedure checkout")
     args = parser.parse_args(argv)
     if not 1 <= args.minutes <= 120 or not 0 <= args.port <= 65535:
@@ -264,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
             "displayOrigin": "1728,0", "displaySize": "1920x1200",
             "timeout": args.live_timeout,
         }
-    if args.live_capture_lib or args.live_display_procedure:
+    if args.live_capture_lib or args.live_display_procedure or args.live_capture_mode != "gl":
         if not (live and args.live_capture_lib and args.live_display_procedure and 15 <= args.live_timeout <= 120):
             raise SystemExit("run: capture needs the live identities, procedure and a 15..120 second launch limit")
         procedure = protect(args.live_display_procedure, paths["candidate"], writable_roots(), overlap=True)
@@ -275,7 +277,8 @@ def main(argv: list[str] | None = None) -> int:
                      isolate=live["isolateLib"], window_probe=live["windowProbe"])
         bound = {key: protect(Path(value), paths["candidate"], writable_roots(), overlap=False)
                  for key, value in files.items()}
-        live["capture"] = dict(procedure=str(procedure), deadline=deadline, limit=args.live_timeout,
+        live["capture"] = dict(mode=args.live_capture_mode, procedure=str(procedure), deadline=deadline,
+                               limit=args.live_timeout,
                                files={key: [str(path), sha256_file(path)] for key, path in bound.items()})
     session = {
         "python": python, "infra": str(ROOT), "live": live,

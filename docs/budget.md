@@ -227,12 +227,14 @@ groups = {
                              "dsh/plugin/tools.js"),
     "shared": lambda p: p in ("tools/compare.py", "tools/evidence.py",
                               "tools/process.py", "tools/original_process.py",
+                              "tools/process_identity.h",
                               "tools/window_probe.mm",
                               "renderer/draw_semantics.h", "renderer/sha256.h"),
     "build": lambda p: p in ("CMakeLists.txt", "dsh/provision.sh",
                              "dsh/plugin/package.json",
                              "dsh/profile/cordis.patch.yml"),
     "tests": lambda p: p.startswith("tests/") or p.startswith("dsh/plugin/tests/"),
+    "live": lambda p: p.startswith("renderer/live/"),
 }
 counts = {}
 for path in subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0"):
@@ -488,3 +490,187 @@ one net production line and 73 net lines of scientific controls and their
 trusted declarations. The E.2a Metal build includes 254 net candidate
 implementation lines and 44 net lines in the reviewed Metal header and trusted
 workload admission. The scratch diagnostics are outside the maintained tree.
+
+## Stage E.3a census
+
+Measured against the E.2a merge `e2e6b1d5` (`38,719` non-doc source lines under
+the repository code/test/build filter). Following PR #348 post-live
+consolidation and follow-up hardening (`R1`–`R16`, `S22`–`S35`: `114`-row
+guarded shim, single direct `GfxInitMetalState` without callback vtable or
+`GfxInitEnv`, three-state master ownership `None`/`Failed`/`Active` with safe
+pointer checks on shutdown/reset/retry, zeroed `+0xac..+0xc3` deferred viewport
+and positive window-dimension enforcement, mutex-synchronized `LiveRuntime`
+state, `MasterState`/`LiveStatus`/`StopKind` enums, `#ifdef EU4_LIVE_TESTING`
+stop-hook gating, shared `renderer/metal/internal.h` + `eu4_metal_submit_command`,
+`support.FakeGame` test mock, and explicit `--live-capture-mode` launcher
+propagation), the branch adds **3,875 net LOC** (`42,594` maintained non-doc
+lines; `+147` net relative to `6efe060a` `+3,728`). This exceeds the prior
+`+2,195–2,785` working consolidation range, so operator budget review under
+`AGENTS.md` §8 remains required.
+
+| Responsibility | Files | Added vs `e2e6b1d5` | Removed vs `e2e6b1d5` | Net vs `e2e6b1d5` | vs `6efe060a` | Class |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Build | `CMakeLists.txt` (`EU4_LIVE_SOURCES`, `EU4_LIVE_TESTING`) | 27 | 0 | +27 | 0 | Enabling |
+| Engine | `renderer/engine/gfx_init_metal.{hpp,cpp}` | 398 | 0 | +398 | −21 | Scientific |
+| Live | `renderer/live/{eu4_metal_live,live_patch,metal_live_adapter}.{h,cpp,mm}` | 1,613 | 0 | +1,613 | +135 | Scientific |
+| Metal backend | `renderer/metal/{backend.mm,internal.h}`, `renderer/adapter_metal.mm` | 136 | 31 | +105 | +53 | Scientific/Enabling |
+| Acquisition | `tools/capture.py`, `tools/capture/gl_interpose.mm`, `dsh/run.py` | 190 | 177 | +13 | +11 | Enabling |
+| Qualification | `validation/live_host.mm` | 583 | 0 | +583 | −107 | Enabling |
+| Shared | `tools/process_identity.h`, `tools/original_process.py` | 620 | 81 | +539 | +31 | Enabling |
+| Tests | `tests/{support.py,test_capture.py,test_launcher.py,test_live.py}`, `dsh/plugin/tests/integration.test.js` | 616 | 19 | +597 | +45 | Tests |
+| **Total** | **23 maintained non-doc source/test/build files** | **4,183** | **308** | **+3,875** | **+147** | **42,594 LOC** |
+
+Classification totals (`AGENTS.md` §7): **Scientific production** `+2,127`
+(`Engine` `+398`, `Live` `+1,613`, `Metal backend` `renderer/metal/{backend.mm,internal.h}` `+116`),
+**Enabling** `+1,151` (`Build` `+27`, `renderer/adapter_metal.mm` `−11`, `Acquisition` `+13`,
+`Qualification` `+583`, `Shared` `+539`), **Tests** `+597` (`Tests` `+597`).
+
+The subsequent corrective change extends the same initialization seam,
+deployment controls and shared process owner. It adds 376 and removes 366
+maintained lines relative to `5f7e1a32`.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Engine | 59 | 152 | −93 |
+| Live | 96 | 101 | −5 |
+| Acquisition | 7 | 1 | +6 |
+| Native host controls | 62 | 20 | +42 |
+| Shared process owner | 108 | 86 | +22 |
+| Python tests | 44 | 6 | +38 |
+| **Total** | **376** | **366** | **+10** |
+
+Scientific source shrank by 98 LOC through fixed state records, shared
+pointer access and removal of unused standalone fallback retirement.
+Enabling source grew by 70 LOC to validate the actual initialization witness,
+verify continuous window placement, settle natural exits and exercise native
+allocation refusal. Test code grew by 38 LOC for witness, settlement and
+probe sensitivity, using existing hosts and the existing process fixture.
+
+Total maintained source is **42,604 LOC**, or **+3,885** over `e2e6b1d5`.
+The branch remains 1,100 lines above the upper working consolidation target.
+The remaining work requiring a budget decision includes the complete
+reviewed patch inventory and ABI wrappers, artifact-bound process receipts,
+and controls for rollback, identity rejection and the observed isolation
+contract. The Python allowlist remains an independently reviewed acceptance
+policy. The 49 accepted symbol/RVA tuples match the native guard table.
+
+
+The patch-dispatch follow-up adds 243 and removes 139 maintained lines.
+The file-backed fixture replaces the previous transaction control and retains
+the independent relay check. It adds deliberate execution before patching,
+a same-page callsite, and corrupted-publication rollback.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Live transaction and shim | 43 | 21 | +22 |
+| Metal internal declarations | 1 | 31 | −30 |
+| Offline acquisition adapter | 23 | 2 | +21 |
+| Shared process owner | 6 | 5 | +1 |
+| Native host controls | 145 | 69 | +76 |
+| Python tests | 25 | 11 | +14 |
+| **Total** | **243** | **139** | **+104** |
+
+The resulting census is **42,708 maintained LOC**, **+3,989** over
+`e2e6b1d5` and **1,204** above the working consolidation ceiling.
+
+The constructor-order correction adds 43 and removes 29 live source lines
+and adds 3 native host control lines. Maintained source was **42,725 LOC**,
+**+4,006** over the E.3a base and **1,221** above the working consolidation
+ceiling. The diagnosis and its qualification limits are recorded in the
+[exclusive startup dossier](knowledge/gfx/e3-exclusive-live-boundary.md#diagnostic-run-and-dispatch-cause).
+
+The final review corrections add 84 and remove 27 maintained lines. The native
+host control grows by 31 lines for typed replacement dispatch and
+inventory-derived classification; the deployment probe grows the Python tests
+by 26 lines.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Native host controls | 57 | 26 | +31 |
+| Python tests | 27 | 1 | +26 |
+| **Total** | **84** | **27** | **+57** |
+
+The resulting census was **42,782 maintained LOC**, **+4,063** over
+`e2e6b1d5` and **1,278** above the working consolidation ceiling. E.3a
+therefore adds more than four thousand lines against its original
+`+610`–`+870` estimate. The exception remains **not granted**.
+
+The second review pass (S55/S56) adds 52 and removes 54 maintained lines. The
+native host control keeps its net size while replacing the enum/switch with
+four typed invokers, and the combined deployment probe removes one generated
+executable and one compiler invocation.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Native host controls | 26 | 26 | 0 |
+| Python tests | 26 | 28 | −2 |
+| **Total** | **52** | **54** | **−2** |
+
+The resulting census is **42,780 maintained LOC**, **+4,061** over
+`e2e6b1d5` and **1,276** above the working consolidation ceiling.
+
+### Remaining consolidation opportunities
+
+These are reviewed consolidation opportunities. They do not authorize changes to
+the accepted deployment artifact, the granted exceptions, or the start of
+E.3b/E.3c.
+
+| Id | Opportunity | Estimated saving | When |
+| --- | --- | ---: | --- |
+| S49 / R35 | Restrict zero-RVA skipping in `renderer/live/live_patch.cpp` to actual import-interposition rows, or pass only the existing contiguous binary-patch prefix of the inventory. Do not duplicate the inventory or add a second metadata registry. The accepted artifact retains the current permissive skip; there is no demonstrated residual failure. | 10–25 | Next material patcher change |
+| S50 | Consolidate the native guard harness around typed replacement invocation and inventory-derived fail-stop classification. Applied with R32/R33: the mixed-signature dispatch and the duplicated per-case expectations are gone, while the new per-kind and destroy-wrapper assertions made the control net `+31` lines. | — | Applied |
+| S55 | Combine the two generated x86-64 deployment probes into one C++ executable that exercises baseline GL, interposed GL, the exported inventory and identity rejection. Applied; removes one compiler invocation and 2 test lines. | 10–20 | Applied |
+| S56 | Replace the `Invoke` enum and four-way dispatcher with four typed invoker functions; ordinary guards and destruction wrappers are called directly. Applied; the control keeps its net size because the typed call sites are explicit rather than dispatched. | 5–15 | Applied |
+| S51 | Prefer one canonical prepared request with a small native reader instead of extending `metal-live-config.json` into a second rich request representation when E.3b adds shader artifacts. | 40–90 | E.3b design |
+| S52 | Share command-buffer submission, completion verification, resource retirement and payload-verified checkpoint witnesses only when a second live consumer exists. | Avoided E.3b growth | E.3b |
+| S53 | Extend the existing process owner and native observation protocol/acceptance predicate for E.3b/E.3c; add no stage-specific process owner, report publisher or execution mode. | Avoided future growth | E.3b/E.3c |
+| S54 | Require an explicit reuse-and-retirement census of existing acquisition, replay and validation functionality before further expansion. Do not count moved source as a saving and do not retire the independently qualified OpenGL reference. | Requires census | Before expansion |
+
+The source-budget exception remains **not granted**. The E.3a implementation
+remains **1,276 LOC** above the working consolidation ceiling; none of the
+above opportunities, as scoped, close that gap.
+
+### E.3a responsibility classification
+
+Concrete responsibilities of the 4,061-line E.3a addition, applying each
+corrective pass to its owning file set:
+
+| Responsibility | Files | Net vs `e2e6b1d5` | Group |
+| --- | --- | ---: | --- |
+| Engine initialization seam | `renderer/engine/gfx_init_metal.{hpp,cpp}` | +305 | Scientific |
+| Live shim | `renderer/live/eu4_metal_live.{h,mm}` | +1,046 | Scientific |
+| Live Metal adapter | `renderer/live/metal_live_adapter.{h,mm}` | +297 | Scientific |
+| Metal backend and internal header | `renderer/metal/backend.mm`, `renderer/metal/internal.h` | +86 | Scientific |
+| Binary patcher | `renderer/live/live_patch.{h,cpp}` | +301 | Enabling |
+| Shared process owner and identity | `tools/original_process.py`, `tools/process_identity.h` | +562 | Enabling |
+| Build wiring and acquisition protocol | `CMakeLists.txt`, `tools/capture.py`, `tools/capture/gl_interpose.mm`, `dsh/run.py` | +46 | Enabling |
+| Development Metal adapter | `renderer/adapter_metal.mm` | +10 | Enabling |
+| Native qualification host | `validation/live_host.mm` | +735 | Tests and native controls |
+| Other tests | `tests/support.py`, `tests/test_capture.py`, `tests/test_launcher.py`, `tests/test_live.py`, `dsh/plugin/tests/integration.test.js` | +673 | Tests and native controls |
+| **Total** | | **+4,061** | |
+
+The functional classification requested for operator review is therefore:
+
+| Group | LOC | Share |
+| --- | ---: | ---: |
+| Scientific implementation | 1,734 | 42.7% |
+| Enabling infrastructure | 919 | 22.6% |
+| Tests and native controls | 1,408 | 34.7% |
+
+The live shim remains grouped with scientific implementation even though it
+carries some orchestration responsibility; the split is approximate but shows
+that more than half of the addition is verification and enabling
+infrastructure. The standalone binary patcher is counted as enabling, and the
+dedicated native host as tests.
+
+The trusted independent qualifier compiles `renderer/adapter_metal.mm` from
+the validator checkout, not from the candidate; the `+10` development-adapter
+row therefore does not enter the independent compiled closure.
+
+The demonstrably necessary growth follows the authentic failures: the
+first-use inventory, empty-transaction refusal, post-commit publication
+readback, file-backed Rosetta control and the corrected process-owner retry
+are each tied to an observed execution. The removable remainder is small:
+S49 is estimated at 10–25 lines, and the larger S51 saving belongs to the
+E.3b request design rather than to current removal. No available removal
+closes the 1,276-line overrun.

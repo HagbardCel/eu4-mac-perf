@@ -30,25 +30,34 @@ The initialization and ownership contract is in [Metal init interface](metal-ini
 
 The five six-byte windows end after `push r15`, and the other three end
 after `push rbx`. A five-byte branch would otherwise leave half an
-instruction in the first group. The expanded decoded direct-branch scan found zero interior destinations.
-See [Audit evidence](#audit-evidence) for coverage and undecoded output.
+instruction in the first group. The [full inventory scan](#audit-evidence)
+checks all installed binary windows.
 
 The max-texture query at `0x15e9829` writes to master `+0x188` at
 `0x15e983a`. The fallback call at `0x15e99fb` passes 4×4 all-ones pixel
-bytes, format ordinal `0xb` and type ordinal `0`. The Metal format mapping
-remains open. The settings record ABI is in the
+bytes (`64 x 0xff`), format ordinal `0xb` and type ordinal `0`. `_GfxInitializeTexture`
+(`0x15ec43b`), `GetBytesPerPixel(0xb)` (`0x15c5df7`, returning `4` bytes/pixel,
+uncompressed), and `GetOpenGLTextureFormat(0xb, 0)` (`0x15ede78`) map `(0xb, 0)` to
+`internalFormat = 0x8058` (`GL_RGBA8`), `pixelFormat = 0x80E1` (`GL_BGRA`),
+`pixelType = 0x1401` (`GL_UNSIGNED_BYTE`), matching little-endian
+`MTLPixelFormatBGRA8Unorm` in Metal. The settings record ABI is in the
 [function dossier](init/_GfxGetGraphicsSettings.md#fields).
 
 ## Replacement boundary
 
-All eight initialization entries need complete replacement. Their original
-bodies reach GL directly or through state readers. No displaced-instruction
-call-through is needed. The startup boundary also includes these sites.
+All eight initialization entries and the primary window entry need complete
+replacement. Their original bodies reach GL directly, via state readers, or via
+`Cocoa_GL_LoadLibrary` when `SDL_WINDOW_OPENGL` (`0x2`) remains set. No
+displaced-instruction call-through is needed for the `_Gfx*` entries; the window
+replacement clears `SDL_WINDOW_OPENGL` and delegates to unpatched
+`_SDL_CreateWindow_DEFAULT` (`0x12d4430`). The startup boundary also includes
+these sites:
 
 | Site | Original window | Transfer and ABI |
 | --- | --- | --- |
-| Primary window call at `0x13cc1d7` | `e8 14 ec ef ff` (5 bytes), calls `SDL_CreateWindow` at `0x12cadf0` | Retain the audited callsite for the child-layer handoff. Title in `rdi`, x/y/w/h in `esi/edx/ecx/r8d`, flags in `r9d`, window in `rax`. The wrapper calls the original window creator with the OpenGL flag cleared and returns the resulting window after the layer handoff. |
-| Swap interval call at `0x13cc1e4` | `e8 27 ef ef ff` (5 bytes), calls `SDL_GL_SetSwapInterval` at `0x12cb110` | Preserve call and return. The original takes the interval in `edi` and returns an int in `eax`. The historical bypass returns zero and the audited caller ignores the result. |
+| Primary window entry `_SDL_CreateWindow` at `0x12cadf0` | `55 48 89 e5 48 8b 05 5d 76 af 00` (11 bytes: `push rbp; mov rbp, rsp; mov rax, [rip+...]`) | Compose beneath the placement callsite patch at `0x13cc1d7` without modifying placement. Clears `SDL_WINDOW_OPENGL` (`0x2`) and calls `_SDL_CreateWindow_DEFAULT` (`0x12d4430`), preventing `_Cocoa_GL_LoadLibrary` (`0x1391dc0`) from loading `OpenGL.framework` inside `_SDL_CreateWindow_REAL`. Secondary windows refuse via guard. |
+| Swap interval call at `0x13cc1e4` | `e8 27 ef ef ff` (5 bytes), calls `SDL_GL_SetSwapInterval` at `0x12cb110` | Preserve call and return. The original takes the interval in `edi` and returns an int in `eax`. The historical bypass returns zero and the audited caller ignores the result. All other callers hit the guarded `_SDL_GL_SetSwapInterval_REAL` entry. |
+| `_GfxLinkShader` at `0x15eb884` | `55 48 89 e5 48 89 f7` (7 bytes: `push rbp; mov rbp, rsp; mov rdi, rsi`) | Complete-instruction guard window (`5` bytes cuts mid-instruction into `mov rdi, rsi`). |
 | `_GfxCreateVertexBuffer` at `0x15ebcb3` | `55 48 89 e5 41 57` (1, 3, 2 bytes) | Entry fail-stop before the original counter increment at `0x15ebcce`. The known caller passes the master in `rdi` and stores the original return pointer in `rax`. The body consumes data in `rsi` and 32-bit stride, count and usage in `edx/ecx/r8d`. The guard terminates the bounded run before any allocation or indirect dispatch. |
 
 The historical [patch transaction](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/renderer/integration/eu4_metal_boot_patch.c)
@@ -79,13 +88,22 @@ these properties and rollback under Rosetta.
 
 ## Dispatch and fail-stop coverage
 
-| Dispatch form | Pinned example | E.3a control and coverage |
-| --- | --- | --- |
-| Imported GL stub | `glClear` at `0x18c25c4`, `glDrawArrays` at `0x18c2600`, `glGetIntegerv` at `0x18c2636`, from the Mach-O indirect symbol table | Verify import interposition with a deliberate call through each admitted route. A trap there covers that import binding. |
-| In-image SDL GL entry | `SDL_GL_CreateContext` at `0x12cb0c0` jumps through the built-in SDL table. SetSwapInterval, MakeCurrent, SwapWindow and DeleteContext are also in-image entries. | Guard a verified entry or its enclosing call path. The historical startup bypass at callsite `0x13cc1e4` targets `0x12cb110`. It covers that callsite only. Track any reached SDL real implementation that bypasses the entry. |
-| Resolver | `SDL_GL_GetProcAddress` at `0x12cb070` jumps through the SDL table. Its real implementation at `0x135cf70` can dispatch via the video-device callback. `glewInit` at `0x15d2708` tail-jumps to its in-image context initializer. `NSGLGetProcAddress` at `0x15d25a2` uses OpenGL framework lookup through `dlopen` and `dlsym`. | Remove the replaced startup paths to those resolvers and guard any reachable resolver entry or enclosing path. Keep unrelated host lookups outside these guards. |
-| Already resolved pointer | `_GfxCreateVertexBuffer` at `0x15ebcb3` dispatches through the GLEW buffer-generation slot at `0x15ebd00`. `_GfxBeginScene` at `0x15ea6df` has the shader-dependent indirect call at `0x15ea71f`. | Guard the enclosing unreplaced entry before its side effects if the path is outside admitted semantics. Resolver guards cannot account for existing pointers. |
-| Unreplaced consequential engine entry | `_GfxPresent`, `_GfxCreateShader`, `_GfxSetTextures`, and the draw entries have separate [inventory](inventory.md) records. | Apply targeted entry guards on the scoped startup path. Report the first unverified indirect route or unsupported engine entry and end that run before dispatch. |
+Every entry in the maintained [92-function graphics inventory](inventory.md) and audited SDL/GL dispatch route across the pinned binary has an explicit E.3a disposition across the **114-row** table (70 binary sites + 44 `__DATA,__interpose` GL import traps):
+
+| Route | Location / window | Disposition | Notes |
+| --- | --- | --- | --- |
+| 44 imported OpenGL symbols (`glAlphaFunc`..`glViewport`) | Mach-O indirect stubs (`__DATA,__interpose`) | `gl_trap` (`prohibited_gl_dependency`) | Process-wide GOT/stub interposition traps all direct & stub-resolved GL calls |
+| `_GfxGetGraphicsSettings`, `_GfxInit`, `_GfxSet*State`, `_GfxShutdown`, `_GfxReset`, `_GfxOnResetMasterContext` | 8 audited entries (`0x15ed388`, `0x15e8ea0`, `0x15ea0bf`..`0x15ea49b`) | `replaced` | Eliminates GL context creation, `PdxDetectWindow` (`0x15ed55a`), and `SOpenGL*::Init` GL dependencies |
+| `_SDL_CreateWindow` | `0x12cadf0` (11B) | `replaced` | Sets `SDL_VIDEO_EXTERNAL_CONTEXT=1` and strips `SDL_WINDOW_OPENGL` beneath `0x13cc1d7` placement so `_SDL_CreateWindow_REAL` does not re-enable `0x2` or call `_Cocoa_GL_LoadLibrary`; secondary windows refuse via guard |
+| `SDL_GL_SetSwapInterval` startup call | Callsite `0x13cc1e4` (5B) | `replaced` | Returns `0` for `CApplication::CreateApplicationWindow` only; all other callers hit `_SDL_GL_SetSwapInterval_REAL` |
+| `SDL_CreateRenderer` startup splash call | Callsite `0x13cc309` -> `0x12ca0d0` (5B) | `replaced` | Validates main-thread primary-window pre-init invariant and returns `nullptr` cleanly so `CreateApplicationWindow` skips `SDL_RenderCopy`/`Present` |
+| `_GfxDestroyBlendState`, `_GfxDestroyDepthStencilState`, `_GfxDestroyRasterizerState` | `0x15ec3dd`, `0x15ec419`, `0x15ec42a` (7B each) | `guarded` (null-safe `destroy_guard`) | `CGraphics::~CGraphics` (`0x10149b7f6..0x10149b81a`) passes `nullptr` when destroying default-null slots before `_GfxShutdown`; `nullptr` returns cleanly while any non-null pointer fail-stops |
+| `_SDL_GL_{LoadLibrary,CreateContext,MakeCurrent,DeleteContext,SetSwapInterval,GetProcAddress,SwapWindow}_REAL`, `_NSGLGetProcAddress`, `_glewInit`, `_SDL_CreateRenderer_REAL` | 10 entries (`0x1359a60`..`0x135dba0`, `0x15d25a2`, `0x15d2708`, `0x12e15c0`) | `guard` (`prohibited_gl_dependency`) | Blocks public/internal SDL GL wrappers, internal resolver calls (`0x135cf70`), `dlopen`/`dlsym` GL lookup, GLEW bootstrap, and any non-splash `SDL_CreateRenderer_REAL` route (`55 48 89 e5 41 57` at `0x12e15c0`) |
+| 46 consequential `_Gfx*` entries (`_GfxCreate*State`, `_GfxSetViewPort`, `_GfxClear`, `_GfxPresent`, `_GfxBeginScene`, `_GfxDraw*`, `_Gfx*Shader*`, `_GfxCreate/Destroy/Update/Set*VertexBuffer*`, `_GfxCreate/Destroy/Update/Set*IndexBuffer`, `_GfxInitialize/Create/Update/Clear/Resolve*Texture*`, `_GfxGenerateMipMaps`, `_GfxUpdateTextureRectangle`, `_GfxCreateSampler`, `_GfxSetRenderTarget`, `_GfxSetScissorRectangle`, `_GfxWriteScreenshot`, `_GfxWriteTextureAsTGA`, `_GfxGetTextureBuffer`) | `0x15e9d11`..`0x15ed31d` (5B–11B windows; 3 with 0 callers defensively guarded) | `guarded` (`expected_unsupported_engine_boundary` after init; `premature_stop` before init) | Closes all direct GL calls, GL readbacks, and indirect GLEW pointers across `replace-metal` functions; full 92-function mapping in [inventory.md](inventory.md) |
+| Retained pure CPU getters & readers (`_GfxGetAdapterModeCount`, `_GfxGetAdapterDisplayMode`, `_GfxGetCaps`, `_GfxGetRenderType`, `_GfxIsOpenGL`, `_GfxAddVertexLayout`, `_Gfx*ConstantBuffer`, `_GfxDestroyTexture`, `_GfxDestroySampler`, etc.) | Unpatched pure CPU/SDL entries (plus `_GfxDestroyTexture` -> guarded `_GfxClearTexture`) | `safely retained` | Verified GL-free; `_GfxGetRenderType` (`2`) and `_GfxIsOpenGL` (`true`) stay true for `SDL_Init(SDL_INIT_VIDEO)` until E.3b–c convention resolution |
+| `_GfxClearBuilderCache` (`0x15ebb12`) & unpatched `SOpenGL*` helpers | `ClearGLSLBuilderCache()` (`0` callers, `std::string::assign`); `SOpenGL*::Init` / `GetOpenGL*` | `unreachable` | Complete `__TEXT,__text` and `__DATA` scans confirm zero callers and no GL execution |
+
+Semantic stop classification uses typed `StopKind` / `LiveStatus` / `MasterState` enums (`eu4_metal_live.mm`) distinguishing pre-init `premature_stop`, post-init `expected_unsupported_engine_boundary`, `prohibited_gl_dependency` (direct GL-surface guards), `gl_trap` (`__DATA,__interpose`), and `engine_invariant_failure` (thread/master/wireframe/context/positive-dimension/failed-master corruption), synchronized under `g_report_lock` with three-state (`None`/`Failed`/`Active`) master ownership across init failure, fullscreen retry (`0x149ae0a`), and `_GfxShutdown` (`0x149b835`). Combined `eu4_patch_install` (`live_patch.{h,cpp}`) runs complete preflight validation (`[text_lo, text_hi)` bounds, single-page windows, overlap checks, expected entry prefix / `e8 rel32` callsite verification) before protecting or committing any patch bytes. Prior live E.3a execution under the 101-row shim (`6efe060a`) completed `_GfxInit` cleanly and stopped at `_GfxCreateDepthStencilState` (`0x15e9d61`, caller `0x149aed6` in `CGraphics::InitGfx`) with zero GL calls (`$EU4_EVIDENCE_ROOT/research/dsh-metal-elp5vr6b/metal-live`).
 
 The [begin-scene contract](init/_GfxBeginScene.md) permits the original entry
 only on an admitted path with a null current shader at master `+0x70` and
@@ -103,7 +121,8 @@ evidence for engine shutdown and external process termination.
 
 ## Audit evidence
 
-Retained under `$EU4_EVIDENCE_ROOT/research/live-metal-feasibility.hGpWSu/abi/`.
+The initial 11-window audit is retained under
+`$EU4_EVIDENCE_ROOT/research/live-metal-feasibility.hGpWSu/abi/`.
 
 | File | SHA-256 |
 | --- | --- |
@@ -113,14 +132,22 @@ Retained under `$EU4_EVIDENCE_ROOT/research/live-metal-feasibility.hGpWSu/abi/`.
 | `review/branch-scan.txt` | `da29c4f16f4c784c03db6041a2e53272c5febc618665374d9fbdecaedf629ae9` |
 | `review/scan-branches.py` | `983a6518e1c4181ddf2e747b5021f5b9e6fdfcc9aa8c7b7f5f5844cc8d0f1a69` |
 
-Run `xcrun llvm-objdump -d` on the pinned executable and give the output
-to the retained scan. It examines the emitted executable sections
-`__TEXT,__text`, `__TEXT,__stubs` and `__TEXT,__stub_helper`. It counts
-decoded direct calls and jumps (including conditional and loop branches)
-with numeric targets and checks for destinations strictly between each
-window's start and exclusive end. The tool exited successfully and
-reported 24,258 lines with `<unknown>` in `__text`. Those lines and
-indirect transfers provide no reachability evidence. Zero decoded
-interior destinations is the scoped result. Symbol and import inspection
+The expanded receipt at `$EU4_EVIDENCE_ROOT/research/metal-patch-audit.dir46o/`
+uses the same scanner with the 70 start/length pairs extracted from
+`renderer/live/eu4_metal_live.mm` at
+`5f7e1a32f5844516a276a0aa8eb033f8b8609756`. The corrective revision
+keeps those pairs. The 44 import traps have no binary patch windows.
+
+| File | SHA-256 |
+| --- | --- |
+| `branch-scan.txt` | `6927bed71a2b5a03497a6bd0149ae0d124fed1e92337fd648138e13b37295b53` |
+| `scan-branches.py` | `c1ca6d5916d407e6b9fc985494c6a52f6f99831483964750071ec759359b4fb3` |
+| `instruction-windows.txt` | `2969a26d2d7e3fd97058522f3c9f5b9d9301c70e13b180e4e7cd1a98a0623eca` |
+
+`xcrun llvm-objdump -d` decoded complete instructions across every window.
+The retained scanner counted 1,391,796 direct calls and jumps in
+`__TEXT,__text` and 842 in `__TEXT,__stub_helper`. It found zero decoded
+direct targets strictly inside any window across the emitted text,
+stubs and stub helper sections. The scope excludes indirect transfers and
+24,258 lines with `<unknown>` in `__text`. Symbol and import inspection
 used `xcrun nm -nm`, `xcrun otool -Iv` and `xcrun dwarfdump --uuid`.
-No original process was launched or patched.

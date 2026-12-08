@@ -398,16 +398,26 @@ static size_t uniform_bound(const Eu4Workload *workload) {
 
 static Eu4Status submit_command(id<MTLCommandBuffer> command, char *reason,
                                 size_t reason_size) {
+    if (command == nil) {
+        if (reason != NULL && reason_size > 0) {
+            snprintf(reason, reason_size, "no Metal command buffer is available");
+        }
+        return EU4_EXECUTION_ERROR;
+    }
     [command commit];
     [command waitUntilCompleted];
     if (command.status != MTLCommandBufferStatusCompleted) {
-        snprintf(reason, reason_size, "Metal command buffer status %ld",
-                 (long)command.status);
+        if (reason != NULL && reason_size > 0) {
+            snprintf(reason, reason_size, "Metal command buffer status %ld",
+                     (long)command.status);
+        }
         return EU4_EXECUTION_ERROR;
     }
     if (command.error != nil) {
-        snprintf(reason, reason_size, "Metal command buffer error: %s",
-                 command.error.localizedDescription.UTF8String);
+        if (reason != NULL && reason_size > 0) {
+            snprintf(reason, reason_size, "Metal command buffer error: %s",
+                     command.error.localizedDescription.UTF8String);
+        }
         return EU4_EXECUTION_ERROR;
     }
     return EU4_OK;

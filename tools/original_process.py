@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import signal
+import struct
 import subprocess
 import tempfile
 import time
@@ -93,9 +95,6 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
             "origin": display_origin, "size": display_size,
         },
     }
-
-
-TERMINATION_GRACE = 5.0
 
 
 def _process_state(pid: int) -> str | None:
@@ -202,47 +201,233 @@ def _restore_settings(path: Path, before: bytes | None) -> dict:
         return record
 
 
-def run_capture(request: dict, directory: Path, *, executable: Path, library: Path,
-                duration: float, lease_fds: tuple[int, ...], display_env: dict, cancelled=None) -> dict:
-    """Run one prepared rendering acquisition inside an operator-held display lease."""
-    deadline = time.monotonic() + duration
-    directory = Path(directory).resolve(strict=True)
-    admit_output(directory / "launch-receipt.json")
-    blobs = directory / "blobs"
-    if {member.name for member in directory.iterdir()} != {"request.json", "blobs"} or \
-            blobs.is_symlink() or not blobs.is_dir() or any(blobs.iterdir()):
-        raise LaunchError("capture requires a fresh prepared request directory")
-    executable = executable.resolve()
-    library = library.resolve()
-    request_bytes = admitted_output_file(directory / "request.json", directory).read_bytes()
-    prepared = json.loads(request_bytes)
-    display = request["display"]
-    if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
-        raise LaunchError("capture requires the bounded background display session")
-    for role, path in (("executable", executable), ("library", library)):
-        expected = prepared.get(role, {})
-        if expected != {"path": str(path), "sha256": sha256_file(path)}:
-            raise LaunchError(f"capture request {role} identity changed")
-    if prepared["executable"]["sha256"] != request["executable_sha256"] or \
-            request["executable_sha256"] != json.loads(TARGET.read_text())["sha256"]:
-        raise LaunchError("capture executable is outside the pinned target")
-    for role in ("placement", "isolation", "window_probe"):
-        path = display.get(role if role == "window_probe" else f"{role}_library")
-        key = f"{role}_sha256" if role == "window_probe" else f"{role}_library_sha256"
-        if not path or sha256_file(Path(path)) != display.get(key):
-            raise LaunchError(f"capture {role} identity changed")
+def _display_command(display: dict) -> list[str]:
+    """The window-probe command that verifies placement and isolation."""
     command = [display["window_probe"]]
     for flag, key in (("window-pos", "window_pos"), ("window-size", "window_size"),
                       ("display-id", "id"), ("display-origin", "origin"), ("display-size", "size")):
         command += [f"--{flag}", str(display[key])]
+    return command
+
+
+def _verify_identities(request: dict, prepared: dict, executable: Path, library: Path,
+                       display: dict, protocol: str) -> None:
+    """The pinned executable, injected library and display library identities."""
+    for role, path in (("executable", executable), ("library", library)):
+        expected = prepared.get(role, {})
+        if expected != {"path": str(path), "sha256": sha256_file(path)}:
+            raise LaunchError(f"{protocol} request {role} identity changed")
+    if prepared["executable"]["sha256"] != request["executable_sha256"] or \
+            request["executable_sha256"] != json.loads(TARGET.read_text())["sha256"]:
+        raise LaunchError(f"{protocol} executable is outside the pinned target")
+    for role in ("placement", "isolation", "window_probe"):
+        path = display.get(role if role == "window_probe" else f"{role}_library")
+        key = f"{role}_sha256" if role == "window_probe" else f"{role}_library_sha256"
+        if not path or sha256_file(Path(path)) != display.get(key):
+            raise LaunchError(f"{protocol} {role} identity changed")
+
+
+ADMITTED_METAL_BOUNDARIES = {
+    "_GfxCreateBlendState": "0x15e9d11", "_GfxCreateDepthStencilState": "0x15e9d61",
+    "_GfxCreateRasterizerState": "0x15e9db2", "_GfxSetViewPort": "0x15ea4f8",
+    "_GfxClear": "0x15ea552", "_GfxPresent": "0x15ea6cb", "_GfxBeginScene": "0x15ea6df",
+    "_GfxSetPrimitiveType": "0x15ea76f", "_GfxDraw": "0x15ea789", "_GfxDrawIndexed": "0x15eaa77",
+    "_GfxDrawIndexedInstanced": "0x15eac9c", "_GfxDraw2dLines": "0x15ead87",
+    "_GfxCreateShader": "0x15eae97", "_GfxAddVertexShader": "0x15eafae",
+    "_GfxBuildAndAddVertexShader": "0x15eb352", "_GfxAddPixelShader": "0x15eb425",
+    "_GfxBuildAndAddPixelShader": "0x15eb7ae", "_GfxLinkShader": "0x15eb884",
+    "_GfxDestroyShader": "0x15ebb1c", "_GfxSetShader": "0x15ebbb0",
+    "_GfxCreateVertexBuffer": "0x15ebcb3", "_GfxDestroyVertexBuffer": "0x15ebd4c",
+    "_GfxUpdateVertexBuffer": "0x15ebd81", "_GfxUpdateVertexBufferMultiple": "0x15ebe5f",
+    "_GfxSetVertexBuffers": "0x15ebf41", "_GfxCreateIndexBuffer": "0x15ec154",
+    "_GfxDestroyIndexBuffer": "0x15ec1e6", "_GfxUpdateIndexBuffer": "0x15ec23c",
+    "_GfxSetIndexBuffer": "0x15ec28e", "_GfxInitializeTexture": "0x15ec43b",
+    "_GfxCreateTexture": "0x15ec61d", "_GfxUpdateTexture": "0x15ec66f",
+    "_GfxGenerateMipMaps": "0x15ec6fd", "_GfxUpdateTextureRectangle": "0x15ec72f",
+    "_GfxClearTexture": "0x15ec836", "_GfxInitializeRenderTargetTexture": "0x15ec8e2",
+    "_GfxCreateRenderTargetTexture": "0x15ecb7f", "_GfxSetTextures": "0x15ecbf2",
+    "_GfxResolve": "0x15ece13", "_GfxResolveTexture": "0x15ece63",
+    "_GfxCreateSampler": "0x15ecf12", "_GfxSetRenderTarget": "0x15ed004",
+    "_GfxSetScissorRectangle": "0x15ed0aa", "_GfxWriteScreenshot": "0x15ed1b5",
+    "_GfxWriteTextureAsTGA": "0x15ed272", "_GfxGetTextureBuffer": "0x15ed31d",
+    "_GfxDestroyBlendState": "0x15ec3dd", "_GfxDestroyDepthStencilState": "0x15ec419",
+    "_GfxDestroyRasterizerState": "0x15ec42a",
+}
+
+
+def _pos_int(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def _probe_placement(sample: dict, pid: int | None, placed: bool) -> bool:
+    """Return the next placement state or reject the observation."""
+    if isinstance(sample, dict) and (pid is None or sample.get("pid") == pid):
+        checks = sample.get("checks")
+        count, ok = sample.get("window_count"), sample.get("ok")
+        if isinstance(checks, dict) and checks.get("foreground") is True and checks.get("display") is True:
+            if type(count) is int and count == 0 and ok is False and not placed:
+                return False
+            if type(count) is int and count == 1 and checks.get("containment") is True and \
+                    checks.get("one_window") is True and (ok is True or (ok is False and not placed)):
+                return ok
+    raise LaunchError("actual game window isolation failed")
+
+
+def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stopped,
+                loaded_paths: list[str], complete, *,
+                require_placement_for_lsof: bool = True) -> bool:
+    """Shared window-isolation monitoring loop."""
+    placed = False
+    while not stopped() and game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
+        result = process.run(command + ["--pid", str(game.pid)], timeout=min(remaining - 10, 2),
+                             handle_sigterm=False)
+        sample = json.loads(result.stdout)
+        receipt["window_probes"].append(sample)
+        # An exited process can lose its window between poll and sampling.
+        if placed and isinstance(sample, dict) and sample.get("window_count") == 0 and \
+                game.poll() is not None:
+            _probe_placement(sample, game.pid, False)
+            receipt["window_probes"].pop()
+            break
+        placed = _probe_placement(sample, game.pid, placed)
+        receipt["isolated"] = placed
+        if (placed or not require_placement_for_lsof) and not receipt["loaded"] and \
+                not stopped() and (remaining := deadline - time.monotonic()) > 10:
+            maps = process.run(["/usr/sbin/lsof", "-a", "-p", str(game.pid), "-d", "txt", "-Fn"],
+                               timeout=min(remaining - 10, 2), handle_sigterm=False)
+            lines = set(maps.stdout.splitlines())
+            receipt["loaded"] = all("n" + path in lines for path in loaded_paths)
+        if complete(placed):
+            return True
+        time.sleep(0.25)
+    # Never complete after cancellation; allow non-cancelled exits to inspect
+    # the final protocol report under the explicit `placed`/`loaded` state.
+    return False if stopped() else complete(placed)
+
+
+def _verify_probe_samples(probes: list, pid: int | None, problems: list[str],
+                          *, placed_required: bool) -> bool:
+    """Shared window-isolation probe witness check across GL and Metal receipts."""
+    if not isinstance(probes, list) or not probes:
+        if placed_required:
+            problems.append("the launch receipt contains no window isolation probes")
+        return False
+    placed = False
+    try:
+        for sample in probes:
+            placed = _probe_placement(sample, pid, placed)
+    except LaunchError as error:
+        problems.append(str(error))
+        return False
+    if placed_required and not placed:
+        problems.append("the final window probe did not establish containment")
+        return False
+    return True
+
+
+def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
+                          pid: int | None, problems: list[str], *,
+                          require_observed: bool, require_placed: bool,
+                          config_sha256: str | None = None) -> None:
+    """Shared launch-receipt validation across GL capture and Metal live."""
+    if launch.get("request_sha256") != request_sha256:
+        problems.append("the launch receipt is not bound to request.json")
+    if config_sha256 is not None and launch.get("config_sha256") != config_sha256:
+        problems.append("the launch receipt is not bound to metal-live-config.json")
+    if pid is not None and launch.get("pid") != pid:
+        problems.append("the launch receipt pid disagrees with the observed process")
+    if any(launch.get(role) != request.get(role) for role in ("executable", "library")):
+        problems.append("the launch receipt executable or library differs from the request")
+    if launch.get("loaded") is not True:
+        problems.append("required injected libraries were not verified as loaded")
+    if require_observed and launch.get("observed") is not True:
+        problems.append("the launch receipt did not record a verified observation")
+    if launch.get("failure") is not None:
+        problems.append(f"launch failure recorded: {launch['failure']}")
+    cleanup = launch.get("cleanup") or {}
+    if cleanup.get("terminated") is not True or cleanup.get("reaped") is not True:
+        problems.append("process termination or reaping was not verified")
+    if (launch.get("settings") or {}).get("restored") is not True:
+        problems.append("settings restoration was not verified")
+    if require_placed and launch.get("isolated") is not True:
+        problems.append("window placement/isolation was not established")
+    _verify_probe_samples(launch.get("window_probes") or [], pid, problems,
+                          placed_required=require_placed)
+
+
+def _settle(directory: Path, game, settings: Path, before: bytes | None, receipt: dict,
+            stopped, failure: str | None, deadline: float, protocol: str,
+            *, finalize=None, wait_for_native_exit: bool = False) -> dict:
+    """The one cleanup owner: terminate, reap, record exit status, restore
+    settings, run protocol evaluator (if supplied) and write launch-receipt.json."""
+    cleanup = {"started": game is not None, "terminated": False, "reaped": False}
+    try:
+        if game:
+            rc = game.poll()
+            terminated_by_owner = False
+            if rc is None and wait_for_native_exit and not stopped():
+                try:
+                    rc = game.wait(timeout=max(0, min(0.5, deadline - time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    rc = game.poll()
+            if rc is None:
+                terminated_by_owner = True
+                game.terminate()
+                try:
+                    rc = game.wait(timeout=max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    game.kill()
+                    rc = game.wait(timeout=max(0, min(2, deadline - time.monotonic())))
+                if rc is None:
+                    rc = game.poll()
+            cleanup["terminated_by_owner"] = terminated_by_owner
+            cleanup["exit_code"] = rc
+            cleanup["signal"] = (-rc if isinstance(rc, int) and rc < 0 else None)
+            cleanup["terminated"] = game.poll() is not None
+            cleanup["reaped"] = cleanup["terminated"]
+        else:
+            cleanup["terminated"] = True
+        if cleanup["terminated"]:
+            receipt["settings"] = _restore_settings(settings, before)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        cleanup["reason"] = str(error)
+    receipt.update(cleanup=cleanup,
+                   failure=f"{protocol} cancelled" if stopped() else failure)
+    if finalize is not None:
+        finalize(receipt)
+    else:
+        receipt["ok"] = bool(receipt.get("observed", False) and cleanup["reaped"] and
+                             (receipt["settings"] or {}).get("restored") is True and
+                             receipt["failure"] is None)
+    with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
+        json.dump(receipt, file, indent=2, sort_keys=True)
+    return receipt
+
+
+def _run_monitored(prepared: dict, request: dict, directory: Path, *,
+                   executable: Path, library: Path, duration: float,
+                   lease_fds: tuple[int, ...], display_env: dict, cancelled,
+                   protocol: str, env_var: tuple[str, str], receipt_extra: dict,
+                   require_placement_for_lsof: bool, complete_fn,
+                   on_incomplete=None, finalize=None, native_exit: bool = False) -> dict:
+    """Shared direct-launch monitor/cleanup lifecycle for GL capture & Metal live."""
+    deadline = time.monotonic() + duration
+    executable = executable.resolve()
+    library = library.resolve()
+    display = request["display"]
+    if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
+        raise LaunchError(f"{protocol} requires the bounded background display session")
+    _verify_identities(request, prepared, executable, library, display, protocol)
+    command = _display_command(display)
     env = dict(os.environ, **display_env)
     env.update(request["environment"])
     env["DYLD_INSERT_LIBRARIES"] += ":" + str(library)
-    env["EU4_GL_CAPTURE_REQUEST"] = str(directory / "request.json")
+    env[env_var[0]] = env_var[1]
     settings = Path(request["settings_path"])
     before = settings.read_bytes() if settings.is_file() else None
-    receipt = dict(prepared, request_sha256=sha256_bytes(request_bytes), window_probes=[],
-                   settings=None, observed=False, loaded=False)
+    receipt = dict(prepared, window_probes=[], settings=None, isolated=False,
+                   loaded=False, **receipt_extra)
+    complete = lambda placed: complete_fn(receipt, placed)
     stopping = False
 
     def cancel(_signum, _frame):
@@ -252,77 +437,308 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
     previous = signal.signal(signal.SIGTERM, cancel) if cancelled is None else None
     stopped = cancelled if cancelled is not None else lambda: stopping
     game = None
-    failure = None
+    failure, done = None, False
     try:
         with (directory / "game.stdout").open("xb") as stdout, \
                 (directory / "game.stderr").open("xb") as stderr:
             if stopped() or deadline - time.monotonic() <= 10:
-                raise LaunchError("capture cancelled or expired before launch")
+                raise LaunchError(f"{protocol} cancelled or expired before launch")
             game = subprocess.Popen([str(executable)], cwd=executable.parent, env=env,
                                     stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
                                     pass_fds=lease_fds, start_new_session=True)
         receipt["pid"] = game.pid
-        observation = directory / "observation.json"
-        placed = False
-        while not stopped() and game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
-            result = process.run(command + ["--pid", str(game.pid)], timeout=min(remaining - 10, 2),
-                                 handle_sigterm=False)
-            sample = json.loads(result.stdout)
-            receipt["window_probes"].append(sample)
-            checks = sample.get("checks", {})
-            # A contained window can still be resizing on its first appearance.
-            if checks.get("foreground") is not True or checks.get("display") is not True or \
-                    (sample.get("window_count") and (checks.get("containment") is not True or
-                                                     checks.get("one_window") is not True)) or \
-                    (placed and sample.get("ok") is not True):
-                raise LaunchError("actual game window isolation failed")
-            placed = sample.get("ok") is True
-            if placed and not receipt["loaded"] and not stopped() and (remaining := deadline - time.monotonic()) > 10:
-                maps = process.run(["/usr/sbin/lsof", "-a", "-p", str(game.pid), "-d", "txt", "-Fn"],
-                                   timeout=min(remaining - 10, 2), handle_sigterm=False)
-                receipt["loaded"] = all("n" + path in maps.stdout.splitlines() for path in
-                    (str(library), display["placement_library"], display["isolation_library"]))
-            if observation.is_file() and placed and receipt["loaded"]:
-                try:
-                    native = json.loads(observation.read_bytes())
-                except ValueError:
-                    native = {}
-                identity = native.get("process", {})
-                if native.get("pid") == game.pid and identity.get("library_sha256") == \
-                        prepared["library"]["sha256"]:
-                    receipt["observed"] = True
-                    break
-            time.sleep(0.25)
-        if not receipt["observed"]:
-            raise LaunchError("capture did not finalize with verified isolation and loaded libraries")
+        done = _probe_loop(
+            game, command, receipt, deadline, stopped,
+            [str(library), display["placement_library"], display["isolation_library"]],
+            complete, require_placement_for_lsof=require_placement_for_lsof)
+        if not done and on_incomplete is not None:
+            on_incomplete(receipt, stopped())
     except (OSError, ValueError, TimeoutError, LaunchError) as error:
         failure = str(error)
     finally:
         try:
-            cleanup = {"started": game is not None, "terminated": False, "reaped": False}
-            try:
-                if game and game.poll() is None:
-                    game.terminate()
-                    try:
-                        game.wait(timeout=max(0, min(TERMINATION_GRACE, deadline - time.monotonic())))
-                    except subprocess.TimeoutExpired:
-                        game.kill()
-                        game.wait(timeout=max(0, min(2, deadline - time.monotonic())))
-                cleanup["terminated"] = game is None or game.poll() is not None
-                cleanup["reaped"] = game is not None and cleanup["terminated"]
-                if cleanup["terminated"]:
-                    receipt["settings"] = _restore_settings(settings, before)
-            except (OSError, subprocess.TimeoutExpired) as error:
-                cleanup["reason"] = str(error)
-            receipt.update(cleanup=cleanup, failure="capture cancelled" if stopped() else failure)
-            receipt["ok"] = (receipt["observed"] and cleanup["reaped"] and
-                             (receipt["settings"] or {}).get("restored") is True and receipt["failure"] is None)
-            with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
-                json.dump(receipt, file, indent=2, sort_keys=True)
+            _settle(directory, game, settings, before, receipt, stopped, failure,
+                    deadline, protocol, finalize=finalize,
+                    wait_for_native_exit=native_exit and done and failure is None)
         finally:
             if previous is not None:
                 signal.signal(signal.SIGTERM, previous)
     return receipt
+
+
+def run_capture(request: dict, directory: Path, *, executable: Path, library: Path,
+                duration: float, lease_fds: tuple[int, ...], display_env: dict, cancelled=None) -> dict:
+    """Run one prepared rendering acquisition inside an operator-held display lease."""
+    directory = Path(directory).resolve(strict=True)
+    admit_output(directory / "launch-receipt.json")
+    blobs = directory / "blobs"
+    if {member.name for member in directory.iterdir()} != {"request.json", "blobs"} or \
+            blobs.is_symlink() or not blobs.is_dir() or any(blobs.iterdir()):
+        raise LaunchError("capture requires a fresh prepared request directory")
+    request_bytes = admitted_output_file(directory / "request.json", directory).read_bytes()
+    prepared = json.loads(request_bytes)
+    observation = directory / "observation.json"
+
+    def complete(receipt: dict, placed: bool) -> bool:
+        if not (placed and receipt["loaded"] and observation.is_file()):
+            return False
+        try:
+            native = json.loads(observation.read_bytes())
+        except ValueError:
+            return False
+        identity = native.get("process", {})
+        if native.get("pid") == receipt["pid"] and identity.get("library_sha256") == \
+                prepared["library"]["sha256"]:
+            receipt["observed"] = True
+            return True
+        return False
+
+    def on_incomplete(_receipt: dict, _is_stopped: bool) -> None:
+        raise LaunchError("capture did not finalize with verified isolation and loaded libraries")
+
+    return _run_monitored(
+        prepared, request, directory, executable=executable, library=library,
+        duration=duration, lease_fds=lease_fds, display_env=display_env,
+        cancelled=cancelled, protocol="capture",
+        env_var=("EU4_GL_CAPTURE_REQUEST", str(directory / "request.json")),
+        receipt_extra={"request_sha256": sha256_bytes(request_bytes), "observed": False},
+        require_placement_for_lsof=True, complete_fn=complete, on_incomplete=on_incomplete)
+
+
+def _metal_live_config(report_path: Path, prepared: dict) -> dict:
+    """The minimal initialization-only EU4_METAL_LIVE_CONFIG request."""
+    return {
+        "schema": "eu4-metal-live/v1",
+        "report_path": str(report_path),
+        "executable_sha256": prepared["executable"]["sha256"],
+        "library_sha256": prepared["library"]["sha256"],
+    }
+
+
+def read_metal_report(report_path: Path, pid: int | None, prepared: dict,
+                      config_sha256: str) -> dict | None:
+    if not report_path.is_file():
+        return None
+    try:
+        native = json.loads(report_path.read_bytes())
+    except ValueError:
+        return None
+    if not isinstance(native, dict):
+        return None
+    if native.get("schema") != "eu4-metal-live-report/v1":
+        return None
+    if pid is not None and native.get("pid") != pid:
+        return None
+    if native.get("request_sha256") != config_sha256 or \
+            native.get("executable_sha256") != prepared["executable"]["sha256"] or \
+            native.get("library_sha256") != prepared["library"]["sha256"]:
+        return None
+    return native
+
+
+def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
+                     boundary_rva: str | None) -> bool:
+    events = report.get("events")
+    if not isinstance(events, list) or not events or not all(
+            isinstance(e, dict) and isinstance(e.get("kind"), str) for e in events):
+        return False
+    kinds = [e["kind"] for e in events]
+    req = ("shim_installed", "window_created", "handoff_ok", "init_success")
+    cursor = -1
+    for step in req:
+        pos = next((i for i, k in enumerate(kinds) if i > cursor and k == step), None)
+        if pos is None:
+            return False
+        cursor = pos
+    tail = events[cursor + 1:]
+    tail_kinds = [e["kind"] for e in tail]
+    if expect_status == "stopped":
+        if "shutdown_entered" in tail_kinds or "shutdown_completed" in tail_kinds:
+            return False
+        try:
+            rva_int = int(boundary_rva, 16) if isinstance(boundary_rva, str) else None
+        except ValueError:
+            rva_int = None
+        return rva_int is not None and any(
+            e["kind"] == "expected_unsupported_engine_boundary" and
+            e.get("symbol") == boundary and
+            isinstance(e.get("rva"), int) and not isinstance(e.get("rva"), bool) and
+            e["rva"] == rva_int
+            for e in tail)
+    if expect_status == "shutdown":
+        s_in = next((i for i, k in enumerate(tail_kinds) if k == "shutdown_entered"), None)
+        s_out = next((i for i, k in enumerate(tail_kinds) if k == "shutdown_completed"), None)
+        return s_in is not None and s_out is not None and s_in < s_out
+    return "shutdown_entered" not in tail_kinds and "shutdown_completed" not in tail_kinds and \
+        "expected_unsupported_engine_boundary" not in tail_kinds
+
+
+# Independently read pinned GetDefault* descriptors and retained CPU conversions.
+# Words are little endian on both supported host architectures.
+def _words_hex(*words: int) -> str:
+    return struct.pack(f"<{len(words)}I", *words).hex()
+
+
+_DEFAULT_DESCRIPTORS = [
+    _words_hex(0, 1, 0, 0, 1, 0, 0, 15, 6),
+    _words_hex(1, 1, 3, 0, 0xffffffff, 0xffffffff, 0, 0, 0, 7),
+    _words_hex(2, 2, 0, 0, 0, 0) + "0000",
+]
+_DEFAULT_SNAPSHOTS = _words_hex(
+    0, 1, 0, 0x8006, 1, 0, 0x8006, 0x206, 0x01010101,
+    0x101, 0x203, 0, 0xffffffff, 0xffffffff, 0x207, 0x1e00, 0x1e00, 0x1e00,
+    0x405, 0x1b02, 0x900, 0x100,
+)
+
+
+def _init_witness_ok(witness) -> bool:
+    if not isinstance(witness, dict):
+        return False
+    identities = (("master_ptr", "master_self_ptr", "global_master_ptr"),
+                  ("adapter_ptr", "owner_ptr"),
+                  ("layer_device_ptr", "backend_device_ptr", "queue_device_ptr"),
+                  ("native_depth_ptr",), ("fallback_ptr",))
+    for key, *peers in identities:
+        ptr = witness.get(key)
+        if not isinstance(ptr, str) or re.fullmatch(r"0x[1-9a-f][0-9a-f]{0,15}", ptr) is None or \
+                any(witness.get(peer) != ptr for peer in peers):
+            return False
+    index = witness.get("fallback_index")
+    texture = witness.get("fallback_texture")
+    return (type(index) is int and 0 <= index < 0xffffffff and
+            texture == [4, 4, 1, 80] and all(type(value) is int for value in texture) and
+            witness.get("caps_hex") in ("0020000001010100000000", "0040000001010100000000") and
+            witness.get("descriptors_hex") == _DEFAULT_DESCRIPTORS and
+            witness.get("snapshots_hex") == _DEFAULT_SNAPSHOTS)
+
+
+def evaluate_metal_acceptance(prepared: dict, launch: dict,
+                              report: dict | None, *,
+                              request_sha256: str | None = None,
+                              config_sha256: str | None = None,
+                              historical_report: bool = False) -> tuple[bool, str, list[str]]:
+    """The one Metal initialization acceptance predicate shared by live launch
+    settlement and cold offline directory verification."""
+    problems: list[str] = []
+    cleanup = launch.get("cleanup") or {}
+    by_owner = cleanup.get("terminated_by_owner") is True
+    rc, sig = cleanup.get("exit_code"), cleanup.get("signal")
+
+    if launch.get("failure") == "metal live cancelled":
+        return False, "cancelled", ["metal live cancelled"]
+    if sig is not None and (not by_owner or sig != signal.SIGTERM):
+        return False, "crash", [f"subprocess crashed with signal {sig}"]
+    if report is None:
+        return False, "missing_report", ["no valid identity-bound native report was observed"]
+
+    status, phase = report.get("status", ""), report.get("phase")
+    b_kind, b_disp = report.get("boundary_kind"), report.get("boundary_disposition")
+    b_name, b_rva = report.get("boundary"), report.get("boundary_rva")
+    flags = {k: report.get(k) is True for k in (
+        "executable_identity_verified", "init_attempted", "init_succeeded",
+        "handoff_verified", "context_active", "shutdown_entered", "shutdown_completed")}
+    if status in ("failed", "installed") or b_kind in ("shim_failed", "patch_failed"):
+        return False, b_kind or "failed", [f"shim failed at {b_kind or status}: {b_name}"]
+    for kinds, counters in (
+        (("prohibited_gl_dependency", "gl_trap"), ("prohibited_gl_count", "gl_trap_count")),
+        (("engine_invariant_failure",), ("invariant_failure_count",)),
+        (("premature_stop",), ("premature_stop_count",)),
+    ):
+        if b_kind in kinds or any(type(report.get(key)) is not int or report[key] != 0 for key in counters):
+            outcome = kinds[0]
+            if outcome == "prohibited_gl_dependency" and not launch.get("isolated") and not flags["init_succeeded"]:
+                outcome = "pre_window_diagnostic_stop"
+            return False, outcome, [f"{kinds[0]} at {b_name}"]
+    natural = not by_owner and sig is None and type(rc) is int and rc == 0
+    external = by_owner and type(rc) is int and ((rc, sig) in ((0, None), (-signal.SIGTERM, signal.SIGTERM)))
+    if not (external if status == "initialized" else natural or external):
+        return False, "unexpected_exit", [f"unexpected or missing process termination status {rc!r}"]
+
+    pid = _pos_int(launch.get("pid"))
+    if pid is None or report.get("pid") != pid:
+        problems.append("launch receipt and report do not establish a matching positive integer pid")
+    verify_launch_receipt(
+        launch, prepared,
+        request_sha256 if request_sha256 is not None else launch.get("request_sha256", ""),
+        pid, problems, require_observed=False, require_placed=True,
+        config_sha256=config_sha256 if config_sha256 is not None else launch.get("config_sha256"))
+    for key, msg in (("executable_identity_verified", "pinned executable identity verification is false"),
+                     ("init_attempted", "initialization attempt was not recorded"),
+                     ("init_succeeded", "initialization did not succeed"),
+                     ("handoff_verified", "window CAMetalLayer handoff was not verified")):
+        if not flags[key]:
+            problems.append(msg)
+    if not historical_report and not _init_witness_ok(report.get("init_witness")):
+        problems.append("native initialization witness is missing or invalid")
+
+    active = flags["context_active"] and not flags["shutdown_entered"] and not flags["shutdown_completed"]
+    actual_rva = b_rva.lower() if isinstance(b_rva, str) else None
+    if status == "stopped" and active and natural and phase == "after_init" and \
+            b_kind == "expected_unsupported_engine_boundary":
+        outcome = "continuation"
+        expected_rva = ADMITTED_METAL_BOUNDARIES.get(b_name) if isinstance(b_name, str) else None
+        if b_disp != b_kind or expected_rva is None or actual_rva != expected_rva:
+            problems.append(f"unadmitted continuation boundary {b_name!r} ({b_rva!r}, {b_disp!r})")
+    elif status == "shutdown" and natural and flags["shutdown_entered"] and flags["shutdown_completed"] and \
+            not flags["context_active"] and b_kind is None and b_name is None:
+        outcome = "shutdown"
+    elif status == "initialized" and active and external and b_kind is None:
+        outcome = "bounded_init"
+    else:
+        problems.append(f"unadmitted Metal initialization outcome (status={status!r}, boundary_kind={b_kind!r})")
+        return False, "init_or_guard_failed", problems
+    if not _metal_events_ok(report, status, b_name, actual_rva):
+        problems.append(f"native milestone event order does not witness {outcome}")
+    return not problems, f"{'rejected' if problems else 'accepted'}_{outcome}", problems
+
+
+def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable: Path,
+                   library: Path, duration: float, lease_fds: tuple[int, ...],
+                   display_env: dict, cancelled=None) -> dict:
+    """Run one bounded exclusive-Metal live session (`mode == 'metal-live'`),
+    retaining request, native config, report, and launch receipt."""
+    directory = Path(directory).resolve(strict=True)
+    admit_output(directory / "launch-receipt.json")
+    existing = {m.name for m in directory.iterdir()}
+    if not existing.issubset({"request.json"}):
+        raise LaunchError("metal live requires a fresh output directory")
+    if not lease_fds or not 1 <= duration <= 120 or display_env.get("EU4_DISPLAY_MODE") != "background":
+        raise LaunchError("metal live requires the bounded background display session")
+    req_path = directory / "request.json"
+    if req_path.is_file():
+        request_bytes = admitted_output_file(req_path, directory).read_bytes()
+    else:
+        request_bytes = (json.dumps(prepared, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        with req_path.open("xb") as file:
+            file.write(request_bytes)
+    req_sha = sha256_bytes(request_bytes)
+    report_path = directory / "milestone-report.json"
+    config = _metal_live_config(report_path, prepared)
+    config_bytes = (json.dumps(config, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    config_path = directory / "metal-live-config.json"
+    with config_path.open("xb") as file:
+        file.write(config_bytes)
+    config_sha = sha256_bytes(config_bytes)
+
+    def complete(receipt: dict, _placed: bool) -> bool:
+        native = read_metal_report(report_path, receipt.get("pid"), prepared, config_sha)
+        return native is not None and (native.get("status") in ("stopped", "shutdown") or
+                                       native.get("boundary_kind") in ("shim_failed", "patch_failed"))
+
+    def settle_metal(receipt: dict) -> None:
+        native = read_metal_report(report_path, receipt.get("pid"), prepared, config_sha)
+        accepted, outcome, problems = evaluate_metal_acceptance(prepared, receipt, native)
+        receipt.update(ok=accepted,
+                       protocol_outcome=outcome, problems=problems)
+
+    return _run_monitored(
+        prepared, request, directory, executable=executable, library=library,
+        duration=duration, lease_fds=lease_fds, display_env=display_env,
+        cancelled=cancelled, protocol="metal live",
+        env_var=("EU4_METAL_LIVE_CONFIG", str(config_path)),
+        receipt_extra={"request_sha256": req_sha, "config_sha256": config_sha,
+                       "protocol_outcome": None, "problems": []},
+        require_placement_for_lsof=False, complete_fn=complete, finalize=settle_metal, native_exit=True)
 
 
 def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:

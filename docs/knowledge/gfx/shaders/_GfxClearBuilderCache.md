@@ -7,7 +7,7 @@ source_batch: `gfx-batch-00043.zip`
 static_status: `success`
 decomp_status: `success`
 semantic_status: `reconstructed`
-migration_role: `undetermined`
+migration_role: `unreachable`
 
 ## ABI
 
@@ -24,8 +24,7 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 
 ## Uncertainties
 
-- Replacing this function also means replacing the GL or SDL-GL effect it performs. A CPU-side store that feeds that effect is not optional.
-- Runtime execution of every branch is `unknown` unless a record is named below.
+- **E.3a disposition**: `unreachable` (and pure CPU). `x86_64` disassembly of `ClearGLSLBuilderCache` (`0x1015efeaf`) clears `locDefines` via `std::__1::basic_string::assign("")` with zero GL/GLEW calls, and complete `__TEXT,__text` / `__DATA` scans find zero `e8`/`e9`/pointer callers in the binary.
 
 ## Behavior
 
