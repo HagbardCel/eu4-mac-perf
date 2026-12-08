@@ -213,6 +213,32 @@ transactions now fail. Host startup checks inventory availability before
 initializer-order disassembly and verification output are retained under
 `$EU4_EVIDENCE_ROOT/research/e3a-dispatch-live-460s01ip`. The corrected dylib was then evaluated in the separate acceptance run below.
 
+## Deployment initializer order
+
+The accepted deployment dylib's `__TEXT,__init_offsets` lists exactly two
+module initializers: the attributed `eu4_live_constructor` and
+`__GLOBAL__sub_I_eu4_metal_live.mm`, in that order. The attributed
+constructor therefore still precedes the C++ global initializer; the
+corrected inventory survives because its accessor owns first-use
+initialization.
+
+The global initializer itself only registers
+`(anonymous namespace)::LiveRuntime::~LiveRuntime` for `g_rt` through
+`__cxa_atexit`; it writes no global. `g_rt` is zero-filled `__DATA,__bss`
+storage whose default member initializers are all constant, so the object
+needs no dynamic initialization. The other constructor-accessed globals
+(`g_request`, `g_identity`, `g_report_lock`, `g_stopping`) are likewise
+constant-initialized, and the function-local inventory carries the compiler's
+first-use guard (`__ZGVZ14eu4_live_sitesE5sites`). No object read by the
+constructor has an unexecuted dynamic initializer. The `EU4_LIVE_TESTING`
+constructor assertion therefore remains a host regression control, not a
+deployment dependency.
+
+The x86-64 deployment probe in [tests/test_live.py](../../../tests/test_live.py)
+loads the built dylib and reads the exported `eu4_live_sites()` inventory:
+`114` rows, `70` binary patch sites, `44` interposition traps, every binary
+RVA nonzero and every trap RVA zero.
+
 ## Accepted authentic initialization on the corrected artifact
 
 The operator-authorized 30-second bound ran the pinned executable with the
@@ -248,3 +274,8 @@ and independent cold check are retained under
 | Process-owner launch receipt | `66b9c20c0f45571db92c817e5f6716370bc22fce00172ec39524f1647030ebd8` |
 | Settings restoration | `5471b9202caa64ec63e735f7807e7ad266b9eddf3cad18712a916f273fe05ebd` |
 | Cold current-artifact verification | `8c3862ca5e54a5fe0ff5281f961c1b5d3cef9491d6bf532764f9fbe996ec9284` |
+
+The final review corrections that follow this acceptance are test-only: the
+native host controls, the deployment inventory probe and documentation changed,
+while the deployment dylib and linker map retain the digests recorded above.
+The acceptance therefore remains applicable to the current head.

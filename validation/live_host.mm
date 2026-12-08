@@ -435,6 +435,21 @@ void control_settings_walk() {
     if (g_failures == base) pass(c);
 }
 
+enum class Invoke : uint8_t { NoArg, Pointer, Splash, Reset };
+
+// Replacement wrappers keep their engine signatures; only the ordinary
+// fail-stop guards are entered through the no-argument form.
+void invoke_site(const Eu4LiveSite *site, void *arg, Invoke how) {
+    switch (how) {
+        case Invoke::NoArg: site->wrapper(); break;
+        case Invoke::Pointer: reinterpret_cast<void (*)(void *)>(site->wrapper)(arg); break;
+        case Invoke::Splash:
+            (void)reinterpret_cast<void *(*)(void *, int, uint32_t)>(site->wrapper)(arg, 0, 0);
+            break;
+        case Invoke::Reset: (void)reinterpret_cast<int (*)(void *)>(site->wrapper)(arg); break;
+    }
+}
+
 void control_site_table_guards_and_hardening() {
     const char *c = "site_table_guards_and_hardening";
     const int base = g_failures;
@@ -470,32 +485,39 @@ void control_site_table_guards_and_hardening() {
     if (fd >= 0) close(fd);
 
     const Eu4LiveSite *vb = find_site(sites, count, "_GfxCreateVertexBuffer");
-    const Eu4LiveSite *d_depth = find_site(sites, count, "_GfxDestroyDepthStencilState");
-    eu4_live_test_set_state(true, true, true, rpath);
-    eu4_live_test_set_stop_terminate(stop_hook);
-    g_stop_caught = 0;
-    if (setjmp(g_stop_jmp) == 0) reinterpret_cast<void (*)(void *)>(d_depth->wrapper)(nullptr);
-    check(g_stop_caught == 0, c, "_GfxDestroyDepthStencilState(nullptr) must be null-safe");
-
     void *unmapped = reinterpret_cast<void *>(0x100);
     uint8_t foreign_hdr[16] = {};
-    const struct { const char *sym; bool init_ok; void *arg; const char *kind, *phase; } stop_cases[] = {
-        {"_GfxDestroyDepthStencilState", true, foreign_hdr, "expected_unsupported_engine_boundary", "after_init"},
-        {"_GfxCreateVertexBuffer", false, nullptr, "premature_stop", "before_init"},
-        {"_GfxCreateVertexBuffer", true, nullptr, "expected_unsupported_engine_boundary", "after_init"},
-        {"_SDL_GL_SwapWindow_REAL", true, nullptr, "prohibited_gl_dependency", "after_init"},
-        {"_SDL_CreateRenderer_REAL", true, nullptr, "prohibited_gl_dependency", "after_init"},
-        {"SDL_CreateRenderer splash callsite", true, foreign_hdr, "engine_invariant_failure", "after_init"},
-        {"glGetString", true, nullptr, "gl_trap", "after_init"},
-        {"_GfxShutdown", true, unmapped, "engine_invariant_failure", "after_init"},
-        {"_GfxReset", true, unmapped, "engine_invariant_failure", "after_init"},
+    // All three default-state destroy wrappers share one implementation:
+    // null returns safely and a foreign header stops at the unsupported boundary.
+    for (int i = 0; i < count; ++i) {
+        if (std::strcmp(sites[i].kind ? sites[i].kind : "", "destroy_guard") != 0) continue;
+        eu4_live_test_set_state(true, true, true, rpath);
+        eu4_live_test_set_stop_terminate(stop_hook);
+        g_stop_caught = 0;
+        if (setjmp(g_stop_jmp) == 0) invoke_site(&sites[i], nullptr, Invoke::Pointer);
+        check(g_stop_caught == 0, c, sites[i].symbol);
+        NSDictionary *j = catch_stop(true, true, true, rpath,
+                                     [&] { invoke_site(&sites[i], foreign_hdr, Invoke::Pointer); });
+        check(j != nil && [j[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
+                  [j[@"phase"] isEqual:@"after_init"], c, sites[i].symbol);
+    }
+
+    const struct {
+        const char *sym; bool init_ok; void *arg; Invoke how; const char *kind, *phase;
+    } stop_cases[] = {
+        {"_GfxCreateVertexBuffer", false, nullptr, Invoke::NoArg, "premature_stop", "before_init"},
+        {"_GfxCreateVertexBuffer", true, nullptr, Invoke::NoArg, "expected_unsupported_engine_boundary", "after_init"},
+        {"_SDL_GL_SwapWindow_REAL", true, nullptr, Invoke::NoArg, "prohibited_gl_dependency", "after_init"},
+        {"_SDL_CreateRenderer_REAL", true, nullptr, Invoke::NoArg, "prohibited_gl_dependency", "after_init"},
+        {"SDL_CreateRenderer splash callsite", true, foreign_hdr, Invoke::Splash, "engine_invariant_failure", "after_init"},
+        {"glGetString", true, nullptr, Invoke::NoArg, "gl_trap", "after_init"},
+        {"_GfxShutdown", true, unmapped, Invoke::Pointer, "engine_invariant_failure", "after_init"},
+        {"_GfxReset", true, unmapped, Invoke::Reset, "engine_invariant_failure", "after_init"},
     };
     for (const auto &sc : stop_cases) {
         const Eu4LiveSite *s = find_site(sites, count, sc.sym);
-        NSDictionary *j = catch_stop(sc.init_ok, sc.init_ok, sc.init_ok, rpath, [&] {
-            if (sc.arg) reinterpret_cast<void (*)(void *)>(s->wrapper)(sc.arg);
-            else s->wrapper();
-        });
+        NSDictionary *j = catch_stop(sc.init_ok, sc.init_ok, sc.init_ok, rpath,
+                                     [&] { invoke_site(s, sc.arg, sc.how); });
         check(j != nil && [j[@"boundary_kind"] isEqual:@(sc.kind)] && [j[@"phase"] isEqual:@(sc.phase)],
               c, sc.sym);
     }
@@ -509,12 +531,21 @@ void control_site_table_guards_and_hardening() {
           c, "R6 terminal report publication failure must exit with status 1");
 
     for (int i = 0; i < count; ++i) {
-        std::string k = sites[i].kind ? sites[i].kind : "";
-        if (k != "guard" && k != "gl_trap") continue;
-        NSDictionary *j = catch_stop(false, false, false, rpath, [&] { sites[i].wrapper(); });
+        const char *kind = sites[i].kind ? sites[i].kind : "";
+        if (std::strcmp(kind, "guard") != 0 && std::strcmp(kind, "gl_trap") != 0) continue;
+        const char *expected =
+            std::strcmp(kind, "gl_trap") == 0 ? "gl_trap"
+            : (sites[i].disposition != nullptr &&
+               std::strcmp(sites[i].disposition, "prohibited_gl_dependency") == 0)
+                  ? "prohibited_gl_dependency"
+                  : "premature_stop";
+        NSDictionary *j = catch_stop(false, false, false, rpath,
+                                     [&] { invoke_site(&sites[i], nullptr, Invoke::NoArg); });
         check(j != nil && [j[@"schema"] isEqual:@"eu4-metal-live-report/v1"] &&
-                  [j[@"status"] isEqual:@"stopped"] && [j[@"boundary"] isEqual:@(sites[i].symbol)],
-              c, "guard/trap JSON report mismatch");
+                  [j[@"status"] isEqual:@"stopped"] && [j[@"boundary"] isEqual:@(sites[i].symbol)] &&
+                  [j[@"phase"] isEqual:@"before_init"] &&
+                  [j[@"boundary_kind"] isEqual:@(expected)],
+              c, sites[i].symbol);
     }
     std::remove(rpath);
     if (g_failures == base) pass(c);

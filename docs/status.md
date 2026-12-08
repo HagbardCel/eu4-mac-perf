@@ -14,21 +14,34 @@ default-state and reset semantics. The [dispatch audit](knowledge/gfx/e0d-live-p
 covers all 70 binary windows. The [acquisition record](knowledge/gfx/e3-exclusive-live-boundary.md#e3-14-resolution-and-retained-authentic-observation)
 states the scope of the earlier authentic run and the witness now required.
 
-- Native initialization controls ran on ARM64 (183 checks), under ARM64
-  AddressSanitizer with stack-use-after-return detection (183), and on
-  x86-64 under Rosetta (187). Both independent blend-byte mutations failed
-  the host oracle. The native fallback allocation-refusal and descriptor
-  rejection controls each allowed a retry without consuming a texture index.
+- Native initialization controls ran on ARM64 (187 checks), under ARM64
+  AddressSanitizer with stack-use-after-return detection (187), and on
+  x86-64 under Rosetta (191). The controls invoke splash, reset, shutdown and
+  destroy replacements through their declared signatures, assert the
+  inventory-derived `premature_stop`/`prohibited_gl_dependency`/`gl_trap`
+  classification for every ordinary guard and GL trap, and exercise null and
+  foreign-header destruction for all three default-state destroy wrappers.
+  Both independent blend-byte mutations failed the host oracle. The native
+  fallback allocation-refusal and descriptor rejection controls each allowed
+  a retry without consuming a texture index.
 - Canonical x86-64 deployment dylib SHA-256
   `d21ef3b4be49f8c98af178b4a1cbebed31b1ae4a4e9c7d7cca249231f98ad5b7`.
   Linker map SHA-256
   `e040f8486012afa80fab39f56572382b28857cff7907a683712538d29c661776`.
-  Interposition and executable-identity controls used that dylib.
+  Interposition, executable-identity and exported-inventory controls used that
+  dylib; the loaded artifact reports `114` rows, `70` binary patch sites and
+  `44` interposition traps.
 - The development gate ran all 149 Python tests with Ghidra/JDK provisioned
   and all 10 DSH integration tests.
-- The previous reported independent renderer qualification was 14/14 exact.
-  Its compiled source closure is byte-identical to the reviewed revision.
-  It never executes the live initialization seam.
+- The previous independent renderer qualification was 14/14 exact. It compiled
+  the trusted host and adapter from the validator checkout and only the
+  candidate backend and engine sources; that candidate closure is
+  byte-identical to the qualified revision. The current development
+  `renderer/adapter_metal.mm` is outside that closure: its relocation of the
+  submission helper and its nil-command refusal are exercised by the
+  development `eu4-metal-host` rendering tests, and the nil branch is a
+  defensive refusal that is not separately forced. The result never executes
+  the live initialization seam, which the authentic observation covers.
 - The `ca1e129a` run cold-verifies with `--current` as
   `accepted_continuation` at `_GfxCreateDepthStencilState`
   (RVA `0x15e9d61`, return RVA `0x149aed6`). The
@@ -37,8 +50,9 @@ states the scope of the earlier authentic run and the witness now required.
   `6efe060a` run and intervening diagnostic stops remain scoped to their
   original artifacts. E.3b and E.3c remain gated.
 
-Measured census is **42,725 maintained LOC**, or **+4,006** over `e2e6b1d5`.
-The [budget exception](budget.md#stage-e3a-census) remains open.
+Measured census is **42,782 maintained LOC**, or **+4,063** over `e2e6b1d5`.
+The [budget exception](budget.md#stage-e3a-census) remains open and **not
+granted**.
 
 ## Stage E.2a incremental Metal lifecycle and clear
 

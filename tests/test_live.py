@@ -93,7 +93,7 @@ class LiveMetalTests(unittest.TestCase):
         if x86_host.is_file():
             self._assert_host_passes([str(x86_host)])
 
-    def test_gl_interpose_and_identity_gate_x86_64(self):
+    def test_gl_interpose_identity_and_inventory_x86_64(self):
         dylib = capture.DEFAULT_METAL_LIBRARY
         if not dylib.is_file():
             self.skipTest(f"live dylib is not built: {dylib}")
@@ -118,6 +118,32 @@ class LiveMetalTests(unittest.TestCase):
                                                   "DYLD_INSERT_LIBRARIES": str(dylib)},
                                  capture_output=True, text=True, timeout=30)
         self.assertEqual((trapped.returncode, trapped.stdout), (0, "BEFORE\n"), trapped.stderr)
+
+        probe_src, probe_exe = scratch / "inventory_probe.cpp", scratch / "inventory_probe"
+        probe_src.write_text(
+            "#include <cstdio>\n#include <cstring>\n#include <dlfcn.h>\n"
+            "#include \"live/live_patch.h\"\n"
+            "int main(int argc, char **argv) {\n"
+            "  void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);\n"
+            "  if (lib == nullptr) { std::fprintf(stderr, \"%s\\n\", dlerror()); return 1; }\n"
+            "  auto sites = reinterpret_cast<const Eu4LiveSite *(*)(int *)>("
+            "dlsym(lib, \"eu4_live_sites\"));\n"
+            "  if (sites == nullptr) return 2;\n"
+            "  int count = 0, binary = 0, traps = 0, bad = 0;\n"
+            "  const Eu4LiveSite *table = sites(&count);\n"
+            "  for (int i = 0; i < count; ++i) {\n"
+            "    const bool trap = std::strcmp(table[i].kind, \"gl_trap\") == 0;\n"
+            "    if (trap) ++traps; else ++binary;\n"
+            "    if ((table[i].rva == 0) != trap || table[i].wrapper == nullptr) ++bad;\n"
+            "  }\n"
+            "  std::printf(\"%d %d %d %d\\n\", count, binary, traps, bad);\n"
+            "  return 0;\n}\n")
+        subprocess.run(["clang++", "-arch", "x86_64", "-I", str(support.REPO_ROOT / "renderer"),
+                        str(probe_src), "-o", str(probe_exe)], check=True)
+        inventory = subprocess.run([str(probe_exe), str(dylib)],
+                                   capture_output=True, text=True, timeout=30)
+        self.assertEqual((inventory.returncode, inventory.stdout), (0, "114 70 44 0\n"),
+                         inventory.stderr)
 
         cfg, exe_sha = scratch / "req.json", sha256_file(exe)
         for rep_path, expect_exe, msg_frag in (

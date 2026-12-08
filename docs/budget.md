@@ -574,7 +574,68 @@ The resulting census is **42,708 maintained LOC**, **+3,989** over
 `e2e6b1d5` and **1,204** above the working consolidation ceiling.
 
 The constructor-order correction adds 43 and removes 29 live source lines
-and adds 3 native host control lines. Maintained source is **42,725 LOC**,
+and adds 3 native host control lines. Maintained source was **42,725 LOC**,
 **+4,006** over the E.3a base and **1,221** above the working consolidation
 ceiling. The diagnosis and its qualification limits are recorded in the
 [exclusive startup dossier](knowledge/gfx/e3-exclusive-live-boundary.md#diagnostic-run-and-dispatch-cause).
+
+The final review corrections add 84 and remove 27 maintained lines. The native
+host control grows by 31 lines for typed replacement dispatch and
+inventory-derived classification; the deployment probe grows the Python tests
+by 26 lines.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Native host controls | 57 | 26 | +31 |
+| Python tests | 27 | 1 | +26 |
+| **Total** | **84** | **27** | **+57** |
+
+The resulting census is **42,782 maintained LOC**, **+4,063** over
+`e2e6b1d5` and **1,278** above the working consolidation ceiling. E.3a
+therefore adds 4,063 lines against its original `+610`–`+870` estimate. The
+exception remains **not granted**.
+
+### Remaining consolidation opportunities
+
+These are reviewed consolidation opportunities. They do not authorize changes to
+the accepted deployment artifact, the granted exceptions, or the start of
+E.3b/E.3c.
+
+| Id | Opportunity | Estimated saving | When |
+| --- | --- | ---: | --- |
+| S49 / R35 | Restrict zero-RVA skipping in `renderer/live/live_patch.cpp` to actual import-interposition rows, or pass only the existing contiguous binary-patch prefix of the inventory. Do not duplicate the inventory or add a second metadata registry. The accepted artifact retains the current permissive skip; there is no demonstrated residual failure. | 10–25 | Next material patcher change |
+| S50 | Consolidate the native guard harness around typed replacement invocation and inventory-derived fail-stop classification. Applied with R32/R33: the mixed-signature dispatch and the duplicated per-case expectations are gone, while the new per-kind and destroy-wrapper assertions make the control net `+31` lines. | — | Applied |
+| S51 | Prefer one canonical prepared request with a small native reader instead of extending `metal-live-config.json` into a second rich request representation when E.3b adds shader artifacts. | 40–90 | E.3b design |
+| S52 | Share command-buffer submission, completion verification, resource retirement and payload-verified checkpoint witnesses only when a second live consumer exists. | Avoided E.3b growth | E.3b |
+| S53 | Extend the existing process owner and native observation protocol/acceptance predicate for E.3b/E.3c; add no stage-specific process owner, report publisher or execution mode. | Avoided future growth | E.3b/E.3c |
+| S54 | Require an explicit reuse-and-retirement census of existing acquisition, replay and validation functionality before further expansion. Do not count moved source as a saving and do not retire the independently qualified OpenGL reference. | Requires census | Before expansion |
+
+The source-budget exception remains **not granted**. The E.3a implementation
+remains **1,278 LOC** above the working consolidation ceiling; none of the
+above opportunities, as scoped, close that gap.
+
+### E.3a responsibility classification
+
+Cumulative classification of the 4,063-line E.3a addition, applying each
+corrective pass to its owning responsibility:
+
+| Responsibility | Net vs `e2e6b1d5` | Classification |
+| --- | ---: | --- |
+| Engine initialization seam | +305 | Scientific |
+| Live shim, patcher and adapter | +1,644 | Scientific |
+| Metal backend internal header | +86 | Scientific |
+| Offline adapter (trusted submission helper) | +10 | Enabling |
+| Build wiring | +27 | Enabling |
+| Acquisition protocol | +19 | Enabling |
+| Native qualification host and process owner | +735 | Enabling |
+| Shared process identity and evidence primitives | +562 | Enabling |
+| Tests | +675 | Tests |
+| **Total** | **+4,063** | |
+
+The demonstrably necessary growth follows the authentic failures: the
+first-use inventory, empty-transaction refusal, post-commit publication
+readback, file-backed Rosetta control and the corrected process-owner retry
+are each tied to an observed execution. The removable remainder is small:
+S49 is estimated at 10–25 lines, and the larger S51 saving belongs to the
+E.3b request design rather than to current removal. No available removal
+closes the 1,278-line overrun.
