@@ -7,7 +7,7 @@ source_batch: `gfx-batch-00042.zip`
 static_status: `success`
 decomp_status: `success`
 semantic_status: `reconstructed`
-migration_role: `undetermined`
+migration_role: `safely-retained-e3a`
 
 ## ABI
 
@@ -24,7 +24,8 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 
 ## Uncertainties
 
-- Whether Metal can keep this predicate true is `undetermined`. It follows `_GfxGetRenderType`, and callers of that result are not established here.
+- Returning `false` skips `SDL_Init(SDL_INIT_VIDEO)` (`0x20`) and clears `SDL_WINDOW_OPENGL` inside `CApplication::CreateApplicationWindow` (`0x1013cc041`), breaking SDL video subsystem initialization for E.3a; remaining E.3b–c UV, particle ring-buffer, and ortho Y-flip consequences require shader translation (`PDX_OPENGL`) before changing this predicate.
+- **E.3a disposition**: `safely retained` (`true`). Complete direct caller scan across `__TEXT,__text` finds 6 `e8` callers and 0 `e9`/pointer callers: `CApplication::CreateApplicationWindow` (`0x1013cc041`), `CContextOwner::InitParticleSystem` (`0x1013d61ae` -> `ParticleInit`), `CBitmapFont::RenderToTexture` (`0x10146ea21`, rasterizer slot `0xb0` vs `0xa8`), `CPdxParticleObject::RenderBuckets` (`0x1014d48ff`, ring-buffer flag), `RenderTargetMatrixOrthoOffCenterLH` (`0x1015c660a`, ortho Y-flip), and `CFlagTexturemap::CreateTexturesFromDisc` (`0x100ef61ee`).
 - Runtime execution of every branch is `unknown` unless a record is named below.
 
 ## Behavior

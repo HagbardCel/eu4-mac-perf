@@ -16,8 +16,6 @@ namespace {
 
 constexpr uint32_t kGLTexture2D = 0x0de1u;
 constexpr uint32_t kGLFormatRGBA8 = 0x8058u;
-constexpr uint32_t kGLPixelBGRA = 0x80e1u;
-constexpr uint32_t kGLTypeUnsignedByte = 0x1401u;
 constexpr uint32_t kFallbackDimension = 4;
 constexpr uint32_t kFallbackRowBytes = 16;
 
@@ -36,22 +34,6 @@ struct TextureRecord {
 
 void set_reason(char *reason, size_t size, const char *text) {
     if (reason != nullptr && size > 0) std::snprintf(reason, size, "%s", text);
-}
-
-uint32_t load_u32(const void *p, size_t off) {
-    uint32_t v = 0;
-    std::memcpy(&v, static_cast<const uint8_t *>(p) + off, sizeof v);
-    return v;
-}
-
-bool valid_fallback_header(const void *h) {
-    return h != nullptr && load_u32(h, 0x1c) == kGLFormatRGBA8 &&
-           load_u32(h, 0x20) == kGLPixelBGRA &&
-           load_u32(h, 0x24) == kGLTypeUnsignedByte &&
-           load_u32(h, 0x28) == kFallbackDimension &&
-           load_u32(h, 0x2c) == kFallbackDimension && load_u32(h, 0x30) == 0xb &&
-           load_u32(h, 0x34) == 4 && load_u32(h, 0x38) == kFallbackDimension &&
-           load_u32(h, 0x3c) == kFallbackDimension && load_u32(h, 0x40) == 1;
 }
 
 }  // namespace
@@ -134,6 +116,10 @@ Eu4MetalResources *eu4_live_metal_resources(Eu4LiveMetalAdapter *adapter) {
     return adapter != nullptr ? adapter->resources : nullptr;
 }
 
+bool eu4_live_metal_has_queue(const Eu4LiveMetalAdapter *adapter) {
+    return adapter != nullptr && adapter->queue != nil;
+}
+
 bool eu4_live_metal_create_depth_state(Eu4LiveMetalAdapter *adapter,
                                        const Eu4State *state) {
     if (adapter == nullptr || adapter->device == nil || state == nullptr ||
@@ -148,10 +134,12 @@ bool eu4_live_metal_create_depth_state(Eu4LiveMetalAdapter *adapter,
 }
 
 int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
-                                   const void *engine_header, uint32_t *texture_index,
+                                   const void *engine_ptr, uint32_t width,
+                                   uint32_t height, uint32_t *texture_index,
                                    char *reason, size_t reason_size) {
-    if (adapter == nullptr || texture_index == nullptr || adapter->resources == nullptr ||
-        !valid_fallback_header(engine_header)) {
+    if (adapter == nullptr || engine_ptr == nullptr || texture_index == nullptr ||
+        adapter->resources == nullptr || width != kFallbackDimension ||
+        height != kFallbackDimension) {
         set_reason(reason, reason_size, "the fallback creation inputs are incomplete or invalid");
         return 1;
     }
@@ -159,7 +147,7 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
         set_reason(reason, reason_size, "fallback slot unavailable or already reserved");
         return 1;
     }
-    adapter->fallback.engine_ptr = engine_header;
+    adapter->fallback.engine_ptr = engine_ptr;
     adapter->fallback.texture_index = EU4_NO_TEXTURE_INDEX;
     adapter->fallback.target_index = EU4_NO_TARGET;
 

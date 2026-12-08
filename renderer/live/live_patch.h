@@ -12,13 +12,12 @@
 extern "C" {
 #endif
 
-#define EU4_PATCH_SLOT_CAP 64
+#define EU4_PATCH_SLOT_CAP 80
 
 typedef struct {
     uint32_t rva;
     const char *symbol;
     uint8_t length;
-    uint8_t prefix_len;
     const uint8_t *prefix;
     uint32_t callsite_target;
     const char *kind;
@@ -44,12 +43,12 @@ typedef struct {
 } Eu4PatchTx;
 
 void eu4_patch_encode_relay(uint8_t out[14], const void *target);
-int eu4_patch_preflight(const uint8_t *base, size_t text_lo, size_t text_hi,
-                        const Eu4LiveSite *sites, int count);
+bool eu4_patch_query_rx(uintptr_t addr, vm_prot_t *out_prot);
 void eu4_patch_restore(Eu4PatchTx *tx);
-bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base,
-                       const Eu4LiveSite *sites, int count,
-                       Eu4PatchProtectFn protect_override, void *protect_ctx);
+bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base, size_t text_lo,
+                       size_t text_hi, const Eu4LiveSite *sites, int count,
+                       Eu4PatchProtectFn protect_override, void *protect_ctx,
+                       int *failed_site_out);
 
 #ifdef __cplusplus
 }

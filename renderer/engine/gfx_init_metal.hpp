@@ -57,8 +57,8 @@ struct GfxInitEnv final {
     std::uint32_t max_texture_dimension = 0;
     const void *image = nullptr;
     bool (*create_depth_state)(void *ctx, const Eu4State &state) = nullptr;
-    int (*create_fallback)(void *ctx, const void *header) = nullptr;
-    bool (*retire_fallback)(void *ctx, const void *header) = nullptr;
+    int (*create_fallback)(void *ctx, const void *engine_ptr, std::uint32_t width,
+                           std::uint32_t height) = nullptr;
     void (*shutdown_ctx)(void **ctx_slot) = nullptr;
     void *(*allocate)(std::size_t bytes) = nullptr;
     void (*deallocate)(void *block) = nullptr;
@@ -66,15 +66,13 @@ struct GfxInitEnv final {
 
 struct GfxInitMetalState final {
     void *master = nullptr;
-    bool succeeded = false;
-    bool fallback_live = false;
     GfxInitEnv env = {};
 };
 
 void *gfx_init_begin(const GfxInitEnv &env) noexcept;
 int gfx_init_fill(void *master, const void *handle, const GfxInitEnv &env,
                   GfxInitMetalState *state, char *reason, std::size_t reason_size) noexcept;
-bool gfx_init_teardown(void *slot, GfxInitMetalState *state) noexcept;
+void gfx_init_teardown(void *slot, GfxInitMetalState *state) noexcept;
 
 int gfx_apply_blend(void *master, const void *state, int force) noexcept;
 int gfx_apply_depth(void *master, const void *state, int force) noexcept;

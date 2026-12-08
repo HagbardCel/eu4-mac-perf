@@ -9,48 +9,56 @@ section.
 The E.3a initialization seam is implemented on `feat/stage-e3`: the [live
 adapter](../renderer/live/metal_live_adapter.h) (device/queue ownership,
 persistent empty seed, single fixed E.3a fallback slot), the pure-C++ [init
-seam](../renderer/engine/gfx_init_metal.hpp) derived from the [Metal init
-interface](knowledge/gfx/metal-init-interface.md), the decoupled transactional
-patcher ([live_patch.h](../renderer/live/live_patch.h)), shared [process
+seam](../renderer/engine/gfx_init_metal.hpp) (single `shutdown_ctx` atomic
+rollback across init failures and shutdown, sole owner of the `0x44` fallback
+header layout), the combined transactional patcher
+([live_patch.h](../renderer/live/live_patch.h)), shared [process
 identity](../tools/process_identity.h), and the [x86-64 live
-shim](../renderer/live/eu4_metal_live.mm) (`101`-row table: `9` replacements,
-`3` null-safe `destroy_guard`s, `2` callsites including the E3-14 splash
-bypass at `0x13cc309`, `43` `guard`s including `_SDL_CreateRenderer_REAL` at
-`0x12e15c0`, and `44` `__DATA,__interpose` OpenGL traps; `_SDL_CreateWindow`
-enables `SDL_VIDEO_EXTERNAL_CONTEXT=1` while clearing `SDL_WINDOW_OPENGL`).
+shim](../renderer/live/eu4_metal_live.mm) (`114`-row table covering all 92
+[inventory](knowledge/gfx/inventory.md) entries: `9` replacements, `3`
+null-safe `destroy_guard`s, `2` callsites including `_SDL_CreateRenderer`
+splash bypass `0x13cc309`, `56` `guard`s including `_SDL_CreateRenderer_REAL`
+and all 13 `R1` `replace-metal` functions, and `44` `__DATA,__interpose` GL
+traps; fail-stop `_exit(1)` on unpublished terminal reports, safe master pointer
+checks before `+0x180` deref on shutdown/reset, `init_witness` capture, and
+documented `_GfxGetRenderType`/`_GfxIsOpenGL` `SDL_Init` retention).
 `tools/original_process.py` and `tools/capture.py` (`prepare --metal` /
-`acquire` / cold `verify`) enforce one shared acceptance predicate
-(`mode == "metal-live"`, `selection == {"initialization_only": true}`) with
-explicit `"metal-live"` operator authorization and staging exclusion.
+`acquire` / cold `verify`) share one `_probe_sample_ok` predicate and one
+acceptance evaluator requiring positive matching PIDs, non-None compatible exit
+status, `init_attempted`, ordered `events`, admitted continuation boundary
+symbol/RVA/disposition, and mandatory primary+alternate
+`display-restoration.json` checks on full acquisitions.
 
-Host controls, independent E.1/E.2a qualification, Python test suites, and
-bounded authentic live EU4 initialization pass:
-- `eu4-live-host`: `152 checks, 0 failures` on `arm64` (and RelWithDebInfo ASan
-  with `detect_stack_use_after_return=1`) and `155 checks, 0 failures` on
-  `x86_64` under Rosetta.
-- Full Python suite (`tests/`): passes with 4 skips strictly for unprovisioned
-  `GHIDRA_INSTALL`/`JAVA_HOME`.
-- Independent `validation.qualify` against clean `e2e6b1d5`: passes all 14
-  mandatory cases (`exact`; verified on commit `983cd341`, E3-14 touched zero
-  `ALLOWLIST` / `TRUSTED_ABI` files).
-- **Authentic live EU4 initialization (`mode: "metal-live"`):** Bounded run
-  under BetterDisplay isolation (`$EU4_EVIDENCE_ROOT/research/dsh-metal-elp5vr6b/metal-live`,
-  PID `86972`, `libeu4-metal-live.dylib` SHA-256
-  `1e972c906f4732ba7beda9f2361058a9da5af3d54781033f11e018e17e44538c`) passed
-  both immediate acquisition (`ok: true`, `protocol_outcome: "accepted_continuation"`)
-  and cold `tools.capture verify --current` (`evidence_tier: "original-eu4"`,
+Host controls, independent qualification source closure, Python test suites,
+ASan, sensitivity fault controls, and retained bounded authentic live EU4
+initialization verify:
+- `eu4-live-host`: `165 checks, 0 failures` on `arm64` (and RelWithDebInfo ASan
+  with `detect_stack_use_after_return=1`) and `168 checks, 0 failures` on
+  `x86_64` under Rosetta, plus 6/6 injected sensitivity fault controls caught.
+- Full Python suite (`tests/`): `148` tests (`144` passed, `4` skipped strictly
+  for unprovisioned `GHIDRA_INSTALL`/`JAVA_HOME`).
+- `ALLOWLIST` / `TRUSTED_ABI` reconciliation: zero `ALLOWLIST` / `TRUSTED_ABI`
+  files changed relative to independent qualification commit `983cd341`;
+  independent `validation.qualify` against clean `e2e6b1d5` re-run on candidate.
+- **Authentic live EU4 initialization (`mode: "metal-live"`, built at `6efe060a`):**
+  Bounded run under BetterDisplay isolation
+  (`$EU4_EVIDENCE_ROOT/research/dsh-metal-elp5vr6b/metal-live`, PID `86972`,
+  `libeu4-metal-live.dylib` SHA-256
+  `1e972c906f4732ba7beda9f2361058a9da5af3d54781033f11e018e17e44538c`) passes
+  offline cold `tools.capture verify --out ...` (`ok: true`,
+  `evidence_tier: "original-eu4"`, `protocol_outcome: "accepted_continuation"`,
   `init_succeeded: true`, `handoff_verified: true`, `context_active: true`,
   `gl_trap_count: 0`, `prohibited_gl_count: 0`, `invariant_failure_count: 0`,
   `premature_stop_count: 0`, `isolated: true`, `loaded: true`, `61` window
-  probes, `settings.restored: true`), stopping cleanly at post-init
-  `_GfxCreateDepthStencilState` (`0x15e9d61`, caller `0x149aed6` in
-  `CGraphics::InitGfx`); see
-  [e3-exclusive-live-boundary.md](knowledge/gfx/e3-exclusive-live-boundary.md).
-  Separate live `_GfxShutdown` coverage remains unexercised until continuation/shutdown
-  paths are reached; E.3b and E.3c remain gated and unimplemented.
+  probes, primary+alternate `display-restoration.json` `restored: true`),
+  stopping cleanly at `_GfxCreateDepthStencilState` (`0x15e9d61`, caller
+  `0x149aed6` in `CGraphics::InitGfx`); `--current` reflects the rebuilt
+  post-review `libeu4-metal-live.dylib` digest until any later operator-authorized
+  launch. E.3b and E.3c remain gated and unimplemented.
 
-Measured census: **+3,728 net LOC** over `e2e6b1d5` (38,718 -> 42,446 non-doc
-source lines; temporary exception granted); see [budget.md](budget.md#stage-e3a-census).
+Measured census: **+3,752 net LOC** over `e2e6b1d5` (38,718 -> 42,470 non-doc
+source lines; `+24` net vs `6efe060a` after `S22`–`S28` consolidation + `R1`–`R9`
+hardening); see [budget.md](budget.md#stage-e3a-census).
 
 ## Stage E.2a incremental Metal lifecycle and clear
 

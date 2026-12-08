@@ -276,9 +276,15 @@ def _verify_metal(directory: Path, request: dict, retained: str,
         if not isinstance(launch, dict):
             raise ValueError("launch-receipt.json is not an object")
         restoration = directory / "display-restoration.json"
-        if restoration.exists():
+        if not restoration.exists():
+            problems.append("display-restoration.json is missing")
+        else:
             restored_doc = json.loads(admitted_output_file(restoration, directory).read_bytes())
-            if not isinstance(restored_doc, dict) or restored_doc.get("restored") is not True:
+            primary = restored_doc.get("primary") if isinstance(restored_doc, dict) else None
+            alternate = restored_doc.get("alternate") if isinstance(restored_doc, dict) else None
+            if not (isinstance(restored_doc, dict) and restored_doc.get("restored") is True and
+                    isinstance(primary, dict) and primary.get("restored") is True and
+                    isinstance(alternate, dict) and alternate.get("restored") is True):
                 problems.append("display or settings restoration was not verified")
         report_file = directory / "milestone-report.json"
         if report_file.exists():
@@ -948,7 +954,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
                     except (OSError, gfx_display.DisplayError) as error:
                         primary = {"restored": False, "error": str(error)}
                     secondary = original_process._restore_settings(alternate, prior)
-                restored = primary["restored"] and secondary["restored"]
+                restored = bool(primary.get("restored") is True and secondary.get("restored") is True)
                 restoration_payload = json.dumps(
                     dict(restored=restored, primary=primary, alternate=secondary))
                 (root / "display-restoration.json").write_text(restoration_payload)

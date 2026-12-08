@@ -61,24 +61,6 @@ bool default_protect(uintptr_t begin, vm_prot_t prot, void *) {
                            static_cast<mach_vm_size_t>(page_bytes()), false, prot) == KERN_SUCCESS;
 }
 
-bool query_rx_prot(uintptr_t begin, vm_prot_t *out_prot) {
-    mach_vm_address_t addr = static_cast<mach_vm_address_t>(begin);
-    mach_vm_size_t size = 0;
-    vm_region_basic_info_data_64_t info = {};
-    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
-    mach_port_t obj = MACH_PORT_NULL;
-    kern_return_t kr = mach_vm_region(mach_task_self(), &addr, &size, VM_REGION_BASIC_INFO_64,
-                                      reinterpret_cast<vm_region_info_t>(&info), &count, &obj);
-    if (obj != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), obj);
-    if (kr != KERN_SUCCESS || addr > static_cast<mach_vm_address_t>(begin) ||
-        addr + size < static_cast<mach_vm_address_t>(begin) + page_bytes() ||
-        (info.protection & VM_PROT_EXECUTE) == 0) {
-        return false;
-    }
-    *out_prot = info.protection;
-    return true;
-}
-
 void cleanup_relays(Eu4PatchTx *tx) {
     size_t page = page_bytes();
     for (int i = 0; i < tx->count; i++) {
@@ -100,41 +82,21 @@ void eu4_patch_encode_relay(uint8_t out[14], const void *target) {
     std::memcpy(out + 6, &target, sizeof target);
 }
 
-int eu4_patch_preflight(const uint8_t *base, size_t text_lo, size_t text_hi,
-                        const Eu4LiveSite *sites, int count) {
-    size_t page = page_bytes();
-    for (int i = 0; i < count; i++) {
-        const Eu4LiveSite &s = sites[i];
-        if (s.rva == 0) continue;
-        int len = s.length != 0 ? s.length : 5;
-        if (s.length != 0 && (len < 5 || len > 11)) return i;
-        if (static_cast<size_t>(s.rva) < text_lo ||
-            static_cast<size_t>(s.rva) + static_cast<size_t>(len) > text_hi) {
-            return i;
-        }
-        const uint8_t *addr = base + s.rva;
-        if (s.prefix == nullptr || std::memcmp(addr, s.prefix, s.prefix_len) != 0) return i;
-        uintptr_t p_end = (reinterpret_cast<uintptr_t>(addr) & ~(page - 1)) + page;
-        if (reinterpret_cast<uintptr_t>(addr) + static_cast<size_t>(len) > p_end) return i;
-        for (int j = 0; j < i; j++) {
-            if (sites[j].rva == 0) continue;
-            uintptr_t o_beg = reinterpret_cast<uintptr_t>(base + sites[j].rva);
-            uintptr_t o_end = o_beg + (sites[j].length != 0 ? sites[j].length : 5);
-            if (reinterpret_cast<uintptr_t>(addr) < o_end &&
-                o_beg < reinterpret_cast<uintptr_t>(addr) + static_cast<size_t>(len)) {
-                return i;
-            }
-        }
-        if (s.length == 0) {
-            int32_t rel = 0;
-            std::memcpy(&rel, addr + 1, sizeof rel);
-            if (addr[0] != 0xe8 ||
-                static_cast<uint32_t>(static_cast<int64_t>(s.rva) + 5 + rel) != s.callsite_target) {
-                return i;
-            }
-        }
+bool eu4_patch_query_rx(uintptr_t begin, vm_prot_t *out_prot) {
+    mach_vm_address_t addr = static_cast<mach_vm_address_t>(begin);
+    mach_vm_size_t size = 0;
+    vm_region_basic_info_data_64_t info = {};
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t obj = MACH_PORT_NULL;
+    kern_return_t kr = mach_vm_region(mach_task_self(), &addr, &size, VM_REGION_BASIC_INFO_64,
+                                      reinterpret_cast<vm_region_info_t>(&info), &count, &obj);
+    if (obj != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), obj);
+    if (kr != KERN_SUCCESS || addr > static_cast<mach_vm_address_t>(begin) ||
+        addr + size < static_cast<mach_vm_address_t>(begin) + page_bytes()) {
+        return false;
     }
-    return -1;
+    if (out_prot != nullptr) *out_prot = info.protection;
+    return (info.protection & VM_PROT_EXECUTE) != 0;
 }
 
 void eu4_patch_restore(Eu4PatchTx *tx) {
@@ -154,12 +116,51 @@ void eu4_patch_restore(Eu4PatchTx *tx) {
     cleanup_relays(tx);
 }
 
-bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base,
-                       const Eu4LiveSite *sites, int count,
-                       Eu4PatchProtectFn protect_override, void *protect_ctx) {
-    if (tx == nullptr || tx->count != 0 || sites == nullptr || count < 1) return false;
-    Eu4PatchProtectFn protect = protect_override ? protect_override : default_protect;
+bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base, size_t text_lo,
+                       size_t text_hi, const Eu4LiveSite *sites, int count,
+                       Eu4PatchProtectFn protect_override, void *protect_ctx,
+                       int *failed_site_out) {
+    if (failed_site_out != nullptr) *failed_site_out = -1;
+    if (tx == nullptr || tx->count != 0 || base == nullptr || sites == nullptr || count < 1) {
+        return false;
+    }
     size_t page = page_bytes();
+    for (int i = 0; i < count; i++) {
+        const Eu4LiveSite &s = sites[i];
+        if (s.rva == 0) continue;
+        const size_t len = s.length;
+        const bool is_call = s.callsite_target != 0;
+        bool ok = s.wrapper != nullptr && (is_call ? len == 5 : (len >= 5 && len <= 11));
+        if (s.kind != nullptr) {
+            ok = ok && ((std::strcmp(s.kind, "callsite") == 0) == is_call);
+        }
+        ok = ok && static_cast<size_t>(s.rva) >= text_lo &&
+             static_cast<size_t>(s.rva) + len <= text_hi;
+        const uint8_t *addr = base + s.rva;
+        uintptr_t p_end = (reinterpret_cast<uintptr_t>(addr) & ~(page - 1)) + page;
+        ok = ok && (reinterpret_cast<uintptr_t>(addr) + len <= p_end);
+        if (ok && is_call) {
+            int32_t rel = 0;
+            std::memcpy(&rel, addr + 1, sizeof rel);
+            ok = addr[0] == 0xe8 &&
+                 static_cast<uint32_t>(static_cast<int64_t>(s.rva) + 5 + rel) ==
+                     s.callsite_target;
+        } else if (ok) {
+            ok = s.prefix != nullptr && std::memcmp(addr, s.prefix, len) == 0;
+        }
+        for (int j = 0; ok && j < i; j++) {
+            if (sites[j].rva == 0) continue;
+            uintptr_t o_beg = reinterpret_cast<uintptr_t>(base + sites[j].rva);
+            uintptr_t o_end = o_beg + sites[j].length;
+            ok = !(reinterpret_cast<uintptr_t>(addr) < o_end &&
+                   o_beg < reinterpret_cast<uintptr_t>(addr) + len);
+        }
+        if (!ok) {
+            if (failed_site_out != nullptr) *failed_site_out = i;
+            return false;
+        }
+    }
+    Eu4PatchProtectFn protect = protect_override ? protect_override : default_protect;
     for (int i = 0; i < count; i++) {
         const Eu4LiveSite &s = sites[i];
         if (s.rva == 0) continue;
@@ -167,9 +168,9 @@ bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base,
         Eu4PatchSlot &slot = tx->slots[tx->count++];
         slot = {};
         slot.address = base + s.rva;
-        slot.length = s.length != 0 ? s.length : 5;
+        slot.length = s.length;
         uintptr_t p_beg = reinterpret_cast<uintptr_t>(slot.address) & ~(page - 1);
-        if (!query_rx_prot(p_beg, &slot.saved_prot)) { cleanup_relays(tx); return false; }
+        if (!eu4_patch_query_rx(p_beg, &slot.saved_prot)) { cleanup_relays(tx); return false; }
         std::memcpy(slot.saved, slot.address, static_cast<size_t>(slot.length));
         const void *dest = reinterpret_cast<const void *>(s.wrapper);
         if (!rel32_fits(slot.address, dest)) {
@@ -183,7 +184,7 @@ bool eu4_patch_install(Eu4PatchTx *tx, const uint8_t *base,
             }
             dest = slot.relay;
         }
-        if (!encode_jump(slot.address, dest, s.length != 0 ? 0xe9 : 0xe8,
+        if (!encode_jump(slot.address, dest, s.callsite_target != 0 ? 0xe8 : 0xe9,
                          slot.length, slot.encoded)) {
             cleanup_relays(tx);
             return false;

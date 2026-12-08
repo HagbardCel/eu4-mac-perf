@@ -29,17 +29,18 @@ Eu4MetalResources *eu4_live_metal_resources(Eu4LiveMetalAdapter *adapter);
 id<MTLTexture> metal_texture(Eu4MetalResources *resources,
                              uint32_t texture_index);
 
+bool eu4_live_metal_has_queue(const Eu4LiveMetalAdapter *adapter);
 bool eu4_live_metal_create_depth_state(Eu4LiveMetalAdapter *adapter,
                                        const Eu4State *state);
 int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
-                                   const void *engine_header,
-                                   uint32_t *texture_index, char *reason,
-                                   size_t reason_size);
+                                   const void *engine_ptr, uint32_t width,
+                                   uint32_t height, uint32_t *texture_index,
+                                   char *reason, size_t reason_size);
 int eu4_live_metal_destroy_fallback(Eu4LiveMetalAdapter *adapter,
-                                    const void *engine_header, char *reason,
+                                    const void *engine_ptr, char *reason,
                                     size_t reason_size);
 uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
-                                       const void *engine_header);
+                                       const void *engine_ptr);
 uint32_t eu4_live_metal_max_texture(Eu4LiveMetalAdapter *adapter);
 int eu4_live_metal_settings_walk(int count, void *settings);
 
