@@ -81,7 +81,20 @@ Engine headers keep the sizes and description offsets in [types.md](types.md). `
 - Blend stays CPU state until a pipeline exists. Init does not create an `MTLRenderPipelineState`.
 - Rasterizer stays CPU metadata plus later encoder state. Init does not build a pipeline for it.
 
-`GetDefault*` descriptions, the objects `SOpenGL*::Init` used to build, and the snapshots at `+0xc`, `+0x30`, and `+0x54` are related and are not assumed byte-identical. `state.apply(force)` writes the logical state and those snapshots in the representation their surviving consumers already read. It derives that representation from the engine description. Force skips the redundant-state check. It does not copy a description onto a snapshot. Implementation fills only the snapshot fields a consumer of the defaults actually reads. Remaining blend and rasterizer fields stay unknown until a caller uses them. GPU encoder state and pipelines are configured later from that logical state.
+Initialization compares the three original descriptors with the pinned
+default records before storing their CPU snapshots at `+0xc`, `+0x30` and
+`+0x54`. Setters admit the same exact default header records. Force writes
+the admitted snapshot even if it equals the current state. The initializer
+zeroes unwritten padding in the descriptor and snapshot storage.
+
+In pinned `GetDefaultBlendState` (RVA `0x15c6760`), the constant at VM
+`0x101a79430` writes `0x0f` at descriptor `+0x1c`.
+`SOpenGLBlendState::Init` at `0x15edb40`–`0x15edb66` expands its four
+bits into byte offsets `+0x20`–`+0x23`, giving `0x01010101` in the
+snapshot. Depth and raster descriptors come from `0x15c6784` and
+`0x15c67bb`. Their CPU conversions start at `0x15edb8c` and
+`0x15edbfe`. The host checks all three records and resulting snapshots
+against independently specified bytes.
 
 Do not call `GfxCreateTexture` for the fallback. That helper calls `_GfxCreateTexture`, which uploads through GL. Init stores a `0x44`-byte header at `+0x98`. It is the texture `_GfxSetTextures` substitutes for a null bind: one mip, not a render target, sampleable as that substitute. The [startup audit](e0d-live-patching-abi.md#image-and-entry-contracts) resolves `(0xb, 0)` via `GetOpenGLTextureFormat` (`0x15ede78`) to `GL_RGBA8` (`0x8058`), `GL_BGRA` (`0x80e1`), `GL_UNSIGNED_BYTE` (`0x1401`), matching `MTLPixelFormatBGRA8Unorm` on little-endian macOS.
 

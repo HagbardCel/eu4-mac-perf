@@ -26,20 +26,19 @@ typedef struct Eu4MetalResources Eu4MetalResources;
 #ifdef __OBJC__
 Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer, Eu4LiveMetalAdapter **out,
                                char *reason, size_t reason_size);
+id<MTLDevice> eu4_live_metal_device(const Eu4LiveMetalAdapter *adapter);
+id<MTLCommandQueue> eu4_live_metal_queue(const Eu4LiveMetalAdapter *adapter);
+id<MTLDepthStencilState> eu4_live_metal_depth_state(const Eu4LiveMetalAdapter *adapter);
 #endif
 
 void eu4_live_metal_shutdown(Eu4LiveMetalAdapter **adapter_slot);
 Eu4MetalResources *eu4_live_metal_resources(Eu4LiveMetalAdapter *adapter);
-bool eu4_live_metal_has_queue(const Eu4LiveMetalAdapter *adapter);
 bool eu4_live_metal_create_depth_state(Eu4LiveMetalAdapter *adapter,
                                        const Eu4State *state);
 int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
                                    const void *engine_ptr, uint32_t width,
                                    uint32_t height, uint32_t *texture_index,
                                    char *reason, size_t reason_size);
-int eu4_live_metal_destroy_fallback(Eu4LiveMetalAdapter *adapter,
-                                    const void *engine_ptr, char *reason,
-                                    size_t reason_size);
 uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
                                        const void *engine_ptr);
 uint32_t eu4_live_metal_max_texture(Eu4LiveMetalAdapter *adapter);

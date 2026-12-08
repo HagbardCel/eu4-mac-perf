@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import signal
+import struct
 import subprocess
 import tempfile
 import time
@@ -93,9 +95,6 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
             "origin": display_origin, "size": display_size,
         },
     }
-
-
-TERMINATION_GRACE = 5.0
 
 
 def _process_state(pid: int) -> str | None:
@@ -260,16 +259,18 @@ def _pos_int(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
-def _probe_sample_ok(sample: dict, pid: int | None) -> bool:
-    """Single window-isolation probe sample predicate for live loop & offline check."""
-    if not isinstance(sample, dict) or (pid is not None and sample.get("pid") != pid):
-        return False
-    checks = sample.get("checks")
-    if not isinstance(checks, dict):
-        return False
-    return (checks.get("foreground") is True and checks.get("display") is True and
-            (not sample.get("window_count") or
-             (checks.get("containment") is True and checks.get("one_window") is True)))
+def _probe_placement(sample: dict, pid: int | None, placed: bool) -> bool:
+    """Return the next placement state or reject the observation."""
+    if isinstance(sample, dict) and (pid is None or sample.get("pid") == pid):
+        checks = sample.get("checks")
+        count, ok = sample.get("window_count"), sample.get("ok")
+        if isinstance(checks, dict) and checks.get("foreground") is True and checks.get("display") is True:
+            if type(count) is int and count == 0 and ok is False and not placed:
+                return False
+            if type(count) is int and count == 1 and checks.get("containment") is True and \
+                    checks.get("one_window") is True and (ok is True or (ok is False and not placed)):
+                return ok
+    raise LaunchError("actual game window isolation failed")
 
 
 def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stopped,
@@ -282,15 +283,13 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
                              handle_sigterm=False)
         sample = json.loads(result.stdout)
         receipt["window_probes"].append(sample)
-        # A contained window can still be resizing on its first appearance.
-        if not _probe_sample_ok(sample, game.pid):
-            raise LaunchError("actual game window isolation failed")
-        if placed and sample.get("ok") is not True:
-            if sample.get("window_count") == 0 and game.poll() is not None:
-                receipt["window_probes"].pop()
-                break
-            raise LaunchError("actual game window isolation failed")
-        placed = sample.get("ok") is True
+        # An exited process can lose its window between poll and sampling.
+        if placed and isinstance(sample, dict) and sample.get("window_count") == 0 and \
+                game.poll() is not None:
+            _probe_placement(sample, game.pid, False)
+            receipt["window_probes"].pop()
+            break
+        placed = _probe_placement(sample, game.pid, placed)
         receipt["isolated"] = placed
         if (placed or not require_placement_for_lsof) and not receipt["loaded"] and \
                 not stopped() and (remaining := deadline - time.monotonic()) > 10:
@@ -313,10 +312,14 @@ def _verify_probe_samples(probes: list, pid: int | None, problems: list[str],
         if placed_required:
             problems.append("the launch receipt contains no window isolation probes")
         return False
-    if any(not _probe_sample_ok(p, pid) for p in probes):
-        problems.append("a retained window probe failed foreground, display or containment checks")
+    placed = False
+    try:
+        for sample in probes:
+            placed = _probe_placement(sample, pid, placed)
+    except LaunchError as error:
+        problems.append(str(error))
         return False
-    if placed_required and probes[-1].get("ok") is not True:
+    if placed_required and not placed:
         problems.append("the final window probe did not establish containment")
         return False
     return True
@@ -354,7 +357,7 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
 
 def _settle(directory: Path, game, settings: Path, before: bytes | None, receipt: dict,
             stopped, failure: str | None, deadline: float, protocol: str,
-            *, finalize=None) -> dict:
+            *, finalize=None, wait_for_native_exit: bool = False) -> dict:
     """The one cleanup owner: terminate, reap, record exit status, restore
     settings, run protocol evaluator (if supplied) and write launch-receipt.json."""
     cleanup = {"started": game is not None, "terminated": False, "reaped": False}
@@ -362,6 +365,11 @@ def _settle(directory: Path, game, settings: Path, before: bytes | None, receipt
         if game:
             rc = game.poll()
             terminated_by_owner = False
+            if rc is None and wait_for_native_exit and not stopped():
+                try:
+                    rc = game.wait(timeout=max(0, min(0.5, deadline - time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    rc = game.poll()
             if rc is None:
                 terminated_by_owner = True
                 game.terminate()
@@ -401,7 +409,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
                    lease_fds: tuple[int, ...], display_env: dict, cancelled,
                    protocol: str, env_var: tuple[str, str], receipt_extra: dict,
                    require_placement_for_lsof: bool, complete_fn,
-                   on_incomplete=None, finalize=None) -> dict:
+                   on_incomplete=None, finalize=None, native_exit: bool = False) -> dict:
     """Shared direct-launch monitor/cleanup lifecycle for GL capture & Metal live."""
     deadline = time.monotonic() + duration
     executable = executable.resolve()
@@ -429,7 +437,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
     previous = signal.signal(signal.SIGTERM, cancel) if cancelled is None else None
     stopped = cancelled if cancelled is not None else lambda: stopping
     game = None
-    failure = None
+    failure, done = None, False
     try:
         with (directory / "game.stdout").open("xb") as stdout, \
                 (directory / "game.stderr").open("xb") as stderr:
@@ -450,7 +458,8 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
     finally:
         try:
             _settle(directory, game, settings, before, receipt, stopped, failure,
-                    deadline, protocol, finalize=finalize)
+                    deadline, protocol, finalize=finalize,
+                    wait_for_native_exit=native_exit and done and failure is None)
         finally:
             if previous is not None:
                 signal.signal(signal.SIGTERM, previous)
@@ -564,24 +573,50 @@ def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
         "expected_unsupported_engine_boundary" not in tail_kinds
 
 
+# Independently read pinned GetDefault* descriptors and retained CPU conversions.
+# Words are little endian on both supported host architectures.
+def _words_hex(*words: int) -> str:
+    return struct.pack(f"<{len(words)}I", *words).hex()
+
+
+_DEFAULT_DESCRIPTORS = [
+    _words_hex(0, 1, 0, 0, 1, 0, 0, 15, 6),
+    _words_hex(1, 1, 3, 0, 0xffffffff, 0xffffffff, 0, 0, 0, 7),
+    _words_hex(2, 2, 0, 0, 0, 0) + "0000",
+]
+_DEFAULT_SNAPSHOTS = _words_hex(
+    0, 1, 0, 0x8006, 1, 0, 0x8006, 0x206, 0x01010101,
+    0x101, 0x203, 0, 0xffffffff, 0xffffffff, 0x207, 0x1e00, 0x1e00, 0x1e00,
+    0x405, 0x1b02, 0x900, 0x100,
+)
+
+
 def _init_witness_ok(witness) -> bool:
     if not isinstance(witness, dict):
         return False
-    hex_fields = ("master_ptr", "master_slot_ptr", "adapter_ptr", "window_ptr",
-                  "layer_ptr", "blend_ptr", "depth_stencil_ptr", "raster_ptr",
-                  "fallback_ptr", "caps_hex", "blend_snapshot_hex",
-                  "depth_snapshot_hex", "raster_snapshot_hex")
-    fb_idx = witness.get("fallback_index")
-    return all(isinstance(witness.get(k), str) and len(witness[k]) >= 3 for k in hex_fields) and \
-        isinstance(witness.get("device_name"), str) and bool(witness["device_name"]) and \
-        witness.get("queue_present") is True and \
-        isinstance(fb_idx, int) and not isinstance(fb_idx, bool) and 0 <= fb_idx < 0xffffffff
+    identities = (("master_ptr", "master_self_ptr", "global_master_ptr"),
+                  ("adapter_ptr", "owner_ptr"),
+                  ("layer_device_ptr", "backend_device_ptr", "queue_device_ptr"),
+                  ("native_depth_ptr",), ("fallback_ptr",))
+    for key, *peers in identities:
+        ptr = witness.get(key)
+        if not isinstance(ptr, str) or re.fullmatch(r"0x[1-9a-f][0-9a-f]{0,15}", ptr) is None or \
+                any(witness.get(peer) != ptr for peer in peers):
+            return False
+    index = witness.get("fallback_index")
+    texture = witness.get("fallback_texture")
+    return (type(index) is int and 0 <= index < 0xffffffff and
+            texture == [4, 4, 1, 80] and all(type(value) is int for value in texture) and
+            witness.get("caps_hex") in ("0020000001010100000000", "0040000001010100000000") and
+            witness.get("descriptors_hex") == _DEFAULT_DESCRIPTORS and
+            witness.get("snapshots_hex") == _DEFAULT_SNAPSHOTS)
 
 
 def evaluate_metal_acceptance(prepared: dict, launch: dict,
                               report: dict | None, *,
                               request_sha256: str | None = None,
-                              config_sha256: str | None = None) -> tuple[bool, str, list[str]]:
+                              config_sha256: str | None = None,
+                              historical_report: bool = False) -> tuple[bool, str, list[str]]:
     """The one Metal initialization acceptance predicate shared by live launch
     settlement and cold offline directory verification."""
     problems: list[str] = []
@@ -602,24 +637,21 @@ def evaluate_metal_acceptance(prepared: dict, launch: dict,
     flags = {k: report.get(k) is True for k in (
         "executable_identity_verified", "init_attempted", "init_succeeded",
         "handoff_verified", "context_active", "shutdown_entered", "shutdown_completed")}
-    clean_counts = all(report.get(k, -1) == 0 for k in (
-        "gl_trap_count", "prohibited_gl_count", "invariant_failure_count", "premature_stop_count"))
-    init_history_ok = (flags["executable_identity_verified"] and flags["init_attempted"] and
-                       flags["init_succeeded"] and flags["handoff_verified"] and clean_counts)
-
     if status in ("failed", "installed") or b_kind in ("shim_failed", "patch_failed"):
         return False, b_kind or "failed", [f"shim failed at {b_kind or status}: {b_name}"]
-    if report.get("gl_trap_count", -1) != 0 or report.get("prohibited_gl_count", -1) != 0 or \
-            b_kind in ("gl_trap", "prohibited_gl_dependency"):
-        out = "pre_window_diagnostic_stop" if (not launch.get("isolated") and not flags["init_succeeded"]) \
-            else "prohibited_gl_dependency"
-        return False, out, [f"prohibited GL dependency reached ({b_name})"]
-    if report.get("invariant_failure_count", -1) != 0 or b_kind == "engine_invariant_failure":
-        return False, "engine_invariant_failure", [f"engine invariant failure at {b_name}"]
-    if report.get("premature_stop_count", -1) != 0 or b_kind == "premature_stop":
-        return False, "premature_stop", [f"premature stop before initialization ({b_name})"]
-    if not isinstance(rc, int) or isinstance(rc, bool) or (not by_owner and status == "initialized") or \
-            (not by_owner and rc != 0) or (by_owner and rc not in (0, -signal.SIGTERM)):
+    for kinds, counters in (
+        (("prohibited_gl_dependency", "gl_trap"), ("prohibited_gl_count", "gl_trap_count")),
+        (("engine_invariant_failure",), ("invariant_failure_count",)),
+        (("premature_stop",), ("premature_stop_count",)),
+    ):
+        if b_kind in kinds or any(type(report.get(key)) is not int or report[key] != 0 for key in counters):
+            outcome = kinds[0]
+            if outcome == "prohibited_gl_dependency" and not launch.get("isolated") and not flags["init_succeeded"]:
+                outcome = "pre_window_diagnostic_stop"
+            return False, outcome, [f"{kinds[0]} at {b_name}"]
+    natural = not by_owner and sig is None and type(rc) is int and rc == 0
+    external = by_owner and type(rc) is int and ((rc, sig) in ((0, None), (-signal.SIGTERM, signal.SIGTERM)))
+    if not (external if status == "initialized" else natural or external):
         return False, "unexpected_exit", [f"unexpected or missing process termination status {rc!r}"]
 
     pid = _pos_int(launch.get("pid"))
@@ -636,38 +668,28 @@ def evaluate_metal_acceptance(prepared: dict, launch: dict,
                      ("handoff_verified", "window CAMetalLayer handoff was not verified")):
         if not flags[key]:
             problems.append(msg)
-    if not clean_counts:
-        problems.append("native stop counters reported invalid activity")
-    if "init_witness" in report and not _init_witness_ok(report.get("init_witness")):
-        problems.append("native init_witness payload is malformed")
+    if not historical_report and not _init_witness_ok(report.get("init_witness")):
+        problems.append("native initialization witness is missing or invalid")
 
-    if status == "stopped" and b_kind == "expected_unsupported_engine_boundary" and \
-            phase == "after_init" and flags["context_active"] and not flags["shutdown_entered"] and \
-            not flags["shutdown_completed"] and not by_owner and sig is None and rc == 0:
+    active = flags["context_active"] and not flags["shutdown_entered"] and not flags["shutdown_completed"]
+    actual_rva = b_rva.lower() if isinstance(b_rva, str) else None
+    if status == "stopped" and active and natural and phase == "after_init" and \
+            b_kind == "expected_unsupported_engine_boundary":
+        outcome = "continuation"
         expected_rva = ADMITTED_METAL_BOUNDARIES.get(b_name) if isinstance(b_name, str) else None
-        actual_rva = b_rva.lower() if isinstance(b_rva, str) else None
-        if b_disp != "expected_unsupported_engine_boundary" or expected_rva is None or actual_rva != expected_rva:
+        if b_disp != b_kind or expected_rva is None or actual_rva != expected_rva:
             problems.append(f"unadmitted continuation boundary {b_name!r} ({b_rva!r}, {b_disp!r})")
-        if not _metal_events_ok(report, "stopped", b_name, actual_rva):
-            problems.append("native milestone event order does not witness stopped continuation")
-        admitted = not problems and init_history_ok
-        return admitted, "accepted_continuation" if admitted else "rejected_continuation", problems
-    if status == "shutdown" and flags["shutdown_entered"] and flags["shutdown_completed"] and \
-            not flags["context_active"] and not by_owner and sig is None and rc == 0 and \
-            b_kind is None and b_name is None:
-        if not _metal_events_ok(report, "shutdown", None, None):
-            problems.append("native milestone event order does not witness clean shutdown")
-        admitted = not problems and init_history_ok
-        return admitted, "accepted_shutdown" if admitted else "rejected_shutdown", problems
-    if status == "initialized" and flags["context_active"] and by_owner and \
-            not flags["shutdown_entered"] and not flags["shutdown_completed"] and b_kind is None:
-        if not _metal_events_ok(report, "initialized", None, None):
-            problems.append("native milestone event order does not witness initialization")
-        admitted = not problems and init_history_ok
-        return admitted, "accepted_bounded_init" if admitted else "rejected_bounded_init", problems
-
-    problems.append(f"unadmitted Metal initialization outcome (status={status!r}, boundary_kind={b_kind!r})")
-    return False, "init_or_guard_failed", problems
+    elif status == "shutdown" and natural and flags["shutdown_entered"] and flags["shutdown_completed"] and \
+            not flags["context_active"] and b_kind is None and b_name is None:
+        outcome = "shutdown"
+    elif status == "initialized" and active and external and b_kind is None:
+        outcome = "bounded_init"
+    else:
+        problems.append(f"unadmitted Metal initialization outcome (status={status!r}, boundary_kind={b_kind!r})")
+        return False, "init_or_guard_failed", problems
+    if not _metal_events_ok(report, status, b_name, actual_rva):
+        problems.append(f"native milestone event order does not witness {outcome}")
+    return not problems, f"{'rejected' if problems else 'accepted'}_{outcome}", problems
 
 
 def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable: Path,
@@ -715,7 +737,7 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
         env_var=("EU4_METAL_LIVE_CONFIG", str(config_path)),
         receipt_extra={"request_sha256": req_sha, "config_sha256": config_sha,
                        "accepted": False, "protocol_outcome": None, "problems": []},
-        require_placement_for_lsof=False, complete_fn=complete, finalize=settle_metal)
+        require_placement_for_lsof=False, complete_fn=complete, finalize=settle_metal, native_exit=True)
 
 
 def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:

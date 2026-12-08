@@ -740,4 +740,7 @@ class FakeGame:
         self.code = -signal.SIGTERM
 
     def wait(self, timeout=None):
-        return self.code or 0
+        code = self.poll()
+        if code is None:
+            raise subprocess.TimeoutExpired("fake game", timeout)
+        return code

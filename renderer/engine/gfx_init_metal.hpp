@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include "engine/gfx_draw.hpp"
 #include "engine/gfx_force_wireframe.hpp"
@@ -61,6 +62,12 @@ struct GfxInitMetalState final {
     void (*deallocate)(void *block) = nullptr;
 };
 
+inline void *gfx_load_pointer(const void *base, std::size_t offset = 0) noexcept {
+    void *ptr = nullptr;
+    if (base != nullptr) std::memcpy(&ptr, static_cast<const std::uint8_t *>(base) + offset, sizeof ptr);
+    return ptr;
+}
+
 void *gfx_init_begin(GfxInitMetalState *state) noexcept;
 int gfx_init_fill(const void *handle, GfxInitMetalState *state,
                   char *reason, std::size_t reason_size) noexcept;
@@ -69,11 +76,6 @@ void gfx_init_teardown(void *slot, GfxInitMetalState *state) noexcept;
 int gfx_apply_blend(void *master, const void *state, int force) noexcept;
 int gfx_apply_depth(void *master, const void *state, int force) noexcept;
 int gfx_apply_raster(void *master, const void *state, int force) noexcept;
-
-void gfx_write_default_depth_stencil(std::uint8_t description[0x28]) noexcept;
-void gfx_write_default_blend(std::uint8_t description[0x24]) noexcept;
-void gfx_write_default_raster(std::uint8_t description[0x1a]) noexcept;
-bool gfx_depth_desc_to_state(const std::uint8_t description[0x28], Eu4State *out) noexcept;
 
 }  // namespace eu4::re::gfx
 

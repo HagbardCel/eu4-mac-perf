@@ -6,71 +6,36 @@ section.
 
 ## Stage E.3a exclusive live Metal initialization
 
-The E.3a initialization seam is implemented on `feat/stage-e3`: the [live
-adapter](../renderer/live/metal_live_adapter.h) (device/queue ownership,
-persistent empty seed, single canonical `4x4` E.3a fallback slot sharing
-[metal/internal.h](../renderer/metal/internal.h)), the pure-C++ [init
-seam](../renderer/engine/gfx_init_metal.hpp) (direct typed calls via
-`GfxInitMetalState` with no callback pseudo-vtable or `GfxInitEnv`, atomic
-`ctx` teardown before engine header release across partial init and shutdown,
-zeroed deferred `+0xac..+0xc3` viewport, positive window-dimension check, and
-sole owner of the `0x44` fallback header layout), the combined transactional
-patcher ([live_patch.h](../renderer/live/live_patch.h)), shared [process
-identity](../tools/process_identity.h), and the [x86-64 live
-shim](../renderer/live/eu4_metal_live.mm) (`114`-row table covering all 92
-[inventory](knowledge/gfx/inventory.md) entries: `9` replacements, `3`
-null-safe `destroy_guard`s, `2` callsites including `_SDL_CreateRenderer`
-splash bypass `0x13cc309`, `56` `guard`s including `_SDL_CreateRenderer_REAL`
-and all 13 `R1` `replace-metal` functions, and `44` `__DATA,__interpose` GL
-traps; mutex-synchronized `LiveRuntime` state via leaf `g_report_lock` with
-out-of-lock AppKit/teardown release, three-state master ownership
-`None`/`Failed`/`Active` with safe pointer checks on shutdown/reset/fullscreen
-retry `0x149ae0a`, typed `MasterState`/`LiveStatus`/`StopKind` enums, fail-stop
-`_exit(1)` on unpublished terminal reports, `init_witness` capture, and
-documented `_GfxGetRenderType`/`_GfxIsOpenGL` `SDL_Init` retention).
-`dsh/run.py` (`--live-capture-mode {gl,metal-live}`),
-`tools/original_process.py`, and `tools/capture.py` (`prepare --metal` /
-`acquire` / cold `verify`) enforce operator-mode isolation, share one
-`_probe_sample_ok` predicate, and validate positive matching PIDs, non-None
-compatible exit status, `init_attempted`, ordered `events`, admitted
-continuation boundary symbol/RVA/disposition, and mandatory primary+alternate
-`display-restoration.json` checks on full acquisitions.
+The current artifact is **host-tested; authentic acceptance is pending**.
+The [Metal init interface](knowledge/gfx/metal-init-interface.md) owns the
+default-state and reset semantics. The [dispatch audit](knowledge/gfx/e0d-live-patching-abi.md#audit-evidence)
+covers all 70 binary windows. The [acquisition record](knowledge/gfx/e3-exclusive-live-boundary.md#e3-14-resolution-and-retained-authentic-observation)
+states the scope of the earlier authentic run and the witness now required.
 
-Host controls, independent qualification source closure, Python/JS test suites,
-ASan, sensitivity fault controls, and retained bounded authentic live EU4
-initialization verify:
-- `eu4-live-host`: `172 checks, 0 failures` on `arm64` (and RelWithDebInfo ASan
-  with `detect_stack_use_after_return=1`) and `175 checks, 0 failures` on
-  `x86_64` under Rosetta, plus injected sensitivity fault controls (`R12`,
-  `R13`, `R14`, `R16`).
-- Full Python suite (`tests/`): `149` tests (`145` passed, `4` skipped strictly
-  for unprovisioned `GHIDRA_INSTALL`/`JAVA_HOME`); `dsh/plugin/tests/integration.test.js`:
-  `10/10` passed.
-- `ALLOWLIST` / `TRUSTED_ABI` reconciliation: `renderer/metal/backend.h`
-  (`TRUSTED_ABI`) and `validation/host.mm` (`TYPED_FIXTURE_SOURCES`) are
-  unchanged relative to `e2e6b1d5`; `renderer/metal/backend.mm` (`ALLOWLIST`)
-  adds only `#if __has_include("metal/internal.h")` shared helper extraction so
-  independent `validation.qualify` against clean `e2e6b1d5` compiles and
-  qualifies cleanly (`14/14` `exact`).
-- **Authentic live EU4 initialization (`mode: "metal-live"`, built at `6efe060a`):**
-  Bounded run under BetterDisplay isolation
-  (`$EU4_EVIDENCE_ROOT/research/dsh-metal-elp5vr6b/metal-live`, PID `86972`,
-  `libeu4-metal-live.dylib` SHA-256
-  `1e972c906f4732ba7beda9f2361058a9da5af3d54781033f11e018e17e44538c`) passes
-  offline cold `tools.capture verify --out ...` (`ok: true`,
-  `evidence_tier: "original-eu4"`, `protocol_outcome: "accepted_continuation"`,
-  `init_succeeded: true`, `handoff_verified: true`, `context_active: true`,
-  `gl_trap_count: 0`, `prohibited_gl_count: 0`, `invariant_failure_count: 0`,
-  `premature_stop_count: 0`, `isolated: true`, `loaded: true`, `61` window
-  probes, primary+alternate `display-restoration.json` `restored: true`),
-  stopping cleanly at `_GfxCreateDepthStencilState` (`0x15e9d61`, caller
-  `0x149aed6` in `CGraphics::InitGfx`); `--current` reflects the rebuilt
-  post-review `libeu4-metal-live.dylib` digest until any later operator-authorized
-  launch. E.3b and E.3c remain gated and unimplemented.
+- Native initialization controls ran on ARM64 (176 checks), under ARM64
+  AddressSanitizer with stack-use-after-return detection (176), and on
+  x86-64 under Rosetta (179). Both independent blend-byte mutations failed
+  the host oracle. The native fallback allocation-refusal and descriptor
+  rejection controls each allowed a retry without consuming a texture index.
+- Canonical x86-64 deployment dylib SHA-256
+  `e30011bfdce9d5d49a787084834c2aa11961c44c3d1b4c6f6eceb4612a5978fc`.
+  Linker map SHA-256
+  `b9f6ebad364acf4649e6d07455bb315610764a2d7384f2929abf6b74abca5804`.
+  Interposition and executable-identity controls used that dylib.
+- The development gate ran all 149 Python tests with Ghidra/JDK provisioned
+  and all 10 DSH integration tests.
+- The previous reported independent renderer qualification was 14/14 exact.
+  Its compiled source closure is byte-identical to the reviewed revision.
+  It never executes the live initialization seam.
+- The retained `6efe060a` run cold-verifies at
+  `_GfxCreateDepthStencilState` (RVA `0x15e9d61`, return RVA `0x149aed6`).
+  Cold verification with `--current` rejects the different deployment
+  digest. The current [acceptance gate](plans/stage-e3-exclusive-live-metal-integration.md)
+  requires one authorized bounded observation on the deployed artifact.
+  E.3b and E.3c remain gated.
 
-Measured census: **+3,875 net LOC** over `e2e6b1d5` (`38,718 -> 42,593` non-doc
-source lines across `23` files; `+147` net vs `6efe060a` after `R1`–`R16`
-hardening and `S22`–`S35` consolidation); see [budget.md](budget.md#stage-e3a-census).
+Measured census is **42,604 maintained LOC**, or **+3,885** over `e2e6b1d5`.
+The [budget exception](budget.md#stage-e3a-census) remains open.
 
 ## Stage E.2a incremental Metal lifecycle and clear
 

@@ -25,7 +25,7 @@ constexpr std::array<uint8_t, 64> kFallbackPixels = make_all_ones_pixels();
 
 #ifdef EU4_LIVE_TESTING
 size_t g_active_adapters = 0;
-int g_test_fault = 0;  // 1: fail depth creation; 2: fail fallback after slot reservation
+int g_test_fault = 0;  // 1: fail depth creation; 2: reject fallback descriptor after reservation
 #endif
 
 struct TextureRecord {
@@ -120,8 +120,16 @@ Eu4MetalResources *eu4_live_metal_resources(Eu4LiveMetalAdapter *adapter) {
     return adapter != nullptr ? adapter->resources : nullptr;
 }
 
-bool eu4_live_metal_has_queue(const Eu4LiveMetalAdapter *adapter) {
-    return adapter != nullptr && adapter->queue != nil;
+id<MTLDevice> eu4_live_metal_device(const Eu4LiveMetalAdapter *adapter) {
+    return adapter->device;
+}
+
+id<MTLCommandQueue> eu4_live_metal_queue(const Eu4LiveMetalAdapter *adapter) {
+    return adapter->queue;
+}
+
+id<MTLDepthStencilState> eu4_live_metal_depth_state(const Eu4LiveMetalAdapter *adapter) {
+    return adapter->depth_state;
 }
 
 bool eu4_live_metal_create_depth_state(Eu4LiveMetalAdapter *adapter,
@@ -169,7 +177,7 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
     texture.levels = &level;
     texture.level_count = 1;
 #ifdef EU4_LIVE_TESTING
-    // Exercise post-reservation rollback through the real backend texture creator.
+    // Exercise rollback after canonical texture admission rejects the descriptor.
     if (g_test_fault == 2) texture.level_count = 0;
 #endif
     uint32_t index = EU4_NO_TEXTURE_INDEX;
@@ -181,27 +189,6 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
     }
     adapter->fallback.texture_index = index;
     *texture_index = index;
-    return 0;
-}
-
-int eu4_live_metal_destroy_fallback(Eu4LiveMetalAdapter *adapter,
-                                    const void *engine_header, char *reason,
-                                    size_t reason_size) {
-    if (adapter == nullptr || engine_header == nullptr || adapter->resources == nullptr ||
-        adapter->queue == nil || adapter->fallback.engine_ptr != engine_header) {
-        set_reason(reason, reason_size, "engine fallback header is not registered");
-        return 1;
-    }
-    Eu4Operation op = {};
-    op.kind = EU4_OP_TEXTURE_DESTROY;
-    op.value.texture_destroy.texture = adapter->fallback.texture_index;
-    id<MTLCommandBuffer> command = [adapter->queue commandBuffer];
-    if (metal_incremental_execute(adapter->resources, &op, command, reason, reason_size) != EU4_OK ||
-        eu4_metal_submit_command(command, reason, reason_size) != EU4_OK ||
-        metal_incremental_complete(adapter->resources, command, reason, reason_size) != EU4_OK) {
-        return 1;
-    }
-    adapter->fallback = {};
     return 0;
 }
 

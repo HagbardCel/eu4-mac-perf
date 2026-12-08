@@ -263,6 +263,7 @@ def _verify_metal(directory: Path, request: dict, retained: str,
     launch = None
     report = None
     config_sha = None
+    historical_report = False
     try:
         config_bytes = admitted_output_file(directory / "metal-live-config.json", directory).read_bytes()
         config_sha = sha256_bytes(config_bytes)
@@ -293,6 +294,10 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                 report_file, launch.get("pid"), request, config_sha)
             if report is None:
                 problems.append("milestone-report.json failed identity or request binding")
+            elif "init_witness" not in report:
+                # The single retained pre-witness observation keeps its original applicability.
+                historical_report = sha256_file(report_file) == (
+                    "72c5d6e21013194fed9e76854c85407ec7feae585b5ead8009be639daa7e1188")
     except (CaptureError, EvidenceError, OSError, ValueError, KeyError, TypeError) as error:
         problems.append(f"malformed metal-live record: {type(error).__name__}: {error}")
 
@@ -303,7 +308,8 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                 "evidence_tier": tier, "artifacts": 0, "problems": problems}
 
     accepted, outcome, eval_problems = original_process.evaluate_metal_acceptance(
-        request, launch, report, request_sha256=retained, config_sha256=config_sha)
+        request, launch, report, request_sha256=retained, config_sha256=config_sha,
+        historical_report=historical_report)
     problems.extend(p for p in eval_problems if p not in problems)
     ok = accepted and not problems
     return {"ok": ok,

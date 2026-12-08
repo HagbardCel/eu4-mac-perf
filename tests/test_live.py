@@ -26,6 +26,18 @@ MIRRORED_NATIVE_KEYS = {
 }
 
 
+def _init_witness() -> dict:
+    return {
+        "master_ptr": "0x1000", "master_self_ptr": "0x1000", "global_master_ptr": "0x1000",
+        "adapter_ptr": "0x2000", "owner_ptr": "0x2000", "native_depth_ptr": "0x3000",
+        "layer_device_ptr": "0x4000", "backend_device_ptr": "0x4000", "queue_device_ptr": "0x4000",
+        "fallback_ptr": "0x5000", "fallback_index": 0, "fallback_texture": [4, 4, 1, 80],
+        "caps_hex": "0040000001010100000000",
+        "descriptors_hex": original_process._DEFAULT_DESCRIPTORS,
+        "snapshots_hex": original_process._DEFAULT_SNAPSHOTS,
+    }
+
+
 def _clean_report(**overrides) -> dict:
     status = overrides.get("status", "stopped")
     boundary = overrides.get("boundary", "_GfxCreateVertexBuffer")
@@ -54,7 +66,7 @@ def _clean_report(**overrides) -> dict:
         "boundary": boundary, "boundary_rva": boundary_rva,
         "gl_trap_count": 0, "prohibited_gl_count": 0,
         "invariant_failure_count": 0, "premature_stop_count": 0,
-        "events": events,
+        "events": events, "init_witness": _init_witness(),
     }
     doc.update(overrides)
     return doc
@@ -82,9 +94,10 @@ class LiveMetalTests(unittest.TestCase):
             self._assert_host_passes([str(x86_host)])
 
     def test_gl_interpose_and_identity_gate_x86_64(self):
-        dylib = support.build("arm64") / "libeu4-metal-live.dylib"
+        dylib = capture.DEFAULT_METAL_LIBRARY
         if not dylib.is_file():
             self.skipTest(f"live dylib is not built: {dylib}")
+        lib_sha = sha256_file(dylib)
         scratch = support.scratch(self, prefix="live-interpose-")
         src, exe = scratch / "gl_probe.c", scratch / "gl_probe"
         src.write_text(
@@ -106,7 +119,7 @@ class LiveMetalTests(unittest.TestCase):
                                  capture_output=True, text=True, timeout=30)
         self.assertEqual((trapped.returncode, trapped.stdout), (0, "BEFORE\n"), trapped.stderr)
 
-        cfg, exe_sha, lib_sha = scratch / "req.json", sha256_file(exe), sha256_file(dylib)
+        cfg, exe_sha = scratch / "req.json", sha256_file(exe)
         for rep_path, expect_exe, msg_frag in (
                 (scratch / "rep.json", exe_sha, ""),
                 (scratch / "rep2.json", "0" * 64, "executable_identity_mismatch")):
@@ -125,6 +138,7 @@ class LiveMetalTests(unittest.TestCase):
                              ("eu4-metal-live-report/v1", "failed", "shim_failed", exe_sha, lib_sha, False))
             if msg_frag:
                 self.assertIn(msg_frag, rejected.stderr)
+        self.assertEqual(sha256_file(dylib), lib_sha)
 
     def test_metal_config_and_request_contracts(self):
         scratch = support.scratch(self, prefix="metal-req-").resolve()
@@ -251,7 +265,9 @@ class LiveMetalTests(unittest.TestCase):
                 phase="before_init", boundary_kind="premature_stop", premature_stop_count=1),
              {}, False, "premature_stop"),
             ("cancelled", _clean_report(status="initialized"), dict(cancelled=True), False, "cancelled"),
-            ("accepted_continuation", _clean_report(), {}, True, "accepted_continuation"),
+            ("accepted_continuation", _clean_report(), dict(exit_after_polls=3), True, "accepted_continuation"),
+            ("terminal_report_then_crash", _clean_report(), dict(exit_after_polls=3, exit_code=-signal.SIGSEGV),
+             False, "crash"),
             ("accepted_bounded_init", _clean_report(
                 status="initialized", boundary_kind=None, boundary_disposition=None,
                 boundary=None, boundary_rva=None), dict(expire_deadline=True), True, "accepted_bounded_init"),
@@ -277,6 +293,8 @@ class LiveMetalTests(unittest.TestCase):
                 if name == "accepted_bounded_init":
                     self.assertTrue(receipt["cleanup"]["terminated_by_owner"])
                 if name == "accepted_continuation":
+                    self.assertFalse(receipt["cleanup"]["terminated_by_owner"])
+                    self.assertEqual(receipt["cleanup"]["exit_code"], 0)
                     last_valid = (out, exe, receipt, prep)
 
         valid_out, valid_exe, valid_receipt, valid_prep = last_valid
@@ -299,12 +317,29 @@ class LiveMetalTests(unittest.TestCase):
             ("bad_disposition", {}, dict(boundary_disposition="replacement"), "rejected_continuation"),
             ("init_not_attempted", {}, dict(init_attempted=False), "rejected_continuation"),
             ("bad_event_order", {}, dict(events=list(reversed(valid_report["events"]))), "rejected_continuation"),
-            ("bad_witness", {}, dict(init_witness={"device_name": "", "queue_present": False}), "rejected_continuation"),
+            ("missing_witness", {}, dict(init_witness=None), "rejected_continuation"),
         ]
         for label, l_upd, r_upd, want_out in r5_bad:
             with self.subTest(r5=label):
                 self.assertEqual(original_process.evaluate_metal_acceptance(
                     valid_prep, {**valid_receipt, **l_upd}, {**valid_report, **r_upd})[:2], (False, want_out))
+
+        for change in ({"master_ptr": "0x0"}, {"global_master_ptr": "0x1234"}, {"owner_ptr": "0x1234"},
+                       {"queue_device_ptr": "0x1234"}, {"native_depth_ptr": "xyz"},
+                       {"fallback_texture": [4, 4, 2, 80]}, {"caps_hex": "abc"},
+                       {"snapshots_hex": original_process._DEFAULT_SNAPSHOTS.replace("01010101", "0f0f0f0f")},
+                       {"descriptors_hex": [_init_witness()["descriptors_hex"][0].replace("0f000000", "00000000"),
+                                            *_init_witness()["descriptors_hex"][1:]]}):
+            with self.subTest(witness=change):
+                report = dict(valid_report, init_witness={**valid_report["init_witness"], **change})
+                self.assertFalse(original_process.evaluate_metal_acceptance(valid_prep, valid_receipt, report)[0])
+
+        placed = valid_receipt["window_probes"][-1]
+        absent = dict(placed, window_count=0, ok=False)
+        for history in ([dict(absent, ok=True)], [placed, absent, placed]):
+            with self.subTest(probes=history):
+                launch = dict(valid_receipt, window_probes=history)
+                self.assertFalse(original_process.evaluate_metal_acceptance(valid_prep, launch, valid_report)[0])
 
         with mock.patch.object(capture, "TARGET_PATH", valid_out.parent / "target.json"):
             self.assertTrue(capture.verify(valid_out, current=True)["ok"])

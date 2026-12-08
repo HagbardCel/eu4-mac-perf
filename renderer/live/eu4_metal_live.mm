@@ -35,6 +35,8 @@
 
 namespace {
 
+using eu4::re::gfx::gfx_load_pointer;
+
 constexpr uint32_t kSdlWindowOpenGL = 0x2u;
 constexpr uint32_t kRvaMasterSlot = eu4::re::gfx::kGfxInitMasterSlotRva;
 constexpr uint32_t kRvaSdlCreateWindowDefault = 0x12d4430u;
@@ -304,38 +306,43 @@ void *master_slot() {
 
 NSDictionary *capture_init_witness(const void *master, const void *slot, const void *window,
                                    Eu4LiveMetalAdapter *adapter, CAMetalLayer *layer) {
-    if (master == nullptr || adapter == nullptr) return nil;
+    using namespace eu4::re::gfx;
+    if (master == nullptr || adapter == nullptr || window == nullptr) return nil;
     const auto *m = static_cast<const uint8_t *>(master);
-    auto load_slot = [&](size_t off) -> const void * {
-        void *p = nullptr;
-        std::memcpy(&p, m + off, sizeof p);
-        return p;
-    };
-    const void *fb_p = load_slot(eu4::re::gfx::kGfxInitFallbackSlotOffset);
-    uint32_t fb_idx = eu4_live_metal_lookup_texture(adapter, fb_p);
-    id<MTLTexture> fb_tex = metal_texture(eu4_live_metal_resources(adapter), fb_idx);
-    id<MTLDevice> dev = layer != nil ? layer.device : nil;
+    const void *self = gfx_load_pointer(master);
+    const void *current = gfx_load_pointer(slot);
+    const void *stored_adapter = gfx_load_pointer(master, kGfxInitBackendContextOffset);
+    const auto *blend = static_cast<const uint8_t *>(gfx_load_pointer(master, kGfxInitBlendSlotOffset));
+    const auto *depth = static_cast<const uint8_t *>(gfx_load_pointer(master, kGfxInitDepthSlotOffset));
+    const auto *raster = static_cast<const uint8_t *>(gfx_load_pointer(master, kGfxInitRasterSlotOffset));
+    const void *fallback = gfx_load_pointer(master, kGfxInitFallbackSlotOffset);
+    if (self != master || current != master || stored_adapter != adapter ||
+        gfx_load_pointer(master, kGfxInitWindowOffset) != window || !blend || !depth || !raster) return nil;
+
+    id<MTLDevice> device = eu4_live_metal_device(adapter);
+    id<MTLCommandQueue> queue = eu4_live_metal_queue(adapter);
+    id<MTLDepthStencilState> native_depth = eu4_live_metal_depth_state(adapter);
+    if (device == nil || layer.device != device || queue.device != device || native_depth.device != device) return nil;
+
+    const uint32_t index = eu4_live_metal_lookup_texture(adapter, fallback);
+    if (index == EU4_NO_TEXTURE_INDEX) return nil;
+    id<MTLTexture> tex = metal_texture(eu4_live_metal_resources(adapter), index);
+    if (tex.device != device || tex.width != 4 || tex.height != 4 || tex.mipmapLevelCount != 1 ||
+        tex.pixelFormat != MTLPixelFormatBGRA8Unorm) return nil;
+
     return @{
-        @"master_ptr" : ptr_hex(master),
-        @"master_slot_ptr" : ptr_hex(slot),
-        @"adapter_ptr" : ptr_hex(load_slot(eu4::re::gfx::kGfxInitBackendContextOffset)),
-        @"window_ptr" : ptr_hex(window),
-        @"layer_ptr" : ptr_hex((__bridge const void *)layer),
-        @"device_name" : dev != nil && dev.name != nil ? dev.name : @"",
-        @"device_registry_id" : @(dev != nil ? static_cast<unsigned long long>(dev.registryID) : 0ull),
-        @"queue_present" : @(eu4_live_metal_has_queue(adapter)),
-        @"layer_pixel_format" : @(layer != nil ? static_cast<uint32_t>(layer.pixelFormat) : 0u),
-        @"blend_ptr" : ptr_hex(load_slot(eu4::re::gfx::kGfxInitBlendSlotOffset)),
-        @"depth_stencil_ptr" : ptr_hex(load_slot(eu4::re::gfx::kGfxInitDepthSlotOffset)),
-        @"raster_ptr" : ptr_hex(load_slot(eu4::re::gfx::kGfxInitRasterSlotOffset)),
-        @"fallback_ptr" : ptr_hex(fb_p),
-        @"fallback_index" : @(fb_idx),
-        @"fallback_pixel_format" : @(fb_tex != nil ? static_cast<uint32_t>(fb_tex.pixelFormat) : 0u),
-        @"caps_hex" : bytes_hex(m + eu4::re::gfx::kGfxInitCapsOffset, 11),
-        @"wireframe_byte" : @(m[eu4::re::gfx::kGfxInitWireframeOffset]),
-        @"blend_snapshot_hex" : bytes_hex(m + eu4::re::gfx::kGfxInitBlendSnapshotOffset, 0x24),
-        @"depth_snapshot_hex" : bytes_hex(m + eu4::re::gfx::kGfxInitDepthSnapshotOffset, 0x24),
-        @"raster_snapshot_hex" : bytes_hex(m + eu4::re::gfx::kGfxInitRasterSnapshotOffset, 0x10),
+        @"master_ptr" : ptr_hex(master), @"master_self_ptr" : ptr_hex(self), @"global_master_ptr" : ptr_hex(current),
+        @"adapter_ptr" : ptr_hex(stored_adapter), @"owner_ptr" : ptr_hex(adapter),
+        @"layer_device_ptr" : ptr_hex((__bridge const void *)layer.device),
+        @"backend_device_ptr" : ptr_hex((__bridge const void *)device),
+        @"queue_device_ptr" : ptr_hex((__bridge const void *)queue.device),
+        @"native_depth_ptr" : ptr_hex((__bridge const void *)native_depth),
+        @"fallback_ptr" : ptr_hex(fallback), @"fallback_index" : @(index),
+        @"fallback_texture" : @[@(tex.width), @(tex.height), @(tex.mipmapLevelCount), @(tex.pixelFormat)],
+        @"caps_hex" : bytes_hex(m + kGfxInitCapsOffset, 11),
+        @"descriptors_hex" : @[bytes_hex(blend + 0x24, 0x24), bytes_hex(depth + 0x24, 0x28),
+                               bytes_hex(raster + 0x10, 0x1a)],
+        @"snapshots_hex" : bytes_hex(m + kGfxInitBlendSnapshotOffset, 0x58),
     };
 }
 
@@ -405,19 +412,14 @@ bool attach_handoff(void *window) {
 bool is_owned_master_header(const void *ptr) {
     if (ptr == nullptr) return false;
     pthread_mutex_lock(&g_report_lock);
-    void *master = g_rt.master_state == MasterState::Active ? g_rt.init.master : nullptr;
+    const void *master = g_rt.master_state == MasterState::Active ? g_rt.init.master : nullptr;
+    using namespace eu4::re::gfx;
+    const bool owned = gfx_load_pointer(master, kGfxInitBlendSlotOffset) == ptr ||
+                       gfx_load_pointer(master, kGfxInitDepthSlotOffset) == ptr ||
+                       gfx_load_pointer(master, kGfxInitRasterSlotOffset) == ptr ||
+                       gfx_load_pointer(master, kGfxInitFallbackSlotOffset) == ptr;
     pthread_mutex_unlock(&g_report_lock);
-    if (master == nullptr) return false;
-    const auto *m = static_cast<const uint8_t *>(master);
-    static constexpr size_t kSlots[4] = {
-        eu4::re::gfx::kGfxInitBlendSlotOffset, eu4::re::gfx::kGfxInitDepthSlotOffset,
-        eu4::re::gfx::kGfxInitRasterSlotOffset, eu4::re::gfx::kGfxInitFallbackSlotOffset};
-    for (size_t off : kSlots) {
-        void *slot_ptr = nullptr;
-        std::memcpy(&slot_ptr, m + off, sizeof slot_ptr);
-        if (slot_ptr == ptr) return true;
-    }
-    return false;
+    return owned;
 }
 
 // ---------------------------------------------------------------------------
@@ -560,6 +562,11 @@ void *wrapper_init(void *handle, uint8_t *success) {
     }
 
     NSDictionary *witness = capture_init_witness(master, master_slot(), window, st.ctx, layer);
+    if (witness == nil) {
+        eu4::re::gfx::gfx_init_teardown(master_slot(), &st);
+        stop_ex(StopKind::Invariant, 0x15e8ea0, "_GfxInit", "initialization postcondition failed",
+                __builtin_return_address(0));
+    }
     pthread_mutex_lock(&g_report_lock);
     g_rt.init = st;
     g_rt.master_state = MasterState::Active;
@@ -571,39 +578,39 @@ void *wrapper_init(void *handle, uint8_t *success) {
     return master;
 }
 
-void apply_state(void *handle, void *state, std::size_t slot_offset,
-                 int (*apply)(void *, const void *, int), int force, uint64_t rva,
-                 const char *symbol, const void *ret_addr) {
+void *require_active_master(void *arg, bool indirect, uint64_t rva, const char *symbol, const void *ret_addr) {
     pthread_mutex_lock(&g_report_lock);
-    void *expected_master = (g_rt.master_state == MasterState::Active) ? g_rt.init.master : nullptr;
+    void *master = g_rt.master_state == MasterState::Active ? g_rt.init.master : nullptr;
     pthread_mutex_unlock(&g_report_lock);
-    if (pthread_main_np() == 0 || handle == nullptr || expected_master == nullptr) {
-        stop_ex(StopKind::Invariant, rva, symbol, "invalid handle or inactive context", ret_addr);
-    }
-    void *master = nullptr;
-    std::memcpy(&master, handle, sizeof master);
-    if (master == nullptr || master != expected_master) {
+    if (pthread_main_np() == 0 || master == nullptr || (indirect ? gfx_load_pointer(arg) : arg) != master) {
         stop_ex(StopKind::Invariant, rva, symbol, "invalid master or inactive context", ret_addr);
     }
-    if (state == nullptr) std::memcpy(&state, reinterpret_cast<uint8_t *>(master) + slot_offset, sizeof state);
-    if (apply(master, state, force) != 0) {
+    return master;
+}
+
+void apply_state(void *handle, void *state, std::size_t slot_offset,
+                 int (*apply)(void *, const void *, int), uint64_t rva,
+                 const char *symbol, const void *ret_addr) {
+    void *master = require_active_master(handle, true, rva, symbol, ret_addr);
+    if (state == nullptr) state = gfx_load_pointer(master, slot_offset);
+    if (apply(master, state, 0) != 0) {
         stop_ex(StopKind::Invariant, rva, symbol, "unsupported state or wireframe active", ret_addr);
     }
 }
 
 int wrapper_set_blend(void *handle, void *state) {
     apply_state(handle, state, eu4::re::gfx::kGfxInitBlendSlotOffset,
-                eu4::re::gfx::gfx_apply_blend, 0, 0x15ea0bf, "_GfxSetBlendState", __builtin_return_address(0));
+                eu4::re::gfx::gfx_apply_blend, 0x15ea0bf, "_GfxSetBlendState", __builtin_return_address(0));
     return 1;
 }
 int wrapper_set_depth(void *handle, void *state) {
     apply_state(handle, state, eu4::re::gfx::kGfxInitDepthSlotOffset,
-                eu4::re::gfx::gfx_apply_depth, 0, 0x15ea261, "_GfxSetDepthStencilState", __builtin_return_address(0));
+                eu4::re::gfx::gfx_apply_depth, 0x15ea261, "_GfxSetDepthStencilState", __builtin_return_address(0));
     return 1;
 }
 int wrapper_set_raster(void *handle, void *state) {
     apply_state(handle, state, eu4::re::gfx::kGfxInitRasterSlotOffset,
-                eu4::re::gfx::gfx_apply_raster, 0, 0x15ea35a, "_GfxSetRasterizerState", __builtin_return_address(0));
+                eu4::re::gfx::gfx_apply_raster, 0x15ea35a, "_GfxSetRasterizerState", __builtin_return_address(0));
     return 1;
 }
 
@@ -632,8 +639,7 @@ void wrapper_shutdown(void *master) {
     if (mstate == MasterState::None || master == nullptr || master != expected_master) {
         stop_ex(StopKind::Invariant, 0x15ea42c, "_GfxShutdown", "invalid master or unowned pointer", ra);
     }
-    void *slot_ctx = nullptr;
-    std::memcpy(&slot_ctx, static_cast<uint8_t *>(master) + eu4::re::gfx::kGfxInitBackendContextOffset, sizeof slot_ctx);
+    const void *slot_ctx = gfx_load_pointer(master, eu4::re::gfx::kGfxInitBackendContextOffset);
     const bool was_active = (mstate == MasterState::Active);
     if (was_active ? (slot_ctx == nullptr || slot_ctx != expected_ctx) : (slot_ctx != nullptr || expected_ctx != nullptr)) {
         stop_ex(StopKind::Invariant, 0x15ea42c, "_GfxShutdown", "unexpected backend context at shutdown", ra);
@@ -663,18 +669,21 @@ void wrapper_shutdown(void *master) {
     pthread_mutex_unlock(&g_report_lock);
 }
 
-void reset_master_defaults(void *master, uint64_t rva, const char *symbol, const void *ra) {
-    void *tmp = master;
-    apply_state(&tmp, nullptr, eu4::re::gfx::kGfxInitBlendSlotOffset, eu4::re::gfx::gfx_apply_blend, 1, rva, symbol, ra);
-    apply_state(&tmp, nullptr, eu4::re::gfx::kGfxInitDepthSlotOffset, eu4::re::gfx::gfx_apply_depth, 1, rva, symbol, ra);
-    apply_state(&tmp, nullptr, eu4::re::gfx::kGfxInitRasterSlotOffset, eu4::re::gfx::gfx_apply_raster, 1, rva, symbol, ra);
-}
 int wrapper_reset(void *master) {
-    reset_master_defaults(master, 0x15ea46b, "_GfxReset", __builtin_return_address(0));
+    require_active_master(master, false, 0x15ea46b, "_GfxReset", __builtin_return_address(0));
     return 1;
 }
+
 void wrapper_on_reset_master(void *master) {
-    reset_master_defaults(master, 0x15ea49b, "_GfxOnResetMasterContext", __builtin_return_address(0));
+    constexpr uint64_t rva = 0x15ea49b;
+    const void *ra = __builtin_return_address(0);
+    require_active_master(master, false, rva, "_GfxOnResetMasterContext", ra);
+    using namespace eu4::re::gfx;
+    if (gfx_apply_blend(master, gfx_load_pointer(master, kGfxInitBlendSlotOffset), 1) != 0 ||
+        gfx_apply_depth(master, gfx_load_pointer(master, kGfxInitDepthSlotOffset), 1) != 0 ||
+        gfx_apply_raster(master, gfx_load_pointer(master, kGfxInitRasterSlotOffset), 1) != 0) {
+        stop_ex(StopKind::Invariant, rva, "_GfxOnResetMasterContext", "default state apply failed", ra);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -986,13 +995,13 @@ void eu4_live_test_set_state(bool init_ok, bool handoff_ok, bool active, const c
     eu4_collect_process_identity(reinterpret_cast<const void *>(&eu4_live_sites), &g_identity, &reason);
     pthread_mutex_unlock(&g_report_lock);
 }
-void eu4_live_test_set_witness(const void *master, const void *slot, const void *window, void *adapter, void *layer) {
-    pthread_mutex_lock(&g_report_lock);
-    @autoreleasepool {
-        g_rt.init_witness = capture_init_witness(master, slot, window,
+void eu4_live_test_set_witness(void *master, const void *slot, const void *window, void *adapter, void *layer) {
+    NSDictionary *witness = capture_init_witness(master, slot, window,
                                                  static_cast<Eu4LiveMetalAdapter *>(adapter),
                                                  (__bridge CAMetalLayer *)layer);
-    }
+    pthread_mutex_lock(&g_report_lock);
+    g_rt.init.master = master;
+    g_rt.init_witness = witness;
     pthread_mutex_unlock(&g_report_lock);
 }
 bool eu4_live_test_write_report(void) {

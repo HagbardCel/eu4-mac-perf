@@ -15,6 +15,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 
 #include <mach/mach_vm.h>
+#include <objc/runtime.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -28,7 +29,7 @@
 extern "C" {
 void eu4_live_test_set_stop_terminate(void (*terminate)(void));
 void eu4_live_test_set_state(bool init_ok, bool handoff_ok, bool active, const char *report_path);
-void eu4_live_test_set_witness(const void *master, const void *slot, const void *window,
+void eu4_live_test_set_witness(void *master, const void *slot, const void *window,
                                void *adapter, void *layer);
 bool eu4_live_test_write_report(void);
 }
@@ -161,21 +162,38 @@ void control_adapter_and_fallback_lifecycle() {
     Eu4LiveMetalAdapter *adapter = adopt_from_frame(c);
     if (adapter == nullptr) return;
     perturb_stack();
-    check(eu4_live_metal_has_queue(adapter), c, "adapter command queue must be live");
+    check(eu4_live_metal_queue(adapter) != nil, c, "adapter command queue must be live");
 
     uint8_t h1[4] = {}, h2[4] = {}, pixels[64] = {};
     uint32_t i1 = EU4_NO_TEXTURE_INDEX, i2 = EU4_NO_TEXTURE_INDEX;
-    // R16: fail inside backend after slot reservation, verify reservation rolled back and retry admitted.
+    // Backend descriptor rejection after reservation must leave the same pointer admissible.
     eu4_live_test_set_fault(2);
     check(eu4_live_metal_create_fallback(adapter, h1, 4, 4, &i1, nullptr, 0) != 0 &&
               eu4_live_metal_lookup_texture(adapter, h1) == EU4_NO_TEXTURE_INDEX,
           c, "R16 post-reserve failure must discard fallback reservation");
     eu4_live_test_set_fault(0);
 
+    // Override the allocation call only in this host to exercise backend rollback
+    // after table insertion, then restore the real allocator before retry.
+    SEL selector = @selector(newTextureWithDescriptor:);
+    Method method = class_getInstanceMethod(object_getClass(eu4_live_metal_device(adapter)), selector);
+    __block bool allocation_attempted = false;
+    IMP refusal = imp_implementationWithBlock(^id(id, MTLTextureDescriptor *desc) {
+        allocation_attempted = desc.width == 4 && desc.height == 4;
+        return nil;
+    });
+    IMP allocator = method_setImplementation(method, refusal);
+    const int allocation_rc = eu4_live_metal_create_fallback(adapter, h1, 4, 4, &i1, nullptr, 0);
+    method_setImplementation(method, allocator);
+    imp_removeBlock(refusal);
+    check(allocation_attempted && allocation_rc != 0 && i1 == EU4_NO_TEXTURE_INDEX &&
+              eu4_live_metal_lookup_texture(adapter, h1) == EU4_NO_TEXTURE_INDEX,
+          c, "native allocation refusal must roll back without publishing a texture");
+
     check(eu4_live_metal_create_fallback(adapter, h1, 0, 4, &i1, nullptr, 0) != 0 &&
               eu4_live_metal_create_fallback(adapter, nullptr, 4, 4, &i1, nullptr, 0) != 0 &&
               eu4_live_metal_create_fallback(adapter, h1, 4, 4, &i1, nullptr, 0) == 0 &&
-              i1 != EU4_NO_TEXTURE_INDEX &&
+              i1 == 0 &&
               eu4_live_metal_create_fallback(adapter, h2, 4, 4, &i2, nullptr, 0) != 0,
           c, "single fixed slot must validate inputs, retry same header, and refuse second entry");
     id<MTLTexture> tex = metal_texture(eu4_live_metal_resources(adapter), i1);
@@ -183,10 +201,6 @@ void control_adapter_and_fallback_lifecycle() {
     check(tex != nil && tex.width == 4 && tex.height == 4 &&
               tex.pixelFormat == MTLPixelFormatBGRA8Unorm && all_bytes(pixels, 0, sizeof pixels, 0xffu),
           c, "initial 4x4 white BGRA8 fallback pixels mismatch");
-    check(eu4_live_metal_destroy_fallback(adapter, h1, nullptr, 0) == 0 &&
-              eu4_live_metal_lookup_texture(adapter, h1) == EU4_NO_TEXTURE_INDEX &&
-              metal_texture(eu4_live_metal_resources(adapter), i1) == nil,
-          c, "retired fallback remained live");
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr && eu4_live_test_active_adapters() == 0, c, "shutdown must clear caller pointer");
     eu4_live_metal_shutdown(&adapter);
@@ -224,16 +238,35 @@ void control_init_abi_witness_and_state_refusals() {
                   read_ptr(master, kGfxInitWindowOffset) == state.window &&
                   read_ptr(master, kGfxInitBackendContextOffset) == adapter &&
                   static_cast<const uint8_t *>(master)[kGfxInitWireframeOffset] == 0 &&
-                  read_u32(master, kGfxInitRasterSnapshotOffset) == 0x405u &&
-                  read_u32(master, kGfxInitRasterSnapshotOffset + 4) == 0x1b02u &&
-                  read_u32(master, kGfxInitRasterSnapshotOffset + 8) == 0x900u &&
                   read_u32(master, kGfxInitCapsOffset) == max_tex && max_tex >= 4096 &&
                   caps[4] == 1 && caps[5] == 1 && caps[6] == 1 && all_bytes(caps, 7, 4, 0) &&
                   read_u32(fb, 0x1c) == 0x8058u && read_u32(fb, 0x20) == 0x80e1u &&
                   read_u32(fb, 0x24) == 0x1401u && read_u32(fb, kGfxInitFallbackHeaderImageOffset + 8) == 0xb &&
-                  eu4_live_metal_lookup_texture(adapter, fb) != EU4_NO_TEXTURE_INDEX &&
-                  read_u32(blend, 0x1c) == 0x206u && read_u32(depth, 0x14) == 0x207u,
+                  eu4_live_metal_lookup_texture(adapter, fb) != EU4_NO_TEXTURE_INDEX,
               c, "master ABI, zero viewport, caps, snapshots or fallback header mismatch");
+
+        // Pinned GetDefault* disassembly and the retained default CPU state conversions.
+        const uint32_t blend_desc[] = {0, 1, 0, 0, 1, 0, 0, 15, 6};
+        const uint32_t depth_desc[] = {1, 1, 3, 0, UINT32_MAX, UINT32_MAX, 0, 0, 0, 7};
+        const uint8_t raster_desc[0x1a] = {2, 0, 0, 0, 2};
+        const uint32_t snapshots[] = {
+            0, 1, 0, 0x8006, 1, 0, 0x8006, 0x206, 0x01010101,
+            0x101, 0x203, 0, UINT32_MAX, UINT32_MAX, 0x207, 0x1e00, 0x1e00, 0x1e00,
+            0x405, 0x1b02, 0x900, 0x100,
+        };
+        auto *master_snap = static_cast<uint8_t *>(master) + kGfxInitBlendSnapshotOffset;
+        check(blend && depth && raster &&
+                  std::memcmp(static_cast<uint8_t *>(blend) + 0x24, blend_desc, sizeof blend_desc) == 0 &&
+                  std::memcmp(static_cast<uint8_t *>(depth) + 0x24, depth_desc, sizeof depth_desc) == 0 &&
+                  std::memcmp(static_cast<uint8_t *>(raster) + 0x10, raster_desc, sizeof raster_desc) == 0,
+              c, "pinned default descriptors differ");
+        check(std::memcmp(master_snap, snapshots, sizeof snapshots) == 0,
+              c, "default snapshots differ from retained CPU conversions");
+        if (rc != 0) {
+            gfx_init_teardown(nullptr, &state);
+            HostAlloc::cur = nullptr;
+            return;
+        }
 
         uint8_t snap_before[0x70];
         std::memcpy(snap_before, static_cast<uint8_t *>(master) + kGfxInitBlendSnapshotOffset, sizeof snap_before);
@@ -259,20 +292,29 @@ void control_init_abi_witness_and_state_refusals() {
         int fd = mkstemp(rpath);
         if (fd >= 0) close(fd);
         int sc = 0;
-        const Eu4LiveSite *vb = find_site(eu4_live_sites(&sc), sc, "_GfxCreateVertexBuffer");
+        const Eu4LiveSite *sites = eu4_live_sites(&sc);
+        const Eu4LiveSite *vb = find_site(sites, sc, "_GfxCreateVertexBuffer");
+        const auto reset = reinterpret_cast<int (*)(void *)>(find_site(sites, sc, "_GfxReset")->wrapper);
+        const auto on_reset = reinterpret_cast<void (*)(void *)>(find_site(sites, sc, "_GfxOnResetMasterContext")->wrapper);
         void *slot = master;
         NSDictionary *wj = catch_stop(true, true, true, rpath, [&] {
             eu4_live_test_set_witness(master, &slot, state.window, adapter, (__bridge void *)layer);
+            std::memset(master_snap, 0xA5, sizeof snapshots);
+            check(reset(master) == 1 && all_bytes(master_snap, 0, sizeof snapshots, 0xA5),
+                  c, "_GfxReset must leave all snapshots unchanged");
+            on_reset(master);
+            check(std::memcmp(master_snap, snapshots, sizeof snapshots) == 0,
+                  c, "_GfxOnResetMasterContext must restore all default snapshots");
             vb->wrapper();
         });
         NSDictionary *iw = wj[@"init_witness"];
-        check(iw != nil && [iw[@"queue_present"] boolValue] && [iw[@"device_name"] length] > 0 &&
-                  [iw[@"fallback_pixel_format"] unsignedIntValue] == MTLPixelFormatBGRA8Unorm &&
-                  [iw[@"caps_hex"] length] == 22 && [iw[@"blend_snapshot_hex"] length] == 72 &&
-                  [iw[@"depth_snapshot_hex"] length] == 72 && [iw[@"raster_snapshot_hex"] length] == 32 &&
-                  [iw[@"fallback_index"] unsignedIntValue] != EU4_NO_TEXTURE_INDEX,
-              c, "R7 init_witness JSON fields missing or malformed");
+        check(iw != nil && [iw[@"master_ptr"] isEqual:iw[@"global_master_ptr"]] &&
+                  [iw[@"owner_ptr"] isEqual:iw[@"adapter_ptr"]] &&
+                  [iw[@"fallback_texture"] isEqual:@[@4, @4, @1, @(MTLPixelFormatBGRA8Unorm)]] &&
+                  [iw[@"snapshots_hex"] length] == 2 * sizeof snapshots,
+              c, "published initialization relationships differ");
         std::remove(rpath);
+        eu4_live_test_set_state(false, false, false, nullptr);
 
         gfx_init_teardown(&slot, &state);
         check(slot == nullptr && state.master == nullptr && state.ctx == nullptr &&

@@ -493,7 +493,7 @@ workload admission. The scratch diagnostics are outside the maintained tree.
 
 ## Stage E.3a census
 
-Measured against the E.2a merge `e2e6b1d5` (`38,718` non-doc source lines under
+Measured against the E.2a merge `e2e6b1d5` (`38,719` non-doc source lines under
 the repository code/test/build filter). Following PR #348 post-live
 consolidation and follow-up hardening (`R1`–`R16`, `S22`–`S35`: `114`-row
 guarded shim, single direct `GfxInitMetalState` without callback vtable or
@@ -503,7 +503,7 @@ and positive window-dimension enforcement, mutex-synchronized `LiveRuntime`
 state, `MasterState`/`LiveStatus`/`StopKind` enums, `#ifdef EU4_LIVE_TESTING`
 stop-hook gating, shared `renderer/metal/internal.h` + `eu4_metal_submit_command`,
 `support.FakeGame` test mock, and explicit `--live-capture-mode` launcher
-propagation), the branch adds **3,875 net LOC** (`42,593` maintained non-doc
+propagation), the branch adds **3,875 net LOC** (`42,594` maintained non-doc
 lines; `+147` net relative to `6efe060a` `+3,728`). This exceeds the prior
 `+2,195–2,785` working consolidation range, so operator budget review under
 `AGENTS.md` §8 remains required.
@@ -518,27 +518,38 @@ lines; `+147` net relative to `6efe060a` `+3,728`). This exceeds the prior
 | Qualification | `validation/live_host.mm` | 583 | 0 | +583 | −107 | Enabling |
 | Shared | `tools/process_identity.h`, `tools/original_process.py` | 620 | 81 | +539 | +31 | Enabling |
 | Tests | `tests/{support.py,test_capture.py,test_launcher.py,test_live.py}`, `dsh/plugin/tests/integration.test.js` | 616 | 19 | +597 | +45 | Tests |
-| **Total** | **23 maintained non-doc source/test/build files** | **4,183** | **308** | **+3,875** | **+147** | **42,593 LOC** |
+| **Total** | **23 maintained non-doc source/test/build files** | **4,183** | **308** | **+3,875** | **+147** | **42,594 LOC** |
 
 Classification totals (`AGENTS.md` §7): **Scientific production** `+2,127`
 (`Engine` `+398`, `Live` `+1,613`, `Metal backend` `renderer/metal/{backend.mm,internal.h}` `+116`),
 **Enabling** `+1,151` (`Build` `+27`, `renderer/adapter_metal.mm` `−11`, `Acquisition` `+13`,
 `Qualification` `+583`, `Shared` `+539`), **Tests** `+597` (`Tests` `+597`).
 
-Key structural consolidations landed (`S22`–`S35`): unified `ctx` lifecycle and
-shutdown rollback ordering before header release (`gfx_init_metal`), removal of
-`GfxInitEnv` and the `adapter_*` / callback pseudo-vtable in favor of direct
-typed calls and `GfxInitMetalState`, single canonical `4x4` fallback extent
-without unused `TextureRecord::target_index` (`metal_live_adapter`), shared
-`renderer/metal/internal.h` + `eu4_metal_submit_command` reused by offline and
-live cleanup, single window `length` + combined preflight/install
-`eu4_patch_install` & shared `eu4_patch_query_rx` (`live_patch`), typed
-`MasterState`/`LiveStatus`/`StopKind` enums replacing duplicate status strings
-(`eu4_metal_live.mm`), elimination of 12 mirrored native fields + duplicate
-`report` object from `launch-receipt.json`, removal of
-`sync_report`/`make_callbacks`/`on_incomplete` nesting, shared `_probe_sample_ok`
-predicate (`original_process.py`), shared `support.FakeGame` in `tests/`, and
-consolidated host fixture/table controls in `validation/live_host.mm`. Live E.3a
-initialization evidence and all 92 `Gfx*` E.3a dispositions are recorded in
-[e3-exclusive-live-boundary.md](knowledge/gfx/e3-exclusive-live-boundary.md) and
-[inventory.md](knowledge/gfx/inventory.md).
+The subsequent corrective change extends the same initialization seam,
+deployment controls and shared process owner. It adds 376 and removes 366
+maintained lines relative to `5f7e1a32`.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Engine | 59 | 152 | −93 |
+| Live | 96 | 101 | −5 |
+| Acquisition | 7 | 1 | +6 |
+| Native host controls | 62 | 20 | +42 |
+| Shared process owner | 108 | 86 | +22 |
+| Python tests | 44 | 6 | +38 |
+| **Total** | **376** | **366** | **+10** |
+
+Scientific source shrank by 98 LOC through fixed state records, shared
+pointer access and removal of unused standalone fallback retirement.
+Enabling source grew by 70 LOC to validate the actual initialization witness,
+verify continuous window placement, settle natural exits and exercise native
+allocation refusal. Test code grew by 38 LOC for witness, settlement and
+probe sensitivity, using existing hosts and the existing process fixture.
+
+Total maintained source is **42,604 LOC**, or **+3,885** over `e2e6b1d5`.
+The branch remains 1,100 lines above the upper working consolidation target.
+The remaining work requiring a budget decision includes the complete
+reviewed patch inventory and ABI wrappers, artifact-bound process receipts,
+and controls for rollback, identity rejection and the observed isolation
+contract. The Python allowlist remains an independently reviewed acceptance
+policy. The 49 accepted symbol/RVA tuples match the native guard table.

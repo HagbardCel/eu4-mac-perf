@@ -30,8 +30,8 @@ The initialization and ownership contract is in [Metal init interface](metal-ini
 
 The five six-byte windows end after `push r15`, and the other three end
 after `push rbx`. A five-byte branch would otherwise leave half an
-instruction in the first group. The expanded decoded direct-branch scan found zero interior destinations.
-See [Audit evidence](#audit-evidence) for coverage and undecoded output.
+instruction in the first group. The [full inventory scan](#audit-evidence)
+checks all installed binary windows.
 
 The max-texture query at `0x15e9829` writes to master `+0x188` at
 `0x15e983a`. The fallback call at `0x15e99fb` passes 4×4 all-ones pixel
@@ -88,7 +88,7 @@ these properties and rollback under Rosetta.
 
 ## Dispatch and fail-stop coverage
 
-Every entry in the maintained [92-function graphics inventory](inventory.md) and audited SDL/GL dispatch route across the pinned binary (`0x9d00`–`0x18c1687` `__TEXT,__text`, 6,668,557 decoded instructions, zero interior direct-branch hits across patched windows) has an explicit E.3a disposition across the **114-row** table (70 binary sites + 44 `__DATA,__interpose` GL import traps):
+Every entry in the maintained [92-function graphics inventory](inventory.md) and audited SDL/GL dispatch route across the pinned binary has an explicit E.3a disposition across the **114-row** table (70 binary sites + 44 `__DATA,__interpose` GL import traps):
 
 | Route | Location / window | Disposition | Notes |
 | --- | --- | --- | --- |
@@ -121,7 +121,8 @@ evidence for engine shutdown and external process termination.
 
 ## Audit evidence
 
-Retained under `$EU4_EVIDENCE_ROOT/research/live-metal-feasibility.hGpWSu/abi/`.
+The initial 11-window audit is retained under
+`$EU4_EVIDENCE_ROOT/research/live-metal-feasibility.hGpWSu/abi/`.
 
 | File | SHA-256 |
 | --- | --- |
@@ -131,14 +132,22 @@ Retained under `$EU4_EVIDENCE_ROOT/research/live-metal-feasibility.hGpWSu/abi/`.
 | `review/branch-scan.txt` | `da29c4f16f4c784c03db6041a2e53272c5febc618665374d9fbdecaedf629ae9` |
 | `review/scan-branches.py` | `983a6518e1c4181ddf2e747b5021f5b9e6fdfcc9aa8c7b7f5f5844cc8d0f1a69` |
 
-Run `xcrun llvm-objdump -d` on the pinned executable and give the output
-to the retained scan. It examines the emitted executable sections
-`__TEXT,__text`, `__TEXT,__stubs` and `__TEXT,__stub_helper`. It counts
-decoded direct calls and jumps (including conditional and loop branches)
-with numeric targets and checks for destinations strictly between each
-window's start and exclusive end. The tool exited successfully and
-reported 24,258 lines with `<unknown>` in `__text`. Those lines and
-indirect transfers provide no reachability evidence. Zero decoded
-interior destinations is the scoped result. Symbol and import inspection
+The expanded receipt at `$EU4_EVIDENCE_ROOT/research/metal-patch-audit.dir46o/`
+uses the same scanner with the 70 start/length pairs extracted from
+`renderer/live/eu4_metal_live.mm` at
+`5f7e1a32f5844516a276a0aa8eb033f8b8609756`. The corrective revision
+keeps those pairs. The 44 import traps have no binary patch windows.
+
+| File | SHA-256 |
+| --- | --- |
+| `branch-scan.txt` | `6927bed71a2b5a03497a6bd0149ae0d124fed1e92337fd648138e13b37295b53` |
+| `scan-branches.py` | `c1ca6d5916d407e6b9fc985494c6a52f6f99831483964750071ec759359b4fb3` |
+| `instruction-windows.txt` | `2969a26d2d7e3fd97058522f3c9f5b9d9301c70e13b180e4e7cd1a98a0623eca` |
+
+`xcrun llvm-objdump -d` decoded complete instructions across every window.
+The retained scanner counted 1,391,796 direct calls and jumps in
+`__TEXT,__text` and 842 in `__TEXT,__stub_helper`. It found zero decoded
+direct targets strictly inside any window across the emitted text,
+stubs and stub helper sections. The scope excludes indirect transfers and
+24,258 lines with `<unknown>` in `__text`. Symbol and import inspection
 used `xcrun nm -nm`, `xcrun otool -Iv` and `xcrun dwarfdump --uuid`.
-No original process was launched or patched.
