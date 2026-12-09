@@ -18,6 +18,8 @@ from tools.evidence import sha256_file
 
 HOST_CONTROLS = ("adapter_and_fallback_lifecycle", "init_abi_witness_and_state_refusals",
                  "partial_failure_and_retry", "settings_walk",
+                 "default_target_and_resource_registries",
+                 "engine_resource_creation", "first_engine_clear_checkpoint",
                  "site_table_guards_and_hardening", "patch_transaction")
 MIRRORED_NATIVE_KEYS = {
     "protocol_completed", "init_ok", "executable_identity_verified", "init_succeeded",
@@ -40,8 +42,8 @@ def _init_witness() -> dict:
 
 def _clean_report(**overrides) -> dict:
     status = overrides.get("status", "stopped")
-    boundary = overrides.get("boundary", "_GfxCreateVertexBuffer")
-    boundary_rva = overrides.get("boundary_rva", "0x15ebcb3")
+    boundary = overrides.get("boundary", "_GfxBuildAndAddVertexShader")
+    boundary_rva = overrides.get("boundary_rva", "0x15eb352")
     events = [
         {"kind": "shim_installed", "symbol": "eu4_metal_live", "rva": 0},
         {"kind": "window_created", "symbol": "_SDL_CreateWindow", "rva": 0x12cadf0},
@@ -74,6 +76,52 @@ def _clean_report(**overrides) -> dict:
 
 def _restoration_doc(ok: bool = True, *, primary: bool = True, alternate: bool = True) -> str:
     return json.dumps({"restored": ok, "primary": {"restored": primary}, "alternate": {"restored": alternate}})
+
+
+def _checkpoint_fixture(directory: Path, *, pid: int, request_sha256: str,
+                        executable_sha256: str, library_sha256: str,
+                        ops_executed: int = 2, corrupt: bool = False) -> dict:
+    """Write one integration-checkpoint image/witness and return report fields."""
+    image_name = "checkpoint-clear.bgra"
+    image = bytes([255, 0, 0, 0] * 32)
+    (directory / image_name).write_bytes(image)
+    image_digest = sha256_file(directory / image_name)
+    witness = {
+        "schema": "eu4-metal-live-checkpoint/v1", "pid": pid,
+        "request_sha256": request_sha256,
+        "executable_sha256": executable_sha256,
+        "library_sha256": library_sha256,
+        "boundary": {"symbol": "_GfxClear", "rva": "0x15ea552",
+                     "op_kind": "clear",
+                     "target_role": "default_backbuffer",
+                     "kind": "integration"},
+        "operation": {"mask": 0x4500, "color": [0, 0, 1, 0], "depth": 1,
+                      "stencil": 0, "scissor": [0, 0, 8, 4]},
+        "target": {"engine_ptr": None, "width": 8, "height": 4,
+                   "internal_format": "0x8058", "samples": 1,
+                   "depth_bits": 32, "stencil_bits": 8,
+                   "prior_color": "undefined", "prior_depth": "undefined",
+                   "prior_stencil": "undefined"},
+        "image": {"file": image_name, "sha256": image_digest,
+                  "bytes": len(image), "width": 8, "height": 4,
+                  "layout": "BGRA8", "origin": "top_left"},
+        "counters": {"ops_executed": ops_executed},
+    }
+    witness_name = "checkpoint-clear.json"
+    (directory / witness_name).write_text(json.dumps(witness, sort_keys=True))
+    if corrupt:
+        (directory / image_name).write_bytes(b"tampered")
+    return {
+        "pid": pid, "request_sha256": request_sha256,
+        "executable_sha256": executable_sha256,
+        "library_sha256": library_sha256,
+        "checkpoint_reached": True, "terminal_failure": False,
+        "ops_executed": ops_executed,
+        "checkpoint_image": image_name,
+        "checkpoint_image_sha256": image_digest,
+        "checkpoint_witness": witness_name,
+        "checkpoint_witness_sha256": sha256_file(directory / witness_name),
+    }
 
 
 class LiveMetalTests(unittest.TestCase):
@@ -140,7 +188,7 @@ class LiveMetalTests(unittest.TestCase):
 
         inventory = subprocess.run([str(exe), "--inventory", str(dylib)],
                                    capture_output=True, text=True, timeout=30)
-        self.assertEqual((inventory.returncode, inventory.stdout), (0, "114 70 44 0\n"),
+        self.assertEqual((inventory.returncode, inventory.stdout), (0, "113 69 44 0\n"),
                          inventory.stderr)
 
         cfg, exe_sha = scratch / "req.json", sha256_file(exe)
@@ -164,6 +212,31 @@ class LiveMetalTests(unittest.TestCase):
                 self.assertIn(msg_frag, rejected.stderr)
         self.assertEqual(sha256_file(dylib), lib_sha)
 
+    def test_metal_checkpoint_settlement(self):
+        cases = [
+            ("valid_checkpoint", dict(checkpoint=True), True, "accepted_checkpoint"),
+            ("before_checkpoint", dict(checkpoint=True, payload=_clean_report()), False,
+             "checkpoint_not_reached"),
+            ("shutdown_before_checkpoint", dict(checkpoint=True, payload=_clean_report(
+                status="shutdown", context_active=False, shutdown_entered=True,
+                shutdown_completed=True, boundary_kind=None,
+                boundary_disposition=None, boundary=None, boundary_rva=None)), False,
+             "checkpoint_not_reached"),
+            ("timeout_before_checkpoint", dict(checkpoint=True, payload=_clean_report(
+                status="initialized", boundary_kind=None, boundary_disposition=None,
+                boundary=None, boundary_rva=None), expire_deadline=True), False,
+             "checkpoint_not_reached"),
+            ("corrupt_checkpoint", dict(checkpoint=True, corrupt_checkpoint=True), False,
+             "checkpoint_evidence_failed"),
+        ]
+        for name, kw, want_ok, want_outcome in cases:
+            with self.subTest(case=name):
+                payload = kw.pop("payload", None)
+                _out, _exe, receipt, _prepared = self._run_metal_mock(
+                    name, payload, **kw)
+                self.assertEqual((receipt["ok"], receipt["protocol_outcome"]),
+                                 (want_ok, want_outcome))
+
     def test_metal_config_and_request_contracts(self):
         scratch = support.scratch(self, prefix="metal-req-").resolve()
         exe, lib = scratch / "eu4", scratch / "lib.dylib"
@@ -171,12 +244,23 @@ class LiveMetalTests(unittest.TestCase):
         lib.write_bytes(b"lib")
         self.assertEqual(
             original_process._metal_live_config(Path("/tmp/r.json"), {
-                "executable": {"sha256": "e"}, "library": {"sha256": "l"}}),
+                "executable": {"sha256": "e"}, "library": {"sha256": "l"}}, Path("/tmp/out")),
             {"schema": "eu4-metal-live/v1", "report_path": "/tmp/r.json",
              "executable_sha256": "e", "library_sha256": "l"})
         req_dir = scratch / "req"
         req = capture.prepare(req_dir, executable=exe, library=lib, metal=True)
         self.assertEqual((req["mode"], req["selection"]), ("metal-live", {"initialization_only": True}))
+        cp_dir = scratch / "cp"
+        cp_req = capture.prepare(cp_dir, executable=exe, library=lib, metal=True,
+                                 checkpoint=True)
+        self.assertEqual(cp_req["selection"], {"checkpoint": True})
+        cp_config = original_process._metal_live_config(
+            cp_dir / "milestone-report.json", cp_req, cp_dir)
+        self.assertEqual(cp_config["checkpoint"], True)
+        self.assertEqual(cp_config["checkpoint_out_dir"], str(cp_dir))
+        cp_problems: list[str] = []
+        capture._verify_request(cp_req, cp_problems, False)
+        self.assertFalse([p for p in cp_problems if "selection" in p])
         with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
             capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
         with self.assertRaisesRegex(capture.CaptureError, "not runtime_environment"):
@@ -187,25 +271,82 @@ class LiveMetalTests(unittest.TestCase):
         capture._verify_request(dict(req, mode="metal-live-e3a"), problems, False)
         self.assertIn("mode is not supported", " ".join(problems))
 
+    def test_checkpoint_evidence_binding(self):
+        scratch = support.scratch(self, prefix="metal-checkpoint-").resolve()
+        report = _checkpoint_fixture(
+            scratch, pid=51515, request_sha256="r" * 64,
+            executable_sha256="e" * 64, library_sha256="l" * 64, ops_executed=3)
+        problems: list[str] = []
+        self.assertTrue(original_process._checkpoint_evidence(
+            report, scratch, problems), problems)
+        for broken, fragment in (
+                (dict(report, checkpoint_reached=False), "complete successfully"),
+                (dict(report, ops_executed=0), "operation count"),
+                (dict(report, checkpoint_image="../escape"), "malformed")):
+            problems = []
+            self.assertFalse(original_process._checkpoint_evidence(
+                broken, scratch, problems))
+            self.assertIn(fragment, " ".join(problems))
+        zero_ops = _checkpoint_fixture(
+            scratch, pid=51515, request_sha256="r" * 64,
+            executable_sha256="e" * 64, library_sha256="l" * 64, ops_executed=0)
+        problems = []
+        self.assertFalse(original_process._checkpoint_evidence(
+            zero_ops, scratch, problems))
+        self.assertIn("operation count", " ".join(problems))
+        corrupt = _checkpoint_fixture(
+            scratch, pid=51515, request_sha256="r" * 64,
+            executable_sha256="e" * 64, library_sha256="l" * 64, corrupt=True)
+        problems = []
+        self.assertFalse(original_process._checkpoint_evidence(
+            corrupt, scratch, problems))
+        self.assertIn("digest", " ".join(problems))
+
     def _run_metal_mock(self, name: str, payload: dict | None, *, placed: bool = True,
                         loaded: bool = True, cancelled: bool = False,
                         exit_on_start: int | None = None, exit_after_polls: int | None = None,
                         exit_code: int = 0, expire_deadline: bool = False,
-                        second_probe_drop: bool | None = None, retry_init: bool = False):
+                        second_probe_drop: bool | None = None, retry_init: bool = False,
+                        checkpoint: bool = False, corrupt_checkpoint: bool = False):
         scratch = support.scratch(self, prefix=f"metal-mock-{name}-").resolve()
         exe, lib, place, iso, target, out, _settings, prepared, request = (
             support.mock_process_fixture(scratch, library_name="lib.dylib"))
-        prepared.update({"format": 1, "mode": "metal-live", "selection": {"initialization_only": True}})
+        prepared.update({
+            "format": 1, "mode": "metal-live",
+            "selection": {"checkpoint": True} if checkpoint else {"initialization_only": True}})
         exe_sha, lib_sha = prepared["executable"]["sha256"], prepared["library"]["sha256"]
         clock = [0.0]
         if exit_on_start is None and exit_after_polls is None and not expire_deadline and \
-                second_probe_drop is None and payload is not None and payload.get("status") in ("stopped", "shutdown"):
+                second_probe_drop is None and (checkpoint or (
+                    payload is not None and payload.get("status") in ("stopped", "shutdown"))):
             exit_after_polls = 2
         base_run = support.fake_process_run(lib, place, iso, placed=placed, loaded=loaded)
         probe_calls, holder = [0], []
 
+        def checkpoint_payload(doc):
+            config_sha = sha256_file(out / "metal-live-config.json")
+            report = _checkpoint_fixture(
+                out, pid=51515, request_sha256=config_sha,
+                executable_sha256=exe_sha, library_sha256=lib_sha,
+                corrupt=corrupt_checkpoint)
+            doc = dict(doc)
+            doc.update(report)
+            doc.update({"status": "stopped", "phase": "after_init",
+                        "context_active": True,
+                        "boundary_kind": "planned_checkpoint",
+                        "boundary_disposition": "planned_checkpoint",
+                        "boundary": "_GfxClear", "boundary_rva": "0x15ea552"})
+            doc["events"] = [e for e in doc["events"]
+                             if e["kind"] != "expected_unsupported_engine_boundary"] + [
+                {"kind": "checkpoint_committed", "symbol": "_GfxClear", "rva": 0x15ea552},
+                {"kind": "planned_checkpoint", "symbol": "_GfxClear", "rva": 0x15ea552},
+            ]
+            return doc
+
         def publish(doc):
             doc = dict(doc)
+            if checkpoint and payload is None and doc.get("status") == "stopped":
+                doc = checkpoint_payload(doc)
             doc.setdefault("request_sha256", sha256_file(out / "metal-live-config.json"))
             doc.setdefault("executable_sha256", exe_sha)
             doc.setdefault("library_sha256", lib_sha)
@@ -215,6 +356,8 @@ class LiveMetalTests(unittest.TestCase):
             if retry_init:
                 publish(dict(payload, status="failed", boundary_kind=None, init_succeeded=False,
                              context_active=False, events=payload["events"][:2] + [{"kind": "init_failed"}]))
+            elif checkpoint and payload is None and second_probe_drop is None:
+                publish(_clean_report())
             elif payload is not None and second_probe_drop is None:
                 publish(payload)
 
@@ -432,7 +575,7 @@ class LiveMetalTests(unittest.TestCase):
                 capture._acquire(gl_dir, operator)
 
             def fake_run_metal(prepared, _lreq, raw, **_kw):
-                cfg = original_process._metal_live_config(raw / "milestone-report.json", prepared)
+                cfg = original_process._metal_live_config(raw / "milestone-report.json", prepared, raw)
                 (raw / "metal-live-config.json").write_text(json.dumps(cfg))
                 cfg_sha, req_sha = sha256_file(raw / "metal-live-config.json"), sha256_file(raw / "request.json")
                 report = _clean_report(

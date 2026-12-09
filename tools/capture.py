@@ -62,7 +62,8 @@ def _bounded(name: str, value: int, low: int, high: int) -> int:
 
 def prepare(out: Path | str, *, executable: Path | str | None = None,
             library: Path | str | None = None, require_target: bool = False,
-            metal: bool = False, **selectors: int | None) -> dict:
+            metal: bool = False, checkpoint: bool = False,
+            **selectors: int | None) -> dict:
     destination = admit_output(out)
     pinned = target()
     binary = Path(executable or pinned["default_executable"]).expanduser().resolve()
@@ -78,13 +79,16 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
     if metal:
         if any(value is not None for value in selectors.values()):
             raise CaptureError("metal-live preparation takes no GL selectors")
+        selection = {"initialization_only": True}
+        if checkpoint:
+            selection = {"checkpoint": True}
         destination.mkdir(parents=True, exist_ok=True)
         request = {
             "format": 1,
             "mode": "metal-live",
             "executable": {"path": str(binary), "sha256": executable_digest},
             "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
-            "selection": {"initialization_only": True},
+            "selection": selection,
         }
     else:
         if unknown := selectors.keys() - SELECTORS.keys():
@@ -273,6 +277,10 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                 config.get("library_sha256") != request["library"]["sha256"] or \
                 not isinstance(config.get("report_path"), str) or not config["report_path"]:
             problems.append("metal-live-config.json is malformed or unbound to the request")
+        elif request.get("selection") == {"checkpoint": True}:
+            if config.get("checkpoint") is not True or \
+                    config.get("checkpoint_out_dir") != str(directory):
+                problems.append("metal-live-config.json checkpoint binding differs from the request")
         launch = json.loads(admitted_output_file(directory / "launch-receipt.json", directory).read_bytes())
         if not isinstance(launch, dict):
             raise ValueError("launch-receipt.json is not an object")
@@ -309,7 +317,7 @@ def _verify_metal(directory: Path, request: dict, retained: str,
 
     accepted, outcome, eval_problems = original_process.evaluate_metal_acceptance(
         request, launch, report, request_sha256=retained, config_sha256=config_sha,
-        historical_report=historical_report)
+        historical_report=historical_report, checkpoint_dir=directory)
     problems.extend(p for p in eval_problems if p not in problems)
     ok = accepted and not problems
     return {"ok": ok,
@@ -322,6 +330,12 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             "evidence_tier": tier,
             "artifacts": 0,
             "problems": problems}
+
+
+def _metal_selection_ok(selection) -> bool:
+    if selection == {"initialization_only": True}:
+        return True
+    return selection == {"checkpoint": True}
 
 
 def _verify_request(request: dict, problems: list[str], current: bool) -> None:
@@ -345,8 +359,8 @@ def _verify_request(request: dict, problems: list[str], current: bool) -> None:
     if "mode" in request:
         if request.get("mode") != "metal-live":
             problems.append("the request mode is not supported")
-        elif request.get("selection") != {"initialization_only": True}:
-            problems.append("metal-live request selection must be {'initialization_only': True}")
+        elif not _metal_selection_ok(request.get("selection")):
+            problems.append("metal-live request selection is not an admitted initialization or checkpoint selection")
         return
     selection = _mapping(request.get("selection"), "request selection", problems)
     if selector_problem := _selection_problem(selection):
@@ -1003,7 +1017,9 @@ def main(argv: list[str] | None = None) -> int:
             prepare_parser.add_argument(flag, type=(lambda text: int(text, 0)) if key == "caller_rva" else int)
     prepare_parser.add_argument("--require-target", action="store_true")
     prepare_parser.add_argument("--metal", action="store_true",
-                                help="prepare a bounded initialization-only exclusive-Metal launch request")
+                                help="prepare a bounded exclusive-Metal launch request")
+    prepare_parser.add_argument("--checkpoint", choices=("clear",),
+                                help="reach the first full default-target clear and retain its checkpoint")
     acquire_parser = commands.add_parser("acquire", help="run a prepared request with operator bindings")
     acquire_parser.add_argument("request", type=Path)
     acquire_parser.add_argument("operator", type=json.loads)
@@ -1023,6 +1039,7 @@ def main(argv: list[str] | None = None) -> int:
             result = prepare(arguments.out, executable=arguments.executable,
                              library=arguments.library, require_target=arguments.require_target,
                              metal=arguments.metal,
+                             checkpoint=arguments.checkpoint is not None,
                              **{key: getattr(arguments, key) for key in SELECTORS})
             accepted = True
         elif arguments.command == "acquire":

@@ -674,3 +674,40 @@ are each tied to an observed execution. The removable remainder is small:
 S49 is estimated at 10–25 lines, and the larger S51 saving belongs to the
 E.3b request design rather than to current removal. No available removal
 closes the 1,276-line overrun.
+
+## Stage E.3b census
+
+Stage E.3b adds the first engine-driven boundary checkpoint and the resource
+seams demanded by the authentic startup path. Net maintained growth is measured
+against the accepted E.3a boundary (`42,780` maintained LOC) at PR head after
+the corrective pass.
+
+| Responsibility | Files | Net |
+| --- | --- | ---: |
+| Engine state and clear translation | `renderer/engine/gfx_state.{hpp,cpp}`, `renderer/engine/gfx_clear.{hpp,cpp}`, `renderer/engine/gfx_init_metal.cpp` | +339 |
+| Shared Metal submission/readback | `renderer/adapter_metal_common.{h,mm}`, `renderer/adapter_metal.mm` | +79 |
+| Live Metal adapter | `renderer/live/metal_live_adapter.{h,mm}` | +355 |
+| Live shim | `renderer/live/eu4_metal_live.mm` | +644 |
+| Process owner and capture protocol | `tools/original_process.py`, `tools/capture.py` | +121 |
+| Native controls and Python tests | `validation/live_host.mm`, `tests/test_live.py` | +483 |
+| Build and validator closure | `CMakeLists.txt`, `validation/qualify.py` | +4 |
+| **Total** | | **+2,025** |
+
+The resulting census is **44,805 maintained LOC**. E.3b was planned at
+`+330`–`480`; the actual change is **+2,025** and exceeds both the estimate and
+the `500`-line net-change approval threshold in `AGENTS.md` §8. Operator
+approval was granted on 2026-12-09 for this corrected intermediate
+implementation only; it does not approve E.3b as complete or any further
+shader implementation. The corrective review reduced the initial `+2,050` by
+**25 net maintained lines** through unified texture identity, removal of unreached offscreen target
+and causal/omission interfaces, retained `_GfxCreateTexture`, shared
+submission/readback extraction, and test consolidation.
+
+Test/control growth is `+484`, not the previously reported `+229` or `+365`;
+the earlier table sum omitted test growth. The `44,305` figure was a stale
+duplicate of the pre-correction E.3b census and has been removed. The E.3a
+boundary remains `42,780`.
+
+The planned `renderer/adapter_metal_common.{h,mm}` extraction was performed
+only for submission and readback. Shader artifact loading remains deferred
+until a shader-dependent path is actually admitted.

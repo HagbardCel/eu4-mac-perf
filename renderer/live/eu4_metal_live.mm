@@ -13,6 +13,7 @@
 #include <OpenGL/gl.h>
 #include <dlfcn.h>
 #include <mach-o/loader.h>
+#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,7 +26,9 @@
 #include <cstddef>
 #include <cstring>
 
+#include "engine/gfx_clear.hpp"
 #include "engine/gfx_init_metal.hpp"
+#include "engine/gfx_state.hpp"
 #include "eu4_metal_live.h"
 #include "live/live_patch.h"
 #include "live/metal_live_adapter.h"
@@ -48,7 +51,8 @@ constexpr uint8_t kPinnedUuid[16] = {
 enum class MasterState : uint8_t { None, Failed, Active };
 enum class LiveStatus : uint8_t { Installed, Initialized, Stopped, Shutdown, Failed };
 enum class StopKind : uint8_t {
-    None, Boundary, PrematureStop, ProhibitedGL, GlTrap, Invariant, ShimFailed, PatchFailed
+    None, Boundary, PrematureStop, ProhibitedGL, GlTrap, Invariant,
+    PlannedCheckpoint, ExecutionFailed, ShimFailed, PatchFailed
 };
 
 const char *status_str(LiveStatus s) {
@@ -60,7 +64,7 @@ const char *stop_str(StopKind k) {
     static constexpr const char *kNames[] = {
         "", "expected_unsupported_engine_boundary", "premature_stop",
         "prohibited_gl_dependency", "gl_trap", "engine_invariant_failure",
-        "shim_failed", "patch_failed",
+        "planned_checkpoint", "execution_failed", "shim_failed", "patch_failed",
     };
     return kNames[static_cast<size_t>(k)];
 }
@@ -70,6 +74,8 @@ struct Eu4LiveRequest {
     char request_sha256[65];
     char executable_sha256[65];
     char library_sha256[65];
+    char checkpoint_out_dir[1024];
+    Eu4LiveMetalConfig config = {};
     bool valid;
 };
 
@@ -91,6 +97,8 @@ struct LiveRuntime {
     uint64_t prohibited_gl_count = 0;
     uint64_t invariant_failure_count = 0;
     uint64_t premature_stop_count = 0;
+    char checkpoint_witness[64] = "";
+    char checkpoint_witness_sha256[65] = "";
     NSMutableArray *events = nil;
     NSDictionary *init_witness = nil;
     void *primary_window = nullptr;
@@ -110,9 +118,60 @@ pthread_mutex_t g_report_lock = PTHREAD_MUTEX_INITIALIZER;
 std::atomic<bool> g_stopping{false};
 LiveRuntime g_rt;
 
+/* Engine state headers created by the replacement `_GfxCreate*State` entries.
+ * They are ordinary `operator new` blocks owned by the engine; the registry
+ * separates them from master-owned default headers at destruction. */
+// ponytail: fixed 32-header registry; grow it only when a reached path creates
+// more state headers than the CGraphics startup path.
+constexpr size_t kCreatedStateCap = 32;
+void *g_created_states[kCreatedStateCap] = {};
+size_t g_created_state_count = 0;  // guarded by g_report_lock
+
+bool remember_created_state_locked(void *header) {
+    if (header == nullptr || g_created_state_count >= kCreatedStateCap) return false;
+    g_created_states[g_created_state_count++] = header;
+    return true;
+}
+
+bool take_created_state_locked(void *header) {
+    for (size_t i = 0; i < g_created_state_count; i++) {
+        if (g_created_states[i] != header) continue;
+        g_created_states[i] = g_created_states[--g_created_state_count];
+        return true;
+    }
+    return false;
+}
+
 #ifdef EU4_LIVE_TESTING
 void (*g_stop_terminate)(void) = nullptr;
 #endif
+
+bool range_readable(const void *ptr, size_t size) {
+    if (ptr == nullptr || size == 0) return false;
+    uintptr_t current = reinterpret_cast<uintptr_t>(ptr);
+    const uintptr_t end = current + size;
+    if (end < current) return false;
+    while (current < end) {
+        mach_vm_address_t address = current;
+        mach_vm_size_t region = 0;
+        vm_region_basic_info_data_64_t info = {};
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object = MACH_PORT_NULL;
+        const kern_return_t status = mach_vm_region(
+            mach_task_self(), &address, &region, VM_REGION_BASIC_INFO_64,
+            reinterpret_cast<vm_region_info_t>(&info), &count, &object);
+        if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
+        if (status != KERN_SUCCESS || address > current || region == 0 ||
+            (info.protection & VM_PROT_READ) == 0 ||
+            region > UINTPTR_MAX - static_cast<uintptr_t>(address)) {
+            return false;
+        }
+        const uintptr_t region_end = static_cast<uintptr_t>(address + region);
+        if (region_end <= current) return false;
+        current = region_end < end ? region_end : end;
+    }
+    return true;
+}
 
 NSString *ptr_hex(const void *p) {
     return [NSString stringWithFormat:@"0x%llx",
@@ -176,6 +235,17 @@ bool write_report_locked() {
             @"premature_stop_count" : @(g_rt.premature_stop_count),
             @"events" : g_rt.events != nil ? g_rt.events : [NSMutableArray array],
         } mutableCopy];
+        Eu4LiveMetalReport live = {};
+        eu4_live_metal_get_report(g_rt.init.ctx, &live);
+        payload[@"ops_executed"] = @(live.ops_executed);
+        payload[@"terminal_failure"] = @(live.terminal_failure);
+        payload[@"checkpoint_reached"] = @(live.checkpoint_reached);
+        payload[@"checkpoint_image"] = ns_str_or_null(live.checkpoint_image);
+        payload[@"checkpoint_image_sha256"] =
+            ns_str_or_null(live.checkpoint_image_sha256);
+        payload[@"checkpoint_witness"] = ns_str_or_null(g_rt.checkpoint_witness);
+        payload[@"checkpoint_witness_sha256"] =
+            ns_str_or_null(g_rt.checkpoint_witness_sha256);
         if (g_rt.init_witness != nil) payload[@"init_witness"] = g_rt.init_witness;
         NSData *json = [NSJSONSerialization dataWithJSONObject:payload
                                                        options:NSJSONWritingSortedKeys
@@ -501,6 +571,8 @@ void *wrapper_init(void *handle, uint8_t *success) {
         prior_child = take_handoff_locked(true);
     }
     g_rt.init_witness = nil;
+    g_rt.checkpoint_witness[0] = '\0';
+    g_rt.checkpoint_witness_sha256[0] = '\0';
     g_rt.init_attempted = true;
     void *primary_window = g_rt.primary_window;
     pthread_mutex_unlock(&g_report_lock);
@@ -550,9 +622,12 @@ void *wrapper_init(void *handle, uint8_t *success) {
     pthread_mutex_lock(&g_report_lock);
     CAMetalLayer *layer = g_rt.live_layer;
     pthread_mutex_unlock(&g_report_lock);
-    if (eu4_live_metal_adopt(layer, &st.ctx, reason, sizeof reason) != EU4_OK) {
+    if (eu4_live_metal_adopt(layer, &g_request.config, &st.ctx, reason,
+                             sizeof reason) != EU4_OK) {
         return fail_with_master(reason);
     }
+    eu4_live_metal_set_backbuffer_size(st.ctx, static_cast<uint32_t>(width),
+                                       static_cast<uint32_t>(height));
     // Once fill starts it owns rollback of the adopted adapter.
     st.window = window;
     st.width = width;
@@ -615,12 +690,159 @@ int wrapper_set_raster(void *handle, void *state) {
     return 1;
 }
 
+Eu4LiveMetalAdapter *active_adapter() {
+    pthread_mutex_lock(&g_report_lock);
+    Eu4LiveMetalAdapter *adapter =
+        g_rt.master_state == MasterState::Active ? g_rt.init.ctx : nullptr;
+    pthread_mutex_unlock(&g_report_lock);
+    return adapter;
+}
+
+void *require_active_adapter(uint64_t rva, const char *symbol, const void *ra) {
+    Eu4LiveMetalAdapter *adapter = active_adapter();
+    if (adapter == nullptr) {
+        stop_ex(StopKind::Invariant, rva, symbol, "no active backend adapter", ra);
+    }
+    return adapter;
+}
+
+template <typename Create>
+void *create_engine_state(void *handle, const void *description,
+                          size_t description_size, uint64_t rva,
+                          const char *symbol, const void *ra, Create create) {
+    require_active_master(handle, false, rva, symbol, ra);
+    if (!range_readable(description, description_size)) {
+        stop_ex(StopKind::Boundary, rva, symbol,
+                "the state descriptor range is unreadable", ra);
+    }
+    void *header = create(description);
+    pthread_mutex_lock(&g_report_lock);
+    const bool remembered = remember_created_state_locked(header);
+    pthread_mutex_unlock(&g_report_lock);
+    if (!remembered) {
+        if (header != nullptr) eu4::re::gfx::gfx_destroy_state(header);
+        stop_ex(StopKind::Invariant, rva, symbol, "state header could not be registered", ra);
+    }
+    return header;
+}
+
+void *wrapper_create_blend(void *handle, const void *description) {
+    return create_engine_state(handle, description, eu4::re::gfx::kGfxBlendDescriptorSize, 0x15e9d11, "_GfxCreateBlendState",
+                               __builtin_return_address(0),
+                               eu4::re::gfx::gfx_create_blend_state);
+}
+void *wrapper_create_depth(void *handle, const void *description) {
+    return create_engine_state(handle, description, eu4::re::gfx::kGfxDepthDescriptorSize, 0x15e9d61, "_GfxCreateDepthStencilState",
+                               __builtin_return_address(0),
+                               eu4::re::gfx::gfx_create_depth_state);
+}
+void *wrapper_create_raster(void *handle, const void *description) {
+    return create_engine_state(handle, description, eu4::re::gfx::kGfxRasterDescriptorSize, 0x15e9db2, "_GfxCreateRasterizerState",
+                               __builtin_return_address(0),
+                               eu4::re::gfx::gfx_create_rasterizer_state);
+}
+
+void store_u32_at(void *base, size_t offset, uint32_t value);
+
+constexpr uint32_t kRvaGlVbCount = 0x223857c;
+
+void adjust_vb_count(int delta) {
+    if (g_image == nullptr) return;
+    auto *count = reinterpret_cast<int32_t *>(
+        const_cast<uint8_t *>(g_image) + kRvaGlVbCount);
+    *count += delta;
+}
+
+void *wrapper_create_vertex_buffer(void *handle, const void *data, uint32_t size,
+                                   uint32_t stride, uint32_t usage,
+                                   const char *name) {
+    constexpr uint64_t rva = 0x15ebcb3;
+    const void *ra = __builtin_return_address(0);
+    (void)usage;
+    (void)name;
+    require_active_master(handle, false, rva, "_GfxCreateVertexBuffer", ra);
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxCreateVertexBuffer", ra));
+    const uint64_t bytes = static_cast<uint64_t>(size) * stride;
+    if (bytes > UINT32_MAX) {
+        stop_ex(StopKind::Invariant, rva, "_GfxCreateVertexBuffer",
+                "vertex buffer byte count overflows the admitted extent", ra);
+    }
+    auto *header = static_cast<uint8_t *>(::operator new(12, std::nothrow));
+    if (header == nullptr) {
+        stop_ex(StopKind::Invariant, rva, "_GfxCreateVertexBuffer",
+                "vertex buffer header allocation failed", ra);
+    }
+    std::memset(header, 0, 12);
+    store_u32_at(header, 0, stride);
+    store_u32_at(header, 4, size);
+    /* A null source is an allocation without established contents. The
+     * zero-filled backing is live storage, not a claim that the original
+     * resource contained zeros; a consumer must not read it before an update. */
+    uint8_t *staging = nullptr;
+    const uint8_t *payload = static_cast<const uint8_t *>(data);
+    if (payload != nullptr && !range_readable(payload, static_cast<size_t>(bytes))) {
+        ::operator delete(header);
+        stop_ex(StopKind::Boundary, rva, "_GfxCreateVertexBuffer",
+                "the vertex payload range is unreadable", ra);
+    }
+    if (payload == nullptr && bytes != 0) {
+        staging = static_cast<uint8_t *>(calloc(1, static_cast<size_t>(bytes)));
+        if (staging == nullptr) {
+            ::operator delete(header);
+            stop_ex(StopKind::Invariant, rva, "_GfxCreateVertexBuffer",
+                    "vertex buffer staging allocation failed", ra);
+        }
+        payload = staging;
+    }
+    uint32_t index = EU4_NO_BUFFER;
+    char reason[192] = "";
+    const Eu4Status status = eu4_live_metal_create_buffer(
+        adapter, header, Eu4Bytes{payload, static_cast<size_t>(bytes)}, false,
+        &index, reason, sizeof reason);
+    free(staging);
+    if (status != EU4_OK) {
+        ::operator delete(header);
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxCreateVertexBuffer",
+                reason[0] ? reason : "vertex buffer creation failed", ra);
+    }
+    store_u32_at(header, 8, index);
+    adjust_vb_count(1);
+    return header;
+}
+
+void wrapper_destroy_vertex_buffer(void *header) {
+    if (header == nullptr) return;
+    constexpr uint64_t rva = 0x15ebd4c;
+    const void *ra = __builtin_return_address(0);
+    Eu4LiveMetalAdapter *adapter = active_adapter();
+    if (adapter == nullptr) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDestroyVertexBuffer",
+                "vertex buffer destruction requires an active backend owner", ra);
+    }
+    char reason[160] = "";
+    if (eu4_live_metal_destroy_buffer(adapter, header, reason,
+                                      sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxDestroyVertexBuffer",
+                reason[0] ? reason : "vertex buffer retirement failed", ra);
+    }
+    adjust_vb_count(-1);
+    ::operator delete(header);
+}
+
 void check_destroy_state(void *ptr, uint64_t rva, const char *sym, const void *ra) {
     if (ptr == nullptr) return;
     if (is_owned_master_header(ptr)) {
         stop_ex(StopKind::Invariant, rva, sym, "attempted destroy of master default header", ra);
     }
-    stop_ex(StopKind::Boundary, rva, sym, "non-null state destruction outside E.3a", ra);
+    pthread_mutex_lock(&g_report_lock);
+    const bool owned = take_created_state_locked(ptr);
+    pthread_mutex_unlock(&g_report_lock);
+    if (!owned) {
+        stop_ex(StopKind::Boundary, rva, sym,
+                "non-null state destruction outside the admitted creation set", ra);
+    }
+    eu4::re::gfx::gfx_destroy_state(ptr);
 }
 void wrapper_destroy_blend(void *p) { check_destroy_state(p, 0x15ec3dd, "_GfxDestroyBlendState", __builtin_return_address(0)); }
 void wrapper_destroy_depth(void *p) { check_destroy_state(p, 0x15ec419, "_GfxDestroyDepthStencilState", __builtin_return_address(0)); }
@@ -659,6 +881,8 @@ void wrapper_shutdown(void *master) {
     pthread_mutex_unlock(&g_report_lock);
 
     eu4::re::gfx::gfx_init_teardown(master_slot(), &teardown_state);
+    /* Created CGraphics state headers remain engine-owned; their destruction
+     * path is the engine's `_GfxDestroy*State`, not this shutdown hook. */
     if (detach_child != nil) [detach_child removeFromSuperview];
 
     pthread_mutex_lock(&g_report_lock);
@@ -683,6 +907,391 @@ void wrapper_on_reset_master(void *master) {
         gfx_apply_raster(master, gfx_load_pointer(master, kGfxInitRasterSlotOffset), 1) != 0) {
         stop_ex(StopKind::Invariant, rva, "_GfxOnResetMasterContext", "default state apply failed", ra);
     }
+}
+
+void store_u32_at(void *base, size_t offset, uint32_t value) {
+    std::memcpy(static_cast<uint8_t *>(base) + offset, &value, sizeof value);
+}
+
+uint32_t load_u32_at(const void *base, size_t offset) {
+    uint32_t value = 0;
+    std::memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof value);
+    return value;
+}
+
+void store_ptr_at(void *base, size_t offset, const void *value) {
+    std::memcpy(static_cast<uint8_t *>(base) + offset, &value, sizeof value);
+}
+
+/* Publish the boundary witness: the retained image bytes are hashed again and
+ * must agree with the adapter report before the provenance record is written. */
+bool write_checkpoint_witness(Eu4LiveMetalAdapter *adapter, const void *master,
+                              const Eu4Clear *clear) {
+    if (adapter == nullptr || master == nullptr || clear == nullptr) return false;
+    Eu4LiveMetalReport live = {};
+    eu4_live_metal_get_report(adapter, &live);
+    if (!live.checkpoint_reached || live.checkpoint_image[0] == '\0' ||
+        g_request.checkpoint_out_dir[0] == '\0') {
+        return false;
+    }
+    @autoreleasepool {
+        NSString *directory = @(g_request.checkpoint_out_dir);
+        NSString *image_name = @(live.checkpoint_image);
+        NSData *image = [NSData dataWithContentsOfFile:
+            [directory stringByAppendingPathComponent:image_name]];
+        char digest[65] = {0};
+        if (image == nil || !eu4_sha256_bytes(image.bytes, image.length, digest) ||
+            std::strcmp(digest, live.checkpoint_image_sha256) != 0) {
+            return false;
+        }
+        NSArray *scissor = @[@(clear->state.scissor_box[0]),
+                             @(clear->state.scissor_box[1]),
+                             @(clear->state.scissor_box[2]),
+                             @(clear->state.scissor_box[3])];
+        NSDictionary *witness = @{
+            @"schema" : @"eu4-metal-live-checkpoint/v1",
+            @"pid" : @(getpid()),
+            @"request_sha256" : @(g_request.request_sha256),
+            @"executable_sha256" : @(g_identity.executable_sha256),
+            @"library_sha256" : @(g_identity.library_sha256),
+            @"boundary" : @{
+                @"symbol" : @"_GfxClear",
+                @"rva" : @"0x15ea552",
+                @"op_kind" : @"clear",
+                @"target_role" : @"default_backbuffer",
+                @"kind" : @"integration",
+            },
+            @"operation" : @{
+                @"mask" : @(clear->mask),
+                @"color" : @[@(clear->color[0]), @(clear->color[1]),
+                              @(clear->color[2]), @(clear->color[3])],
+                @"depth" : @(clear->depth),
+                @"stencil" : @(clear->stencil),
+                @"scissor" : scissor,
+            },
+            @"target" : @{
+                @"engine_ptr" : [NSNull null],
+                @"width" : @(live.checkpoint_width),
+                @"height" : @(live.checkpoint_height),
+                @"internal_format" : @"0x8058",
+                @"samples" : @1,
+                @"depth_bits" : @32,
+                @"stencil_bits" : @8,
+                @"prior_color" : @"undefined",
+                @"prior_depth" : @"undefined",
+                @"prior_stencil" : @"undefined",
+            },
+            @"image" : @{
+                @"file" : image_name,
+                @"sha256" : @(digest),
+                @"bytes" : @(image.length),
+                @"width" : @(live.checkpoint_width),
+                @"height" : @(live.checkpoint_height),
+                @"layout" : @"BGRA8",
+                @"origin" : @"top_left",
+            },
+            @"counters" : @{@"ops_executed" : @(live.ops_executed)},
+        };
+        NSData *json = [NSJSONSerialization dataWithJSONObject:witness
+                                                       options:NSJSONWritingSortedKeys
+                                                         error:nil];
+        if (json == nil) return false;
+        NSString *name = @"checkpoint-clear.json";
+        if (![json writeToFile:[directory stringByAppendingPathComponent:name]
+                    atomically:NO]) {
+            return false;
+        }
+        char json_digest[65] = {0};
+        if (!eu4_sha256_bytes(json.bytes, json.length, json_digest)) return false;
+        std::snprintf(g_rt.checkpoint_witness, sizeof g_rt.checkpoint_witness,
+                      "%s", name.UTF8String);
+        std::snprintf(g_rt.checkpoint_witness_sha256,
+                      sizeof g_rt.checkpoint_witness_sha256, "%s", json_digest);
+        return true;
+    }
+}
+
+/* Narrow startup accommodation: allocate the engine-sized header the effect
+ * builder expects. This is not E.0b shader registration or ownership; the run
+ * stops at the guarded stage-add boundary before any retained shader reader. */
+void *wrapper_create_shader(void *handle) {
+    constexpr uint64_t rva = 0x15eae97;
+    const void *ra = __builtin_return_address(0);
+    require_active_master(handle, false, rva, "_GfxCreateShader", ra);
+    static uint32_t shader_id = 0;
+    if (++shader_id == 0) ++shader_id;
+    auto *header = static_cast<uint8_t *>(::operator new(0x78, std::nothrow));
+    if (header == nullptr) {
+        stop_ex(StopKind::Invariant, rva, "_GfxCreateShader",
+                "shader header allocation failed", ra);
+    }
+    std::memset(header, 0, 0x78);
+    store_u32_at(header, 0, shader_id);
+    return header;
+}
+
+uint32_t gl_wrap(uint32_t value) {
+    static constexpr uint32_t kTable[] = {0x8370u, 0x812fu, 0x812du, 0x8370u};
+    const uint32_t index = value - 1u;
+    return index < 4u ? kTable[index] : 0x2901u;
+}
+
+uint32_t gl_filter(uint32_t value) {
+    static constexpr uint32_t kTable[] = {0x2601u, 0x2600u, 0x2601u, 0x2601u};
+    return value < 4u ? kTable[value] : 0x2600u;
+}
+
+/* Narrow startup sampler-header reconstruction. Only the wrap, filter,
+ * anisotropy and identity fields established by the startup descriptor are
+ * reconstructed; sampler execution and shader-visible sampling remain
+ * unqualified, and the sampling/lifecycle entries stay guarded. */
+void *wrapper_create_sampler(void *handle, const void *info) {
+    constexpr uint64_t rva = 0x15ecf12;
+    const void *ra = __builtin_return_address(0);
+    void *master = require_active_master(handle, false, rva, "_GfxCreateSampler", ra);
+    if (!range_readable(info, 0x28)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxCreateSampler",
+                "the sampler descriptor range is unreadable", ra);
+    }
+    static uint32_t sampler_id = 0;
+    if (++sampler_id == 0) ++sampler_id;
+    auto *header = static_cast<uint8_t *>(::operator new(0x2c, std::nothrow));
+    if (header == nullptr) {
+        stop_ex(StopKind::Invariant, rva, "_GfxCreateSampler",
+                "sampler header allocation failed", ra);
+    }
+    std::memset(header, 0, 0x2c);
+    store_u32_at(header, 0, sampler_id);
+    store_u32_at(header, 4, load_u32_at(info, 0));
+    store_u32_at(header, 8, load_u32_at(info, 4));
+    store_u32_at(header, 0x0c, load_u32_at(info, 0x0c));
+    store_u32_at(header, 0x10, load_u32_at(info, 8));
+    const int32_t max_anisotropy = static_cast<int32_t>(
+        load_u32_at(master, eu4::re::gfx::kGfxInitSourceOffset + 0));
+    int32_t anisotropy = static_cast<int32_t>(load_u32_at(info, 0x10));
+    if (anisotropy < 0) anisotropy = max_anisotropy;
+    if (anisotropy == 0) anisotropy = 1;
+    if (anisotropy > max_anisotropy) anisotropy = max_anisotropy;
+    const float anisotropy_value = static_cast<float>(anisotropy);
+    std::memcpy(header + 0x14, &anisotropy_value, sizeof anisotropy_value);
+    store_u32_at(header, 0x18, gl_wrap(load_u32_at(info, 0x20)));
+    store_u32_at(header, 0x1c, gl_wrap(load_u32_at(info, 0x24)));
+    const uint32_t mag = gl_filter(load_u32_at(info, 0x14));
+    const uint32_t min = gl_filter(load_u32_at(info, 0x18));
+    const uint32_t mip_type = load_u32_at(info, 0x1c);
+    store_u32_at(header, 0x20, mag);
+    store_u32_at(header, 0x24, min);
+    store_u32_at(header, 0x28,
+                 (mip_type < 4u && min == 0x2601u) ? 0x2701u : 0x2700u);
+    return header;
+}
+
+void wrapper_initialize_texture(void *handle, void *header,
+                                    const void *description, const void *images,
+                                    uint32_t count) {
+    constexpr uint64_t rva = 0x15ec43b;
+    const void *ra = __builtin_return_address(0);
+    (void)handle;  // The original initializer does not consume a master argument.
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxInitializeTexture", ra));
+    // The admitted destination is the fresh 0x44-byte header allocated by the
+    // retained _GfxCreateTexture wrapper. CTextureHandler::ReloadTexture also
+    // reaches this entry with an existing store; that path is refused once the
+    // header is registered rather than silently reinterpreting its contents.
+    if (g_exec_identity_verified) {
+        uint64_t caller = 0;
+        bool in_text = false;
+        char caller_text[96] = "";
+        format_caller(ra, caller_text, sizeof caller_text, &caller, &in_text);
+        if (!in_text || caller != 0x15ec663) {
+            stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                    "texture initialization is outside the verified _GfxCreateTexture callsite", ra);
+        }
+    }
+    if (header == nullptr) {
+        stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
+                "no engine texture header was supplied", ra);
+    }
+    if (eu4_live_metal_lookup_texture(adapter, header) != EU4_NO_TEXTURE_INDEX) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "texture reinitialization is outside the admitted creation path", ra);
+    }
+    if (!range_readable(description, 0x14) || !range_readable(images, 0x20)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "the texture descriptor or image record is unreadable", ra);
+    }
+    const uint32_t width = load_u32_at(description, 0);
+    const uint32_t height = load_u32_at(description, 4);
+    const uint32_t format = load_u32_at(description, 0xc);
+    const uint32_t cube = load_u32_at(description, 0x10);
+    if (width == 0 || height == 0 || cube != 0 || count != 1 ||
+        load_u32_at(images, 0) != 0 || load_u32_at(images, 4) != 0 ||
+        load_u32_at(images, 8) != width || load_u32_at(images, 0xc) != height) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "texture shape is outside the admitted single-level 2-D path", ra);
+    }
+    const uint64_t payload_bytes = load_u32_at(images, 0x10);
+    if (width > UINT32_MAX / 4u || height > UINT32_MAX / 3u) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "texture dimensions exceed the admitted payload domain", ra);
+    }
+    const uint64_t pixels = static_cast<uint64_t>(width) * height;
+    if (format != 9u || pixels > UINT32_MAX / 3u ||
+        payload_bytes != pixels * 3u || payload_bytes > SIZE_MAX / 4u) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "texture format or extent is outside the admitted BGR24 path", ra);
+    }
+    const void *payload = nullptr;
+    std::memcpy(&payload, static_cast<const uint8_t *>(images) + 0x18,
+                sizeof payload);
+    if (!range_readable(payload, static_cast<size_t>(payload_bytes))) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "the texture payload range is unreadable", ra);
+    }
+    store_u32_at(header, 0x18, 0);
+    store_u32_at(header, 0x1c, 0x8051u);
+    store_u32_at(header, 0x20, 0x80e0u);
+    store_u32_at(header, 0x24, 0x1401u);
+    store_u32_at(header, 0x28, width);
+    store_u32_at(header, 0x2c, height);
+    store_u32_at(header, 0x30, format);
+    store_u32_at(header, 0x34, 3);
+    store_u32_at(header, 0x38, width);
+    store_u32_at(header, 0x3c, height);
+    store_u32_at(header, 0x40, load_u32_at(description, 8));
+
+    auto *expanded = static_cast<uint8_t *>(malloc(static_cast<size_t>(pixels) * 4u));
+    if (expanded == nullptr) {
+        stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
+                "texture staging allocation failed", ra);
+    }
+    const auto *source = static_cast<const uint8_t *>(payload);
+    for (size_t i = 0; i < static_cast<size_t>(pixels); i++) {
+        expanded[i * 4 + 0] = source[i * 3 + 0];
+        expanded[i * 4 + 1] = source[i * 3 + 1];
+        expanded[i * 4 + 2] = source[i * 3 + 2];
+        expanded[i * 4 + 3] = 0xffu;
+    }
+    Eu4TextureLevel level = {};
+    level.level = 0;
+    level.width = width;
+    level.height = height;
+    level.internal_format = 0x8058u;
+    level.layout = EU4_LAYOUT_BGRA8;
+    level.compressed = false;
+    level.row_stride = width * 4u;
+    level.data = {expanded, static_cast<size_t>(pixels) * 4u};
+    Eu4Texture texture = {};
+    texture.target = 0x0de1u;
+    texture.base_level = 0;
+    texture.max_level = 0;
+    texture.levels = &level;
+    texture.level_count = 1;
+    uint32_t index = EU4_NO_TEXTURE_INDEX;
+    char reason[192] = "";
+    const Eu4Status status = eu4_live_metal_create_texture(
+        adapter, header, &texture, &index, reason, sizeof reason);
+    free(expanded);
+    if (status != EU4_OK) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxInitializeTexture",
+                reason[0] ? reason : "texture creation failed", ra);
+    }
+    store_u32_at(header, 4, index);
+}
+
+void wrapper_set_viewport(void *handle, const void *rectangle) {
+    constexpr uint64_t rva = 0x15ea4f8;
+    const void *ra = __builtin_return_address(0);
+    void *master = require_active_master(handle, false, rva, "_GfxSetViewPort", ra);
+    if (!range_readable(rectangle, eu4::re::gfx::kGfxInitViewportSize)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetViewPort",
+                "the viewport rectangle range is unreadable", ra);
+    }
+    std::memcpy(static_cast<uint8_t *>(master) + eu4::re::gfx::kGfxInitViewportOffset,
+                rectangle, eu4::re::gfx::kGfxInitViewportSize);
+}
+
+int wrapper_begin_scene(void *handle) {
+    constexpr uint64_t rva = 0x15ea6df;
+    const void *ra = __builtin_return_address(0);
+    void *master = require_active_master(handle, false, rva, "_GfxBeginScene", ra);
+    using namespace eu4::re::gfx;
+    if (gfx_load_pointer(master, kGfxDrawShaderOffset) != nullptr) {
+        stop_ex(StopKind::Boundary, rva, "_GfxBeginScene",
+                "current-shader attribute disable is outside the admitted path", ra);
+    }
+    if (gfx_apply_blend(master, gfx_load_pointer(master, kGfxInitBlendSlotOffset), 0) != 0) {
+        stop_ex(StopKind::Invariant, rva, "_GfxBeginScene",
+                "default blend state apply failed", ra);
+    }
+    return 1;
+}
+
+void wrapper_set_render_target(void *handle, void *target) {
+    constexpr uint64_t rva = 0x15ed004;
+    const void *ra = __builtin_return_address(0);
+    void *master = require_active_master(handle, false, rva, "_GfxSetRenderTarget", ra);
+    if (target != nullptr) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetRenderTarget",
+                "offscreen render target is outside the admitted path", ra);
+    }
+    using namespace eu4::re::gfx;
+    const uint32_t width = load_u32_at(master, kGfxInitWindowSizeOffset);
+    const uint32_t height = load_u32_at(master, kGfxInitWindowSizeOffset + 4);
+    store_u32_at(master, kGfxInitViewportOffset, height);
+    store_u32_at(master, kGfxInitViewportOffset + 4, width);
+    store_u32_at(master, kGfxInitViewportOffset + 0x10, 0);
+    store_u32_at(master, kGfxInitViewportOffset + 0x14, 0);
+    store_ptr_at(master, kGfxDrawTargetOffset, nullptr);
+}
+
+void wrapper_clear(void *handle, uint32_t flags, const float *color) {
+    constexpr uint64_t rva = 0x15ea552;
+    const void *ra = __builtin_return_address(0);
+    void *master = require_active_master(handle, false, rva, "_GfxClear", ra);
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxClear", ra));
+    const bool selected = eu4_live_metal_checkpoint_selected(adapter);
+    if (!selected) {
+        stop_ex(StopKind::Boundary, rva, "_GfxClear",
+                "rendering continuation requires an admitted submission boundary", ra);
+    }
+    if (gfx_load_pointer(master, eu4::re::gfx::kGfxDrawTargetOffset) != nullptr) {
+        stop_ex(StopKind::Boundary, rva, "_GfxClear",
+                "clear targets an unregistered render target", ra);
+    }
+    Eu4Clear clear = {};
+    if (!eu4::re::gfx::gfx_clear_translate(master, flags, color, &clear)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxClear",
+                "clear is outside the admitted full default-target domain", ra);
+    }
+    char reason[256] = "";
+    if (eu4_live_metal_default_target(adapter, &clear.target, reason,
+                                      sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
+                reason[0] ? reason : "default target resolution failed", ra);
+    }
+    Eu4Operation operation = {};
+    operation.kind = EU4_OP_CLEAR;
+    operation.value.clear = clear;
+    if (eu4_live_metal_submit_op(adapter, &operation, reason,
+                                 sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
+                reason[0] ? reason : "canonical clear admission failed", ra);
+    }
+    if (eu4_live_metal_checkpoint_readback(adapter, clear.target, "clear", reason,
+                                          sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
+                reason[0] ? reason : "checkpoint readback failed", ra);
+    }
+    if (!write_checkpoint_witness(adapter, master, &clear)) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
+                "checkpoint witness could not be published", ra);
+    }
+    @autoreleasepool {
+        record_event("checkpoint_committed", rva, "_GfxClear", "payload_verified");
+    }
+    stop_ex(StopKind::PlannedCheckpoint, rva, "_GfxClear", "checkpoint committed", ra);
 }
 
 // ---------------------------------------------------------------------------
@@ -718,19 +1327,12 @@ __attribute__((used)) static const struct {
 #undef EU4_LIVE_INTERPOSE
 
 #define EU4_GUARD_SITES(X)                                                                           \
-    X(guard_create_blend, 0x15e9d11, "_GfxCreateBlendState", 6, kPrologue6R14, StopKind::Boundary)   \
-    X(guard_create_depth, 0x15e9d61, "_GfxCreateDepthStencilState", 6, kPrologue6R14, StopKind::Boundary) \
-    X(guard_create_raster, 0x15e9db2, "_GfxCreateRasterizerState", 6, kPrologue6R14, StopKind::Boundary) \
-    X(guard_set_viewport, 0x15ea4f8, "_GfxSetViewPort", 8, kSetViewPort8, StopKind::Boundary)        \
-    X(guard_clear, 0x15ea552, "_GfxClear", 6, kPrologue6, StopKind::Boundary)                        \
     X(guard_present, 0x15ea6cb, "_GfxPresent", 11, kPresent11, StopKind::Boundary)                   \
-    X(guard_begin_scene, 0x15ea6df, "_GfxBeginScene", 6, kPrologue6, StopKind::Boundary)             \
     X(guard_set_prim, 0x15ea76f, "_GfxSetPrimitiveType", 6, kPrologue6Rbx, StopKind::Boundary)       \
     X(guard_draw, 0x15ea789, "_GfxDraw", 6, kPrologue6, StopKind::Boundary)                          \
     X(guard_draw_indexed, 0x15eaa77, "_GfxDrawIndexed", 6, kPrologue6, StopKind::Boundary)           \
     X(guard_draw_indexed_inst, 0x15eac9c, "_GfxDrawIndexedInstanced", 6, kPrologue6, StopKind::Boundary) \
     X(guard_draw_2d_lines, 0x15ead87, "_GfxDraw2dLines", 6, kPrologue6, StopKind::Boundary)          \
-    X(guard_create_shader, 0x15eae97, "_GfxCreateShader", 5, kPrologue5, StopKind::Boundary)         \
     X(guard_add_vs, 0x15eafae, "_GfxAddVertexShader", 6, kPrologue6, StopKind::Boundary)             \
     X(guard_build_vs, 0x15eb352, "_GfxBuildAndAddVertexShader", 6, kPrologue6, StopKind::Boundary)   \
     X(guard_add_ps, 0x15eb425, "_GfxAddPixelShader", 6, kPrologue6, StopKind::Boundary)              \
@@ -738,8 +1340,6 @@ __attribute__((used)) static const struct {
     X(guard_link_shader, 0x15eb884, "_GfxLinkShader", 7, kLinkShader7, StopKind::Boundary)           \
     X(guard_destroy_shader, 0x15ebb1c, "_GfxDestroyShader", 5, kDestroyShader5, StopKind::Boundary)  \
     X(guard_set_shader, 0x15ebbb0, "_GfxSetShader", 6, kPrologue6, StopKind::Boundary)               \
-    X(guard_create_vb, 0x15ebcb3, "_GfxCreateVertexBuffer", 6, kPrologue6, StopKind::Boundary)       \
-    X(guard_destroy_vb, 0x15ebd4c, "_GfxDestroyVertexBuffer", 5, kDestroyVB5, StopKind::Boundary)    \
     X(guard_update_vb, 0x15ebd81, "_GfxUpdateVertexBuffer", 6, kPrologue6, StopKind::Boundary)       \
     X(guard_update_vb_multi, 0x15ebe5f, "_GfxUpdateVertexBufferMultiple", 6, kPrologue6, StopKind::Boundary) \
     X(guard_set_vbs, 0x15ebf41, "_GfxSetVertexBuffers", 6, kPrologue6, StopKind::Boundary)           \
@@ -747,8 +1347,6 @@ __attribute__((used)) static const struct {
     X(guard_destroy_ib, 0x15ec1e6, "_GfxDestroyIndexBuffer", 5, kDestroyIB5, StopKind::Boundary)     \
     X(guard_update_ib, 0x15ec23c, "_GfxUpdateIndexBuffer", 6, kPrologue6R14, StopKind::Boundary)     \
     X(guard_set_ib, 0x15ec28e, "_GfxSetIndexBuffer", 5, kSetIB5, StopKind::Boundary)                 \
-    X(guard_init_tex, 0x15ec43b, "_GfxInitializeTexture", 6, kPrologue6, StopKind::Boundary)         \
-    X(guard_create_tex, 0x15ec61d, "_GfxCreateTexture", 6, kPrologue6, StopKind::Boundary)           \
     X(guard_update_tex, 0x15ec66f, "_GfxUpdateTexture", 9, kUpdateTex9, StopKind::Boundary)          \
     X(guard_gen_mips, 0x15ec6fd, "_GfxGenerateMipMaps", 5, kGenMips5, StopKind::Boundary)           \
     X(guard_update_tex_rect, 0x15ec72f, "_GfxUpdateTextureRectangle", 6, kPrologue6, StopKind::Boundary) \
@@ -758,8 +1356,6 @@ __attribute__((used)) static const struct {
     X(guard_set_tex, 0x15ecbf2, "_GfxSetTextures", 6, kPrologue6, StopKind::Boundary)                \
     X(guard_resolve, 0x15ece13, "_GfxResolve", 5, kResolve5, StopKind::Boundary)                     \
     X(guard_resolve_tex, 0x15ece63, "_GfxResolveTexture", 6, kPrologue6, StopKind::Boundary)         \
-    X(guard_create_sampler, 0x15ecf12, "_GfxCreateSampler", 6, kPrologue6, StopKind::Boundary)       \
-    X(guard_set_rt, 0x15ed004, "_GfxSetRenderTarget", 6, kPrologue6, StopKind::Boundary)             \
     X(guard_set_scissor, 0x15ed0aa, "_GfxSetScissorRectangle", 8, kSetScissor8, StopKind::Boundary)  \
     X(guard_screenshot, 0x15ed1b5, "_GfxWriteScreenshot", 6, kPrologue6, StopKind::Boundary)         \
     X(guard_write_tga, 0x15ed272, "_GfxWriteTextureAsTGA", 9, kWriteTGA9, StopKind::Boundary)        \
@@ -824,6 +1420,18 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ec3dd, "_GfxDestroyBlendState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_blend)},
         {0x15ec419, "_GfxDestroyDepthStencilState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_depth)},
         {0x15ec42a, "_GfxDestroyRasterizerState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_raster)},
+        {0x15e9d11, "_GfxCreateBlendState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_blend)},
+        {0x15e9d61, "_GfxCreateDepthStencilState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_depth)},
+        {0x15e9db2, "_GfxCreateRasterizerState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_raster)},
+        {0x15ea6df, "_GfxBeginScene", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_begin_scene)},
+        {0x15ea552, "_GfxClear", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_clear)},
+        {0x15ea4f8, "_GfxSetViewPort", 8, kSetViewPort8, 0, "replacement", "replacement", FN_PTR(wrapper_set_viewport)},
+        {0x15eae97, "_GfxCreateShader", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_create_shader)},
+        {0x15ec43b, "_GfxInitializeTexture", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_initialize_texture)},
+        {0x15ecf12, "_GfxCreateSampler", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_sampler)},
+        {0x15ebcb3, "_GfxCreateVertexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_vertex_buffer)},
+        {0x15ebd4c, "_GfxDestroyVertexBuffer", 5, kDestroyVB5, 0, "replacement", "replacement", FN_PTR(wrapper_destroy_vertex_buffer)},
+        {0x15ed004, "_GfxSetRenderTarget", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_render_target)},
         {0x15ea42c, "_GfxShutdown", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_shutdown)},
         {0x15ea46b, "_GfxReset", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_reset)},
         {0x15ea49b, "_GfxOnResetMasterContext", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_on_reset_master)},
@@ -847,6 +1455,17 @@ namespace {
 // Configuration & pinned Mach-O admission
 // ---------------------------------------------------------------------------
 
+bool parse_checkpoint(id value) {
+    g_request.config.checkpoint_enabled = false;
+    g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
+    if (value == nil) return true;
+    if (![value isKindOfClass:NSNumber.class]) return false;
+    bool enabled = false;
+    if (!eu4_io_decode(value, &enabled)) return false;
+    g_request.config.checkpoint_enabled = enabled;
+    return true;
+}
+
 bool load_request(const char *path) {
     g_request = {};
     if (path == nullptr || path[0] == '\0') return false;
@@ -856,7 +1475,8 @@ bool load_request(const char *path) {
         id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary *dict = [obj isKindOfClass:NSDictionary.class] ? obj : nil;
         char schema[32] = "";
-        if (dict == nil || dict.count != 4 || !eu4_io_name(dict, @"schema", schema, sizeof schema) ||
+        if (dict == nil || dict.count < 4 || dict.count > 6 ||
+            !eu4_io_name(dict, @"schema", schema, sizeof schema) ||
             std::strcmp(schema, "eu4-metal-live/v1") != 0 ||
             !eu4_io_name(dict, @"report_path", g_request.report_path, sizeof g_request.report_path) ||
             g_request.report_path[0] == '\0' ||
@@ -865,6 +1485,20 @@ bool load_request(const char *path) {
             !eu4_io_name(dict, @"library_sha256", g_request.library_sha256, sizeof g_request.library_sha256)) {
             return false;
         }
+        if (dict[@"checkpoint_out_dir"] != nil &&
+            (!eu4_io_name(dict, @"checkpoint_out_dir", g_request.checkpoint_out_dir,
+                          sizeof g_request.checkpoint_out_dir) ||
+             g_request.checkpoint_out_dir[0] == '\0')) {
+            return false;
+        }
+        if (!parse_checkpoint(dict[@"checkpoint"])) return false;
+        g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
+        if (g_request.config.checkpoint_enabled && g_request.checkpoint_out_dir[0] == '\0') {
+            return false;
+        }
+        const size_t expected = 4 + (dict[@"checkpoint_out_dir"] != nil ? 1 : 0) +
+                                (dict[@"checkpoint"] != nil ? 1 : 0);
+        if (dict.count != expected) return false;
         g_request.valid = true;
         return true;
     }
@@ -1014,7 +1648,17 @@ void eu4_live_test_set_witness(void *master, const void *slot, const void *windo
                                                  (__bridge CAMetalLayer *)layer);
     pthread_mutex_lock(&g_report_lock);
     g_rt.init.master = master;
+    g_rt.init.ctx = static_cast<Eu4LiveMetalAdapter *>(adapter);
     g_rt.init_witness = witness;
+    pthread_mutex_unlock(&g_report_lock);
+}
+
+void eu4_live_test_set_checkpoint(const char *out_dir) {
+    pthread_mutex_lock(&g_report_lock);
+    std::snprintf(g_request.checkpoint_out_dir,
+                  sizeof g_request.checkpoint_out_dir, "%s",
+                  out_dir != nullptr ? out_dir : "");
+    g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
     pthread_mutex_unlock(&g_report_lock);
 }
 bool eu4_live_test_write_report(void) {

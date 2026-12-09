@@ -1,8 +1,13 @@
 #ifndef EU4_METAL_LIVE_ADAPTER_H
 #define EU4_METAL_LIVE_ADAPTER_H
 
-/* Exclusive live Metal adapter for E.3a initialization. Pure-C++-compatible for
- * engine reconstruction callers while Objective-C++ owns Metal/CAMetalLayer. */
+/* Exclusive live Metal adapter. Pure-C++-compatible for engine reconstruction
+ * callers while Objective-C++ owns Metal/CAMetalLayer.
+ *
+ * E.3a covers adoption, the empty incremental seed and the fallback texture.
+ * E.3b adds the lazy default back buffer, buffer/texture identity, one
+ * first-default-target integration checkpoint, and the retained image. Only
+ * operations reached by the admitted engine path are exposed. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -23,9 +28,26 @@ extern "C" {
 typedef struct Eu4LiveMetalAdapter Eu4LiveMetalAdapter;
 typedef struct Eu4MetalResources Eu4MetalResources;
 
+typedef struct {
+    const char *checkpoint_out_dir;  /* required when the checkpoint is enabled */
+    bool checkpoint_enabled;         /* first full clear of the default target */
+} Eu4LiveMetalConfig;
+
+typedef struct {
+    uint64_t ops_executed;
+    bool checkpoint_reached;
+    bool terminal_failure;
+    uint32_t checkpoint_width;
+    uint32_t checkpoint_height;
+    char checkpoint_image[64];
+    char checkpoint_image_sha256[65];
+} Eu4LiveMetalReport;
+
 #ifdef __OBJC__
-Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer, Eu4LiveMetalAdapter **out,
-                               char *reason, size_t reason_size);
+Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
+                               const Eu4LiveMetalConfig *config,
+                               Eu4LiveMetalAdapter **out, char *reason,
+                               size_t reason_size);
 id<MTLDevice> eu4_live_metal_device(const Eu4LiveMetalAdapter *adapter);
 id<MTLCommandQueue> eu4_live_metal_queue(const Eu4LiveMetalAdapter *adapter);
 id<MTLDepthStencilState> eu4_live_metal_depth_state(const Eu4LiveMetalAdapter *adapter);
@@ -43,6 +65,46 @@ uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
                                        const void *engine_ptr);
 uint32_t eu4_live_metal_max_texture(Eu4LiveMetalAdapter *adapter);
 int eu4_live_metal_settings_walk(int count, void *settings);
+
+/* The lazily materialized default back buffer. It has no engine header. */
+void eu4_live_metal_set_backbuffer_size(Eu4LiveMetalAdapter *adapter,
+                                        uint32_t width, uint32_t height);
+Eu4Status eu4_live_metal_default_target(Eu4LiveMetalAdapter *adapter,
+                                        uint32_t *out_target_index,
+                                        char *reason, size_t reason_size);
+
+/* Reserve-before-publish ordinary buffer/texture identity. */
+Eu4Status eu4_live_metal_create_buffer(Eu4LiveMetalAdapter *adapter,
+                                       const void *engine_ptr, Eu4Bytes payload,
+                                       bool index_buffer, uint32_t *out_index,
+                                       char *reason, size_t reason_size);
+Eu4Status eu4_live_metal_destroy_buffer(Eu4LiveMetalAdapter *adapter,
+                                        const void *engine_ptr, char *reason,
+                                        size_t reason_size);
+uint32_t eu4_live_metal_lookup_buffer(const Eu4LiveMetalAdapter *adapter,
+                                      const void *engine_ptr);
+Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
+                                        const void *engine_ptr,
+                                        const Eu4Texture *texture,
+                                        uint32_t *out_index, char *reason,
+                                        size_t reason_size);
+
+/* Execute one canonical operation on the adapter's current command buffer. */
+Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
+                                   const Eu4Operation *op, char *reason,
+                                   size_t reason_size);
+
+/* True exactly once when the configured first default-target clear is
+ * reached. */
+bool eu4_live_metal_checkpoint_selected(Eu4LiveMetalAdapter *adapter);
+
+/* Submit, verify completion and retain the boundary image. */
+Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
+                                             uint32_t target_index,
+                                             const char *label, char *reason,
+                                             size_t reason_size);
+void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
+                               Eu4LiveMetalReport *out);
 
 #ifdef EU4_LIVE_TESTING
 size_t eu4_live_test_active_adapters(void);

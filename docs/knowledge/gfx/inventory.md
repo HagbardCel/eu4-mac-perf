@@ -1,6 +1,10 @@
 # Inventory
 
 File presence is not semantic completeness. Counts below are the dossier headers.
+The `E.3a disposition` column records the accepted E.3a boundary. E.3b later
+replaced the twelve entries marked `replaced (E.3b)`; the current implementation
+and its open live acceptance are recorded in
+[e3-exclusive-live-boundary.md](e3-exclusive-live-boundary.md#stage-e3b-implementation-and-open-live-acceptance).
 
 - `reconstructed`: 61
 - `partial`: 31
@@ -14,9 +18,9 @@ File presence is not semantic completeness. Counts below are the dossier headers
 | `0x00000000015c5a82` | `_GfxIsOpenGL` | 8 | init | `reconstructed` | `undetermined` | `safely retained` (`SDL_Init` E.3a; deferred E.3b-c) | [_GfxIsOpenGL](init/_GfxIsOpenGL.md) |
 | `0x00000000015c5c0e` | `_GfxSetRenderType` | 4 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxSetRenderType](init/_GfxSetRenderType.md) |
 | `0x00000000015e8ea0` | `_GfxInit` | 770 | init | `partial` | `replace-metal` | `replaced` | [_GfxInit](init/_GfxInit.md) |
-| `0x00000000015e9d11` | `_GfxCreateBlendState` | 26 | state | `reconstructed` | `replace-metal` | `guarded` | [_GfxCreateBlendState](state/_GfxCreateBlendState.md) |
-| `0x00000000015e9d61` | `_GfxCreateDepthStencilState` | 26 | state | `reconstructed` | `replace-metal` | `guarded` | [_GfxCreateDepthStencilState](state/_GfxCreateDepthStencilState.md) |
-| `0x00000000015e9db2` | `_GfxCreateRasterizerState` | 24 | state | `reconstructed` | `replace-metal` | `guarded` | [_GfxCreateRasterizerState](state/_GfxCreateRasterizerState.md) |
+| `0x00000000015e9d11` | `_GfxCreateBlendState` | 26 | state | `reconstructed` | `replace-metal` | `replaced (E.3b)` | [_GfxCreateBlendState](state/_GfxCreateBlendState.md) |
+| `0x00000000015e9d61` | `_GfxCreateDepthStencilState` | 26 | state | `reconstructed` | `replace-metal` | `replaced (E.3b)` | [_GfxCreateDepthStencilState](state/_GfxCreateDepthStencilState.md) |
+| `0x00000000015e9db2` | `_GfxCreateRasterizerState` | 24 | state | `reconstructed` | `replace-metal` | `replaced (E.3b)` | [_GfxCreateRasterizerState](state/_GfxCreateRasterizerState.md) |
 | `0x00000000015ea0bf` | `_GfxSetBlendState` | 125 | state | `partial` | `replace-metal` | `replaced` | [_GfxSetBlendState](state/_GfxSetBlendState.md) |
 | `0x00000000015ea261` | `_GfxSetDepthStencilState` | 80 | state | `partial` | `replace-metal` | `replaced` | [_GfxSetDepthStencilState](state/_GfxSetDepthStencilState.md) |
 | `0x00000000015ea35a` | `_GfxSetRasterizerState` | 65 | state | `partial` | `replace-metal` | `replaced` | [_GfxSetRasterizerState](state/_GfxSetRasterizerState.md) |
@@ -25,13 +29,13 @@ File presence is not semantic completeness. Counts below are the dossier headers
 | `0x00000000015ea46b` | `_GfxReset` | 17 | init | `reconstructed` | `replace-metal` | `replaced` | [_GfxReset](init/_GfxReset.md) |
 | `0x00000000015ea49b` | `_GfxOnResetMasterContext` | 23 | init | `reconstructed` | `replace-metal` | `replaced` | [_GfxOnResetMasterContext](init/_GfxOnResetMasterContext.md) |
 | `0x00000000015ea4f2` | `_GfxOnLostMasterContext` | 4 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxOnLostMasterContext](init/_GfxOnLostMasterContext.md) |
-| `0x00000000015ea4f8` | `_GfxSetViewPort` | 13 | state | `partial` | `replace-metal` | `guarded` | [_GfxSetViewPort](state/_GfxSetViewPort.md) |
+| `0x00000000015ea4f8` | `_GfxSetViewPort` | 13 | state | `partial` | `replace-metal` | `replaced (E.3b)` | [_GfxSetViewPort](state/_GfxSetViewPort.md) |
 | `0x00000000015ea52c` | `_GfxGetViewPort` | 10 | state | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxGetViewPort](state/_GfxGetViewPort.md) |
-| `0x00000000015ea552` | `_GfxClear` | 96 | state | `partial` | `replace-metal` | `guarded` | [_GfxClear](state/_GfxClear.md) |
+| `0x00000000015ea552` | `_GfxClear` | 96 | state | `partial` | `replace-metal` | `replaced (E.3b)` | [_GfxClear](state/_GfxClear.md) |
 | `0x00000000015ea6b5` | `_GfxGetMasterContext` | 5 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxGetMasterContext](init/_GfxGetMasterContext.md) |
 | `0x00000000015ea6c2` | `_GfxGetImmediateContext` | 5 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxGetImmediateContext](init/_GfxGetImmediateContext.md) |
 | `0x00000000015ea6cb` | `_GfxPresent` | 7 | init | `reconstructed` | `replace-metal` | `guarded` | [_GfxPresent](init/_GfxPresent.md) |
-| `0x00000000015ea6df` | `_GfxBeginScene` | 39 | init | `reconstructed` | `replace-metal` | `guarded` | [_GfxBeginScene](init/_GfxBeginScene.md) |
+| `0x00000000015ea6df` | `_GfxBeginScene` | 39 | init | `reconstructed` | `replace-metal` | `replaced (E.3b)` | [_GfxBeginScene](init/_GfxBeginScene.md) |
 | `0x00000000015ea758` | `_GfxEndScene` | 5 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxEndScene](init/_GfxEndScene.md) |
 | `0x00000000015ea760` | `_GfxCreateDeferredContext` | 5 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxCreateDeferredContext](init/_GfxCreateDeferredContext.md) |
 | `0x00000000015ea769` | `_GfxDestroyDeferredContext` | 4 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxDestroyDeferredContext](init/_GfxDestroyDeferredContext.md) |
@@ -41,7 +45,7 @@ File presence is not semantic completeness. Counts below are the dossier headers
 | `0x00000000015eac96` | `_GfxDrawInstanced` | 4 | draw | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxDrawInstanced](draw/_GfxDrawInstanced.md) |
 | `0x00000000015eac9c` | `_GfxDrawIndexedInstanced` | 63 | draw | `partial` | `replace-metal` | `guarded` | [_GfxDrawIndexedInstanced](draw/_GfxDrawIndexedInstanced.md) |
 | `0x00000000015ead87` | `_GfxDraw2dLines` | 71 | draw | `partial` | `replace-metal` | `guarded` | [_GfxDraw2dLines](draw/_GfxDraw2dLines.md) |
-| `0x00000000015eae97` | `_GfxCreateShader` | 16 | shaders | `reconstructed` | `replace-metal` | `guarded` | [_GfxCreateShader](shaders/_GfxCreateShader.md) |
+| `0x00000000015eae97` | `_GfxCreateShader` | 16 | shaders | `reconstructed` | `replace-metal` | `replaced (E.3b)` | [_GfxCreateShader](shaders/_GfxCreateShader.md) |
 | `0x00000000015eaec7` | `_GfxAddVertexLayout` | 71 | buffers | `partial` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxAddVertexLayout](buffers/_GfxAddVertexLayout.md) |
 | `0x00000000015eafae` | `_GfxAddVertexShader` | 135 | shaders | `partial` | `replace-metal` | `guarded` | [_GfxAddVertexShader](shaders/_GfxAddVertexShader.md) |
 | `0x00000000015eb352` | `_GfxBuildAndAddVertexShader` | 58 | shaders | `partial` | `replace-metal` | `guarded` | [_GfxBuildAndAddVertexShader](shaders/_GfxBuildAndAddVertexShader.md) |
@@ -52,8 +56,8 @@ File presence is not semantic completeness. Counts below are the dossier headers
 | `0x00000000015ebb1c` | `_GfxDestroyShader` | 14 | shaders | `reconstructed` | `replace-metal` | `guarded` | [_GfxDestroyShader](shaders/_GfxDestroyShader.md) |
 | `0x00000000015ebbb0` | `_GfxSetShader` | 47 | shaders | `partial` | `replace-metal` | `guarded` | [_GfxSetShader](shaders/_GfxSetShader.md) |
 | `0x00000000015ebca6` | `_GfxGetShader` | 6 | shaders | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxGetShader](shaders/_GfxGetShader.md) |
-| `0x00000000015ebcb3` | `_GfxCreateVertexBuffer` | 46 | buffers | `partial` | `replace-metal` | `guarded` | [_GfxCreateVertexBuffer](buffers/_GfxCreateVertexBuffer.md) |
-| `0x00000000015ebd4c` | `_GfxDestroyVertexBuffer` | 18 | buffers | `reconstructed` | `replace-metal` | `guarded` | [_GfxDestroyVertexBuffer](buffers/_GfxDestroyVertexBuffer.md) |
+| `0x00000000015ebcb3` | `_GfxCreateVertexBuffer` | 46 | buffers | `partial` | `replace-metal` | `replaced (E.3b)` | [_GfxCreateVertexBuffer](buffers/_GfxCreateVertexBuffer.md) |
+| `0x00000000015ebd4c` | `_GfxDestroyVertexBuffer` | 18 | buffers | `reconstructed` | `replace-metal` | `replaced (E.3b)` | [_GfxDestroyVertexBuffer](buffers/_GfxDestroyVertexBuffer.md) |
 | `0x00000000015ebd81` | `_GfxUpdateVertexBuffer` | 68 | buffers | `partial` | `replace-metal` | `guarded` | [_GfxUpdateVertexBuffer](buffers/_GfxUpdateVertexBuffer.md) |
 | `0x00000000015ebe5f` | `_GfxUpdateVertexBufferMultiple` | 70 | buffers | `partial` | `replace-metal` | `guarded` | [_GfxUpdateVertexBufferMultiple](buffers/_GfxUpdateVertexBufferMultiple.md) |
 | `0x00000000015ebf41` | `_GfxSetVertexBuffers` | 125 | buffers | `partial` | `replace-metal` | `guarded` | [_GfxSetVertexBuffers](buffers/_GfxSetVertexBuffers.md) |
@@ -70,8 +74,8 @@ File presence is not semantic completeness. Counts below are the dossier headers
 | `0x00000000015ec3ee` | `_GfxGetBlendStateInfo` | 14 | state | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxGetBlendStateInfo](state/_GfxGetBlendStateInfo.md) |
 | `0x00000000015ec419` | `_GfxDestroyDepthStencilState` | 8 | state | `reconstructed` | `retain-original` | `guarded` (null-safe `destroy_guard`) | [_GfxDestroyDepthStencilState](state/_GfxDestroyDepthStencilState.md) |
 | `0x00000000015ec42a` | `_GfxDestroyRasterizerState` | 8 | state | `reconstructed` | `retain-original` | `guarded` (null-safe `destroy_guard`) | [_GfxDestroyRasterizerState](state/_GfxDestroyRasterizerState.md) |
-| `0x00000000015ec43b` | `_GfxInitializeTexture` | 130 | textures | `partial` | `replace-metal` | `guarded` | [_GfxInitializeTexture](textures/_GfxInitializeTexture.md) |
-| `0x00000000015ec61d` | `_GfxCreateTexture` | 29 | textures | `partial` | `retain-original` | `guarded` | [_GfxCreateTexture](textures/_GfxCreateTexture.md) |
+| `0x00000000015ec43b` | `_GfxInitializeTexture` | 130 | textures | `partial` | `replace-metal` | `replaced (E.3b)` | [_GfxInitializeTexture](textures/_GfxInitializeTexture.md) |
+| `0x00000000015ec61d` | `_GfxCreateTexture` | 29 | textures | `partial` | `retain-original` | `safely retained; initializer replaced (E.3b)` | [_GfxCreateTexture](textures/_GfxCreateTexture.md) |
 | `0x00000000015ec66f` | `_GfxUpdateTexture` | 44 | textures | `reconstructed` | `replace-metal` | `guarded` | [_GfxUpdateTexture](textures/_GfxUpdateTexture.md) |
 | `0x00000000015ec6fd` | `_GfxGenerateMipMaps` | 15 | textures | `reconstructed` | `replace-metal` | `guarded` (`unreachable` in binary) | [_GfxGenerateMipMaps](textures/_GfxGenerateMipMaps.md) |
 | `0x00000000015ec72f` | `_GfxUpdateTextureRectangle` | 62 | textures | `partial` | `replace-metal` | `guarded` (`unreachable` in binary) | [_GfxUpdateTextureRectangle](textures/_GfxUpdateTextureRectangle.md) |
@@ -83,9 +87,9 @@ File presence is not semantic completeness. Counts below are the dossier headers
 | `0x00000000015ecbf2` | `_GfxSetTextures` | 81 | textures | `partial` | `replace-metal` | `guarded` | [_GfxSetTextures](textures/_GfxSetTextures.md) |
 | `0x00000000015ece13` | `_GfxResolve` | 29 | textures | `reconstructed` | `replace-metal` | `guarded` | [_GfxResolve](textures/_GfxResolve.md) |
 | `0x00000000015ece63` | `_GfxResolveTexture` | 56 | textures | `partial` | `replace-metal` | `guarded` | [_GfxResolveTexture](textures/_GfxResolveTexture.md) |
-| `0x00000000015ecf12` | `_GfxCreateSampler` | 62 | textures | `partial` | `replace-metal` | `guarded` | [_GfxCreateSampler](textures/_GfxCreateSampler.md) |
+| `0x00000000015ecf12` | `_GfxCreateSampler` | 62 | textures | `partial` | `replace-metal` | `replaced (E.3b)` | [_GfxCreateSampler](textures/_GfxCreateSampler.md) |
 | `0x00000000015ecff3` | `_GfxDestroySampler` | 8 | textures | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxDestroySampler](textures/_GfxDestroySampler.md) |
-| `0x00000000015ed004` | `_GfxSetRenderTarget` | 42 | textures | `reconstructed` | `replace-metal` | `guarded` | [_GfxSetRenderTarget](textures/_GfxSetRenderTarget.md) |
+| `0x00000000015ed004` | `_GfxSetRenderTarget` | 42 | textures | `reconstructed` | `replace-metal` | `replaced (E.3b)` | [_GfxSetRenderTarget](textures/_GfxSetRenderTarget.md) |
 | `0x00000000015ed09d` | `_GfxGetRenderTarget` | 6 | textures | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxGetRenderTarget](textures/_GfxGetRenderTarget.md) |
 | `0x00000000015ed0aa` | `_GfxSetScissorRectangle` | 18 | state | `reconstructed` | `replace-metal` | `guarded` | [_GfxSetScissorRectangle](state/_GfxSetScissorRectangle.md) |
 | `0x00000000015ed0e2` | `_GfxSetGamma` | 4 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxSetGamma](init/_GfxSetGamma.md) |
