@@ -711,8 +711,9 @@ duplicate of the pre-correction E.3b census and has been removed. The E.3a
 boundary remains `42,780`.
 
 The planned `renderer/adapter_metal_common.{h,mm}` extraction was performed
-only for submission and readback. Shader artifact loading remains deferred
-until a shader-dependent path is actually admitted.
+for submission and readback at this boundary. The completion change below also
+extracts the shader program-document parser into that unit; shader artifact
+loading is no longer deferred.
 
 ## Stage E.3b completion census
 
