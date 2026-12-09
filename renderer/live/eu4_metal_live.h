@@ -21,6 +21,7 @@ const Eu4LiveSite *eu4_live_sites(int *count);
 extern "C" {
 #endif
 bool eu4_live_test_gl_vendor_admitted(uint64_t caller_rva, uint32_t name);
+bool eu4_live_test_set_prepared(const char *directory, const char *association_sha256);
 #ifdef __cplusplus
 }
 #endif

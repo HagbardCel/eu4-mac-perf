@@ -65,8 +65,6 @@ uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
                                        const void *engine_ptr);
 /* A texture whose mip chain was projected to its base level for the bounded
  * clear-only experiment. Any later sampling path must refuse this resource. */
-void eu4_live_metal_mark_texture_projected(Eu4LiveMetalAdapter *adapter,
-                                           const void *engine_ptr);
 /* Ordinary sampleable lookup; projected textures are refused. */
 uint32_t eu4_live_metal_lookup_sampleable_texture(
     const Eu4LiveMetalAdapter *adapter, const void *engine_ptr);
@@ -96,8 +94,8 @@ uint32_t eu4_live_metal_lookup_buffer(const Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
                                         const void *engine_ptr,
                                         const Eu4Texture *texture,
-                                        uint32_t *out_index, char *reason,
-                                        size_t reason_size);
+                                        bool projected, uint32_t *out_index,
+                                        char *reason, size_t reason_size);
 
 /* One bounded registry for engine shader headers. A slot is reserved before
  * the engine header is allocated, published once the header exists, and then
@@ -122,6 +120,8 @@ const char *eu4_live_metal_shader_digest(const Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_shader_layout_state(
     const Eu4LiveMetalAdapter *adapter, const void *header, bool *populated,
     char *reason, size_t reason_size);
+void eu4_live_metal_shader_layout_done(Eu4LiveMetalAdapter *adapter,
+                                       const void *header);
 
 #ifdef __OBJC__
 Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,

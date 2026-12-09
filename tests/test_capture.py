@@ -774,3 +774,82 @@ class CaptureTests(unittest.TestCase):
                         self.assertFalse(receipt["loaded"])
                     elif scenario == "cancelled":
                         self.assertEqual(receipt["failure"], "capture cancelled")
+
+
+class PreparedAssociationClosureTests(unittest.TestCase):
+    """Cold closure verification for the thin runtime association."""
+
+    def fixture(self) -> Path:
+        root = support.scratch(self, prefix="prepared-closure-")
+        observation = root / "observation"
+        observation.mkdir()
+        (observation / "milestone-report.json").write_text("{}")
+        program = root / "program-0"
+        program.mkdir()
+        vertex = b"vertex-source"
+        fragment = b"fragment-source"
+        msl = b"// msl\n"
+        (program / "vertex.metal").write_bytes(msl)
+        (program / "fragment.metal").write_bytes(msl)
+        document = {
+            "format_version": 2,
+            "stages": {
+                "vertex": {"source": "vertex.metal", "entry_point": "vertex_main",
+                           "original_sha256": sha256_bytes(vertex),
+                           "msl_sha256": sha256_bytes(msl)},
+                "fragment": {"source": "fragment.metal", "entry_point": "fragment_main",
+                             "original_sha256": sha256_bytes(fragment),
+                             "msl_sha256": sha256_bytes(msl)},
+            },
+            "attributes": {"in_POSITION": {"location": 0, "components": 3}},
+            "samplers": [],
+        }
+        (program / "program.json").write_text(json.dumps(document))
+        association = {
+            "format_version": 1,
+            "synthetic": False,
+            "observation": {"directory": str(observation),
+                            "report_sha256": sha256_file(
+                                observation / "milestone-report.json")},
+            "programs": [{
+                "program": 0,
+                "artifact": "program-0/program.json",
+                "document_sha256": sha256_file(program / "program.json"),
+                "vertex_sha256": sha256_bytes(vertex),
+                "fragment_sha256": sha256_bytes(fragment),
+                "engine_attributes_sha256": sha256_bytes(b"interface"),
+                "storage_uniform_bound": 0,
+            }],
+        }
+        (root / "association.json").write_text(json.dumps(association))
+        return root
+
+    def verify(self, root: Path) -> None:
+        capture._verify_association_closure(
+            root, sha256_file(root / "association.json"))
+
+    def test_closure_mutations_are_refused(self):
+        root = self.fixture()
+        self.verify(root)
+        document = root / "program-0" / "program.json"
+        document.write_bytes(document.read_bytes() + b"\n")
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)
+
+        root = self.fixture()
+        stage = root / "program-0" / "vertex.metal"
+        stage.write_bytes(stage.read_bytes() + b"\n")
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)
+
+        root = self.fixture()
+        association = json.loads((root / "association.json").read_text())
+        association["synthetic"] = True
+        (root / "association.json").write_text(json.dumps(association))
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)
+
+        root = self.fixture()
+        (root / "observation" / "milestone-report.json").unlink()
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)

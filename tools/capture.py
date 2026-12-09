@@ -99,9 +99,11 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
             association = root / "association.json"
             if not root.is_dir() or not association.is_file():
                 raise CaptureError(f"prepared program root {root} has no association.json")
+            digest = sha256_file(association)
+            _verify_association_closure(root, digest)
             request["prepared_programs"] = {
                 "directory": str(root),
-                "association_sha256": sha256_file(association),
+                "association_sha256": digest,
             }
     else:
         if unknown := selectors.keys() - SELECTORS.keys():
@@ -120,6 +122,65 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
     with (destination / "request.json").open("x") as file:
         file.write(json.dumps(request, indent=2, sort_keys=True) + "\n")
     return request
+
+
+def _verify_association_closure(root: Path, association_sha256: str) -> dict:
+    """Verify the retained prepared-association executable closure.
+
+    Observation provenance is owned by the research procedure; this check
+    ensures a cold acceptance cannot survive a missing or changed document,
+    stage file or observation report.
+    """
+    root = root.resolve()
+    association_path = root / "association.json"
+    if not association_path.is_file() or \
+            sha256_file(association_path) != association_sha256:
+        raise CaptureError("the prepared association is missing or differs")
+    association = json.loads(association_path.read_text())
+    if association.get("format_version") != 1 or \
+            association.get("synthetic") is not False or \
+            not isinstance(association.get("programs"), list) or \
+            not association["programs"]:
+        raise CaptureError("the prepared association is not a non-synthetic v1 input")
+    observation = association.get("observation")
+    if not isinstance(observation, dict) or \
+            not isinstance(observation.get("directory"), str) or \
+            not _digest(observation.get("report_sha256")):
+        raise CaptureError("the prepared association has no observation identity")
+    report = Path(observation["directory"]) / "milestone-report.json"
+    if not report.is_file() or sha256_file(report) != observation["report_sha256"]:
+        raise CaptureError("the prepared association observation report differs")
+    seen = set()
+    for entry in association["programs"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("artifact"), str):
+            raise CaptureError("a prepared association entry is invalid")
+        document = admitted_output_file(root / entry["artifact"], root)
+        if sha256_file(document) != entry.get("document_sha256"):
+            raise CaptureError("a prepared program document differs")
+        program = json.loads(document.read_text())
+        if program.get("format_version") != 2:
+            raise CaptureError("a prepared program document is not format 2")
+        stages = program.get("stages")
+        if not isinstance(stages, dict) or not isinstance(stages.get("vertex"), dict) or \
+                not isinstance(stages.get("fragment"), dict):
+            raise CaptureError("a prepared program document is missing a stage")
+        key = (stages["vertex"].get("original_sha256"),
+               stages["fragment"].get("original_sha256"))
+        if key != (entry.get("vertex_sha256"), entry.get("fragment_sha256")) or \
+                key in seen:
+            raise CaptureError("a prepared program stage identity differs or repeats")
+        seen.add(key)
+        for stage in stages.values():
+            source = admitted_output_file(document.parent / stage.get("source"),
+                                          document.parent)
+            if sha256_file(source) != stage.get("msl_sha256"):
+                raise CaptureError("a prepared program stage byte identity differs")
+        uniforms = program.get("uniforms")
+        members = uniforms.get("members", []) if isinstance(uniforms, dict) else []
+        if entry.get("storage_uniform_bound") != len(members):
+            raise CaptureError("a prepared storage bound differs from its document")
+    return {"association_sha256": association_sha256,
+            "programs": len(association["programs"])}
 
 
 def load_request(directory: Path | str) -> dict:
@@ -398,6 +459,12 @@ def _verify_request(request: dict, problems: list[str], current: bool) -> None:
                     actual = None
                 if actual != prepared["association_sha256"]:
                     problems.append("the prepared association does not match its digest")
+                else:
+                    try:
+                        _verify_association_closure(Path(prepared["directory"]),
+                                                    prepared["association_sha256"])
+                    except (CaptureError, EvidenceError, OSError, ValueError) as error:
+                        problems.append(f"the prepared association closure is invalid: {error}")
         return
     selection = _mapping(request.get("selection"), "request selection", problems)
     if selector_problem := _selection_problem(selection):

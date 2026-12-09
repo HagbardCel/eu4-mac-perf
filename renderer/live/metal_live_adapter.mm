@@ -57,6 +57,7 @@ struct ShaderRecord {
     uint32_t program_index = EU4_NO_PROGRAM;
     bool reserved = false;
     bool linked = false;
+    bool layout_written = false;
 };
 
 void release_shader_stages(ShaderRecord &record) {
@@ -262,8 +263,8 @@ bool eu4_live_metal_create_depth_state(Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
                                         const void *engine_ptr,
                                         const Eu4Texture *texture,
-                                        uint32_t *out_index, char *reason,
-                                        size_t reason_size) {
+                                        bool projected, uint32_t *out_index,
+                                        char *reason, size_t reason_size) {
     if (adapter == nullptr || engine_ptr == nullptr || texture == nullptr ||
         out_index == nullptr) {
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
@@ -289,6 +290,7 @@ Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
     }
     adapter->textures.back().engine_ptr = engine_ptr;
     adapter->textures.back().texture_index = index;
+    adapter->textures.back().projected = projected;
     *out_index = index;
     return EU4_OK;
 }
@@ -325,51 +327,39 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
 #endif
     uint32_t index = EU4_NO_TEXTURE_INDEX;
     Eu4Status status = eu4_live_metal_create_texture(
-        adapter, engine_ptr, &texture, &index, reason, reason_size);
+        adapter, engine_ptr, &texture, false, &index, reason, reason_size);
     if (status != EU4_OK) return 1;
     adapter->fallback_texture = index;
     *texture_index = index;
     return 0;
 }
 
-uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
-                                       const void *engine_header) {
-    if (adapter == nullptr || engine_header == nullptr) return EU4_NO_TEXTURE_INDEX;
+const TextureRecord *find_texture_record(const Eu4LiveMetalAdapter *adapter,
+                                         const void *engine_ptr) {
+    if (adapter == nullptr || engine_ptr == nullptr) return nullptr;
     for (const TextureRecord &record : adapter->textures) {
-        if (record.engine_ptr == engine_header) return record.texture_index;
+        if (record.engine_ptr == engine_ptr) return &record;
     }
-    return EU4_NO_TEXTURE_INDEX;
+    return nullptr;
 }
 
-void eu4_live_metal_mark_texture_projected(Eu4LiveMetalAdapter *adapter,
-                                           const void *engine_ptr) {
-    if (adapter == nullptr || engine_ptr == nullptr) return;
-    for (TextureRecord &record : adapter->textures) {
-        if (record.engine_ptr == engine_ptr) {
-            record.projected = true;
-            return;
-        }
-    }
+uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
+                                       const void *engine_header) {
+    const TextureRecord *record = find_texture_record(adapter, engine_header);
+    return record != nullptr ? record->texture_index : EU4_NO_TEXTURE_INDEX;
 }
 
 uint32_t eu4_live_metal_lookup_sampleable_texture(
     const Eu4LiveMetalAdapter *adapter, const void *engine_ptr) {
-    if (adapter == nullptr || engine_ptr == nullptr) return EU4_NO_TEXTURE_INDEX;
-    for (const TextureRecord &record : adapter->textures) {
-        if (record.engine_ptr != engine_ptr) continue;
-        if (record.projected) return EU4_NO_TEXTURE_INDEX;
-        return record.texture_index;
-    }
-    return EU4_NO_TEXTURE_INDEX;
+    const TextureRecord *record = find_texture_record(adapter, engine_ptr);
+    if (record == nullptr || record->projected) return EU4_NO_TEXTURE_INDEX;
+    return record->texture_index;
 }
 
 bool eu4_live_metal_texture_is_projected(const Eu4LiveMetalAdapter *adapter,
                                          const void *engine_ptr) {
-    if (adapter == nullptr || engine_ptr == nullptr) return false;
-    for (const TextureRecord &record : adapter->textures) {
-        if (record.engine_ptr == engine_ptr) return record.projected;
-    }
-    return false;
+    const TextureRecord *record = find_texture_record(adapter, engine_ptr);
+    return record != nullptr && record->projected;
 }
 
 uint32_t eu4_live_metal_max_texture(Eu4LiveMetalAdapter *adapter) {
@@ -624,8 +614,14 @@ Eu4Status eu4_live_metal_shader_layout_state(
     uint32_t count = 0;
     std::memcpy(&layout, bytes + 0x10, sizeof layout);
     std::memcpy(&count, bytes + 0x18, sizeof count);
-    *populated = layout != nullptr || count != 0;
+    *populated = record->layout_written || layout != nullptr || count != 0;
     return EU4_OK;
+}
+
+void eu4_live_metal_shader_layout_done(Eu4LiveMetalAdapter *adapter,
+                                       const void *header) {
+    ShaderRecord *record = find_shader(adapter, header);
+    if (record != nullptr) record->layout_written = true;
 }
 
 #ifdef __OBJC__

@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -25,6 +27,7 @@
 #include "live/live_patch.h"
 #include "live/metal_live_adapter.h"
 #include "metal/internal.h"
+#include "sha256.h"
 
 extern "C" {
 void eu4_live_test_set_stop_terminate(void (*terminate)(void));
@@ -684,17 +687,93 @@ void control_default_target_and_resource_registries() {
     texture.levels = &level;
     texture.level_count = 1;
     uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
-    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture, false,
                                         &texture_index, reason, sizeof reason) == EU4_OK &&
               texture_index != EU4_NO_TEXTURE_INDEX &&
               eu4_live_metal_lookup_texture(adapter, texture_header) == texture_index,
           c, "texture creation and lookup failed");
-    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture, false,
                                         &texture_index, reason, sizeof reason) != EU4_OK,
           c, "a duplicate engine texture header must be refused");
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr && eu4_live_test_active_adapters() == 0, c, "shutdown must clear the adapter");
     if (g_failures == base) pass(c);
+}
+
+std::string digest_text(const void *bytes, size_t size) {
+    char digest[65] = "";
+    if (!eu4_sha256_bytes(bytes, size, digest)) return "";
+    return digest;
+}
+
+std::string digest_file(const std::filesystem::path &path) {
+    std::ifstream input(path, std::ios::binary);
+    std::string body((std::istreambuf_iterator<char>(input)),
+                     std::istreambuf_iterator<char>());
+    return digest_text(body.data(), body.size());
+}
+
+void write_text_file(const std::filesystem::path &path, const std::string &body) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << body;
+}
+
+struct PreparedFixture {
+    std::filesystem::path root;
+    std::string association_sha;
+};
+
+PreparedFixture build_prepared_fixture(const std::string &engine_sha,
+                                       const std::string &document_override = "",
+                                       const std::string &vertex_override = "",
+                                       bool synthetic = false,
+                                       bool duplicate = false) {
+    const std::string vertex = "vertex-source";
+    const std::string fragment = "fragment-source";
+    const std::string msl = "// msl\n";
+    const std::string vertex_sha = digest_text(vertex.data(), vertex.size());
+    const std::string fragment_sha = digest_text(fragment.data(), fragment.size());
+    const std::string msl_sha = digest_text(msl.data(), msl.size());
+    const std::string vdigest = vertex_override.empty() ? vertex_sha : vertex_override;
+    PreparedFixture fixture;
+    fixture.root = std::filesystem::temp_directory_path() /
+                   ("eu4-prepared-" + std::to_string(getpid()));
+    std::filesystem::remove_all(fixture.root);
+    std::filesystem::create_directories(fixture.root / "program-0");
+    write_text_file(fixture.root / "program-0" / "vertex.metal", msl);
+    write_text_file(fixture.root / "program-0" / "fragment.metal", msl);
+    const std::string document = std::string("{\n") +
+        "  \"format_version\": 2,\n" +
+        "  \"stages\": {\n" +
+        "    \"vertex\": {\"source\": \"vertex.metal\", \"entry_point\": \"vertex_main\", " +
+        "\"original_sha256\": \"" + vertex_sha + "\", \"msl_sha256\": \"" + msl_sha + "\"},\n" +
+        "    \"fragment\": {\"source\": \"fragment.metal\", \"entry_point\": \"fragment_main\", " +
+        "\"original_sha256\": \"" + fragment_sha + "\", \"msl_sha256\": \"" + msl_sha + "\"}\n" +
+        "  },\n" +
+        "  \"attributes\": {\"in_POSITION\": {\"location\": 0, \"components\": 3}},\n" +
+        "  \"samplers\": []\n" +
+        "}\n";
+    write_text_file(fixture.root / "program-0" / "program.json", document);
+    const std::string document_sha = document_override.empty()
+        ? digest_file(fixture.root / "program-0" / "program.json")
+        : document_override;
+    const std::string entry = std::string("{\n") +
+        "  \"program\": 0,\n" +
+        "  \"artifact\": \"program-0/program.json\",\n" +
+        "  \"document_sha256\": \"" + document_sha + "\",\n" +
+        "  \"vertex_sha256\": \"" + vdigest + "\",\n" +
+        "  \"fragment_sha256\": \"" + fragment_sha + "\",\n" +
+        "  \"engine_attributes_sha256\": \"" + engine_sha + "\",\n" +
+        "  \"storage_uniform_bound\": 0\n" +
+        "}\n";
+    const std::string association = std::string("{\n") +
+        "  \"format_version\": 1,\n" +
+        "  \"synthetic\": " + (synthetic ? "true" : "false") + ",\n" +
+        "  \"programs\": [" + entry +
+        (duplicate ? "," + entry : "") + "]\n}\n";
+    write_text_file(fixture.root / "association.json", association);
+    fixture.association_sha = digest_file(fixture.root / "association.json");
+    return fixture;
 }
 
 void control_engine_resource_creation() {
@@ -917,14 +996,151 @@ void control_engine_resource_creation() {
         const void *occupied = reinterpret_cast<const void *>(1);
         std::memcpy(header + 0x10, &occupied, sizeof occupied);
         store_u32(header, 0x18, 1);
+        uint8_t elements[0x40] = {};
+        store_u32(elements, 8, 7);
         reinterpret_cast<void (*)(void *, void *, const void *)>(
-            layout_site->wrapper)(master, layout_shader, nullptr);
+            layout_site->wrapper)(master, layout_shader, elements);
     });
     check(layout_stop != nil &&
               [layout_stop[@"boundary"] isEqual:@"_GfxAddVertexLayout"] &&
-              [layout_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"],
+              [layout_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
+              [[[layout_stop[@"events"] lastObject][@"reason"] description]
+                  containsString:@"already populated"],
           c, "a populated engine layout must be refused before the original writer");
-    if (layout_shader != nullptr) ::operator delete(layout_shader);
+    /* The adapter registry retains the header identity; the host does not
+     * destroy it in this bounded control. */
+    const Eu4LiveSite *link_site = find_site(sites, count, "_GfxLinkShader");
+    const std::string vertex_text = "vertex-source";
+    const std::string fragment_text = "fragment-source";
+    const std::string position_line = "in_POSITION|0|0|3|5126|0|0|0|0\n";
+    const std::string position_sha = digest_text(position_line.data(),
+                                                position_line.size());
+    const std::string wrong_line = "in_WRONG|0|0|3|5126|0|0|0|0\n";
+    const std::string wrong_sha = digest_text(wrong_line.data(), wrong_line.size());
+    uint8_t positive_record[0x28] = {};
+    const char *position_name = "in_POSITION";
+    std::memcpy(positive_record, &position_name, sizeof position_name);
+    store_u32(positive_record, 8, 0);
+    store_u32(positive_record, 0xc, 0);
+    store_u32(positive_record, 0x10, 3);
+    store_u32(positive_record, 0x14, 5126);
+    store_u32(positive_record, 0x18, 0);
+    store_u32(positive_record, 0x1c, 0);
+    positive_record[0x20] = 0;
+    positive_record[0x21] = 0;
+    auto make_shader = [&](uint8_t *record) -> uint8_t * {
+        auto *header = static_cast<uint8_t *>(
+            reinterpret_cast<void *(*)(void *)>(create_shader->wrapper)(master));
+        char digest[65] = "";
+        char reason[192] = "";
+        if (eu4_live_metal_shader_add_stage(
+                adapter, header, true,
+                reinterpret_cast<const uint8_t *>(vertex_text.data()),
+                vertex_text.size(), digest, sizeof digest, reason, sizeof reason) !=
+                EU4_OK ||
+            eu4_live_metal_shader_add_stage(
+                adapter, header, false,
+                reinterpret_cast<const uint8_t *>(fragment_text.data()),
+                fragment_text.size(), digest, sizeof digest, reason, sizeof reason) !=
+                EU4_OK) {
+            return nullptr;
+        }
+        std::memcpy(header + 0x10, &record, sizeof record);
+        store_u32(header, 0x18, 1);
+        return header;
+    };
+    PreparedFixture positive = build_prepared_fixture(position_sha);
+    std::string positive_dir = positive.root.string();
+    void *positive_header = nullptr;
+    NSDictionary *positive_stop = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
+        eu4_live_test_set_prepared(positive_dir.c_str(),
+                                   positive.association_sha.c_str());
+        positive_header = make_shader(positive_record);
+        int linked = reinterpret_cast<int (*)(void *, void *)>(
+            link_site->wrapper)(master, positive_header);
+        check(linked == 1 && read_u32(positive_header, 4) == 1 &&
+                  read_u32(positive_header, 8) == 1 &&
+                  read_u32(positive_header, 0x1c) == 0xffffffffu &&
+                  read_u32(positive_header, 0x34) == 0xffffffffu &&
+                  !eu4_live_metal_shader_ready(adapter, positive_header),
+              c, "the positive prepared association did not admit a shader");
+    });
+    check(positive_stop == nil, c,
+          "the positive prepared admission stopped unexpectedly");
+    std::filesystem::remove_all(positive.root);
+
+    if (positive_header != nullptr) {
+        NSDictionary *repeat = catch_stop(true, true, true, report_path, [&] {
+            eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                      (__bridge void *)layer);
+            eu4_live_test_set_prepared(positive_dir.c_str(),
+                                       positive.association_sha.c_str());
+            reinterpret_cast<int (*)(void *, void *)>(link_site->wrapper)(
+                master, positive_header);
+        });
+        check(repeat != nil && [repeat[@"boundary"] isEqual:@"_GfxLinkShader"],
+              c, "a repeated prepared link must be refused");
+    }
+
+    uint8_t negative_record[0x28] = {};
+    std::memcpy(negative_record, positive_record, sizeof negative_record);
+    uint8_t *negative_header = nullptr;
+    NSDictionary *negative_setup = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
+        negative_header = make_shader(negative_record);
+    });
+    check(negative_setup == nil && negative_header != nullptr, c,
+          "the negative prepared shader setup failed");
+
+    const std::string zeros(64, '0');
+    auto reject_fixture = [&](const PreparedFixture &fixture,
+                              uint8_t *layout_record, const char *what) {
+        std::string directory = fixture.root.string();
+        NSDictionary *stop = catch_stop(true, true, true, report_path, [&] {
+            eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                      (__bridge void *)layer);
+            eu4_live_test_set_prepared(directory.c_str(),
+                                       fixture.association_sha.c_str());
+            std::memcpy(negative_header + 0x10, &layout_record,
+                        sizeof layout_record);
+            reinterpret_cast<int (*)(void *, void *)>(link_site->wrapper)(
+                master, negative_header);
+        });
+        check(stop != nil && [stop[@"boundary"] isEqual:@"_GfxLinkShader"],
+              c, what);
+    };
+    PreparedFixture bad_document = build_prepared_fixture(position_sha, zeros);
+    reject_fixture(bad_document, negative_record,
+                   "a wrong prepared document digest must be refused");
+    std::filesystem::remove_all(bad_document.root);
+    PreparedFixture bad_stage = build_prepared_fixture(position_sha, "", zeros);
+    reject_fixture(bad_stage, negative_record,
+                   "a wrong prepared stage digest must be refused");
+    std::filesystem::remove_all(bad_stage.root);
+    PreparedFixture bad_interface = build_prepared_fixture(zeros);
+    reject_fixture(bad_interface, negative_record,
+                   "a wrong prepared interface digest must be refused");
+    std::filesystem::remove_all(bad_interface.root);
+    PreparedFixture bad_name = build_prepared_fixture(wrong_sha);
+    const char *wrong_name = "in_WRONG";
+    std::memcpy(negative_record, &wrong_name, sizeof wrong_name);
+    reject_fixture(bad_name, negative_record,
+                   "a wrong prepared semantic attribute name must be refused");
+    std::filesystem::remove_all(bad_name.root);
+    std::memcpy(negative_record, positive_record, sizeof negative_record);
+    PreparedFixture synthetic = build_prepared_fixture(
+        position_sha, "", "", true, false);
+    reject_fixture(synthetic, negative_record,
+                   "a synthetic association must be refused live");
+    std::filesystem::remove_all(synthetic.root);
+    PreparedFixture duplicate = build_prepared_fixture(
+        position_sha, "", "", false, true);
+    reject_fixture(duplicate, negative_record,
+                   "a duplicate association must be refused");
+    std::filesystem::remove_all(duplicate.root);
     eu4_live_test_set_state(false, false, false, nullptr);
     gfx_init_teardown(&slot, &init);
     HostAlloc::cur = nullptr;
@@ -1016,6 +1232,7 @@ void control_shader_registry_and_projection() {
     check(eu4_live_metal_reserve_shader(adapter, &overflow, reason,
                                          sizeof reason) != EU4_OK,
           c, "the shader registry must refuse overflow");
+    eu4_live_metal_cancel_shader(adapter, slots[7]);
     check(eu4_live_metal_reserve_shader(adapter, &overflow, reason,
                                          sizeof reason) != EU4_OK,
           c, "a published record cannot be cancelled into a new slot");
@@ -1033,13 +1250,12 @@ void control_shader_registry_and_projection() {
     texture.levels = &level;
     texture.level_count = 1;
     uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
-    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture, false,
                                          &texture_index, reason, sizeof reason) == EU4_OK &&
               !eu4_live_metal_texture_is_projected(adapter, texture_header),
           c, "a single-level texture must not be reported as projected");
-    eu4_live_metal_mark_texture_projected(adapter, texture_header);
-    check(eu4_live_metal_texture_is_projected(adapter, texture_header),
-          c, "projected texture status was not retained");
+    check(!eu4_live_metal_texture_is_projected(adapter, texture_header),
+          c, "an ordinary texture must remain sampleable storage");
     eu4_live_metal_shutdown(&adapter);
     if (g_failures == base) pass(c);
 }
