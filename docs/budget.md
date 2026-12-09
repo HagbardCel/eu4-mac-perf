@@ -796,6 +796,36 @@ the required controls, which requires operator authorization. The operator
 temporarily accepted the consolidation plan and interim residual on
 2026-12-09; this census does not treat the overrun as finally approved.
 
+## Stage E.3b T01–T11 corrective census
+
+Measured at source commit `8d5609aec463a95bd61ebf4b6063101c4ec3d35a`.
+
+| Responsibility | Files | Net |
+| --- | --- | ---: |
+| Retained live shader runtime, layout/name matching and texture transaction | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +933 |
+| Native positive/negative prepared-admission and lifecycle controls | `validation/live_host.mm` | +431 |
+| Association closure verifier and prepared binding | `tools/capture.py` | +185 |
+| Python closure controls | `tests/test_capture.py` | +79 |
+| Shared helpers | `tools/original_process.py` | +4 |
+| **Total** | | **+1,632** |
+
+The resulting census is **46,437 maintained LOC**, **383 more** than the
+previous consolidation (`46,054`):
+
+| T01–T11 addition | Net |
+| --- | ---: |
+| Native positive/negative prepared-admission controls | +216 |
+| Association closure verifier and tests | +148 |
+| Runtime semantic-name/layout/texture/field corrections | +19 |
+| **Corrective subtotal** | **+383** |
+
+The review's **+500** target remains missed by **1,132 lines**. The added
+positive-path and closure controls were required by T03/T08; no L17–L24 net
+saving was achieved in this pass. T09 (adapter ownership of prepared
+associations) remains open. The operator temporarily accepted the consolidation
+and interim residual; this census does not treat the overrun as finally
+approved.
+
 Independent qualification of candidate `4b50654a` with approved validator
 `951c4e45` passed all 14 mandatory cases (`independent: true`, `focused:
 false`). Receipt: `$EU4_EVIDENCE_ROOT/qualification/stage-e3b-4b50654a/

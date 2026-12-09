@@ -288,13 +288,16 @@ digest-bound association produced by the research workflow:
     "vertex_sha256": "<original vertex source>",
     "fragment_sha256": "<original fragment source>",
     "engine_attributes_sha256": "<canonical engine interface>",
-    "storage_uniform_bound": 1,
-    "shader_index": 0
+    "storage_uniform_bound": 1
   }]
 }
 ```
 
-`program.json` is the existing translator root index (`format_version: 1`). The
+The association `artifact` names the **individual version-2 program document**
+(`program-0/program.json`) consumed by `eu4_metal_load_program_document()`. The
+translator root index is a separate version-1 ordered collection
+(`program.json`); it is offline preparation metadata and is not consumed by the
+runtime. The runtime does not accept a root index as a program document. The
 canonical engine-interface encoding, sorted by location, is
 `name|index|location|components|gl_type|element_offset|slot|divisor|normalized`
 followed by a newline, with `divisor` and `normalized` as `0` or `1`. The
@@ -304,22 +307,22 @@ the canonical Metal program. It ignores the observation history; `synthetic`
 associations are refused live. `storage_uniform_bound` is a storage admission
 bound, not a claim about the original uniform interface.
 
-The retained research procedure is:
+### Research work order: loading-screen shader association
 
-1. Retain the engine-generated stage bytes and checked attribute-link records
-   with temporary in-process instrumentation (not maintained source).
-2. Translate the retained pair with `tools.shader_translate.translate_program`
-   or the existing translator CLI, using exact semantic attribute names.
-3. Write the standard translator root index and the association above; verify
-   the observation report/link/stage/document hashes with the existing evidence
-   tools.
-4. Prepare the checkpoint request with
-   `tools.capture prepare --metal --checkpoint clear --prepared-programs <root>`.
-5. Execute only under an authorized bounded session and cold-verify the result.
+| Step | Input | Tool/owner | Output | Verification / stop |
+| --- | --- | --- | --- | --- |
+| 1 | Authorized live startup | Temporary agent-generated Add/Link instrumentation (retained with the research evidence) | Exact vertex/fragment bytes, layout records, reached identities | Stop at first unsupported boundary; retain request/library identities |
+| 2 | Retained stage + interface bytes | Existing `tools.shader_translate.declared_interface`/`translate_program` API or translator CLI | Individual version-2 `program-N/program.json` and MSL files | Translator refusal is terminal; no retry policy in maintained source |
+| 3 | Program document, observation report | Temporary research script retained with evidence | `association.json` (schema above) | Exact semantic attribute names; no declaration-order assumption; `synthetic: false` |
+| 4 | Prepared root | `python3.14 -m tools.capture prepare --metal --checkpoint clear --prepared-programs <root> --out <request>` | Bound checkpoint request | Association closure verifier runs; missing/changed document, MSL or report refuses |
+| 5 | Authorized bounded session | `python3.14 -m tools.capture acquire <request> '<operator-binding>'`, then `verify --current` | Authentic checkpoint receipt | Only operator-authorized; cold closure required |
 
-The historical observation does not contain the corrected association evidence
-(a fresh diagnostic observation is required); no historical schema
-compatibility is maintained and historical evidence is never rewritten.
+The native prepared-admission controls construct the same association shape with
+a synthetic program document and exercise the production seam (positive
+admission, wrong document/stage/interface/name, duplicate and synthetic
+refusal). The historical observation does not contain the corrected association
+evidence; a fresh diagnostic observation is required, and historical evidence
+is never rewritten.
 
 ## Verification and remaining boundary
 

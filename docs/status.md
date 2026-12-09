@@ -66,6 +66,27 @@ association.
 | S09 | Texture validation completes before staging; header and projection status publish after backend success; repeated terminal 1x1 levels are refused; projected textures are refused by the sampleable lookup. |
 | S10 | Adapter API narrowed; cancellation is unpublished-only; one owned stage copy; prepared metadata reduced to runtime fields. |
 
+### T01–T11 corrective (2026-12-09)
+
+Source commit `8d5609aec463a95bd61ebf4b6063101c4ec3d35a`; consolidated x86-64
+artifact `5ae664df85eacf253012e79644281820d49d4408373b42b9ed5dfff6864dca1d`
+(linker map `ce89dabf9264c229004b90cbdf65bb04dcb745779fe0feb1fb7a2b6ea46bad35`).
+It has not been executed live.
+
+| Finding | Resolution |
+| --- | --- |
+| T01 | A concrete research work order with existing translator/evidence commands is documented in E.0b; the native synthetic positive control exercises the runtime seam. A fresh authentic diagnostic observation remains pending. |
+| T02 | The association `artifact` names the individual version-2 program document; the version-1 translator root index is offline-only and is not consumed by the runtime. E.0b is corrected. |
+| T03 | `_verify_association_closure` verifies the exact document, MSL files and observation report during preparation and cold verification; mutation tests cover document, MSL and missing report. |
+| T04 | `synthetic` is a required boolean; `true` is refused by the live runtime; false is not treated as proof, and the research closure owns provenance. |
+| T05 | The live interface match requires the exact semantic attribute name in addition to location and the E.0a wider-component allowance; a native wrong-name control is present. |
+| T06 | The layout collection is terminator-scanned within a bounded extent; one-time admission uses an explicit lifecycle bit, covering zero-element layouts. |
+| T07 | The populated-layout control supplies a valid collection; the cancellation control explicitly attempts cancellation of the published record and verifies capacity remains occupied. |
+| T08 | Native positive and negative prepared-admission controls cover valid admission, repeated link, wrong document, stage, interface and name, duplicate association and synthetic refusal. |
+| T09 | **Remaining:** prepared association storage and matching are still shim-global rather than adapter-owned. |
+| T10 | Projection is published during texture creation; the destination extent is checked; raw/sampleable lookup internals are consolidated. |
+| T11 | Retired raw digest, shader-index metadata and stale observation comments are removed. |
+
 ### Shader frontier and scope
 
 The reached frontier remains:
@@ -99,35 +120,32 @@ gated. The corrected artifact still requires an authorized live acceptance run.
 
 ### Verification
 
-The consolidated source commit ran 151 Python tests with 0 failures and 13
-declared skips (unprovisioned Ghidra/JDK and platform/toolchain-dependent
-cases). Native live controls passed on x86-64 (230 checks), ARM64 (226 checks)
-and ARM64 AddressSanitizer with stack-use-after-return detection (226 checks).
-The live linker map excludes the finite replay path (`adapter_metal.mm`,
-`eu4_replay_metal`, `load_program_index`, workload `uniform_bound`) and includes
-the shared parser.
+The T01–T11 source commit ran 152 Python tests with 0 failures and 13 declared
+skips (unprovisioned Ghidra/JDK and platform/toolchain-dependent cases). Native
+live controls passed on x86-64 (240 checks), ARM64 (236 checks) and ARM64
+AddressSanitizer with stack-use-after-return detection (236 checks). The live
+linker map excludes the finite replay path and includes the shared parser.
 
 Independent renderer qualification from approved validator
 `951c4e458d215de36d9179bde7f1209246809abc` returned `pass`,
 `independent: true`, `focused: false`, with all 14 mandatory cases `exact` for
-candidate `f1fe969b2a8954be2b7b0464b3e0286b9b3f80aa`. The receipt is
-`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-consolidated-f1fe969b/qualification.json`,
-SHA-256 `d6d19536e8925f46a4c3c360b2ea093e35d68c0e3fc367ffc52fb03a90a2e90c`.
+candidate `8d5609aec463a95bd61ebf4b6063101c4ec3d35a`. The receipt is
+`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-t01-8d5609ae/qualification.json`,
+SHA-256 `ffa460684f8519fd0f4f73a3f18c32d9c25b719c1831a104e22e78bce439f023`.
 This qualification covers the renderer regression corpus; it does not
 independently qualify the live shim, prepared-association closure or an
 authentic checkpoint.
 
 ### Budget
 
-Measured census is **46,054 maintained LOC**, **+1,249** over the intermediate
-E.3b boundary (`44,805`). The consolidation removes **490** net lines from the
-prior `46,544` corrective candidate. The [consolidation census](budget.md#stage-e3b-consolidation-census)
-records the split. The review's **+500** target is still missed by **749**; the
-residual is the retained live shader runtime and its native controls, not the
-retired research pipeline. The consolidation plan and interim residual were
-temporarily accepted by the operator on 2026-12-09; that acceptance does not
-approve the overrun as final, E.3c, or authentic acceptance of the consolidated
-artifact.
+Measured census is **46,437 maintained LOC**, **+1,632** over the intermediate
+E.3b boundary (`44,805`). The T01–T11 corrective adds **383** over the prior
+consolidation (`46,054`): native positive/negative controls +216, closure
+verifier and tests +148, runtime correctness +19. The review's **+500** target
+is missed by **1,132**. The additional controls were required by the review;
+no L17–L24 net saving was achieved in this pass. The operator temporarily
+accepted the consolidation and interim residual; this does not approve the
+overrun as final, E.3c, or authentic acceptance.
 
 Earlier attempts retain the intermediate frontiers and pre-correction
 artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,
