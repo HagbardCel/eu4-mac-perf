@@ -270,6 +270,57 @@ default back buffer is undefined before the clear, no draw was reached, and the
 shader/texture admissions are not causally qualified. Exact draw semantics,
 sampler orientation, mip-chain sampling and causal omission remain open.
 
+## Consolidated runtime association and research procedure
+
+The runtime does not know how a shader was discovered. It consumes one
+digest-bound association produced by the research workflow:
+
+```json
+{
+  "format_version": 1,
+  "synthetic": false,
+  "observation": {"directory": "<retained observation>",
+                  "report_sha256": "<observation report>"},
+  "programs": [{
+    "program": 0,
+    "artifact": "program-0/program.json",
+    "document_sha256": "<exact program document>",
+    "vertex_sha256": "<original vertex source>",
+    "fragment_sha256": "<original fragment source>",
+    "engine_attributes_sha256": "<canonical engine interface>",
+    "storage_uniform_bound": 1,
+    "shader_index": 0
+  }]
+}
+```
+
+`program.json` is the existing translator root index (`format_version: 1`). The
+canonical engine-interface encoding, sorted by location, is
+`name|index|location|components|gl_type|element_offset|slot|divisor|normalized`
+followed by a newline, with `divisor` and `normalized` as `0` or `1`. The
+runtime verifies each document with `eu4_io_read_file`, loads the exact bytes
+through the shared parser, matches the reached stage/interface pair, and admits
+the canonical Metal program. It ignores the observation history; `synthetic`
+associations are refused live. `storage_uniform_bound` is a storage admission
+bound, not a claim about the original uniform interface.
+
+The retained research procedure is:
+
+1. Retain the engine-generated stage bytes and checked attribute-link records
+   with temporary in-process instrumentation (not maintained source).
+2. Translate the retained pair with `tools.shader_translate.translate_program`
+   or the existing translator CLI, using exact semantic attribute names.
+3. Write the standard translator root index and the association above; verify
+   the observation report/link/stage/document hashes with the existing evidence
+   tools.
+4. Prepare the checkpoint request with
+   `tools.capture prepare --metal --checkpoint clear --prepared-programs <root>`.
+5. Execute only under an authorized bounded session and cold-verify the result.
+
+The historical observation does not contain the corrected association evidence
+(a fresh diagnostic observation is required); no historical schema
+compatibility is maintained and historical evidence is never rewritten.
+
 ## Verification and remaining boundary
 
 The existing translator schema and tools were reused. The probe ran each
