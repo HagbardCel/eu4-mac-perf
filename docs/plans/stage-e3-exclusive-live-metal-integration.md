@@ -3,11 +3,13 @@
 **Status:** Proposed stage plan; requires explicit operator authorization for implementation and for a bounded live EU4 session under `AGENTS.md` §12 (autonomous experiments permitted within an authorized session and scope; no automatic extension).  
 **Implementation status (2026-12-09):** E.3a is accepted. E.3b's authentic
 first engine-originated clear was observed at the pre-corrective artifact. The
-R01–R10 corrective implementation is complete at source commit `32f9af30` with
-independent renderer qualification; its corrected deployment artifact has not
-yet been executed live, so authentic acceptance is pending an authorized
-session. No draw was reached; causal rendering qualification and E.3c
-presentation remain open. See
+R01–R10 corrective iteration was consolidated at source commit `f1fe969b`: the
+specialized observation/preparation/verification pipeline is retired, the
+adapter-owned shader runtime and thin prepared-association seam are retained,
+and independent renderer qualification passes. The consolidated artifact has
+not been executed live; authentic acceptance is pending an authorized session.
+No draw was reached; causal rendering qualification and E.3c presentation
+remain open. See
 [status.md](../status.md#stage-e3b-first-engine-driven-boundary-checkpoint).
 
 The immediate admitted experiment is the **first full clear of the undefined

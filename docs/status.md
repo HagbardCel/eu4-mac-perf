@@ -37,25 +37,34 @@ and intentionally does not re-admit the historical index. The observation
 remains valid for its own artifact; it is not acceptance of the corrected
 implementation.
 
-### Corrective implementation (2026-12-09)
+### Consolidation (2026-12-09)
 
-The reviewed findings R01–R10 are corrected at source commit
-`32f9af3028dbb3b5277345ead111b5b8243095bb`. The corrected x86-64 live artifact
-is `14fa9f559ea0cb08355a15ea0a944a9136e483654cdc6aaaf2551a9a87cd9d5a`
-(linker map `9b0fff0b16630b4ee7f3de400662c70d2081253582e07aa78b92fc8fbab5bfd2`);
-it has **not** been executed live. Authentic acceptance of the corrected
-deployment artifact is therefore **pending**: no new bounded live session was
-authorized. The prior run does not transfer acceptance to this artifact.
+The specialized observation/preparation/verification pipeline introduced by the
+correction is retired at source commit
+`f1fe969b2a8954be2b7b0464b3e0286b9b3f80aa`. The consolidated x86-64 live artifact
+is `5b1a0e8302a23679bd755d21c1de608c8b303fa18ccac0bd8e413072b0b563de`
+(linker map `9bc1865453e0b510862140075e8ef7a3444e712720601b6bf07175b052d07763`);
+it has **not** been executed live. Authentic acceptance of the consolidated
+artifact is therefore **pending**: no new bounded live session was authorized.
 
-| Finding | Correction | Control |
-| --- | --- | --- |
-| R01 | Prepared index v2 binds each exact document by SHA-256, reads it through `eu4_io_read_file`, and carries the observation report/link/stage identities; a maintained `prepare-shaders` builder and cold closure verifier use the same rules. | Mutated document, mutated MSL, escaped path, duplicate entry, mutated observation. |
-| R02/R03 | One bounded adapter shader registry: one record per engine header, reserve before header allocation, owned stage bytes, duplicate/stale stage and repeated-link refusal, one-time layout callsite admission, link publication only after backend admission. | Native interleave, duplicate stage/link, missing stage, registry exhaustion, injected backend failure. |
-| R04/R08 | The engine attribute layout is decoded once into one canonical identity (name, index, location, components, type, offset, slot, divisor, normalization); prepared link requires the exact stage/interface pair. The uniform bound is the prepared interface's own member count, not six engine slots. | Provenance/interface tests; native missing/duplicate stage and failed link. |
-| R05/R06 | Base-level descriptor correspondence, record-field and halving-mip validation are restored; only the base level is converted; the projected resource retains an explicit incomplete-storage flag. | Native base mismatch, non-halving chain, record-field and projected-status controls. |
-| R07 | `glGetString` admits only `GL_VENDOR` from the verified `BuildGLSL` return RVA `0x15eff24`; the inventory names the actual conditional interposer. | Native vendor policy and Python interposition controls. |
-| R09 | The adapter hashes its retained stage copies; required names must terminate; raw attribute bytes are retained; observation-only link is marked as a diagnostic link and is never a rendering checkpoint. | Retained-hash, NUL-name, raw-byte and cold observation checks. |
-| R10 | Discriminating controls were added for provenance, path confinement, shader ownership/readiness/lifecycle/transaction, interface association, texture base/mip/projection, GL exclusion and cold evidence mutation. | Python and native controls listed above. |
+Removed: the maintained `prepare_shaders` builder, `_shader_observation` and
+`_verify_prepared` verifier, the second GLSL/uniform parser, the
+error-message-driven translation retry, the observation-only link/manifest and
+the retained prepared-index v2 research metadata. Retained: the adapter-owned
+shader registry, per-header stage ownership, canonical Metal program
+association, shared program parser, runtime prepared-association admission,
+texture/GL/layout admission and incremental Metal execution. Discovery,
+interface investigation, translation and evidence preparation are owned by the
+research workbench/agent; the runtime consumes only a digest-bound prepared
+association.
+
+| Finding | Consolidation disposition |
+| --- | --- |
+| S01/S02/S03/S06/S08 | The specialized observation/preparation/verification path is retired rather than maintained as a second pipeline. The runtime association binds stage, interface and document identities. A fresh diagnostic observation and a research-owned association are required before corrected authentic admission; historical evidence is not rewritten. |
+| S04/S05 | Layout admission checks adapter registration, readability and lifecycle before dereference; the decoder uses retained E.0a bytes, separates the divisor byte from normalization and rejects truncated names. |
+| S07 | One runtime prepared-association contract; duplicate full-closure verification is gone; observation plus prepared input and non-checkpoint prepared input are refused. |
+| S09 | Texture validation completes before staging; header and projection status publish after backend success; repeated terminal 1x1 levels are refused; projected textures are refused by the sampleable lookup. |
+| S10 | Adapter API narrowed; cancellation is unpublished-only; one owned stage copy; prepared metadata reduced to runtime fields. |
 
 ### Shader frontier and scope
 
@@ -73,12 +82,14 @@ The reached frontier remains:
 | `_GfxLinkShader` | `0x15eb884` | `CreateEffectFromFileNew` (`0x1511f76`) |
 | `_GfxClear` | `0x15ea552` | `CEU3Graphics::LoadLoadingScreens` (`0xedfbef`) |
 
-The corrected prepared-index path binds the retained observation's stage and
-attribute identities, the exact program documents and the translated MSL. The
-startup texture formats remain `9` (`GL_RGB`/`GL_BGR`) and `11`
+The retained runtime prepared-association path binds the exact program document,
+stage identities, checked engine-interface identity and storage bound. It has no
+maintained builder in this iteration: the historical observation cannot feed it,
+and a fresh diagnostic observation plus a research-owned association are
+required. The startup texture formats remain `9` (`GL_RGB`/`GL_BGR`) and `11`
 (`GL_RGBA8`/`GL_BGRA`); a multi-level texture is projected to its base level and
 retains an explicit incomplete-storage status. No operation sampled it before
-the reached clear.
+the historical clear.
 
 This remains an **integration checkpoint scope**, not a causally qualified
 rendering checkpoint: the default back buffer is undefined before the clear, no
@@ -88,10 +99,10 @@ gated. The corrected artifact still requires an authorized live acceptance run.
 
 ### Verification
 
-The corrected source commit ran 152 Python tests with 0 failures and 13
+The consolidated source commit ran 151 Python tests with 0 failures and 13
 declared skips (unprovisioned Ghidra/JDK and platform/toolchain-dependent
-cases). Native live controls passed on x86-64 (229 checks), ARM64 (225 checks)
-and ARM64 AddressSanitizer with stack-use-after-return detection (225 checks).
+cases). Native live controls passed on x86-64 (230 checks), ARM64 (226 checks)
+and ARM64 AddressSanitizer with stack-use-after-return detection (226 checks).
 The live linker map excludes the finite replay path (`adapter_metal.mm`,
 `eu4_replay_metal`, `load_program_index`, workload `uniform_bound`) and includes
 the shared parser.
@@ -99,23 +110,24 @@ the shared parser.
 Independent renderer qualification from approved validator
 `951c4e458d215de36d9179bde7f1209246809abc` returned `pass`,
 `independent: true`, `focused: false`, with all 14 mandatory cases `exact` for
-candidate `32f9af3028dbb3b5277345ead111b5b8243095bb`. The receipt is
-`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-corrective-32f9af30/qualification.json`,
-SHA-256 `f3f7f4907179d88cd58b49c798817bbf20277809a45523734e29d35be0c236cc`.
+candidate `f1fe969b2a8954be2b7b0464b3e0286b9b3f80aa`. The receipt is
+`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-consolidated-f1fe969b/qualification.json`,
+SHA-256 `d6d19536e8925f46a4c3c360b2ea093e35d68c0e3fc367ffc52fb03a90a2e90c`.
 This qualification covers the renderer regression corpus; it does not
-independently qualify the live shim, prepared-index closure or the authentic
-checkpoint.
+independently qualify the live shim, prepared-association closure or an
+authentic checkpoint.
 
 ### Budget
 
-Measured census is **46,544 maintained LOC**, **+1,739** over the intermediate
-E.3b boundary (`44,805`). The corrective pass adds **+1,044** over the prior
-completion change. The [corrective census](budget.md#stage-e3b-corrective-census)
-records the split. The review's **+500** target is not met; required provenance,
-ownership/lifecycle, texture admission, GL exclusion and discriminating
-controls account for the growth. A specific residual-cost analysis is recorded
-there for operator decision. The historical +695 is not retroactively approved
-by this change.
+Measured census is **46,054 maintained LOC**, **+1,249** over the intermediate
+E.3b boundary (`44,805`). The consolidation removes **490** net lines from the
+prior `46,544` corrective candidate. The [consolidation census](budget.md#stage-e3b-consolidation-census)
+records the split. The review's **+500** target is still missed by **749**; the
+residual is the retained live shader runtime and its native controls, not the
+retired research pipeline. The consolidation plan and interim residual were
+temporarily accepted by the operator on 2026-12-09; that acceptance does not
+approve the overrun as final, E.3c, or authentic acceptance of the consolidated
+artifact.
 
 Earlier attempts retain the intermediate frontiers and pre-correction
 artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,

@@ -759,30 +759,42 @@ The resulting census is **46,544 maintained LOC**. The corrective pass adds
 **+1,044** over the prior completion change. The review target of **+500** over
 `44,805` is **not met**.
 
-### Residual-cost analysis
+## Stage E.3b consolidation census
 
-The +1,739 consists of required corrective capability, not optional rendering
-expansion:
+Measured at source commit `f1fe969b2a8954be2b7b0464b3e0286b9b3f80aa`, after
+retiring the specialized observation/preparation/verification pipeline and
+retaining only the thin runtime prepared-association seam.
 
-| Required correction | Corrective delta | Why it cannot be removed without failing the review |
+| Responsibility | Files | Net |
+| --- | --- | ---: |
+| Retained live shader runtime and texture/GL/layout admission | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +914 |
+| Native discriminating controls | `validation/live_host.mm` | +215 |
+| Shared parser/acquisition binding | `tools/capture.py`, `renderer/adapter_metal_common.{h,mm}`, `renderer/adapter_metal.mm` | +116 |
+| Process-owner and shared helpers | `tools/original_process.py` | +4 |
+| Tests | `tests/test_capture.py` | 0 |
+| **Total** | | **+1,249** |
+
+The resulting census is **46,054 maintained LOC**, a **490-line net reduction**
+from the prior `46,544` corrective candidate. The consolidation target of
+**+500** over `44,805` is still missed by **749 lines**.
+
+The residual is the retained live shader runtime and its controls, not the
+retired research pipeline:
+
+| Residual | Net | Note |
 | --- | ---: | --- |
-| R02–R09 shader ownership, layout/interface, texture and GL-reader correctness | +436 live | The review identifies the global capture/independent registries and the texture/GL admission defects as P1. |
-| R01/R09 prepared-index document and observation provenance, exact confined loading, cold verifier | +300 acquisition | The review requires the transitive document digest, exact indexed file loading and cold evidence closure. |
-| R10 native discriminating controls | +201 qualification | The review requires the controls to exercise the actual shared functions. |
-| R10 Python provenance/closure controls | +108 tests | The review requires mutated document, MSL, path, duplicate, observation and texture controls. |
-| Process-owner binding reduction | −1 shared | The simplified prepared binding removes the global bound field. |
-| **Corrective subtotal** | **+1,044** | |
-| Prior completion change | +695 | Already recorded as an incomplete intermediate; not reduced by this pass. |
-| **Grand total** | **+1,739** | |
+| Live shader registry, stage ownership, association and Metal admission | +914 | Required by the operator-selected live shader capability. |
+| Native controls | +215 | R10 lifecycle, texture and GL controls. |
+| Shared parser/acquisition binding | +116 | Shared parser extraction and request/config binding. |
+| Shared helpers | +4 | Process-owner binding. |
+| **Total** | **+1,249** | |
 
-Consolidation opportunities L01–L07 were estimated at 125–265 lines. Even if all
-were applied, the corrected change would remain at roughly `+1,474`, above the
-`+500` target. Reaching `+500` would require dropping required provenance,
-correctness or discriminating controls, or retiring existing functionality in a
-separate approved consolidation change. The operator must decide whether to
-approve the residual, authorize a separate reuse-and-retirement census (§S54),
-or narrow the required controls. This census does not treat any part of the
-overrun as approved.
+Reaching `+500` would require removing roughly 749 more lines from the retained
+runtime or its controls. The specialized research pipeline has already been
+retired; further reduction would reduce the live shader capability or weaken
+the required controls, which requires operator authorization. The operator
+temporarily accepted the consolidation plan and interim residual on
+2026-12-09; this census does not treat the overrun as finally approved.
 
 Independent qualification of candidate `4b50654a` with approved validator
 `951c4e45` passed all 14 mandatory cases (`independent: true`, `focused:

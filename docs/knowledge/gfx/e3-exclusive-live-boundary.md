@@ -409,11 +409,13 @@ causally qualified. The incremental backend projects the 11-level texture to
 its base level; no sampled draw preceded the clear. Exact draw semantics,
 sampler orientation, mip-chain sampling and causal omission remain open.
 
-The corrected implementation at source commit
-`32f9af3028dbb3b5277345ead111b5b8243095bb` supersedes this deployment for
+The consolidated implementation at source commit
+`f1fe969b2a8954be2b7b0464b3e0286b9b3f80aa` supersedes this deployment for
 implementation acceptance. Its x86-64 artifact
-`14fa9f559ea0cb08355a15ea0a944a9136e483654cdc6aaaf2551a9a87cd9d5a` has not
-been executed live; the observation above remains scoped to the pre-corrective
-artifact and v1 index. The corrected verifier requires v2 document/observation
-provenance and does not re-admit the historical index. Authentic acceptance of
-the corrected artifact is pending an authorized bounded session.
+`5b1a0e8302a23679bd755d21c1de608c8b303fa18ccac0bd8e413072b0b563de` has not
+been executed live. The specialized observation/preparation/verification
+pipeline is retired; the runtime consumes only a digest-bound prepared
+association, and the research workbench owns preparation. The observation above
+remains scoped to the pre-corrective artifact and v1 index. A fresh diagnostic
+observation and research-owned association are required before corrected
+authentic admission; authentic acceptance is pending an authorized session.

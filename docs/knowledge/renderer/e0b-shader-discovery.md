@@ -231,22 +231,23 @@ the exact sources and engine attribute-link records under `shader-0` through
 
 The historical observation produced a v1 prepared index
 (`.../prepared-programs/index.json`, SHA-256
-`259a6e62ece71e15a0acd6b6c4d95fd12c166019f57a625e3bf151560eb7df14`). The
-corrected implementation uses index format 2. Each entry binds the exact
-program document by SHA-256, the observation report/link/stage identities, the
-canonical engine-attribute identity and its own ordinary-uniform member bound.
-The indexed document is read through `eu4_io_read_file` and parsed from those
-verified bytes; the observation closure is built and checked by the maintained
-`tools.capture prepare-shaders` command and its cold verifier. The historical
-v1 index remains scoped to the historical run and is not admitted by the
-corrected verifier. A live link is admitted only for one exact stage/interface
-pair; numeric GL names are never read.
+`259a6e62ece71e15a0acd6b6c4d95fd12c166019f57a625e3bf151560eb7df14`). That
+index remains scoped to the historical run. The consolidated implementation
+retires the maintained observation/preparation/verification pipeline: there is
+no maintained shader observation writer, `prepare_shaders` builder or prepared
+closure verifier in this repository. Discovery, interface investigation,
+translation and evidence preparation are research-workbench/agent
+responsibilities. The historical observation cannot feed the runtime prepared
+association without a fresh diagnostic observation; the corrected authentic
+checkpoint is pending.
 
-The corrected observation writer hashes the adapter's retained stage copies
-(not the original mutable pointers), requires `NUL`-terminated engine names and
-retains the raw attribute bytes alongside their digest. Observation-only link
-is a diagnostic simulation of link success used to reach the clear; it creates
-no canonical Metal program and is never a rendering checkpoint.
+The runtime consumes only a digest-bound prepared association: the exact
+program document, stage identities, the checked engine-interface identity and
+a storage bound. The document is read through `eu4_io_read_file`; the adapter
+owns the stage copies; link admits one exact stage/interface pair through the
+existing Metal program path. Numeric GL program names are never read. The
+storage bound is not a claim about the original uniform interface; original
+interface properties remain unqualified for this clear-only scope.
 
 The first effect declares `in_POSITION` (location 0, three supplied
 components), `in_TEXCOORD0` (location 1, two), `in_PDX_COLOR` (location 2,
@@ -260,8 +261,9 @@ vendor value and traps every other GL string query.
 Startup textures use format `9` (`GL_RGB`/`GL_BGR`) and format `11`
 (`GL_RGBA8`/`GL_BGRA`), both expanded to BGRA8. The `1024x1024` texture has
 an 11-level chain; the incremental backend admits single-level 2-D storage, so
-the live path projects it to its base level and records the projection. No
-operation sampled that resource before the clear.
+the retained runtime projects it to its base level and keeps an explicit
+incomplete-storage status; the sampleable lookup refuses it. No operation
+sampled that resource before the historical clear.
 
 The historical accepted checkpoint at `_GfxClear` is an **integration checkpoint**: the
 default back buffer is undefined before the clear, no draw was reached, and the
