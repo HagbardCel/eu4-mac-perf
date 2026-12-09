@@ -63,6 +63,13 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
                                    char *reason, size_t reason_size);
 uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
                                        const void *engine_ptr);
+/* A texture whose mip chain was projected to its base level for the bounded
+ * clear-only experiment. Any later sampling path must refuse this resource. */
+void eu4_live_metal_mark_texture_projected(Eu4LiveMetalAdapter *adapter,
+                                           const void *engine_ptr);
+bool eu4_live_metal_texture_is_projected(const Eu4LiveMetalAdapter *adapter,
+                                         const void *engine_ptr);
+
 uint32_t eu4_live_metal_max_texture(Eu4LiveMetalAdapter *adapter);
 int eu4_live_metal_settings_walk(int count, void *settings);
 
@@ -88,6 +95,42 @@ Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
                                         const Eu4Texture *texture,
                                         uint32_t *out_index, char *reason,
                                         size_t reason_size);
+
+/* One bounded registry for engine shader headers. A slot is reserved before
+ * the engine header is allocated, published once the header exists, and then
+ * owns that header's stage bytes and optional linked canonical program. */
+#define EU4_LIVE_MAX_SHADERS 8u
+Eu4Status eu4_live_metal_reserve_shader(Eu4LiveMetalAdapter *adapter,
+                                        uint32_t *slot, char *reason,
+                                        size_t reason_size);
+void eu4_live_metal_cancel_shader(Eu4LiveMetalAdapter *adapter, uint32_t slot);
+Eu4Status eu4_live_metal_publish_shader(Eu4LiveMetalAdapter *adapter,
+                                        uint32_t slot, void *header,
+                                        char *reason, size_t reason_size);
+Eu4Status eu4_live_metal_shader_add_stage(Eu4LiveMetalAdapter *adapter,
+                                          const void *header, bool vertex,
+                                          const uint8_t *source, size_t size,
+                                          char *digest, size_t digest_size,
+                                          char *reason, size_t reason_size);
+Eu4Status eu4_live_metal_shader_observe_link(Eu4LiveMetalAdapter *adapter,
+                                             const void *header, char *reason,
+                                             size_t reason_size);
+bool eu4_live_metal_shader_stage(const Eu4LiveMetalAdapter *adapter,
+                                 const void *header, bool vertex,
+                                 const uint8_t **bytes, size_t *size,
+                                 const char **digest);
+bool eu4_live_metal_shader_linked(const Eu4LiveMetalAdapter *adapter,
+                                  const void *header);
+uint32_t eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
+                                       const void *header);
+
+#ifdef __OBJC__
+Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
+                                     const void *header,
+                                     const Eu4MetalProgram *program,
+                                     uint32_t *program_index, char *reason,
+                                     size_t reason_size);
+#endif
 
 /* Execute one canonical operation on the adapter's current command buffer. */
 Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,

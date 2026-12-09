@@ -12,6 +12,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import signal
 import sys
 import time
@@ -64,7 +65,7 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
             library: Path | str | None = None, require_target: bool = False,
             metal: bool = False, checkpoint: bool = False,
             prepared_programs: Path | str | None = None,
-            uniform_bound: int = 6, shader_observation: bool = False,
+            shader_observation: bool = False,
             **selectors: int | None) -> dict:
     destination = admit_output(out)
     pinned = target()
@@ -105,12 +106,9 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
             index = root / "index.json"
             if not root.is_dir() or not index.is_file():
                 raise CaptureError(f"prepared program index {root} has no index.json")
-            if not 1 <= uniform_bound <= 6:
-                raise CaptureError("uniform_bound must be from 1 to 6")
             request["prepared_programs"] = {
                 "directory": str(root),
                 "index_sha256": sha256_file(index),
-                "uniform_bound": uniform_bound,
             }
     else:
         if unknown := selectors.keys() - SELECTORS.keys():
@@ -129,6 +127,271 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
     with (destination / "request.json").open("x") as file:
         file.write(json.dumps(request, indent=2, sort_keys=True) + "\n")
     return request
+
+
+def _shader_canonical(attributes: list[dict]) -> str:
+    """The one canonical engine-attribute encoding shared with the live shim."""
+    lines = []
+    for record in sorted(attributes, key=lambda item: item["location"]):
+        lines.append(
+            f"{record['name']}|{record['index']}|{record['location']}|"
+            f"{record['components']}|{record['gl_type']}|{record['element_offset']}|"
+            f"{record['slot']}|{record['divisor']}|"
+            f"{1 if record['normalized'] else 0}\n")
+    return "".join(lines)
+
+
+def _confined_file(root: Path, relative: object) -> Path:
+    if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
+        raise CaptureError("a prepared file path is missing or absolute")
+    if ".." in Path(relative).parts:
+        raise CaptureError("a prepared file path is unconfined")
+    path = (root / relative).resolve(strict=True)
+    base = root.resolve(strict=True)
+    if base not in path.parents or not path.is_file():
+        raise CaptureError("a prepared file resolves outside its root or is not a file")
+    return path
+
+
+def _shader_observation(directory: Path) -> dict:
+    """Validate one retained shader observation collection."""
+    directory = directory.resolve()
+    report_path = directory / "milestone-report.json"
+    request_path = directory / "request.json"
+    config_path = directory / "metal-live-config.json"
+    if not report_path.is_file() or not request_path.is_file() or not config_path.is_file():
+        raise CaptureError("the shader observation is missing its report or bindings")
+    report = json.loads(report_path.read_text())
+    request = json.loads(request_path.read_text())
+    config = json.loads(config_path.read_text())
+    if report.get("schema") != "eu4-metal-live-report/v1" or \
+            report.get("status") != "stopped" or report.get("checkpoint_reached") is not False or \
+            report.get("boundary") != "_GfxClear" or \
+            report.get("boundary_kind") != "expected_unsupported_engine_boundary":
+        raise CaptureError("the shader observation is not the admitted diagnostic stop")
+    events = report.get("events")
+    if not isinstance(events, list) or not any(
+            isinstance(item, dict) and item.get("kind") == "shader_observation_complete"
+            for item in events):
+        raise CaptureError("the shader observation did not retain its completion event")
+    if request.get("shader_observation") is not True or \
+            config.get("shader_observation") is not True:
+        raise CaptureError("the shader observation mode is not bound to its request and config")
+    shaders = {}
+    for shader_dir in sorted(directory.glob("shader-*"), key=lambda item: item.name):
+        if not shader_dir.is_dir():
+            continue
+        link_path = shader_dir / "link.json"
+        if not link_path.is_file():
+            raise CaptureError(f"{shader_dir.name} has no link.json")
+        link = json.loads(link_path.read_text())
+        index = link.get("index")
+        if not isinstance(index, int) or not isinstance(link.get("attributes"), list):
+            raise CaptureError(f"{shader_dir.name} has an invalid link record")
+        if shader_dir.name != f"shader-{index}":
+            raise CaptureError(f"{shader_dir.name} disagrees with its recorded index")
+        vertex = link.get("vertex", {})
+        fragment = link.get("fragment", {})
+        if not isinstance(vertex, dict) or not isinstance(fragment, dict):
+            raise CaptureError(f"{shader_dir.name} has invalid stage identities")
+        vertex_bytes = (shader_dir / "vertex.glsl").read_bytes()
+        fragment_bytes = (shader_dir / "fragment.glsl").read_bytes()
+        if sha256_bytes(vertex_bytes) != vertex.get("sha256") or \
+                len(vertex_bytes) != vertex.get("bytes") or \
+                sha256_bytes(fragment_bytes) != fragment.get("sha256") or \
+                len(fragment_bytes) != fragment.get("bytes"):
+            raise CaptureError(f"{shader_dir.name} stage bytes differ from their recorded identity")
+        attributes = link["attributes"]
+        canonical = _shader_canonical(attributes)
+        if sha256_bytes(canonical.encode()) != link.get("engine_attributes_sha256"):
+            raise CaptureError(f"{shader_dir.name} canonical attribute identity differs")
+        raw_path = shader_dir / "attributes.bin"
+        if not raw_path.is_file() or sha256_file(raw_path) != link.get("attributes_sha256"):
+            raise CaptureError(f"{shader_dir.name} raw attribute bytes differ from their identity")
+        shaders[(vertex["sha256"], fragment["sha256"])] = {
+            "index": index,
+            "link_sha256": sha256_file(link_path),
+            "vertex_sha256": vertex["sha256"],
+            "fragment_sha256": fragment["sha256"],
+            "engine_attributes_sha256": link["engine_attributes_sha256"],
+            "attributes": attributes,
+        }
+    if not shaders:
+        raise CaptureError("the shader observation retained no stage pairs")
+    return {"directory": str(directory), "report_sha256": sha256_file(report_path),
+            "shaders": shaders}
+
+
+def _verify_prepared_programs(root: Path, index_sha256: str) -> dict:
+    """Verify the prepared index, every referenced document and its provenance."""
+    root = root.resolve()
+    index_path = root / "index.json"
+    if not index_path.is_file():
+        raise CaptureError("the prepared program index is missing")
+    if sha256_file(index_path) != index_sha256:
+        raise CaptureError("the prepared program index differs from its binding")
+    index = json.loads(index_path.read_text())
+    if index.get("format_version") != 2 or not isinstance(index.get("programs"), list) or \
+            not index["programs"]:
+        raise CaptureError("the prepared program index is malformed")
+    observation = index.get("observation")
+    if not isinstance(observation, dict) or not isinstance(observation.get("directory"), str) or \
+            not _digest(observation.get("report_sha256")):
+        raise CaptureError("the prepared program index has no observation provenance")
+    observed = _shader_observation(Path(observation["directory"]))
+    if observed["report_sha256"] != observation["report_sha256"]:
+        raise CaptureError("the prepared program index observation report differs")
+    seen = set()
+    for entry in index["programs"]:
+        if not isinstance(entry, dict):
+            raise CaptureError("a prepared program entry is invalid")
+        artifact = _confined_file(root, entry.get("artifact"))
+        if sha256_file(artifact) != entry.get("document_sha256"):
+            raise CaptureError("a prepared program document differs from its binding")
+        program = json.loads(artifact.read_text())
+        if program.get("format_version") != 2:
+            raise CaptureError("a prepared program document is not format 2")
+        stages = program.get("stages")
+        if not isinstance(stages, dict) or not isinstance(stages.get("vertex"), dict) or \
+                not isinstance(stages.get("fragment"), dict):
+            raise CaptureError("a prepared program document is missing a stage")
+        provenance = entry.get("observation")
+        if not isinstance(provenance, dict):
+            raise CaptureError("a prepared program entry has no observation provenance")
+        key = (stages["vertex"].get("original_sha256"),
+               stages["fragment"].get("original_sha256"))
+        if key not in observed["shaders"]:
+            raise CaptureError("a prepared program does not come from the retained observation")
+        if key in seen:
+            raise CaptureError("the prepared program index duplicates a stage pair")
+        seen.add(key)
+        observed_entry = observed["shaders"][key]
+        if provenance.get("report_sha256") != observation["report_sha256"] or \
+                provenance.get("shader_index") != observed_entry["index"] or \
+                provenance.get("link_sha256") != observed_entry["link_sha256"] or \
+                provenance.get("vertex_sha256") != key[0] or \
+                provenance.get("fragment_sha256") != key[1] or \
+                entry.get("engine_attributes_sha256") != observed_entry["engine_attributes_sha256"]:
+            raise CaptureError("a prepared program's observation provenance differs")
+        for stage_name, stage in stages.items():
+            source = _confined_file(artifact.parent, stage.get("source"))
+            if sha256_file(source) != stage.get("msl_sha256"):
+                raise CaptureError("a prepared program stage byte identity differs")
+        uniforms = program.get("uniforms")
+        members = uniforms.get("members", []) if isinstance(uniforms, dict) else []
+        if entry.get("uniform_bound") != len(members):
+            raise CaptureError("a prepared program uniform bound differs from its interface")
+        artifact_attributes = program.get("attributes")
+        if not isinstance(artifact_attributes, dict):
+            raise CaptureError("a prepared program has no source attribute linkage")
+        for name, record in artifact_attributes.items():
+            location = record.get("location")
+            components = record.get("components")
+            match = next((item for item in observed_entry["attributes"]
+                          if item.get("location") == location and
+                          isinstance(item.get("components"), int) and
+                          item["components"] >= components), None)
+            if match is None:
+                raise CaptureError("a prepared source attribute has no retained engine record")
+    return {"index_sha256": index_sha256, "programs": len(index["programs"]),
+            "observation": observed["directory"]}
+
+
+def prepare_shaders(observation: Path | str, out: Path | str) -> dict:
+    """Translate one retained shader observation into a digest-bound index."""
+    from tools import shader_translate
+
+    observed = _shader_observation(Path(observation))
+    destination = admit_output(out)
+    destination.mkdir(parents=True, exist_ok=True)
+    entries = []
+    programs = 0
+    for pair, item in observed["shaders"].items():
+        shader_dir = Path(observed["directory"]) / f"shader-{item['index']}"
+        vertex = (shader_dir / "vertex.glsl").read_bytes()
+        fragment = (shader_dir / "fragment.glsl").read_bytes()
+        source_attributes = []
+        for line in vertex.decode().splitlines():
+            match = re.match(r"\s*attribute\s+(\w+)\s+(\w+)\s*;", line)
+            if match:
+                source_attributes.append((match.group(1), match.group(2)))
+        engine_attributes = sorted(item["attributes"], key=lambda record: record["location"])
+        if len(source_attributes) != len(engine_attributes):
+            raise CaptureError("the shader observation attribute order is ambiguous")
+        locations = {}
+        widths = {}
+        for (type_name, name), record in zip(source_attributes, engine_attributes):
+            locations[name] = record["location"]
+            widths[name] = record["components"]
+        uniforms = {}
+        for line in (vertex + fragment).decode().splitlines():
+            match = re.match(
+                r"\s*uniform\s+(float|vec2|vec3|vec4)\s+(\w+)\s*"
+                r"(?:\[\s*(\d+)\s*\])?\s*;", line)
+            if match:
+                components = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4}[match.group(1)]
+                elements = int(match.group(3)) if match.group(3) else 1
+                uniforms.setdefault(match.group(2),
+                                    shader_translate.Uniform(components, elements, False))
+        samplers = {}
+        for text in (vertex.decode(), fragment.decode()):
+            for line in text.splitlines():
+                match = re.match(r"\s*uniform\s+sampler2D\s+(\w+)\s*;", line)
+                if match:
+                    name = match.group(1)
+                    if name.startswith("tex") and name[3:].isdigit():
+                        samplers[name] = int(name[3:])
+                    elif name == "vertextex0":
+                        samplers[name] = 15
+                    else:
+                        raise CaptureError(f"the shader observation sampler {name} is unestablished")
+        artifact = destination / f"program-{programs}"
+        while True:
+            shutil.rmtree(artifact, ignore_errors=True)
+            try:
+                report = shader_translate.translate_program(
+                    vertex, fragment, locations, samplers, artifact,
+                    uniforms=uniforms, flipped_samplers=set(),
+                    attribute_components=widths)
+                break
+            except shader_translate.TranslationError as error:
+                match = re.search(r"uniform (\w+) is not referenced", str(error))
+                if match and match.group(1) in uniforms:
+                    del uniforms[match.group(1)]
+                    continue
+                raise CaptureError(f"shader-{item['index']} translation refused: {error}") from error
+        if report["stages"]["vertex"]["original_sha256"] != pair[0] or \
+                report["stages"]["fragment"]["original_sha256"] != pair[1]:
+            raise CaptureError("the translated program disagrees with its observed stage bytes")
+        document = artifact / "program.json"
+        entries.append({
+            "program": programs,
+            "artifact": f"program-{programs}/program.json",
+            "document_sha256": sha256_file(document),
+            "uniform_bound": len((report.get("uniforms") or {}).get("members", [])),
+            "engine_attributes_sha256": item["engine_attributes_sha256"],
+            "observation": {
+                "report_sha256": observed["report_sha256"],
+                "shader_index": item["index"],
+                "link_sha256": item["link_sha256"],
+                "vertex_sha256": pair[0],
+                "fragment_sha256": pair[1],
+            },
+        })
+        programs += 1
+    index = {
+        "format_version": 2,
+        "observation": {
+            "directory": observed["directory"],
+            "report_sha256": observed["report_sha256"],
+        },
+        "programs": entries,
+    }
+    (destination / "index.json").write_text(
+        json.dumps(index, indent=2, sort_keys=True) + "\n")
+    _verify_prepared_programs(destination, sha256_file(destination / "index.json"))
+    return {"out": str(destination), "programs": programs,
+            "observation": observed["directory"]}
 
 
 def load_request(directory: Path | str) -> dict:
@@ -306,12 +569,18 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             prepared = request.get("prepared_programs")
             if prepared is not None and (
                     config.get("prepared_programs_dir") != prepared["directory"] or
-                    config.get("prepared_programs_index_sha256") != prepared["index_sha256"] or
-                    config.get("uniform_bound") != prepared["uniform_bound"]):
+                    config.get("prepared_programs_index_sha256") != prepared["index_sha256"]):
                 problems.append("metal-live-config.json prepared program binding differs from the request")
             if request.get("shader_observation") is True and \
                     config.get("shader_observation") is not True:
                 problems.append("metal-live-config.json shader observation binding differs from the request")
+            prepared = request.get("prepared_programs")
+            if isinstance(prepared, dict):
+                try:
+                    _verify_prepared_programs(Path(prepared["directory"]),
+                                              prepared["index_sha256"])
+                except (CaptureError, EvidenceError, OSError, ValueError) as error:
+                    problems.append(f"the prepared program closure is invalid: {error}")
         launch = json.loads(admitted_output_file(directory / "launch-receipt.json", directory).read_bytes())
         if not isinstance(launch, dict):
             raise ValueError("launch-receipt.json is not an object")
@@ -395,12 +664,10 @@ def _verify_request(request: dict, problems: list[str], current: bool) -> None:
         prepared = request.get("prepared_programs")
         if prepared is not None:
             if not isinstance(prepared, dict) or set(prepared) != {
-                    "directory", "index_sha256", "uniform_bound"} or \
+                    "directory", "index_sha256"} or \
                     not isinstance(prepared.get("directory"), str) or \
                     not prepared["directory"] or \
-                    not _digest(prepared.get("index_sha256")) or \
-                    type(prepared.get("uniform_bound")) is not int or \
-                    not 1 <= prepared["uniform_bound"] <= 6:
+                    not _digest(prepared.get("index_sha256")):
                 problems.append("the prepared program binding is malformed")
             else:
                 index = Path(prepared["directory"]) / "index.json"
@@ -410,6 +677,12 @@ def _verify_request(request: dict, problems: list[str], current: bool) -> None:
                     actual = None
                 if actual != prepared["index_sha256"]:
                     problems.append("the prepared program index does not match its digest")
+                else:
+                    try:
+                        _verify_prepared_programs(Path(prepared["directory"]),
+                                                  prepared["index_sha256"])
+                    except (CaptureError, EvidenceError, OSError, ValueError) as error:
+                        problems.append(f"the prepared program closure is invalid: {error}")
         return
     selection = _mapping(request.get("selection"), "request selection", problems)
     if selector_problem := _selection_problem(selection):
@@ -1071,10 +1344,15 @@ def main(argv: list[str] | None = None) -> int:
                                 help="reach the first full default-target clear and retain its checkpoint")
     prepare_parser.add_argument("--prepared-programs", type=Path,
                                 help="bind a prepared program index to the Metal checkpoint")
-    prepare_parser.add_argument("--uniform-bound", type=int, default=6,
-                                help="ordinary-uniform member bound of the prepared program")
     prepare_parser.add_argument("--observe-shaders", action="store_true",
                                 help="retain every reached stage pair and link layout before the first clear")
+    shader_parser = commands.add_parser(
+        "prepare-shaders",
+        help="translate one retained shader observation into a digest-bound index")
+    shader_parser.add_argument("--observation", required=True, type=Path,
+                               help="the retained metal-live observation directory")
+    shader_parser.add_argument("--out", required=True, type=Path,
+                               help="a fresh prepared-program root")
     acquire_parser = commands.add_parser("acquire", help="run a prepared request with operator bindings")
     acquire_parser.add_argument("request", type=Path)
     acquire_parser.add_argument("operator", type=json.loads)
@@ -1096,9 +1374,11 @@ def main(argv: list[str] | None = None) -> int:
                              metal=arguments.metal,
                              checkpoint=arguments.checkpoint is not None,
                              prepared_programs=arguments.prepared_programs,
-                             uniform_bound=arguments.uniform_bound,
                              shader_observation=arguments.observe_shaders,
                              **{key: getattr(arguments, key) for key in SELECTORS})
+            accepted = True
+        elif arguments.command == "prepare-shaders":
+            result = prepare_shaders(arguments.observation, arguments.out)
             accepted = True
         elif arguments.command == "acquire":
             result = _acquire(arguments.request, arguments.operator)

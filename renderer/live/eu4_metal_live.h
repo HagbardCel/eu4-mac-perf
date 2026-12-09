@@ -16,4 +16,14 @@ const Eu4LiveSite *eu4_live_sites(int *count);
 }
 #endif
 
+#ifdef EU4_LIVE_TESTING
+#ifdef __cplusplus
+extern "C" {
+#endif
+bool eu4_live_test_gl_vendor_admitted(uint64_t caller_rva, uint32_t name);
+#ifdef __cplusplus
+}
+#endif
+#endif
+
 #endif  // EU4_METAL_LIVE_H

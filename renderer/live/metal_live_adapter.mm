@@ -38,12 +38,35 @@ int g_test_fault = 0;  // 1: depth state; 2: fallback descriptor; 3: buffer; 4: 
 struct TextureRecord {
     const void *engine_ptr = nullptr;
     uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
+    bool projected = false;
 };
 
 struct BufferRecord {
     const void *engine_ptr = nullptr;
     uint32_t buffer_index = EU4_NO_BUFFER;
 };
+
+struct ShaderRecord {
+    void *header = nullptr;
+    uint8_t *vertex = nullptr;
+    size_t vertex_size = 0;
+    char vertex_sha256[65] = "";
+    uint8_t *fragment = nullptr;
+    size_t fragment_size = 0;
+    char fragment_sha256[65] = "";
+    uint32_t program_index = EU4_NO_PROGRAM;
+    bool reserved = false;
+    bool linked = false;
+};
+
+void release_shader_stages(ShaderRecord &record) {
+    free(record.vertex);
+    free(record.fragment);
+    record.vertex = nullptr;
+    record.fragment = nullptr;
+    record.vertex_size = 0;
+    record.fragment_size = 0;
+}
 
 void set_reason(char *reason, size_t size, const char *text) {
     if (reason != nullptr && size > 0) std::snprintf(reason, size, "%s", text);
@@ -64,6 +87,7 @@ struct Eu4LiveMetalAdapter {
     Eu4MetalResources *resources = nullptr;
     std::vector<BufferRecord> buffers;
     std::vector<TextureRecord> textures;
+    std::vector<ShaderRecord> shaders;
     uint32_t default_target = EU4_NO_TARGET;
     uint32_t fallback_texture = EU4_NO_TEXTURE_INDEX;
     uint32_t backbuffer_width = 0;
@@ -187,6 +211,8 @@ void eu4_live_metal_shutdown(Eu4LiveMetalAdapter **adapter_slot) {
     *adapter_slot = nullptr;
     adapter->buffers.clear();
     adapter->textures.clear();
+    for (ShaderRecord &record : adapter->shaders) release_shader_stages(record);
+    adapter->shaders.clear();
     adapter->fallback_texture = EU4_NO_TEXTURE_INDEX;
     adapter->command = nil;
     if (adapter->resources != nullptr) {
@@ -315,6 +341,26 @@ uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
     return EU4_NO_TEXTURE_INDEX;
 }
 
+void eu4_live_metal_mark_texture_projected(Eu4LiveMetalAdapter *adapter,
+                                           const void *engine_ptr) {
+    if (adapter == nullptr || engine_ptr == nullptr) return;
+    for (TextureRecord &record : adapter->textures) {
+        if (record.engine_ptr == engine_ptr) {
+            record.projected = true;
+            return;
+        }
+    }
+}
+
+bool eu4_live_metal_texture_is_projected(const Eu4LiveMetalAdapter *adapter,
+                                         const void *engine_ptr) {
+    if (adapter == nullptr || engine_ptr == nullptr) return false;
+    for (const TextureRecord &record : adapter->textures) {
+        if (record.engine_ptr == engine_ptr) return record.projected;
+    }
+    return false;
+}
+
 uint32_t eu4_live_metal_max_texture(Eu4LiveMetalAdapter *adapter) {
     if (adapter == nullptr || adapter->device == nil) return 0;
     BOOL later = [adapter->device supportsFamily:MTLGPUFamilyApple3] ||
@@ -419,6 +465,201 @@ uint32_t eu4_live_metal_lookup_buffer(const Eu4LiveMetalAdapter *adapter,
     }
     return EU4_NO_BUFFER;
 }
+
+namespace {
+
+ShaderRecord *find_shader(Eu4LiveMetalAdapter *adapter, const void *header) {
+    if (adapter == nullptr || header == nullptr) return nullptr;
+    for (ShaderRecord &record : adapter->shaders) {
+        if (record.reserved && record.header == header) return &record;
+    }
+    return nullptr;
+}
+
+const ShaderRecord *find_shader(const Eu4LiveMetalAdapter *adapter,
+                                const void *header) {
+    if (adapter == nullptr || header == nullptr) return nullptr;
+    for (const ShaderRecord &record : adapter->shaders) {
+        if (record.reserved && record.header == header) return &record;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+Eu4Status eu4_live_metal_reserve_shader(Eu4LiveMetalAdapter *adapter,
+                                        uint32_t *slot, char *reason,
+                                        size_t reason_size) {
+    if (adapter == nullptr || slot == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader reservation inputs are incomplete");
+    }
+    *slot = UINT32_MAX;
+    if (adapter->shaders.size() >= EU4_LIVE_MAX_SHADERS) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "the shader registry is full");
+    }
+    if (!reserve_record(adapter->shaders)) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "the shader registry could not be reserved");
+    }
+    adapter->shaders.back().reserved = true;
+    *slot = static_cast<uint32_t>(adapter->shaders.size() - 1);
+    return EU4_OK;
+}
+
+void eu4_live_metal_cancel_shader(Eu4LiveMetalAdapter *adapter, uint32_t slot) {
+    if (adapter == nullptr || slot >= adapter->shaders.size()) return;
+    if (slot != adapter->shaders.size() - 1) return;
+    release_shader_stages(adapter->shaders.back());
+    adapter->shaders.pop_back();
+}
+
+Eu4Status eu4_live_metal_publish_shader(Eu4LiveMetalAdapter *adapter,
+                                        uint32_t slot, void *header,
+                                        char *reason, size_t reason_size) {
+    if (adapter == nullptr || header == nullptr || slot >= adapter->shaders.size() ||
+        !adapter->shaders[slot].reserved || adapter->shaders[slot].header != nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader reservation cannot be published");
+    }
+    for (const ShaderRecord &record : adapter->shaders) {
+        if (record.reserved && record.header == header) {
+            return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                                   "the engine shader header is already registered");
+        }
+    }
+    adapter->shaders[slot].header = header;
+    return EU4_OK;
+}
+
+Eu4Status eu4_live_metal_shader_add_stage(Eu4LiveMetalAdapter *adapter,
+                                          const void *header, bool vertex,
+                                          const uint8_t *source, size_t size,
+                                          char *digest, size_t digest_size,
+                                          char *reason, size_t reason_size) {
+    if (adapter == nullptr || source == nullptr || size == 0 || digest == nullptr ||
+        digest_size < 65) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader stage inputs are incomplete");
+    }
+    ShaderRecord *record = find_shader(adapter, header);
+    if (record == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader stage targets an unregistered header");
+    }
+    if (record->linked) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader stage was added after link");
+    }
+    uint8_t **target = vertex ? &record->vertex : &record->fragment;
+    size_t *target_size = vertex ? &record->vertex_size : &record->fragment_size;
+    char *target_digest = vertex ? record->vertex_sha256 : record->fragment_sha256;
+    if (*target != nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader stage was already admitted");
+    }
+    uint8_t *copy = static_cast<uint8_t *>(malloc(size));
+    if (copy == nullptr) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "the shader stage could not be retained");
+    }
+    std::memcpy(copy, source, size);
+    if (!eu4_sha256_bytes(copy, size, target_digest)) {
+        free(copy);
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "the retained shader stage could not be hashed");
+    }
+    *target = copy;
+    *target_size = size;
+    std::snprintf(digest, digest_size, "%s", target_digest);
+    return EU4_OK;
+}
+
+bool eu4_live_metal_shader_stage(const Eu4LiveMetalAdapter *adapter,
+                                 const void *header, bool vertex,
+                                 const uint8_t **bytes, size_t *size,
+                                 const char **digest) {
+    const ShaderRecord *record = find_shader(adapter, header);
+    if (record == nullptr) return false;
+    if (bytes != nullptr) *bytes = vertex ? record->vertex : record->fragment;
+    if (size != nullptr) *size = vertex ? record->vertex_size : record->fragment_size;
+    if (digest != nullptr) *digest = vertex ? record->vertex_sha256 : record->fragment_sha256;
+    return true;
+}
+
+Eu4Status eu4_live_metal_shader_observe_link(Eu4LiveMetalAdapter *adapter,
+                                             const void *header, char *reason,
+                                             size_t reason_size) {
+    ShaderRecord *record = find_shader(adapter, header);
+    if (record == nullptr || record->vertex == nullptr || record->fragment == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the observed link requires both registered stages");
+    }
+    if (record->linked) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader was already linked");
+    }
+    record->linked = true;
+    record->program_index = EU4_NO_PROGRAM;
+    return EU4_OK;
+}
+
+bool eu4_live_metal_shader_linked(const Eu4LiveMetalAdapter *adapter,
+                                  const void *header) {
+    const ShaderRecord *record = find_shader(adapter, header);
+    return record != nullptr && record->linked;
+}
+
+uint32_t eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
+                                       const void *header) {
+    const ShaderRecord *record = find_shader(adapter, header);
+    return record != nullptr ? record->program_index : EU4_NO_PROGRAM;
+}
+
+#ifdef __OBJC__
+Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
+                                     const void *header,
+                                     const Eu4MetalProgram *program,
+                                     uint32_t *program_index, char *reason,
+                                     size_t reason_size) {
+    if (adapter == nullptr || program == nullptr || program_index == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader link inputs are incomplete");
+    }
+    *program_index = EU4_NO_PROGRAM;
+    ShaderRecord *record = find_shader(adapter, header);
+    if (record == nullptr || record->vertex == nullptr || record->fragment == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader link requires both registered stages");
+    }
+    if (record->linked) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader was already linked");
+    }
+#ifdef EU4_LIVE_TESTING
+    if (g_test_fault == 5) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "injected backend program admission failure");
+    }
+#endif
+    Eu4Program source = {};
+    source.vertex = Eu4Bytes{record->vertex, record->vertex_size};
+    source.fragment = Eu4Bytes{record->fragment, record->fragment_size};
+    std::snprintf(source.vertex_identity, sizeof source.vertex_identity, "%s",
+                  record->vertex_sha256);
+    std::snprintf(source.fragment_identity, sizeof source.fragment_identity, "%s",
+                  record->fragment_sha256);
+    uint32_t index = EU4_NO_PROGRAM;
+    Eu4Status status = metal_incremental_create_program(
+        adapter->resources, &source, program, &index, reason, reason_size);
+    if (status != EU4_OK) return status;
+    record->linked = true;
+    record->program_index = index;
+    *program_index = index;
+    return EU4_OK;
+}
+#endif
 
 Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
                                    const Eu4Operation *op, char *reason,

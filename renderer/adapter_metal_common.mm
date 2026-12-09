@@ -286,27 +286,43 @@ Eu4Status eu4_metal_load_program_document(NSString *directory,
     return EU4_OK;}
 
 
-Eu4Status eu4_metal_load_program_directory(const char *directory,
-                                           size_t uniform_bound,
-                                           Eu4MetalProgram *program,
-                                           NSMutableArray *retained,
-                                           char *reason, size_t reason_size) {
-    NSString *root = [NSString stringWithUTF8String:directory];
-    NSData *body = [NSData dataWithContentsOfFile:
-        [root stringByAppendingPathComponent:@"program.json"]];
-    if (body == nil) {
+Eu4Status eu4_metal_load_program_file(const char *root, const char *relative,
+                                      const char *document_sha256,
+                                      size_t uniform_bound,
+                                      Eu4MetalProgram *program,
+                                      NSMutableArray *retained, char *reason,
+                                      size_t reason_size) {
+    if (root == nullptr || relative == nullptr || document_sha256 == nullptr ||
+        program == nullptr || retained == nil || document_sha256[0] == '\0') {
         return parser_reason(reason, reason_size, EU4_INVALID_INPUT,
-                             "the program artifact could not be read");
+                             "the prepared program inputs are incomplete");
     }
-    id parsed = [NSJSONSerialization JSONObjectWithData:body options:0
-                                                  error:NULL];
-    if (![parsed isKindOfClass:NSDictionary.class]) {
-        return parser_reason(reason, reason_size, EU4_INVALID_INPUT,
-                             "the program artifact is not a JSON object");
+    @autoreleasepool {
+        NSString *root_string = @(root);
+        NSString *relative_string = @(relative);
+        NSData *body = nil;
+        char detail[256] = "";
+        Eu4Status status = eu4_io_read_file(
+            root_string, relative_string, NSNotFound,
+            @(document_sha256), &body, detail, sizeof detail);
+        if (status != EU4_OK) {
+            return parser_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                 "a prepared program document is unconfined or "
+                                 "differs from its binding: %s", detail);
+        }
+        id parsed = [NSJSONSerialization JSONObjectWithData:body options:0
+                                                      error:NULL];
+        if (![parsed isKindOfClass:NSDictionary.class]) {
+            return parser_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                 "a prepared program document is not a JSON object");
+        }
+        NSString *document = [root_string stringByAppendingPathComponent:
+            relative_string];
+        NSString *directory = document.stringByDeletingLastPathComponent;
+        return eu4_metal_load_program_document(directory, (NSDictionary *)parsed,
+                                               uniform_bound, program, retained,
+                                               reason, reason_size);
     }
-    return eu4_metal_load_program_document(root, (NSDictionary *)parsed,
-                                           uniform_bound, program, retained,
-                                           reason, reason_size);
 }
 
 Eu4Status eu4_metal_submit_command(id<MTLCommandBuffer> command, char *reason,

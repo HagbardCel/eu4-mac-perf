@@ -516,7 +516,6 @@ def _metal_live_config(report_path: Path, prepared: dict, directory: Path) -> di
         if isinstance(binding, dict):
             config["prepared_programs_dir"] = binding["directory"]
             config["prepared_programs_index_sha256"] = binding["index_sha256"]
-            config["uniform_bound"] = binding["uniform_bound"]
         if prepared.get("shader_observation") is True:
             config["shader_observation"] = True
     return config

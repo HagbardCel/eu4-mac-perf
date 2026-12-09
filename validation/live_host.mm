@@ -482,6 +482,10 @@ void control_site_table_guards_and_hardening() {
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
     check(count == 111 && repl == 24 && dest == 3 && call == 2 && guard == 38 && trap == 44 && all_present,
           c, "111-row site table counts or required R1 entries mismatch");
+    check(eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f00u) &&
+              !eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f02u) &&
+              !eu4_live_test_gl_vendor_admitted(0x1234u, 0x1f00u),
+          c, "the GL vendor reader must admit only the verified BuildGLSL query");
 
     char rpath[] = "/tmp/eu4-live-host-report-XXXXXX";
     int fd = mkstemp(rpath);
@@ -749,6 +753,56 @@ void control_engine_resource_creation() {
               eu4_live_metal_lookup_texture(adapter, bad_texture_header) ==
                   EU4_NO_TEXTURE_INDEX,
           c, "an unsupported texture format must stop before mutation or registration");
+    uint32_t mip_description[5] = {2, 2, 1, 11, 0};
+    uint8_t mip_images[2 * 0x20] = {};
+    uint8_t mip_payload0[16] = {};
+    uint8_t mip_payload1[4] = {};
+    void *mip_ptr0 = mip_payload0;
+    void *mip_ptr1 = mip_payload1;
+    store_u32(mip_images, 0, 0);
+    store_u32(mip_images, 4, 0);
+    store_u32(mip_images, 8, 2);
+    store_u32(mip_images, 0xc, 2);
+    store_u32(mip_images, 0x10, sizeof mip_payload0);
+    std::memcpy(mip_images + 0x18, &mip_ptr0, sizeof mip_ptr0);
+    store_u32(mip_images, 0x20, 1);
+    store_u32(mip_images, 0x24, 0);
+    store_u32(mip_images, 0x28, 1);
+    store_u32(mip_images, 0x2c, 1);
+    store_u32(mip_images, 0x30, sizeof mip_payload1);
+    std::memcpy(mip_images + 0x38, &mip_ptr1, sizeof mip_ptr1);
+    const uint8_t zero_texture[0x44] = {};
+    auto reject_texture = [&](uint8_t *header_bytes, uint32_t *description,
+                              uint8_t *images, uint32_t levels, const char *what) {
+        NSDictionary *stop = catch_stop(true, true, true, report_path, [&] {
+            eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                      (__bridge void *)layer);
+            reinterpret_cast<void (*)(void *, void *, const void *, const void *,
+                                      uint32_t)>(init_tex->wrapper)(
+                master, header_bytes, description, images, levels);
+        });
+        check(stop != nil && [stop[@"boundary"] isEqual:@"_GfxInitializeTexture"] &&
+                  std::memcmp(header_bytes, zero_texture, sizeof zero_texture) == 0 &&
+                  eu4_live_metal_lookup_texture(adapter, header_bytes) ==
+                      EU4_NO_TEXTURE_INDEX,
+              c, what);
+    };
+    uint8_t bad_base[0x44] = {};
+    uint32_t bad_base_description[5] = {4, 2, 1, 11, 0};
+    reject_texture(bad_base, bad_base_description, mip_images, 2,
+                   "a base level that disagrees with the descriptor must be refused");
+    uint8_t bad_face[0x44] = {};
+    uint8_t face_images[2 * 0x20] = {};
+    std::memcpy(face_images, mip_images, sizeof face_images);
+    store_u32(face_images, 4, 1);
+    reject_texture(bad_face, mip_description, face_images, 2,
+                   "a non-zero second image-record field must be refused");
+    uint8_t bad_chain[0x44] = {};
+    uint8_t chain_images[2 * 0x20] = {};
+    std::memcpy(chain_images, mip_images, sizeof chain_images);
+    store_u32(chain_images, 0x28, 2);
+    reject_texture(bad_chain, mip_description, chain_images, 2,
+                   "a non-halving mip sequence must be refused");
     const long page = sysconf(_SC_PAGESIZE);
     void *mapped = mmap(nullptr, static_cast<size_t>(page) * 3,
                         PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -797,6 +851,18 @@ void control_engine_resource_creation() {
                   read_u32(texture, 0x30) == 9 && read_u32(texture, 0x34) == 3,
               c, "BGR24 texture header or registration mismatch");
 
+        auto *mip_texture = static_cast<uint8_t *>(::operator new(0x44));
+        std::memset(mip_texture, 0, 0x44);
+        initialize_texture(master, mip_texture, mip_description, mip_images, 2);
+        check(read_u32(mip_texture, 4) != EU4_NO_TEXTURE_INDEX &&
+                  eu4_live_metal_lookup_texture(adapter, mip_texture) ==
+                      read_u32(mip_texture, 4) &&
+                  read_u32(mip_texture, 0x1c) == 0x8058u &&
+                  read_u32(mip_texture, 0x34) == 4 &&
+                  eu4_live_metal_texture_is_projected(adapter, mip_texture),
+              c, "mipmapped texture projection or header mismatch");
+        ::operator delete(mip_texture);
+
         uint8_t sampler_info[0x28] = {};
         store_u32(sampler_info, 0x10, 1);
         store_u32(sampler_info, 0x14, 1);
@@ -827,6 +893,119 @@ void control_engine_resource_creation() {
     gfx_init_teardown(&slot, &init);
     HostAlloc::cur = nullptr;
     std::remove(report_path);
+    if (g_failures == base) pass(c);
+}
+
+void control_shader_registry_and_projection() {
+    const char *c = "shader_registry_and_projection";
+    const int base = g_failures;
+    CAMetalLayer *layer = make_layer();
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = "";
+    check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr, c, "adoption failed");
+    if (adapter == nullptr) return;
+    uint8_t headers[8][0x78] = {};
+    uint32_t slots[8] = {};
+    uint32_t slot = 0;
+    check(eu4_live_metal_reserve_shader(adapter, &slot, reason, sizeof reason) == EU4_OK &&
+              slot == 0 && eu4_live_metal_publish_shader(adapter, slot, headers[0],
+                                                          reason, sizeof reason) == EU4_OK,
+          c, "reserve-before-allocate publication failed");
+    uint8_t vertex[] = "vertex-source";
+    uint8_t fragment[] = "fragment-source";
+    char digest[65] = "";
+    check(eu4_live_metal_shader_add_stage(adapter, headers[0], true, vertex,
+                                           sizeof vertex, digest, sizeof digest,
+                                           reason, sizeof reason) == EU4_OK &&
+              digest[0] != 0,
+          c, "vertex stage admission failed");
+    check(eu4_live_metal_shader_add_stage(adapter, headers[0], true, vertex,
+                                           sizeof vertex, digest, sizeof digest,
+                                           reason, sizeof reason) != EU4_OK,
+          c, "a duplicate stage addition must be refused");
+    check(eu4_live_metal_shader_add_stage(adapter, headers[0], false, fragment,
+                                           sizeof fragment, digest, sizeof digest,
+                                           reason, sizeof reason) == EU4_OK,
+          c, "fragment stage admission failed");
+    check(eu4_live_metal_shader_observe_link(adapter, headers[0], reason,
+                                              sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_linked(adapter, headers[0]) &&
+              eu4_live_metal_shader_program(adapter, headers[0]) == EU4_NO_PROGRAM,
+          c, "observation link must publish readiness once");
+    check(eu4_live_metal_shader_observe_link(adapter, headers[0], reason,
+                                              sizeof reason) != EU4_OK,
+          c, "a repeated link must be refused");
+
+    uint8_t second[0x78] = {};
+    uint32_t second_slot = 0;
+    check(eu4_live_metal_reserve_shader(adapter, &second_slot, reason,
+                                         sizeof reason) == EU4_OK &&
+              eu4_live_metal_publish_shader(adapter, second_slot, second, reason,
+                                             sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_add_stage(adapter, second, true, vertex,
+                                               sizeof vertex, digest,
+                                               sizeof digest, reason,
+                                               sizeof reason) == EU4_OK,
+          c, "second shader reservation failed");
+    check(eu4_live_metal_shader_observe_link(adapter, second, reason,
+                                              sizeof reason) != EU4_OK,
+          c, "link with a missing stage must be refused");
+    check(eu4_live_metal_shader_add_stage(adapter, second, false, fragment,
+                                           sizeof fragment, digest, sizeof digest,
+                                           reason, sizeof reason) == EU4_OK,
+          c, "second fragment stage admission failed");
+    Eu4MetalProgram invalid = {};
+    uint32_t program = EU4_NO_PROGRAM;
+    eu4_live_test_set_fault(5);
+    check(eu4_live_metal_shader_link(adapter, second, &invalid, &program, reason,
+                                      sizeof reason) != EU4_OK &&
+              !eu4_live_metal_shader_linked(adapter, second),
+          c, "failed backend admission must not publish a linked shader");
+    eu4_live_test_set_fault(0);
+    check(eu4_live_metal_shader_link(adapter, second, &invalid, &program, reason,
+                                      sizeof reason) != EU4_OK &&
+              !eu4_live_metal_shader_linked(adapter, second),
+          c, "an invalid prepared program must not publish a linked shader");
+
+    for (int i = 2; i < 8; i++) {
+        check(eu4_live_metal_reserve_shader(adapter, &slots[i], reason,
+                                             sizeof reason) == EU4_OK &&
+                  eu4_live_metal_publish_shader(adapter, slots[i], headers[i],
+                                                 reason, sizeof reason) == EU4_OK,
+              c, "bounded shader registry reservation failed");
+    }
+    uint32_t overflow = 0;
+    check(eu4_live_metal_reserve_shader(adapter, &overflow, reason,
+                                         sizeof reason) != EU4_OK,
+          c, "the shader registry must refuse overflow");
+    eu4_live_metal_cancel_shader(adapter, slots[7]);
+    check(eu4_live_metal_reserve_shader(adapter, &overflow, reason,
+                                         sizeof reason) == EU4_OK,
+          c, "a cancelled reservation must be reusable");
+    eu4_live_metal_cancel_shader(adapter, overflow);
+
+    uint8_t texture_header[0x44] = {};
+    uint8_t rgba[16] = {};
+    Eu4TextureLevel level = {};
+    level.width = level.height = 2;
+    level.internal_format = 0x8058u;
+    level.layout = EU4_LAYOUT_BGRA8;
+    level.row_stride = 8;
+    level.data = {rgba, sizeof rgba};
+    Eu4Texture texture = {};
+    texture.target = 0x0de1u;
+    texture.levels = &level;
+    texture.level_count = 1;
+    uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
+                                         &texture_index, reason, sizeof reason) == EU4_OK &&
+              !eu4_live_metal_texture_is_projected(adapter, texture_header),
+          c, "a single-level texture must not be reported as projected");
+    eu4_live_metal_mark_texture_projected(adapter, texture_header);
+    check(eu4_live_metal_texture_is_projected(adapter, texture_header),
+          c, "projected texture status was not retained");
+    eu4_live_metal_shutdown(&adapter);
     if (g_failures == base) pass(c);
 }
 
@@ -1066,6 +1245,7 @@ int main() {
         control_settings_walk();
         control_default_target_and_resource_registries();
         control_engine_resource_creation();
+        control_shader_registry_and_projection();
         control_first_engine_clear_checkpoint();
         control_site_table_guards_and_hardening();
         control_patch_transaction();
