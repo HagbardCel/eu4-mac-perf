@@ -1016,6 +1016,7 @@ void control_engine_resource_creation() {
     uint8_t unregistered[0x78] = {};
     const void *invalid_layout = reinterpret_cast<const void *>(1);
     std::memcpy(unregistered + 0x10, &invalid_layout, sizeof invalid_layout);
+    store_u32(unregistered, 0x18, 1);
     uint8_t unregistered_elements[0x40] = {};
     store_u32(unregistered_elements, 8, 7);
     NSDictionary *unregistered_link = catch_stop(true, true, true, report_path, [&] {

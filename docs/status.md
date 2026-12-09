@@ -183,7 +183,9 @@ not a fresh observation and not independent qualification. The evidence is
 retained at `$EU4_EVIDENCE_ROOT/research/dsh-metal-08_85t3f/metal-live`
 (report `466714c8…`, witness `ec9e1802…`, verification `d7e24a03…`). The
 prior `jf2potu8`/`ab7cf76b` and `ok2jck14`/`e8ff15ad` acceptances remain
-historical; all three clear images are identical.
+historical; all three clear images are identical. Scope is an authentic
+integration clear with structural shader admission; no authentic draw, full
+mip-chain sampling or E.3c presentation is claimed.
 
 ### Final E.3b identities
 
@@ -205,10 +207,9 @@ historical; all three clear images are identical.
 | Checkpoint image | `f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e` |
 | Checkpoint witness | `ec9e18023a0154be337c0852e7ebfcce332453749db485c03be271949b026dbd` |
 | Cold verification | `d7e24a03435c3d3ccc00e580d7c9ed2bef956a978c741095187b608d63b712ad` |
-| Accepted independent qualification | `cb667c5bd0a2335e7889b7367a2aaa31ac295cc3bcfe6c0aea642e0898738051` |
 | Research-receipt verification | `4f07b784f03611472446f6c4a25f122243dd726c85681931a30d5bad66e5a946` |
 | Final qualification | `05ba2fbfd5f91c06fa491c2308e06194cb1318cc8680d9b6ac3eca795c6ae64b` |
-| Previous qualification | `cb667c5bd0a2335e7889b7367a2aaa31ac295cc3bcfe6c0aea642e0898738051` |
+| Previous accepted qualification | `cb667c5bd0a2335e7889b7367a2aaa31ac295cc3bcfe6c0aea642e0898738051` |
 
 The research receipt binds the historical observation, link records, canonical
 interface derivation, program/MSL digests and association; the live confirmation
@@ -237,14 +238,16 @@ authentic checkpoint.
 
 ### Budget
 
-Measured census is **46,584 maintained LOC**, **+1,779** over the intermediate
-E.3b boundary (`44,805`). The T01–T11/T09/U/V pass adds **530** over the prior
-consolidation (`46,054`): native controls +271, closure verifier/tests +200,
-runtime/adapter ownership and final controls +59. The review's **+500** target
-is missed by **1,279**. The additional controls and ownership work were
-required; no L17–L24 net saving was achieved. The operator granted the E.3b
-residual budget exception for this exact implementation and scope on
-2026-12-09. Merge and E.3c remain separate operator decisions.
+Measured census is **46,624 maintained LOC** after the W01/W02
+verification-only cleanup. The approved production implementation remains
+**46,584**, **+1,779** over the intermediate E.3b boundary (`44,805`); the
+cleanup adds **40** verification-only lines (verifier +10, native control +1,
+Python controls +29) and does not change the accepted artifact. The T01–T11/
+T09/U/V pass added **530** over the prior consolidation (`46,054`). The
+review's **+500** target is missed by **1,279**; no L17–L24 net saving was
+achieved. The operator granted the E.3b residual budget exception for the
+46,584 implementation and scope on 2026-12-09; the +40 cleanup delta is for
+acknowledgment. Merge and E.3c remain separate operator decisions.
 
 Earlier attempts retain the intermediate frontiers and pre-correction
 artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,

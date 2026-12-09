@@ -835,6 +835,19 @@ not establish a new baseline for unrestricted future expansion; a separate
 repository-wide reuse-and-retirement work order is required before substantial
 E.3c expansion. Merge and E.3c authorization remain separate operator decisions.
 
+### W01/W02 verification-only cleanup delta
+
+The final offline cleanup adds **40 maintained LOC**: association-verifier
+robustness +10 (`tools/capture.py`), one native-control discriminator +1
+(`validation/live_host.mm`), and malformed-input Python controls +29
+(`tests/test_capture.py`). The current maintained total is **46,624**.
+
+The production implementation and accepted artifact remain **31fbbc9b**
+(46,584 approved scope); the +40 delta is verification-only and does not alter
+the deployment artifact, renderer source closure or authentic receipt. It is
+reported for operator acknowledgment and does not change the approved exception
+scope.
+
 ### Live-runtime responsibility estimate (+973)
 
 | Responsibility | Approx. net | Classification | Retirement condition |

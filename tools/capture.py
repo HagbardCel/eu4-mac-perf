@@ -141,6 +141,7 @@ def _verify_association_closure(root: Path, association_sha256: str) -> dict:
     except (OSError, ValueError) as error:
         raise CaptureError(f"the prepared association is unreadable: {error}") from error
     if not isinstance(association, dict) or \
+            not _integer(association.get("format_version")) or \
             association.get("format_version") != 1 or \
             association.get("synthetic") is not False or \
             not isinstance(association.get("programs"), list) or \
@@ -177,7 +178,9 @@ def _verify_association_closure(root: Path, association_sha256: str) -> dict:
             program = json.loads(document.read_text())
         except (OSError, ValueError) as error:
             raise CaptureError(f"a prepared program document is unreadable: {error}") from error
-        if not isinstance(program, dict) or program.get("format_version") != 2:
+        if not isinstance(program, dict) or \
+                not _integer(program.get("format_version")) or \
+                program.get("format_version") != 2:
             raise CaptureError("a prepared program document is not format 2")
         stages = program.get("stages")
         if not isinstance(stages, dict) or not isinstance(stages.get("vertex"), dict) or \
@@ -198,7 +201,14 @@ def _verify_association_closure(root: Path, association_sha256: str) -> dict:
             if sha256_file(source) != stage.get("msl_sha256"):
                 raise CaptureError("a prepared program stage byte identity differs")
         uniforms = program.get("uniforms")
-        members = uniforms.get("members", []) if isinstance(uniforms, dict) else []
+        if uniforms is None:
+            members = []
+        elif not isinstance(uniforms, dict):
+            raise CaptureError("a prepared uniform declaration is not an object")
+        else:
+            members = uniforms.get("members")
+            if not isinstance(members, list) or not members:
+                raise CaptureError("a prepared uniform member declaration is invalid")
         if entry.get("storage_uniform_bound") != len(members):
             raise CaptureError("a prepared storage bound differs from its document")
     return {"association_sha256": association_sha256,

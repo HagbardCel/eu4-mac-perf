@@ -883,3 +883,32 @@ class PreparedAssociationClosureTests(unittest.TestCase):
         (root / "association.json").write_text(json.dumps(association))
         with self.assertRaises(capture.CaptureError):
             self.verify(root)
+
+        def rewrite_uniforms(value, bound):
+            document = root / "program-0" / "program.json"
+            program = json.loads(document.read_text())
+            program["uniforms"] = value
+            document.write_text(json.dumps(program))
+            association = json.loads((root / "association.json").read_text())
+            association["programs"][0]["document_sha256"] = sha256_file(document)
+            association["programs"][0]["storage_uniform_bound"] = bound
+            (root / "association.json").write_text(json.dumps(association))
+
+        root = self.fixture()
+        rewrite_uniforms(None, 0)
+        self.verify(root)
+        rewrite_uniforms({}, 0)
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)
+        rewrite_uniforms({"members": None}, 0)
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)
+        rewrite_uniforms({"members": []}, 0)
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)
+        root = self.fixture()
+        association = json.loads((root / "association.json").read_text())
+        association["format_version"] = True
+        (root / "association.json").write_text(json.dumps(association))
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)
