@@ -68,10 +68,10 @@ association.
 
 ### T01–T11 corrective (2026-12-09)
 
-Source commit `080974b17c0afe0653c582690ae07e2769d8a251`; consolidated x86-64
-artifact `e8ff15adb82b3101306e7658a8c30f1e8f8a9b5bc859c9860938b477d721b8a1`
-(linker map `28421979bb2568a5419d893047f6cd26302bcdf9ebee1084278e1d6dec4e1b50`). The authentic consolidated checkpoint is accepted in
-run `dsh-metal-ok2jck14`; see below.
+Source commit `6f98e9f79d3ce67604c65a794ef4e308136f41c6`; consolidated x86-64
+artifact `ab7cf76bf85253a1535fd2840cbd5a98d877343f09660e1bd2f8bb7e64f5564b`
+(linker map `0d08245d8886accbc54c04ac881d8540c0a2bd2dd98903af73c8937b625f4a7b`). The authentic consolidated checkpoint is accepted in
+run `dsh-metal-jf2potu8`; see below.
 
 | Finding | Resolution |
 | --- | --- |
@@ -83,7 +83,7 @@ run `dsh-metal-ok2jck14`; see below.
 | T06 | The layout collection is terminator-scanned within a bounded extent; one-time admission uses an explicit lifecycle bit, covering zero-element layouts. |
 | T07 | The populated-layout control supplies a valid collection; the cancellation control explicitly attempts cancellation of the published record and verifies capacity remains occupied. |
 | T08 | Native positive and negative prepared-admission controls cover valid admission, repeated link, wrong document, stage, interface and name, duplicate association and synthetic refusal. |
-| T09 | **Remaining:** prepared association storage and matching are still shim-global rather than adapter-owned. |
+| T09 | Resolved: the adapter owns prepared-association documents, their byte lifetimes and stage/interface matching; the shim supplies the reached identity. The T09 artifact reached the authentic checkpoint in run `jf2potu8`. |
 | T10 | Projection is published during texture creation; the destination extent is checked; raw/sampleable lookup internals are consolidated. |
 | T11 | Retired raw digest, shader-index metadata and stale observation comments are removed. |
 
@@ -120,7 +120,7 @@ gated. The corrected artifact still requires an authorized live acceptance run.
 
 ### Authentic consolidated checkpoint
 
-Run `dsh-metal-ok2jck14` (source `080974b1`, artifact `e8ff15ad…`) reached
+Run `dsh-metal-jf2potu8` (source `6f98e9f7`, artifact `ab7cf76b…`) reached
 `_GfxClear` at `0x15ea552` with `status: stopped`,
 `boundary_kind: planned_checkpoint`, `ops_executed: 1`, `checkpoint_reached:
 true`. The 1728x1117 BGRA8 image SHA-256 is
@@ -133,8 +133,9 @@ The prepared association (`d3e347…`) is derived from the retained `28jo5l6w`
 shader sources and program documents; the live runtime matched their stage and
 interface identities exactly. This is an authentic consolidated execution,
 not a fresh observation and not independent qualification. The evidence is
-retained at `$EU4_EVIDENCE_ROOT/research/dsh-metal-ok2jck14/metal-live`
-(report `437021d9…`, witness `7b223e2b…`, verification `d7e24a03…`).
+retained at `$EU4_EVIDENCE_ROOT/research/dsh-metal-jf2potu8/metal-live`
+(report `74e8a953…`, witness `6c16c3b3…`). The prior `ok2jck14`/`e8ff15ad`
+acceptance is superseded by the T09 artifact; its image was identical.
 
 ### Verification
 
@@ -147,23 +148,23 @@ linker map excludes the finite replay path and includes the shared parser.
 Independent renderer qualification from approved validator
 `951c4e458d215de36d9179bde7f1209246809abc` returned `pass`,
 `independent: true`, `focused: false`, with all 14 mandatory cases `exact` for
-candidate `080974b17c0afe0653c582690ae07e2769d8a251`. The receipt is
-`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-authentic-080974b1/qualification.json`,
-SHA-256 `ce94d1de096e0d001baddd4d29a991a405a6061349aa8f4c7ac4a99bdbfd57fb`.
+candidate `6f98e9f79d3ce67604c65a794ef4e308136f41c6`. The receipt is
+`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-t09-6f98e9f7/qualification.json`,
+SHA-256 `cb667c5bd0a2335e7889b7367a2aaa31ac295cc3bcfe6c0aea642e0898738051`.
 This qualification covers the renderer regression corpus; it does not
 independently qualify the live shim, prepared-association closure or an
 authentic checkpoint.
 
 ### Budget
 
-Measured census is **46,408 maintained LOC**, **+1,603** over the intermediate
-E.3b boundary (`44,805`). The T01–T11 corrective adds **354** over the prior
+Measured census is **46,436 maintained LOC**, **+1,631** over the intermediate
+E.3b boundary (`44,805`). The T01–T11/T09 corrective adds **382** over the prior
 consolidation (`46,054`): native positive/negative controls +216, closure
-verifier and tests +148, runtime correctness (net after the engine-name ABI
-correction) −10. The review's **+500** target is missed by **1,103**. The
-additional controls were required by the review; no L17–L24 net saving was
-achieved. The operator temporarily accepted the consolidation and interim
-residual; this does not approve E.3c or a merge.
+verifier and tests +148, runtime and adapter ownership +18. The review's
+**+500** target is missed by **1,131**. The additional controls and adapter
+ownership were required by the review; no L17–L24 net saving was achieved. The
+operator temporarily accepted the consolidation and interim residual; this does
+not approve E.3c or a merge.
 
 Earlier attempts retain the intermediate frontiers and pre-correction
 artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,

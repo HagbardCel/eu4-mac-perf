@@ -410,9 +410,9 @@ its base level; no sampled draw preceded the clear. Exact draw semantics,
 sampler orientation, mip-chain sampling and causal omission remain open.
 
 The consolidated implementation at source commit
-`080974b17c0afe0653c582690ae07e2769d8a251` executed live in run
-`dsh-metal-ok2jck14` with artifact
-`e8ff15adb82b3101306e7658a8c30f1e8f8a9b5bc859c9860938b477d721b8a1`. The
+`6f98e9f79d3ce67604c65a794ef4e308136f41c6` executed live in run
+`dsh-metal-jf2potu8` with artifact
+`ab7cf76bf85253a1535fd2840cbd5a98d877343f09660e1bd2f8bb7e64f5564b`. The
 checkpoint was accepted at `_GfxClear` with a 1728x1117 BGRA8 image whose
 SHA-256 `f76f6c89…f6712e` matches the historical clear. The prepared
 association was derived from the retained `28jo5l6w` shader sources and program
