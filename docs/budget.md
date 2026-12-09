@@ -711,3 +711,12 @@ boundary remains `42,780`.
 The planned `renderer/adapter_metal_common.{h,mm}` extraction was performed
 only for submission and readback. Shader artifact loading remains deferred
 until a shader-dependent path is actually admitted.
+
+Independent qualification of candidate `4b50654a` with approved validator
+`951c4e45` passed all 14 mandatory cases (`independent: true`, `focused:
+false`). Receipt: `$EU4_EVIDENCE_ROOT/qualification/stage-e3b-4b50654a/
+qualification.json`, SHA-256
+`987691e38bc6513778aa75d660deb505a5bc0dded66fd3646d10b486ffe0bb29`. The
+operator approved the +2,025 LOC exception for this corrected intermediate
+implementation only; it does not approve E.3b as complete or further shader
+implementation.

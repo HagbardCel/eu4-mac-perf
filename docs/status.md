@@ -71,12 +71,28 @@ artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,
 to its original artifact.
 
 Measured census is **44,805 maintained LOC**, or **+2,025** over the E.3a
-boundary, and exceeds the E.3b `+330`–`480` estimate and the `500` net change
-threshold. The corrective pass reduced the initial +2,050 by 25 net lines; the remaining growth is the mandated format/range admission and checkpoint controls. The [E.3b census](budget.md#stage-e3b-census) records the
-responsibility split; operator approval for the overrun remains required, and
-the [budget exception](budget.md#stage-e3a-census) remains open and **not
-granted**. The scope and approval decision is tracked in
-[issue #349](https://github.com/HagbardCel/eu4-mac-perf/issues/349).
+boundary. The [E.3b census](budget.md#stage-e3b-census) records the
+responsibility split. On 2026-12-09 the operator approved the **+2,025** LOC
+exception and integration as an explicitly **incomplete** E.3b intermediate
+milestone.
+
+### Intermediate acceptance (2026-12-09)
+
+| Item | Identity |
+| --- | --- |
+| Reviewed candidate | `4b50654a643faef586080e144708254fd1a68be1` |
+| Approved validator | `951c4e458d215de36d9179bde7f1209246809abc` |
+| Independent qualification | `pass`, `independent: true`, `focused: false`; 14/14 mandatory cases `exact` |
+| Receipt | `$EU4_EVIDENCE_ROOT/qualification/stage-e3b-4b50654a/qualification.json`, SHA-256 `987691e38bc6513778aa75d660deb505a5bc0dded66fd3646d10b486ffe0bb29` |
+| Merge commit | `55276af0d38dc929c4d74f4eb96739b56ee585f6` |
+
+The qualification covers the existing renderer regression corpus, not the live
+shim and not an authentic E.3b rendering checkpoint. E.3b remains incomplete:
+the prepared loading-screen shader association, the first engine-originated
+clear or draw through Metal, the payload-verified authentic checkpoint witness,
+and E.3c presentation/frame transition all remain open. The next scientific
+activity is a separately authorized, bounded investigation of the original
+loading-screen shader path.
 
 ## Stage E.3a exclusive live Metal initialization
 
