@@ -730,7 +730,9 @@ PreparedFixture build_prepared_fixture(const std::string &engine_sha,
                                        bool duplicate = false) {
     const std::string vertex = "vertex-source";
     const std::string fragment = "fragment-source";
-    const std::string msl = "// msl\n";
+    // Structural-admission fixture: the parser retains this MSL; the backend
+    // copies it without compiling a pipeline. Compilation is not claimed here.
+    const std::string msl = "// structural msl; not compiled by this control\n";
     const std::string vertex_sha = digest_text(vertex.data(), vertex.size());
     const std::string fragment_sha = digest_text(fragment.data(), fragment.size());
     const std::string msl_sha = digest_text(msl.data(), msl.size());
@@ -1075,7 +1077,6 @@ void control_engine_resource_creation() {
     });
     check(positive_stop == nil, c,
           "the positive prepared admission stopped unexpectedly");
-    std::filesystem::remove_all(positive.root);
 
     if (positive_header != nullptr) {
         NSDictionary *repeat = catch_stop(true, true, true, report_path, [&] {
@@ -1086,9 +1087,12 @@ void control_engine_resource_creation() {
             reinterpret_cast<int (*)(void *, void *)>(link_site->wrapper)(
                 master, positive_header);
         });
-        check(repeat != nil && [repeat[@"boundary"] isEqual:@"_GfxLinkShader"],
-              c, "a repeated prepared link must be refused");
+        check(repeat != nil && [repeat[@"boundary"] isEqual:@"_GfxLinkShader"] &&
+                  [[[repeat[@"events"] lastObject][@"reason"] description]
+                      containsString:@"after link"],
+              c, "a repeated prepared link must be refused because it is already linked");
     }
+    std::filesystem::remove_all(positive.root);
 
     uint8_t negative_record[2 * 0x28] = {};
     std::memcpy(negative_record, positive_record, sizeof negative_record);
@@ -1103,7 +1107,8 @@ void control_engine_resource_creation() {
 
     const std::string zeros(64, '0');
     auto reject_fixture = [&](const PreparedFixture &fixture,
-                              uint8_t *layout_record, const char *what) {
+                              uint8_t *layout_record, const char *what,
+                              const char *reason_text) {
         std::string directory = fixture.root.string();
         NSDictionary *stop = catch_stop(true, true, true, report_path, [&] {
             eu4_live_test_set_witness(master, &slot, init.window, adapter,
@@ -1115,31 +1120,37 @@ void control_engine_resource_creation() {
             reinterpret_cast<int (*)(void *, void *)>(link_site->wrapper)(
                 master, negative_header);
         });
-        check(stop != nil && [stop[@"boundary"] isEqual:@"_GfxLinkShader"],
+        check(stop != nil && [stop[@"boundary"] isEqual:@"_GfxLinkShader"] &&
+                  [[[stop[@"events"] lastObject][@"reason"] description]
+                      containsString:@(reason_text)] &&
+                  read_u32(negative_header, 4) == 0 &&
+                  read_u32(negative_header, 8) == 0 &&
+                  eu4_live_metal_shader_ready(adapter, negative_header),
               c, what);
     };
     PreparedFixture bad_document = build_prepared_fixture(engine_sha, zeros);
     reject_fixture(bad_document, negative_record,
-                   "a wrong prepared document digest must be refused");
+                   "a wrong prepared document digest must be refused", "sha256");
     std::filesystem::remove_all(bad_document.root);
     PreparedFixture bad_stage = build_prepared_fixture(engine_sha, "", zeros);
     reject_fixture(bad_stage, negative_record,
-                   "a wrong prepared stage digest must be refused");
+                   "a wrong prepared stage digest must be refused", "disagrees");
     std::filesystem::remove_all(bad_stage.root);
     PreparedFixture bad_interface = build_prepared_fixture(zeros);
     reject_fixture(bad_interface, negative_record,
-                   "a wrong prepared interface digest must be refused");
+                   "a wrong prepared interface digest must be refused",
+                   "no prepared program matches");
     std::filesystem::remove_all(bad_interface.root);
     std::memcpy(negative_record, positive_record, sizeof negative_record);
     PreparedFixture synthetic = build_prepared_fixture(
         engine_sha, "", "", true, false);
     reject_fixture(synthetic, negative_record,
-                   "a synthetic association must be refused live");
+                   "a synthetic association must be refused live", "synthetic");
     std::filesystem::remove_all(synthetic.root);
     PreparedFixture duplicate = build_prepared_fixture(
         engine_sha, "", "", false, true);
     reject_fixture(duplicate, negative_record,
-                   "a duplicate association must be refused");
+                   "a duplicate association must be refused", "duplicates");
     std::filesystem::remove_all(duplicate.root);
     eu4_live_test_set_state(false, false, false, nullptr);
     gfx_init_teardown(&slot, &init);

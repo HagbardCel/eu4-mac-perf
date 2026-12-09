@@ -1238,10 +1238,17 @@ void wrapper_add_vertex_layout(void *handle, void *shader, const void *elements)
         stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
                 "the shader header is unreadable", ra);
     }
+    const void *header_layout = nullptr;
+    uint32_t header_count = 0;
+    std::memcpy(&header_layout, static_cast<const uint8_t *>(shader) + 0x10,
+                sizeof header_layout);
+    std::memcpy(&header_count, static_cast<const uint8_t *>(shader) + 0x18,
+                sizeof header_count);
     bool populated = false;
     char reason[192] = "";
-    if (eu4_live_metal_shader_layout_state(adapter, shader, &populated, reason,
-                                           sizeof reason) != EU4_OK) {
+    if (eu4_live_metal_shader_layout_state(
+            adapter, shader, header_layout != nullptr || header_count != 0,
+            &populated, reason, sizeof reason) != EU4_OK) {
         stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout", reason, ra);
     }
     if (populated) {
@@ -1352,10 +1359,6 @@ int wrapper_link_shader(void *handle, void *shader) {
         require_active_adapter(rva, "_GfxLinkShader", ra));
     EngineAttributeLayout layout = {};
     char reason[256] = "";
-    if (!eu4_live_metal_shader_ready(adapter, shader)) {
-        stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
-                "link reached without admitted stages or after link", ra);
-    }
     if (!range_readable(shader, 0x78) ||
         !decode_attribute_layout(shader, &layout, reason, sizeof reason)) {
         stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
@@ -1368,16 +1371,10 @@ int wrapper_link_shader(void *handle, void *shader) {
                 sizeof reason) != EU4_OK) {
             stop_ex(StopKind::Boundary, rva, "_GfxLinkShader", reason, ra);
         }
-        const char *vertex_sha = eu4_live_metal_shader_digest(adapter, shader, true);
-        const char *fragment_sha = eu4_live_metal_shader_digest(adapter, shader, false);
-        if (vertex_sha == nullptr || fragment_sha == nullptr) {
-            stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
-                    "the reached shader stages are incomplete", ra);
-        }
         const Eu4MetalProgram *selected = nullptr;
-        if (eu4_live_metal_match_program(
-                adapter, vertex_sha, fragment_sha, layout.canonical_sha256,
-                &selected, reason, sizeof reason) != EU4_OK) {
+        if (eu4_live_metal_match_prepared(
+                adapter, shader, layout.canonical_sha256, &selected, reason,
+                sizeof reason) != EU4_OK) {
             stop_ex(StopKind::Boundary, rva, "_GfxLinkShader", reason, ra);
         }
         for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX;

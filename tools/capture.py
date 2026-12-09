@@ -140,7 +140,7 @@ def _verify_association_closure(root: Path, association_sha256: str) -> dict:
     if association.get("format_version") != 1 or \
             association.get("synthetic") is not False or \
             not isinstance(association.get("programs"), list) or \
-            not association["programs"]:
+            not association["programs"] or len(association["programs"]) > 16:
         raise CaptureError("the prepared association is not a non-synthetic v1 input")
     observation = association.get("observation")
     if not isinstance(observation, dict) or \
@@ -152,7 +152,10 @@ def _verify_association_closure(root: Path, association_sha256: str) -> dict:
         raise CaptureError("the prepared association observation report differs")
     seen = set()
     for entry in association["programs"]:
-        if not isinstance(entry, dict) or not isinstance(entry.get("artifact"), str):
+        if not isinstance(entry, dict) or not isinstance(entry.get("artifact"), str) or \
+                not _digest(entry.get("engine_attributes_sha256")) or \
+                not isinstance(entry.get("storage_uniform_bound"), int) or \
+                entry["storage_uniform_bound"] > 6:
             raise CaptureError("a prepared association entry is invalid")
         document = admitted_output_file(root / entry["artifact"], root)
         if sha256_file(document) != entry.get("document_sha256"):
