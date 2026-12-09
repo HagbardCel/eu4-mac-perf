@@ -63,7 +63,7 @@ The authentic frontier, in reached order, is now:
   at the same location and component width. Numeric GL names are never read.
 - Startup texture formats `9` (`GL_RGB`/`GL_BGR`) and `11`
   (`GL_RGBA8`/`GL_BGRA`) are expanded to BGRA8 under the existing live texture
-  path. The `1024x1024` font atlas carries an 11-level chain; because the
+  path. The `1024x1024` texture carries an 11-level chain; because the
   incremental backend admits single-level 2-D storage only, it is projected to
   its base level and the projection is recorded. No operation sampled that
   resource before the clear.

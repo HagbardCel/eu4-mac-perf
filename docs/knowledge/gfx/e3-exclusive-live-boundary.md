@@ -405,6 +405,6 @@ Cold `capture verify --current` reproduces `accepted_checkpoint`.
 
 This is an integration checkpoint: the default back buffer is undefined before
 the clear, no draw was reached, and the shader/texture admissions are not
-causally qualified. The incremental backend projects the 11-level font atlas to
+causally qualified. The incremental backend projects the 11-level texture to
 its base level; no sampled draw preceded the clear. Exact draw semantics,
 sampler orientation, mip-chain sampling and causal omission remain open.

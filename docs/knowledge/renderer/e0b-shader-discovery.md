@@ -242,7 +242,7 @@ capability byte selects the extension. The shim supplies only that established
 vendor value and traps every other GL string query.
 
 Startup textures use format `9` (`GL_RGB`/`GL_BGR`) and format `11`
-(`GL_RGBA8`/`GL_BGRA`), both expanded to BGRA8. The `1024x1024` font atlas has
+(`GL_RGBA8`/`GL_BGRA`), both expanded to BGRA8. The `1024x1024` texture has
 an 11-level chain; the incremental backend admits single-level 2-D storage, so
 the live path projects it to its base level and records the projection. No
 operation sampled that resource before the clear.
