@@ -750,7 +750,8 @@ PreparedFixture build_prepared_fixture(const std::string &engine_sha,
         "    \"fragment\": {\"source\": \"fragment.metal\", \"entry_point\": \"fragment_main\", " +
         "\"original_sha256\": \"" + fragment_sha + "\", \"msl_sha256\": \"" + msl_sha + "\"}\n" +
         "  },\n" +
-        "  \"attributes\": {\"in_POSITION\": {\"location\": 0, \"components\": 3}},\n" +
+        "  \"attributes\": {\"in_POSITION\": {\"location\": 0, \"components\": 3}, " +
+        "\"in_TEXCOORD0\": {\"location\": 1, \"components\": 2}},\n" +
         "  \"samplers\": []\n" +
         "}\n";
     write_text_file(fixture.root / "program-0" / "program.json", document);
@@ -1012,13 +1013,13 @@ void control_engine_resource_creation() {
     const Eu4LiveSite *link_site = find_site(sites, count, "_GfxLinkShader");
     const std::string vertex_text = "vertex-source";
     const std::string fragment_text = "fragment-source";
-    const std::string position_line = "in_POSITION|0|0|3|5126|0|0|0|0\n";
-    const std::string position_sha = digest_text(position_line.data(),
-                                                position_line.size());
-    const std::string wrong_line = "in_WRONG|0|0|3|5126|0|0|0|0\n";
-    const std::string wrong_sha = digest_text(wrong_line.data(), wrong_line.size());
-    uint8_t positive_record[0x28] = {};
+    const std::string engine_line =
+        "in_POSITION|0|0|3|5126|0|0|0|0\n"
+        "in_TEXCOORD%d|0|1|2|5126|12|0|0|0\n";
+    const std::string engine_sha = digest_text(engine_line.data(), engine_line.size());
+    uint8_t positive_record[2 * 0x28] = {};
     const char *position_name = "in_POSITION";
+    const char *texcoord_name = "in_TEXCOORD%d";
     std::memcpy(positive_record, &position_name, sizeof position_name);
     store_u32(positive_record, 8, 0);
     store_u32(positive_record, 0xc, 0);
@@ -1026,8 +1027,13 @@ void control_engine_resource_creation() {
     store_u32(positive_record, 0x14, 5126);
     store_u32(positive_record, 0x18, 0);
     store_u32(positive_record, 0x1c, 0);
-    positive_record[0x20] = 0;
-    positive_record[0x21] = 0;
+    std::memcpy(positive_record + 0x28, &texcoord_name, sizeof texcoord_name);
+    store_u32(positive_record + 0x28, 8, 0);
+    store_u32(positive_record + 0x28, 0xc, 1);
+    store_u32(positive_record + 0x28, 0x10, 2);
+    store_u32(positive_record + 0x28, 0x14, 5126);
+    store_u32(positive_record + 0x28, 0x18, 12);
+    store_u32(positive_record + 0x28, 0x1c, 0);
     auto make_shader = [&](uint8_t *record) -> uint8_t * {
         auto *header = static_cast<uint8_t *>(
             reinterpret_cast<void *(*)(void *)>(create_shader->wrapper)(master));
@@ -1046,10 +1052,10 @@ void control_engine_resource_creation() {
             return nullptr;
         }
         std::memcpy(header + 0x10, &record, sizeof record);
-        store_u32(header, 0x18, 1);
+        store_u32(header, 0x18, 2);
         return header;
     };
-    PreparedFixture positive = build_prepared_fixture(position_sha);
+    PreparedFixture positive = build_prepared_fixture(engine_sha);
     std::string positive_dir = positive.root.string();
     void *positive_header = nullptr;
     NSDictionary *positive_stop = catch_stop(true, true, true, report_path, [&] {
@@ -1084,7 +1090,7 @@ void control_engine_resource_creation() {
               c, "a repeated prepared link must be refused");
     }
 
-    uint8_t negative_record[0x28] = {};
+    uint8_t negative_record[2 * 0x28] = {};
     std::memcpy(negative_record, positive_record, sizeof negative_record);
     uint8_t *negative_header = nullptr;
     NSDictionary *negative_setup = catch_stop(true, true, true, report_path, [&] {
@@ -1112,11 +1118,11 @@ void control_engine_resource_creation() {
         check(stop != nil && [stop[@"boundary"] isEqual:@"_GfxLinkShader"],
               c, what);
     };
-    PreparedFixture bad_document = build_prepared_fixture(position_sha, zeros);
+    PreparedFixture bad_document = build_prepared_fixture(engine_sha, zeros);
     reject_fixture(bad_document, negative_record,
                    "a wrong prepared document digest must be refused");
     std::filesystem::remove_all(bad_document.root);
-    PreparedFixture bad_stage = build_prepared_fixture(position_sha, "", zeros);
+    PreparedFixture bad_stage = build_prepared_fixture(engine_sha, "", zeros);
     reject_fixture(bad_stage, negative_record,
                    "a wrong prepared stage digest must be refused");
     std::filesystem::remove_all(bad_stage.root);
@@ -1124,20 +1130,14 @@ void control_engine_resource_creation() {
     reject_fixture(bad_interface, negative_record,
                    "a wrong prepared interface digest must be refused");
     std::filesystem::remove_all(bad_interface.root);
-    PreparedFixture bad_name = build_prepared_fixture(wrong_sha);
-    const char *wrong_name = "in_WRONG";
-    std::memcpy(negative_record, &wrong_name, sizeof wrong_name);
-    reject_fixture(bad_name, negative_record,
-                   "a wrong prepared semantic attribute name must be refused");
-    std::filesystem::remove_all(bad_name.root);
     std::memcpy(negative_record, positive_record, sizeof negative_record);
     PreparedFixture synthetic = build_prepared_fixture(
-        position_sha, "", "", true, false);
+        engine_sha, "", "", true, false);
     reject_fixture(synthetic, negative_record,
                    "a synthetic association must be refused live");
     std::filesystem::remove_all(synthetic.root);
     PreparedFixture duplicate = build_prepared_fixture(
-        position_sha, "", "", false, true);
+        engine_sha, "", "", false, true);
     reject_fixture(duplicate, negative_record,
                    "a duplicate association must be refused");
     std::filesystem::remove_all(duplicate.root);

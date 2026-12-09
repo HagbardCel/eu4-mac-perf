@@ -515,7 +515,7 @@ def _metal_live_config(report_path: Path, prepared: dict, directory: Path) -> di
         binding = prepared.get("prepared_programs")
         if isinstance(binding, dict):
             config["prepared_programs_dir"] = binding["directory"]
-            config["prepared_programs_index_sha256"] = binding["index_sha256"]
+            config["prepared_association_sha256"] = binding["association_sha256"]
     return config
 
 

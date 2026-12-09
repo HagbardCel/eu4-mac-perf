@@ -1141,40 +1141,12 @@ bool decode_attribute_layout(const void *shader, EngineAttributeLayout *out,
         std::memcpy(&attribute.slot, record + 0x1c, sizeof attribute.slot);
         attribute.divisor = record[0x20];
         attribute.normalized = record[0x21] != 0;
-        const char *slot = std::strstr(raw_name, "%d");
-        if (slot != nullptr) {
-            for (const char *c = raw_name; *c != '\0'; c++) {
-                if (*c == '%' && c != slot) {
-                    std::snprintf(reason, reason_size,
-                                  "an engine attribute name has an unsupported format");
-                    return false;
-                }
-            }
-            const size_t prefix = static_cast<size_t>(slot - raw_name);
-            const int written = std::snprintf(
-                attribute.name, sizeof attribute.name, "%.*s%u%s",
-                static_cast<int>(prefix), raw_name, attribute.index, slot + 2);
-            if (prefix >= sizeof attribute.name || written < 0 ||
-                static_cast<size_t>(written) >= sizeof attribute.name) {
-                std::snprintf(reason, reason_size,
-                              "an engine attribute name expansion was truncated");
-                return false;
-            }
-        } else {
-            if (std::strchr(raw_name, '%') != nullptr) {
-                std::snprintf(reason, reason_size,
-                              "an engine attribute name has an unsupported format");
-                return false;
-            }
-            std::snprintf(attribute.name, sizeof attribute.name, "%s", raw_name);
-        }
-        for (size_t j = 0; j < i; j++) {
-            if (std::strcmp(out->records[j].name, attribute.name) == 0) {
-                std::snprintf(reason, reason_size,
-                              "two engine attributes share one name");
-                return false;
-            }
-        }
+        /* The engine link name is a format string, not the translated source
+         * semantic name (for example in_TEXCOORD%d versus in_TEXCOORD0). The
+         * retained record does not carry the format argument, and several
+         * locations legitimately share the same format string. Preserve the
+         * raw name; location and components are the established ABI identity. */
+        std::snprintf(attribute.name, sizeof attribute.name, "%s", raw_name);
         if (attribute.name[0] == '\0' ||
             attribute.location > EU4_METAL_MAX_BUFFER_INDEX ||
             attribute.components == 0 || attribute.components > 4 ||
@@ -1542,7 +1514,6 @@ int wrapper_link_shader(void *handle, void *shader) {
             for (size_t i = 0; i < layout.count; i++) {
                 const EngineAttribute &record = layout.records[i];
                 if (record.location == location &&
-                    std::strcmp(record.name, required->name) == 0 &&
                     record.components >= required->components) {
                     matched = true;
                     break;
