@@ -794,7 +794,8 @@ runtime or its controls. The specialized research pipeline has already been
 retired; further reduction would reduce the live shader capability or weaken
 the required controls, which requires operator authorization. The operator
 temporarily accepted the consolidation plan and interim residual on
-2026-12-09; this census does not treat the overrun as finally approved.
+2026-12-09; that interim note is superseded by the final E.3b approval recorded
+in the final census below.
 
 ## Stage E.3b T01–T11 corrective census
 
@@ -825,9 +826,14 @@ previous consolidation (`46,054`):
 The review's **+500** target remains missed by **1,279 lines**. The added
 controls and ownership work were required by T01–T11/T09/U01–U10/V01–V06; no
 L17–L24 net saving was achieved. The final authentic run `dsh-metal-08_85t3f` applies to `31fbbc9b`; the
-previous `jf2potu8` run is retained as historical evidence. The operator
-temporarily accepted the consolidation and interim residual; this census does
-not treat the overrun as finally approved.
+previous `jf2potu8` run is retained as historical evidence.
+
+**Operator budget approval (2026-12-09):** the E.3b residual budget exception is
+granted for this exact implementation and scope: **46,584 maintained LOC**,
+**+1,779** over `44,805`, and **+530** over the consolidation baseline. It does
+not establish a new baseline for unrestricted future expansion; a separate
+repository-wide reuse-and-retirement work order is required before substantial
+E.3c expansion. Merge and E.3c authorization remain separate operator decisions.
 
 ### Live-runtime responsibility estimate (+973)
 

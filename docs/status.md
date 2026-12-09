@@ -242,8 +242,9 @@ E.3b boundary (`44,805`). The T01–T11/T09/U/V pass adds **530** over the prior
 consolidation (`46,054`): native controls +271, closure verifier/tests +200,
 runtime/adapter ownership and final controls +59. The review's **+500** target
 is missed by **1,279**. The additional controls and ownership work were
-required; no L17–L24 net saving was achieved. The operator temporarily accepted
-the consolidation and interim residual; this does not approve E.3c or a merge.
+required; no L17–L24 net saving was achieved. The operator granted the E.3b
+residual budget exception for this exact implementation and scope on
+2026-12-09. Merge and E.3c remain separate operator decisions.
 
 Earlier attempts retain the intermediate frontiers and pre-correction
 artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,
