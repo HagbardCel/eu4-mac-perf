@@ -714,6 +714,30 @@ The planned `renderer/adapter_metal_common.{h,mm}` extraction was performed
 only for submission and readback. Shader artifact loading remains deferred
 until a shader-dependent path is actually admitted.
 
+## Stage E.3b completion census
+
+Measured against the intermediate E.3b boundary (`44,805`) after the accepted
+loading-screen checkpoint. The shared program parser was moved from
+`renderer/adapter_metal.mm` into `renderer/adapter_metal_common.{h,mm}`; moved
+lines are not a saving.
+
+| Responsibility | Files | Net |
+| --- | --- | ---: |
+| Live shim: shader capture/admission, prepared index, texture formats/mips, observation | `renderer/live/eu4_metal_live.mm` | +572 |
+| Acquisition protocol: prepared index binding, observation selection, shared parser extraction | `tools/capture.py`, `renderer/adapter_metal_common.{h,mm}`, `renderer/adapter_metal.mm` | +116 |
+| Shared process owner: prepared index/observation forwarding | `tools/original_process.py` | +7 |
+| Tests: inventory expectation | `tests/test_live.py` | 0 |
+| **Total** | | **+695** |
+
+The resulting census is **45,500 maintained LOC**. The completion change is
+**+695** over the already-approved intermediate E.3b boundary and therefore
+exceeds the `500`-line net-change threshold in `AGENTS.md` §8 again. Operator
+approval is required for this further overrun. The E.3b plan estimated
+`+330`–`480`; the additional growth is the prepared-program index, shader
+observation/capture, texture-format and mip admission, and the shared parser
+extraction. Native control sources are unchanged in net size; the Python live
+inventory expectation moved from `113` to `111` rows.
+
 Independent qualification of candidate `4b50654a` with approved validator
 `951c4e45` passed all 14 mandatory cases (`independent: true`, `focused:
 false`). Receipt: `$EU4_EVIDENCE_ROOT/qualification/stage-e3b-4b50654a/

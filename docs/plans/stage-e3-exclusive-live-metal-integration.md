@@ -1,21 +1,20 @@
 # Stage E.3 — Exclusive Live Metal Integration (E.3a / E.3b / E.3c)
 
 **Status:** Proposed stage plan; requires explicit operator authorization for implementation and for a bounded live EU4 session under `AGENTS.md` §12 (autonomous experiments permitted within an authorized session and scope; no automatic extension).  
-**Implementation status (2026-12-08):** E.3a is accepted. E.3b's corrected
-seam, lazy default target, integration checkpoint and shared submission/readback
-are implemented and pass the native and Python controls. Authorized bounded
-live sessions reached the first shader-dependent effect path
-(`_GfxBuildAndAddVertexShader`); no clear or draw was reached, so authentic
-checkpoint acceptance remains open on a verified prepared association for that
-effect. Scope and budget decision: issue #349. See
+**Implementation status (2026-12-09):** E.3a is accepted. E.3b's authentic
+integration checkpoint is accepted: the final x86-64 artifact reached the first
+engine-originated clear of the undefined default back buffer through the Metal
+backend after admitting the loading-screen shader path from a digest-bound
+prepared program index. No draw was reached, so causal rendering qualification
+and E.3c presentation remain open. See
 [status.md](../status.md#stage-e3b-first-engine-driven-boundary-checkpoint).
 
 The immediate admitted experiment is the **first full clear of the undefined
 default back buffer**, retained as an integration checkpoint. Draw checkpoints,
 offscreen targets, arbitrary match ordinals and causal omission are deliberately
-deferred until an authentic consumer requires them. None of those deferrals
-completes E.3b: an authentic engine-originated clear or draw checkpoint remains
-the completion requirement.
+deferred until an authentic consumer requires them. The accepted integration
+clear completes E.3b's boundary requirement; a causally qualified draw
+checkpoint and E.3c presentation remain deferred.
 
 The §2.4 prepared shader association and its `uniform_bound` of one belong to
 the retained offscreen producer/confirmation evidence. They are **not** assumed

@@ -188,7 +188,7 @@ class LiveMetalTests(unittest.TestCase):
 
         inventory = subprocess.run([str(exe), "--inventory", str(dylib)],
                                    capture_output=True, text=True, timeout=30)
-        self.assertEqual((inventory.returncode, inventory.stdout), (0, "113 69 44 0\n"),
+        self.assertEqual((inventory.returncode, inventory.stdout), (0, "111 67 44 0\n"),
                          inventory.stderr)
 
         cfg, exe_sha = scratch / "req.json", sha256_file(exe)

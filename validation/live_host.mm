@@ -480,8 +480,8 @@ void control_site_table_guards_and_hardening() {
     };
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 113 && repl == 21 && dest == 3 && call == 2 && guard == 43 && trap == 44 && all_present,
-          c, "113-row site table counts or required R1 entries mismatch");
+    check(count == 111 && repl == 24 && dest == 3 && call == 2 && guard == 38 && trap == 44 && all_present,
+          c, "111-row site table counts or required R1 entries mismatch");
 
     char rpath[] = "/tmp/eu4-live-host-report-XXXXXX";
     int fd = mkstemp(rpath);

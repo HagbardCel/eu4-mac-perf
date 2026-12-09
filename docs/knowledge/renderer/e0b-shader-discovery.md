@@ -206,6 +206,52 @@ discriminating controls in the qualified path. Trusted fixtures supply
 raw inputs. Both paths converge before effective-uniform selection,
 canonical draw construction and post-encoding state commit.
 
+## Loading-screen startup effect (E.3b acceptance)
+
+The first authentic live frontier after exclusive-Metal takeover is
+`CEU3Graphics::LoadLoadingScreens` -> `CreateEffectFromFileNew`. The reached
+startup sequence creates seven stage pairs (five unique digest pairs) before the
+first `_GfxClear`:
+
+| Stage pair | Vertex SHA-256 | Fragment SHA-256 |
+| --- | --- | --- |
+| 0, 1 | `6fd4571850c84f4f2bca5b5a4e59d08937a4921c7f6e51a3a9544ae99257d5c7` | `8ce8faade4834e09f9536c98d41d09bf9c2a5836ad1b68c8bfec104ef5005376` |
+| 2, 3 | `8434bf50354d0937dcc51ca19e464fd56be7007e714592a0fb7b2058704ff24b` | `a343df2219486fc9eb215ca63b6a9b343aed29e0c463df2c36bc68ca80588ba5` |
+| 4 | `4b61a48934c80c5252ee8facf3b6b86e5f5cc548b0b6c575bade7bc929eeb82b` | `21b15ee195c1b7cb4b3bef6cf7fb6bddaa2c3337bfa87e4c07dcbad11f8a037c` |
+| 5 | `4b61a48934c80c5252ee8facf3b6b86e5f5cc548b0b6c575bade7bc929eeb82b` | `654a1a1455df84b9f3d1d9f920e98384dfa6edc202ce8e43813ced1220299687` |
+| 6 | `4b61a48934c80c5252ee8facf3b6b86e5f5cc548b0b6c575bade7bc929eeb82b` | `800ac9e9f675b6c31285d74270e9a58abb1b7b31c29891f0fcf5483515e8226f` |
+
+The observation is retained at
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-28jo5l6w/metal-live` (report SHA-256
+`05779f44b9fa69843a49e6247bde13513b799efd2f57e544d1c8f3292d20f361`), with
+the exact sources and engine attribute-link records under `shader-0` through
+`shader-6`. Offline translation produced the prepared program index
+`.../prepared-programs/index.json` (SHA-256
+`259a6e62ece71e15a0acd6b6c4d95fd12c166019f57a625e3bf151560eb7df14`). The live
+run binds that index by digest and admits a link only when one prepared
+artifact's stage digests and attribute locations/components match the reached
+engine inputs.
+
+The first effect declares `in_POSITION` (location 0, three supplied
+components), `in_TEXCOORD0` (location 1, two), `in_PDX_COLOR` (location 2,
+four, unsigned-byte normalized), one vertex-stage `UNIFORM0[4]` ordinary
+uniform and one fragment-stage `tex0` sampler at unit 0. `BuildGLSL` reads
+`glGetString(GL_VENDOR)` to choose `GL_ARB_shader_texture_lod` versus
+`NO_SHADER_TEXTURE_LOD`; the retained context reports `Apple`, and the init
+capability byte selects the extension. The shim supplies only that established
+vendor value and traps every other GL string query.
+
+Startup textures use format `9` (`GL_RGB`/`GL_BGR`) and format `11`
+(`GL_RGBA8`/`GL_BGRA`), both expanded to BGRA8. The `1024x1024` font atlas has
+an 11-level chain; the incremental backend admits single-level 2-D storage, so
+the live path projects it to its base level and records the projection. No
+operation sampled that resource before the clear.
+
+The accepted checkpoint at `_GfxClear` is an **integration checkpoint**: the
+default back buffer is undefined before the clear, no draw was reached, and the
+shader/texture admissions are not causally qualified. Exact draw semantics,
+sampler orientation, mip-chain sampling and causal omission remain open.
+
 ## Verification and remaining boundary
 
 The existing translator schema and tools were reused. The probe ran each

@@ -328,7 +328,7 @@ identities, the reached `_GfxClear` boundary, the canonical operation, the
 target extent, the retained image digest and the pre-operation undefined
 attachments. Host controls exercise the seam on ARM64 and x86-64.
 
-## Authentic E.3b live frontier
+## Authentic E.3b live frontier and accepted checkpoint
 
 Operator-authorized bounded sessions under the §12 BetterDisplay procedure
 advanced the exclusive-Metal frontier from the accepted E.3a initialization to
@@ -350,6 +350,10 @@ stopping on the next guarded entry:
 | `_GfxCreateSampler` | `0x15ecf12` | `0x15120c5` `CreateSamplers` | `dsh-metal-h_m98ule` |
 | `_GfxCreateShader` | `0x15eae97` | `0x1511e8d` `CreateEffectFromFileNew` | `dsh-metal-t6feeb6e` |
 | `_GfxBuildAndAddVertexShader` | `0x15eb352` | `0x1511eba` `CreateEffectFromFileNew` | `dsh-metal-wtcm5wul` (checkpoint request) |
+| `_GfxAddVertexShader` | `0x15eafae` | `0x1511eba` `CreateEffectFromFileNew` | `dsh-metal-28jo5l6w` |
+| `_GfxAddPixelShader` | `0x15eb425` | `0x1511f18` `CreateEffectFromFileNew` | `dsh-metal-28jo5l6w` |
+| `_GfxLinkShader` | `0x15eb884` | `0x1511f76` `CreateEffectFromFileNew` | `dsh-metal-28jo5l6w` |
+| `_GfxClear` | `0x15ea552` | `0xedfbef` `CEU3Graphics::LoadLoadingScreens` | `dsh-metal-4rue2oby` |
 
 The accepted continuation observation is
 `$EU4_EVIDENCE_ROOT/research/dsh-metal-jvs7bxgt/metal-live`: native report
@@ -382,11 +386,25 @@ Metal resource. This is a scoped live storage reconstruction, not evidence
 that RGB24 sampling is qualified. Descriptor extents and the payload byte
 count are validated with 64-bit arithmetic before conversion.
 
-**Blocked checkpoint:** the first reached operation is
-`CreateEffectFromFileNew` -> `_GfxBuildAndAddVertexShader`, which generates
-GLSL through the engine's `BuildGLSL`. The E.0b witness covers the offscreen
-producer and confirmation pair, not this loading-screen effect, so no verified
-source/artifact association exists. The seam therefore stops at the guarded
-stage-add boundary instead of inventing an association. No engine-originated
-`_GfxClear` or `_GfxDraw` was reached; no checkpoint image or witness exists.
-E.3b live checkpoint acceptance remains open.
+**Accepted checkpoint:** the loading-screen shader path is admitted from a
+digest-bound prepared program index. Seven reached stage pairs (five unique)
+and their engine attribute-link layouts were retained at
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-28jo5l6w/metal-live`; the prepared index
+SHA-256 is
+`259a6e62ece71e15a0acd6b6c4d95fd12c166019f57a625e3bf151560eb7df14`. The live
+run at `$EU4_EVIDENCE_ROOT/research/dsh-metal-4rue2oby/metal-live` reached and
+retained the first full default-target clear in
+`CEU3Graphics::LoadLoadingScreens` (`_GfxClear` `0x15ea552`, caller
+`0xedfbef`). The native report SHA-256 is
+`21266fa0baf8faa278210c346db08513abf42af2543494a011e6e50f0716b1fd`, the
+`1728x1117` BGRA8 image SHA-256 is
+`f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e`, and the
+witness SHA-256 is
+`0c162047adea87d33d0ba3958361af2ad4414bf52b05031c2f87478ea483103d`.
+Cold `capture verify --current` reproduces `accepted_checkpoint`.
+
+This is an integration checkpoint: the default back buffer is undefined before
+the clear, no draw was reached, and the shader/texture admissions are not
+causally qualified. The incremental backend projects the 11-level font atlas to
+its base level; no sampled draw preceded the clear. Exact draw semantics,
+sampler orientation, mip-chain sampling and causal omission remain open.

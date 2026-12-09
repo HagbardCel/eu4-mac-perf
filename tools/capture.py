@@ -63,6 +63,8 @@ def _bounded(name: str, value: int, low: int, high: int) -> int:
 def prepare(out: Path | str, *, executable: Path | str | None = None,
             library: Path | str | None = None, require_target: bool = False,
             metal: bool = False, checkpoint: bool = False,
+            prepared_programs: Path | str | None = None,
+            uniform_bound: int = 6, shader_observation: bool = False,
             **selectors: int | None) -> dict:
     destination = admit_output(out)
     pinned = target()
@@ -90,6 +92,26 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
             "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
             "selection": selection,
         }
+        if shader_observation:
+            if not checkpoint:
+                raise CaptureError("shader observation requires the checkpoint selection")
+            request["shader_observation"] = True
+        if prepared_programs is not None:
+            if not checkpoint:
+                raise CaptureError("a prepared program index requires the checkpoint selection")
+            if shader_observation:
+                raise CaptureError("shader observation cannot bind prepared programs")
+            root = Path(prepared_programs).expanduser().resolve()
+            index = root / "index.json"
+            if not root.is_dir() or not index.is_file():
+                raise CaptureError(f"prepared program index {root} has no index.json")
+            if not 1 <= uniform_bound <= 6:
+                raise CaptureError("uniform_bound must be from 1 to 6")
+            request["prepared_programs"] = {
+                "directory": str(root),
+                "index_sha256": sha256_file(index),
+                "uniform_bound": uniform_bound,
+            }
     else:
         if unknown := selectors.keys() - SELECTORS.keys():
             raise CaptureError(f"unknown capture selectors: {sorted(unknown)}")
@@ -281,6 +303,15 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             if config.get("checkpoint") is not True or \
                     config.get("checkpoint_out_dir") != str(directory):
                 problems.append("metal-live-config.json checkpoint binding differs from the request")
+            prepared = request.get("prepared_programs")
+            if prepared is not None and (
+                    config.get("prepared_programs_dir") != prepared["directory"] or
+                    config.get("prepared_programs_index_sha256") != prepared["index_sha256"] or
+                    config.get("uniform_bound") != prepared["uniform_bound"]):
+                problems.append("metal-live-config.json prepared program binding differs from the request")
+            if request.get("shader_observation") is True and \
+                    config.get("shader_observation") is not True:
+                problems.append("metal-live-config.json shader observation binding differs from the request")
         launch = json.loads(admitted_output_file(directory / "launch-receipt.json", directory).read_bytes())
         if not isinstance(launch, dict):
             raise ValueError("launch-receipt.json is not an object")
@@ -361,6 +392,24 @@ def _verify_request(request: dict, problems: list[str], current: bool) -> None:
             problems.append("the request mode is not supported")
         elif not _metal_selection_ok(request.get("selection")):
             problems.append("metal-live request selection is not an admitted initialization or checkpoint selection")
+        prepared = request.get("prepared_programs")
+        if prepared is not None:
+            if not isinstance(prepared, dict) or set(prepared) != {
+                    "directory", "index_sha256", "uniform_bound"} or \
+                    not isinstance(prepared.get("directory"), str) or \
+                    not prepared["directory"] or \
+                    not _digest(prepared.get("index_sha256")) or \
+                    type(prepared.get("uniform_bound")) is not int or \
+                    not 1 <= prepared["uniform_bound"] <= 6:
+                problems.append("the prepared program binding is malformed")
+            else:
+                index = Path(prepared["directory"]) / "index.json"
+                try:
+                    actual = sha256_file(index)
+                except OSError:
+                    actual = None
+                if actual != prepared["index_sha256"]:
+                    problems.append("the prepared program index does not match its digest")
         return
     selection = _mapping(request.get("selection"), "request selection", problems)
     if selector_problem := _selection_problem(selection):
@@ -1020,6 +1069,12 @@ def main(argv: list[str] | None = None) -> int:
                                 help="prepare a bounded exclusive-Metal launch request")
     prepare_parser.add_argument("--checkpoint", choices=("clear",),
                                 help="reach the first full default-target clear and retain its checkpoint")
+    prepare_parser.add_argument("--prepared-programs", type=Path,
+                                help="bind a prepared program index to the Metal checkpoint")
+    prepare_parser.add_argument("--uniform-bound", type=int, default=6,
+                                help="ordinary-uniform member bound of the prepared program")
+    prepare_parser.add_argument("--observe-shaders", action="store_true",
+                                help="retain every reached stage pair and link layout before the first clear")
     acquire_parser = commands.add_parser("acquire", help="run a prepared request with operator bindings")
     acquire_parser.add_argument("request", type=Path)
     acquire_parser.add_argument("operator", type=json.loads)
@@ -1040,6 +1095,9 @@ def main(argv: list[str] | None = None) -> int:
                              library=arguments.library, require_target=arguments.require_target,
                              metal=arguments.metal,
                              checkpoint=arguments.checkpoint is not None,
+                             prepared_programs=arguments.prepared_programs,
+                             uniform_bound=arguments.uniform_bound,
+                             shader_observation=arguments.observe_shaders,
                              **{key: getattr(arguments, key) for key in SELECTORS})
             accepted = True
         elif arguments.command == "acquire":
