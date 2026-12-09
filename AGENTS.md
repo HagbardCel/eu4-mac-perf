@@ -20,6 +20,27 @@ Reconstructed OpenGL is authoritative only within its independently qualified sc
 
 Production Metal must not depend on OpenGL/Metal interoperability.
 
+### Reconstruction loop
+
+The permanent order of work is:
+
+1. Investigate the original EU4 behaviour.
+2. Reconstruct the function or capability in OpenGL.
+3. Establish functional equivalence in an authentic live EU4 run using reconstructed OpenGL.
+4. Implement or reuse the corresponding Metal capability.
+5. Establish correctness in an authentic live EU4 run using exclusive Metal.
+6. Retain differential evidence and protect existing capabilities through independent regression qualification.
+7. Advance autonomously to the next load-bearing capability.
+
+The three execution configurations are O (original EU4 and original OpenGL),
+G (authentic EU4 with selected reconstructed OpenGL functions) and M (authentic
+EU4 with exclusive reconstructed Metal). Live reconstructed OpenGL may use
+narrowly scoped hybrid substitution, but a replaced function must not delegate
+the behaviour it claims to have reconstructed to the original implementation,
+and compatible ownership must be demonstrated. The detailed architecture and
+handover order are in [docs/architecture.md](docs/architecture.md) and
+[docs/plans/autonomous-reconstruction-handover.md](docs/plans/autonomous-reconstruction-handover.md).
+
 The purpose of this repository is scientific progress and a maintainable renderer, not the development of infrastructure for its own sake.
 
 ## 2. Simplicity is a functional requirement

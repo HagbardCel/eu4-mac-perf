@@ -1,5 +1,12 @@
 # Stage E.4 & Phase F — Demand-Driven Scope Expansion and Evidence-Based Acceptance
 
+**A0 ownership note (2026-12-09):** E.4/Phase F acceptance requirements —
+three-way original/reconstructed-GL/Metal correspondence, incomplete-evidence
+handling and the representative coverage matrix — are unchanged. Development is
+now sequenced by [the autonomous reconstruction handover](autonomous-reconstruction-handover.md)
+(A1–A5); E.4 capability slices are selected at A4/A5 entry points rather than as
+a separate infrastructure campaign.
+
 **Status:** Proposed stage plan; requires operator approval for each demand-driven E.4 slice and for any Phase F acceptance claim.  
 **Depends on:** Stage E.3 (with any capability needed for E.3b/E.3c pulled forward on demand) and parallel P1 `262`/`346` only when a claimed menu scope requires them.  
 **Unblocks:** Step 2 (measurement-driven Metal optimization on pinned faithful scopes).

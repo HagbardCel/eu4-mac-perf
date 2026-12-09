@@ -4,6 +4,117 @@ Functional status of the current repository. Evidence tiers, qualification
 scope and limitations are stated once here; other documents link to this
 section.
 
+## A0 baseline and autonomous reconstruction preparation (2026-12-09)
+
+A0 is a documentation, recovery and handover stage. It did not modify renderer
+source, scientific tools, tests, build configuration, DSH integration or
+evidence, and it did not launch EU4 or start a live session. The maintained
+source census is unchanged at **46,624**; see
+[budget.md](budget.md#a0-baseline-and-reuse--retirement-audit).
+
+### PR #353 integration
+
+[PR #353](https://github.com/HagbardCel/eu4-mac-perf/pull/353) was merged into
+`redevelopment` as `eeafd46e58a4071e87fcc5d6b1e3b959a5c6c59d` with a normal
+merge commit and a matched head (`c7d4bbda`). The accepted implementation, its
+deployment artifact and its authentic evidence are preserved unchanged.
+
+| Record | Identity |
+| --- | --- |
+| Merge commit | `eeafd46e58a4071e87fcc5d6b1e3b959a5c6c59d` |
+| Accepted source | `5aa9c4b15461e951c6a83bda3babf09d296e12e7` |
+| Final PR head | `c7d4bbda10c5955ed2a310e217196bef898cc9a5` |
+| x86-64 deployment dylib | `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8` |
+| Linker map | `cab464ad39a02067a89ec75685358a58df9eac814e61c4110ede5a60c5191feb` |
+| Authentic acquisition | `$EU4_EVIDENCE_ROOT/research/dsh-metal-08_85t3f/metal-live` |
+| Checkpoint image | `f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e` |
+| Native report | `466714c8006cce4864082e1141fa75790363cfc0e32d8e544776c74bc1179c40` |
+| Checkpoint witness | `ec9e18023a0154be337c0852e7ebfcce332453749db485c03be271949b026dbd` |
+| Approved validator | `951c4e458d215de36d9179bde7f1209246809abc` |
+| Qualification receipt | `05ba2fbfd5f91c06fa491c2308e06194cb1318cc8680d9b6ac3eca795c6ae64b` |
+
+The final verification-only cleanup (`c7d4bbda`) adds **40** maintained lines:
+association-verifier robustness **+10**, one native control discriminator
+**+1**, malformed-input Python controls **+29**. The operator acknowledged the
+delta in the A0 work order; it does not change the accepted artifact, renderer
+source closure or authentic receipt.
+
+**Preserved scientific scope:** exclusive Metal initialization, the
+engine-originated loading-screen clear through the Metal backend, structural
+prepared-shader admission, texture/GL/layout admission and the retained
+checkpoint witness. It does **not** establish causal draw correctness,
+translated-shader semantic equivalence, full mip-chain sampling, authentic draw
+execution or E.3c presentation.
+
+### Historical review findings reconciled at the merged head
+
+The automated review at `112580f8` raised three findings. They were rechecked
+against the current implementation and its controls, not accepted from the PR
+description.
+
+| Finding | Disposition at `c7d4bbda` |
+| --- | --- |
+| Prepared program contents must be bound to the retained association identity | **Resolved.** `66ad3bec` introduced the association closure; `8d5609ae` added per-program `document_sha256` and per-stage original/MSL digests; `5aa9c4b1` corrected admission order and failure classification; `c7d4bbda` hardened integer and uniform-member shapes. `_verify_association_closure` re-verifies the document, stage bytes and observation report, and the native `eu4_metal_load_program_file` checks the document digest and both stage identities before admission. Controls: `tests/test_capture.py` `PreparedAssociationClosureTests` (document/stage/observation/absolute-path/format mutations) and the native prepared-admission controls. |
+| Shader stages must belong to their engine header, rejecting interleaving, missing stages and stale reuse | **Resolved.** `66ad3bec` moved stage ownership onto a per-header record; `9ca942eb` made the adapter own the prepared associations; `5aa9c4b1` restored admission order. `eu4_live_metal_shader_add_stage` rejects an unregistered header, a duplicate stage and a post-link stage; `eu4_live_metal_shader_ready` requires both stages and refuses linked records; `eu4_live_metal_match_prepared` matches only that header's stage digests and engine-attribute identity. Controls: `validation/live_host.mm` native admission/ordering controls. |
+| The E.3b source-budget overrun must be explicitly approved | **Resolved.** `e64aae37` records the operator approval for the exact implementation and scope (46,584 maintained LOC) in [budget.md](budget.md#stage-e3b-t01t11-corrective-census). It does not approve E.3a or future expansion. |
+
+### Frozen baseline
+
+| Baseline record | Identity |
+| --- | --- |
+| Integrated `redevelopment` | `eeafd46e58a4071e87fcc5d6b1e3b959a5c6c59d` |
+| `origin/main` | `c95a8e9c47e353749ba87438cf6fc7158c8177fe` (ancestor of redevelopment) |
+| Pinned historical implementation | `23e8b99c79231fe5b9de7844d152edcbfd51bc9a` |
+| Original EU4 executable | `b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d` (x86_64 Mach-O) |
+| Live deployment | x86-64 dylib above, under Rosetta on arm64 macOS `26A434` |
+| Maintained source census | **46,624** physical LOC (tests 11,805) |
+| Independent qualification | 14/14 mandatory cases `exact`, `pass`, `independent: true`, `focused: false` |
+| Compiler / SDK | Apple clang `fc5e3cbb…` (`clang`/`clang++`), ld `7f7041b1…`, macOS SDK `27.2` (`82165b15…`) |
+| Shader translation toolchain | glslang 16.7.0 (`dad48eaf…`), spirv-cross / spirv-tools 1.4.363.0 (`d9dc197f…`), Python 3.14.11 (`2af2cd8c…`) |
+
+The census is a maintained repository measurement. It is not the deployed
+runtime closure: the live dylib's linker map (`cab464ad`) defines that closure
+and excludes the finite replay path. The independent validator compiles its own
+host, adapter and workload contract from `951c4e45`; its trust therefore rests
+on the validator revision, not on the candidate's repository total.
+
+### Execution configurations
+
+| Configuration | State | Evidence |
+| --- | --- | --- |
+| **O** — original EU4 with original OpenGL | Implemented | `tools/capture/` interposer; `offscreen-isolated-capture` and retained original collections |
+| **G** — authentic EU4 with reconstructed OpenGL functions | **Not implemented** | `renderer/gl/backend.c` is reached only through the offline `eu4-gl-host`; `tools/capture.py`/`dsh/run.py` admit `gl` (original capture) and `metal-live`, not a reconstructed-GL deployment |
+| **M** — authentic EU4 with exclusive reconstructed Metal | Implemented to the integration clear | E.3b evidence above; no draw, resolve or presentation |
+
+**Confirmed autonomy blockers** (verified against source, not assumed):
+
+1. A bounded DSH session binds exactly one live capture mode and one
+   `(library path, SHA-256)` identity at launch (`dsh/run.py`
+   `--live-capture-lib`/`--live-capture-mode`; `dsh/plugin/tools.js`
+   `eu4_capture`). `tools/capture.py:_acquire` re-hashes the bound files and
+   refuses a changed request. A rebuilt candidate or a second configuration
+   requires a new launch and authorization.
+2. No live reconstructed-GL configuration exists; there is no GL live shim,
+   patch table or GL live adapter.
+3. The live Metal checkpoint witness is not shaped as an observation manifest:
+   it carries no `input_sha256`, operation or target correspondence, so the
+   existing ordered comparator cannot join an original observation to it.
+4. E.3c presentation and frame continuity are absent; no draw is reached.
+
+### A0 handover
+
+The recovery inventory is
+[knowledge/historical_coverage.md](knowledge/historical_coverage.md#a0-historical-capability-recovery-inventory-2026-12-09).
+The permanent OpenGL-first methodology and owners are in
+[architecture.md](architecture.md#reconstruction-methodology).
+The prioritized A1–A5 backlog is
+[plans/autonomous-reconstruction-handover.md](plans/autonomous-reconstruction-handover.md).
+
+The E.3a budget exception remains **outstanding and not granted**. The E.3b
+approval applies only to the 46,584-line implementation and scope recorded in
+[budget.md](budget.md#stage-e3b-t01t11-corrective-census); it does not approve
+E.3a, E.3c or broad new expansion.
+
 ## Stage E.3b first engine-driven boundary checkpoint
 
 ### Historical authentic observation
@@ -145,7 +256,7 @@ authorization.
 | U06 | Prepared association is immutable over the adapter lifetime; explicit clearing is test-only/shutdown/rollback. |
 | U07 | Prepared storage uses the bounded reservation policy and is published only after complete admission. |
 | U08 | Original layout-header offsets are interpreted in the engine seam; the adapter keeps only the lifecycle bit. |
-| U09 | Shader readiness, stage identity and prepared matching are one adapter operation; `shader_digest` and the public match function are removed. |
+| U09 | Shader readiness, stage identity and prepared matching are one adapter operation; the prepared match operation remains the one admission path. The raw `shader_digest` accessor is retained but has no caller (A0 finding; a bounded contraction candidate). |
 | U10 | The final identity table below records complete identities and distinguishes the accepted artifact from the unconfirmed candidate. |
 
 ### V01–V06 final bounded correction (2026-12-09)

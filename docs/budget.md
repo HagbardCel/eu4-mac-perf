@@ -873,3 +873,84 @@ qualification.json`, SHA-256
 operator approved the +2,025 LOC exception for this corrected intermediate
 implementation only; it does not approve E.3b as complete or further shader
 implementation.
+
+## A0 baseline and reuse / retirement audit
+
+Measured at the integrated baseline `eeafd46e` (PR #353 merge). The census uses
+the unchanged grouped definition in
+[Reproducing the census](#reproducing-the-census); no accounting methodology
+changed.
+
+| Responsibility | LOC |
+| --- | ---: |
+| Canonical workload contract | 3,692 |
+| OpenGL backend | 1,917 |
+| Metal backend | 4,432 |
+| Engine reconstruction | 1,661 |
+| Acquisition, adapters and replay | 6,025 |
+| Independent qualification | 5,868 |
+| Static reverse engineering | 2,611 |
+| Shader translation | 1,303 |
+| Native agent integration | 1,036 |
+| Shared enabling primitives | 2,457 |
+| Build and configuration | 201 |
+| Tests | 11,805 |
+| **Maintained total** | **46,624** |
+
+This total reconciles with the approved E.3b implementation (46,584) plus the
+40 verification-only W01/W02 lines acknowledged by the operator. A0 itself adds
+**0 net maintained LOC**: it changes documentation only, and this section is
+outside the census.
+
+### Separate measurements (do not conflate)
+
+| Scope | Measurement | Identity |
+| --- | --- | --- |
+| Maintained repository source | 46,624 physical LOC | `eeafd46e` working tree |
+| Independent qualification source closure | Candidate allowlist (15 files in the `stage-e3b-v-5aa9c4b1` receipt) compiled by the validator from its own checkout; the trusted host, adapter and workload contract come from `951c4e45` | Receipt `05ba2fbf…` |
+| Live deployment source and linker closure | Excludes the finite replay path and includes the shared parser; the linker map is the closure record | `31fbbc9b` / `cab464ad…` |
+| Historical source excluded from maintained execution | Pinned pre-split implementation, not built and not imported | `23e8b99c` (1,907 tracked files) |
+
+The repository total is not the deployed runtime total, and the qualification
+closure is not the candidate tree.
+
+### Reuse and retirement findings
+
+Measured means counted from the current tree; provisional means estimated from
+function boundaries and not yet implemented. Moving source between files is not
+a saving. No unique scientific control, negative control or the independently
+qualified OpenGL reference is a retirement candidate.
+
+| Finding | Source paths / symbols | Class | Est. net | Future work package | Verification required |
+| --- | --- | --- | ---: | --- | --- |
+| Dead shader-digest accessor: defined, not declared, no caller (the U09 note claimed it removed) | `renderer/live/metal_live_adapter.mm` `eu4_live_metal_shader_digest` | Safe, independent | −6 (measured) | A1 contraction | arm64/x86-64 build; native live controls; no behavioural change |
+| Duplicate engine state-header sizes/offsets and clear-window literals | `renderer/engine/gfx_state.hpp` vs `gfx_init_metal.hpp`; literals in `renderer/live/eu4_metal_live.mm`; `gfx_clear.cpp` vs `gfx_init_metal.hpp` | Safe, independent | −8…−12 (provisional) | A1 or A2 | Native controls; prepared-admission controls; no artifact-identity change claimed |
+| Duplicated capture/Metal-live launch prologue | `tools/original_process.py` `run_capture` vs `run_metal_live` | Naturally resolved while changing A1 binding | −10…−15 (provisional) | A1 | Process-owner lifecycle, settings/display restoration and cancellation controls |
+| Repeated observation-identity admission | `tools/function_differential.py` re-checks what `tools/trace.py` `admit_observation` already enforces | Safe, independent | −8…−12 (provisional) | A3 | Function differential on both functions; malformed-observation refusals |
+| Duplicate research operation names | `dsh/plugin/tools.js` `OPERATIONS` vs `tools/research.py` choices | Safe, independent | −2 (provisional) | A1 | DSH integration tests (10) |
+| Stale U09 status sentence | `docs/status.md` U09 | Documentation correction | 0 | A0 (done) | Documentation review |
+
+The larger historical contraction candidates are **not** savings: the
+historical Metal frame replay (7,115 lines), entry-harness table and shadow
+renderer were already replaced, and restoring them would duplicate the current
+backend. They are retired in
+[knowledge/historical_coverage.md](knowledge/historical_coverage.md#c-metal).
+
+No contraction found in `renderer/adapter_metal_common.mm` versus
+`renderer/adapter_metal.mm`: program-document parsing, submission and readback
+were already consolidated in PR #353. `tools/capture.py`'s Python association
+checker and the native association admission are deliberately separate
+implementations across a trust boundary, not duplication.
+
+### Priority
+
+- **Required before autonomous execution:** per-run candidate/mode admission
+  (A1); a shared live observation manifest (A3).
+- **Required before live OpenGL reconstruction:** the reconstructed-GL live
+  configuration and first function replacement (A2).
+- **Naturally resolved while integrating differential evidence:** launch
+  prologue and observation-admission consolidation (A1/A3).
+- **Safe independent contraction:** dead accessor, state-offset duplication,
+  research-operation names.
+- **Later / speculative:** compressed-texture expansion, resolve and
+  presentation until a reached authentic boundary demands them.
