@@ -2,15 +2,15 @@
 
 **Status:** Proposed stage plan; requires explicit operator authorization for implementation and for a bounded live EU4 session under `AGENTS.md` §12 (autonomous experiments permitted within an authorized session and scope; no automatic extension).  
 **Implementation status (2026-12-09):** E.3a is accepted. E.3b's authentic
-first engine-originated clear was observed at the pre-corrective artifact. The
-R01–R10 corrective iteration was consolidated, and the T01–T11 follow-up at
-source commit `6f98e9f7` executed live in run `dsh-metal-jf2potu8`: the
-specialized observation/preparation/verification pipeline is retired, the
-adapter-owned shader runtime and thin prepared-association seam are retained,
-and the authentic checkpoint at `_GfxClear` was accepted with the historical
-clear image reproduced. Independent renderer qualification passes; prepared
-association ownership (T09) is now adapter-owned. No draw was reached; causal rendering
-qualification, E.3c presentation and merge remain open. See
+first engine-originated clear was observed at the pre-corrective artifact, and
+the consolidated T09 artifact `ab7cf76b` reached and retained `_GfxClear` in run
+`dsh-metal-jf2potu8`. The V01–V06 corrective candidate `31fbbc9b` is
+independently qualified but has not executed live; it does not inherit the
+accepted artifact's authentic receipt. The authoritative accepted/candidate
+identities are in
+[status.md](../status.md#final-e3b-identities); no merge or E.3c is authorized.
+Causal draw qualification, presentation and further rendering expansion remain
+open. See
 [status.md](../status.md#stage-e3b-first-engine-driven-boundary-checkpoint).
 
 The immediate admitted experiment is the **first full clear of the undefined

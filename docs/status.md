@@ -124,6 +124,9 @@ gated. The corrected artifact still requires an authorized live acceptance run.
 
 ### U01–U10 narrow corrective (2026-12-09)
 
+**Superseded by V01–V06:** this intermediate changed native code and was not
+live-confirmed; its identities and wording are retained for history only.
+
 Source commit `9ca942ebf8ad13ff6353392c349a605c33fefbf5`; candidate x86-64
 artifact `b74c43d2be241012665df07103e966e11efc8fb36d94195c28443a5d8076166e`
 (linker map `5bbf087e2964833d4095c73554612bf10b291a3d9f778800f77527d11683ba53`).
@@ -144,6 +147,23 @@ authorization.
 | U08 | Original layout-header offsets are interpreted in the engine seam; the adapter keeps only the lifecycle bit. |
 | U09 | Shader readiness, stage identity and prepared matching are one adapter operation; `shader_digest` and the public match function are removed. |
 | U10 | The final identity table below records complete identities and distinguishes the accepted artifact from the unconfirmed candidate. |
+
+### V01–V06 final bounded correction (2026-12-09)
+
+Source commit `5aa9c4b15461e951c6a83bda3babf09d296e12e7`; candidate x86-64
+artifact `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8`
+(linker map `cab464ad39a02067a89ec75685358a58df9eac814e61c4110ede5a60c5191feb`).
+The candidate has **not** been executed live. The accepted authentic run
+remains `jf2potu8` for artifact `ab7cf76b…`; the candidate does not inherit it.
+
+| Finding | Resolution |
+| --- | --- |
+| V01 | Registered readiness is checked before decoding the original shader header; layout registration/lifecycle is checked before reading header offsets. Unregistered-header controls refuse before layout decoding. |
+| V02 | Malformed association/program documents, boolean bounds, non-string stage paths and absolute/traversing paths produce classified failures; Python controls cover each. |
+| V03 | Prepared-load and backend admission preserve `Eu4Status`: execution/allocation failure stops as `execution_failed`, unsupported/admission refusal as a boundary. Injected backend failure control asserts the classification. |
+| V04 | The retained research receipt was locally verified: 48 checks, all passing; `research-receipt-verification.json` SHA-256 `4f07b784f03611472446f6c4a25f122243dd726c85681931a30d5bad66e5a946`. |
+| V05 | The native positive fixture remains explicitly structural admission only; no compilation or execution is claimed. |
+| V06 | Documentation points to the authoritative identity table; budget rows now sum to the reported total, with a finer live-runtime breakdown and retirement conditions. |
 
 ### Authentic consolidated checkpoint
 
@@ -171,9 +191,9 @@ acceptance is superseded by the T09 artifact; its image was identical.
 | Accepted qualified source | `6f98e9f79d3ce67604c65a794ef4e308136f41c6` |
 | Accepted authentic artifact | `ab7cf76bf85253a1535fd2840cbd5a98d877343f09660e1bd2f8bb7e64f5564b` |
 | Accepted linker map | `0d08245d8886accbc54c04ac881d8540c0a2bd2dd98903af73c8937b625f4a7b` |
-| Final corrective candidate source | `9ca942ebf8ad13ff6353392c349a605c33fefbf5` |
-| Final corrective candidate artifact | `b74c43d2be241012665df07103e966e11efc8fb36d94195c28443a5d8076166e` |
-| Final corrective candidate map | `5bbf087e2964833d4095c73554612bf10b291a3d9f778800f77527d11683ba53` |
+| Final corrective candidate source | `5aa9c4b15461e951c6a83bda3babf09d296e12e7` |
+| Final corrective candidate artifact | `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8` |
+| Final corrective candidate map | `cab464ad39a02067a89ec75685358a58df9eac814e61c4110ede5a60c5191feb` |
 | Prepared association | `d3e347143812540e4436569faecc25859d86dbd443c34d6199d9ad5a8e4bef34` |
 | Research receipt | `5507e17acb37267ec971a19cb34a220ad76012e2255a58584fb24bb008387650` |
 | Research builder | `ba2bbdd593b3a16d61dbbeb3cfb4742f2fef83fa9d4eaf46594b9eeb18680279` |
@@ -185,7 +205,8 @@ acceptance is superseded by the T09 artifact; its image was identical.
 | Checkpoint witness | `6c16c3b30440408767248343eaecd29a52304bdcc918e092c065aaf2b2e11411` |
 | Cold verification | `d7e24a03435c3d3ccc00e580d7c9ed2bef956a978c741095187b608d63b712ad` |
 | Accepted independent qualification | `cb667c5bd0a2335e7889b7367a2aaa31ac295cc3bcfe6c0aea642e0898738051` |
-| Final corrective qualification | `d26d921b2bfbf9a2437c50a003ef498c41b675dec919c18f2852a06e90f66c33` |
+| Research-receipt verification | `4f07b784f03611472446f6c4a25f122243dd726c85681931a30d5bad66e5a946` |
+| Final corrective qualification | `05ba2fbfd5f91c06fa491c2308e06194cb1318cc8680d9b6ac3eca795c6ae64b` |
 
 The research receipt binds the historical observation, link records, canonical
 interface derivation, program/MSL digests and association; the live confirmation
@@ -196,16 +217,16 @@ claimed.
 
 The final corrective source ran 152 Python tests with 0 failures and 13 declared
 skips (unprovisioned Ghidra/JDK and platform/toolchain-dependent cases). Native
-live controls passed on x86-64 (239 checks), ARM64 (235 checks) and ARM64
-AddressSanitizer with stack-use-after-return detection (235 checks). The live
+live controls passed on x86-64 (242 checks), ARM64 (238 checks) and ARM64
+AddressSanitizer with stack-use-after-return detection (238 checks). The live
 linker map excludes the finite replay path and includes the shared parser.
 
 Independent renderer qualification from approved validator
 `951c4e458d215de36d9179bde7f1209246809abc` returned `pass`,
 `independent: true`, `focused: false`, with all 14 mandatory cases `exact` for
-candidate `9ca942ebf8ad13ff6353392c349a605c33fefbf5`. The receipt is
-`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-final-9ca942eb/qualification.json`,
-SHA-256 `d26d921b2bfbf9a2437c50a003ef498c41b675dec919c18f2852a06e90f66c33`.
+candidate `5aa9c4b15461e951c6a83bda3babf09d296e12e7`. The receipt is
+`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-v-5aa9c4b1/qualification.json`,
+SHA-256 `05ba2fbfd5f91c06fa491c2308e06194cb1318cc8680d9b6ac3eca795c6ae64b`.
 The accepted `jf2potu8` artifact was independently qualified earlier at
 `6f98e9f7`.
 This qualification covers the renderer regression corpus; it does not
@@ -214,14 +235,13 @@ authentic checkpoint.
 
 ### Budget
 
-Measured census is **46,480 maintained LOC**, **+1,675** over the intermediate
-E.3b boundary (`44,805`). The T01–T11/T09/U pass adds **426** over the prior
-consolidation (`46,054`): native positive/negative controls +216, closure
-verifier/tests +148, runtime/adapter ownership and final controls +62. The
-review's **+500** target is missed by **1,175**. The additional controls and
-ownership work were required; no L17–L24 net saving was achieved. The operator
-temporarily accepted the consolidation and interim residual; this does not
-approve E.3c or a merge.
+Measured census is **46,584 maintained LOC**, **+1,779** over the intermediate
+E.3b boundary (`44,805`). The T01–T11/T09/U/V pass adds **530** over the prior
+consolidation (`46,054`): native controls +271, closure verifier/tests +200,
+runtime/adapter ownership and final controls +59. The review's **+500** target
+is missed by **1,279**. The additional controls and ownership work were
+required; no L17–L24 net saving was achieved. The operator temporarily accepted
+the consolidation and interim residual; this does not approve E.3c or a merge.
 
 Earlier attempts retain the intermediate frontiers and pre-correction
 artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,

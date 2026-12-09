@@ -798,36 +798,53 @@ temporarily accepted the consolidation plan and interim residual on
 
 ## Stage E.3b T01–T11 corrective census
 
-Measured at source commit `9ca942ebf8ad13ff6353392c349a605c33fefbf5`, after the
-U01–U10 narrow corrective. The accepted authentic artifact remains
-`ab7cf76b`/`jf2potu8`; the final candidate `b74c43d2` is not live-confirmed.
+Measured at source commit `5aa9c4b15461e951c6a83bda3babf09d296e12e7`, after the
+V01–V06 narrow corrective. The accepted authentic artifact remains
+`ab7cf76b`/`jf2potu8`; the final candidate `31fbbc9b` is not live-confirmed.
 
 | Responsibility | Files | Net |
 | --- | --- | ---: |
-| Retained live shader runtime, layout/name matching and texture transaction | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +962 |
-| Native positive/negative prepared-admission and lifecycle controls | `validation/live_host.mm` | +431 |
-| Association closure verifier and prepared binding | `tools/capture.py` | +185 |
-| Python closure controls | `tests/test_capture.py` | +79 |
+| Retained live shader runtime, layout/name matching and texture transaction | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +973 |
+| Native admission, ordering and classification controls | `validation/live_host.mm` | +486 |
+| Association closure verifier and prepared binding | `tools/capture.py` | +207 |
+| Python closure and malformed-input controls | `tests/test_capture.py` | +109 |
 | Shared helpers | `tools/original_process.py` | +4 |
-| **Total** | | **+1,675** |
+| **Total** | | **+1,779** |
 
-The resulting census is **46,480 maintained LOC**, **426 more** than the
+The resulting census is **46,584 maintained LOC**, **530 more** than the
 previous consolidation (`46,054`):
 
-| T01–T11/T09/U addition | Net |
+| T01–T11/T09/U/V addition | Net |
 | --- | ---: |
-| Native positive/negative admission controls | +227 |
-| Association closure verifier and tests | +151 |
-| Runtime, adapter ownership, layout/match and final controls | +48 |
-| **Corrective subtotal** | **+426** |
+| Native admission, ordering and classification controls | +271 |
+| Association closure verifier and tests | +200 |
+| Runtime/adapter ownership, layout/match and final controls | +59 |
+| **Corrective subtotal** | **+530** |
 
-The review's **+500** target remains missed by **1,175 lines**. The added
-controls and ownership work were required by T01–T11/T09/U01–U10; no L17–L24
-net saving was achieved. The accepted authentic run at `dsh-metal-jf2potu8`
-applies to `ab7cf76b`; the final candidate `b74c43d2` changes native code and
-has no inherited authentic acceptance. The operator temporarily accepted the
-consolidation and interim residual; this census does not treat the overrun as
-finally approved.
+The review's **+500** target remains missed by **1,279 lines**. The added
+controls and ownership work were required by T01–T11/T09/U01–U10/V01–V06; no
+L17–L24 net saving was achieved. The accepted authentic run at
+`dsh-metal-jf2potu8` applies to `ab7cf76b`; the final candidate `31fbbc9b`
+changes native code and has no inherited authentic acceptance. The operator
+temporarily accepted the consolidation and interim residual; this census does
+not treat the overrun as finally approved.
+
+### Live-runtime responsibility estimate (+973)
+
+| Responsibility | Approx. net | Classification | Retirement condition |
+| --- | ---: | --- | --- |
+| Shader object lifecycle/registry/stage ownership | 210 | Permanent semantics | Retained until the engine shader lifecycle is fully canonical |
+| Prepared artifact admission/matching | 180 | Permanent semantics | Retained while scoped prepared admission is used |
+| Attribute decoding/canonical interface | 115 | Original ABI compatibility | Retire when the original layout writer/ABI is replaced |
+| Original ABI wrappers, layout, GL vendor | 180 | ABI compatibility / transitional | GL vendor branch retires with the vendor-specific shader path; layout wrapper retires when engine layout ownership is canonical |
+| Texture format/mip/projection | 180 | Transitional startup accommodation | Retire when full texture/mip semantics are implemented |
+| Sampler-header handling | 50 | Transitional startup accommodation | Retire when sampler state is canonical |
+| Diagnostics/events/report | 40 | Permanent evidence | Retained for checkpoint provenance |
+| Other request/config integration | 18 | Permanent seam | Retained |
+| **Total** | **973** | | |
+
+The split is an estimate from function boundaries, not an exact attributed diff;
+the responsibility-level total reconciles with the census.
 
 Independent qualification of candidate `4b50654a` with approved validator
 `951c4e45` passed all 14 mandatory cases (`independent: true`, `focused:
