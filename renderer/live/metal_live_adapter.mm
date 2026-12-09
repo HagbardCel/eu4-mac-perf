@@ -12,7 +12,9 @@
 #include <vector>
 
 #include "adapter_metal_common.h"
+#include "process_identity.h"
 #include "sha256.h"
+#include "workload_io.h"
 
 namespace {
 
@@ -44,6 +46,12 @@ struct TextureRecord {
 struct BufferRecord {
     const void *engine_ptr = nullptr;
     uint32_t buffer_index = EU4_NO_BUFFER;
+};
+
+constexpr size_t kPreparedProgramCap = 16;
+struct PreparedProgram {
+    Eu4MetalProgram program = {};
+    char engine_attributes_sha256[65] = "";
 };
 
 struct ShaderRecord {
@@ -89,6 +97,9 @@ struct Eu4LiveMetalAdapter {
     std::vector<BufferRecord> buffers;
     std::vector<TextureRecord> textures;
     std::vector<ShaderRecord> shaders;
+    std::vector<PreparedProgram> prepared;
+    bool prepared_loaded = false;
+    __strong NSMutableArray *prepared_retained = nil;
     uint32_t default_target = EU4_NO_TARGET;
     uint32_t fallback_texture = EU4_NO_TEXTURE_INDEX;
     uint32_t backbuffer_width = 0;
@@ -214,6 +225,7 @@ void eu4_live_metal_shutdown(Eu4LiveMetalAdapter **adapter_slot) {
     adapter->textures.clear();
     for (ShaderRecord &record : adapter->shaders) release_shader_stages(record);
     adapter->shaders.clear();
+    eu4_live_metal_clear_prepared(adapter);
     adapter->fallback_texture = EU4_NO_TEXTURE_INDEX;
     adapter->command = nil;
     if (adapter->resources != nullptr) {
@@ -625,6 +637,140 @@ void eu4_live_metal_shader_layout_done(Eu4LiveMetalAdapter *adapter,
 }
 
 #ifdef __OBJC__
+void eu4_live_metal_clear_prepared(Eu4LiveMetalAdapter *adapter) {
+    if (adapter == nullptr) return;
+    adapter->prepared.clear();
+    adapter->prepared_loaded = false;
+    adapter->prepared_retained = nil;
+}
+
+Eu4Status eu4_live_metal_prepare_association(Eu4LiveMetalAdapter *adapter,
+                                             const char *directory,
+                                             const char *association_sha256,
+                                             char *reason, size_t reason_size) {
+    if (adapter == nullptr || directory == nullptr || association_sha256 == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the prepared association inputs are incomplete");
+    }
+    if (adapter->prepared_loaded) return EU4_OK;
+    @autoreleasepool {
+        NSString *root = @(directory);
+        NSData *data = [NSData dataWithContentsOfFile:
+            [root stringByAppendingPathComponent:@"association.json"]];
+        char digest[65] = "";
+        if (data == nil ||
+            !eu4_sha256_bytes(data.bytes, data.length, digest) ||
+            std::strcmp(digest, association_sha256) != 0) {
+            return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                                   "the prepared association is missing or differs");
+        }
+        id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        uint32_t format = 0;
+        bool synthetic = false;
+        if (![parsed isKindOfClass:NSDictionary.class] ||
+            !eu4_io_decode(parsed[@"synthetic"], &synthetic) || synthetic ||
+            !eu4_io_field(parsed, @"format_version", &format) || format != 1u ||
+            ![parsed[@"programs"] isKindOfClass:NSArray.class]) {
+            return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                                   "the prepared association is malformed or synthetic");
+        }
+        NSArray *entries = parsed[@"programs"];
+        if (entries.count == 0 || entries.count > kPreparedProgramCap) {
+            return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                                   "the prepared association is empty or oversized");
+        }
+        adapter->prepared.clear();
+        adapter->prepared_retained = [NSMutableArray array];
+        for (id item in entries) {
+            if (![item isKindOfClass:NSDictionary.class]) {
+                eu4_live_metal_clear_prepared(adapter);
+                return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                                       "a prepared association entry is invalid");
+            }
+            NSDictionary *entry = (NSDictionary *)item;
+            NSString *artifact = eu4_io_string(entry, @"artifact");
+            char document_sha[65] = "", engine_sha[65] = "";
+            char vertex_sha[65] = "", fragment_sha[65] = "";
+            uint32_t bound = 0;
+            if (artifact == nil || !artifact.length ||
+                !eu4_io_name(entry, @"document_sha256", document_sha, sizeof document_sha) ||
+                !eu4_is_sha256_string(entry[@"document_sha256"]) ||
+                !eu4_io_name(entry, @"engine_attributes_sha256", engine_sha, sizeof engine_sha) ||
+                !eu4_is_sha256_string(entry[@"engine_attributes_sha256"]) ||
+                !eu4_io_name(entry, @"vertex_sha256", vertex_sha, sizeof vertex_sha) ||
+                !eu4_is_sha256_string(entry[@"vertex_sha256"]) ||
+                !eu4_io_name(entry, @"fragment_sha256", fragment_sha, sizeof fragment_sha) ||
+                !eu4_is_sha256_string(entry[@"fragment_sha256"]) ||
+                !eu4_io_field(entry, @"storage_uniform_bound", &bound) || bound > 6) {
+                eu4_live_metal_clear_prepared(adapter);
+                return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                                       "a prepared association entry is incomplete");
+            }
+            Eu4MetalProgram program = {};
+            char detail[256] = "";
+            const Eu4Status status = eu4_metal_load_program_file(
+                directory, artifact.UTF8String, document_sha, bound, &program,
+                adapter->prepared_retained, detail, sizeof detail);
+            if (status != EU4_OK) {
+                eu4_live_metal_clear_prepared(adapter);
+                return remember_reason(status, reason, reason_size,
+                                       detail[0] ? detail : "a prepared program is invalid");
+            }
+            if (std::strcmp(program.vertex_identity, vertex_sha) != 0 ||
+                std::strcmp(program.fragment_identity, fragment_sha) != 0) {
+                eu4_live_metal_clear_prepared(adapter);
+                return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                                       "a prepared program disagrees with its association");
+            }
+            for (const PreparedProgram &stored : adapter->prepared) {
+                if (std::strcmp(stored.program.vertex_identity, program.vertex_identity) == 0 &&
+                    std::strcmp(stored.program.fragment_identity, program.fragment_identity) == 0 &&
+                    std::strcmp(stored.engine_attributes_sha256, engine_sha) == 0) {
+                    eu4_live_metal_clear_prepared(adapter);
+                    return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                                           "the prepared association duplicates an interface");
+                }
+            }
+            PreparedProgram stored = {};
+            stored.program = program;
+            std::snprintf(stored.engine_attributes_sha256,
+                          sizeof stored.engine_attributes_sha256, "%s", engine_sha);
+            adapter->prepared.push_back(stored);
+        }
+        adapter->prepared_loaded = true;
+        return EU4_OK;
+    }
+}
+
+Eu4Status eu4_live_metal_match_program(
+    const Eu4LiveMetalAdapter *adapter, const char *vertex_sha256,
+    const char *fragment_sha256, const char *engine_attributes_sha256,
+    const Eu4MetalProgram **program, char *reason, size_t reason_size) {
+    if (adapter == nullptr || vertex_sha256 == nullptr || fragment_sha256 == nullptr ||
+        engine_attributes_sha256 == nullptr || program == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the prepared match inputs are incomplete");
+    }
+    *program = nullptr;
+    for (const PreparedProgram &candidate : adapter->prepared) {
+        if (std::strcmp(candidate.program.vertex_identity, vertex_sha256) != 0 ||
+            std::strcmp(candidate.program.fragment_identity, fragment_sha256) != 0 ||
+            std::strcmp(candidate.engine_attributes_sha256, engine_attributes_sha256) != 0) {
+            continue;
+        }
+        if (*program != nullptr) {
+            return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                                   "more than one prepared program matches");
+        }
+        *program = &candidate.program;
+    }
+    if (*program == nullptr) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "no prepared program matches the reached interface");
+    }
+    return EU4_OK;
+}
+
 Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
                                      const void *header,
                                      const Eu4MetalProgram *program,

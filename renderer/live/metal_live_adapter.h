@@ -123,12 +123,22 @@ Eu4Status eu4_live_metal_shader_layout_state(
 void eu4_live_metal_shader_layout_done(Eu4LiveMetalAdapter *adapter,
                                        const void *header);
 
+Eu4Status eu4_live_metal_prepare_association(Eu4LiveMetalAdapter *adapter,
+                                             const char *directory,
+                                             const char *association_sha256,
+                                             char *reason, size_t reason_size);
+void eu4_live_metal_clear_prepared(Eu4LiveMetalAdapter *adapter);
+
 #ifdef __OBJC__
 Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
                                      const void *header,
                                      const Eu4MetalProgram *program,
                                      uint32_t *program_index, char *reason,
                                      size_t reason_size);
+Eu4Status eu4_live_metal_match_program(
+    const Eu4LiveMetalAdapter *adapter, const char *vertex_sha256,
+    const char *fragment_sha256, const char *engine_attributes_sha256,
+    const Eu4MetalProgram **program, char *reason, size_t reason_size);
 #endif
 
 /* Execute one canonical operation on the adapter's current command buffer. */

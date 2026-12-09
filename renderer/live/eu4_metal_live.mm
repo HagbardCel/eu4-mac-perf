@@ -169,18 +169,6 @@ struct EngineAttributeLayout {
     char canonical_sha256[65] = "";
 };
 
-/* Prepared translated programs loaded once from the index. The retained
- * array owns every artifact byte buffer and uniform member table. */
-constexpr size_t kPreparedProgramCap = 16;
-struct PreparedProgram {
-    Eu4MetalProgram program = {};
-    char engine_attributes_sha256[65] = "";
-};
-PreparedProgram g_prepared_programs[kPreparedProgramCap] = {};
-size_t g_prepared_program_count = 0;
-bool g_prepared_programs_loaded = false;
-NSMutableArray *g_prepared_programs_retained = nil;
-
 #ifdef EU4_LIVE_TESTING
 void (*g_stop_terminate)(void) = nullptr;
 #endif
@@ -1340,111 +1328,6 @@ void *wrapper_create_sampler(void *handle, const void *info) {
     return header;
 }
 
-bool ensure_prepared_programs(char *reason, size_t reason_size) {
-    if (g_prepared_programs_loaded) return true;
-    @autoreleasepool {
-        NSString *root = @(g_request.prepared_programs_dir);
-        NSString *association_path = [root stringByAppendingPathComponent:@"association.json"];
-        NSData *association_data = [NSData dataWithContentsOfFile:association_path];
-        char digest[65] = "";
-        if (association_data == nil ||
-            !eu4_sha256_bytes(association_data.bytes, association_data.length, digest) ||
-            std::strcmp(digest, g_request.prepared_association_sha256) != 0) {
-            std::snprintf(reason, reason_size,
-                          "the prepared association is missing or differs from its binding");
-            return false;
-        }
-        id parsed = [NSJSONSerialization JSONObjectWithData:association_data options:0
-                                                      error:NULL];
-        uint32_t format = 0;
-        bool synthetic = false;
-        if (![parsed isKindOfClass:NSDictionary.class] ||
-            !eu4_io_decode(parsed[@"synthetic"], &synthetic) || synthetic) {
-            std::snprintf(reason, reason_size,
-                          "the prepared association must declare a non-synthetic tier");
-            return false;
-        }
-        if (![parsed isKindOfClass:NSDictionary.class] ||
-            !eu4_io_field(parsed, @"format_version", &format) || format != 1u ||
-            ![parsed[@"programs"] isKindOfClass:NSArray.class]) {
-            std::snprintf(reason, reason_size,
-                          "the prepared association is malformed");
-            return false;
-        }
-        NSArray *entries = parsed[@"programs"];
-        if (entries.count == 0 || entries.count > kPreparedProgramCap) {
-            std::snprintf(reason, reason_size,
-                          "the prepared association is empty or oversized");
-            return false;
-        }
-        g_prepared_programs_retained = [NSMutableArray array];
-        for (id item in entries) {
-            if (![item isKindOfClass:NSDictionary.class]) {
-                std::snprintf(reason, reason_size, "a prepared association entry is invalid");
-                return false;
-            }
-            NSDictionary *entry = (NSDictionary *)item;
-            NSString *artifact = eu4_io_string(entry, @"artifact");
-            char document_sha[65] = "", engine_sha[65] = "";
-            char vertex_sha[65] = "", fragment_sha[65] = "";
-            uint32_t bound = 0;
-            if (artifact == nil || !artifact.length ||
-                !eu4_io_name(entry, @"document_sha256", document_sha,
-                             sizeof document_sha) ||
-                !eu4_is_sha256_string(entry[@"document_sha256"]) ||
-                !eu4_io_name(entry, @"engine_attributes_sha256", engine_sha,
-                             sizeof engine_sha) ||
-                !eu4_is_sha256_string(entry[@"engine_attributes_sha256"]) ||
-                !eu4_io_name(entry, @"vertex_sha256", vertex_sha,
-                             sizeof vertex_sha) ||
-                !eu4_is_sha256_string(entry[@"vertex_sha256"]) ||
-                !eu4_io_name(entry, @"fragment_sha256", fragment_sha,
-                             sizeof fragment_sha) ||
-                !eu4_is_sha256_string(entry[@"fragment_sha256"]) ||
-                !eu4_io_field(entry, @"storage_uniform_bound", &bound) || bound > 6) {
-                std::snprintf(reason, reason_size,
-                              "a prepared association entry is incomplete");
-                return false;
-            }
-            Eu4MetalProgram program = {};
-            char detail[256] = "";
-            const Eu4Status status = eu4_metal_load_program_file(
-                g_request.prepared_programs_dir, artifact.UTF8String,
-                document_sha, bound, &program, g_prepared_programs_retained,
-                detail, sizeof detail);
-            if (status != EU4_OK) {
-                std::snprintf(reason, reason_size, "%s",
-                              detail[0] ? detail : "a prepared program is invalid");
-                return false;
-            }
-            if (std::strcmp(program.vertex_identity, vertex_sha) != 0 ||
-                std::strcmp(program.fragment_identity, fragment_sha) != 0) {
-                std::snprintf(reason, reason_size,
-                              "a prepared program disagrees with its association");
-                return false;
-            }
-            for (size_t i = 0; i < g_prepared_program_count; i++) {
-                if (std::strcmp(g_prepared_programs[i].program.vertex_identity,
-                                program.vertex_identity) == 0 &&
-                    std::strcmp(g_prepared_programs[i].program.fragment_identity,
-                                program.fragment_identity) == 0 &&
-                    std::strcmp(g_prepared_programs[i].engine_attributes_sha256,
-                                engine_sha) == 0) {
-                    std::snprintf(reason, reason_size,
-                                  "the prepared association duplicates an admitted interface");
-                    return false;
-                }
-            }
-            PreparedProgram &stored = g_prepared_programs[g_prepared_program_count++];
-            stored.program = program;
-            std::snprintf(stored.engine_attributes_sha256,
-                          sizeof stored.engine_attributes_sha256, "%s", engine_sha);
-        }
-        g_prepared_programs_loaded = true;
-        return true;
-    }
-}
-
 int wrapper_add_vertex_shader(void *unused, void *shader, const char *source) {
     (void)unused;
     constexpr uint64_t rva = 0x15eafae;
@@ -1479,7 +1362,10 @@ int wrapper_link_shader(void *handle, void *shader) {
                 reason[0] ? reason : "the shader header is unreadable", ra);
     }
     if (g_request.prepared_programs_dir[0] != '\0') {
-        if (!ensure_prepared_programs(reason, sizeof reason)) {
+        if (eu4_live_metal_prepare_association(
+                adapter, g_request.prepared_programs_dir,
+                g_request.prepared_association_sha256, reason,
+                sizeof reason) != EU4_OK) {
             stop_ex(StopKind::Boundary, rva, "_GfxLinkShader", reason, ra);
         }
         const char *vertex_sha = eu4_live_metal_shader_digest(adapter, shader, true);
@@ -1488,27 +1374,15 @@ int wrapper_link_shader(void *handle, void *shader) {
             stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
                     "the reached shader stages are incomplete", ra);
         }
-        const PreparedProgram *selected = nullptr;
-        for (size_t i = 0; i < g_prepared_program_count; i++) {
-            const PreparedProgram *candidate = &g_prepared_programs[i];
-            if (std::strcmp(candidate->program.vertex_identity, vertex_sha) == 0 &&
-                std::strcmp(candidate->program.fragment_identity, fragment_sha) == 0 &&
-                std::strcmp(candidate->engine_attributes_sha256,
-                            layout.canonical_sha256) == 0) {
-                if (selected != nullptr) {
-                    stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
-                            "more than one prepared program matches the stage/interface pair", ra);
-                }
-                selected = candidate;
-            }
-        }
-        if (selected == nullptr) {
-            stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
-                    "no prepared program matches the reached stage/interface pair", ra);
+        const Eu4MetalProgram *selected = nullptr;
+        if (eu4_live_metal_match_program(
+                adapter, vertex_sha, fragment_sha, layout.canonical_sha256,
+                &selected, reason, sizeof reason) != EU4_OK) {
+            stop_ex(StopKind::Boundary, rva, "_GfxLinkShader", reason, ra);
         }
         for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX;
              location++) {
-            const Eu4MetalAttribute *required = &selected->program.attributes[location];
+            const Eu4MetalAttribute *required = &selected->attributes[location];
             if (required->components == 0) continue;
             bool matched = false;
             for (size_t i = 0; i < layout.count; i++) {
@@ -1526,7 +1400,7 @@ int wrapper_link_shader(void *handle, void *shader) {
         }
         uint32_t program_index = EU4_NO_PROGRAM;
         const Eu4Status linked = eu4_live_metal_shader_link(
-            adapter, shader, &selected->program, &program_index, reason,
+            adapter, shader, selected, &program_index, reason,
             sizeof reason);
         if (linked != EU4_OK) {
             stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
@@ -1539,8 +1413,8 @@ int wrapper_link_shader(void *handle, void *shader) {
             store_u32_at(shader, 0x34 + i * 4, 0xffffffffu);
         }
         store_u32_at(shader, 0x74, 0xffffffffu);
-        for (size_t i = 0; i < selected->program.uniform_count; i++) {
-            const char *name = selected->program.uniforms[i].name;
+        for (size_t i = 0; i < selected->uniform_count; i++) {
+            const char *name = selected->uniforms[i].name;
             if (std::strncmp(name, "UNIFORM", 7) == 0 && name[7] >= '0' &&
                 name[7] <= '5' && (name[8] == '\0' ||
                 (name[8] == '[' && name[9] == '0' && name[10] == ']'))) {
@@ -1548,7 +1422,7 @@ int wrapper_link_shader(void *handle, void *shader) {
             }
         }
         for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
-            if (selected->program.samplers[unit].name[0] != 0) {
+            if (selected->samplers[unit].name[0] != 0) {
                 store_u32_at(shader, 0x34 + unit * 4, 0);
             }
         }
@@ -2223,9 +2097,7 @@ bool eu4_live_test_set_prepared(const char *directory,
     std::snprintf(g_request.prepared_association_sha256,
                   sizeof g_request.prepared_association_sha256, "%s",
                   association_sha256);
-    g_prepared_programs_loaded = false;
-    g_prepared_program_count = 0;
-    g_prepared_programs_retained = nil;
+    eu4_live_metal_clear_prepared(active_adapter());
     return true;
 }
 void eu4_live_test_set_state(bool init_ok, bool handoff_ok, bool active, const char *report_path) {
