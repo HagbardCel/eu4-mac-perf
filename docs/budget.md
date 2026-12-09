@@ -593,7 +593,7 @@ by 26 lines.
 The resulting census was **42,782 maintained LOC**, **+4,063** over
 `e2e6b1d5` and **1,278** above the working consolidation ceiling. E.3a
 therefore adds more than four thousand lines against its original
-`+610`–`+870` estimate. The exception remains **not granted**.
+`+610`–`+870` estimate. The E.3a exception remains **not granted**.
 
 The second review pass (S55/S56) adds 52 and removes 54 maintained lines. The
 native host control keeps its net size while replacing the enum/switch with
@@ -626,9 +626,11 @@ E.3b/E.3c.
 | S53 | Extend the existing process owner and native observation protocol/acceptance predicate for E.3b/E.3c; add no stage-specific process owner, report publisher or execution mode. | Avoided future growth | E.3b/E.3c |
 | S54 | Require an explicit reuse-and-retirement census of existing acquisition, replay and validation functionality before further expansion. Do not count moved source as a saving and do not retire the independently qualified OpenGL reference. | Requires census | Before expansion |
 
-The source-budget exception remains **not granted**. The E.3a implementation
-remains **1,276 LOC** above the working consolidation ceiling; none of the
-above opportunities, as scoped, close that gap.
+The E.3a source-budget exception remains **not granted**: no operator decision
+authorizing the **+4,061** overrun is recorded, and the 2026-12-09 E.3b
+approval does not extend to E.3a. The E.3a implementation remains **1,276 LOC**
+above the working consolidation ceiling; none of the above opportunities, as
+scoped, close that gap.
 
 ### E.3a responsibility classification
 
@@ -703,7 +705,7 @@ shader implementation. The corrective review reduced the initial `+2,050` by
 and causal/omission interfaces, retained `_GfxCreateTexture`, shared
 submission/readback extraction, and test consolidation.
 
-Test/control growth is `+484`, not the previously reported `+229` or `+365`;
+Test/control growth is `+483`, not the previously reported `+229` or `+365`;
 the earlier table sum omitted test growth. The `44,305` figure was a stale
 duplicate of the pre-correction E.3b census and has been removed. The E.3a
 boundary remains `42,780`.

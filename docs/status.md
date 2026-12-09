@@ -121,8 +121,10 @@ states the scope of the earlier authentic run and the witness now required.
   Interposition, executable-identity and exported-inventory controls used that
   dylib; the loaded artifact reports `114` rows, `70` binary patch sites and
   `44` interposition traps.
-- The development gate ran all 149 Python tests with Ghidra/JDK provisioned
-  and all 10 DSH integration tests.
+- The final E.3a candidate (`f5885af7`) ran 149 Python tests: 145 passed and
+  4 were skipped because `GHIDRA_INSTALL`/`JAVA_HOME` were unprovisioned; all
+  10 DSH integration tests passed. No retained revision-scoped record
+  identifies a fully provisioned E.3a execution.
 - The previous independent renderer qualification was 14/14 exact. It compiled
   the trusted host and adapter from the validator checkout and only the
   candidate backend and engine sources; that candidate closure is
@@ -140,11 +142,13 @@ states the scope of the earlier authentic run and the witness now required.
   `6efe060a` run and intervening diagnostic stops remain scoped to their
   original artifacts. E.3c remains gated.
 
-The measured census at the E.3a boundary was **42,780 maintained LOC**. The
-[E.3b census](budget.md#stage-e3b-census) records the later change; operator
-approval for the overrun remains required, and the
-[budget exception](budget.md#stage-e3a-census) remains open and **not
-granted**.
+The measured census at the E.3a boundary was **42,780 maintained LOC**, or
+**+4,061** over `e2e6b1d5`. The
+[E.3b census](budget.md#stage-e3b-census) records the later **+2,025**
+change. The 2026-12-09 E.3b approval does not cover E.3a: no operator decision
+authorizing the E.3a overrun is recorded, and the
+[E.3a budget exception](budget.md#stage-e3a-census) remains open and **not
+granted**. Operator authorization of that exception is outstanding.
 
 ## Stage E.2a incremental Metal lifecycle and clear
 
