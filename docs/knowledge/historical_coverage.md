@@ -51,7 +51,12 @@ orchestration or architecture.
   `redevelopment-native-observation` `c10f89cb`, `feat/stage-e2` `a9e18f0e`,
   `renderer/authentic-shader-translation` `91d0744d`) are also ancestors of
   `origin/redevelopment`; their implementation work is already integrated.
-  No unintegrated historical GL or Metal subsystem was found.
+  Ancestry only rules out a divergent branch requiring wholesale merge: it does
+  **not** prove that an individual historical capability remains in the current
+  tree, since later contraction deliberately removed substantial implementation.
+  The capability rows below state, individually, what was reused, retired or
+  only partially replaced. The audit is bounded to the listed capability set;
+  it is not an exhaustive proof over every historical file.
 - Tags were checked too. `archive/pre-redevelopment` is the pinned historical
   revision. The three non-ancestor tags (`c2-isolated-accepted`,
   `pr339-pre-rebase2`, `pr339-pre-rebase3`) are earlier acceptance/rebased-census
@@ -63,11 +68,31 @@ orchestration or architecture.
   **RETIRE** (superseded, incorrect or architecturally incompatible),
   **UNRESOLVED** (applicability or correctness not established).
 
-Evidence scope uses the distinctions required by A0.5: *static*, *emulated*,
-*synthetic*, *replay* (offline candidate execution over retained input),
-*original-live* (observation of the original executable), *metal-live* /
-*GL-live candidate* (candidate executing inside authentic EU4). Historical
-results below are never promoted to a stronger tier than the retained record.
+Evidence classes used below, without promotion between them:
+
+| Class | Meaning |
+| --- | --- |
+| **original-live** | Authentic EU4 executing the relevant **original** implementation |
+| **reconstructed-GL-live** | Authentic EU4 executing the relevant reconstructed GL implementation |
+| **Metal-live** | Authentic EU4 executing the relevant exclusive reconstructed Metal implementation |
+| **original emulation** | Emulated original instructions (Ghidra/p-code) |
+| **offline replay** | Candidate execution over retained input |
+| **synthetic** | Constructed input and expected behaviour |
+| **static** | Disassembly, contracts and other non-executed analysis |
+
+A successful candidate execution is not established original-to-candidate
+equivalence. E.3a/E.3b are Metal-live candidate observations, not original-live
+observations of the original Metal implementation. Historical results below are
+never promoted to a stronger tier than the retained record.
+
+**Audit result at capability level:** (a) no divergent historical branch
+requires a wholesale merge; (b) no missing implementation was found for a
+capability the maintained tree already claims; (c) most historical renderer
+implementation is retired or only partially replaced; (d) selective recovery
+candidates are limited to the rows marked SELECTIVE PORT (notably Metal
+presentation, compressed texture formats and, optionally, the ABI test harness).
+This is not an exhaustive file-by-file proof: historical experiment code outside
+the listed capability families was not assessed.
 The retained evidence collections and their identities are owned by
 [evidence.md](../evidence.md#retained-original-collections).
 
@@ -76,14 +101,14 @@ The retained evidence collections and their identities are owned by
 | Capability | Historical source | Current owner | Historical evidence / scope | Current applicability and missing capability | Disposition |
 | --- | --- | --- | --- | --- | --- |
 | `_Gfx*` semantic inventory (92 functions, RVAs, instruction windows) | `23e8b99c`: `analysis/reconstruction/gfx-semantic/v1/` (99 files) | `docs/knowledge/gfx/inventory.md` (superset) | Static dossiers | Complete for the inventoried functions; not an implementation | REUSE (knowledge) |
-| Transactional patch engine: preflight, prepare, commit, rollback, instruction-cache handling | `23e8b99c`: `renderer/integration/eu4_gfx_entry_patch.c` | `renderer/live/live_patch.{h,cpp}` | Original-live: E.3a accepted artifact `ca1e129a` | ABI and x86-64 semantics retained; no new capability needed for A1 | REUSE |
+| Transactional patch engine: preflight, prepare, commit, rollback, instruction-cache handling | `23e8b99c`: `renderer/integration/eu4_gfx_entry_patch.c` | `renderer/live/live_patch.{h,cpp}` | Static audit + Metal-live candidate confirmation (E.3a `ca1e129a`) | ABI and x86-64 semantics retained; no new capability needed for A1 | REUSE |
 | Engine object layouts (master, shader, texture, buffers, state headers) | `23e8b99c`: `analysis/gfx-shader/v0/abi-contract.md`, `analysis/metal-census/v1/` | `docs/knowledge/gfx/types.md`, `renderer/engine/gfx_state.*` | Static; current copy is richer | Maintained knowledge; some fields remain unresolved | REUSE (knowledge) |
 | `_GfxSetConstantBuffer` reconstruction (object offsets, two arithmetic paths, dirty byte) | `23e8b99c`: `analysis/reconstruction/_GfxSetConstantBuffer/`, `renderer/engine/gfx_set_constant_buffer.{cpp,hpp}` | `renderer/engine/gfx_set_constant_buffer.*` | Emulated-original 414-row corpus; six authentic observations; authentic differential `agree`/`complete` | Fully reused; suitable as the first live replacement pilot (A4) | REUSE |
-| Register-level ABI conformance trampoline (`RDI/RSI/RCX/R9D` call into the original) | `23e8b99c`: `analysis/reconstruction/_GfxSetConstantBuffer/reconstruction/abi_call6.S`, `abi_check.cpp` | **absent**; `renderer/engine/function_adapters.cpp` is a typed JSON host, not a register call | Static reconstruction + historical harness | Missing capability: proves a replacement is callable through the original six-register interface and preserves observed effects. Small (~40 LOC plus one control) | SELECTIVE PORT (A2) |
+| Register-level ABI conformance trampoline (`RDI/RSI/RCX/R9D` call into the original) | `23e8b99c`: `analysis/reconstruction/_GfxSetConstantBuffer/reconstruction/abi_call6.S`, `abi_check.cpp` | `renderer/engine/gfx_set_constant_buffer.hpp` `gfx_set_constant_buffer_abi` already provides the six-position System V interface (RDI/RSI/RDX/RCX/R8/R9D) | Static reconstruction + historical harness | No missing production capability. The historical assembly harness is optional independent test coverage; do not port it mechanically: its `slot_reads_rcx_not_rdx` assertion appears to read the slot-0 word-count base while describing slot 3. Recover only for distinct evidence the current native controls cannot supply. | KNOWLEDGE / optional selective test recovery |
 | `_GfxForceWireframe` reconstruction | `23e8b99c`: `analysis/reconstruction/_GfxForceWireframe/` (static only) | `renderer/engine/gfx_force_wireframe.*` | Static only; caller liveness unproven | Correctness scope remains static; not a priority | KNOWLEDGE |
-| `_GfxDraw`, `_GfxClear` and state-setter translation (master/shader/constant-buffer/vertex views to canonical operations) | `23e8b99c`: `analysis/reconstruction/simple-loading-draw/`, `analysis/gfx-render/v0/clear-contract.md` | `renderer/engine/gfx_draw.*`, `gfx_clear.*`, `gfx_state.*` | Original-live `offscreen-isolated-capture`; synthetic `engine-seam-gfx-draw` | Offline preparation/commit exists; live `_GfxDraw` interception and lifetime remain open (A2) | REUSE |
-| `_GfxInit` replacement and Metal default-state contract | `23e8b99c`: `renderer/integration/eu4_gfx_init.mm`, `renderer/integration/eu4_metal_boot*.c` | `renderer/engine/gfx_init_metal.*` | Original-live E.3a acceptance (`ca1e129a`), artifact preserved | Reached frontier is preserved; post-shader startup boundaries remain guarded | REUSE |
-| Startup ABI audit (dispatch windows, GL import traps, SDL/Cocoa handoff) | `23e8b99c`: `analysis/metal-census/v1/`, `docs/decisions/` | `docs/knowledge/gfx/e0d-live-patching-abi.md` | Static audit + E.3a live confirmation | Retained; the `_SDL_CreateWindow` external-context route is required knowledge for any future launch variant | REUSE (knowledge) |
+| `_GfxDraw`, `_GfxClear` and state-setter translation (master/shader/constant-buffer/vertex views to canonical operations) | `23e8b99c`: `analysis/reconstruction/simple-loading-draw/`, `analysis/gfx-render/v0/clear-contract.md` | `renderer/engine/gfx_draw.*`, `gfx_clear.*`, `gfx_state.*` | Original-live reference (`offscreen-isolated-capture`); offline replay; synthetic `engine-seam-gfx-draw` | Offline preparation/commit exists; live `_GfxDraw` interception and lifetime remain open (A2) | REUSE |
+| `_GfxInit` replacement and Metal default-state contract | `23e8b99c`: `renderer/integration/eu4_gfx_init.mm`, `renderer/integration/eu4_metal_boot*.c` | `renderer/engine/gfx_init_metal.*` | Metal-live candidate acceptance (E.3a `ca1e129a`), artifact preserved | Reached frontier is preserved; post-shader startup boundaries remain guarded | REUSE |
+| Startup ABI audit (dispatch windows, GL import traps, SDL/Cocoa handoff) | `23e8b99c`: `analysis/metal-census/v1/`, `docs/decisions/` | `docs/knowledge/gfx/e0d-live-patching-abi.md` | Static audit + Metal-live candidate confirmation (E.3a) | Retained; the `_SDL_CreateWindow` external-context route is required knowledge for any future launch variant | REUSE (knowledge) |
 
 ### B. Faithful OpenGL
 
@@ -92,7 +117,7 @@ The retained evidence collections and their identities are owned by
 | GL context creation (legacy CGL, 24/8/derived-depth/8, accelerated) | `23e8b99c`: `renderer/gl/eu4_gfx_draw_control.c` | `renderer/adapter_gl.mm` | Static comparison of both implementations | Faithful offline context; no live reconstructed-GL context exists (A2) | REUSE |
 | Ordered execution, persistent resources, identity separate from payload | integrated `feat/ordered-gl-execution` `cd9dec7e` | `renderer/gl/backend.c` | Qualified `ordered-gl` in the 14-case corpus; synthetic | Supports live execution reuse, but no authentic ordered workload is admitted yet | REUSE |
 | State transitions (blend, depth, raster, scissor, viewport, polygon) | `23e8b99c`: `analysis/reconstruction/gfx-semantic/v1/state/` | `renderer/engine/gfx_state.cpp`, `renderer/gl/backend.c` | Original-live reference workloads; exact selected-draw cases | Some skip/default conditions remain partial; no live GL state interposition | REUSE |
-| Draw and clear semantics | as above | `renderer/gl/backend.c`, `renderer/engine/gfx_draw.cpp`, `gfx_clear.cpp` | `synthetic-gl`, `offscreen` (original-live reference), `sprite` | Unused draw modes are refused precisely; live replacement is not implemented | REUSE |
+| Draw and clear semantics | as above | `renderer/gl/backend.c`, `renderer/engine/gfx_draw.cpp`, `gfx_clear.cpp` | `synthetic-gl` (synthetic); `offscreen`/`sprite` (original-live references replayed offline) | Unused draw modes are refused precisely; live replacement is not implemented | REUSE |
 | Buffers, vertex layouts, indexed and in-place updates | `23e8b99c`: `analysis/reconstruction/gfx-semantic/v1/buffers/` | `renderer/gl/backend.c`, `renderer/workload.mm` | Qualified ordered cases | Complete for the admitted contract | REUSE |
 | Textures, samplers, declared mip levels | `23e8b99c`: `analysis/reconstruction/gfx-semantic/v1/textures/`, `_GfxGenerateMipMaps` dossier | `renderer/gl/backend.c` | Qualified ordered cases; per-level upload | Mip **generation** is absent; `_GfxGenerateMipMaps` is recorded unreachable in the pinned binary, so restoring it would be speculative | RETIRE (generation) |
 | Shader compilation, linking, reflection and uniforms; GLSL→MSL translation | `23e8b99c`: `automation/gfx_shader_translate.py` | `tools/shader_translate.py`, `renderer/gl/backend.c`, `renderer/metal/shaders.metal` | 15 of 17 authentic programs translate (`e0b-shader-discovery.md`) | Translation is shared; the exact `BuildGLSL` compiler input remains unproven | REUSE |
@@ -105,18 +130,18 @@ The retained evidence collections and their identities are owned by
 
 | Capability | Historical source | Current owner | Historical evidence / scope | Current applicability and missing capability | Disposition |
 | --- | --- | --- | --- | --- | --- |
-| Exclusive live initialization, layer adoption, default state | `23e8b99c`: `renderer/integration/eu4_gfx_init.mm`, `eu4_metal_boot*.c` | `renderer/live/eu4_metal_live.mm`, `renderer/engine/gfx_init_metal.*` | Original-live E.3a acceptance | Preserved; no OpenGL fallback or interoperation | REUSE |
-| Engine-originated clear through the Metal backend (integration checkpoint) | Historical clear entry in `eu4_gfx_entries.def` | `renderer/live/metal_live_adapter.mm`, `renderer/adapter_metal_common.mm` | Original-live E.3b `dsh-metal-08_85t3f`, artifact `31fbbc9b`; image `f76f6c89` | Accepted integration scope only; no causal draw, no presentation | REUSE |
-| Buffer lifecycle (create, update, multi-range, destroy, borrowed lookup) | `23e8b99c`: `renderer/metal/eu4_gfx_buffers.mm` (908 lines) | `renderer/metal/backend.mm`, `renderer/live/metal_live_adapter.mm` | M6/M7 workloads executed offline and live; not original equivalence | Current backend owns the canonical lifecycle; historical thread-bound registry is superseded | KNOWLEDGE |
-| Texture lifecycle (cubemap, S3TC/BC, render-target companion, updates) | `23e8b99c`: `renderer/metal/eu4_gfx_texture.mm` (1,368 lines) | `renderer/metal/backend.mm` | M6/M7 captured frames; live execution recorded, not equivalence | Current backend admits BC3 but not the full historical format map; DXT1-RGB handling is a candidate | SELECTIVE PORT (A3) |
+| Exclusive live initialization, layer adoption, default state | `23e8b99c`: `renderer/integration/eu4_gfx_init.mm`, `eu4_metal_boot*.c` | `renderer/live/eu4_metal_live.mm`, `renderer/engine/gfx_init_metal.*` | Metal-live candidate acceptance (E.3a) | Preserved; no OpenGL fallback or interoperation | REUSE |
+| Engine-originated clear through the Metal backend (integration checkpoint) | Historical clear entry in `eu4_gfx_entries.def` | `renderer/live/metal_live_adapter.mm`, `renderer/adapter_metal_common.mm` | Metal-live candidate E.3b `dsh-metal-08_85t3f`, artifact `31fbbc9b`; image `f76f6c89` | Accepted integration scope only; no causal draw, no presentation | REUSE |
+| Buffer lifecycle (create, update, multi-range, destroy, borrowed lookup) | `23e8b99c`: `renderer/metal/eu4_gfx_buffers.mm` (908 lines) | `renderer/metal/backend.mm`, `renderer/live/metal_live_adapter.mm` | M6/M7 offline replay; Metal-live candidate execution in its own artifacts; not original equivalence | Current backend owns the canonical lifecycle; historical thread-bound registry is superseded | KNOWLEDGE |
+| Texture lifecycle (cubemap, S3TC/BC, render-target companion, updates) | `23e8b99c`: `renderer/metal/eu4_gfx_texture.mm` (1,368 lines) | `renderer/metal/backend.mm` | M6/M7 captured frames; Metal-live candidate execution in its own artifacts; not equivalence. Format map at `eu4_gfx_texture.mm`: `compressed_block_bytes` (DXT1 8 bytes, DXT3/DXT5 16) and `compressed_pixel_format` (BC1/BC2/BC3 and sRGB variants); replay adds the DXT1-RGB (0x83F0) decode policy because Metal has no BC1 RGB format | Current backend admits BC3 but not the full historical format map; DXT1-RGB handling is a candidate only when a reached workload needs it | SELECTIVE PORT (A3, demand-driven) |
 | Shader translation, reflection and admission | `23e8b99c`: `automation/gfx_shader_translate.py`, `renderer/metal/eu4_gfx_shader.mm` | `tools/shader_translate.py`, `renderer/metal/backend.mm` | 15 of 17 authentic programs; historical live translation | Translation is reused; historical source-substring/hash admission is not | REUSE translation / RETIRE admission |
-| Resource binding and draw encoders (Simple, Sprite, semantic dispatch) | `23e8b99c`: `renderer/metal/eu4_gfx_generic_draw.mm` (2,638), `eu4_gfx_simple_draw.mm`, `eu4_gfx_sprite_draw.mm` | `renderer/metal/backend.mm`, canonical workload and engine seam | M4/M5 replay; live execution recorded | The typed workload and one backend now own binding and draw semantics; restoring the encoders would create a second renderer | RETIRE |
+| Resource binding and draw encoders (Simple, Sprite, semantic dispatch) | `23e8b99c`: `renderer/metal/eu4_gfx_generic_draw.mm` (2,638), `eu4_gfx_simple_draw.mm`, `eu4_gfx_sprite_draw.mm` | `renderer/metal/backend.mm`, canonical workload and engine seam | M4/M5 offline replay; Metal-live candidate execution in its own artifacts | The typed workload and one backend now own binding and draw semantics; restoring the encoders would create a second renderer | RETIRE |
 | Clear | `23e8b99c`: clear entry | `renderer/metal/backend.mm`, `renderer/engine/gfx_clear.cpp` | Qualified `ordered-metal`, incremental lifecycle | Complete for admitted clears | REUSE |
-| Resolve / framebuffer transfer | `23e8b99c`: `_GfxResolve` as `noop` in `renderer/integration/eu4_gfx_entries.def`; GL-row sampling shadow in `eu4_gfx_texture.mm` | **absent** | Historical live execution of a no-op only; no MSAA observation | Not established: a real resolve requires a new authentic observation before implementation | UNRESOLVED |
-| Presentation and frame continuity (`nextDrawable`, blit, `presentDrawable`) | `23e8b99c`: `renderer/integration/eu4_metal_boot.m`, `eu4_metal_geometry_view.m` | **absent** (E.3c) | M4 drawable/presentation gates recorded; M6 `presented=true` starts; no exact live frame equivalence | Missing capability; the historical drawable-size and presentation path is the smallest useful recovery (~300–500 LOC estimate, provisional) | SELECTIVE PORT (A2) |
-| Live integration harness (entry table, draw route, shadow bridge, checkpoint) | `23e8b99c`: `renderer/integration/eu4_gfx_entries.def` (44 entries), `eu4_gfx_draw_route.mm`, `eu4_gfx_shadow_bridge.mm` | `renderer/live/eu4_metal_live.mm` (narrower 8-replacement shim plus guards) | Original-live E.3a/E.3b | Historical interception model is superseded; only the replacement techniques are knowledge | RETIRE implementation |
+| Resolve / framebuffer transfer | `23e8b99c`: `_GfxResolve` as `noop` in `renderer/integration/eu4_gfx_entries.def`; GL-row sampling shadow in `eu4_gfx_texture.mm` | **absent** | Historical Metal-live candidate execution of a no-op only; no MSAA observation | Not established: a real resolve requires a new authentic observation before implementation | UNRESOLVED |
+| Presentation and frame continuity | `23e8b99c`: `renderer/integration/eu4_metal_boot.m` `present(layer, incoming, passed, window_flags)` (drawable at `:263`, blit copy at `:297–311`, `presentDrawable` at `:312`); `renderer/integration/eu4_metal_geometry_view.m` `-[EU4MetalChildView syncDrawableGeometry]` (backing-size/drawable-size reconciliation) | **absent** (E.3c) | M4 drawable/presentation gates recorded; M6 `presented=true` starts; no exact live frame equivalence | Missing capability. Recover only the drawable acquisition, blit and presentation ordering, drawable-size reconciliation and completion/lifetime handling. Do **not** recover `eu4_metal_boot_on_create`, `boot_window`, `eu4_metal_boot_on_swap/context/glew`, `eu4_metal_ensure_visible`, the window diagnostics, AppKit child-view ownership or the synthetic clear. The ~300–500 LOC estimate is provisional and not an A2 requirement. | SELECTIVE PORT (A2b, demand-driven) |
+| Live integration harness (entry table, draw route, shadow bridge, checkpoint) | `23e8b99c`: `renderer/integration/eu4_gfx_entries.def` (44 entries), `eu4_gfx_draw_route.mm`, `eu4_gfx_shadow_bridge.mm` | `renderer/live/eu4_metal_live.mm` (narrower 8-replacement shim plus guards) | Metal-live candidate E.3a/E.3b | Historical interception model is superseded; only the replacement techniques are knowledge | RETIRE implementation |
 | Offline frame replay core | `23e8b99c`: `renderer/metal/eu4_gfx_frame_replay.mm` (7,115 lines) | `renderer/metal/backend.mm`, `renderer/adapter_metal.mm`, `renderer/adapter_metal_common.mm` | M6 326/326 events; M7 prefix `[0,0]` | Duplicate replay engine; do not restore | RETIRE implementation |
-| Historical live Metal evidence (M4 drawable/present; M5 sprite; M6 menu frame; M7 first divergence) | `23e8b99c`: `analysis/m4/`, `analysis/m5/`, `analysis/m6/`, `analysis/m7/`; retained collections | `docs/evidence.md` governs retention | Original-live observations; see [evidence.md](../evidence.md#retained-original-collections) | Knowledge and regression references; none establishes current Metal equivalence | KNOWLEDGE |
+| Historical live Metal evidence (M4 drawable/present; M5 sprite; M6 menu frame; M7 first divergence) | `23e8b99c`: `analysis/m4/`, `analysis/m5/`, `analysis/m6/`, `analysis/m7/`; retained collections | `docs/evidence.md` governs retention | Original-live observations (M4/M5 isolated draws), offline replay and Metal-live candidate executions in their own artifacts; see [evidence.md](../evidence.md#retained-original-collections) | Knowledge and regression references; none establishes current Metal equivalence | KNOWLEDGE |
 
 ### D. Scientific infrastructure
 
@@ -148,14 +173,15 @@ The retained evidence collections and their identities are owned by
 
 The tables record the capability, source, current owner, evidence scope,
 applicability/missing functionality and disposition. This table records the two
-remaining fields for every row that needs further work. **REUSE** rows require
-no new validation beyond the maintained control cited in their evidence column;
-**RETIRE** rows require none.
+remaining fields for every row that needs further work. A **REUSE** disposition
+preserves valid existing evidence and does not require repeating an existing
+valid experiment; it does **not** waive the evidence needed for a stronger
+live-equivalence claim. **RETIRE** rows require none.
 
 | Capability | Required validation before any stronger claim | Priority |
 | --- | --- | --- |
 | `_GfxSetConstantBuffer` live replacement | O/G effect equality on the observed callers, a negative control, and a control showing the replacement does not call the original for the claimed behaviour | A4 pilot |
-| Register ABI trampoline | Call through the original six-register interface and matching register/memory effects | A2 |
+| Historical ABI harness | Optional: only if it supplies distinct evidence beyond the existing ABI adapter and native controls; investigate its slot-index assertion first | Optional / later |
 | `_GfxForceWireframe` | Caller liveness and reaching ABI evidence | Later |
 | Live `_GfxDraw` interception | Reached `_GfxDraw` boundary and O/G comparison on the same input | A2–A4 |
 | GL context/resource ownership in G | Demonstrate the engine's CGL context and object names are reused, with no competing context | A2 |
@@ -175,13 +201,14 @@ no new validation beyond the maintained control cited in their evidence column;
 
 | Claim | Strongest retained tier | Does **not** establish |
 | --- | --- | --- |
-| Original EU4 loading-screen clear / E.3b checkpoint | original-live | draw correctness, shader execution, mip-chain sampling, presentation |
-| Metal clear image matches the historical first-clear image | original-live comparison of two candidate runs | causality, source/semantic equivalence |
-| 414-row constant-buffer differential | emulated-original | authentic original-session behaviour (the 64 transcripts are unavailable) |
-| `offscreen`, `sprite`, `synthetic-gl` exact cases | replay of candidate GL/Metal over original-live references | live reconstructed GL or live Metal equivalence |
-| M4/M5/M6/M7 historical frames | original-live observations + historical candidate replays | current backend equivalence; M5 composed live pixels were false, M6 used a region/tolerance policy, M7 prefix was `[0,0]` |
-| Historical Metal draw/texture/replay implementations | implementation exists and executed live in its own artifact | that the current backend reproduces their semantics |
-| `_GfxForceWireframe` | static only | caller liveness or execution |
+| E.3b loading-screen clear / checkpoint | **Metal-live** candidate (reconstructed Metal inside authentic EU4) | equivalence to the original GL behaviour, draw correctness, shader execution, mip-chain sampling, presentation |
+| Metal clear image matches the historical first-clear image | Metal-live candidate comparison | causality, source/semantic equivalence, equivalence to original GL behaviour |
+| 414-row constant-buffer differential | original emulation | authentic original-session behaviour (the 64 transcripts are unavailable) |
+| `offscreen`/`sprite` exact cases | offline replay over original-live references | live reconstructed GL or live Metal equivalence |
+| `synthetic-gl` exact case | synthetic | any original EU4 behaviour |
+| M4/M5/M6/M7 historical frames | original-live observations + offline replay; Metal-live candidate in their own artifacts | current backend equivalence; M5 composed live pixels were false, M6 used a region/tolerance policy, M7 prefix was `[0,0]` |
+| Historical Metal draw/texture/replay implementations | implementation exists; Metal-live candidate execution in its own artifact | that the current backend reproduces their semantics |
+| `_GfxForceWireframe` | static | caller liveness or execution |
 
 ### G. Unknowns and negative findings
 
@@ -204,3 +231,7 @@ no new validation beyond the maintained control cited in their evidence column;
 - The `stable`/producer-held historical collections listed as unavailable in
   [evidence.md](../evidence.md#not-retained) remain unavailable and are not
   prerequisites for A1–A4.
+- This recovery audit does not establish that every historical file or symbol
+  is accounted for. It establishes dispositions for the capability families
+  listed above; historical experiment code outside those families remains
+  unassessed and must not be imported by default.

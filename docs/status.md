@@ -22,29 +22,29 @@ deployment artifact and its authentic evidence are preserved unchanged.
 | Record | Identity |
 | --- | --- |
 | Merge commit | `eeafd46e58a4071e87fcc5d6b1e3b959a5c6c59d` |
-| Accepted source | `5aa9c4b15461e951c6a83bda3babf09d296e12e7` |
 | Final PR head | `c7d4bbda10c5955ed2a310e217196bef898cc9a5` |
-| x86-64 deployment dylib | `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8` |
-| Linker map | `cab464ad39a02067a89ec75685358a58df9eac814e61c4110ede5a60c5191feb` |
-| Authentic acquisition | `$EU4_EVIDENCE_ROOT/research/dsh-metal-08_85t3f/metal-live` |
-| Checkpoint image | `f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e` |
-| Native report | `466714c8006cce4864082e1141fa75790363cfc0e32d8e544776c74bc1179c40` |
-| Checkpoint witness | `ec9e18023a0154be337c0852e7ebfcce332453749db485c03be271949b026dbd` |
-| Approved validator | `951c4e458d215de36d9179bde7f1209246809abc` |
-| Qualification receipt | `05ba2fbfd5f91c06fa491c2308e06194cb1318cc8680d9b6ac3eca795c6ae64b` |
+
+The accepted implementation, deployment dylib, linker map, authentic
+acquisition, checkpoint witness, validator and qualification receipt are the
+existing E.3b records; see [Final E.3b identities](#final-e3b-identities). They
+are not duplicated here.
 
 The final verification-only cleanup (`c7d4bbda`) adds **40** maintained lines:
 association-verifier robustness **+10**, one native control discriminator
-**+1**, malformed-input Python controls **+29**. The operator acknowledged the
-delta in the A0 work order; it does not change the accepted artifact, renderer
-source closure or authentic receipt.
+**+1**, malformed-input Python controls **+29**. **No separate operator
+approval record for the merge or for the +40 acknowledgment is retained in the
+repository.** The merge was carried out under the A0 work order's A0.1
+instruction, not as evidence of approval; the acknowledgment remains
+**outstanding** until the operator records it explicitly.
 
-**Preserved scientific scope:** exclusive Metal initialization, the
-engine-originated loading-screen clear through the Metal backend, structural
-prepared-shader admission, texture/GL/layout admission and the retained
-checkpoint witness. It does **not** establish causal draw correctness,
-translated-shader semantic equivalence, full mip-chain sampling, authentic draw
-execution or E.3c presentation.
+**Preserved scientific scope:** Metal-live candidate execution (reconstructed
+Metal inside authentic EU4) reached exclusive initialization and the
+engine-originated loading-screen clear, with structural prepared-shader
+admission, texture/GL/layout admission and the retained checkpoint witness. It
+is **not** an original-live observation of the original Metal implementation.
+It does **not** establish causal draw correctness, translated-shader semantic
+equivalence, full mip-chain sampling, authentic draw execution or E.3c
+presentation.
 
 ### Historical review findings reconciled at the merged head
 
@@ -66,9 +66,8 @@ description.
 | `origin/main` | `c95a8e9c47e353749ba87438cf6fc7158c8177fe` (ancestor of redevelopment) |
 | Pinned historical implementation | `23e8b99c79231fe5b9de7844d152edcbfd51bc9a` |
 | Original EU4 executable | `b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d` (x86_64 Mach-O) |
-| Live deployment | x86-64 dylib above, under Rosetta on arm64 macOS `26A434` |
+| Live deployment | x86-64 dylib `31fbbc9b…`, under Rosetta on arm64 macOS `26A434` |
 | Maintained source census | **46,624** physical LOC (tests 11,805) |
-| Independent qualification | 14/14 mandatory cases `exact`, `pass`, `independent: true`, `focused: false` |
 | Compiler / SDK | Apple clang `fc5e3cbb…` (`clang`/`clang++`), ld `7f7041b1…`, macOS SDK `27.2` (`82165b15…`) |
 | Shader translation toolchain | glslang 16.7.0 (`dad48eaf…`), spirv-cross / spirv-tools 1.4.363.0 (`d9dc197f…`), Python 3.14.11 (`2af2cd8c…`) |
 
@@ -84,7 +83,7 @@ on the validator revision, not on the candidate's repository total.
 | --- | --- | --- |
 | **O** — original EU4 with original OpenGL | Implemented | `tools/capture/` interposer; `offscreen-isolated-capture` and retained original collections |
 | **G** — authentic EU4 with reconstructed OpenGL functions | **Not implemented** | `renderer/gl/backend.c` is reached only through the offline `eu4-gl-host`; `tools/capture.py`/`dsh/run.py` admit `gl` (original capture) and `metal-live`, not a reconstructed-GL deployment |
-| **M** — authentic EU4 with exclusive reconstructed Metal | Implemented to the integration clear | E.3b evidence above; no draw, resolve or presentation |
+| **M** — authentic EU4 with exclusive reconstructed Metal | Metal-live candidate to the integration clear | E.3b record; no draw, resolve or presentation |
 
 **Confirmed autonomy blockers** (verified against source, not assumed):
 

@@ -39,12 +39,23 @@ resource and presentation ownership must be demonstrated. Replacement is
 scoped to the reached engine boundary, never selected by a case identity, scene
 or expected image.
 
-All configurations share the same engine-semantics owner, typed workload
-contract, OpenGL backend and Metal backend. They differ only in context
-creation, resource acquisition, presentation, synchronization and observation.
-The serialized workload remains an interchange artifact for offline replay; it
-is not the live rendering interface. A live adapter constructs typed state and
-supplies backend-owned resources directly.
+**O executes the pinned original EU4 graphics implementation** and supplies
+authoritative observations. **G and M share reconstructed engine semantics** and
+the applicable canonical rendering contract: G executes through the maintained
+OpenGL backend, and M executes through the maintained Metal backend. The three
+configurations share scientific observation, process ownership and comparison
+tooling where applicable; they do not share a renderer implementation. They
+differ in context creation, resource acquisition, presentation, synchronization
+and observation. The serialized workload remains an interchange artifact for
+offline replay; it is not the live rendering interface. A live adapter
+constructs typed state and supplies backend-owned resources directly.
+
+Live functional equivalence and independent regression qualification are
+distinct requirements. A live O/G or O/M result establishes equivalence only
+within its established correspondence scope. Independent regression
+qualification remains necessary where applicable and is not replaced by live
+equivalence; conversely, the offline qualification corpus does not establish
+live equivalence.
 
 ## Owners
 

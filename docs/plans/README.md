@@ -58,13 +58,20 @@ remove or weaken the milestones below.
 
 | Package | Purpose | Depends on |
 | --- | --- | --- |
-| **A1** Autonomous live execution | Per-run candidate/mode admission, multiple authorized live configurations, DSH dispatch, process-owner reuse, native tracing access | E.3b baseline; existing `tools/original_process.py`, `dsh/` |
-| **A2** Live reconstructed OpenGL | Minimal verified replacement mechanism, shared engine semantics, compatible original context/resource ownership, first function-level live replacement proof | A1; `renderer/live/live_patch.*`, `renderer/gl/backend.c`, `renderer/engine/` |
-| **A3** Integrated live differential | O/G/M correspondence, shared observation manifest, incomplete-evidence handling, comparator/witness reuse | A1, A2; `tools/compare.py`, `validation/function_compare.py`, `tools/capture.py` |
-| **A4** Autonomous pilot | Complete one existing capability end to end live, then one newly selected load-bearing capability from the authentic frontier | A1–A3 |
+| **A1** Autonomous live execution | Per-run candidate admission, multiple authorized live configurations, DSH dispatch, process-owner reuse, native tracing access | E.3b baseline; existing `tools/original_process.py`, `dsh/` |
+| **A2a** Minimal live GL replacement | CPU-side `_Gfx*` replacement through the existing patch and engine semantics; no GL resource registry | A1 |
+| **A3a** Minimal live function differential | Observe the installed replacement and compare its effects; reuse the LLDB trace/schema where feasible | A2a |
+| **First O/G/M proof** | One capability with original, live reconstructed-GL and live Metal evidence | A2a, A3a |
+| **A2b** Rendering-affecting GL seam | Authentic context, resource identity ownership, state restoration, direct typed incremental submission | First proof; reached rendering boundary |
+| **A3b** Live rendering differential | Trusted correspondence admission plus existing output comparison | A2b; Phase F correspondence requirements |
+| **A4** Autonomous pilot | Complete one existing capability's full O/G/M cycle, then one newly selected capability from the frontier | A1–A3 |
 | **A5** Autonomous reconstruction | Demand-driven expansion of live-qualified functionality | A4 |
 
-Details, owners, gaps and verification are in
+Individual capability selection and validation inside a recorded reconstruction
+envelope do not require separate operator approval; trusted-infrastructure
+changes, budget increases, session extension and promotion do
+([AGENTS.md](../../AGENTS.md#authorization-envelope)). Details, owners, gaps and
+verification are in
 [autonomous-reconstruction-handover.md](autonomous-reconstruction-handover.md).
 
 ## Stage Plan Documents

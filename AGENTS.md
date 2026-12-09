@@ -384,6 +384,20 @@ Autonomous live acquisition is an intended permanent workbench capability. Live 
 
 Operational contract: provision with `dsh/provision.sh` and start one bounded window with `python3.14 dsh/run.py --workspace <linked-worktree> --validator <clean-checkout> --validator-commit <approved-sha>`. The native tools invoke the existing CLIs; `eu4_replay` is development execution, not qualification. Deadline, checkpoint, cancellation and containment limits are in [dsh/README.md](dsh/README.md).
 
+### Authorization envelope
+
+One recorded operator authorization covers a bounded reconstruction envelope: the approved scientific scope, permitted execution configurations, session deadline and aggregate source budget. Within that envelope the agent selects, investigates, implements, runs permitted experiments, compares observations and records scoped results for individual capabilities without requesting per-capability or per-launch approval.
+
+Explicit operator approval remains required to:
+
+- change trusted infrastructure (validator revision, admission boundaries, process owner, launch or sandbox policy);
+- exceed the approved aggregate source budget, or introduce a new maintained execution model or enabling subsystem;
+- relax a scientific acceptance criterion or introduce nonzero tolerance;
+- extend the authorized session beyond its recorded deadline;
+- promote or merge an accepted candidate under the existing integration policy.
+
+Selecting the next load-bearing capability and recording a scoped result are autonomous decisions, not approval events. A candidate declaring its own goal complete is still not a qualification decision.
+
 ## 13. Knowledge and documentation
 
 Scientific knowledge is a permanent project asset.
