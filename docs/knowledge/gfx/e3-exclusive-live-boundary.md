@@ -410,12 +410,14 @@ its base level; no sampled draw preceded the clear. Exact draw semantics,
 sampler orientation, mip-chain sampling and causal omission remain open.
 
 The consolidated implementation at source commit
-`f1fe969b2a8954be2b7b0464b3e0286b9b3f80aa` supersedes this deployment for
-implementation acceptance. Its x86-64 artifact
-`5b1a0e8302a23679bd755d21c1de608c8b303fa18ccac0bd8e413072b0b563de` has not
-been executed live. The specialized observation/preparation/verification
-pipeline is retired; the runtime consumes only a digest-bound prepared
-association, and the research workbench owns preparation. The observation above
-remains scoped to the pre-corrective artifact and v1 index. A fresh diagnostic
-observation and research-owned association are required before corrected
-authentic admission; authentic acceptance is pending an authorized session.
+`080974b17c0afe0653c582690ae07e2769d8a251` executed live in run
+`dsh-metal-ok2jck14` with artifact
+`e8ff15adb82b3101306e7658a8c30f1e8f8a9b5bc859c9860938b477d721b8a1`. The
+checkpoint was accepted at `_GfxClear` with a 1728x1117 BGRA8 image whose
+SHA-256 `f76f6c89…f6712e` matches the historical clear. The prepared
+association was derived from the retained `28jo5l6w` shader sources and program
+documents; live stage/interface matching admitted them, and the engine-name
+ABI finding is recorded in E.0b. The specialized observation/preparation/
+verification pipeline remains retired; preparation and provenance are
+research-owned. This is an authentic consolidated execution, not a fresh
+observation and not independent qualification. No merge or E.3c is authorized.

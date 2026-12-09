@@ -798,33 +798,35 @@ temporarily accepted the consolidation plan and interim residual on
 
 ## Stage E.3b T01–T11 corrective census
 
-Measured at source commit `8d5609aec463a95bd61ebf4b6063101c4ec3d35a`.
+Measured at source commit `080974b17c0afe0653c582690ae07e2769d8a251`, after the
+authentic consolidated checkpoint.
 
 | Responsibility | Files | Net |
 | --- | --- | ---: |
-| Retained live shader runtime, layout/name matching and texture transaction | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +933 |
+| Retained live shader runtime, layout/name matching and texture transaction | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +904 |
 | Native positive/negative prepared-admission and lifecycle controls | `validation/live_host.mm` | +431 |
 | Association closure verifier and prepared binding | `tools/capture.py` | +185 |
 | Python closure controls | `tests/test_capture.py` | +79 |
 | Shared helpers | `tools/original_process.py` | +4 |
-| **Total** | | **+1,632** |
+| **Total** | | **+1,603** |
 
-The resulting census is **46,437 maintained LOC**, **383 more** than the
+The resulting census is **46,408 maintained LOC**, **354 more** than the
 previous consolidation (`46,054`):
 
 | T01–T11 addition | Net |
 | --- | ---: |
 | Native positive/negative prepared-admission controls | +216 |
 | Association closure verifier and tests | +148 |
-| Runtime semantic-name/layout/texture/field corrections | +19 |
-| **Corrective subtotal** | **+383** |
+| Runtime corrections, net of the engine-name ABI and field removals | −10 |
+| **Corrective subtotal** | **+354** |
 
-The review's **+500** target remains missed by **1,132 lines**. The added
+The review's **+500** target remains missed by **1,103 lines**. The added
 positive-path and closure controls were required by T03/T08; no L17–L24 net
-saving was achieved in this pass. T09 (adapter ownership of prepared
-associations) remains open. The operator temporarily accepted the consolidation
-and interim residual; this census does not treat the overrun as finally
-approved.
+saving was achieved. T09 (adapter ownership of prepared associations) remains
+open. The authentic run at `dsh-metal-ok2jck14` accepted the clear but does not
+approve a merge, E.3c or the residual overrun. The operator temporarily
+accepted the consolidation and interim residual; this census does not treat the
+overrun as finally approved.
 
 Independent qualification of candidate `4b50654a` with approved validator
 `951c4e45` passed all 14 mandatory cases (`independent: true`, `focused:

@@ -249,6 +249,16 @@ existing Metal program path. Numeric GL program names are never read. The
 storage bound is not a claim about the original uniform interface; original
 interface properties remain unqualified for this clear-only scope.
 
+The retained engine link name is a format/convention string, not the translated
+source name: `in_TEXCOORD%d` and `in_COLOR` appear in the engine record while
+the source declares `in_TEXCOORD0` and `in_PDX_COLOR`. The record does not carry
+the format argument, and several locations legitimately share the format
+string. The canonical engine interface therefore preserves the raw name, and
+live matching uses the established location/components ABI. Exact source-name
+equality and `%d`-by-shared-index expansion would reject the authentic
+loading-screen interface; the native fixture and the authentic
+`dsh-metal-ok2jck14` run exercise this difference.
+
 The first effect declares `in_POSITION` (location 0, three supplied
 components), `in_TEXCOORD0` (location 1, two), `in_PDX_COLOR` (location 2,
 four, unsigned-byte normalized), one vertex-stage `UNIFORM0[4]` ordinary

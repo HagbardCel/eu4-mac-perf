@@ -68,18 +68,18 @@ association.
 
 ### T01–T11 corrective (2026-12-09)
 
-Source commit `8d5609aec463a95bd61ebf4b6063101c4ec3d35a`; consolidated x86-64
-artifact `5ae664df85eacf253012e79644281820d49d4408373b42b9ed5dfff6864dca1d`
-(linker map `ce89dabf9264c229004b90cbdf65bb04dcb745779fe0feb1fb7a2b6ea46bad35`).
-It has not been executed live.
+Source commit `080974b17c0afe0653c582690ae07e2769d8a251`; consolidated x86-64
+artifact `e8ff15adb82b3101306e7658a8c30f1e8f8a9b5bc859c9860938b477d721b8a1`
+(linker map `28421979bb2568a5419d893047f6cd26302bcdf9ebee1084278e1d6dec4e1b50`). The authentic consolidated checkpoint is accepted in
+run `dsh-metal-ok2jck14`; see below.
 
 | Finding | Resolution |
 | --- | --- |
-| T01 | A concrete research work order with existing translator/evidence commands is documented in E.0b; the native synthetic positive control exercises the runtime seam. A fresh authentic diagnostic observation remains pending. |
+| T01 | A concrete research work order with existing translator/evidence commands is documented in E.0b. The authentic run used the retained `28jo5l6w` shader sources and prepared programs; live stage/interface matching admitted them without a fresh instrumentation build. Scope is the loading-screen clear; no fresh observation was acquired. |
 | T02 | The association `artifact` names the individual version-2 program document; the version-1 translator root index is offline-only and is not consumed by the runtime. E.0b is corrected. |
 | T03 | `_verify_association_closure` verifies the exact document, MSL files and observation report during preparation and cold verification; mutation tests cover document, MSL and missing report. |
 | T04 | `synthetic` is a required boolean; `true` is refused by the live runtime; false is not treated as proof, and the research closure owns provenance. |
-| T05 | The live interface match requires the exact semantic attribute name in addition to location and the E.0a wider-component allowance; a native wrong-name control is present. |
+| T05 | **Withdrawn:** retained evidence shows engine link names are format/convention names (`in_TEXCOORD%d`, `in_COLOR`) while translated source names are `in_TEXCOORD0`, `in_PDX_COLOR`; the record does not carry the format argument. Exact-name matching and `%d`-by-index expansion reject the authentic interface. The raw engine name and location/components ABI are retained; the native fixture exercises `in_TEXCOORD%d` against `in_TEXCOORD0`. |
 | T06 | The layout collection is terminator-scanned within a bounded extent; one-time admission uses an explicit lifecycle bit, covering zero-element layouts. |
 | T07 | The populated-layout control supplies a valid collection; the cancellation control explicitly attempts cancellation of the published record and verifies capacity remains occupied. |
 | T08 | Native positive and negative prepared-admission controls cover valid admission, repeated link, wrong document, stage, interface and name, duplicate association and synthetic refusal. |
@@ -118,34 +118,52 @@ draw was reached, and shader/texture admissions are integration-only. Causal
 omission, sampler orientation, mip-chain sampling and E.3c presentation remain
 gated. The corrected artifact still requires an authorized live acceptance run.
 
+### Authentic consolidated checkpoint
+
+Run `dsh-metal-ok2jck14` (source `080974b1`, artifact `e8ff15ad…`) reached
+`_GfxClear` at `0x15ea552` with `status: stopped`,
+`boundary_kind: planned_checkpoint`, `ops_executed: 1`, `checkpoint_reached:
+true`. The 1728x1117 BGRA8 image SHA-256 is
+`f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e`, matching
+the historical first-clear image. The launch was isolated, loaded, settings
+and display restored, and cold verification returned `accepted_checkpoint`
+with no problems.
+
+The prepared association (`d3e347…`) is derived from the retained `28jo5l6w`
+shader sources and program documents; the live runtime matched their stage and
+interface identities exactly. This is an authentic consolidated execution,
+not a fresh observation and not independent qualification. The evidence is
+retained at `$EU4_EVIDENCE_ROOT/research/dsh-metal-ok2jck14/metal-live`
+(report `437021d9…`, witness `7b223e2b…`, verification `d7e24a03…`).
+
 ### Verification
 
-The T01–T11 source commit ran 152 Python tests with 0 failures and 13 declared
+The final source commit ran 152 Python tests with 0 failures and 13 declared
 skips (unprovisioned Ghidra/JDK and platform/toolchain-dependent cases). Native
-live controls passed on x86-64 (240 checks), ARM64 (236 checks) and ARM64
-AddressSanitizer with stack-use-after-return detection (236 checks). The live
+live controls passed on x86-64 (239 checks), ARM64 (235 checks) and ARM64
+AddressSanitizer with stack-use-after-return detection (235 checks). The live
 linker map excludes the finite replay path and includes the shared parser.
 
 Independent renderer qualification from approved validator
 `951c4e458d215de36d9179bde7f1209246809abc` returned `pass`,
 `independent: true`, `focused: false`, with all 14 mandatory cases `exact` for
-candidate `8d5609aec463a95bd61ebf4b6063101c4ec3d35a`. The receipt is
-`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-t01-8d5609ae/qualification.json`,
-SHA-256 `ffa460684f8519fd0f4f73a3f18c32d9c25b719c1831a104e22e78bce439f023`.
+candidate `080974b17c0afe0653c582690ae07e2769d8a251`. The receipt is
+`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-authentic-080974b1/qualification.json`,
+SHA-256 `ce94d1de096e0d001baddd4d29a991a405a6061349aa8f4c7ac4a99bdbfd57fb`.
 This qualification covers the renderer regression corpus; it does not
 independently qualify the live shim, prepared-association closure or an
 authentic checkpoint.
 
 ### Budget
 
-Measured census is **46,437 maintained LOC**, **+1,632** over the intermediate
-E.3b boundary (`44,805`). The T01–T11 corrective adds **383** over the prior
+Measured census is **46,408 maintained LOC**, **+1,603** over the intermediate
+E.3b boundary (`44,805`). The T01–T11 corrective adds **354** over the prior
 consolidation (`46,054`): native positive/negative controls +216, closure
-verifier and tests +148, runtime correctness +19. The review's **+500** target
-is missed by **1,132**. The additional controls were required by the review;
-no L17–L24 net saving was achieved in this pass. The operator temporarily
-accepted the consolidation and interim residual; this does not approve the
-overrun as final, E.3c, or authentic acceptance.
+verifier and tests +148, runtime correctness (net after the engine-name ABI
+correction) −10. The review's **+500** target is missed by **1,103**. The
+additional controls were required by the review; no L17–L24 net saving was
+achieved. The operator temporarily accepted the consolidation and interim
+residual; this does not approve E.3c or a merge.
 
 Earlier attempts retain the intermediate frontiers and pre-correction
 artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,
