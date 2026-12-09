@@ -742,21 +742,21 @@ inventory expectation moved from `113` to `111` rows.
 ## Stage E.3b corrective census
 
 The R01–R10 corrective pass is measured against the intermediate E.3b boundary
-(`44,805`) at source commit `66ad3bec0cf41bba4768d05e81e6daa8fc41f46e`. It
+(`44,805`) at source commit `32f9af3028dbb3b5277345ead111b5b8243095bb`. It
 supersedes the prior completion census; the prior `+695` is not an approved
 baseline for this change.
 
 | Responsibility | Files | Net |
 | --- | --- | ---: |
-| Live shader ownership, provenance, attribute/interface and texture admission | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +986 |
+| Live shader ownership, layout admission, provenance, attribute/interface and texture admission | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +1,008 |
 | Prepared-index builder, cold closure verifier and confined document loader | `tools/capture.py`, `renderer/adapter_metal_common.{h,mm}` | +416 |
-| Native discriminating controls | `validation/live_host.mm` | +180 |
+| Native discriminating controls | `validation/live_host.mm` | +201 |
 | Python provenance/closure controls | `tests/test_capture.py` | +108 |
 | Process-owner binding | `tools/original_process.py` | +6 |
-| **Total** | | **+1,696** |
+| **Total** | | **+1,739** |
 
-The resulting census is **46,501 maintained LOC**. The corrective pass adds
-**+1,001** over the prior completion change. The review target of **+500** over
+The resulting census is **46,544 maintained LOC**. The corrective pass adds
+**+1,044** over the prior completion change. The review target of **+500** over
 `44,805` is **not met**.
 
 ### Residual-cost analysis
@@ -766,17 +766,17 @@ expansion:
 
 | Required correction | Corrective delta | Why it cannot be removed without failing the review |
 | --- | ---: | --- |
-| R02–R09 shader ownership, interface, texture and GL-reader correctness | +414 live | The review identifies the global capture/independent registries and the texture/GL admission defects as P1. |
+| R02–R09 shader ownership, layout/interface, texture and GL-reader correctness | +436 live | The review identifies the global capture/independent registries and the texture/GL admission defects as P1. |
 | R01/R09 prepared-index document and observation provenance, exact confined loading, cold verifier | +300 acquisition | The review requires the transitive document digest, exact indexed file loading and cold evidence closure. |
-| R10 native discriminating controls | +180 qualification | The review requires the controls to exercise the actual shared functions. |
+| R10 native discriminating controls | +201 qualification | The review requires the controls to exercise the actual shared functions. |
 | R10 Python provenance/closure controls | +108 tests | The review requires mutated document, MSL, path, duplicate, observation and texture controls. |
 | Process-owner binding reduction | −1 shared | The simplified prepared binding removes the global bound field. |
-| **Corrective subtotal** | **+1,001** | |
+| **Corrective subtotal** | **+1,044** | |
 | Prior completion change | +695 | Already recorded as an incomplete intermediate; not reduced by this pass. |
-| **Grand total** | **+1,696** | |
+| **Grand total** | **+1,739** | |
 
 Consolidation opportunities L01–L07 were estimated at 125–265 lines. Even if all
-were applied, the corrected change would remain at roughly `+1,430`, above the
+were applied, the corrected change would remain at roughly `+1,474`, above the
 `+500` target. Reaching `+500` would require dropping required provenance,
 correctness or discriminating controls, or retiring existing functionality in a
 separate approved consolidation change. The operator must decide whether to

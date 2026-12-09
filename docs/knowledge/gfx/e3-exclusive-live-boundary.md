@@ -410,9 +410,9 @@ its base level; no sampled draw preceded the clear. Exact draw semantics,
 sampler orientation, mip-chain sampling and causal omission remain open.
 
 The corrected implementation at source commit
-`66ad3bec0cf41bba4768d05e81e6daa8fc41f46e` supersedes this deployment for
+`32f9af3028dbb3b5277345ead111b5b8243095bb` supersedes this deployment for
 implementation acceptance. Its x86-64 artifact
-`5ff7627a1fc65d45238d2f9bd813ae5907beba66f7515181f35fc361fcca7131` has not
+`14fa9f559ea0cb08355a15ea0a944a9136e483654cdc6aaaf2551a9a87cd9d5a` has not
 been executed live; the observation above remains scoped to the pre-corrective
 artifact and v1 index. The corrected verifier requires v2 document/observation
 provenance and does not re-admit the historical index. Authentic acceptance of

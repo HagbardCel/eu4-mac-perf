@@ -40,9 +40,9 @@ implementation.
 ### Corrective implementation (2026-12-09)
 
 The reviewed findings R01–R10 are corrected at source commit
-`66ad3bec0cf41bba4768d05e81e6daa8fc41f46e`. The corrected x86-64 live artifact
-is `5ff7627a1fc65d45238d2f9bd813ae5907beba66f7515181f35fc361fcca7131`
-(linker map `eefc34cc9889527197921366e93aa0d7be72fdc2631c17a7d1341caabaeea5f7`);
+`32f9af3028dbb3b5277345ead111b5b8243095bb`. The corrected x86-64 live artifact
+is `14fa9f559ea0cb08355a15ea0a944a9136e483654cdc6aaaf2551a9a87cd9d5a`
+(linker map `9b0fff0b16630b4ee7f3de400662c70d2081253582e07aa78b92fc8fbab5bfd2`);
 it has **not** been executed live. Authentic acceptance of the corrected
 deployment artifact is therefore **pending**: no new bounded live session was
 authorized. The prior run does not transfer acceptance to this artifact.
@@ -50,7 +50,7 @@ authorized. The prior run does not transfer acceptance to this artifact.
 | Finding | Correction | Control |
 | --- | --- | --- |
 | R01 | Prepared index v2 binds each exact document by SHA-256, reads it through `eu4_io_read_file`, and carries the observation report/link/stage identities; a maintained `prepare-shaders` builder and cold closure verifier use the same rules. | Mutated document, mutated MSL, escaped path, duplicate entry, mutated observation. |
-| R02/R03 | One bounded adapter shader registry: one record per engine header, reserve before header allocation, owned stage bytes, duplicate/stale stage and repeated-link refusal, link publication only after backend admission. | Native interleave, duplicate stage/link, missing stage, registry exhaustion, injected backend failure. |
+| R02/R03 | One bounded adapter shader registry: one record per engine header, reserve before header allocation, owned stage bytes, duplicate/stale stage and repeated-link refusal, one-time layout callsite admission, link publication only after backend admission. | Native interleave, duplicate stage/link, missing stage, registry exhaustion, injected backend failure. |
 | R04/R08 | The engine attribute layout is decoded once into one canonical identity (name, index, location, components, type, offset, slot, divisor, normalization); prepared link requires the exact stage/interface pair. The uniform bound is the prepared interface's own member count, not six engine slots. | Provenance/interface tests; native missing/duplicate stage and failed link. |
 | R05/R06 | Base-level descriptor correspondence, record-field and halving-mip validation are restored; only the base level is converted; the projected resource retains an explicit incomplete-storage flag. | Native base mismatch, non-halving chain, record-field and projected-status controls. |
 | R07 | `glGetString` admits only `GL_VENDOR` from the verified `BuildGLSL` return RVA `0x15eff24`; the inventory names the actual conditional interposer. | Native vendor policy and Python interposition controls. |
@@ -90,8 +90,8 @@ gated. The corrected artifact still requires an authorized live acceptance run.
 
 The corrected source commit ran 152 Python tests with 0 failures and 13
 declared skips (unprovisioned Ghidra/JDK and platform/toolchain-dependent
-cases). Native live controls passed on x86-64 (228 checks), ARM64 (224 checks)
-and ARM64 AddressSanitizer with stack-use-after-return detection (224 checks).
+cases). Native live controls passed on x86-64 (229 checks), ARM64 (225 checks)
+and ARM64 AddressSanitizer with stack-use-after-return detection (225 checks).
 The live linker map excludes the finite replay path (`adapter_metal.mm`,
 `eu4_replay_metal`, `load_program_index`, workload `uniform_bound`) and includes
 the shared parser.
@@ -99,17 +99,17 @@ the shared parser.
 Independent renderer qualification from approved validator
 `951c4e458d215de36d9179bde7f1209246809abc` returned `pass`,
 `independent: true`, `focused: false`, with all 14 mandatory cases `exact` for
-candidate `66ad3bec0cf41bba4768d05e81e6daa8fc41f46e`. The receipt is
-`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-corrective-66ad3bec/qualification.json`,
-SHA-256 `5f40ed49a754b6bf1c3335af8d5f4a164ee619a87066714f70d204a6807f00b2`.
+candidate `32f9af3028dbb3b5277345ead111b5b8243095bb`. The receipt is
+`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-corrective-32f9af30/qualification.json`,
+SHA-256 `f3f7f4907179d88cd58b49c798817bbf20277809a45523734e29d35be0c236cc`.
 This qualification covers the renderer regression corpus; it does not
 independently qualify the live shim, prepared-index closure or the authentic
 checkpoint.
 
 ### Budget
 
-Measured census is **46,501 maintained LOC**, **+1,696** over the intermediate
-E.3b boundary (`44,805`). The corrective pass adds **+1,001** over the prior
+Measured census is **46,544 maintained LOC**, **+1,739** over the intermediate
+E.3b boundary (`44,805`). The corrective pass adds **+1,044** over the prior
 completion change. The [corrective census](budget.md#stage-e3b-corrective-census)
 records the split. The review's **+500** target is not met; required provenance,
 ownership/lifecycle, texture admission, GL exclusion and discriminating

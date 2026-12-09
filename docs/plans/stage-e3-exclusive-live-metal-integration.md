@@ -3,7 +3,7 @@
 **Status:** Proposed stage plan; requires explicit operator authorization for implementation and for a bounded live EU4 session under `AGENTS.md` §12 (autonomous experiments permitted within an authorized session and scope; no automatic extension).  
 **Implementation status (2026-12-09):** E.3a is accepted. E.3b's authentic
 first engine-originated clear was observed at the pre-corrective artifact. The
-R01–R10 corrective implementation is complete at source commit `66ad3bec` with
+R01–R10 corrective implementation is complete at source commit `32f9af30` with
 independent renderer qualification; its corrected deployment artifact has not
 yet been executed live, so authentic acceptance is pending an authorized
 session. No draw was reached; causal rendering qualification and E.3c
