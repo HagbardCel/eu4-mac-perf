@@ -684,25 +684,25 @@ the corrective pass.
 
 | Responsibility | Files | Net |
 | --- | --- | ---: |
-| Engine state and clear translation | `renderer/engine/gfx_state.{hpp,cpp}`, `renderer/engine/gfx_clear.{hpp,cpp}`, `renderer/engine/gfx_init_metal.cpp` | +323 |
-| Shared Metal submission/readback | `renderer/adapter_metal_common.{h,mm}`, `renderer/adapter_metal.mm` | +55 |
-| Live Metal adapter | `renderer/live/metal_live_adapter.{h,mm}` | +399 |
-| Live shim | `renderer/live/eu4_metal_live.mm` | +572 |
-| Process owner and capture protocol | `tools/original_process.py`, `tools/capture.py` | +120 |
-| Native controls and Python tests | `validation/live_host.mm`, `tests/test_live.py` | +368 |
+| Engine state and clear translation | `renderer/engine/gfx_state.{hpp,cpp}`, `renderer/engine/gfx_clear.{hpp,cpp}`, `renderer/engine/gfx_init_metal.cpp` | +341 |
+| Shared Metal submission/readback | `renderer/adapter_metal_common.{h,mm}`, `renderer/adapter_metal.mm` | +79 |
+| Live Metal adapter | `renderer/live/metal_live_adapter.{h,mm}` | +361 |
+| Live shim | `renderer/live/eu4_metal_live.mm` | +623 |
+| Process owner and capture protocol | `tools/original_process.py`, `tools/capture.py` | +121 |
+| Native controls and Python tests | `validation/live_host.mm`, `tests/test_live.py` | +466 |
 | Build and validator closure | `CMakeLists.txt`, `validation/qualify.py` | +4 |
-| **Total** | | **+1,841** |
+| **Total** | | **+1,995** |
 
-The resulting census is **44,621 maintained LOC**. E.3b was planned at
-`+330`–`480`; the actual change is **+1,841** and exceeds both the estimate and
+The resulting census is **44,775 maintained LOC**. E.3b was planned at
+`+330`–`480`; the actual change is **+1,995** and exceeds both the estimate and
 the `500`-line net-change approval threshold in `AGENTS.md` §8. Operator
 approval for this overrun is required and has not been recorded. The
-corrective review pass reduced the initial `+2,050` by **209 net maintained
+corrective review pass reduced the initial `+2,050` by **55 net maintained
 lines** through unified texture identity, removal of unreached offscreen target
 and causal/omission interfaces, retained `_GfxCreateTexture`, shared
 submission/readback extraction, and test consolidation.
 
-Test/control growth is `+368`, not the previously reported `+229` or `+365`;
+Test/control growth is `+466`, not the previously reported `+229` or `+365`;
 the earlier table sum omitted test growth. The `44,305` figure was a stale
 duplicate of the pre-correction E.3b census and has been removed. The E.3a
 boundary remains `42,780`.

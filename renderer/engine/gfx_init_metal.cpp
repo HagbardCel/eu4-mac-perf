@@ -61,7 +61,7 @@ bool init_default(const GfxInitMetalState &state, std::size_t rva, std::uint8_t 
     } else {
         std::memcpy(dst, &desc, sizeof desc);
     }
-    return fill(header, dst) && std::memcmp(header, &snap, sizeof snap) == 0;
+    return fill(header, &desc) && std::memcmp(header, &snap, sizeof snap) == 0;
 }
 
 template <typename Desc, typename Snap>

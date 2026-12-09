@@ -474,20 +474,9 @@ Eu4Status eu4_metal_submit_and_read(
     Eu4MetalResources *resources, id<MTLCommandBuffer> command, uint32_t target,
     uint32_t width, uint32_t height, const char *out_dir, const char *filename,
     uint32_t *submissions, char *reason, size_t reason_size) {
-    id<MTLTexture> texture = nil;
-    Eu4Status status = metal_prepare_readback(resources, target, command,
-                                              &texture, reason, reason_size);
-    if (status == EU4_OK) status = eu4_metal_submit_command(command, reason, reason_size);
-    if (status == EU4_OK) {
-        if (submissions != NULL) (*submissions)++;
-        status = metal_incremental_complete(resources, command, reason,
-                                            reason_size);
-    }
-    if (status == EU4_OK) {
-        status = readback_shared_target(texture, width, height, out_dir,
-                                        filename, reason, reason_size);
-    }
-    return status;
+    return eu4_metal_submit_and_read_digest(
+        resources, command, target, width, height, out_dir, filename, NULL,
+        submissions, reason, reason_size);
 }
 
 static Eu4Status replay(const Eu4Workload *workload,

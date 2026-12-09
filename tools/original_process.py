@@ -228,7 +228,7 @@ def _verify_identities(request: dict, prepared: dict, executable: Path, library:
 
 
 ADMITTED_METAL_BOUNDARIES = {
-    "_GfxPresent": "0x15ea6cb",
+    "_GfxPresent": "0x15ea6cb", "_GfxClear": "0x15ea552",
     "_GfxSetPrimitiveType": "0x15ea76f", "_GfxDraw": "0x15ea789", "_GfxDrawIndexed": "0x15eaa77",
     "_GfxDrawIndexedInstanced": "0x15eac9c", "_GfxDraw2dLines": "0x15ead87",
     "_GfxAddVertexShader": "0x15eafae",
@@ -555,12 +555,13 @@ def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
     if expect_status == "stopped" and report.get("boundary_kind") == "planned_checkpoint":
         if "shutdown_entered" in tail_kinds or "shutdown_completed" in tail_kinds:
             return False
-        committed = next((i for i, k in enumerate(tail_kinds)
-                          if k == "checkpoint_committed"), None)
-        stopped = next((i for i, k in enumerate(tail_kinds)
-                        if k == "planned_checkpoint"), None)
-        return committed is not None and stopped is not None and committed < stopped and \
-            any(e.get("symbol") == "_GfxClear" for e in tail)
+        committed = next((i for i, e in enumerate(tail)
+                          if e.get("kind") == "checkpoint_committed" and
+                          e.get("symbol") == "_GfxClear" and e.get("rva") == 0x15ea552), None)
+        stopped = next((i for i, e in enumerate(tail)
+                        if e.get("kind") == "planned_checkpoint" and
+                        e.get("symbol") == "_GfxClear" and e.get("rva") == 0x15ea552), None)
+        return committed is not None and stopped is not None and committed < stopped
     if expect_status == "stopped":
         if "shutdown_entered" in tail_kinds or "shutdown_completed" in tail_kinds:
             return False
@@ -692,9 +693,9 @@ def _checkpoint_evidence(report: dict, directory: Path | None,
         problems.append("the checkpoint operation is not the admitted full clear")
         return False
     counters = witness.get("counters")
-    if not isinstance(counters, dict) or counters.get("ops_executed") != 1 or \
-            report.get("ops_executed") != 1:
-        problems.append("the checkpoint did not follow exactly one submitted operation")
+    ops = counters.get("ops_executed") if isinstance(counters, dict) else None
+    if type(ops) is not int or ops < 0 or report.get("ops_executed") != ops:
+        problems.append("the checkpoint operation count is inconsistent")
         return False
     return True
 

@@ -109,7 +109,6 @@ void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
 #ifdef EU4_LIVE_TESTING
 size_t eu4_live_test_active_adapters(void);
 void eu4_live_test_set_fault(int stage);
-size_t eu4_live_test_last_buffer_bytes(uint8_t *out, size_t capacity);
 #endif
 
 #ifdef __cplusplus

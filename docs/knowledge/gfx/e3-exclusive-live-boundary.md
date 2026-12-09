@@ -334,7 +334,7 @@ Operator-authorized bounded sessions under the §12 BetterDisplay procedure
 advanced the exclusive-Metal frontier from the accepted E.3a initialization to
 the first shader-dependent effect path. The corrected development artifact
 (x86-64 dylib SHA-256
-`01bac546b1a4cc98179956d0b0560e489ce191149bee78f477d49109a2393786`)
+`7429bf8459d37bcc3f01d3c1454b48d3d7a4afecdf5b96134d5b02ebe66a48ca`)
 passes clean initialization, window handoff and `accepted_continuation` at
 `_GfxBuildAndAddVertexShader` (RVA `0x15eb352`, return RVA `0x1511eba` in
 `CreateEffectFromFileNew`).
@@ -352,14 +352,14 @@ stopping on the next guarded entry:
 | `_GfxBuildAndAddVertexShader` | `0x15eb352` | `0x1511eba` `CreateEffectFromFileNew` | `dsh-metal-wtcm5wul` (checkpoint request) |
 
 The accepted continuation observation is
-`$EU4_EVIDENCE_ROOT/research/dsh-metal-b78j6h_p/metal-live`: native report
-SHA-256 `76c97489a837785110d9f532bb830ae2bbd90086db5df760fdb2a316e0b42069`,
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-jvs7bxgt/metal-live`: native report
+SHA-256 `67a6e4fe03daf18445f078dab8f6170962086ddfb063311298b88140a393730c`,
 launch receipt SHA-256
-`1fcdfe5b1c3507d2a28d9e16999d83fc4b9d9549e3ce57fd4c5f00d2cc928bd1`.
+`c11ec3a60c13be3cc9df49a08a04aec01c17981249768309749c6057be61f908`.
 Process exit was natural zero, reaped, and both settings and display were
 restored. Cold `capture verify --current` reproduces `accepted_continuation`.
 The corrected checkpoint request at
-`$EU4_EVIDENCE_ROOT/research/dsh-metal-5fug8bl4/metal-live` is rejected as
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-616ne228/metal-live` is rejected as
 `checkpoint_not_reached` by both live settlement and cold verification.
 
 The loading-screen texture descriptor observed at `LoadLoadingScreens` is

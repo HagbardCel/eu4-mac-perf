@@ -5,7 +5,6 @@
 
 #include <array>
 #include <climits>
-#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,8 +33,6 @@ constexpr std::array<uint8_t, 64> kFallbackPixels = make_all_ones_pixels();
 #ifdef EU4_LIVE_TESTING
 size_t g_active_adapters = 0;
 int g_test_fault = 0;  // 1: depth state; 2: fallback descriptor; 3: buffer; 4: texture
-uint8_t g_last_buffer_bytes[16] = {};
-size_t g_last_buffer_size = 0;
 #endif
 
 struct TextureRecord {
@@ -50,14 +47,6 @@ struct BufferRecord {
 
 void set_reason(char *reason, size_t size, const char *text) {
     if (reason != nullptr && size > 0) std::snprintf(reason, size, "%s", text);
-}
-
-void set_reasonf(char *reason, size_t size, const char *format, ...) {
-    if (reason == nullptr || size == 0) return;
-    va_list args;
-    va_start(args, format);
-    vsnprintf(reason, size, format, args);
-    va_end(args);
 }
 
 }  // namespace
@@ -76,6 +65,7 @@ struct Eu4LiveMetalAdapter {
     std::vector<BufferRecord> buffers;
     std::vector<TextureRecord> textures;
     uint32_t default_target = EU4_NO_TARGET;
+    uint32_t fallback_texture = EU4_NO_TEXTURE_INDEX;
     uint32_t backbuffer_width = 0;
     uint32_t backbuffer_height = 0;
     bool checkpoint_enabled = false;
@@ -199,6 +189,7 @@ void eu4_live_metal_shutdown(Eu4LiveMetalAdapter **adapter_slot) {
     *adapter_slot = nullptr;
     adapter->buffers.clear();
     adapter->textures.clear();
+    adapter->fallback_texture = EU4_NO_TEXTURE_INDEX;
     adapter->command = nil;
     if (adapter->resources != nullptr) {
         metal_release(adapter->resources);
@@ -261,12 +252,6 @@ Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
                                    "the engine texture header is already registered");
         }
     }
-#ifdef EU4_LIVE_TESTING
-    if (g_test_fault == 4) {
-        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
-                               "injected texture creation failure");
-    }
-#endif
     if (!reserve_record(adapter->textures)) {
         return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
                                "the texture registry could not be reserved");
@@ -294,7 +279,8 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
         set_reason(reason, reason_size, "the fallback creation inputs are incomplete or invalid");
         return 1;
     }
-    if (eu4_live_metal_lookup_texture(adapter, engine_ptr) != EU4_NO_TEXTURE_INDEX) {
+    if (adapter->fallback_texture != EU4_NO_TEXTURE_INDEX ||
+        eu4_live_metal_lookup_texture(adapter, engine_ptr) != EU4_NO_TEXTURE_INDEX) {
         set_reason(reason, reason_size, "fallback slot unavailable or already reserved");
         return 1;
     }
@@ -317,6 +303,7 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
     Eu4Status status = eu4_live_metal_create_texture(
         adapter, engine_ptr, &texture, &index, reason, reason_size);
     if (status != EU4_OK) return 1;
+    adapter->fallback_texture = index;
     *texture_index = index;
     return 0;
 }
@@ -402,23 +389,17 @@ Eu4Status eu4_live_metal_create_buffer(Eu4LiveMetalAdapter *adapter,
                                    "the engine buffer header is already registered");
         }
     }
-#ifdef EU4_LIVE_TESTING
-    if (g_test_fault == 3) {
-        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
-                               "injected buffer creation failure");
-    }
-#endif
-#ifdef EU4_LIVE_TESTING
-    g_last_buffer_size = payload.size < sizeof g_last_buffer_bytes
-                             ? payload.size : sizeof g_last_buffer_bytes;
-    if (g_last_buffer_size > 0) {
-        std::memcpy(g_last_buffer_bytes, payload.data, g_last_buffer_size);
-    }
-#endif
     if (!reserve_record(adapter->buffers)) {
         return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
                                "the buffer registry could not be reserved");
     }
+#ifdef EU4_LIVE_TESTING
+    if (g_test_fault == 3) {
+        adapter->buffers.pop_back();
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "injected backend buffer creation failure");
+    }
+#endif
     uint32_t index = EU4_NO_BUFFER;
     Eu4Status status = metal_incremental_create_buffer(
         adapter->resources, payload, index_buffer, &index, reason, reason_size);
@@ -520,31 +501,18 @@ Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
                                "the checkpoint target is not the default target");
     }
-    id<MTLTexture> texture = nil;
-    Eu4Status status = metal_prepare_readback(adapter->resources, target_index,
-                                              adapter->command, &texture, reason,
-                                              reason_size);
-    if (status != EU4_OK) return status;
-    status = eu4_metal_submit_command(adapter->command, reason, reason_size);
-    if (status != EU4_OK) {
-        adapter->report.terminal_failure = true;
-        return status;
-    }
-    status = metal_incremental_complete(adapter->resources, adapter->command,
-                                        reason, reason_size);
-    adapter->command = nil;
-    if (status != EU4_OK) {
-        adapter->report.terminal_failure = true;
-        return status;
-    }
     char name[64];
     std::snprintf(name, sizeof name, "checkpoint-%s.bgra", label);
     char digest[65] = {0};
-    status = eu4_metal_readback_target(
-        texture, adapter->backbuffer_width, adapter->backbuffer_height,
-        adapter->checkpoint_dir, name, digest, reason, reason_size);
+    uint32_t submissions = 0;
+    const Eu4Status status = eu4_metal_submit_and_read_digest(
+        adapter->resources, adapter->command, target_index,
+        adapter->backbuffer_width, adapter->backbuffer_height,
+        adapter->checkpoint_dir, name, digest, &submissions, reason,
+        reason_size);
+    adapter->command = nil;
     if (status != EU4_OK) {
-        adapter->report.terminal_failure = true;
+        if (status == EU4_EXECUTION_ERROR) adapter->report.terminal_failure = true;
         return status;
     }
     adapter->report.checkpoint_reached = true;
@@ -570,9 +538,4 @@ void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
 #ifdef EU4_LIVE_TESTING
 size_t eu4_live_test_active_adapters(void) { return g_active_adapters; }
 void eu4_live_test_set_fault(int stage) { g_test_fault = stage; }
-size_t eu4_live_test_last_buffer_bytes(uint8_t *out, size_t capacity) {
-    const size_t count = g_last_buffer_size < capacity ? g_last_buffer_size : capacity;
-    if (out != nullptr && count > 0) std::memcpy(out, g_last_buffer_bytes, count);
-    return count;
-}
 #endif

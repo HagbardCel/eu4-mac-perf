@@ -13,6 +13,7 @@
 #include <OpenGL/gl.h>
 #include <dlfcn.h>
 #include <mach-o/loader.h>
+#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -144,6 +145,32 @@ bool take_created_state_locked(void *header) {
 #ifdef EU4_LIVE_TESTING
 void (*g_stop_terminate)(void) = nullptr;
 #endif
+
+bool range_readable(const void *ptr, size_t size) {
+    if (ptr == nullptr || size == 0) return false;
+    uintptr_t current = reinterpret_cast<uintptr_t>(ptr);
+    const uintptr_t end = current + size;
+    if (end < current) return false;
+    while (current < end) {
+        mach_vm_address_t address = current;
+        mach_vm_size_t region = 0;
+        vm_region_basic_info_data_64_t info = {};
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object = MACH_PORT_NULL;
+        const kern_return_t status = mach_vm_region(
+            mach_task_self(), &address, &region, VM_REGION_BASIC_INFO_64,
+            reinterpret_cast<vm_region_info_t>(&info), &count, &object);
+        if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
+        if (status != KERN_SUCCESS || region == 0 ||
+            (info.protection & VM_PROT_READ) == 0) {
+            return false;
+        }
+        const uintptr_t region_end = static_cast<uintptr_t>(address + region);
+        if (region_end <= current) return false;
+        current = region_end < end ? region_end : end;
+    }
+    return true;
+}
 
 NSString *ptr_hex(const void *p) {
     return [NSString stringWithFormat:@"0x%llx",
@@ -679,9 +706,14 @@ void *require_active_adapter(uint64_t rva, const char *symbol, const void *ra) {
 }
 
 template <typename Create>
-void *create_engine_state(void *handle, const void *description, uint64_t rva,
+void *create_engine_state(void *handle, const void *description,
+                          size_t description_size, uint64_t rva,
                           const char *symbol, const void *ra, Create create) {
     require_active_master(handle, false, rva, symbol, ra);
+    if (!range_readable(description, description_size)) {
+        stop_ex(StopKind::Boundary, rva, symbol,
+                "the state descriptor range is unreadable", ra);
+    }
     void *header = create(description);
     pthread_mutex_lock(&g_report_lock);
     const bool remembered = remember_created_state_locked(header);
@@ -694,17 +726,17 @@ void *create_engine_state(void *handle, const void *description, uint64_t rva,
 }
 
 void *wrapper_create_blend(void *handle, const void *description) {
-    return create_engine_state(handle, description, 0x15e9d11, "_GfxCreateBlendState",
+    return create_engine_state(handle, description, 0x24, 0x15e9d11, "_GfxCreateBlendState",
                                __builtin_return_address(0),
                                eu4::re::gfx::gfx_create_blend_state);
 }
 void *wrapper_create_depth(void *handle, const void *description) {
-    return create_engine_state(handle, description, 0x15e9d61, "_GfxCreateDepthStencilState",
+    return create_engine_state(handle, description, 0x28, 0x15e9d61, "_GfxCreateDepthStencilState",
                                __builtin_return_address(0),
                                eu4::re::gfx::gfx_create_depth_state);
 }
 void *wrapper_create_raster(void *handle, const void *description) {
-    return create_engine_state(handle, description, 0x15e9db2, "_GfxCreateRasterizerState",
+    return create_engine_state(handle, description, 0x1a, 0x15e9db2, "_GfxCreateRasterizerState",
                                __builtin_return_address(0),
                                eu4::re::gfx::gfx_create_rasterizer_state);
 }
@@ -748,6 +780,11 @@ void *wrapper_create_vertex_buffer(void *handle, const void *data, uint32_t size
      * resource contained zeros; a consumer must not read it before an update. */
     uint8_t *staging = nullptr;
     const uint8_t *payload = static_cast<const uint8_t *>(data);
+    if (payload != nullptr && !range_readable(payload, static_cast<size_t>(bytes))) {
+        ::operator delete(header);
+        stop_ex(StopKind::Boundary, rva, "_GfxCreateVertexBuffer",
+                "the vertex payload range is unreadable", ra);
+    }
     if (payload == nullptr && bytes != 0) {
         staging = static_cast<uint8_t *>(calloc(1, static_cast<size_t>(bytes)));
         if (staging == nullptr) {
@@ -778,13 +815,15 @@ void wrapper_destroy_vertex_buffer(void *header) {
     constexpr uint64_t rva = 0x15ebd4c;
     const void *ra = __builtin_return_address(0);
     Eu4LiveMetalAdapter *adapter = active_adapter();
-    if (adapter != nullptr) {
-        char reason[160] = "";
-        if (eu4_live_metal_destroy_buffer(adapter, header, reason,
-                                          sizeof reason) != EU4_OK) {
-            stop_ex(StopKind::ExecutionFailed, rva, "_GfxDestroyVertexBuffer",
-                    reason[0] ? reason : "vertex buffer retirement failed", ra);
-        }
+    if (adapter == nullptr) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDestroyVertexBuffer",
+                "vertex buffer destruction requires an active backend owner", ra);
+    }
+    char reason[160] = "";
+    if (eu4_live_metal_destroy_buffer(adapter, header, reason,
+                                      sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxDestroyVertexBuffer",
+                reason[0] ? reason : "vertex buffer retirement failed", ra);
     }
     adjust_vb_count(-1);
     ::operator delete(header);
@@ -1006,9 +1045,9 @@ void *wrapper_create_sampler(void *handle, const void *info) {
     constexpr uint64_t rva = 0x15ecf12;
     const void *ra = __builtin_return_address(0);
     void *master = require_active_master(handle, false, rva, "_GfxCreateSampler", ra);
-    if (info == nullptr) {
-        stop_ex(StopKind::Invariant, rva, "_GfxCreateSampler",
-                "no sampler descriptor was supplied", ra);
+    if (!range_readable(info, 0x28)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxCreateSampler",
+                "the sampler descriptor range is unreadable", ra);
     }
     static uint32_t sampler_id = 0;
     if (++sampler_id == 0) ++sampler_id;
@@ -1055,6 +1094,10 @@ void wrapper_initialize_texture(void *handle, void *header,
         stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
                 "no engine texture header was supplied", ra);
     }
+    if (!range_readable(description, 0x14) || !range_readable(images, 0x20)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "the texture descriptor or image record is unreadable", ra);
+    }
     const uint32_t width = load_u32_at(description, 0);
     const uint32_t height = load_u32_at(description, 4);
     const uint32_t format = load_u32_at(description, 0xc);
@@ -1066,18 +1109,22 @@ void wrapper_initialize_texture(void *handle, void *header,
                 "texture shape is outside the admitted single-level 2-D path", ra);
     }
     const uint64_t payload_bytes = load_u32_at(images, 0x10);
+    if (width > UINT32_MAX / 3u || height > UINT32_MAX / 3u) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "texture dimensions exceed the admitted payload domain", ra);
+    }
     const uint64_t pixels = static_cast<uint64_t>(width) * height;
-    if (format != 9u || payload_bytes != pixels * 3u ||
-        payload_bytes > SIZE_MAX / 4u || pixels > SIZE_MAX / 4u) {
+    if (pixels > UINT32_MAX / 3u || payload_bytes != pixels * 3u ||
+        payload_bytes > SIZE_MAX / 4u) {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                 "texture format or extent is outside the admitted BGR24 path", ra);
     }
     const void *payload = nullptr;
     std::memcpy(&payload, static_cast<const uint8_t *>(images) + 0x18,
                 sizeof payload);
-    if (payload == nullptr) {
+    if (!range_readable(payload, static_cast<size_t>(payload_bytes))) {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
-                "texture payload is missing", ra);
+                "the texture payload range is unreadable", ra);
     }
     store_u32_at(header, 0x18, 0);
     store_u32_at(header, 0x1c, 0x8051u);
@@ -1134,9 +1181,9 @@ void wrapper_set_viewport(void *handle, const void *rectangle) {
     constexpr uint64_t rva = 0x15ea4f8;
     const void *ra = __builtin_return_address(0);
     void *master = require_active_master(handle, false, rva, "_GfxSetViewPort", ra);
-    if (rectangle == nullptr) {
-        stop_ex(StopKind::Invariant, rva, "_GfxSetViewPort",
-                "no viewport rectangle was supplied", ra);
+    if (!range_readable(rectangle, eu4::re::gfx::kGfxInitViewportSize)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetViewPort",
+                "the viewport rectangle range is unreadable", ra);
     }
     std::memcpy(static_cast<uint8_t *>(master) + eu4::re::gfx::kGfxInitViewportOffset,
                 rectangle, eu4::re::gfx::kGfxInitViewportSize);
@@ -1182,6 +1229,11 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
     void *master = require_active_master(handle, false, rva, "_GfxClear", ra);
     Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
         require_active_adapter(rva, "_GfxClear", ra));
+    const bool selected = eu4_live_metal_checkpoint_selected(adapter);
+    if (!selected) {
+        stop_ex(StopKind::Boundary, rva, "_GfxClear",
+                "rendering continuation requires an admitted submission boundary", ra);
+    }
     if (gfx_load_pointer(master, eu4::re::gfx::kGfxDrawTargetOffset) != nullptr) {
         stop_ex(StopKind::Boundary, rva, "_GfxClear",
                 "clear targets an unregistered render target", ra);
@@ -1197,7 +1249,6 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "default target resolution failed", ra);
     }
-    const bool selected = eu4_live_metal_checkpoint_selected(adapter);
     Eu4Operation operation = {};
     operation.kind = EU4_OP_CLEAR;
     operation.value.clear = clear;

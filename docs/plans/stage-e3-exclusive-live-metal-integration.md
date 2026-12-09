@@ -10,6 +10,13 @@ checkpoint acceptance remains open on a verified prepared association for that
 effect. Scope and budget decision: issue #349. See
 [status.md](../status.md#stage-e3b-first-engine-driven-boundary-checkpoint).
 
+The immediate admitted experiment is the **first full clear of the undefined
+default back buffer**, retained as an integration checkpoint. Draw checkpoints,
+offscreen targets, arbitrary match ordinals and causal omission are deliberately
+deferred until an authentic consumer requires them. None of those deferrals
+completes E.3b: an authentic engine-originated clear or draw checkpoint remains
+the completion requirement.
+
 **Depends on:** E.3a depends on **E.0d** (static live ABI & patching verification) + **E.2a-seed** (empty live seed) — **not** E.0b or E.2a-dyn (S04, T18). E.3b depends on **E.0b** (for its first checkpoint shader) + **E.2a-dyn** + **E.2b** if its first op is a clear. Any E.4 capability required by the first live frame is pulled forward on demand (R22).
 
 ---
