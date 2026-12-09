@@ -803,6 +803,17 @@ void control_engine_resource_creation() {
     store_u32(chain_images, 0x28, 2);
     reject_texture(bad_chain, mip_description, chain_images, 2,
                    "a non-halving mip sequence must be refused");
+    uint8_t repeated_images[3 * 0x20] = {};
+    std::memcpy(repeated_images, mip_images, 2 * 0x20);
+    store_u32(repeated_images, 0x40, 2);
+    store_u32(repeated_images, 0x44, 0);
+    store_u32(repeated_images, 0x48, 1);
+    store_u32(repeated_images, 0x4c, 1);
+    store_u32(repeated_images, 0x50, sizeof mip_payload1);
+    std::memcpy(repeated_images + 0x58, &mip_ptr1, sizeof mip_ptr1);
+    uint8_t repeated_header[0x44] = {};
+    reject_texture(repeated_header, mip_description, repeated_images, 3,
+                   "a repeated terminal 1x1 mip level must be refused");
     const long page = sysconf(_SC_PAGESIZE);
     void *mapped = mmap(nullptr, static_cast<size_t>(page) * 3,
                         PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -859,8 +870,12 @@ void control_engine_resource_creation() {
                       read_u32(mip_texture, 4) &&
                   read_u32(mip_texture, 0x1c) == 0x8058u &&
                   read_u32(mip_texture, 0x34) == 4 &&
-                  eu4_live_metal_texture_is_projected(adapter, mip_texture),
-              c, "mipmapped texture projection or header mismatch");
+                  eu4_live_metal_texture_is_projected(adapter, mip_texture) &&
+                  eu4_live_metal_lookup_texture(adapter, mip_texture) ==
+                      read_u32(mip_texture, 4) &&
+                  eu4_live_metal_lookup_sampleable_texture(adapter, mip_texture) ==
+                      EU4_NO_TEXTURE_INDEX,
+              c, "mipmapped texture projection or sampleable refusal mismatch");
         ::operator delete(mip_texture);
 
         uint8_t sampler_info[0x28] = {};
@@ -928,6 +943,16 @@ void control_shader_registry_and_projection() {
     if (adapter == nullptr) return;
     uint8_t headers[8][0x78] = {};
     uint32_t slots[8] = {};
+    uint32_t pending = UINT32_MAX;
+    check(eu4_live_metal_reserve_shader(adapter, &pending, reason, sizeof reason) ==
+              EU4_OK && pending == 0,
+          c, "an unpublished reservation must be cancellable");
+    eu4_live_metal_cancel_shader(adapter, pending);
+    pending = UINT32_MAX;
+    check(eu4_live_metal_reserve_shader(adapter, &pending, reason, sizeof reason) ==
+              EU4_OK && pending == 0,
+          c, "a cancelled reservation must be reusable");
+    eu4_live_metal_cancel_shader(adapter, pending);
     uint32_t slot = 0;
     check(eu4_live_metal_reserve_shader(adapter, &slot, reason, sizeof reason) == EU4_OK &&
               slot == 0 && eu4_live_metal_publish_shader(adapter, slot, headers[0],
@@ -949,15 +974,6 @@ void control_shader_registry_and_projection() {
                                            sizeof fragment, digest, sizeof digest,
                                            reason, sizeof reason) == EU4_OK,
           c, "fragment stage admission failed");
-    check(eu4_live_metal_shader_observe_link(adapter, headers[0], reason,
-                                              sizeof reason) == EU4_OK &&
-              eu4_live_metal_shader_linked(adapter, headers[0]) &&
-              eu4_live_metal_shader_program(adapter, headers[0]) == EU4_NO_PROGRAM,
-          c, "observation link must publish readiness once");
-    check(eu4_live_metal_shader_observe_link(adapter, headers[0], reason,
-                                              sizeof reason) != EU4_OK,
-          c, "a repeated link must be refused");
-
     uint8_t second[0x78] = {};
     uint32_t second_slot = 0;
     check(eu4_live_metal_reserve_shader(adapter, &second_slot, reason,
@@ -969,24 +985,24 @@ void control_shader_registry_and_projection() {
                                                sizeof digest, reason,
                                                sizeof reason) == EU4_OK,
           c, "second shader reservation failed");
-    check(eu4_live_metal_shader_observe_link(adapter, second, reason,
-                                              sizeof reason) != EU4_OK,
-          c, "link with a missing stage must be refused");
+    check(!eu4_live_metal_shader_ready(adapter, second),
+          c, "link readiness must require both stages");
     check(eu4_live_metal_shader_add_stage(adapter, second, false, fragment,
                                            sizeof fragment, digest, sizeof digest,
-                                           reason, sizeof reason) == EU4_OK,
+                                           reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_ready(adapter, second),
           c, "second fragment stage admission failed");
     Eu4MetalProgram invalid = {};
     uint32_t program = EU4_NO_PROGRAM;
     eu4_live_test_set_fault(5);
     check(eu4_live_metal_shader_link(adapter, second, &invalid, &program, reason,
                                       sizeof reason) != EU4_OK &&
-              !eu4_live_metal_shader_linked(adapter, second),
+              eu4_live_metal_shader_ready(adapter, second),
           c, "failed backend admission must not publish a linked shader");
     eu4_live_test_set_fault(0);
     check(eu4_live_metal_shader_link(adapter, second, &invalid, &program, reason,
                                       sizeof reason) != EU4_OK &&
-              !eu4_live_metal_shader_linked(adapter, second),
+              eu4_live_metal_shader_ready(adapter, second),
           c, "an invalid prepared program must not publish a linked shader");
 
     for (int i = 2; i < 8; i++) {
@@ -1000,11 +1016,9 @@ void control_shader_registry_and_projection() {
     check(eu4_live_metal_reserve_shader(adapter, &overflow, reason,
                                          sizeof reason) != EU4_OK,
           c, "the shader registry must refuse overflow");
-    eu4_live_metal_cancel_shader(adapter, slots[7]);
     check(eu4_live_metal_reserve_shader(adapter, &overflow, reason,
-                                         sizeof reason) == EU4_OK,
-          c, "a cancelled reservation must be reusable");
-    eu4_live_metal_cancel_shader(adapter, overflow);
+                                         sizeof reason) != EU4_OK,
+          c, "a published record cannot be cancelled into a new slot");
 
     uint8_t texture_header[0x44] = {};
     uint8_t rgba[16] = {};

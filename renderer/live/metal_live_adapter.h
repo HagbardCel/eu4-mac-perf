@@ -67,6 +67,9 @@ uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
  * clear-only experiment. Any later sampling path must refuse this resource. */
 void eu4_live_metal_mark_texture_projected(Eu4LiveMetalAdapter *adapter,
                                            const void *engine_ptr);
+/* Ordinary sampleable lookup; projected textures are refused. */
+uint32_t eu4_live_metal_lookup_sampleable_texture(
+    const Eu4LiveMetalAdapter *adapter, const void *engine_ptr);
 bool eu4_live_metal_texture_is_projected(const Eu4LiveMetalAdapter *adapter,
                                          const void *engine_ptr);
 
@@ -112,17 +115,13 @@ Eu4Status eu4_live_metal_shader_add_stage(Eu4LiveMetalAdapter *adapter,
                                           const uint8_t *source, size_t size,
                                           char *digest, size_t digest_size,
                                           char *reason, size_t reason_size);
-Eu4Status eu4_live_metal_shader_observe_link(Eu4LiveMetalAdapter *adapter,
-                                             const void *header, char *reason,
-                                             size_t reason_size);
-bool eu4_live_metal_shader_stage(const Eu4LiveMetalAdapter *adapter,
-                                 const void *header, bool vertex,
-                                 const uint8_t **bytes, size_t *size,
-                                 const char **digest);
-bool eu4_live_metal_shader_linked(const Eu4LiveMetalAdapter *adapter,
-                                  const void *header);
-uint32_t eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
-                                       const void *header);
+bool eu4_live_metal_shader_ready(const Eu4LiveMetalAdapter *adapter,
+                                 const void *header);
+const char *eu4_live_metal_shader_digest(const Eu4LiveMetalAdapter *adapter,
+                                        const void *header, bool vertex);
+Eu4Status eu4_live_metal_shader_layout_state(
+    const Eu4LiveMetalAdapter *adapter, const void *header, bool *populated,
+    char *reason, size_t reason_size);
 
 #ifdef __OBJC__
 Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,

@@ -80,8 +80,7 @@ struct Eu4LiveRequest {
     char library_sha256[65];
     char checkpoint_out_dir[1024];
     char prepared_programs_dir[1024];
-    char prepared_programs_index_sha256[65];
-    bool shader_observation;
+    char prepared_association_sha256[65];
     Eu4LiveMetalConfig config = {};
     bool valid;
 };
@@ -179,15 +178,12 @@ constexpr size_t kPreparedProgramCap = 16;
 struct PreparedProgram {
     Eu4MetalProgram program = {};
     char engine_attributes_sha256[65] = "";
-    char document_sha256[65] = "";
-    char observation_report_sha256[65] = "";
     uint32_t shader_index = 0;
 };
 PreparedProgram g_prepared_programs[kPreparedProgramCap] = {};
 size_t g_prepared_program_count = 0;
 bool g_prepared_programs_loaded = false;
 NSMutableArray *g_prepared_programs_retained = nil;
-uint32_t g_captured_shader_count = 0;  // guarded by g_report_lock
 
 #ifdef EU4_LIVE_TESTING
 void (*g_stop_terminate)(void) = nullptr;
@@ -1058,41 +1054,31 @@ bool write_checkpoint_witness(Eu4LiveMetalAdapter *adapter, const void *master,
     }
 }
 
-/* Copy a bounded NUL-terminated engine source string. The scan checks each
- * page before reading it, so a malformed or unterminated string cannot fault.
- * The adapter retains and hashes its own copy. */
-bool copy_engine_source(const char *source, size_t limit, NSMutableData **out,
-                        char *reason, size_t reason_size) {
-    if (source == nullptr || out == nullptr) return false;
-    size_t length = 0;
-    while (length < limit) {
-        const uintptr_t address = reinterpret_cast<uintptr_t>(source + length);
+/* Validate a bounded NUL-terminated engine source string and return its
+ * extent. The adapter owns the single retained copy. */
+bool source_extent(const char *source, size_t limit, size_t *length,
+                   char *reason, size_t reason_size) {
+    if (source == nullptr || length == nullptr) return false;
+    size_t current = 0;
+    while (current < limit) {
+        const uintptr_t address = reinterpret_cast<uintptr_t>(source + current);
         const size_t page = 4096u - (address & 0xfffu);
-        const size_t chunk = page < limit - length ? page : limit - length;
-        if (!range_readable(source + length, chunk)) {
+        const size_t chunk = page < limit - current ? page : limit - current;
+        if (!range_readable(source + current, chunk)) {
             std::snprintf(reason, reason_size, "the shader source range is unreadable");
             return false;
         }
-        const void *nul = std::memchr(source + length, 0, chunk);
+        const void *nul = std::memchr(source + current, 0, chunk);
         if (nul != nullptr) {
-            length += static_cast<size_t>(static_cast<const char *>(nul) -
-                                          (source + length));
-            break;
+            *length = current + static_cast<size_t>(
+                static_cast<const char *>(nul) - (source + current));
+            return true;
         }
-        length += chunk;
+        current += chunk;
     }
-    if (length >= limit) {
-        std::snprintf(reason, reason_size,
-                      "the shader source is not NUL-terminated within the admitted bound");
-        return false;
-    }
-    NSMutableData *data = [NSMutableData dataWithBytes:source length:length];
-    if (data == nil) {
-        std::snprintf(reason, reason_size, "the shader source could not be retained");
-        return false;
-    }
-    *out = data;
-    return true;
+    std::snprintf(reason, reason_size,
+                  "the shader source is not NUL-terminated within the admitted bound");
+    return false;
 }
 
 /* A required engine name must terminate within the admitted capacity; a
@@ -1111,14 +1097,6 @@ bool copy_engine_name(const void *pointer, char *out, size_t capacity) {
     }
     out[capacity - 1] = '\0';
     return false;
-}
-
-bool write_retained_json(NSString *directory, NSString *name, NSDictionary *payload) {
-    NSData *body = [NSJSONSerialization dataWithJSONObject:payload
-                                                   options:NSJSONWritingSortedKeys
-                                                     error:nil];
-    return body != nil && [body writeToFile:
-        [directory stringByAppendingPathComponent:name] atomically:NO];
 }
 
 /* One checked decode of the engine attribute-link inputs. Observation and
@@ -1144,8 +1122,12 @@ bool decode_attribute_layout(const void *shader, EngineAttributeLayout *out,
     if (!eu4_sha256_bytes(out->raw, out->raw_size, out->raw_sha256)) return false;
     std::string canonical;
     for (uint32_t i = 0; i < count; i++) {
-        const auto *record = static_cast<const uint8_t *>(pointer) +
-                             static_cast<size_t>(i) * 0x28u;
+        /* Decode the retained bytes. The name string is the separately
+         * retained pointer-dependent input; the numeric fields are the
+         * checked E.0a layout record. The byte at +0x20 is the ordinary
+         * divisor flag and +0x21 is normalization; the overlapping 32-bit
+         * read is not an independent divisor. */
+        const auto *record = out->raw + static_cast<size_t>(i) * 0x28u;
         EngineAttribute &attribute = out->records[i];
         void *name_pointer = nullptr;
         std::memcpy(&name_pointer, record, sizeof name_pointer);
@@ -1162,7 +1144,7 @@ bool decode_attribute_layout(const void *shader, EngineAttributeLayout *out,
         std::memcpy(&attribute.element_offset, record + 0x18,
                     sizeof attribute.element_offset);
         std::memcpy(&attribute.slot, record + 0x1c, sizeof attribute.slot);
-        std::memcpy(&attribute.divisor, record + 0x20, sizeof attribute.divisor);
+        attribute.divisor = record[0x20];
         attribute.normalized = record[0x21] != 0;
         const char *slot = std::strstr(raw_name, "%d");
         if (slot != nullptr) {
@@ -1174,10 +1156,13 @@ bool decode_attribute_layout(const void *shader, EngineAttributeLayout *out,
                 }
             }
             const size_t prefix = static_cast<size_t>(slot - raw_name);
-            if (prefix >= sizeof attribute.name ||
-                std::snprintf(attribute.name, sizeof attribute.name, "%.*s%u%s",
-                              static_cast<int>(prefix), raw_name, attribute.index,
-                              slot + 2) < 0) {
+            const int written = std::snprintf(
+                attribute.name, sizeof attribute.name, "%.*s%u%s",
+                static_cast<int>(prefix), raw_name, attribute.index, slot + 2);
+            if (prefix >= sizeof attribute.name || written < 0 ||
+                static_cast<size_t>(written) >= sizeof attribute.name) {
+                std::snprintf(reason, reason_size,
+                              "an engine attribute name expansion was truncated");
                 return false;
             }
         } else {
@@ -1235,15 +1220,15 @@ void capture_stage(bool vertex, void *shader, const char *source, uint64_t rva,
     const char *symbol = vertex ? "_GfxAddVertexShader" : "_GfxAddPixelShader";
     Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
         require_active_adapter(rva, symbol, ra));
-    NSMutableData *retained = nil;
+    size_t length = 0;
     char reason[192] = "";
-    if (!copy_engine_source(source, 1u << 20, &retained, reason, sizeof reason)) {
+    if (!source_extent(source, 1u << 20, &length, reason, sizeof reason)) {
         stop_ex(StopKind::Boundary, rva, symbol, reason, ra);
     }
     char digest[65] = "";
     const Eu4Status status = eu4_live_metal_shader_add_stage(
-        adapter, shader, vertex, static_cast<const uint8_t *>(retained.bytes),
-        retained.length, digest, sizeof digest, reason, sizeof reason);
+        adapter, shader, vertex, reinterpret_cast<const uint8_t *>(source),
+        length, digest, sizeof digest, reason, sizeof reason);
     if (status != EU4_OK) {
         stop_ex(status == EU4_EXECUTION_ERROR ? StopKind::ExecutionFailed
                                               : StopKind::Boundary,
@@ -1292,11 +1277,19 @@ void wrapper_add_vertex_layout(void *handle, void *shader, const void *elements)
     constexpr uint64_t rva = 0x1511f65;
     const void *ra = __builtin_return_address(0);
     require_active_master(handle, false, rva, "_GfxAddVertexLayout", ra);
-    const void *layout = nullptr;
-    uint32_t count = 0;
-    std::memcpy(&layout, static_cast<const uint8_t *>(shader) + 0x10, sizeof layout);
-    std::memcpy(&count, static_cast<const uint8_t *>(shader) + 0x18, sizeof count);
-    if (layout != nullptr || count != 0) {
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxAddVertexLayout", ra));
+    if (!range_readable(shader, 0x78) || !range_readable(elements, 0x20)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
+                "the shader header or element collection is unreadable", ra);
+    }
+    bool populated = false;
+    char reason[192] = "";
+    if (eu4_live_metal_shader_layout_state(adapter, shader, &populated, reason,
+                                           sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout", reason, ra);
+    }
+    if (populated) {
         stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
                 "the engine layout was already populated", ra);
     }
@@ -1365,65 +1358,68 @@ bool ensure_prepared_programs(char *reason, size_t reason_size) {
     if (g_prepared_programs_loaded) return true;
     @autoreleasepool {
         NSString *root = @(g_request.prepared_programs_dir);
-        NSString *index_path = [root stringByAppendingPathComponent:@"index.json"];
-        NSData *index_data = [NSData dataWithContentsOfFile:index_path];
+        NSString *association_path = [root stringByAppendingPathComponent:@"association.json"];
+        NSData *association_data = [NSData dataWithContentsOfFile:association_path];
         char digest[65] = "";
-        if (index_data == nil ||
-            !eu4_sha256_bytes(index_data.bytes, index_data.length, digest) ||
-            std::strcmp(digest, g_request.prepared_programs_index_sha256) != 0) {
+        if (association_data == nil ||
+            !eu4_sha256_bytes(association_data.bytes, association_data.length, digest) ||
+            std::strcmp(digest, g_request.prepared_association_sha256) != 0) {
             std::snprintf(reason, reason_size,
-                          "the prepared program index is missing or differs from its binding");
+                          "the prepared association is missing or differs from its binding");
             return false;
         }
-        id parsed = [NSJSONSerialization JSONObjectWithData:index_data options:0
+        id parsed = [NSJSONSerialization JSONObjectWithData:association_data options:0
                                                       error:NULL];
         uint32_t format = 0;
+        bool synthetic = false;
+        if ([parsed isKindOfClass:NSDictionary.class] &&
+            parsed[@"synthetic"] != nil &&
+            (!eu4_io_decode(parsed[@"synthetic"], &synthetic) || synthetic)) {
+            std::snprintf(reason, reason_size,
+                          "a synthetic prepared association cannot execute live");
+            return false;
+        }
         if (![parsed isKindOfClass:NSDictionary.class] ||
-            !eu4_io_field(parsed, @"format_version", &format) || format != 2u ||
+            !eu4_io_field(parsed, @"format_version", &format) || format != 1u ||
             ![parsed[@"programs"] isKindOfClass:NSArray.class]) {
             std::snprintf(reason, reason_size,
-                          "the prepared program index is malformed");
+                          "the prepared association is malformed");
             return false;
         }
         NSArray *entries = parsed[@"programs"];
         if (entries.count == 0 || entries.count > kPreparedProgramCap) {
             std::snprintf(reason, reason_size,
-                          "the prepared program index is empty or oversized");
+                          "the prepared association is empty or oversized");
             return false;
         }
         g_prepared_programs_retained = [NSMutableArray array];
         for (id item in entries) {
             if (![item isKindOfClass:NSDictionary.class]) {
-                std::snprintf(reason, reason_size, "a prepared program entry is invalid");
+                std::snprintf(reason, reason_size, "a prepared association entry is invalid");
                 return false;
             }
             NSDictionary *entry = (NSDictionary *)item;
             NSString *artifact = eu4_io_string(entry, @"artifact");
-            NSDictionary *observation = entry[@"observation"];
             char document_sha[65] = "", engine_sha[65] = "";
-            char report_sha[65] = "", vertex_sha[65] = "", fragment_sha[65] = "";
+            char vertex_sha[65] = "", fragment_sha[65] = "";
             uint32_t bound = 0, shader_index = 0;
             if (artifact == nil || !artifact.length ||
-                ![observation isKindOfClass:NSDictionary.class] ||
                 !eu4_io_name(entry, @"document_sha256", document_sha,
                              sizeof document_sha) ||
                 !eu4_is_sha256_string(entry[@"document_sha256"]) ||
                 !eu4_io_name(entry, @"engine_attributes_sha256", engine_sha,
                              sizeof engine_sha) ||
                 !eu4_is_sha256_string(entry[@"engine_attributes_sha256"]) ||
-                !eu4_io_field(entry, @"uniform_bound", &bound) || bound > 6 ||
-                !eu4_io_name(observation, @"report_sha256", report_sha,
-                             sizeof report_sha) ||
-                !eu4_is_sha256_string(observation[@"report_sha256"]) ||
-                !eu4_io_field(observation, @"shader_index", &shader_index) ||
-                !eu4_io_name(observation, @"vertex_sha256", vertex_sha,
+                !eu4_io_name(entry, @"vertex_sha256", vertex_sha,
                              sizeof vertex_sha) ||
-                !eu4_is_sha256_string(observation[@"vertex_sha256"]) ||
-                !eu4_io_name(observation, @"fragment_sha256", fragment_sha,
+                !eu4_is_sha256_string(entry[@"vertex_sha256"]) ||
+                !eu4_io_name(entry, @"fragment_sha256", fragment_sha,
                              sizeof fragment_sha) ||
-                !eu4_is_sha256_string(observation[@"fragment_sha256"])) {
+                !eu4_is_sha256_string(entry[@"fragment_sha256"]) ||
+                !eu4_io_field(entry, @"storage_uniform_bound", &bound) || bound > 6 ||
+                !eu4_io_field(entry, @"shader_index", &shader_index)) {
                 std::snprintf(reason, reason_size,
-                              "a prepared program entry is incomplete");
+                              "a prepared association entry is incomplete");
                 return false;
             }
             Eu4MetalProgram program = {};
@@ -1440,28 +1436,26 @@ bool ensure_prepared_programs(char *reason, size_t reason_size) {
             if (std::strcmp(program.vertex_identity, vertex_sha) != 0 ||
                 std::strcmp(program.fragment_identity, fragment_sha) != 0) {
                 std::snprintf(reason, reason_size,
-                              "a prepared program disagrees with its observation provenance");
+                              "a prepared program disagrees with its association");
                 return false;
             }
             for (size_t i = 0; i < g_prepared_program_count; i++) {
                 if (std::strcmp(g_prepared_programs[i].program.vertex_identity,
                                 program.vertex_identity) == 0 &&
                     std::strcmp(g_prepared_programs[i].program.fragment_identity,
-                                program.fragment_identity) == 0) {
+                                program.fragment_identity) == 0 &&
+                    std::strcmp(g_prepared_programs[i].engine_attributes_sha256,
+                                engine_sha) == 0) {
                     std::snprintf(reason, reason_size,
-                                  "the prepared program index duplicates a stage pair");
+                                  "the prepared association duplicates an admitted interface");
                     return false;
                 }
             }
             PreparedProgram &stored = g_prepared_programs[g_prepared_program_count++];
             stored.program = program;
+            stored.shader_index = shader_index;
             std::snprintf(stored.engine_attributes_sha256,
                           sizeof stored.engine_attributes_sha256, "%s", engine_sha);
-            std::snprintf(stored.document_sha256, sizeof stored.document_sha256,
-                          "%s", document_sha);
-            std::snprintf(stored.observation_report_sha256,
-                          sizeof stored.observation_report_sha256, "%s", report_sha);
-            stored.shader_index = shader_index;
         }
         g_prepared_programs_loaded = true;
         return true;
@@ -1482,93 +1476,6 @@ int wrapper_add_pixel_shader(void *unused, void *shader, const char *source) {
     return 1;
 }
 
-bool retain_shader_observation(Eu4LiveMetalAdapter *adapter, void *shader,
-                               const EngineAttributeLayout &layout,
-                               uint64_t rva, const void *ra) {
-    const uint8_t *vertex = nullptr, *fragment = nullptr;
-    size_t vertex_size = 0, fragment_size = 0;
-    const char *vertex_sha = nullptr, *fragment_sha = nullptr;
-    if (!eu4_live_metal_shader_stage(adapter, shader, true, &vertex, &vertex_size,
-                                     &vertex_sha) ||
-        !eu4_live_metal_shader_stage(adapter, shader, false, &fragment,
-                                     &fragment_size, &fragment_sha) ||
-        vertex == nullptr || fragment == nullptr) {
-        stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
-                "the retained shader stages are incomplete", ra);
-    }
-    @autoreleasepool {
-        NSMutableArray *attributes = [NSMutableArray arrayWithCapacity:layout.count];
-        for (size_t i = 0; i < layout.count; i++) {
-            const EngineAttribute &record = layout.records[i];
-            [attributes addObject:@{
-                @"name" : @(record.name),
-                @"index" : @(record.index),
-                @"location" : @(record.location),
-                @"components" : @(record.components),
-                @"gl_type" : @(record.gl_type),
-                @"element_offset" : @(record.element_offset),
-                @"slot" : @(record.slot),
-                @"divisor" : @(record.divisor),
-                @"normalized" : @(record.normalized),
-            }];
-        }
-        pthread_mutex_lock(&g_report_lock);
-        const uint32_t shader_index = g_captured_shader_count;
-        pthread_mutex_unlock(&g_report_lock);
-        NSString *root = @(g_request.checkpoint_out_dir);
-        NSString *directory = [root stringByAppendingPathComponent:
-            [NSString stringWithFormat:@"shader-%u", shader_index]];
-        if (![NSFileManager.defaultManager createDirectoryAtPath:directory
-                                     withIntermediateDirectories:YES
-                                                      attributes:nil
-                                                           error:nil]) {
-            stop_ex(StopKind::ExecutionFailed, rva, "_GfxLinkShader",
-                    "the shader observation directory could not be created", ra);
-        }
-        NSData *vertex_data = [NSData dataWithBytesNoCopy:(void *)vertex
-                                                   length:vertex_size
-                                             freeWhenDone:NO];
-        NSData *fragment_data = [NSData dataWithBytesNoCopy:(void *)fragment
-                                                     length:fragment_size
-                                               freeWhenDone:NO];
-        NSData *raw_data = [NSData dataWithBytes:layout.raw length:layout.raw_size];
-        if (vertex_data == nil || fragment_data == nil || raw_data == nil ||
-            ![vertex_data writeToFile:[directory stringByAppendingPathComponent:@"vertex.glsl"]
-                           atomically:NO] ||
-            ![fragment_data writeToFile:[directory stringByAppendingPathComponent:@"fragment.glsl"]
-                             atomically:NO] ||
-            ![raw_data writeToFile:[directory stringByAppendingPathComponent:@"attributes.bin"]
-                        atomically:NO]) {
-            stop_ex(StopKind::ExecutionFailed, rva, "_GfxLinkShader",
-                    "the shader stages or attributes could not be retained", ra);
-        }
-        uint64_t caller_rva = 0;
-        bool caller_in_text = false;
-        char caller_text[96] = "";
-        format_caller(ra, caller_text, sizeof caller_text, &caller_rva,
-                      &caller_in_text);
-        NSDictionary *observation = @{
-            @"schema" : @"eu4-live-shader-observation/v1",
-            @"index" : @(shader_index),
-            @"vertex" : @{@"sha256" : @(vertex_sha), @"bytes" : @(vertex_size)},
-            @"fragment" : @{@"sha256" : @(fragment_sha), @"bytes" : @(fragment_size)},
-            @"attributes" : attributes,
-            @"engine_attributes_sha256" : @(layout.canonical_sha256),
-            @"attributes_sha256" : @(layout.raw_sha256),
-            @"attributes_file" : @"attributes.bin",
-            @"link_caller_rva" : caller_in_text
-                ? [NSString stringWithFormat:@"0x%llx",
-                   static_cast<unsigned long long>(caller_rva)]
-                : (id)[NSNull null],
-        };
-        if (!write_retained_json(directory, @"link.json", observation)) {
-            stop_ex(StopKind::ExecutionFailed, rva, "_GfxLinkShader",
-                    "the shader observation could not be retained", ra);
-        }
-    }
-    return true;
-}
-
 /* The final stage-add boundary consumes the original generated bytes. A
  * prepared association is admitted only for one exact stage/interface pair;
  * observation mode retains the inputs and marks a diagnostic link only. */
@@ -1580,20 +1487,22 @@ int wrapper_link_shader(void *handle, void *shader) {
         require_active_adapter(rva, "_GfxLinkShader", ra));
     EngineAttributeLayout layout = {};
     char reason[256] = "";
-    if (!decode_attribute_layout(shader, &layout, reason, sizeof reason)) {
-        stop_ex(StopKind::Boundary, rva, "_GfxLinkShader", reason, ra);
+    if (!eu4_live_metal_shader_ready(adapter, shader)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
+                "link reached without admitted stages or after link", ra);
+    }
+    if (!range_readable(shader, 0x78) ||
+        !decode_attribute_layout(shader, &layout, reason, sizeof reason)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
+                reason[0] ? reason : "the shader header is unreadable", ra);
     }
     if (g_request.prepared_programs_dir[0] != '\0') {
         if (!ensure_prepared_programs(reason, sizeof reason)) {
             stop_ex(StopKind::Boundary, rva, "_GfxLinkShader", reason, ra);
         }
-        const uint8_t *vertex = nullptr, *fragment = nullptr;
-        size_t vertex_size = 0, fragment_size = 0;
-        const char *vertex_sha = nullptr, *fragment_sha = nullptr;
-        if (!eu4_live_metal_shader_stage(adapter, shader, true, &vertex,
-                                         &vertex_size, &vertex_sha) ||
-            !eu4_live_metal_shader_stage(adapter, shader, false, &fragment,
-                                         &fragment_size, &fragment_sha)) {
+        const char *vertex_sha = eu4_live_metal_shader_digest(adapter, shader, true);
+        const char *fragment_sha = eu4_live_metal_shader_digest(adapter, shader, false);
+        if (vertex_sha == nullptr || fragment_sha == nullptr) {
             stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
                     "the reached shader stages are incomplete", ra);
         }
@@ -1668,25 +1577,6 @@ int wrapper_link_shader(void *handle, void *shader) {
         record_event("shader_linked", rva, "_GfxLinkShader", detail);
         return 1;
     }
-    if (g_request.shader_observation) {
-        if (!retain_shader_observation(adapter, shader, layout, rva, ra)) {
-            stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
-                    "the shader observation could not be retained", ra);
-        }
-        if (eu4_live_metal_shader_observe_link(adapter, shader, reason,
-                                               sizeof reason) != EU4_OK) {
-            stop_ex(StopKind::Boundary, rva, "_GfxLinkShader", reason, ra);
-        }
-        store_u32_at(shader, 0x04, 1);
-        store_u32_at(shader, 0x08, 1);
-        pthread_mutex_lock(&g_report_lock);
-        const uint32_t shader_index = g_captured_shader_count++;
-        pthread_mutex_unlock(&g_report_lock);
-        char detail[96];
-        std::snprintf(detail, sizeof detail, "shader-%u", shader_index);
-        record_event("shader_inputs_retained", rva, "_GfxLinkShader", detail);
-        return 1;
-    }
     stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
             "shader inputs retained; prepared admission is not configured", ra);
 }
@@ -1757,7 +1647,9 @@ void wrapper_initialize_texture(void *handle, void *header,
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                 "texture format is outside the admitted startup formats", ra);
     }
-    Eu4TextureLevel level = {};
+    const void *base_payload = nullptr;
+    uint32_t base_width = 0, base_height = 0;
+    uint64_t base_payload_extent = 0;
     uint32_t previous_width = 0, previous_height = 0;
     for (uint32_t i = 0; i < count; i++) {
         const auto *record = static_cast<const uint8_t *>(images) +
@@ -1780,6 +1672,10 @@ void wrapper_initialize_texture(void *handle, void *header,
                         "the base texture level disagrees with its descriptor", ra);
             }
         } else {
+            if (previous_width == 1 && previous_height == 1) {
+                stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                        "a mip chain cannot repeat its terminal 1x1 level", ra);
+            }
             const uint32_t expected_width = previous_width > 1 ? previous_width / 2 : 1;
             const uint32_t expected_height = previous_height > 1 ? previous_height / 2 : 1;
             if (level_width != expected_width || level_height != expected_height) {
@@ -1796,33 +1692,68 @@ void wrapper_initialize_texture(void *handle, void *header,
             stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                     "a texture level payload is outside the admitted format", ra);
         }
+        if (i == 0) {
+            base_payload = payload;
+            base_width = level_width;
+            base_height = level_height;
+            base_payload_extent = level_payload;
+        }
         previous_width = level_width;
         previous_height = level_height;
-        if (i != 0) continue;
-        const uint8_t *bgra = static_cast<const uint8_t *>(payload);
-        if (format == 9u) {
-            auto *expanded = static_cast<uint8_t *>(
-                malloc(static_cast<size_t>(level_pixels) * 4u));
-            if (expanded == nullptr) {
-                stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
-                        "texture staging allocation failed", ra);
-            }
-            for (size_t p = 0; p < static_cast<size_t>(level_pixels); p++) {
-                expanded[p * 4 + 0] = bgra[p * 3 + 0];
-                expanded[p * 4 + 1] = bgra[p * 3 + 1];
-                expanded[p * 4 + 2] = bgra[p * 3 + 2];
-                expanded[p * 4 + 3] = 0xffu;
-            }
-            bgra = expanded;
+    }
+    if (base_payload == nullptr || base_payload_extent == 0) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "the base texture level is missing", ra);
+    }
+    const uint8_t *bgra = static_cast<const uint8_t *>(base_payload);
+    uint8_t *expanded = nullptr;
+    if (format == 9u) {
+        auto *staged = static_cast<uint8_t *>(
+            malloc(static_cast<size_t>(base_width) * base_height * 4u));
+        if (staged == nullptr) {
+            stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
+                    "texture staging allocation failed", ra);
         }
-        level.level = 0;
-        level.width = level_width;
-        level.height = level_height;
-        level.internal_format = 0x8058u;
-        level.layout = EU4_LAYOUT_BGRA8;
-        level.compressed = false;
-        level.row_stride = level_width * 4u;
-        level.data = {bgra, static_cast<size_t>(level_pixels) * 4u};
+        for (size_t p = 0; p < static_cast<size_t>(base_width) * base_height; p++) {
+            staged[p * 4 + 0] = bgra[p * 3 + 0];
+            staged[p * 4 + 1] = bgra[p * 3 + 1];
+            staged[p * 4 + 2] = bgra[p * 3 + 2];
+            staged[p * 4 + 3] = 0xffu;
+        }
+        expanded = staged;
+        bgra = staged;
+    }
+    Eu4TextureLevel level = {};
+    level.level = 0;
+    level.width = base_width;
+    level.height = base_height;
+    level.internal_format = 0x8058u;
+    level.layout = EU4_LAYOUT_BGRA8;
+    level.compressed = false;
+    level.row_stride = base_width * 4u;
+    level.data = {bgra, static_cast<size_t>(base_width) * base_height * 4u};
+    Eu4Texture texture = {};
+    texture.target = 0x0de1u;
+    texture.base_level = 0;
+    texture.max_level = 0;
+    texture.levels = &level;
+    texture.level_count = 1;
+    uint32_t index = EU4_NO_TEXTURE_INDEX;
+    char reason[192] = "";
+    const Eu4Status status = eu4_live_metal_create_texture(
+        adapter, header, &texture, &index, reason, sizeof reason);
+    free(expanded);
+    if (status != EU4_OK) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxInitializeTexture",
+                reason[0] ? reason : "texture creation failed", ra);
+    }
+    if (count > 1) {
+        char projection[96];
+        std::snprintf(projection, sizeof projection,
+                      "levels=%u projected_to_base_level", count);
+        record_event("texture_mips_projected", rva, "_GfxInitializeTexture",
+                     projection);
+        eu4_live_metal_mark_texture_projected(adapter, header);
     }
     store_u32_at(header, 0x18, 0);
     store_u32_at(header, 0x1c, internal_format);
@@ -1835,29 +1766,6 @@ void wrapper_initialize_texture(void *handle, void *header,
     store_u32_at(header, 0x38, load_u32_at(images, 8));
     store_u32_at(header, 0x3c, load_u32_at(images, 0xc));
     store_u32_at(header, 0x40, load_u32_at(description, 8));
-    if (count > 1) {
-        char projection[96];
-        std::snprintf(projection, sizeof projection,
-                      "levels=%u projected_to_base_level", count);
-        record_event("texture_mips_projected", rva, "_GfxInitializeTexture",
-                     projection);
-    }
-    Eu4Texture texture = {};
-    texture.target = 0x0de1u;
-    texture.base_level = 0;
-    texture.max_level = 0;
-    texture.levels = &level;
-    texture.level_count = 1;
-    uint32_t index = EU4_NO_TEXTURE_INDEX;
-    char reason[192] = "";
-    const Eu4Status status = eu4_live_metal_create_texture(
-        adapter, header, &texture, &index, reason, sizeof reason);
-    if (level.data.data != nullptr && format == 9u) free((void *)level.data.data);
-    if (status != EU4_OK) {
-        stop_ex(StopKind::ExecutionFailed, rva, "_GfxInitializeTexture",
-                reason[0] ? reason : "texture creation failed", ra);
-    }
-    if (count > 1) eu4_live_metal_mark_texture_projected(adapter, header);
     store_u32_at(header, 4, index);
 }
 
@@ -1913,12 +1821,6 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
     void *master = require_active_master(handle, false, rva, "_GfxClear", ra);
     Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
         require_active_adapter(rva, "_GfxClear", ra));
-    if (g_request.shader_observation) {
-        record_event("shader_observation_complete", rva, "_GfxClear",
-                     "first_clear_reached");
-        stop_ex(StopKind::Boundary, rva, "_GfxClear",
-                "shader observation complete at the first clear", ra);
-    }
     const bool selected = eu4_live_metal_checkpoint_selected(adapter);
     if (!selected) {
         stop_ex(StopKind::Boundary, rva, "_GfxClear",
@@ -2168,7 +2070,7 @@ bool load_request(const char *path) {
         id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary *dict = [obj isKindOfClass:NSDictionary.class] ? obj : nil;
         char schema[32] = "";
-        if (dict == nil || dict.count < 4 || dict.count > 9 ||
+        if (dict == nil || dict.count < 4 || dict.count > 8 ||
             !eu4_io_name(dict, @"schema", schema, sizeof schema) ||
             std::strcmp(schema, "eu4-metal-live/v1") != 0 ||
             !eu4_io_name(dict, @"report_path", g_request.report_path, sizeof g_request.report_path) ||
@@ -2189,15 +2091,10 @@ bool load_request(const char *path) {
                           g_request.prepared_programs_dir,
                           sizeof g_request.prepared_programs_dir) ||
              g_request.prepared_programs_dir[0] == '\0' ||
-             !eu4_io_name(dict, @"prepared_programs_index_sha256",
-                          g_request.prepared_programs_index_sha256,
-                          sizeof g_request.prepared_programs_index_sha256) ||
-             !eu4_is_sha256_string(dict[@"prepared_programs_index_sha256"]))) {
-            return false;
-        }
-        if (dict[@"shader_observation"] != nil &&
-            !eu4_io_decode(dict[@"shader_observation"],
-                           &g_request.shader_observation)) {
+             !eu4_io_name(dict, @"prepared_association_sha256",
+                          g_request.prepared_association_sha256,
+                          sizeof g_request.prepared_association_sha256) ||
+             !eu4_is_sha256_string(dict[@"prepared_association_sha256"]))) {
             return false;
         }
         if (!parse_checkpoint(dict[@"checkpoint"])) return false;
@@ -2207,8 +2104,7 @@ bool load_request(const char *path) {
         }
         const size_t expected = 4 + (dict[@"checkpoint_out_dir"] != nil ? 1 : 0) +
                                 (dict[@"checkpoint"] != nil ? 1 : 0) +
-                                (dict[@"prepared_programs_dir"] != nil ? 2 : 0) +
-                                (dict[@"shader_observation"] != nil ? 1 : 0);
+                                (dict[@"prepared_programs_dir"] != nil ? 2 : 0);
         if (dict.count != expected) return false;
         g_request.valid = true;
         return true;
