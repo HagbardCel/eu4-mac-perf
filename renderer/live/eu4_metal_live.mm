@@ -1284,6 +1284,27 @@ void *wrapper_create_shader(void *handle) {
     return header;
 }
 
+/* Narrow one-time admission for the retained layout writer. The callsite patch
+ * leaves the original entry intact; a populated layout is refused before the
+ * writer can replace owned storage. */
+using AddVertexLayoutFn = void (*)(void *, void *, const void *);
+void wrapper_add_vertex_layout(void *handle, void *shader, const void *elements) {
+    constexpr uint64_t rva = 0x1511f65;
+    const void *ra = __builtin_return_address(0);
+    require_active_master(handle, false, rva, "_GfxAddVertexLayout", ra);
+    const void *layout = nullptr;
+    uint32_t count = 0;
+    std::memcpy(&layout, static_cast<const uint8_t *>(shader) + 0x10, sizeof layout);
+    std::memcpy(&count, static_cast<const uint8_t *>(shader) + 0x18, sizeof count);
+    if (layout != nullptr || count != 0) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
+                "the engine layout was already populated", ra);
+    }
+    auto original = reinterpret_cast<AddVertexLayoutFn>(
+        const_cast<uint8_t *>(g_image) + 0x15eaec7u);
+    original(handle, shader, elements);
+}
+
 uint32_t gl_wrap(uint32_t value) {
     static constexpr uint32_t kTable[] = {0x8370u, 0x812fu, 0x812du, 0x8370u};
     const uint32_t index = value - 1u;
@@ -2094,6 +2115,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ea552, "_GfxClear", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_clear)},
         {0x15ea4f8, "_GfxSetViewPort", 8, kSetViewPort8, 0, "replacement", "replacement", FN_PTR(wrapper_set_viewport)},
         {0x15eae97, "_GfxCreateShader", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_create_shader)},
+        {0x1511f65, "_GfxAddVertexLayout callsite", 5, nullptr, 0x15eaec7, "callsite", "replacement", FN_PTR(wrapper_add_vertex_layout)},
         {0x15eafae, "_GfxAddVertexShader", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_add_vertex_shader)},
         {0x15eb425, "_GfxAddPixelShader", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_add_pixel_shader)},
         {0x15eb884, "_GfxLinkShader", 7, kLinkShader7, 0, "replacement", "replacement", FN_PTR(wrapper_link_shader)},

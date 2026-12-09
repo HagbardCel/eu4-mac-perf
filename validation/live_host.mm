@@ -476,12 +476,12 @@ void control_site_table_guards_and_hardening() {
         "_GfxWriteTextureAsTGA", "_GfxGetTextureBuffer", "_GfxDestroyDepthStencilState",
         "_GfxCreateBlendState", "_GfxCreateDepthStencilState", "_GfxCreateRasterizerState",
         "_GfxBeginScene", "_GfxClear", "_GfxSetRenderTarget",
-        "_SDL_GL_SwapWindow_REAL", "_glewInit",
+        "_SDL_GL_SwapWindow_REAL", "_glewInit", "_GfxAddVertexLayout callsite",
     };
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 111 && repl == 24 && dest == 3 && call == 2 && guard == 38 && trap == 44 && all_present,
-          c, "111-row site table counts or required R1 entries mismatch");
+    check(count == 112 && repl == 24 && dest == 3 && call == 3 && guard == 38 && trap == 44 && all_present,
+          c, "112-row site table counts or required R1 entries mismatch");
     check(eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f00u) &&
               !eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f02u) &&
               !eu4_live_test_gl_vendor_admitted(0x1234u, 0x1f00u),
@@ -889,6 +889,27 @@ void control_engine_resource_creation() {
     });
     check(g_stop_caught == 0, c,
           "positive resource creation stopped unexpectedly");
+    const Eu4LiveSite *create_shader = find_site(sites, count, "_GfxCreateShader");
+    const Eu4LiveSite *layout_site = find_site(
+        sites, count, "_GfxAddVertexLayout callsite");
+    void *layout_shader = nullptr;
+    NSDictionary *layout_stop = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
+        layout_shader = reinterpret_cast<void *(*)(void *)>(
+            create_shader->wrapper)(master);
+        auto *header = static_cast<uint8_t *>(layout_shader);
+        const void *occupied = reinterpret_cast<const void *>(1);
+        std::memcpy(header + 0x10, &occupied, sizeof occupied);
+        store_u32(header, 0x18, 1);
+        reinterpret_cast<void (*)(void *, void *, const void *)>(
+            layout_site->wrapper)(master, layout_shader, nullptr);
+    });
+    check(layout_stop != nil &&
+              [layout_stop[@"boundary"] isEqual:@"_GfxAddVertexLayout"] &&
+              [layout_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"],
+          c, "a populated engine layout must be refused before the original writer");
+    if (layout_shader != nullptr) ::operator delete(layout_shader);
     eu4_live_test_set_state(false, false, false, nullptr);
     gfx_init_teardown(&slot, &init);
     HostAlloc::cur = nullptr;
