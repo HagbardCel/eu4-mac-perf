@@ -150,11 +150,11 @@ authorization.
 
 ### V01–V06 final bounded correction (2026-12-09)
 
-Source commit `5aa9c4b15461e951c6a83bda3babf09d296e12e7`; candidate x86-64
+Source commit `5aa9c4b15461e951c6a83bda3babf09d296e12e7`; final x86-64
 artifact `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8`
 (linker map `cab464ad39a02067a89ec75685358a58df9eac814e61c4110ede5a60c5191feb`).
-The candidate has **not** been executed live. The accepted authentic run
-remains `jf2potu8` for artifact `ab7cf76b…`; the candidate does not inherit it.
+The authentic final confirmation run `dsh-metal-08_85t3f` accepted the
+checkpoint; the prior `jf2potu8`/`ab7cf76b` acceptance remains historical.
 
 | Finding | Resolution |
 | --- | --- |
@@ -167,7 +167,7 @@ remains `jf2potu8` for artifact `ab7cf76b…`; the candidate does not inherit it
 
 ### Authentic consolidated checkpoint
 
-Run `dsh-metal-jf2potu8` (source `6f98e9f7`, artifact `ab7cf76b…`) reached
+Run `dsh-metal-08_85t3f` (source `5aa9c4b1`, artifact `31fbbc9b…`) reached
 `_GfxClear` at `0x15ea552` with `status: stopped`,
 `boundary_kind: planned_checkpoint`, `ops_executed: 1`, `checkpoint_reached:
 true`. The 1728x1117 BGRA8 image SHA-256 is
@@ -180,33 +180,35 @@ The prepared association (`d3e347…`) is derived from the retained `28jo5l6w`
 shader sources and program documents; the live runtime matched their stage and
 interface identities exactly. This is an authentic consolidated execution,
 not a fresh observation and not independent qualification. The evidence is
-retained at `$EU4_EVIDENCE_ROOT/research/dsh-metal-jf2potu8/metal-live`
-(report `74e8a953…`, witness `6c16c3b3…`). The prior `ok2jck14`/`e8ff15ad`
-acceptance is superseded by the T09 artifact; its image was identical.
+retained at `$EU4_EVIDENCE_ROOT/research/dsh-metal-08_85t3f/metal-live`
+(report `466714c8…`, witness `ec9e1802…`, verification `d7e24a03…`). The
+prior `jf2potu8`/`ab7cf76b` and `ok2jck14`/`e8ff15ad` acceptances remain
+historical; all three clear images are identical.
 
 ### Final E.3b identities
 
 | Record | SHA-256 / identity |
 | --- | --- |
-| Accepted qualified source | `6f98e9f79d3ce67604c65a794ef4e308136f41c6` |
-| Accepted authentic artifact | `ab7cf76bf85253a1535fd2840cbd5a98d877343f09660e1bd2f8bb7e64f5564b` |
-| Accepted linker map | `0d08245d8886accbc54c04ac881d8540c0a2bd2dd98903af73c8937b625f4a7b` |
-| Final corrective candidate source | `5aa9c4b15461e951c6a83bda3babf09d296e12e7` |
-| Final corrective candidate artifact | `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8` |
-| Final corrective candidate map | `cab464ad39a02067a89ec75685358a58df9eac814e61c4110ede5a60c5191feb` |
+| Final accepted source | `5aa9c4b15461e951c6a83bda3babf09d296e12e7` |
+| Final accepted artifact | `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8` |
+| Final accepted linker map | `cab464ad39a02067a89ec75685358a58df9eac814e61c4110ede5a60c5191feb` |
+| Previous accepted source | `6f98e9f79d3ce67604c65a794ef4e308136f41c6` |
+| Previous accepted artifact | `ab7cf76bf85253a1535fd2840cbd5a98d877343f09660e1bd2f8bb7e64f5564b` |
+| Previous accepted linker map | `0d08245d8886accbc54c04ac881d8540c0a2bd2dd98903af73c8937b625f4a7b` |
 | Prepared association | `d3e347143812540e4436569faecc25859d86dbd443c34d6199d9ad5a8e4bef34` |
 | Research receipt | `5507e17acb37267ec971a19cb34a220ad76012e2255a58584fb24bb008387650` |
 | Research builder | `ba2bbdd593b3a16d61dbbeb3cfb4742f2fef83fa9d4eaf46594b9eeb18680279` |
-| Request | `fc2b58b553cc887b715b93cbb3b4dda844ad405812772f65dbf44468d06479c1` |
-| Configuration | `a64cb43672a7e1ed5d52bf77c50b467ae7e1c3982ed9fb39e34f9ab19eeee074` |
-| Launch receipt | `f061a70987b37ece00ee5708b4eeef9c269798c641a507ac0b2d20baf2cbaa15` |
-| Native report | `74e8a953bf875cfe0b986da6a46aa23429bd42d6872aba2495c505e2a50496b7` |
+| Request | `54530e6a841c420e184b392356e9dfe7051fc994242d8b9d1c5de06328b73466` |
+| Configuration | `16f9eeac506cdd4e7e6808a126d2050f7f8c21a48a82a1893f3ad4a3b2b66f07` |
+| Launch receipt | `6181f3917c1bdc1cebc3c1d04ee05d0378924978c9c6fd2bec74d431fb2faeef` |
+| Native report | `466714c8006cce4864082e1141fa75790363cfc0e32d8e544776c74bc1179c40` |
 | Checkpoint image | `f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e` |
-| Checkpoint witness | `6c16c3b30440408767248343eaecd29a52304bdcc918e092c065aaf2b2e11411` |
+| Checkpoint witness | `ec9e18023a0154be337c0852e7ebfcce332453749db485c03be271949b026dbd` |
 | Cold verification | `d7e24a03435c3d3ccc00e580d7c9ed2bef956a978c741095187b608d63b712ad` |
 | Accepted independent qualification | `cb667c5bd0a2335e7889b7367a2aaa31ac295cc3bcfe6c0aea642e0898738051` |
 | Research-receipt verification | `4f07b784f03611472446f6c4a25f122243dd726c85681931a30d5bad66e5a946` |
-| Final corrective qualification | `05ba2fbfd5f91c06fa491c2308e06194cb1318cc8680d9b6ac3eca795c6ae64b` |
+| Final qualification | `05ba2fbfd5f91c06fa491c2308e06194cb1318cc8680d9b6ac3eca795c6ae64b` |
+| Previous qualification | `cb667c5bd0a2335e7889b7367a2aaa31ac295cc3bcfe6c0aea642e0898738051` |
 
 The research receipt binds the historical observation, link records, canonical
 interface derivation, program/MSL digests and association; the live confirmation

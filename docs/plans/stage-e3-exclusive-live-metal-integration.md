@@ -4,9 +4,9 @@
 **Implementation status (2026-12-09):** E.3a is accepted. E.3b's authentic
 first engine-originated clear was observed at the pre-corrective artifact, and
 the consolidated T09 artifact `ab7cf76b` reached and retained `_GfxClear` in run
-`dsh-metal-jf2potu8`. The V01–V06 corrective candidate `31fbbc9b` is
-independently qualified but has not executed live; it does not inherit the
-accepted artifact's authentic receipt. The authoritative accepted/candidate
+`dsh-metal-jf2potu8`. The V01–V06 final artifact `31fbbc9b` is independently qualified and
+executed live in run `dsh-metal-08_85t3f`, which accepted `_GfxClear`; the
+prior `ab7cf76b`/`jf2potu8` acceptance remains historical. The authoritative accepted/candidate
 identities are in
 [status.md](../status.md#final-e3b-identities); no merge or E.3c is authorized.
 Causal draw qualification, presentation and further rendering expansion remain

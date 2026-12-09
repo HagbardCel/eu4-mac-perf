@@ -799,8 +799,9 @@ temporarily accepted the consolidation plan and interim residual on
 ## Stage E.3b T01–T11 corrective census
 
 Measured at source commit `5aa9c4b15461e951c6a83bda3babf09d296e12e7`, after the
-V01–V06 narrow corrective. The accepted authentic artifact remains
-`ab7cf76b`/`jf2potu8`; the final candidate `31fbbc9b` is not live-confirmed.
+V01–V06 narrow corrective. The final artifact `31fbbc9b` was accepted in
+run `dsh-metal-08_85t3f`; the prior `ab7cf76b`/`jf2potu8` acceptance remains
+historical.
 
 | Responsibility | Files | Net |
 | --- | --- | ---: |
@@ -823,9 +824,8 @@ previous consolidation (`46,054`):
 
 The review's **+500** target remains missed by **1,279 lines**. The added
 controls and ownership work were required by T01–T11/T09/U01–U10/V01–V06; no
-L17–L24 net saving was achieved. The accepted authentic run at
-`dsh-metal-jf2potu8` applies to `ab7cf76b`; the final candidate `31fbbc9b`
-changes native code and has no inherited authentic acceptance. The operator
+L17–L24 net saving was achieved. The final authentic run `dsh-metal-08_85t3f` applies to `31fbbc9b`; the
+previous `jf2potu8` run is retained as historical evidence. The operator
 temporarily accepted the consolidation and interim residual; this census does
 not treat the overrun as finally approved.
 

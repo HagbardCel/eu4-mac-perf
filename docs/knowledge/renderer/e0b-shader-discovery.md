@@ -244,7 +244,9 @@ receipt (`e3b-consolidated-association/research-receipt.json`, SHA-256
 historical links, stage/MSL digests, canonical interface and association
 passed 48 checks (`research-receipt-verification.json`, SHA-256
 `4f07b784…`). A fresh observation was not required for this loading-screen
-clear; shader translation semantics and draw execution remain unqualified.
+clear; the final V01–V06 artifact `31fbbc9b` confirmed the same association and
+clear in run `dsh-metal-08_85t3f`. Shader translation semantics and draw
+execution remain unqualified.
 
 The runtime consumes only a digest-bound prepared association: the exact
 program document, stage identities, the checked engine-interface identity and

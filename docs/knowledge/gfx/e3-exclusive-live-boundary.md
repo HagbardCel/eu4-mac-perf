@@ -420,6 +420,7 @@ documents; live stage/interface matching admitted them, and the engine-name
 ABI finding is recorded in E.0b. The specialized observation/preparation/
 verification pipeline remains retired; preparation and provenance are
 research-owned. This is an authentic consolidated execution, not a fresh
-observation and not independent qualification. The later V01–V06 candidate
-differs and is not live-confirmed; see the status final identity table. No
-merge or E.3c is authorized.
+observation and not independent qualification. The later V01–V06 artifact
+`31fbbc9b` executed in run `dsh-metal-08_85t3f`, which accepted `_GfxClear` with
+the same image; see the status final identity table. No merge or E.3c is
+authorized.
