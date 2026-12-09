@@ -1238,20 +1238,23 @@ void wrapper_add_vertex_layout(void *handle, void *shader, const void *elements)
         stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
                 "the shader header is unreadable", ra);
     }
+    bool populated = false;
+    char reason[192] = "";
+    if (eu4_live_metal_shader_layout_state(
+            adapter, shader, false, &populated, reason, sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout", reason, ra);
+    }
+    if (populated) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
+                "the engine layout was already populated", ra);
+    }
     const void *header_layout = nullptr;
     uint32_t header_count = 0;
     std::memcpy(&header_layout, static_cast<const uint8_t *>(shader) + 0x10,
                 sizeof header_layout);
     std::memcpy(&header_count, static_cast<const uint8_t *>(shader) + 0x18,
                 sizeof header_count);
-    bool populated = false;
-    char reason[192] = "";
-    if (eu4_live_metal_shader_layout_state(
-            adapter, shader, header_layout != nullptr || header_count != 0,
-            &populated, reason, sizeof reason) != EU4_OK) {
-        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout", reason, ra);
-    }
-    if (populated) {
+    if (header_layout != nullptr || header_count != 0) {
         stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
                 "the engine layout was already populated", ra);
     }
@@ -1359,17 +1362,23 @@ int wrapper_link_shader(void *handle, void *shader) {
         require_active_adapter(rva, "_GfxLinkShader", ra));
     EngineAttributeLayout layout = {};
     char reason[256] = "";
+    if (!eu4_live_metal_shader_ready(adapter, shader)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
+                "link reached without admitted stages or after link", ra);
+    }
     if (!range_readable(shader, 0x78) ||
         !decode_attribute_layout(shader, &layout, reason, sizeof reason)) {
         stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
                 reason[0] ? reason : "the shader header is unreadable", ra);
     }
     if (g_request.prepared_programs_dir[0] != '\0') {
-        if (eu4_live_metal_prepare_association(
-                adapter, g_request.prepared_programs_dir,
-                g_request.prepared_association_sha256, reason,
-                sizeof reason) != EU4_OK) {
-            stop_ex(StopKind::Boundary, rva, "_GfxLinkShader", reason, ra);
+        const Eu4Status prepared = eu4_live_metal_prepare_association(
+            adapter, g_request.prepared_programs_dir,
+            g_request.prepared_association_sha256, reason, sizeof reason);
+        if (prepared != EU4_OK) {
+            stop_ex(prepared == EU4_EXECUTION_ERROR
+                        ? StopKind::ExecutionFailed : StopKind::Boundary,
+                    rva, "_GfxLinkShader", reason, ra);
         }
         const Eu4MetalProgram *selected = nullptr;
         if (eu4_live_metal_match_prepared(
@@ -1400,7 +1409,9 @@ int wrapper_link_shader(void *handle, void *shader) {
             adapter, shader, selected, &program_index, reason,
             sizeof reason);
         if (linked != EU4_OK) {
-            stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
+            stop_ex(linked == EU4_EXECUTION_ERROR
+                        ? StopKind::ExecutionFailed : StopKind::Boundary,
+                    rva, "_GfxLinkShader",
                     reason[0] ? reason : "the prepared program could not be admitted", ra);
         }
         for (size_t i = 0; i < 6; i++) {

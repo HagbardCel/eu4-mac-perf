@@ -1013,6 +1013,34 @@ void control_engine_resource_creation() {
     /* The adapter registry retains the header identity; the host does not
      * destroy it in this bounded control. */
     const Eu4LiveSite *link_site = find_site(sites, count, "_GfxLinkShader");
+    uint8_t unregistered[0x78] = {};
+    const void *invalid_layout = reinterpret_cast<const void *>(1);
+    std::memcpy(unregistered + 0x10, &invalid_layout, sizeof invalid_layout);
+    uint8_t unregistered_elements[0x40] = {};
+    store_u32(unregistered_elements, 8, 7);
+    NSDictionary *unregistered_link = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
+        reinterpret_cast<int (*)(void *, void *)>(link_site->wrapper)(
+            master, unregistered);
+    });
+    check(unregistered_link != nil &&
+              [unregistered_link[@"boundary"] isEqual:@"_GfxLinkShader"] &&
+              [[[unregistered_link[@"events"] lastObject][@"reason"] description]
+                  containsString:@"link reached"],
+          c, "an unregistered link header must be refused before layout decoding");
+    NSDictionary *unregistered_layout = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
+        reinterpret_cast<void (*)(void *, void *, const void *)>(
+            layout_site->wrapper)(master, unregistered, unregistered_elements);
+    });
+    check(unregistered_layout != nil &&
+              [unregistered_layout[@"boundary"] isEqual:@"_GfxAddVertexLayout"] &&
+              [[[unregistered_layout[@"events"] lastObject][@"reason"] description]
+                  containsString:@"unregistered"],
+          c, "an unregistered layout header must be refused before header decoding");
+
     const std::string vertex_text = "vertex-source";
     const std::string fragment_text = "fragment-source";
     const std::string engine_line =
@@ -1091,6 +1119,22 @@ void control_engine_resource_creation() {
                   [[[repeat[@"events"] lastObject][@"reason"] description]
                       containsString:@"after link"],
               c, "a repeated prepared link must be refused because it is already linked");
+    }
+    if (positive_header != nullptr) {
+        uint8_t *execution_header = make_shader(positive_record);
+        eu4_live_test_set_fault(5);
+        NSDictionary *execution_stop = catch_stop(true, true, true, report_path, [&] {
+            eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                      (__bridge void *)layer);
+            eu4_live_test_set_prepared(positive_dir.c_str(),
+                                       positive.association_sha.c_str());
+            reinterpret_cast<int (*)(void *, void *)>(link_site->wrapper)(
+                master, execution_header);
+        });
+        eu4_live_test_set_fault(0);
+        check(execution_stop != nil &&
+                  [execution_stop[@"boundary_kind"] isEqual:@"execution_failed"],
+              c, "a backend execution failure must be classified as execution_failed");
     }
     std::filesystem::remove_all(positive.root);
 

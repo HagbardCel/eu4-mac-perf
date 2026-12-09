@@ -853,3 +853,33 @@ class PreparedAssociationClosureTests(unittest.TestCase):
         (root / "observation" / "milestone-report.json").unlink()
         with self.assertRaises(capture.CaptureError):
             self.verify(root)
+
+        root = self.fixture()
+        (root / "association.json").write_text("[]")
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)
+
+        root = self.fixture()
+        association = json.loads((root / "association.json").read_text())
+        association["programs"][0]["storage_uniform_bound"] = True
+        (root / "association.json").write_text(json.dumps(association))
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)
+
+        root = self.fixture()
+        association = json.loads((root / "association.json").read_text())
+        association["programs"][0]["artifact"] = "/tmp/program.json"
+        (root / "association.json").write_text(json.dumps(association))
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)
+
+        root = self.fixture()
+        document = root / "program-0" / "program.json"
+        program = json.loads(document.read_text())
+        program["stages"]["vertex"]["source"] = 7
+        document.write_text(json.dumps(program))
+        association = json.loads((root / "association.json").read_text())
+        association["programs"][0]["document_sha256"] = sha256_file(document)
+        (root / "association.json").write_text(json.dumps(association))
+        with self.assertRaises(capture.CaptureError):
+            self.verify(root)

@@ -136,12 +136,22 @@ def _verify_association_closure(root: Path, association_sha256: str) -> dict:
     if not association_path.is_file() or \
             sha256_file(association_path) != association_sha256:
         raise CaptureError("the prepared association is missing or differs")
-    association = json.loads(association_path.read_text())
-    if association.get("format_version") != 1 or \
+    try:
+        association = json.loads(association_path.read_text())
+    except (OSError, ValueError) as error:
+        raise CaptureError(f"the prepared association is unreadable: {error}") from error
+    if not isinstance(association, dict) or \
+            association.get("format_version") != 1 or \
             association.get("synthetic") is not False or \
             not isinstance(association.get("programs"), list) or \
             not association["programs"] or len(association["programs"]) > 16:
         raise CaptureError("the prepared association is not a non-synthetic v1 input")
+
+    def relative(value: object) -> str:
+        if not isinstance(value, str) or not value or Path(value).is_absolute() or \
+                ".." in Path(value).parts:
+            raise CaptureError("a prepared path is not a confined relative file")
+        return value
     observation = association.get("observation")
     if not isinstance(observation, dict) or \
             not isinstance(observation.get("directory"), str) or \
@@ -152,16 +162,22 @@ def _verify_association_closure(root: Path, association_sha256: str) -> dict:
         raise CaptureError("the prepared association observation report differs")
     seen = set()
     for entry in association["programs"]:
-        if not isinstance(entry, dict) or not isinstance(entry.get("artifact"), str) or \
+        if not isinstance(entry, dict) or \
                 not _digest(entry.get("engine_attributes_sha256")) or \
-                not isinstance(entry.get("storage_uniform_bound"), int) or \
-                entry["storage_uniform_bound"] > 6:
+                not _digest(entry.get("document_sha256")) or \
+                not _digest(entry.get("vertex_sha256")) or \
+                not _digest(entry.get("fragment_sha256")) or \
+                not _integer(entry.get("storage_uniform_bound")) or \
+                not 0 <= entry["storage_uniform_bound"] <= 6:
             raise CaptureError("a prepared association entry is invalid")
-        document = admitted_output_file(root / entry["artifact"], root)
+        document = admitted_output_file(root / relative(entry.get("artifact")), root)
         if sha256_file(document) != entry.get("document_sha256"):
             raise CaptureError("a prepared program document differs")
-        program = json.loads(document.read_text())
-        if program.get("format_version") != 2:
+        try:
+            program = json.loads(document.read_text())
+        except (OSError, ValueError) as error:
+            raise CaptureError(f"a prepared program document is unreadable: {error}") from error
+        if not isinstance(program, dict) or program.get("format_version") != 2:
             raise CaptureError("a prepared program document is not format 2")
         stages = program.get("stages")
         if not isinstance(stages, dict) or not isinstance(stages.get("vertex"), dict) or \
@@ -174,8 +190,11 @@ def _verify_association_closure(root: Path, association_sha256: str) -> dict:
             raise CaptureError("a prepared program stage identity differs or repeats")
         seen.add(key)
         for stage in stages.values():
-            source = admitted_output_file(document.parent / stage.get("source"),
-                                          document.parent)
+            if not isinstance(stage, dict) or not _digest(stage.get("original_sha256")) or \
+                    not _digest(stage.get("msl_sha256")):
+                raise CaptureError("a prepared program stage is invalid")
+            source = admitted_output_file(
+                document.parent / relative(stage.get("source")), document.parent)
             if sha256_file(source) != stage.get("msl_sha256"):
                 raise CaptureError("a prepared program stage byte identity differs")
         uniforms = program.get("uniforms")
