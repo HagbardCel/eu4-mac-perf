@@ -724,6 +724,7 @@ void control_engine_resource_creation() {
     if (fd >= 0) close(fd);
     void *slot = master;
     uint8_t payload[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    uint32_t good_description[5] = {2, 2, 1, 9, 0};
     uint32_t bad_description[5] = {2, 2, 1, 10, 0};
     uint8_t image[0x20] = {};
     store_u32(image, 0, 0);
@@ -740,30 +741,38 @@ void control_engine_resource_creation() {
                                   uint32_t)>(init_tex->wrapper)(
             master, bad_texture_header, bad_description, image, 1);
     });
+    static const uint8_t zero_header[0x44] = {};
     check(format_stop != nil &&
               [format_stop[@"boundary"] isEqual:@"_GfxInitializeTexture"] &&
-              [format_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"],
-          c, "an unsupported texture format must stop before publication");
+              [format_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
+              std::memcmp(bad_texture_header, zero_header, sizeof zero_header) == 0 &&
+              eu4_live_metal_lookup_texture(adapter, bad_texture_header) ==
+                  EU4_NO_TEXTURE_INDEX,
+          c, "an unsupported texture format must stop before mutation or registration");
     const long page = sysconf(_SC_PAGESIZE);
     void *mapped = mmap(nullptr, static_cast<size_t>(page) * 3,
                         PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    check(mapped != MAP_FAILED, c, "cannot allocate the unmapped-gap control");
     if (mapped != MAP_FAILED) {
         auto *bytes = static_cast<uint8_t *>(mapped);
-        check(munmap(bytes + page, static_cast<size_t>(page)) == 0,
-              c, "cannot create the unmapped-gap control");
-        NSDictionary *gap_stop = catch_stop(true, true, true, report_path, [&] {
-            eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
-            reinterpret_cast<void *(*)(void *, const void *, uint32_t, uint32_t,
-                                       uint32_t, const char *)>(create_vb->wrapper)(
-                master, bytes + page - 8, 4, 4, 1, "gap");
-        });
-        check(gap_stop != nil &&
-                  [gap_stop[@"boundary"] isEqual:@"_GfxCreateVertexBuffer"] &&
-                  [gap_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"],
-              c, "a payload range crossing an unmapped gap must be refused");
-        munmap(mapped, static_cast<size_t>(page) * 3);
+        const bool gap_ready = munmap(bytes + page, static_cast<size_t>(page)) == 0;
+        check(gap_ready, c, "cannot create the unmapped-gap control");
+        if (gap_ready) {
+            NSDictionary *gap_stop = catch_stop(true, true, true, report_path, [&] {
+                eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
+                reinterpret_cast<void *(*)(void *, const void *, uint32_t, uint32_t,
+                                           uint32_t, const char *)>(create_vb->wrapper)(
+                    master, bytes + page - 8, 4, 4, 1, "gap");
+            });
+            check(gap_stop != nil &&
+                      [gap_stop[@"boundary"] isEqual:@"_GfxCreateVertexBuffer"] &&
+                      [gap_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"],
+                  c, "a payload range crossing an unmapped gap must be refused");
+        }
+        munmap(mapped, static_cast<size_t>(page));
+        munmap(bytes + static_cast<size_t>(page) * 2, static_cast<size_t>(page));
     }
-    NSDictionary *positive_stop = catch_stop(true, true, true, report_path, [&] {
+    catch_stop(true, true, true, report_path, [&] {
         eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
         auto create_buffer = reinterpret_cast<void *(*)(void *, const void *,
                                                         uint32_t, uint32_t,
@@ -775,22 +784,13 @@ void control_engine_resource_creation() {
         if (vertex_buffer != nullptr) {
             reinterpret_cast<void (*)(void *)>(destroy_vb->wrapper)(vertex_buffer);
         }
-        uint32_t description[5] = {2, 2, 1, 9, 0};
-        uint8_t image[0x20] = {};
-        store_u32(image, 0, 0);
-        store_u32(image, 4, 0);
-        store_u32(image, 8, 2);
-        store_u32(image, 0xc, 2);
-        store_u32(image, 0x10, sizeof payload);
-        void *data = payload;
-        std::memcpy(image + 0x18, &data, sizeof data);
         auto *texture = static_cast<uint8_t *>(::operator new(0x44));
         std::memset(texture, 0, 0x44);
         auto initialize_texture = reinterpret_cast<void (*)(void *, void *,
                                                             const void *,
                                                             const void *, uint32_t)>(
             init_tex->wrapper);
-        initialize_texture(master, texture, description, image, 1);
+        initialize_texture(master, texture, good_description, image, 1);
         uint32_t texture_index = read_u32(texture, 4);
         check(texture_index != EU4_NO_TEXTURE_INDEX &&
                   eu4_live_metal_lookup_texture(adapter, texture) == texture_index &&
@@ -822,6 +822,8 @@ void control_engine_resource_creation() {
         ::operator delete(texture);
         if (sampler != nullptr) ::operator delete(sampler);
     });
+    check(g_stop_caught == 0, c,
+          "positive resource creation stopped unexpectedly");
     eu4_live_test_set_state(false, false, false, nullptr);
     gfx_init_teardown(&slot, &init);
     HostAlloc::cur = nullptr;
