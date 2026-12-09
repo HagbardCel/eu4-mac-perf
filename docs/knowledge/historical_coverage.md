@@ -167,7 +167,7 @@ The retained evidence collections and their identities are owned by
 | Multiple live execution configurations (O, G, M) | `tools/capture.py`, `renderer/live/` | Only original capture (`gl`) and exclusive Metal (`metal-live`) exist; **no live reconstructed-GL configuration** | A minimal live GL replacement and its admission (A2) |
 | Live process ownership, display isolation, settings restoration | `tools/original_process.py`, `automation/gfx_display.py` (pinned) | Demonstrated by E.3a/E.3b authentic runs | Reuse for O/G/M; no new ownership mechanism |
 | Evidence discovery and inspection | `tools/evidence.py`, `tools/workload_view.py` | Implemented; protected read isolation is **not** established (operator-accepted limitation) | Nothing mandatory |
-| Autonomous migration | — | No autonomous migration session has occurred | A1–A4 prerequisites below |
+| Autonomous migration | — | No autonomous migration session has occurred | A1–A5 handover plan |
 
 ### Required validation and priority
 
@@ -183,18 +183,18 @@ live-equivalence claim. **RETIRE** rows require none.
 | `_GfxSetConstantBuffer` live replacement | O/G effect equality on the observed callers, a negative control, and a control showing the replacement does not call the original for the claimed behaviour | A4 pilot |
 | Historical ABI harness | Optional: only if it supplies distinct evidence beyond the existing ABI adapter and native controls; investigate its slot-index assertion first | Optional / later |
 | `_GfxForceWireframe` | Caller liveness and reaching ABI evidence | Later |
-| Live `_GfxDraw` interception | Reached `_GfxDraw` boundary and O/G comparison on the same input | A2–A4 |
-| GL context/resource ownership in G | Demonstrate the engine's CGL context and object names are reused, with no competing context | A2 |
-| GL live state, draw, clear, buffers | Ordered O/G observations with established input correspondence | A2–A3 |
+| Live `_GfxDraw` interception | Reached `_GfxDraw` boundary and O/G comparison on the same input | A2b–A4 |
+| GL context/resource ownership in G | Demonstrate the engine's CGL context and object names are reused, with no competing context | A2b |
+| GL live state, draw, clear, buffers | Ordered O/G observations with established input correspondence | A2b–A3b |
 | Mip generation and full-chain sampling | A reached authentic mip-generation or sampling boundary; `_GfxGenerateMipMaps` is recorded unreachable | Later |
 | Framebuffer transfer / resolve | New authentic MSAA or resolve observation; the historical no-op is not evidence | Later |
 | GL presentation | New authentic GL presentation observation | Later |
-| Compressed texture formats | A reached workload containing the format and exact evidence; do not expand from an inventory alone | A3 / later |
-| Metal presentation and frame continuity | Bounded live run with drawable size, presentation after an authentic clear/draw and window-server observation | A2 |
-| Metal live draw binding | Reached draw and O/M comparison on the same input | A2 / A4 |
-| G/M function-observation producer | Schema-compatible records that join the existing comparator | A3 |
+| Compressed texture formats | A reached workload containing the format and exact evidence; do not expand from an inventory alone | A3b / A5 |
+| Metal presentation and frame continuity | Bounded live run with drawable size, presentation after an authentic clear/draw and window-server observation | A2b–A3b |
+| Metal live draw binding | Reached draw and O/M comparison on the same input | A2b / A4 |
+| G/M function-observation producer | Schema-compatible records that join the existing comparator | A3a |
 | Per-run candidate admission | Admission controls plus one bounded live capture after the change | A1 |
-| Cross-configuration observation manifest | A crafted divergence/omission is detected and the workload identity joins O/G/M | A3 |
+| Cross-configuration observation manifest | A crafted divergence/omission is detected and the workload identity joins O/G/M | A3b |
 | Next capability after E.3b | New authentic evidence of the `_Gfx*` boundary reached after the loading-screen clear | A4 (requires authorization) |
 
 ### F. Evidence classification (do not collapse these tiers)
