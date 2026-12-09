@@ -769,8 +769,7 @@ void control_engine_resource_creation() {
                       [gap_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"],
                   c, "a payload range crossing an unmapped gap must be refused");
         }
-        munmap(mapped, static_cast<size_t>(page));
-        munmap(bytes + static_cast<size_t>(page) * 2, static_cast<size_t>(page));
+        munmap(mapped, static_cast<size_t>(page) * 3);
     }
     catch_stop(true, true, true, report_path, [&] {
         eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);

@@ -1131,7 +1131,7 @@ void wrapper_initialize_texture(void *handle, void *header,
                 "texture shape is outside the admitted single-level 2-D path", ra);
     }
     const uint64_t payload_bytes = load_u32_at(images, 0x10);
-    if (width > UINT32_MAX / 3u || height > UINT32_MAX / 3u) {
+    if (width > UINT32_MAX / 4u || height > UINT32_MAX / 3u) {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                 "texture dimensions exceed the admitted payload domain", ra);
     }

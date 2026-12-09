@@ -21,7 +21,7 @@ launch receipt SHA-256
 `c11ec3a60c13be3cc9df49a08a04aec01c17981249768309749c6057be61f908`),
 with clean process settlement and settings/display restoration. Cold
 `capture verify --current` reproduces `accepted_continuation`. The third
-corrective candidate (`ebdd306d…ddb5580`, linker map `dd70a89f…d7d41a561`) is
+corrective candidate (`de7114b4…8198149`, linker map `dd70a89f…d7d41a561`) is
 host- and development-qualification-only; no new authentic session was run for
 it, as the third work order did not authorize one. The retained map lists the
 new live sources, `adapter_metal_common`, `metal/backend.mm` and
@@ -60,8 +60,9 @@ engine-originated `_GfxClear` or `_GfxDraw` was reached, no checkpoint image or
 witness exists, and the corrected `checkpoint` request run at
 `$EU4_EVIDENCE_ROOT/research/dsh-metal-616ne228/metal-live` is classified
 `checkpoint_not_reached` by both live settlement and cold verification.
-TargetResource reservation precedes backend allocation, texture and buffer
-identity share one registry, the omission/causal protocol has been removed,
+Reservation precedes backend allocation; buffers and textures have separate
+identity registries, while ordinary and fallback textures share the texture
+registry. The omission/causal protocol has been removed,
 and live settlement now verifies the retained checkpoint directory.
 
 Earlier attempts retain the intermediate frontiers and the pre-correction
@@ -69,9 +70,9 @@ artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,
 `t6feeb6e`, `xrlnj04y`, `5deqqbqp`, `nrzrgb39`, `b78j6h_p`, `5fug8bl4`); each is scoped to its own artifact. The E.3a `ca1e129a` acceptance remains scoped
 to its original artifact.
 
-Measured census is **44,806 maintained LOC**, or **+2,026** over the E.3a
+Measured census is **44,805 maintained LOC**, or **+2,025** over the E.3a
 boundary, and exceeds the E.3b `+330`–`480` estimate and the `500` net change
-threshold. The corrective pass reduced the initial +2,050 by 24 net lines; the remaining growth is the mandated format/range admission and checkpoint controls. The [E.3b census](budget.md#stage-e3b-census) records the
+threshold. The corrective pass reduced the initial +2,050 by 25 net lines; the remaining growth is the mandated format/range admission and checkpoint controls. The [E.3b census](budget.md#stage-e3b-census) records the
 responsibility split; operator approval for the overrun remains required, and
 the [budget exception](budget.md#stage-e3a-census) remains open and **not
 granted**. The scope and approval decision is tracked in
