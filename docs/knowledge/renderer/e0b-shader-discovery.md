@@ -312,7 +312,7 @@ bound, not a claim about the original uniform interface.
 | Step | Input | Tool/owner | Output | Verification / stop |
 | --- | --- | --- | --- | --- |
 | 1 | Authorized live startup | Temporary agent-generated Add/Link instrumentation (retained with the research evidence) | Exact vertex/fragment bytes, layout records, reached identities | Stop at first unsupported boundary; retain request/library identities |
-| 2 | Retained stage + interface bytes | Existing `tools.shader_translate.declared_interface`/`translate_program` API or translator CLI | Individual version-2 `program-N/program.json` and MSL files | Translator refusal is terminal; no retry policy in maintained source |
+| 2 | Retained stage + interface bytes | Existing `tools.shader_translate.translate_program` API or translator CLI | Individual version-2 `program-N/program.json` and MSL files | Translator refusal is terminal; no retry policy in maintained source |
 | 3 | Program document, observation report | Temporary research script retained with evidence | `association.json` (schema above) | Exact semantic attribute names; no declaration-order assumption; `synthetic: false` |
 | 4 | Prepared root | `python3.14 -m tools.capture prepare --metal --checkpoint clear --prepared-programs <root> --out <request>` | Bound checkpoint request | Association closure verifier runs; missing/changed document, MSL or report refuses |
 | 5 | Authorized bounded session | `python3.14 -m tools.capture acquire <request> '<operator-binding>'`, then `verify --current` | Authentic checkpoint receipt | Only operator-authorized; cold closure required |
