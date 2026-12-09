@@ -332,8 +332,8 @@ attachments. Host controls exercise the seam on ARM64 and x86-64.
 
 Operator-authorized bounded sessions under the §12 BetterDisplay procedure
 advanced the exclusive-Metal frontier from the accepted E.3a initialization to
-the first shader-dependent effect path. The corrected development artifact
-(x86-64 dylib SHA-256
+the first shader-dependent effect path. The last authentically observed development artifact
+(second corrective pass, x86-64 dylib SHA-256
 `7429bf8459d37bcc3f01d3c1454b48d3d7a4afecdf5b96134d5b02ebe66a48ca`)
 passes clean initialization, window handoff and `accepted_continuation` at
 `_GfxBuildAndAddVertexShader` (RVA `0x15eb352`, return RVA `0x1511eba` in
@@ -362,10 +362,21 @@ The corrected checkpoint request at
 `$EU4_EVIDENCE_ROOT/research/dsh-metal-616ne228/metal-live` is rejected as
 `checkpoint_not_reached` by both live settlement and cold verification.
 
+The third corrective candidate (`f25eb155…61291e5`) adds the restored BGR24
+format predicate, corrected mapping-gap admission and the merged regression
+controls. It has host and development-qualification evidence only; no new
+authentic session was run for it. Its measured linker map is
+`62d17cb9b0f67de62a7375bd7adf8881f7bd08b2f53c399abdd813773afd9ea4`.
+
 The loading-screen texture descriptor observed at `LoadLoadingScreens` is
 `2048x1536`, format enum `9` (GL_RGB8 / GL_BGR / GL_UNSIGNED_BYTE), one
 level, image size `2048*1536*3`. The live translation retains the original `_GfxCreateTexture` wrapper and
-replaces only `_GfxInitializeTexture`; it preserves the engine header's
+replaces only `_GfxInitializeTexture`; only the latter's fresh 0x44-byte
+destination from the retained allocator is admitted, and the
+`CTextureHandler::ReloadTexture` route is refused once the header is
+registered. The sampler conversion remains a narrow startup-header
+reconstruction; sampler execution and shader-visible sampling are not
+qualified. it preserves the engine header's
 original `0x8051/0x80e0/0x1401` fields and expands each BGR row into a BGRA8
 Metal resource. This is a scoped live storage reconstruction, not evidence
 that RGB24 sampling is qualified. Descriptor extents and the payload byte

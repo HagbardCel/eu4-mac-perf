@@ -154,37 +154,35 @@ bool gfx_fill_raster_state(void *header, const void *description) noexcept {
     return true;
 }
 
-void *gfx_create_blend_state(const void *description) noexcept {
+namespace {
+
+template <typename Fill>
+void *create_state(std::size_t size, const void *description, Fill fill) noexcept {
     if (description == nullptr) return nullptr;
-    auto *header = static_cast<std::uint8_t *>(allocate(kGfxBlendStateHeaderSize));
+    auto *header = static_cast<std::uint8_t *>(allocate(size));
     if (header == nullptr) return nullptr;
-    if (!gfx_fill_blend_state(header, description)) {
+    if (!fill(header, description)) {
         gfx_destroy_state(header);
         return nullptr;
     }
     return header;
+}
+
+}  // namespace
+
+void *gfx_create_blend_state(const void *description) noexcept {
+    return create_state(kGfxBlendStateHeaderSize, description,
+                        gfx_fill_blend_state);
 }
 
 void *gfx_create_depth_state(const void *description) noexcept {
-    if (description == nullptr) return nullptr;
-    auto *header = static_cast<std::uint8_t *>(allocate(kGfxDepthStateHeaderSize));
-    if (header == nullptr) return nullptr;
-    if (!gfx_fill_depth_state(header, description)) {
-        gfx_destroy_state(header);
-        return nullptr;
-    }
-    return header;
+    return create_state(kGfxDepthStateHeaderSize, description,
+                        gfx_fill_depth_state);
 }
 
 void *gfx_create_rasterizer_state(const void *description) noexcept {
-    if (description == nullptr) return nullptr;
-    auto *header = static_cast<std::uint8_t *>(allocate(kGfxRasterStateHeaderSize));
-    if (header == nullptr) return nullptr;
-    if (!gfx_fill_raster_state(header, description)) {
-        gfx_destroy_state(header);
-        return nullptr;
-    }
-    return header;
+    return create_state(kGfxRasterStateHeaderSize, description,
+                        gfx_fill_raster_state);
 }
 
 void gfx_destroy_state(void *header) noexcept { ::operator delete(header); }

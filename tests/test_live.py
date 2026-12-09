@@ -78,6 +78,52 @@ def _restoration_doc(ok: bool = True, *, primary: bool = True, alternate: bool =
     return json.dumps({"restored": ok, "primary": {"restored": primary}, "alternate": {"restored": alternate}})
 
 
+def _checkpoint_fixture(directory: Path, *, pid: int, request_sha256: str,
+                        executable_sha256: str, library_sha256: str,
+                        ops_executed: int = 2, corrupt: bool = False) -> dict:
+    """Write one integration-checkpoint image/witness and return report fields."""
+    image_name = "checkpoint-clear.bgra"
+    image = bytes([255, 0, 0, 0] * 32)
+    (directory / image_name).write_bytes(image)
+    image_digest = sha256_file(directory / image_name)
+    witness = {
+        "schema": "eu4-metal-live-checkpoint/v1", "pid": pid,
+        "request_sha256": request_sha256,
+        "executable_sha256": executable_sha256,
+        "library_sha256": library_sha256,
+        "boundary": {"symbol": "_GfxClear", "rva": "0x15ea552",
+                     "op_kind": "clear",
+                     "target_role": "default_backbuffer",
+                     "kind": "integration"},
+        "operation": {"mask": 0x4500, "color": [0, 0, 1, 0], "depth": 1,
+                      "stencil": 0, "scissor": [0, 0, 8, 4]},
+        "target": {"engine_ptr": None, "width": 8, "height": 4,
+                   "internal_format": "0x8058", "samples": 1,
+                   "depth_bits": 32, "stencil_bits": 8,
+                   "prior_color": "undefined", "prior_depth": "undefined",
+                   "prior_stencil": "undefined"},
+        "image": {"file": image_name, "sha256": image_digest,
+                  "bytes": len(image), "width": 8, "height": 4,
+                  "layout": "BGRA8", "origin": "top_left"},
+        "counters": {"ops_executed": ops_executed},
+    }
+    witness_name = "checkpoint-clear.json"
+    (directory / witness_name).write_text(json.dumps(witness, sort_keys=True))
+    if corrupt:
+        (directory / image_name).write_bytes(b"tampered")
+    return {
+        "pid": pid, "request_sha256": request_sha256,
+        "executable_sha256": executable_sha256,
+        "library_sha256": library_sha256,
+        "checkpoint_reached": True, "terminal_failure": False,
+        "ops_executed": ops_executed,
+        "checkpoint_image": image_name,
+        "checkpoint_image_sha256": image_digest,
+        "checkpoint_witness": witness_name,
+        "checkpoint_witness_sha256": sha256_file(directory / witness_name),
+    }
+
+
 class LiveMetalTests(unittest.TestCase):
     def _assert_host_passes(self, cmd: list[str]) -> None:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
@@ -227,58 +273,26 @@ class LiveMetalTests(unittest.TestCase):
 
     def test_checkpoint_evidence_binding(self):
         scratch = support.scratch(self, prefix="metal-checkpoint-").resolve()
-        image = bytes([255, 0, 0, 0] * 32)
-        image_path = scratch / "checkpoint-clear.bgra"
-        image_path.write_bytes(image)
-        digest = sha256_file(image_path)
-        witness = {
-            "schema": "eu4-metal-live-checkpoint/v1",
-            "pid": 51515,
-            "executable_sha256": "e" * 64, "library_sha256": "l" * 64,
-            "request_sha256": "r" * 64,
-            "boundary": {"symbol": "_GfxClear", "rva": "0x15ea552",
-                         "op_kind": "clear",
-                         "target_role": "default_backbuffer",
-                         "kind": "integration"},
-            "operation": {"mask": 0x4500, "color": [0, 0, 1, 0], "depth": 1,
-                          "stencil": 0, "scissor": [0, 0, 8, 4]},
-            "target": {"engine_ptr": None, "target_index": 0,
-                       "width": 8, "height": 4, "internal_format": "0x8058",
-                       "samples": 1, "depth_bits": 32, "stencil_bits": 8,
-                       "prior_color": "undefined", "prior_depth": "undefined",
-                       "prior_stencil": "undefined"},
-            "image": {"file": image_path.name, "sha256": digest,
-                      "bytes": len(image), "width": 8, "height": 4,
-                      "layout": "BGRA8", "origin": "top_left"},
-            "counters": {"ops_executed": 1},
-        }
-        witness_path = scratch / "checkpoint-clear.json"
-        witness_path.write_text(json.dumps(witness, sort_keys=True))
-        report = {
-            "pid": 51515,
-            "executable_sha256": "e" * 64, "library_sha256": "l" * 64,
-            "request_sha256": "r" * 64, "checkpoint_reached": True,
-            "terminal_failure": False, "ops_executed": 1,
-            "checkpoint_image": image_path.name,
-            "checkpoint_image_sha256": digest,
-            "checkpoint_witness": witness_path.name,
-            "checkpoint_witness_sha256": sha256_file(witness_path),
-        }
+        report = _checkpoint_fixture(
+            scratch, pid=51515, request_sha256="r" * 64,
+            executable_sha256="e" * 64, library_sha256="l" * 64, ops_executed=3)
         problems: list[str] = []
         self.assertTrue(original_process._checkpoint_evidence(
             report, scratch, problems), problems)
         for broken, fragment in (
                 (dict(report, checkpoint_reached=False), "complete successfully"),
-                (dict(report, ops_executed=2), "operation count"),
+                (dict(report, ops_executed=0), "operation count"),
                 (dict(report, checkpoint_image="../escape"), "malformed")):
             problems = []
             self.assertFalse(original_process._checkpoint_evidence(
                 broken, scratch, problems))
             self.assertIn(fragment, " ".join(problems))
-        image_path.write_bytes(b"tampered")
+        corrupt = _checkpoint_fixture(
+            scratch, pid=51515, request_sha256="r" * 64,
+            executable_sha256="e" * 64, library_sha256="l" * 64, corrupt=True)
         problems = []
         self.assertFalse(original_process._checkpoint_evidence(
-            report, scratch, problems))
+            corrupt, scratch, problems))
         self.assertIn("digest", " ".join(problems))
 
     def _run_metal_mock(self, name: str, payload: dict | None, *, placed: bool = True,
@@ -304,49 +318,17 @@ class LiveMetalTests(unittest.TestCase):
 
         def checkpoint_payload(doc):
             config_sha = sha256_file(out / "metal-live-config.json")
-            image_name = "checkpoint-clear.bgra"
-            image = bytes([255, 0, 0, 0] * 32)
-            (out / image_name).write_bytes(image)
-            image_digest = sha256_file(out / image_name)
-            witness = {
-                "schema": "eu4-metal-live-checkpoint/v1", "pid": 51515,
-                "request_sha256": config_sha,
-                "executable_sha256": exe_sha, "library_sha256": lib_sha,
-                "boundary": {"symbol": "_GfxClear", "rva": "0x15ea552",
-                             "op_kind": "clear",
-                             "target_role": "default_backbuffer",
-                             "kind": "integration"},
-                "operation": {"mask": 0x4500, "color": [0, 0, 1, 0], "depth": 1,
-                              "stencil": 0, "scissor": [0, 0, 8, 4]},
-                "target": {"engine_ptr": None, "target_index": 0,
-                           "width": 8, "height": 4,
-                           "internal_format": "0x8058", "samples": 1,
-                           "depth_bits": 32, "stencil_bits": 8,
-                           "prior_color": "undefined",
-                           "prior_depth": "undefined",
-                           "prior_stencil": "undefined"},
-                "image": {"file": image_name, "sha256": image_digest,
-                          "bytes": len(image), "width": 8, "height": 4,
-                          "layout": "BGRA8", "origin": "top_left"},
-                "counters": {"ops_executed": 2},
-            }
-            witness_name = "checkpoint-clear.json"
-            (out / witness_name).write_text(json.dumps(witness, sort_keys=True))
-            if corrupt_checkpoint:
-                (out / image_name).write_bytes(b"tampered")
+            report = _checkpoint_fixture(
+                out, pid=51515, request_sha256=config_sha,
+                executable_sha256=exe_sha, library_sha256=lib_sha,
+                corrupt=corrupt_checkpoint)
             doc = dict(doc)
-            doc.update({
-                "status": "stopped", "phase": "after_init", "context_active": True,
-                "boundary_kind": "planned_checkpoint",
-                "boundary_disposition": "planned_checkpoint",
-                "boundary": "_GfxClear", "boundary_rva": "0x15ea552",
-                "checkpoint_reached": True, "terminal_failure": False,
-                "ops_executed": 2,
-                "checkpoint_image": image_name,
-                "checkpoint_image_sha256": image_digest,
-                "checkpoint_witness": witness_name,
-                "checkpoint_witness_sha256": sha256_file(out / witness_name),
-            })
+            doc.update(report)
+            doc.update({"status": "stopped", "phase": "after_init",
+                        "context_active": True,
+                        "boundary_kind": "planned_checkpoint",
+                        "boundary_disposition": "planned_checkpoint",
+                        "boundary": "_GfxClear", "boundary_rva": "0x15ea552"})
             doc["events"] = [e for e in doc["events"]
                              if e["kind"] != "expected_unsupported_engine_boundary"] + [
                 {"kind": "checkpoint_committed", "symbol": "_GfxClear", "rva": 0x15ea552},

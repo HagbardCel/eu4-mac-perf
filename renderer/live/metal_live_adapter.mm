@@ -68,7 +68,6 @@ struct Eu4LiveMetalAdapter {
     uint32_t fallback_texture = EU4_NO_TEXTURE_INDEX;
     uint32_t backbuffer_width = 0;
     uint32_t backbuffer_height = 0;
-    bool checkpoint_enabled = false;
     bool checkpoint_pending = false;
     char checkpoint_dir[1024] = "";
     Eu4LiveMetalReport report = {};
@@ -162,7 +161,6 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
         return EU4_UNSUPPORTED;
     }
     if (config != nullptr) {
-        adapter->checkpoint_enabled = config->checkpoint_enabled;
         adapter->checkpoint_pending = config->checkpoint_enabled;
         if (config->checkpoint_out_dir != nullptr) {
             std::snprintf(adapter->checkpoint_dir, sizeof adapter->checkpoint_dir,
@@ -472,10 +470,7 @@ Eu4Status eu4_live_metal_destroy_buffer(Eu4LiveMetalAdapter *adapter,
 }
 
 bool eu4_live_metal_checkpoint_selected(Eu4LiveMetalAdapter *adapter) {
-    if (adapter == nullptr || !adapter->checkpoint_enabled ||
-        !adapter->checkpoint_pending) {
-        return false;
-    }
+    if (adapter == nullptr || !adapter->checkpoint_pending) return false;
     adapter->checkpoint_pending = false;
     return true;
 }
@@ -504,11 +499,10 @@ Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
     char name[64];
     std::snprintf(name, sizeof name, "checkpoint-%s.bgra", label);
     char digest[65] = {0};
-    uint32_t submissions = 0;
     const Eu4Status status = eu4_metal_submit_and_read_digest(
         adapter->resources, adapter->command, target_index,
         adapter->backbuffer_width, adapter->backbuffer_height,
-        adapter->checkpoint_dir, name, digest, &submissions, reason,
+        adapter->checkpoint_dir, name, digest, nullptr, reason,
         reason_size);
     adapter->command = nil;
     if (status != EU4_OK) {

@@ -694,7 +694,7 @@ def _checkpoint_evidence(report: dict, directory: Path | None,
         return False
     counters = witness.get("counters")
     ops = counters.get("ops_executed") if isinstance(counters, dict) else None
-    if type(ops) is not int or ops < 0 or report.get("ops_executed") != ops:
+    if type(ops) is not int or ops <= 0 or report.get("ops_executed") != ops:
         problems.append("the checkpoint operation count is inconsistent")
         return False
     return True

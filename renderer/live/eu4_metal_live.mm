@@ -726,17 +726,17 @@ void *create_engine_state(void *handle, const void *description,
 }
 
 void *wrapper_create_blend(void *handle, const void *description) {
-    return create_engine_state(handle, description, 0x24, 0x15e9d11, "_GfxCreateBlendState",
+    return create_engine_state(handle, description, eu4::re::gfx::kGfxBlendDescriptorSize, 0x15e9d11, "_GfxCreateBlendState",
                                __builtin_return_address(0),
                                eu4::re::gfx::gfx_create_blend_state);
 }
 void *wrapper_create_depth(void *handle, const void *description) {
-    return create_engine_state(handle, description, 0x28, 0x15e9d61, "_GfxCreateDepthStencilState",
+    return create_engine_state(handle, description, eu4::re::gfx::kGfxDepthDescriptorSize, 0x15e9d61, "_GfxCreateDepthStencilState",
                                __builtin_return_address(0),
                                eu4::re::gfx::gfx_create_depth_state);
 }
 void *wrapper_create_raster(void *handle, const void *description) {
-    return create_engine_state(handle, description, 0x1a, 0x15e9db2, "_GfxCreateRasterizerState",
+    return create_engine_state(handle, description, eu4::re::gfx::kGfxRasterDescriptorSize, 0x15e9db2, "_GfxCreateRasterizerState",
                                __builtin_return_address(0),
                                eu4::re::gfx::gfx_create_rasterizer_state);
 }
@@ -970,7 +970,6 @@ bool write_checkpoint_witness(Eu4LiveMetalAdapter *adapter, const void *master,
             },
             @"target" : @{
                 @"engine_ptr" : [NSNull null],
-                @"target_index" : @(clear->target),
                 @"width" : @(live.checkpoint_width),
                 @"height" : @(live.checkpoint_height),
                 @"internal_format" : @"0x8058",
@@ -1041,6 +1040,10 @@ uint32_t gl_filter(uint32_t value) {
     return value < 4u ? kTable[value] : 0x2600u;
 }
 
+/* Narrow startup sampler-header reconstruction. Only the wrap, filter,
+ * anisotropy and identity fields established by the startup descriptor are
+ * reconstructed; sampler execution and shader-visible sampling remain
+ * unqualified, and the sampling/lifecycle entries stay guarded. */
 void *wrapper_create_sampler(void *handle, const void *info) {
     constexpr uint64_t rva = 0x15ecf12;
     const void *ra = __builtin_return_address(0);
@@ -1090,9 +1093,17 @@ void wrapper_initialize_texture(void *handle, void *header,
     (void)handle;  // The original initializer does not consume a master argument.
     Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
         require_active_adapter(rva, "_GfxInitializeTexture", ra));
+    // The admitted destination is the fresh 0x44-byte header allocated by the
+    // retained _GfxCreateTexture wrapper. CTextureHandler::ReloadTexture also
+    // reaches this entry with an existing store; that path is refused once the
+    // header is registered rather than silently reinterpreting its contents.
     if (header == nullptr) {
         stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
                 "no engine texture header was supplied", ra);
+    }
+    if (eu4_live_metal_lookup_texture(adapter, header) != EU4_NO_TEXTURE_INDEX) {
+        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                "texture reinitialization is outside the admitted creation path", ra);
     }
     if (!range_readable(description, 0x14) || !range_readable(images, 0x20)) {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
@@ -1114,8 +1125,8 @@ void wrapper_initialize_texture(void *handle, void *header,
                 "texture dimensions exceed the admitted payload domain", ra);
     }
     const uint64_t pixels = static_cast<uint64_t>(width) * height;
-    if (pixels > UINT32_MAX / 3u || payload_bytes != pixels * 3u ||
-        payload_bytes > SIZE_MAX / 4u) {
+    if (format != 9u || pixels > UINT32_MAX / 3u ||
+        payload_bytes != pixels * 3u || payload_bytes > SIZE_MAX / 4u) {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                 "texture format or extent is outside the admitted BGR24 path", ra);
     }

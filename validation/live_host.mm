@@ -666,18 +666,6 @@ void control_default_target_and_resource_registries() {
                                        Eu4Bytes{payload, sizeof payload}, false,
                                        &buffer_failed, reason, sizeof reason) == EU4_OK,
           c, "a failed buffer creation must leave the pointer retryable");
-    eu4_live_test_set_fault(3);
-    uint32_t buffer_failed = EU4_NO_BUFFER;
-    check(eu4_live_metal_create_buffer(adapter, buffer_header,
-                                       Eu4Bytes{payload, sizeof payload}, false,
-                                       &buffer_failed, reason, sizeof reason) != EU4_OK &&
-              eu4_live_metal_lookup_buffer(adapter, buffer_header) == EU4_NO_BUFFER,
-          c, "failed buffer creation must not publish a registry entry");
-    eu4_live_test_set_fault(0);
-    check(eu4_live_metal_create_buffer(adapter, buffer_header,
-                                       Eu4Bytes{payload, sizeof payload}, false,
-                                       &buffer_failed, reason, sizeof reason) == EU4_OK,
-          c, "a failed buffer creation must leave the pointer retryable");
 
     uint8_t texture_header[0x44] = {};
     uint8_t rgba[16] = {};
@@ -735,9 +723,49 @@ void control_engine_resource_creation() {
     int fd = mkstemp(report_path);
     if (fd >= 0) close(fd);
     void *slot = master;
-    catch_stop(true, true, true, report_path, [&] {
+    uint8_t payload[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    uint32_t bad_description[5] = {2, 2, 1, 10, 0};
+    uint8_t image[0x20] = {};
+    store_u32(image, 0, 0);
+    store_u32(image, 4, 0);
+    store_u32(image, 8, 2);
+    store_u32(image, 0xc, 2);
+    store_u32(image, 0x10, sizeof payload);
+    void *image_data = payload;
+    std::memcpy(image + 0x18, &image_data, sizeof image_data);
+    NSDictionary *format_stop = catch_stop(true, true, true, report_path, [&] {
         eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
-        uint8_t payload[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+        auto *header = static_cast<uint8_t *>(::operator new(0x44));
+        std::memset(header, 0, 0x44);
+        reinterpret_cast<void (*)(void *, void *, const void *, const void *,
+                                  uint32_t)>(init_tex->wrapper)(
+            master, header, bad_description, image, 1);
+        ::operator delete(header);
+    });
+    check(format_stop != nil &&
+              [format_stop[@"boundary"] isEqual:@"_GfxInitializeTexture"] &&
+              [format_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"],
+          c, "an unsupported texture format must stop before publication");
+    const long page = sysconf(_SC_PAGESIZE);
+    void *mapped = mmap(nullptr, static_cast<size_t>(page) * 3,
+                        PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (mapped != MAP_FAILED) {
+        auto *bytes = static_cast<uint8_t *>(mapped);
+        check(mprotect(bytes + page, static_cast<size_t>(page), PROT_NONE) == 0,
+              c, "cannot create the unmapped-gap control");
+        NSDictionary *gap_stop = catch_stop(true, true, true, report_path, [&] {
+            eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
+            reinterpret_cast<void *(*)(void *, const void *, uint32_t, uint32_t,
+                                       uint32_t, const char *)>(create_vb->wrapper)(
+                master, bytes + page - 8, 4, 4, 1, "gap");
+        });
+        check(gap_stop != nil &&
+                  [gap_stop[@"boundary"] isEqual:@"_GfxCreateVertexBuffer"] &&
+                  [gap_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"],
+              c, "a payload range crossing an unmapped gap must be refused");
+        munmap(mapped, static_cast<size_t>(page) * 3);
+    }
+    catch_stop(true, true, true, report_path, [&] {
         auto create_buffer = reinterpret_cast<void *(*)(void *, const void *,
                                                         uint32_t, uint32_t,
                                                         uint32_t, const char *)>(
