@@ -761,7 +761,7 @@ The resulting census is **46,544 maintained LOC**. The corrective pass adds
 
 ### Residual-cost analysis
 
-The +1,696 consists of required corrective capability, not optional rendering
+The +1,739 consists of required corrective capability, not optional rendering
 expansion:
 
 | Required correction | Corrective delta | Why it cannot be removed without failing the review |
