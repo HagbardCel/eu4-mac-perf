@@ -512,6 +512,10 @@ def _metal_live_config(report_path: Path, prepared: dict, directory: Path) -> di
     if (prepared.get("selection") or {}) == {"checkpoint": True}:
         config["checkpoint"] = True
         config["checkpoint_out_dir"] = str(directory)
+        binding = prepared.get("prepared_programs")
+        if isinstance(binding, dict):
+            config["prepared_programs_dir"] = binding["directory"]
+            config["prepared_association_sha256"] = binding["association_sha256"]
     return config
 
 

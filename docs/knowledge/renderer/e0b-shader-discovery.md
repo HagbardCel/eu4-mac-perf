@@ -129,7 +129,9 @@ The Metal artifact uses ordinary-uniform binding 30 and 144 payload bytes.
 It has no native constant block. This gives
 `load_program_document(..., uniform_bound = 1, ...)` for each of the two
 admitted programs. This is a per-interface ordinary member count. Exact
-array extent and payload validation still apply. Engine CB slot count
+array extent and payload validation still apply. The corrected loading-screen
+path applies the same rule per prepared entry; it does not assume that six
+engine ordinary slots imply six ordinary members. Engine CB slot count
 and native constant blocks are separate quantities. Derive the bound
 for any newly admitted program from its demonstrated interface and
 reuse the existing loader validation.
@@ -205,6 +207,139 @@ registration once E.1 exists. Preserve the candidate checks and their
 discriminating controls in the qualified path. Trusted fixtures supply
 raw inputs. Both paths converge before effective-uniform selection,
 canonical draw construction and post-encoding state commit.
+
+## Loading-screen startup effect (E.3b acceptance)
+
+The first authentic live frontier after exclusive-Metal takeover is
+`CEU3Graphics::LoadLoadingScreens` -> `CreateEffectFromFileNew`. The reached
+startup sequence creates seven stage pairs (five unique digest pairs) before the
+first `_GfxClear`:
+
+| Stage pair | Vertex SHA-256 | Fragment SHA-256 |
+| --- | --- | --- |
+| 0, 1 | `6fd4571850c84f4f2bca5b5a4e59d08937a4921c7f6e51a3a9544ae99257d5c7` | `8ce8faade4834e09f9536c98d41d09bf9c2a5836ad1b68c8bfec104ef5005376` |
+| 2, 3 | `8434bf50354d0937dcc51ca19e464fd56be7007e714592a0fb7b2058704ff24b` | `a343df2219486fc9eb215ca63b6a9b343aed29e0c463df2c36bc68ca80588ba5` |
+| 4 | `4b61a48934c80c5252ee8facf3b6b86e5f5cc548b0b6c575bade7bc929eeb82b` | `21b15ee195c1b7cb4b3bef6cf7fb6bddaa2c3337bfa87e4c07dcbad11f8a037c` |
+| 5 | `4b61a48934c80c5252ee8facf3b6b86e5f5cc548b0b6c575bade7bc929eeb82b` | `654a1a1455df84b9f3d1d9f920e98384dfa6edc202ce8e43813ced1220299687` |
+| 6 | `4b61a48934c80c5252ee8facf3b6b86e5f5cc548b0b6c575bade7bc929eeb82b` | `800ac9e9f675b6c31285d74270e9a58abb1b7b31c29891f0fcf5483515e8226f` |
+
+The observation is retained at
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-28jo5l6w/metal-live` (report SHA-256
+`05779f44b9fa69843a49e6247bde13513b799efd2f57e544d1c8f3292d20f361`), with
+the exact sources and engine attribute-link records under `shader-0` through
+`shader-6`.
+
+The historical observation produced a v1 prepared index
+(`.../prepared-programs/index.json`, SHA-256
+`259a6e62ece71e15a0acd6b6c4d95fd12c166019f57a625e3bf151560eb7df14`). That
+index remains scoped to the historical run. The consolidated implementation
+retires the maintained observation/preparation/verification pipeline: there is
+no maintained shader observation writer or `prepare_shaders` builder. A minimal
+`tools.capture._verify_association_closure` verifies the prepared executable
+closure. The historical observation was reused through a retained research
+script to build the prepared association; run `dsh-metal-jf2potu8` matched its
+stage and engine-interface identities and accepted `_GfxClear`. The research
+receipt (`e3b-consolidated-association/research-receipt.json`, SHA-256
+`5507e17a…`) records the joins; local verification of the receipt, builder,
+historical links, stage/MSL digests, canonical interface and association
+passed 48 checks (`research-receipt-verification.json`, SHA-256
+`4f07b784…`). A fresh observation was not required for this loading-screen
+clear; the final V01–V06 artifact `31fbbc9b` confirmed the same association and
+clear in run `dsh-metal-08_85t3f`. Shader translation semantics and draw
+execution remain unqualified.
+
+The runtime consumes only a digest-bound prepared association: the exact
+program document, stage identities, the checked engine-interface identity and
+a storage bound. The document is read through `eu4_io_read_file`; the adapter
+owns the stage copies; link admits one exact stage/interface pair through the
+existing Metal program path. Numeric GL program names are never read. The
+storage bound is not a claim about the original uniform interface; original
+interface properties remain unqualified for this clear-only scope.
+
+The retained engine link name is a format/convention string, not the translated
+source name: `in_TEXCOORD%d` and `in_COLOR` appear in the engine record while
+the source declares `in_TEXCOORD0` and `in_PDX_COLOR`. The record does not carry
+the format argument, and several locations legitimately share the format
+string. The canonical engine interface therefore preserves the raw name, and
+live matching uses the established location/components ABI. Exact source-name
+equality and `%d`-by-shared-index expansion would reject the authentic
+loading-screen interface; the native fixture and the authentic
+`dsh-metal-ok2jck14` run exercise this difference.
+
+The first effect declares `in_POSITION` (location 0, three supplied
+components), `in_TEXCOORD0` (location 1, two), `in_PDX_COLOR` (location 2,
+four, unsigned-byte normalized), one vertex-stage `UNIFORM0[4]` ordinary
+uniform and one fragment-stage `tex0` sampler at unit 0. `BuildGLSL` reads
+`glGetString(GL_VENDOR)` to choose `GL_ARB_shader_texture_lod` versus
+`NO_SHADER_TEXTURE_LOD`; the retained context reports `Apple`, and the init
+capability byte selects the extension. The shim supplies only that established
+vendor value and traps every other GL string query.
+
+Startup textures use format `9` (`GL_RGB`/`GL_BGR`) and format `11`
+(`GL_RGBA8`/`GL_BGRA`), both expanded to BGRA8. The `1024x1024` texture has
+an 11-level chain; the incremental backend admits single-level 2-D storage, so
+the retained runtime projects it to its base level and keeps an explicit
+incomplete-storage status; the sampleable lookup refuses it. No operation
+sampled that resource before the historical clear.
+
+The historical accepted checkpoint at `_GfxClear` is an **integration checkpoint**: the
+default back buffer is undefined before the clear, no draw was reached, and the
+shader/texture admissions are not causally qualified. Exact draw semantics,
+sampler orientation, mip-chain sampling and causal omission remain open.
+
+## Consolidated runtime association and research procedure
+
+The runtime does not know how a shader was discovered. It consumes one
+digest-bound association produced by the research workflow:
+
+```json
+{
+  "format_version": 1,
+  "synthetic": false,
+  "observation": {"directory": "<retained observation>",
+                  "report_sha256": "<observation report>"},
+  "programs": [{
+    "program": 0,
+    "artifact": "program-0/program.json",
+    "document_sha256": "<exact program document>",
+    "vertex_sha256": "<original vertex source>",
+    "fragment_sha256": "<original fragment source>",
+    "engine_attributes_sha256": "<canonical engine interface>",
+    "storage_uniform_bound": 1
+  }]
+}
+```
+
+The association `artifact` names the **individual version-2 program document**
+(`program-0/program.json`) consumed by `eu4_metal_load_program_document()`. The
+translator root index is a separate version-1 ordered collection
+(`program.json`); it is offline preparation metadata and is not consumed by the
+runtime. The runtime does not accept a root index as a program document. The
+canonical engine-interface encoding, sorted by location, is
+`name|index|location|components|gl_type|element_offset|slot|divisor|normalized`
+followed by a newline, with `divisor` and `normalized` as `0` or `1`. The
+runtime verifies each document with `eu4_io_read_file`, loads the exact bytes
+through the shared parser, matches the reached stage/interface pair, and admits
+the canonical Metal program. It ignores the observation history; `synthetic`
+associations are refused live. `storage_uniform_bound` is a storage admission
+bound, not a claim about the original uniform interface.
+
+### Research work order: loading-screen shader association
+
+| Step | Input | Tool/owner | Output | Verification / stop |
+| --- | --- | --- | --- | --- |
+| 1 | Authorized live startup | Temporary agent-generated Add/Link instrumentation (retained with the research evidence) | Exact vertex/fragment bytes, layout records, reached identities | Stop at first unsupported boundary; retain request/library identities |
+| 2 | Retained stage + interface bytes | Existing `tools.shader_translate.translate_program` API or translator CLI | Individual version-2 `program-N/program.json` and MSL files | Translator refusal is terminal; no retry policy in maintained source |
+| 3 | Program document, observation report | Retained research script (`build_association.py`, SHA-256 `ba2bbdd5…`) | `association.json` (schema above) | Source names retained in the document; engine raw names/ location-components ABI; `synthetic: false` |
+| 4 | Prepared root | `python3.14 -m tools.capture prepare --metal --checkpoint clear --prepared-programs <root> --out <request>` | Bound checkpoint request | Association closure verifier runs; missing/changed document, MSL or report refuses |
+| 5 | Authorized bounded session | `python3.14 -m tools.capture acquire <request> '<operator-binding>'`, then `verify --current` | Authentic checkpoint receipt | Only operator-authorized; cold closure required |
+
+The native prepared-admission controls construct the same association shape with
+a synthetic program document and exercise **structural admission** (positive
+admission, wrong document/stage/interface, duplicate and synthetic refusal).
+They do not compile a Metal pipeline or execute a draw. The historical evidence
+is never rewritten; its use is recorded in the research receipt and the
+authentic `dsh-metal-jf2potu8` confirmation.
 
 ## Verification and remaining boundary
 

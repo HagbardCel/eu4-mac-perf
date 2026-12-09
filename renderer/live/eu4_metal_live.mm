@@ -22,16 +22,20 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstring>
+#include <string>
 
 #include "engine/gfx_clear.hpp"
 #include "engine/gfx_init_metal.hpp"
 #include "engine/gfx_state.hpp"
+#include "adapter_metal_common.h"
 #include "eu4_metal_live.h"
 #include "live/live_patch.h"
 #include "live/metal_live_adapter.h"
+#include "metal/backend.h"
 #include "metal/internal.h"
 #include "process_identity.h"
 #include "workload_io.h"
@@ -75,6 +79,8 @@ struct Eu4LiveRequest {
     char executable_sha256[65];
     char library_sha256[65];
     char checkpoint_out_dir[1024];
+    char prepared_programs_dir[1024];
+    char prepared_association_sha256[65];
     Eu4LiveMetalConfig config = {};
     bool valid;
 };
@@ -141,6 +147,27 @@ bool take_created_state_locked(void *header) {
     }
     return false;
 }
+
+/* One engine attribute-link record, decoded once for prepared association. */
+constexpr size_t kEngineAttributeCap = 64;
+struct EngineAttribute {
+    char name[EU4_NAME_CAP] = "";
+    uint32_t index = 0;
+    uint32_t location = 0;
+    uint32_t components = 0;
+    uint32_t gl_type = 0;
+    uint32_t element_offset = 0;
+    uint32_t slot = 0;
+    uint32_t divisor = 0;
+    bool normalized = false;
+};
+
+struct EngineAttributeLayout {
+    EngineAttribute records[kEngineAttributeCap] = {};
+    size_t count = 0;
+    uint8_t raw[kEngineAttributeCap * 0x28] = {};
+    char canonical_sha256[65] = "";
+};
 
 #ifdef EU4_LIVE_TESTING
 void (*g_stop_terminate)(void) = nullptr;
@@ -1011,23 +1038,248 @@ bool write_checkpoint_witness(Eu4LiveMetalAdapter *adapter, const void *master,
     }
 }
 
-/* Narrow startup accommodation: allocate the engine-sized header the effect
- * builder expects. This is not E.0b shader registration or ownership; the run
- * stops at the guarded stage-add boundary before any retained shader reader. */
+/* Validate a bounded NUL-terminated engine source string and return its
+ * extent. The adapter owns the single retained copy. */
+bool source_extent(const char *source, size_t limit, size_t *length,
+                   char *reason, size_t reason_size) {
+    if (source == nullptr || length == nullptr) return false;
+    size_t current = 0;
+    while (current < limit) {
+        const uintptr_t address = reinterpret_cast<uintptr_t>(source + current);
+        const size_t page = 4096u - (address & 0xfffu);
+        const size_t chunk = page < limit - current ? page : limit - current;
+        if (!range_readable(source + current, chunk)) {
+            std::snprintf(reason, reason_size, "the shader source range is unreadable");
+            return false;
+        }
+        const void *nul = std::memchr(source + current, 0, chunk);
+        if (nul != nullptr) {
+            *length = current + static_cast<size_t>(
+                static_cast<const char *>(nul) - (source + current));
+            return true;
+        }
+        current += chunk;
+    }
+    std::snprintf(reason, reason_size,
+                  "the shader source is not NUL-terminated within the admitted bound");
+    return false;
+}
+
+/* A required engine name must terminate within the admitted capacity; a
+ * truncated name is not an identity. */
+bool copy_engine_name(const void *pointer, char *out, size_t capacity) {
+    if (pointer == nullptr || out == nullptr || capacity < 2) return false;
+    size_t length = 0;
+    while (length + 1 < capacity) {
+        if (!range_readable(static_cast<const uint8_t *>(pointer) + length, 1)) return false;
+        const char value = static_cast<const char *>(pointer)[length];
+        if (value == '\0') {
+            out[length] = '\0';
+            return length != 0;
+        }
+        out[length++] = value;
+    }
+    out[capacity - 1] = '\0';
+    return false;
+}
+
+/* One checked decode of the engine attribute-link inputs. Observation and
+ * prepared association use this exact representation. */
+bool decode_attribute_layout(const void *shader, EngineAttributeLayout *out,
+                             char *reason, size_t reason_size) {
+    if (shader == nullptr || out == nullptr) return false;
+    *out = EngineAttributeLayout{};
+    const auto *header = static_cast<const uint8_t *>(shader);
+    const void *pointer = nullptr;
+    uint32_t count = 0;
+    std::memcpy(&pointer, header + 0x10, sizeof pointer);
+    std::memcpy(&count, header + 0x18, sizeof count);
+    if (count > kEngineAttributeCap ||
+        (count != 0 && !range_readable(pointer, static_cast<size_t>(count) * 0x28u))) {
+        std::snprintf(reason, reason_size,
+                      "the engine attribute layout is unreadable or oversized");
+        return false;
+    }
+    out->count = count;
+    const size_t raw_size = static_cast<size_t>(count) * 0x28u;
+    if (raw_size != 0) std::memcpy(out->raw, pointer, raw_size);
+    std::string canonical;
+    for (uint32_t i = 0; i < count; i++) {
+        /* Decode the retained bytes. The name string is the separately
+         * retained pointer-dependent input; the numeric fields are the
+         * checked E.0a layout record. The byte at +0x20 is the ordinary
+         * divisor flag and +0x21 is normalization; the overlapping 32-bit
+         * read is not an independent divisor. */
+        const auto *record = out->raw + static_cast<size_t>(i) * 0x28u;
+        EngineAttribute &attribute = out->records[i];
+        void *name_pointer = nullptr;
+        std::memcpy(&name_pointer, record, sizeof name_pointer);
+        char raw_name[EU4_NAME_CAP] = "";
+        if (!copy_engine_name(name_pointer, raw_name, sizeof raw_name)) {
+            std::snprintf(reason, reason_size,
+                          "an engine attribute name is unreadable or truncated");
+            return false;
+        }
+        std::memcpy(&attribute.index, record + 0x08, sizeof attribute.index);
+        std::memcpy(&attribute.location, record + 0x0c, sizeof attribute.location);
+        std::memcpy(&attribute.components, record + 0x10, sizeof attribute.components);
+        std::memcpy(&attribute.gl_type, record + 0x14, sizeof attribute.gl_type);
+        std::memcpy(&attribute.element_offset, record + 0x18,
+                    sizeof attribute.element_offset);
+        std::memcpy(&attribute.slot, record + 0x1c, sizeof attribute.slot);
+        attribute.divisor = record[0x20];
+        attribute.normalized = record[0x21] != 0;
+        /* The engine link name is a format string, not the translated source
+         * semantic name (for example in_TEXCOORD%d versus in_TEXCOORD0). The
+         * retained record does not carry the format argument, and several
+         * locations legitimately share the same format string. Preserve the
+         * raw name; location and components are the established ABI identity. */
+        std::snprintf(attribute.name, sizeof attribute.name, "%s", raw_name);
+        if (attribute.name[0] == '\0' ||
+            attribute.location > EU4_METAL_MAX_BUFFER_INDEX ||
+            attribute.components == 0 || attribute.components > 4 ||
+            attribute.gl_type == 0 || attribute.slot > 3) {
+            std::snprintf(reason, reason_size,
+                          "an engine attribute record is outside the admitted domain");
+            return false;
+        }
+    }
+    std::sort(out->records, out->records + count,
+              [](const EngineAttribute &a, const EngineAttribute &b) {
+                  return a.location < b.location;
+              });
+    for (size_t i = 0; i < count; i++) {
+        if (i != 0 && out->records[i].location == out->records[i - 1].location) {
+            std::snprintf(reason, reason_size,
+                          "two engine attributes share one location");
+            return false;
+        }
+        char line[256];
+        std::snprintf(line, sizeof line, "%s|%u|%u|%u|%u|%u|%u|%u|%u\n",
+                      out->records[i].name, out->records[i].index,
+                      out->records[i].location, out->records[i].components,
+                      out->records[i].gl_type, out->records[i].element_offset,
+                      out->records[i].slot, out->records[i].divisor,
+                      out->records[i].normalized ? 1u : 0u);
+        canonical += line;
+    }
+    if (!eu4_sha256_bytes(canonical.data(), canonical.size(),
+                          out->canonical_sha256)) {
+        return false;
+    }
+    return true;
+}
+
+void capture_stage(bool vertex, void *shader, const char *source, uint64_t rva,
+                   const void *ra) {
+    const char *symbol = vertex ? "_GfxAddVertexShader" : "_GfxAddPixelShader";
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, symbol, ra));
+    size_t length = 0;
+    char reason[192] = "";
+    if (!source_extent(source, 1u << 20, &length, reason, sizeof reason)) {
+        stop_ex(StopKind::Boundary, rva, symbol, reason, ra);
+    }
+    char digest[65] = "";
+    const Eu4Status status = eu4_live_metal_shader_add_stage(
+        adapter, shader, vertex, reinterpret_cast<const uint8_t *>(source),
+        length, digest, sizeof digest, reason, sizeof reason);
+    if (status != EU4_OK) {
+        stop_ex(status == EU4_EXECUTION_ERROR ? StopKind::ExecutionFailed
+                                              : StopKind::Boundary,
+                rva, symbol, reason, ra);
+    }
+    record_event("shader_stage_retained", rva, symbol, digest);
+}
+
+/* Reserve the bounded shader record before allocating the engine header, then
+ * publish the header exactly once. */
 void *wrapper_create_shader(void *handle) {
     constexpr uint64_t rva = 0x15eae97;
     const void *ra = __builtin_return_address(0);
     require_active_master(handle, false, rva, "_GfxCreateShader", ra);
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxCreateShader", ra));
+    uint32_t slot = UINT32_MAX;
+    char reason[192] = "";
+    if (eu4_live_metal_reserve_shader(adapter, &slot, reason, sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::ExecutionFailed, rva, "_GfxCreateShader", reason, ra);
+    }
     static uint32_t shader_id = 0;
     if (++shader_id == 0) ++shader_id;
     auto *header = static_cast<uint8_t *>(::operator new(0x78, std::nothrow));
     if (header == nullptr) {
+        eu4_live_metal_cancel_shader(adapter, slot);
         stop_ex(StopKind::Invariant, rva, "_GfxCreateShader",
                 "shader header allocation failed", ra);
     }
     std::memset(header, 0, 0x78);
     store_u32_at(header, 0, shader_id);
+    if (eu4_live_metal_publish_shader(adapter, slot, header, reason,
+                                      sizeof reason) != EU4_OK) {
+        ::operator delete(header);
+        eu4_live_metal_cancel_shader(adapter, slot);
+        stop_ex(StopKind::Invariant, rva, "_GfxCreateShader", reason, ra);
+    }
     return header;
+}
+
+/* Narrow one-time admission for the retained layout writer. The callsite patch
+ * leaves the original entry intact; a populated layout is refused before the
+ * writer can replace owned storage. */
+using AddVertexLayoutFn = void (*)(void *, void *, const void *);
+void wrapper_add_vertex_layout(void *handle, void *shader, const void *elements) {
+    constexpr uint64_t rva = 0x1511f65;
+    const void *ra = __builtin_return_address(0);
+    require_active_master(handle, false, rva, "_GfxAddVertexLayout", ra);
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxAddVertexLayout", ra));
+    if (!range_readable(shader, 0x78)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
+                "the shader header is unreadable", ra);
+    }
+    bool populated = false;
+    char reason[192] = "";
+    if (eu4_live_metal_shader_layout_state(
+            adapter, shader, false, &populated, reason, sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout", reason, ra);
+    }
+    if (populated) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
+                "the engine layout was already populated", ra);
+    }
+    const void *header_layout = nullptr;
+    uint32_t header_count = 0;
+    std::memcpy(&header_layout, static_cast<const uint8_t *>(shader) + 0x10,
+                sizeof header_layout);
+    std::memcpy(&header_count, static_cast<const uint8_t *>(shader) + 0x18,
+                sizeof header_count);
+    if (header_layout != nullptr || header_count != 0) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
+                "the engine layout was already populated", ra);
+    }
+    if (elements == nullptr) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
+                "the element collection is missing", ra);
+    }
+    bool terminated = false;
+    for (uint32_t i = 0; i < 64u; i++) {
+        const auto *element = static_cast<const uint8_t *>(elements) +
+                              static_cast<size_t>(i) * 0x20u;
+        if (!range_readable(element, 0x20)) break;
+        if (load_u32_at(element, 8) == 7u) {
+            terminated = true;
+            break;
+        }
+    }
+    if (!terminated) {
+        stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
+                "the element collection has no admitted terminator", ra);
+    }
+    auto original = reinterpret_cast<AddVertexLayoutFn>(
+        const_cast<uint8_t *>(g_image) + 0x15eaec7u);
+    original(handle, shader, elements);
+    eu4_live_metal_shader_layout_done(adapter, shader);
 }
 
 uint32_t gl_wrap(uint32_t value) {
@@ -1086,6 +1338,112 @@ void *wrapper_create_sampler(void *handle, const void *info) {
     return header;
 }
 
+int wrapper_add_vertex_shader(void *unused, void *shader, const char *source) {
+    (void)unused;
+    constexpr uint64_t rva = 0x15eafae;
+    capture_stage(true, shader, source, rva, __builtin_return_address(0));
+    return 1;
+}
+
+int wrapper_add_pixel_shader(void *unused, void *shader, const char *source) {
+    (void)unused;
+    constexpr uint64_t rva = 0x15eb425;
+    capture_stage(false, shader, source, rva, __builtin_return_address(0));
+    return 1;
+}
+
+/* The final stage-add boundary consumes the original generated bytes. A
+ * prepared association is admitted only for one exact stage/interface pair. */
+int wrapper_link_shader(void *handle, void *shader) {
+    constexpr uint64_t rva = 0x15eb884;
+    const void *ra = __builtin_return_address(0);
+    require_active_master(handle, false, rva, "_GfxLinkShader", ra);
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxLinkShader", ra));
+    EngineAttributeLayout layout = {};
+    char reason[256] = "";
+    if (!eu4_live_metal_shader_ready(adapter, shader)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
+                "link reached without admitted stages or after link", ra);
+    }
+    if (!range_readable(shader, 0x78) ||
+        !decode_attribute_layout(shader, &layout, reason, sizeof reason)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
+                reason[0] ? reason : "the shader header is unreadable", ra);
+    }
+    if (g_request.prepared_programs_dir[0] != '\0') {
+        const Eu4Status prepared = eu4_live_metal_prepare_association(
+            adapter, g_request.prepared_programs_dir,
+            g_request.prepared_association_sha256, reason, sizeof reason);
+        if (prepared != EU4_OK) {
+            stop_ex(prepared == EU4_EXECUTION_ERROR
+                        ? StopKind::ExecutionFailed : StopKind::Boundary,
+                    rva, "_GfxLinkShader", reason, ra);
+        }
+        const Eu4MetalProgram *selected = nullptr;
+        if (eu4_live_metal_match_prepared(
+                adapter, shader, layout.canonical_sha256, &selected, reason,
+                sizeof reason) != EU4_OK) {
+            stop_ex(StopKind::Boundary, rva, "_GfxLinkShader", reason, ra);
+        }
+        for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX;
+             location++) {
+            const Eu4MetalAttribute *required = &selected->attributes[location];
+            if (required->components == 0) continue;
+            bool matched = false;
+            for (size_t i = 0; i < layout.count; i++) {
+                const EngineAttribute &record = layout.records[i];
+                if (record.location == location &&
+                    record.components >= required->components) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
+                        "a prepared attribute has no compatible engine layout record", ra);
+            }
+        }
+        uint32_t program_index = EU4_NO_PROGRAM;
+        const Eu4Status linked = eu4_live_metal_shader_link(
+            adapter, shader, selected, &program_index, reason,
+            sizeof reason);
+        if (linked != EU4_OK) {
+            stop_ex(linked == EU4_EXECUTION_ERROR
+                        ? StopKind::ExecutionFailed : StopKind::Boundary,
+                    rva, "_GfxLinkShader",
+                    reason[0] ? reason : "the prepared program could not be admitted", ra);
+        }
+        for (size_t i = 0; i < 6; i++) {
+            store_u32_at(shader, 0x1c + i * 4, 0xffffffffu);
+        }
+        for (size_t i = 0; i < 16; i++) {
+            store_u32_at(shader, 0x34 + i * 4, 0xffffffffu);
+        }
+        store_u32_at(shader, 0x74, 0xffffffffu);
+        for (size_t i = 0; i < selected->uniform_count; i++) {
+            const char *name = selected->uniforms[i].name;
+            if (std::strncmp(name, "UNIFORM", 7) == 0 && name[7] >= '0' &&
+                name[7] <= '5' && (name[8] == '\0' ||
+                (name[8] == '[' && name[9] == '0' && name[10] == ']'))) {
+                store_u32_at(shader, 0x1c + (name[7] - '0') * 4, 0);
+            }
+        }
+        for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
+            if (selected->samplers[unit].name[0] != 0) {
+                store_u32_at(shader, 0x34 + unit * 4, 0);
+            }
+        }
+        store_u32_at(shader, 0x04, 1);
+        store_u32_at(shader, 0x08, 1);
+        record_event("shader_linked", rva, "_GfxLinkShader",
+                     "prepared_program_admitted");
+        return 1;
+    }
+    stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
+            "shader inputs retained; prepared admission is not configured", ra);
+}
+
 void wrapper_initialize_texture(void *handle, void *header,
                                     const void *description, const void *images,
                                     uint32_t count) {
@@ -1108,79 +1466,135 @@ void wrapper_initialize_texture(void *handle, void *header,
                     "texture initialization is outside the verified _GfxCreateTexture callsite", ra);
         }
     }
-    if (header == nullptr) {
+    if (header == nullptr || !range_readable(header, 0x44)) {
         stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
-                "no engine texture header was supplied", ra);
+                "no readable engine texture header was supplied", ra);
     }
     if (eu4_live_metal_lookup_texture(adapter, header) != EU4_NO_TEXTURE_INDEX) {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                 "texture reinitialization is outside the admitted creation path", ra);
     }
-    if (!range_readable(description, 0x14) || !range_readable(images, 0x20)) {
+    if (!range_readable(description, 0x14) || count == 0 || count > 32u ||
+        !range_readable(images, static_cast<size_t>(count) * 0x20u)) {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
-                "the texture descriptor or image record is unreadable", ra);
+                "the texture descriptor or image records are unreadable", ra);
     }
     const uint32_t width = load_u32_at(description, 0);
     const uint32_t height = load_u32_at(description, 4);
     const uint32_t format = load_u32_at(description, 0xc);
     const uint32_t cube = load_u32_at(description, 0x10);
-    if (width == 0 || height == 0 || cube != 0 || count != 1 ||
-        load_u32_at(images, 0) != 0 || load_u32_at(images, 4) != 0 ||
-        load_u32_at(images, 8) != width || load_u32_at(images, 0xc) != height) {
+    {
+        char info[160];
+        std::snprintf(info, sizeof info,
+                      "w=%u h=%u fmt=%u cube=%u count=%u image0=(%u,%u,%u,%u) payload=%u",
+                      width, height, format, cube, count,
+                      load_u32_at(images, 0), load_u32_at(images, 4),
+                      load_u32_at(images, 8), load_u32_at(images, 0xc),
+                      load_u32_at(images, 0x10));
+        record_event("texture_descriptor", rva, "_GfxInitializeTexture", info);
+    }
+    if (width == 0 || height == 0 || cube != 0) {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
-                "texture shape is outside the admitted single-level 2-D path", ra);
+                "texture shape is outside the admitted 2-D path", ra);
     }
-    const uint64_t payload_bytes = load_u32_at(images, 0x10);
-    if (width > UINT32_MAX / 4u || height > UINT32_MAX / 3u) {
+    /* The engine format table establishes two startup formats:
+     *   9  -> GL_RGB  / GL_BGR  / UNSIGNED_BYTE, three payload bytes;
+     *   11 -> GL_RGBA8/ GL_BGRA / UNSIGNED_BYTE, four payload bytes.
+     * Both are uploaded as BGRA8 by this admitted path. */
+    uint32_t internal_format = 0, gl_format = 0, bytes_per_pixel = 0;
+    if (format == 9u) {
+        internal_format = 0x8051u; gl_format = 0x80e0u; bytes_per_pixel = 3;
+    } else if (format == 11u) {
+        internal_format = 0x8058u; gl_format = 0x80e1u; bytes_per_pixel = 4;
+    } else {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
-                "texture dimensions exceed the admitted payload domain", ra);
+                "texture format is outside the admitted startup formats", ra);
     }
-    const uint64_t pixels = static_cast<uint64_t>(width) * height;
-    if (format != 9u || pixels > UINT32_MAX / 3u ||
-        payload_bytes != pixels * 3u || payload_bytes > SIZE_MAX / 4u) {
+    const void *base_payload = nullptr;
+    uint32_t base_width = 0, base_height = 0;
+    uint64_t base_payload_extent = 0;
+    uint32_t previous_width = 0, previous_height = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const auto *record = static_cast<const uint8_t *>(images) +
+                             static_cast<size_t>(i) * 0x20u;
+        const uint32_t level_index = load_u32_at(record, 0);
+        const uint32_t level_width = load_u32_at(record, 8);
+        const uint32_t level_height = load_u32_at(record, 0xc);
+        const uint64_t level_payload = load_u32_at(record, 0x10);
+        const void *payload = nullptr;
+        std::memcpy(&payload, record + 0x18, sizeof payload);
+        if (level_index != i || load_u32_at(record, 4) != 0 ||
+            level_width == 0 || level_height == 0 ||
+            level_width > UINT32_MAX / 4u || level_height > UINT32_MAX / 4u) {
+            stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                    "a texture level is outside the admitted 2-D extent", ra);
+        }
+        if (i == 0) {
+            if (level_width != width || level_height != height) {
+                stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                        "the base texture level disagrees with its descriptor", ra);
+            }
+        } else {
+            if (previous_width == 1 && previous_height == 1) {
+                stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                        "a mip chain cannot repeat its terminal 1x1 level", ra);
+            }
+            const uint32_t expected_width = previous_width > 1 ? previous_width / 2 : 1;
+            const uint32_t expected_height = previous_height > 1 ? previous_height / 2 : 1;
+            if (level_width != expected_width || level_height != expected_height) {
+                stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                        "the texture mip sequence is not the admitted halving chain", ra);
+            }
+        }
+        const uint64_t level_pixels =
+            static_cast<uint64_t>(level_width) * level_height;
+        if (level_pixels > UINT32_MAX / bytes_per_pixel ||
+            level_payload != level_pixels * bytes_per_pixel ||
+            level_payload > SIZE_MAX / 4u || payload == nullptr ||
+            !range_readable(payload, static_cast<size_t>(level_payload))) {
+            stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                    "a texture level payload is outside the admitted format", ra);
+        }
+        if (i == 0) {
+            base_payload = payload;
+            base_width = level_width;
+            base_height = level_height;
+            base_payload_extent = level_payload;
+        }
+        previous_width = level_width;
+        previous_height = level_height;
+    }
+    if (base_payload == nullptr || base_payload_extent == 0) {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
-                "texture format or extent is outside the admitted BGR24 path", ra);
+                "the base texture level is missing", ra);
     }
-    const void *payload = nullptr;
-    std::memcpy(&payload, static_cast<const uint8_t *>(images) + 0x18,
-                sizeof payload);
-    if (!range_readable(payload, static_cast<size_t>(payload_bytes))) {
-        stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
-                "the texture payload range is unreadable", ra);
-    }
-    store_u32_at(header, 0x18, 0);
-    store_u32_at(header, 0x1c, 0x8051u);
-    store_u32_at(header, 0x20, 0x80e0u);
-    store_u32_at(header, 0x24, 0x1401u);
-    store_u32_at(header, 0x28, width);
-    store_u32_at(header, 0x2c, height);
-    store_u32_at(header, 0x30, format);
-    store_u32_at(header, 0x34, 3);
-    store_u32_at(header, 0x38, width);
-    store_u32_at(header, 0x3c, height);
-    store_u32_at(header, 0x40, load_u32_at(description, 8));
-
-    auto *expanded = static_cast<uint8_t *>(malloc(static_cast<size_t>(pixels) * 4u));
-    if (expanded == nullptr) {
-        stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
-                "texture staging allocation failed", ra);
-    }
-    const auto *source = static_cast<const uint8_t *>(payload);
-    for (size_t i = 0; i < static_cast<size_t>(pixels); i++) {
-        expanded[i * 4 + 0] = source[i * 3 + 0];
-        expanded[i * 4 + 1] = source[i * 3 + 1];
-        expanded[i * 4 + 2] = source[i * 3 + 2];
-        expanded[i * 4 + 3] = 0xffu;
+    const uint8_t *bgra = static_cast<const uint8_t *>(base_payload);
+    uint8_t *expanded = nullptr;
+    if (format == 9u) {
+        auto *staged = static_cast<uint8_t *>(
+            malloc(static_cast<size_t>(base_width) * base_height * 4u));
+        if (staged == nullptr) {
+            stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
+                    "texture staging allocation failed", ra);
+        }
+        for (size_t p = 0; p < static_cast<size_t>(base_width) * base_height; p++) {
+            staged[p * 4 + 0] = bgra[p * 3 + 0];
+            staged[p * 4 + 1] = bgra[p * 3 + 1];
+            staged[p * 4 + 2] = bgra[p * 3 + 2];
+            staged[p * 4 + 3] = 0xffu;
+        }
+        expanded = staged;
+        bgra = staged;
     }
     Eu4TextureLevel level = {};
     level.level = 0;
-    level.width = width;
-    level.height = height;
+    level.width = base_width;
+    level.height = base_height;
     level.internal_format = 0x8058u;
     level.layout = EU4_LAYOUT_BGRA8;
     level.compressed = false;
-    level.row_stride = width * 4u;
-    level.data = {expanded, static_cast<size_t>(pixels) * 4u};
+    level.row_stride = base_width * 4u;
+    level.data = {bgra, static_cast<size_t>(base_width) * base_height * 4u};
     Eu4Texture texture = {};
     texture.target = 0x0de1u;
     texture.base_level = 0;
@@ -1190,12 +1604,30 @@ void wrapper_initialize_texture(void *handle, void *header,
     uint32_t index = EU4_NO_TEXTURE_INDEX;
     char reason[192] = "";
     const Eu4Status status = eu4_live_metal_create_texture(
-        adapter, header, &texture, &index, reason, sizeof reason);
+        adapter, header, &texture, count > 1, &index, reason, sizeof reason);
     free(expanded);
     if (status != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxInitializeTexture",
                 reason[0] ? reason : "texture creation failed", ra);
     }
+    if (count > 1) {
+        char projection[96];
+        std::snprintf(projection, sizeof projection,
+                      "levels=%u projected_to_base_level", count);
+        record_event("texture_mips_projected", rva, "_GfxInitializeTexture",
+                     projection);
+    }
+    store_u32_at(header, 0x18, 0);
+    store_u32_at(header, 0x1c, internal_format);
+    store_u32_at(header, 0x20, gl_format);
+    store_u32_at(header, 0x24, 0x1401u);
+    store_u32_at(header, 0x28, width);
+    store_u32_at(header, 0x2c, height);
+    store_u32_at(header, 0x30, format);
+    store_u32_at(header, 0x34, bytes_per_pixel);
+    store_u32_at(header, 0x38, load_u32_at(images, 8));
+    store_u32_at(header, 0x3c, load_u32_at(images, 0xc));
+    store_u32_at(header, 0x40, load_u32_at(description, 8));
     store_u32_at(header, 4, index);
 }
 
@@ -1303,7 +1735,7 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
     X(glClearColor) X(glColor4f) X(glColorMask) X(glCopyTexSubImage2D) X(glCullFace)      \
     X(glDeleteTextures) X(glDepthFunc) X(glDepthMask) X(glDisable) X(glDrawArrays)        \
     X(glDrawElements) X(glEnable) X(glEnd) X(glFrontFace) X(glGenTextures)                \
-    X(glGetBooleanv) X(glGetError) X(glGetFloatv) X(glGetIntegerv) X(glGetString)         \
+    X(glGetBooleanv) X(glGetError) X(glGetFloatv) X(glGetIntegerv)                        \
     X(glGetTexImage) X(glLineWidth) X(glLoadIdentity) X(glMatrixMode) X(glOrtho)          \
     X(glPixelStorei) X(glPolygonMode) X(glReadPixels) X(glScissor) X(glStencilFunc)       \
     X(glStencilMask) X(glStencilOp) X(glTexEnvf) X(glTexImage2D) X(glTexParameterf)       \
@@ -1317,12 +1749,37 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
 EU4_GL_IMPORTS(EU4_LIVE_GL_TRAP)
 #undef EU4_LIVE_GL_TRAP
 
+/* BuildGLSL reads GL_VENDOR at return RVA 0x15eff24 to choose between the
+ * texture-LOD extension and the NO_SHADER_TEXTURE_LOD define. The retained
+ * authentic context reports "Apple"; this is the one admitted GL string
+ * reader and value, not general GL admission. */
+bool vendor_query_admitted(uint32_t caller_rva, uint32_t name) {
+    return name == 0x1f00u && caller_rva == 0x15eff24u;
+}
+
+extern "C" const GLubyte *wrapper_gl_get_string(GLenum name) {
+    uint64_t caller_rva = 0;
+    bool in_text = false;
+    char caller_text[96] = "";
+    format_caller(__builtin_return_address(0), caller_text, sizeof caller_text,
+                  &caller_rva, &in_text);
+    if (!in_text || !vendor_query_admitted(static_cast<uint32_t>(caller_rva),
+                                           static_cast<uint32_t>(name))) {
+        stop_ex(StopKind::GlTrap, 0, "glGetString",
+                "GL string query outside the admitted vendor reader",
+                __builtin_return_address(0));
+    }
+    record_event("gl_vendor_supplied", 0, "glGetString", "Apple");
+    return reinterpret_cast<const GLubyte *>("Apple");
+}
+
 #define EU4_LIVE_INTERPOSE(name) {(const void *)trap_##name, (const void *)name},
 __attribute__((used)) static const struct {
     const void *replacement;
     const void *replacee;
 } g_interpose[] __attribute__((section("__DATA,__interpose"))) = {
     EU4_GL_IMPORTS(EU4_LIVE_INTERPOSE)
+    {(const void *)wrapper_gl_get_string, (const void *)glGetString},
 };
 #undef EU4_LIVE_INTERPOSE
 
@@ -1333,11 +1790,6 @@ __attribute__((used)) static const struct {
     X(guard_draw_indexed, 0x15eaa77, "_GfxDrawIndexed", 6, kPrologue6, StopKind::Boundary)           \
     X(guard_draw_indexed_inst, 0x15eac9c, "_GfxDrawIndexedInstanced", 6, kPrologue6, StopKind::Boundary) \
     X(guard_draw_2d_lines, 0x15ead87, "_GfxDraw2dLines", 6, kPrologue6, StopKind::Boundary)          \
-    X(guard_add_vs, 0x15eafae, "_GfxAddVertexShader", 6, kPrologue6, StopKind::Boundary)             \
-    X(guard_build_vs, 0x15eb352, "_GfxBuildAndAddVertexShader", 6, kPrologue6, StopKind::Boundary)   \
-    X(guard_add_ps, 0x15eb425, "_GfxAddPixelShader", 6, kPrologue6, StopKind::Boundary)              \
-    X(guard_build_ps, 0x15eb7ae, "_GfxBuildAndAddPixelShader", 6, kPrologue6, StopKind::Boundary)    \
-    X(guard_link_shader, 0x15eb884, "_GfxLinkShader", 7, kLinkShader7, StopKind::Boundary)           \
     X(guard_destroy_shader, 0x15ebb1c, "_GfxDestroyShader", 5, kDestroyShader5, StopKind::Boundary)  \
     X(guard_set_shader, 0x15ebbb0, "_GfxSetShader", 6, kPrologue6, StopKind::Boundary)               \
     X(guard_update_vb, 0x15ebd81, "_GfxUpdateVertexBuffer", 6, kPrologue6, StopKind::Boundary)       \
@@ -1427,6 +1879,10 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ea552, "_GfxClear", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_clear)},
         {0x15ea4f8, "_GfxSetViewPort", 8, kSetViewPort8, 0, "replacement", "replacement", FN_PTR(wrapper_set_viewport)},
         {0x15eae97, "_GfxCreateShader", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_create_shader)},
+        {0x1511f65, "_GfxAddVertexLayout callsite", 5, nullptr, 0x15eaec7, "callsite", "replacement", FN_PTR(wrapper_add_vertex_layout)},
+        {0x15eafae, "_GfxAddVertexShader", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_add_vertex_shader)},
+        {0x15eb425, "_GfxAddPixelShader", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_add_pixel_shader)},
+        {0x15eb884, "_GfxLinkShader", 7, kLinkShader7, 0, "replacement", "replacement", FN_PTR(wrapper_link_shader)},
         {0x15ec43b, "_GfxInitializeTexture", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_initialize_texture)},
         {0x15ecf12, "_GfxCreateSampler", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_sampler)},
         {0x15ebcb3, "_GfxCreateVertexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_vertex_buffer)},
@@ -1439,6 +1895,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x13cc1e4, "SDL_GL_SetSwapInterval callsite", 5, nullptr, 0x12cb110, "callsite", "replacement", FN_PTR(wrapper_swap_interval)},
         {0x13cc309, "SDL_CreateRenderer splash callsite", 5, nullptr, 0x12ca0d0, "callsite", "replacement", FN_PTR(wrapper_create_renderer_splash)},
         EU4_GUARD_SITES(EU4_GUARD_ROW)
+        {0, "glGetString", 0, nullptr, 0, "gl_trap", "prohibited_gl_dependency", FN_PTR(wrapper_gl_get_string)},
         EU4_GL_IMPORTS(EU4_TRAP_ROW)
     };
 #undef EU4_TRAP_ROW
@@ -1475,7 +1932,7 @@ bool load_request(const char *path) {
         id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary *dict = [obj isKindOfClass:NSDictionary.class] ? obj : nil;
         char schema[32] = "";
-        if (dict == nil || dict.count < 4 || dict.count > 6 ||
+        if (dict == nil || dict.count < 4 || dict.count > 8 ||
             !eu4_io_name(dict, @"schema", schema, sizeof schema) ||
             std::strcmp(schema, "eu4-metal-live/v1") != 0 ||
             !eu4_io_name(dict, @"report_path", g_request.report_path, sizeof g_request.report_path) ||
@@ -1491,13 +1948,25 @@ bool load_request(const char *path) {
              g_request.checkpoint_out_dir[0] == '\0')) {
             return false;
         }
+        if (dict[@"prepared_programs_dir"] != nil &&
+            (!eu4_io_name(dict, @"prepared_programs_dir",
+                          g_request.prepared_programs_dir,
+                          sizeof g_request.prepared_programs_dir) ||
+             g_request.prepared_programs_dir[0] == '\0' ||
+             !eu4_io_name(dict, @"prepared_association_sha256",
+                          g_request.prepared_association_sha256,
+                          sizeof g_request.prepared_association_sha256) ||
+             !eu4_is_sha256_string(dict[@"prepared_association_sha256"]))) {
+            return false;
+        }
         if (!parse_checkpoint(dict[@"checkpoint"])) return false;
         g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
         if (g_request.config.checkpoint_enabled && g_request.checkpoint_out_dir[0] == '\0') {
             return false;
         }
         const size_t expected = 4 + (dict[@"checkpoint_out_dir"] != nil ? 1 : 0) +
-                                (dict[@"checkpoint"] != nil ? 1 : 0);
+                                (dict[@"checkpoint"] != nil ? 1 : 0) +
+                                (dict[@"prepared_programs_dir"] != nil ? 2 : 0);
         if (dict.count != expected) return false;
         g_request.valid = true;
         return true;
@@ -1625,6 +2094,20 @@ __attribute__((constructor)) static void eu4_live_constructor(void) {
 #ifdef EU4_LIVE_TESTING
 extern "C" {
 void eu4_live_test_set_stop_terminate(void (*terminate)(void)) { g_stop_terminate = terminate; }
+bool eu4_live_test_gl_vendor_admitted(uint64_t caller_rva, uint32_t name) {
+    return vendor_query_admitted(static_cast<uint32_t>(caller_rva), name);
+}
+bool eu4_live_test_set_prepared(const char *directory,
+                                const char *association_sha256) {
+    if (directory == nullptr || association_sha256 == nullptr) return false;
+    std::snprintf(g_request.prepared_programs_dir,
+                  sizeof g_request.prepared_programs_dir, "%s", directory);
+    std::snprintf(g_request.prepared_association_sha256,
+                  sizeof g_request.prepared_association_sha256, "%s",
+                  association_sha256);
+    eu4_live_metal_clear_prepared(active_adapter());
+    return true;
+}
 void eu4_live_test_set_state(bool init_ok, bool handoff_ok, bool active, const char *report_path) {
     pthread_mutex_lock(&g_report_lock);
     g_stopping.store(false);

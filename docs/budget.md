@@ -711,8 +711,159 @@ duplicate of the pre-correction E.3b census and has been removed. The E.3a
 boundary remains `42,780`.
 
 The planned `renderer/adapter_metal_common.{h,mm}` extraction was performed
-only for submission and readback. Shader artifact loading remains deferred
-until a shader-dependent path is actually admitted.
+for submission and readback at this boundary. The completion change below also
+extracts the shader program-document parser into that unit; shader artifact
+loading is no longer deferred.
+
+## Stage E.3b completion census
+
+Measured against the intermediate E.3b boundary (`44,805`) after the accepted
+loading-screen checkpoint. The shared program parser was moved from
+`renderer/adapter_metal.mm` into `renderer/adapter_metal_common.{h,mm}`; moved
+lines are not a saving.
+
+| Responsibility | Files | Net |
+| --- | --- | ---: |
+| Live shim: shader capture/admission, prepared index, texture formats/mips, observation | `renderer/live/eu4_metal_live.mm` | +572 |
+| Acquisition protocol: prepared index binding, observation selection, shared parser extraction | `tools/capture.py`, `renderer/adapter_metal_common.{h,mm}`, `renderer/adapter_metal.mm` | +116 |
+| Shared process owner: prepared index/observation forwarding | `tools/original_process.py` | +7 |
+| Tests: inventory expectation | `tests/test_live.py` | 0 |
+| **Total** | | **+695** |
+
+The resulting census is **45,500 maintained LOC**. The completion change is
+**+695** over the already-approved intermediate E.3b boundary and therefore
+exceeds the `500`-line net-change threshold in `AGENTS.md` §8 again. Operator
+approval is required for this further overrun. The E.3b plan estimated
+`+330`–`480`; the additional growth is the prepared-program index, shader
+observation/capture, texture-format and mip admission, and the shared parser
+extraction. Native control sources are unchanged in net size; the Python live
+inventory expectation moved from `113` to `111` rows.
+
+## Stage E.3b corrective census
+
+The R01–R10 corrective pass is measured against the intermediate E.3b boundary
+(`44,805`) at source commit `32f9af3028dbb3b5277345ead111b5b8243095bb`. It
+supersedes the prior completion census; the prior `+695` is not an approved
+baseline for this change.
+
+| Responsibility | Files | Net |
+| --- | --- | ---: |
+| Live shader ownership, layout admission, provenance, attribute/interface and texture admission | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +1,008 |
+| Prepared-index builder, cold closure verifier and confined document loader | `tools/capture.py`, `renderer/adapter_metal_common.{h,mm}` | +416 |
+| Native discriminating controls | `validation/live_host.mm` | +201 |
+| Python provenance/closure controls | `tests/test_capture.py` | +108 |
+| Process-owner binding | `tools/original_process.py` | +6 |
+| **Total** | | **+1,739** |
+
+The resulting census is **46,544 maintained LOC**. The corrective pass adds
+**+1,044** over the prior completion change. The review target of **+500** over
+`44,805` is **not met**.
+
+## Stage E.3b consolidation census
+
+Measured at source commit `f1fe969b2a8954be2b7b0464b3e0286b9b3f80aa`, after
+retiring the specialized observation/preparation/verification pipeline and
+retaining only the thin runtime prepared-association seam.
+
+| Responsibility | Files | Net |
+| --- | --- | ---: |
+| Retained live shader runtime and texture/GL/layout admission | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +914 |
+| Native discriminating controls | `validation/live_host.mm` | +215 |
+| Shared parser/acquisition binding | `tools/capture.py`, `renderer/adapter_metal_common.{h,mm}`, `renderer/adapter_metal.mm` | +116 |
+| Process-owner and shared helpers | `tools/original_process.py` | +4 |
+| Tests | `tests/test_capture.py` | 0 |
+| **Total** | | **+1,249** |
+
+The resulting census is **46,054 maintained LOC**, a **490-line net reduction**
+from the prior `46,544` corrective candidate. The consolidation target of
+**+500** over `44,805` is still missed by **749 lines**.
+
+The residual is the retained live shader runtime and its controls, not the
+retired research pipeline:
+
+| Residual | Net | Note |
+| --- | ---: | --- |
+| Live shader registry, stage ownership, association and Metal admission | +914 | Required by the operator-selected live shader capability. |
+| Native controls | +215 | R10 lifecycle, texture and GL controls. |
+| Shared parser/acquisition binding | +116 | Shared parser extraction and request/config binding. |
+| Shared helpers | +4 | Process-owner binding. |
+| **Total** | **+1,249** | |
+
+Reaching `+500` would require removing roughly 749 more lines from the retained
+runtime or its controls. The specialized research pipeline has already been
+retired; further reduction would reduce the live shader capability or weaken
+the required controls, which requires operator authorization. The operator
+temporarily accepted the consolidation plan and interim residual on
+2026-12-09; that interim note is superseded by the final E.3b approval recorded
+in the final census below.
+
+## Stage E.3b T01–T11 corrective census
+
+Measured at source commit `5aa9c4b15461e951c6a83bda3babf09d296e12e7`, after the
+V01–V06 narrow corrective. The final artifact `31fbbc9b` was accepted in
+run `dsh-metal-08_85t3f`; the prior `ab7cf76b`/`jf2potu8` acceptance remains
+historical.
+
+| Responsibility | Files | Net |
+| --- | --- | ---: |
+| Retained live shader runtime, layout/name matching and texture transaction | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +973 |
+| Native admission, ordering and classification controls | `validation/live_host.mm` | +486 |
+| Association closure verifier and prepared binding | `tools/capture.py` | +207 |
+| Python closure and malformed-input controls | `tests/test_capture.py` | +109 |
+| Shared helpers | `tools/original_process.py` | +4 |
+| **Total** | | **+1,779** |
+
+The resulting census is **46,584 maintained LOC**, **530 more** than the
+previous consolidation (`46,054`):
+
+| T01–T11/T09/U/V addition | Net |
+| --- | ---: |
+| Native admission, ordering and classification controls | +271 |
+| Association closure verifier and tests | +200 |
+| Runtime/adapter ownership, layout/match and final controls | +59 |
+| **Corrective subtotal** | **+530** |
+
+The review's **+500** target remains missed by **1,279 lines**. The added
+controls and ownership work were required by T01–T11/T09/U01–U10/V01–V06; no
+L17–L24 net saving was achieved. The final authentic run `dsh-metal-08_85t3f` applies to `31fbbc9b`; the
+previous `jf2potu8` run is retained as historical evidence.
+
+**Operator budget approval (2026-12-09):** the E.3b residual budget exception is
+granted for this exact implementation and scope: **46,584 maintained LOC**,
+**+1,779** over `44,805`, and **+530** over the consolidation baseline. It does
+not establish a new baseline for unrestricted future expansion; a separate
+repository-wide reuse-and-retirement work order is required before substantial
+E.3c expansion. Merge and E.3c authorization remain separate operator decisions.
+
+### W01/W02 verification-only cleanup delta
+
+The final offline cleanup adds **40 maintained LOC**: association-verifier
+robustness +10 (`tools/capture.py`), one native-control discriminator +1
+(`validation/live_host.mm`), and malformed-input Python controls +29
+(`tests/test_capture.py`). The current maintained total is **46,624**.
+
+The production implementation and accepted artifact remain **31fbbc9b**
+(46,584 approved scope); the +40 delta is verification-only and does not alter
+the deployment artifact, renderer source closure or authentic receipt. It is
+reported for operator acknowledgment and does not change the approved exception
+scope.
+
+### Live-runtime responsibility estimate (+973)
+
+| Responsibility | Approx. net | Classification | Retirement condition |
+| --- | ---: | --- | --- |
+| Shader object lifecycle/registry/stage ownership | 210 | Permanent semantics | Retained until the engine shader lifecycle is fully canonical |
+| Prepared artifact admission/matching | 180 | Permanent semantics | Retained while scoped prepared admission is used |
+| Attribute decoding/canonical interface | 115 | Original ABI compatibility | Retire when the original layout writer/ABI is replaced |
+| Original ABI wrappers, layout, GL vendor | 180 | ABI compatibility / transitional | GL vendor branch retires with the vendor-specific shader path; layout wrapper retires when engine layout ownership is canonical |
+| Texture format/mip/projection | 180 | Transitional startup accommodation | Retire when full texture/mip semantics are implemented |
+| Sampler-header handling | 50 | Transitional startup accommodation | Retire when sampler state is canonical |
+| Diagnostics/events/report | 40 | Permanent evidence | Retained for checkpoint provenance |
+| Other request/config integration | 18 | Permanent seam | Retained |
+| **Total** | **973** | | |
+
+The split is an estimate from function boundaries, not an exact attributed diff;
+the responsibility-level total reconciles with the census.
 
 Independent qualification of candidate `4b50654a` with approved validator
 `951c4e45` passed all 14 mandatory cases (`independent: true`, `focused:

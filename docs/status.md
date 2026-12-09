@@ -6,30 +6,94 @@ section.
 
 ## Stage E.3b first engine-driven boundary checkpoint
 
+### Historical authentic observation
+
 Authentic bounded live sessions (operator-authorized, BetterDisplay background
 display, §12 procedure) advanced the exclusive-Metal frontier from the accepted
-E.3a initialization to the first shader-dependent effect path. The last
-authentically observed artifact (second corrective pass, x86-64 dylib SHA-256
-`7429bf8459d37bcc3f01d3c1454b48d3d7a4afecdf5b96134d5b02ebe66a48ca`) passes
-**accepted continuation** at `_GfxBuildAndAddVertexShader`
-(RVA `0x15eb352`, caller `0x1511eba` in `CreateEffectFromFileNew`). The
-observation is retained at
-`$EU4_EVIDENCE_ROOT/research/dsh-metal-jvs7bxgt/metal-live`
-(native report SHA-256
-`67a6e4fe03daf18445f078dab8f6170962086ddfb063311298b88140a393730c`,
-launch receipt SHA-256
-`c11ec3a60c13be3cc9df49a08a04aec01c17981249768309749c6057be61f908`),
-with clean process settlement and settings/display restoration. Cold
-`capture verify --current` reproduces `accepted_continuation`. The R6 final
-corrective candidate (`de7114b4…8198149`, linker map `dd70a89f…d7d41a561`) is
-host- and development-qualification-only; no new authentic session was run for
-it, as the third work order did not authorize one. The retained map lists the
-new live sources, `adapter_metal_common`, `metal/backend.mm` and
-`workload.mm`; it excludes `adapter_metal.mm` and the finite replay path.
-`eu4_workload_load` remains linked from `workload.mm` for the shared workload
-validation domain.
+E.3a initialization to the **first engine-originated clear through the Metal
+backend**. The pre-corrective artifact (x86-64 dylib SHA-256
+`cd463d6290d5d2800e30ee86c828277833175455acff93b82c38bbd1a9cba193`) passed
+**accepted checkpoint** at `_GfxClear` (RVA `0x15ea552`, caller `0xedfbef` in
+`CEU3Graphics::LoadLoadingScreens`). The observation is retained at
+`$EU4_EVIDENCE_ROOT/research/dsh-metal-4rue2oby/metal-live`:
 
-The authentic frontier, in reached order, is:
+| Record | SHA-256 |
+| --- | --- |
+| Native report | `21266fa0baf8faa278210c346db08513abf42af2543494a011e6e50f0716b1fd` |
+| Launch receipt | `a86a40fd243411a7a8aa29d59fabc65fb2fc346272624faa179587514d644f5d` |
+| Checkpoint image (`1728x1117` BGRA8) | `f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e` |
+| Checkpoint witness | `0c162047adea87d33d0ba3958361af2ad4414bf52b05031c2f87478ea483103d` |
+| Config / request binding | `543890acbebe0c921bf1abfcfe210fe867b2ded477d66a1d234f7fbe69f91f98` |
+
+The witness records a full default-backbuffer clear (mask `17664`; color
+`[0,0,1,0]`, depth `1`, stencil `0`), prior color/depth/stencil `undefined`,
+one executed operation, and no terminal failure. Process termination was
+natural zero and reaped; settings and display restoration were verified. Cold
+verification admitted it under the **prior** implementation.
+
+This observation was produced by the pre-corrective live shim and a v1 prepared
+index. The corrected verifier requires the v2 document/observation provenance
+and intentionally does not re-admit the historical index. The observation
+remains valid for its own artifact; it is not acceptance of the corrected
+implementation.
+
+### Consolidation (2026-12-09)
+
+**Superseded:** this intermediate record predates the T01–T11/T09 pass and the
+authentic `dsh-metal-jf2potu8` checkpoint. Its pending statements describe only
+this historical intermediate; the final identities and acceptance are below.
+
+The specialized observation/preparation/verification pipeline introduced by the
+correction is retired at source commit
+`f1fe969b2a8954be2b7b0464b3e0286b9b3f80aa`. The consolidated x86-64 live artifact
+is `5b1a0e8302a23679bd755d21c1de608c8b303fa18ccac0bd8e413072b0b563de`
+(linker map `9bc1865453e0b510862140075e8ef7a3444e712720601b6bf07175b052d07763`);
+it has **not** been executed live. Authentic acceptance of the consolidated
+artifact is therefore **pending**: no new bounded live session was authorized.
+
+Removed: the maintained `prepare_shaders` builder, `_shader_observation` and
+`_verify_prepared` verifier, the second GLSL/uniform parser, the
+error-message-driven translation retry, the observation-only link/manifest and
+the retained prepared-index v2 research metadata. Retained: the adapter-owned
+shader registry, per-header stage ownership, canonical Metal program
+association, shared program parser, runtime prepared-association admission,
+texture/GL/layout admission and incremental Metal execution. Discovery,
+interface investigation, translation and evidence preparation are owned by the
+research workbench/agent; the runtime consumes only a digest-bound prepared
+association.
+
+| Finding | Consolidation disposition |
+| --- | --- |
+| S01/S02/S03/S06/S08 | The specialized observation/preparation/verification path is retired rather than maintained as a second pipeline. The runtime association binds stage, interface and document identities. A fresh diagnostic observation and a research-owned association are required before corrected authentic admission; historical evidence is not rewritten. |
+| S04/S05 | Layout admission checks adapter registration, readability and lifecycle before dereference; the decoder uses retained E.0a bytes, separates the divisor byte from normalization and rejects truncated names. |
+| S07 | One runtime prepared-association contract; duplicate full-closure verification is gone; observation plus prepared input and non-checkpoint prepared input are refused. |
+| S09 | Texture validation completes before staging; header and projection status publish after backend success; repeated terminal 1x1 levels are refused; projected textures are refused by the sampleable lookup. |
+| S10 | Adapter API narrowed; cancellation is unpublished-only; one owned stage copy; prepared metadata reduced to runtime fields. |
+
+### T01–T11 corrective (2026-12-09)
+
+Source commit `6f98e9f79d3ce67604c65a794ef4e308136f41c6`; consolidated x86-64
+artifact `ab7cf76bf85253a1535fd2840cbd5a98d877343f09660e1bd2f8bb7e64f5564b`
+(linker map `0d08245d8886accbc54c04ac881d8540c0a2bd2dd98903af73c8937b625f4a7b`). The authentic consolidated checkpoint is accepted in
+run `dsh-metal-jf2potu8`; see below.
+
+| Finding | Resolution |
+| --- | --- |
+| T01 | A concrete research work order with existing translator/evidence commands is documented in E.0b. The authentic run used the retained `28jo5l6w` shader sources and prepared programs; live stage/interface matching admitted them without a fresh instrumentation build. Scope is the loading-screen clear; no fresh observation was acquired. |
+| T02 | The association `artifact` names the individual version-2 program document; the version-1 translator root index is offline-only and is not consumed by the runtime. E.0b is corrected. |
+| T03 | `_verify_association_closure` verifies the exact document, MSL files and observation report during preparation and cold verification; mutation tests cover document, MSL and missing report. |
+| T04 | `synthetic` is a required boolean; `true` is refused by the live runtime; false is not treated as proof, and the research closure owns provenance. |
+| T05 | **Withdrawn:** retained evidence shows engine link names are format/convention names (`in_TEXCOORD%d`, `in_COLOR`) while translated source names are `in_TEXCOORD0`, `in_PDX_COLOR`; the record does not carry the format argument. Exact-name matching and `%d`-by-index expansion reject the authentic interface. The raw engine name and location/components ABI are retained; the native fixture exercises `in_TEXCOORD%d` against `in_TEXCOORD0`. |
+| T06 | The layout collection is terminator-scanned within a bounded extent; one-time admission uses an explicit lifecycle bit, covering zero-element layouts. |
+| T07 | The populated-layout control supplies a valid collection; the cancellation control explicitly attempts cancellation of the published record and verifies capacity remains occupied. |
+| T08 | Native positive and negative prepared-admission controls cover valid admission, repeated link, wrong document, stage, interface and name, duplicate association and synthetic refusal. |
+| T09 | Resolved: the adapter owns prepared-association documents, their byte lifetimes and stage/interface matching; the shim supplies the reached identity. The T09 artifact reached the authentic checkpoint in run `jf2potu8`. |
+| T10 | Projection is published during texture creation; the destination extent is checked; raw/sampleable lookup internals are consolidated. |
+| T11 | Retired raw digest, shader-index metadata and stale observation comments are removed. |
+
+### Shader frontier and scope
+
+The reached frontier remains:
 
 | Boundary | RVA | Caller / path |
 | --- | --- | --- |
@@ -38,61 +102,159 @@ The authentic frontier, in reached order, is:
 | `_GfxCreateTexture` | `0x15ec61d` | `CEU3Graphics::LoadLoadingScreens` (`0xedf2ee`) |
 | `_GfxCreateSampler` | `0x15ecf12` | `CreateSamplers` (`0x15120c5`) |
 | `_GfxCreateShader` | `0x15eae97` | `CreateEffectFromFileNew` (`0x1511e8d`) |
-| `_GfxBuildAndAddVertexShader` | `0x15eb352` | `CreateEffectFromFileNew` (`0x1511eba`) |
+| `_GfxAddVertexShader` | `0x15eafae` | `CreateEffectFromFileNew` (`0x1511eba`) |
+| `_GfxAddPixelShader` | `0x15eb425` | `CreateEffectFromFileNew` (`0x1511f18`) |
+| `_GfxLinkShader` | `0x15eb884` | `CreateEffectFromFileNew` (`0x1511f76`) |
+| `_GfxClear` | `0x15ea552` | `CEU3Graphics::LoadLoadingScreens` (`0xedfbef`) |
 
-The demand-driven translations now admitted are vertex-buffer creation and
-retirement, `_GfxSetViewPort`, BGR24 (0x8051) 2-D texture creation expanded to
-a live BGRA8 resource while retaining the engine header fields, sampler-header
-creation, and a narrow `_GfxCreateShader` startup allocation. The original
-`_GfxCreateTexture` wrapper is retained; only its GPU-dependent
-`_GfxInitializeTexture` boundary is replaced. They pass native controls on
-ARM64 (202 checks), x86-64 (206 checks) and ARM64 ASan with
-stack-use-after-return detection (202 checks).
+The retained runtime prepared-association path binds the exact program document,
+stage identities, checked engine-interface identity and storage bound. It has no
+maintained builder in this iteration: the historical observation cannot feed it,
+and a fresh diagnostic observation plus a research-owned association are
+required. The startup texture formats remain `9` (`GL_RGB`/`GL_BGR`) and `11`
+(`GL_RGBA8`/`GL_BGRA`); a multi-level texture is projected to its base level and
+retains an explicit incomplete-storage status. No operation sampled it before
+the historical clear.
 
-**Remaining blocker:** the first reached operation is a shader-dependent
-loading-screen effect, not a clear or draw. `_GfxBuildAndAddVertexShader`
-generates GLSL through the engine's `BuildGLSL` for `CreateEffectFromFileNew`.
-The retained E.0b witness covers the offscreen producer and confirmation pair,
-not this effect; therefore no verified source/artifact association exists to
-bind. The adapter correctly stops at the guarded stage-add boundary rather
-than inventing one. E.3b **live checkpoint acceptance remains open**: no
-engine-originated `_GfxClear` or `_GfxDraw` was reached, no checkpoint image or
-witness exists, and the corrected `checkpoint` request run at
-`$EU4_EVIDENCE_ROOT/research/dsh-metal-616ne228/metal-live` is classified
-`checkpoint_not_reached` by both live settlement and cold verification.
-Reservation precedes backend allocation; buffers and textures have separate
-identity registries, while ordinary and fallback textures share the texture
-registry. The omission/causal protocol has been removed,
-and live settlement now verifies the retained checkpoint directory.
+This remains an **integration checkpoint scope**, not a causally qualified
+rendering checkpoint: the default back buffer is undefined before the clear, no
+draw was reached, and shader/texture admissions are integration-only. Causal
+omission, sampler orientation, mip-chain sampling and E.3c presentation remain
+gated. The corrected artifact still requires an authorized live acceptance run.
 
-Earlier attempts retain the intermediate frontiers and the pre-correction
-artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,
-`t6feeb6e`, `xrlnj04y`, `5deqqbqp`, `nrzrgb39`, `b78j6h_p`, `5fug8bl4`); each is scoped to its own artifact. The E.3a `ca1e129a` acceptance remains scoped
-to its original artifact.
+### U01–U10 narrow corrective (2026-12-09)
 
-Measured census is **44,805 maintained LOC**, or **+2,025** over the E.3a
-boundary. The [E.3b census](budget.md#stage-e3b-census) records the
-responsibility split. On 2026-12-09 the operator approved the **+2,025** LOC
-exception and integration as an explicitly **incomplete** E.3b intermediate
-milestone.
+**Superseded by V01–V06:** this intermediate changed native code and was not
+live-confirmed; its identities and wording are retained for history only.
 
-### Intermediate acceptance (2026-12-09)
+Source commit `9ca942ebf8ad13ff6353392c349a605c33fefbf5`; candidate x86-64
+artifact `b74c43d2be241012665df07103e966e11efc8fb36d94195c28443a5d8076166e`
+(linker map `5bbf087e2964833d4095c73554612bf10b291a3d9f778800f77527d11683ba53`).
+The candidate has **not** been executed live; the accepted authentic run
+remains `jf2potu8` for artifact `ab7cf76b…`. The candidate changes native code,
+so it does not inherit that acceptance; a confirmation run is pending
+authorization.
 
-| Item | Identity |
+| Finding | Resolution |
 | --- | --- |
-| Reviewed candidate | `4b50654a643faef586080e144708254fd1a68be1` |
-| Approved validator | `951c4e458d215de36d9179bde7f1209246809abc` |
-| Independent qualification | `pass`, `independent: true`, `focused: false`; 14/14 mandatory cases `exact` |
-| Receipt | `$EU4_EVIDENCE_ROOT/qualification/stage-e3b-4b50654a/qualification.json`, SHA-256 `987691e38bc6513778aa75d660deb505a5bc0dded66fd3646d10b486ffe0bb29` |
-| Merge commit | `55276af0d38dc929c4d74f4eb96739b56ee585f6` |
+| U01 | `research-receipt.json` (`5507e17a…`) binds the historical observation, link records, canonical interface derivation, program/MSL digests and association; the live run confirms stage/interface/layout admission. Source-to-translated semantic equivalence remains unqualified. |
+| U02 | Stale “fresh observation required”, “pending acceptance” and “no closure verifier” statements are removed or marked historical; E.0b records the actual retained-input experiment. |
+| U03 | Offline/native admission agree: v1, non-synthetic, 16-program cap, engine digest, source-pair uniqueness and exact storage-bound equality. |
+| U04 | Native controls explicitly demonstrate structural admission only; the placeholder MSL is not compiled and no compilation/execution is claimed. |
+| U05 | Negative controls assert the intended reason and unchanged header/adapter state; repeated-link refusal retains the association. |
+| U06 | Prepared association is immutable over the adapter lifetime; explicit clearing is test-only/shutdown/rollback. |
+| U07 | Prepared storage uses the bounded reservation policy and is published only after complete admission. |
+| U08 | Original layout-header offsets are interpreted in the engine seam; the adapter keeps only the lifecycle bit. |
+| U09 | Shader readiness, stage identity and prepared matching are one adapter operation; `shader_digest` and the public match function are removed. |
+| U10 | The final identity table below records complete identities and distinguishes the accepted artifact from the unconfirmed candidate. |
 
-The qualification covers the existing renderer regression corpus, not the live
-shim and not an authentic E.3b rendering checkpoint. E.3b remains incomplete:
-the prepared loading-screen shader association, the first engine-originated
-clear or draw through Metal, the payload-verified authentic checkpoint witness,
-and E.3c presentation/frame transition all remain open. The next scientific
-activity is a separately authorized, bounded investigation of the original
-loading-screen shader path.
+### V01–V06 final bounded correction (2026-12-09)
+
+Source commit `5aa9c4b15461e951c6a83bda3babf09d296e12e7`; final x86-64
+artifact `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8`
+(linker map `cab464ad39a02067a89ec75685358a58df9eac814e61c4110ede5a60c5191feb`).
+The authentic final confirmation run `dsh-metal-08_85t3f` accepted the
+checkpoint; the prior `jf2potu8`/`ab7cf76b` acceptance remains historical.
+
+| Finding | Resolution |
+| --- | --- |
+| V01 | Registered readiness is checked before decoding the original shader header; layout registration/lifecycle is checked before reading header offsets. Unregistered-header controls refuse before layout decoding. |
+| V02 | Malformed association/program documents, boolean bounds, non-string stage paths and absolute/traversing paths produce classified failures; Python controls cover each. |
+| V03 | Prepared-load and backend admission preserve `Eu4Status`: execution/allocation failure stops as `execution_failed`, unsupported/admission refusal as a boundary. Injected backend failure control asserts the classification. |
+| V04 | The retained research receipt was locally verified: 48 checks, all passing; `research-receipt-verification.json` SHA-256 `4f07b784f03611472446f6c4a25f122243dd726c85681931a30d5bad66e5a946`. |
+| V05 | The native positive fixture remains explicitly structural admission only; no compilation or execution is claimed. |
+| V06 | Documentation points to the authoritative identity table; budget rows now sum to the reported total, with a finer live-runtime breakdown and retirement conditions. |
+
+### Authentic consolidated checkpoint
+
+Run `dsh-metal-08_85t3f` (source `5aa9c4b1`, artifact `31fbbc9b…`) reached
+`_GfxClear` at `0x15ea552` with `status: stopped`,
+`boundary_kind: planned_checkpoint`, `ops_executed: 1`, `checkpoint_reached:
+true`. The 1728x1117 BGRA8 image SHA-256 is
+`f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e`, matching
+the historical first-clear image. The launch was isolated, loaded, settings
+and display restored, and cold verification returned `accepted_checkpoint`
+with no problems.
+
+The prepared association (`d3e347…`) is derived from the retained `28jo5l6w`
+shader sources and program documents; the live runtime matched their stage and
+interface identities exactly. This is an authentic consolidated execution,
+not a fresh observation and not independent qualification. The evidence is
+retained at `$EU4_EVIDENCE_ROOT/research/dsh-metal-08_85t3f/metal-live`
+(report `466714c8…`, witness `ec9e1802…`, verification `d7e24a03…`). The
+prior `jf2potu8`/`ab7cf76b` and `ok2jck14`/`e8ff15ad` acceptances remain
+historical; all three clear images are identical. Scope is an authentic
+integration clear with structural shader admission; no authentic draw, full
+mip-chain sampling or E.3c presentation is claimed.
+
+### Final E.3b identities
+
+| Record | SHA-256 / identity |
+| --- | --- |
+| Final accepted source | `5aa9c4b15461e951c6a83bda3babf09d296e12e7` |
+| Final accepted artifact | `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8` |
+| Final accepted linker map | `cab464ad39a02067a89ec75685358a58df9eac814e61c4110ede5a60c5191feb` |
+| Previous accepted source | `6f98e9f79d3ce67604c65a794ef4e308136f41c6` |
+| Previous accepted artifact | `ab7cf76bf85253a1535fd2840cbd5a98d877343f09660e1bd2f8bb7e64f5564b` |
+| Previous accepted linker map | `0d08245d8886accbc54c04ac881d8540c0a2bd2dd98903af73c8937b625f4a7b` |
+| Prepared association | `d3e347143812540e4436569faecc25859d86dbd443c34d6199d9ad5a8e4bef34` |
+| Research receipt | `5507e17acb37267ec971a19cb34a220ad76012e2255a58584fb24bb008387650` |
+| Research builder | `ba2bbdd593b3a16d61dbbeb3cfb4742f2fef83fa9d4eaf46594b9eeb18680279` |
+| Request | `54530e6a841c420e184b392356e9dfe7051fc994242d8b9d1c5de06328b73466` |
+| Configuration | `16f9eeac506cdd4e7e6808a126d2050f7f8c21a48a82a1893f3ad4a3b2b66f07` |
+| Launch receipt | `6181f3917c1bdc1cebc3c1d04ee05d0378924978c9c6fd2bec74d431fb2faeef` |
+| Native report | `466714c8006cce4864082e1141fa75790363cfc0e32d8e544776c74bc1179c40` |
+| Checkpoint image | `f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e` |
+| Checkpoint witness | `ec9e18023a0154be337c0852e7ebfcce332453749db485c03be271949b026dbd` |
+| Cold verification | `d7e24a03435c3d3ccc00e580d7c9ed2bef956a978c741095187b608d63b712ad` |
+| Research-receipt verification | `4f07b784f03611472446f6c4a25f122243dd726c85681931a30d5bad66e5a946` |
+| Final qualification | `05ba2fbfd5f91c06fa491c2308e06194cb1318cc8680d9b6ac3eca795c6ae64b` |
+| Previous accepted qualification | `cb667c5bd0a2335e7889b7367a2aaa31ac295cc3bcfe6c0aea642e0898738051` |
+
+The research receipt binds the historical observation, link records, canonical
+interface derivation, program/MSL digests and association; the live confirmation
+binds the final run. Translation semantic equivalence and draw execution are not
+claimed.
+
+### Verification
+
+The final corrective source ran 152 Python tests with 0 failures and 13 declared
+skips (unprovisioned Ghidra/JDK and platform/toolchain-dependent cases). Native
+live controls passed on x86-64 (242 checks), ARM64 (238 checks) and ARM64
+AddressSanitizer with stack-use-after-return detection (238 checks). The live
+linker map excludes the finite replay path and includes the shared parser.
+
+Independent renderer qualification from approved validator
+`951c4e458d215de36d9179bde7f1209246809abc` returned `pass`,
+`independent: true`, `focused: false`, with all 14 mandatory cases `exact` for
+candidate `5aa9c4b15461e951c6a83bda3babf09d296e12e7`. The receipt is
+`$EU4_EVIDENCE_ROOT/qualification/stage-e3b-v-5aa9c4b1/qualification.json`,
+SHA-256 `05ba2fbfd5f91c06fa491c2308e06194cb1318cc8680d9b6ac3eca795c6ae64b`.
+The accepted `jf2potu8` artifact was independently qualified earlier at
+`6f98e9f7`.
+This qualification covers the renderer regression corpus; it does not
+independently qualify the live shim, prepared-association closure or an
+authentic checkpoint.
+
+### Budget
+
+Measured census is **46,624 maintained LOC** after the W01/W02
+verification-only cleanup. The approved production implementation remains
+**46,584**, **+1,779** over the intermediate E.3b boundary (`44,805`); the
+cleanup adds **40** verification-only lines (verifier +10, native control +1,
+Python controls +29) and does not change the accepted artifact. The T01–T11/
+T09/U/V pass added **530** over the prior consolidation (`46,054`). The
+review's **+500** target is missed by **1,279**; no L17–L24 net saving was
+achieved. The operator granted the E.3b residual budget exception for the
+46,584 implementation and scope on 2026-12-09; the +40 cleanup delta is for
+acknowledgment. Merge and E.3c remain separate operator decisions.
+
+Earlier attempts retain the intermediate frontiers and pre-correction
+artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,
+`t6feeb6e`, `xrlnj04y`, `5deqqbqp`, `nrzrgb39`, `b78j6h_p`, `5fug8bl4`,
+`h1r86lmi`, `krk68sdw`, `o5c_p1rj`, `fp9cu551`, `6whdk4qq`, `lal33d6j`,
+`28jo5l6w`); each is scoped to its own artifact. The E.3a `ca1e129a`
+acceptance remains scoped to its original artifact.
 
 ## Stage E.3a exclusive live Metal initialization
 

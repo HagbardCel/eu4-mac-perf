@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -25,6 +27,7 @@
 #include "live/live_patch.h"
 #include "live/metal_live_adapter.h"
 #include "metal/internal.h"
+#include "sha256.h"
 
 extern "C" {
 void eu4_live_test_set_stop_terminate(void (*terminate)(void));
@@ -476,12 +479,16 @@ void control_site_table_guards_and_hardening() {
         "_GfxWriteTextureAsTGA", "_GfxGetTextureBuffer", "_GfxDestroyDepthStencilState",
         "_GfxCreateBlendState", "_GfxCreateDepthStencilState", "_GfxCreateRasterizerState",
         "_GfxBeginScene", "_GfxClear", "_GfxSetRenderTarget",
-        "_SDL_GL_SwapWindow_REAL", "_glewInit",
+        "_SDL_GL_SwapWindow_REAL", "_glewInit", "_GfxAddVertexLayout callsite",
     };
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 113 && repl == 21 && dest == 3 && call == 2 && guard == 43 && trap == 44 && all_present,
-          c, "113-row site table counts or required R1 entries mismatch");
+    check(count == 112 && repl == 24 && dest == 3 && call == 3 && guard == 38 && trap == 44 && all_present,
+          c, "112-row site table counts or required R1 entries mismatch");
+    check(eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f00u) &&
+              !eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f02u) &&
+              !eu4_live_test_gl_vendor_admitted(0x1234u, 0x1f00u),
+          c, "the GL vendor reader must admit only the verified BuildGLSL query");
 
     char rpath[] = "/tmp/eu4-live-host-report-XXXXXX";
     int fd = mkstemp(rpath);
@@ -680,17 +687,96 @@ void control_default_target_and_resource_registries() {
     texture.levels = &level;
     texture.level_count = 1;
     uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
-    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture, false,
                                         &texture_index, reason, sizeof reason) == EU4_OK &&
               texture_index != EU4_NO_TEXTURE_INDEX &&
               eu4_live_metal_lookup_texture(adapter, texture_header) == texture_index,
           c, "texture creation and lookup failed");
-    check(eu4_live_metal_create_texture(adapter, texture_header, &texture,
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture, false,
                                         &texture_index, reason, sizeof reason) != EU4_OK,
           c, "a duplicate engine texture header must be refused");
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr && eu4_live_test_active_adapters() == 0, c, "shutdown must clear the adapter");
     if (g_failures == base) pass(c);
+}
+
+std::string digest_text(const void *bytes, size_t size) {
+    char digest[65] = "";
+    if (!eu4_sha256_bytes(bytes, size, digest)) return "";
+    return digest;
+}
+
+std::string digest_file(const std::filesystem::path &path) {
+    std::ifstream input(path, std::ios::binary);
+    std::string body((std::istreambuf_iterator<char>(input)),
+                     std::istreambuf_iterator<char>());
+    return digest_text(body.data(), body.size());
+}
+
+void write_text_file(const std::filesystem::path &path, const std::string &body) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << body;
+}
+
+struct PreparedFixture {
+    std::filesystem::path root;
+    std::string association_sha;
+};
+
+PreparedFixture build_prepared_fixture(const std::string &engine_sha,
+                                       const std::string &document_override = "",
+                                       const std::string &vertex_override = "",
+                                       bool synthetic = false,
+                                       bool duplicate = false) {
+    const std::string vertex = "vertex-source";
+    const std::string fragment = "fragment-source";
+    // Structural-admission fixture: the parser retains this MSL; the backend
+    // copies it without compiling a pipeline. Compilation is not claimed here.
+    const std::string msl = "// structural msl; not compiled by this control\n";
+    const std::string vertex_sha = digest_text(vertex.data(), vertex.size());
+    const std::string fragment_sha = digest_text(fragment.data(), fragment.size());
+    const std::string msl_sha = digest_text(msl.data(), msl.size());
+    const std::string vdigest = vertex_override.empty() ? vertex_sha : vertex_override;
+    PreparedFixture fixture;
+    fixture.root = std::filesystem::temp_directory_path() /
+                   ("eu4-prepared-" + std::to_string(getpid()));
+    std::filesystem::remove_all(fixture.root);
+    std::filesystem::create_directories(fixture.root / "program-0");
+    write_text_file(fixture.root / "program-0" / "vertex.metal", msl);
+    write_text_file(fixture.root / "program-0" / "fragment.metal", msl);
+    const std::string document = std::string("{\n") +
+        "  \"format_version\": 2,\n" +
+        "  \"stages\": {\n" +
+        "    \"vertex\": {\"source\": \"vertex.metal\", \"entry_point\": \"vertex_main\", " +
+        "\"original_sha256\": \"" + vertex_sha + "\", \"msl_sha256\": \"" + msl_sha + "\"},\n" +
+        "    \"fragment\": {\"source\": \"fragment.metal\", \"entry_point\": \"fragment_main\", " +
+        "\"original_sha256\": \"" + fragment_sha + "\", \"msl_sha256\": \"" + msl_sha + "\"}\n" +
+        "  },\n" +
+        "  \"attributes\": {\"in_POSITION\": {\"location\": 0, \"components\": 3}, " +
+        "\"in_TEXCOORD0\": {\"location\": 1, \"components\": 2}},\n" +
+        "  \"samplers\": []\n" +
+        "}\n";
+    write_text_file(fixture.root / "program-0" / "program.json", document);
+    const std::string document_sha = document_override.empty()
+        ? digest_file(fixture.root / "program-0" / "program.json")
+        : document_override;
+    const std::string entry = std::string("{\n") +
+        "  \"program\": 0,\n" +
+        "  \"artifact\": \"program-0/program.json\",\n" +
+        "  \"document_sha256\": \"" + document_sha + "\",\n" +
+        "  \"vertex_sha256\": \"" + vdigest + "\",\n" +
+        "  \"fragment_sha256\": \"" + fragment_sha + "\",\n" +
+        "  \"engine_attributes_sha256\": \"" + engine_sha + "\",\n" +
+        "  \"storage_uniform_bound\": 0\n" +
+        "}\n";
+    const std::string association = std::string("{\n") +
+        "  \"format_version\": 1,\n" +
+        "  \"synthetic\": " + (synthetic ? "true" : "false") + ",\n" +
+        "  \"programs\": [" + entry +
+        (duplicate ? "," + entry : "") + "]\n}\n";
+    write_text_file(fixture.root / "association.json", association);
+    fixture.association_sha = digest_file(fixture.root / "association.json");
+    return fixture;
 }
 
 void control_engine_resource_creation() {
@@ -749,6 +835,67 @@ void control_engine_resource_creation() {
               eu4_live_metal_lookup_texture(adapter, bad_texture_header) ==
                   EU4_NO_TEXTURE_INDEX,
           c, "an unsupported texture format must stop before mutation or registration");
+    uint32_t mip_description[5] = {2, 2, 1, 11, 0};
+    uint8_t mip_images[2 * 0x20] = {};
+    uint8_t mip_payload0[16] = {};
+    uint8_t mip_payload1[4] = {};
+    void *mip_ptr0 = mip_payload0;
+    void *mip_ptr1 = mip_payload1;
+    store_u32(mip_images, 0, 0);
+    store_u32(mip_images, 4, 0);
+    store_u32(mip_images, 8, 2);
+    store_u32(mip_images, 0xc, 2);
+    store_u32(mip_images, 0x10, sizeof mip_payload0);
+    std::memcpy(mip_images + 0x18, &mip_ptr0, sizeof mip_ptr0);
+    store_u32(mip_images, 0x20, 1);
+    store_u32(mip_images, 0x24, 0);
+    store_u32(mip_images, 0x28, 1);
+    store_u32(mip_images, 0x2c, 1);
+    store_u32(mip_images, 0x30, sizeof mip_payload1);
+    std::memcpy(mip_images + 0x38, &mip_ptr1, sizeof mip_ptr1);
+    const uint8_t zero_texture[0x44] = {};
+    auto reject_texture = [&](uint8_t *header_bytes, uint32_t *description,
+                              uint8_t *images, uint32_t levels, const char *what) {
+        NSDictionary *stop = catch_stop(true, true, true, report_path, [&] {
+            eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                      (__bridge void *)layer);
+            reinterpret_cast<void (*)(void *, void *, const void *, const void *,
+                                      uint32_t)>(init_tex->wrapper)(
+                master, header_bytes, description, images, levels);
+        });
+        check(stop != nil && [stop[@"boundary"] isEqual:@"_GfxInitializeTexture"] &&
+                  std::memcmp(header_bytes, zero_texture, sizeof zero_texture) == 0 &&
+                  eu4_live_metal_lookup_texture(adapter, header_bytes) ==
+                      EU4_NO_TEXTURE_INDEX,
+              c, what);
+    };
+    uint8_t bad_base[0x44] = {};
+    uint32_t bad_base_description[5] = {4, 2, 1, 11, 0};
+    reject_texture(bad_base, bad_base_description, mip_images, 2,
+                   "a base level that disagrees with the descriptor must be refused");
+    uint8_t bad_face[0x44] = {};
+    uint8_t face_images[2 * 0x20] = {};
+    std::memcpy(face_images, mip_images, sizeof face_images);
+    store_u32(face_images, 4, 1);
+    reject_texture(bad_face, mip_description, face_images, 2,
+                   "a non-zero second image-record field must be refused");
+    uint8_t bad_chain[0x44] = {};
+    uint8_t chain_images[2 * 0x20] = {};
+    std::memcpy(chain_images, mip_images, sizeof chain_images);
+    store_u32(chain_images, 0x28, 2);
+    reject_texture(bad_chain, mip_description, chain_images, 2,
+                   "a non-halving mip sequence must be refused");
+    uint8_t repeated_images[3 * 0x20] = {};
+    std::memcpy(repeated_images, mip_images, 2 * 0x20);
+    store_u32(repeated_images, 0x40, 2);
+    store_u32(repeated_images, 0x44, 0);
+    store_u32(repeated_images, 0x48, 1);
+    store_u32(repeated_images, 0x4c, 1);
+    store_u32(repeated_images, 0x50, sizeof mip_payload1);
+    std::memcpy(repeated_images + 0x58, &mip_ptr1, sizeof mip_ptr1);
+    uint8_t repeated_header[0x44] = {};
+    reject_texture(repeated_header, mip_description, repeated_images, 3,
+                   "a repeated terminal 1x1 mip level must be refused");
     const long page = sysconf(_SC_PAGESIZE);
     void *mapped = mmap(nullptr, static_cast<size_t>(page) * 3,
                         PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -797,6 +944,22 @@ void control_engine_resource_creation() {
                   read_u32(texture, 0x30) == 9 && read_u32(texture, 0x34) == 3,
               c, "BGR24 texture header or registration mismatch");
 
+        auto *mip_texture = static_cast<uint8_t *>(::operator new(0x44));
+        std::memset(mip_texture, 0, 0x44);
+        initialize_texture(master, mip_texture, mip_description, mip_images, 2);
+        check(read_u32(mip_texture, 4) != EU4_NO_TEXTURE_INDEX &&
+                  eu4_live_metal_lookup_texture(adapter, mip_texture) ==
+                      read_u32(mip_texture, 4) &&
+                  read_u32(mip_texture, 0x1c) == 0x8058u &&
+                  read_u32(mip_texture, 0x34) == 4 &&
+                  eu4_live_metal_texture_is_projected(adapter, mip_texture) &&
+                  eu4_live_metal_lookup_texture(adapter, mip_texture) ==
+                      read_u32(mip_texture, 4) &&
+                  eu4_live_metal_lookup_sampleable_texture(adapter, mip_texture) ==
+                      EU4_NO_TEXTURE_INDEX,
+              c, "mipmapped texture projection or sampleable refusal mismatch");
+        ::operator delete(mip_texture);
+
         uint8_t sampler_info[0x28] = {};
         store_u32(sampler_info, 0x10, 1);
         store_u32(sampler_info, 0x14, 1);
@@ -823,10 +986,333 @@ void control_engine_resource_creation() {
     });
     check(g_stop_caught == 0, c,
           "positive resource creation stopped unexpectedly");
+    const Eu4LiveSite *create_shader = find_site(sites, count, "_GfxCreateShader");
+    const Eu4LiveSite *layout_site = find_site(
+        sites, count, "_GfxAddVertexLayout callsite");
+    void *layout_shader = nullptr;
+    NSDictionary *layout_stop = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
+        layout_shader = reinterpret_cast<void *(*)(void *)>(
+            create_shader->wrapper)(master);
+        auto *header = static_cast<uint8_t *>(layout_shader);
+        const void *occupied = reinterpret_cast<const void *>(1);
+        std::memcpy(header + 0x10, &occupied, sizeof occupied);
+        store_u32(header, 0x18, 1);
+        uint8_t elements[0x40] = {};
+        store_u32(elements, 8, 7);
+        reinterpret_cast<void (*)(void *, void *, const void *)>(
+            layout_site->wrapper)(master, layout_shader, elements);
+    });
+    check(layout_stop != nil &&
+              [layout_stop[@"boundary"] isEqual:@"_GfxAddVertexLayout"] &&
+              [layout_stop[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
+              [[[layout_stop[@"events"] lastObject][@"reason"] description]
+                  containsString:@"already populated"],
+          c, "a populated engine layout must be refused before the original writer");
+    /* The adapter registry retains the header identity; the host does not
+     * destroy it in this bounded control. */
+    const Eu4LiveSite *link_site = find_site(sites, count, "_GfxLinkShader");
+    uint8_t unregistered[0x78] = {};
+    const void *invalid_layout = reinterpret_cast<const void *>(1);
+    std::memcpy(unregistered + 0x10, &invalid_layout, sizeof invalid_layout);
+    store_u32(unregistered, 0x18, 1);
+    uint8_t unregistered_elements[0x40] = {};
+    store_u32(unregistered_elements, 8, 7);
+    NSDictionary *unregistered_link = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
+        reinterpret_cast<int (*)(void *, void *)>(link_site->wrapper)(
+            master, unregistered);
+    });
+    check(unregistered_link != nil &&
+              [unregistered_link[@"boundary"] isEqual:@"_GfxLinkShader"] &&
+              [[[unregistered_link[@"events"] lastObject][@"reason"] description]
+                  containsString:@"link reached"],
+          c, "an unregistered link header must be refused before layout decoding");
+    NSDictionary *unregistered_layout = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
+        reinterpret_cast<void (*)(void *, void *, const void *)>(
+            layout_site->wrapper)(master, unregistered, unregistered_elements);
+    });
+    check(unregistered_layout != nil &&
+              [unregistered_layout[@"boundary"] isEqual:@"_GfxAddVertexLayout"] &&
+              [[[unregistered_layout[@"events"] lastObject][@"reason"] description]
+                  containsString:@"unregistered"],
+          c, "an unregistered layout header must be refused before header decoding");
+
+    const std::string vertex_text = "vertex-source";
+    const std::string fragment_text = "fragment-source";
+    const std::string engine_line =
+        "in_POSITION|0|0|3|5126|0|0|0|0\n"
+        "in_TEXCOORD%d|0|1|2|5126|12|0|0|0\n";
+    const std::string engine_sha = digest_text(engine_line.data(), engine_line.size());
+    uint8_t positive_record[2 * 0x28] = {};
+    const char *position_name = "in_POSITION";
+    const char *texcoord_name = "in_TEXCOORD%d";
+    std::memcpy(positive_record, &position_name, sizeof position_name);
+    store_u32(positive_record, 8, 0);
+    store_u32(positive_record, 0xc, 0);
+    store_u32(positive_record, 0x10, 3);
+    store_u32(positive_record, 0x14, 5126);
+    store_u32(positive_record, 0x18, 0);
+    store_u32(positive_record, 0x1c, 0);
+    std::memcpy(positive_record + 0x28, &texcoord_name, sizeof texcoord_name);
+    store_u32(positive_record + 0x28, 8, 0);
+    store_u32(positive_record + 0x28, 0xc, 1);
+    store_u32(positive_record + 0x28, 0x10, 2);
+    store_u32(positive_record + 0x28, 0x14, 5126);
+    store_u32(positive_record + 0x28, 0x18, 12);
+    store_u32(positive_record + 0x28, 0x1c, 0);
+    auto make_shader = [&](uint8_t *record) -> uint8_t * {
+        auto *header = static_cast<uint8_t *>(
+            reinterpret_cast<void *(*)(void *)>(create_shader->wrapper)(master));
+        char digest[65] = "";
+        char reason[192] = "";
+        if (eu4_live_metal_shader_add_stage(
+                adapter, header, true,
+                reinterpret_cast<const uint8_t *>(vertex_text.data()),
+                vertex_text.size(), digest, sizeof digest, reason, sizeof reason) !=
+                EU4_OK ||
+            eu4_live_metal_shader_add_stage(
+                adapter, header, false,
+                reinterpret_cast<const uint8_t *>(fragment_text.data()),
+                fragment_text.size(), digest, sizeof digest, reason, sizeof reason) !=
+                EU4_OK) {
+            return nullptr;
+        }
+        std::memcpy(header + 0x10, &record, sizeof record);
+        store_u32(header, 0x18, 2);
+        return header;
+    };
+    PreparedFixture positive = build_prepared_fixture(engine_sha);
+    std::string positive_dir = positive.root.string();
+    void *positive_header = nullptr;
+    NSDictionary *positive_stop = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
+        eu4_live_test_set_prepared(positive_dir.c_str(),
+                                   positive.association_sha.c_str());
+        positive_header = make_shader(positive_record);
+        int linked = reinterpret_cast<int (*)(void *, void *)>(
+            link_site->wrapper)(master, positive_header);
+        check(linked == 1 && read_u32(positive_header, 4) == 1 &&
+                  read_u32(positive_header, 8) == 1 &&
+                  read_u32(positive_header, 0x1c) == 0xffffffffu &&
+                  read_u32(positive_header, 0x34) == 0xffffffffu &&
+                  !eu4_live_metal_shader_ready(adapter, positive_header),
+              c, "the positive prepared association did not admit a shader");
+    });
+    check(positive_stop == nil, c,
+          "the positive prepared admission stopped unexpectedly");
+
+    if (positive_header != nullptr) {
+        NSDictionary *repeat = catch_stop(true, true, true, report_path, [&] {
+            eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                      (__bridge void *)layer);
+            eu4_live_test_set_prepared(positive_dir.c_str(),
+                                       positive.association_sha.c_str());
+            reinterpret_cast<int (*)(void *, void *)>(link_site->wrapper)(
+                master, positive_header);
+        });
+        check(repeat != nil && [repeat[@"boundary"] isEqual:@"_GfxLinkShader"] &&
+                  [[[repeat[@"events"] lastObject][@"reason"] description]
+                      containsString:@"after link"],
+              c, "a repeated prepared link must be refused because it is already linked");
+    }
+    if (positive_header != nullptr) {
+        uint8_t *execution_header = make_shader(positive_record);
+        eu4_live_test_set_fault(5);
+        NSDictionary *execution_stop = catch_stop(true, true, true, report_path, [&] {
+            eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                      (__bridge void *)layer);
+            eu4_live_test_set_prepared(positive_dir.c_str(),
+                                       positive.association_sha.c_str());
+            reinterpret_cast<int (*)(void *, void *)>(link_site->wrapper)(
+                master, execution_header);
+        });
+        eu4_live_test_set_fault(0);
+        check(execution_stop != nil &&
+                  [execution_stop[@"boundary_kind"] isEqual:@"execution_failed"],
+              c, "a backend execution failure must be classified as execution_failed");
+    }
+    std::filesystem::remove_all(positive.root);
+
+    uint8_t negative_record[2 * 0x28] = {};
+    std::memcpy(negative_record, positive_record, sizeof negative_record);
+    uint8_t *negative_header = nullptr;
+    NSDictionary *negative_setup = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
+        negative_header = make_shader(negative_record);
+    });
+    check(negative_setup == nil && negative_header != nullptr, c,
+          "the negative prepared shader setup failed");
+
+    const std::string zeros(64, '0');
+    auto reject_fixture = [&](const PreparedFixture &fixture,
+                              uint8_t *layout_record, const char *what,
+                              const char *reason_text) {
+        std::string directory = fixture.root.string();
+        NSDictionary *stop = catch_stop(true, true, true, report_path, [&] {
+            eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                      (__bridge void *)layer);
+            eu4_live_test_set_prepared(directory.c_str(),
+                                       fixture.association_sha.c_str());
+            std::memcpy(negative_header + 0x10, &layout_record,
+                        sizeof layout_record);
+            reinterpret_cast<int (*)(void *, void *)>(link_site->wrapper)(
+                master, negative_header);
+        });
+        check(stop != nil && [stop[@"boundary"] isEqual:@"_GfxLinkShader"] &&
+                  [[[stop[@"events"] lastObject][@"reason"] description]
+                      containsString:@(reason_text)] &&
+                  read_u32(negative_header, 4) == 0 &&
+                  read_u32(negative_header, 8) == 0 &&
+                  eu4_live_metal_shader_ready(adapter, negative_header),
+              c, what);
+    };
+    PreparedFixture bad_document = build_prepared_fixture(engine_sha, zeros);
+    reject_fixture(bad_document, negative_record,
+                   "a wrong prepared document digest must be refused", "sha256");
+    std::filesystem::remove_all(bad_document.root);
+    PreparedFixture bad_stage = build_prepared_fixture(engine_sha, "", zeros);
+    reject_fixture(bad_stage, negative_record,
+                   "a wrong prepared stage digest must be refused", "disagrees");
+    std::filesystem::remove_all(bad_stage.root);
+    PreparedFixture bad_interface = build_prepared_fixture(zeros);
+    reject_fixture(bad_interface, negative_record,
+                   "a wrong prepared interface digest must be refused",
+                   "no prepared program matches");
+    std::filesystem::remove_all(bad_interface.root);
+    std::memcpy(negative_record, positive_record, sizeof negative_record);
+    PreparedFixture synthetic = build_prepared_fixture(
+        engine_sha, "", "", true, false);
+    reject_fixture(synthetic, negative_record,
+                   "a synthetic association must be refused live", "synthetic");
+    std::filesystem::remove_all(synthetic.root);
+    PreparedFixture duplicate = build_prepared_fixture(
+        engine_sha, "", "", false, true);
+    reject_fixture(duplicate, negative_record,
+                   "a duplicate association must be refused", "duplicates");
+    std::filesystem::remove_all(duplicate.root);
     eu4_live_test_set_state(false, false, false, nullptr);
     gfx_init_teardown(&slot, &init);
     HostAlloc::cur = nullptr;
     std::remove(report_path);
+    if (g_failures == base) pass(c);
+}
+
+void control_shader_registry_and_projection() {
+    const char *c = "shader_registry_and_projection";
+    const int base = g_failures;
+    CAMetalLayer *layer = make_layer();
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = "";
+    check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr, c, "adoption failed");
+    if (adapter == nullptr) return;
+    uint8_t headers[8][0x78] = {};
+    uint32_t slots[8] = {};
+    uint32_t pending = UINT32_MAX;
+    check(eu4_live_metal_reserve_shader(adapter, &pending, reason, sizeof reason) ==
+              EU4_OK && pending == 0,
+          c, "an unpublished reservation must be cancellable");
+    eu4_live_metal_cancel_shader(adapter, pending);
+    pending = UINT32_MAX;
+    check(eu4_live_metal_reserve_shader(adapter, &pending, reason, sizeof reason) ==
+              EU4_OK && pending == 0,
+          c, "a cancelled reservation must be reusable");
+    eu4_live_metal_cancel_shader(adapter, pending);
+    uint32_t slot = 0;
+    check(eu4_live_metal_reserve_shader(adapter, &slot, reason, sizeof reason) == EU4_OK &&
+              slot == 0 && eu4_live_metal_publish_shader(adapter, slot, headers[0],
+                                                          reason, sizeof reason) == EU4_OK,
+          c, "reserve-before-allocate publication failed");
+    uint8_t vertex[] = "vertex-source";
+    uint8_t fragment[] = "fragment-source";
+    char digest[65] = "";
+    check(eu4_live_metal_shader_add_stage(adapter, headers[0], true, vertex,
+                                           sizeof vertex, digest, sizeof digest,
+                                           reason, sizeof reason) == EU4_OK &&
+              digest[0] != 0,
+          c, "vertex stage admission failed");
+    check(eu4_live_metal_shader_add_stage(adapter, headers[0], true, vertex,
+                                           sizeof vertex, digest, sizeof digest,
+                                           reason, sizeof reason) != EU4_OK,
+          c, "a duplicate stage addition must be refused");
+    check(eu4_live_metal_shader_add_stage(adapter, headers[0], false, fragment,
+                                           sizeof fragment, digest, sizeof digest,
+                                           reason, sizeof reason) == EU4_OK,
+          c, "fragment stage admission failed");
+    uint8_t second[0x78] = {};
+    uint32_t second_slot = 0;
+    check(eu4_live_metal_reserve_shader(adapter, &second_slot, reason,
+                                         sizeof reason) == EU4_OK &&
+              eu4_live_metal_publish_shader(adapter, second_slot, second, reason,
+                                             sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_add_stage(adapter, second, true, vertex,
+                                               sizeof vertex, digest,
+                                               sizeof digest, reason,
+                                               sizeof reason) == EU4_OK,
+          c, "second shader reservation failed");
+    check(!eu4_live_metal_shader_ready(adapter, second),
+          c, "link readiness must require both stages");
+    check(eu4_live_metal_shader_add_stage(adapter, second, false, fragment,
+                                           sizeof fragment, digest, sizeof digest,
+                                           reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_ready(adapter, second),
+          c, "second fragment stage admission failed");
+    Eu4MetalProgram invalid = {};
+    uint32_t program = EU4_NO_PROGRAM;
+    eu4_live_test_set_fault(5);
+    check(eu4_live_metal_shader_link(adapter, second, &invalid, &program, reason,
+                                      sizeof reason) != EU4_OK &&
+              eu4_live_metal_shader_ready(adapter, second),
+          c, "failed backend admission must not publish a linked shader");
+    eu4_live_test_set_fault(0);
+    check(eu4_live_metal_shader_link(adapter, second, &invalid, &program, reason,
+                                      sizeof reason) != EU4_OK &&
+              eu4_live_metal_shader_ready(adapter, second),
+          c, "an invalid prepared program must not publish a linked shader");
+
+    for (int i = 2; i < 8; i++) {
+        check(eu4_live_metal_reserve_shader(adapter, &slots[i], reason,
+                                             sizeof reason) == EU4_OK &&
+                  eu4_live_metal_publish_shader(adapter, slots[i], headers[i],
+                                                 reason, sizeof reason) == EU4_OK,
+              c, "bounded shader registry reservation failed");
+    }
+    uint32_t overflow = 0;
+    check(eu4_live_metal_reserve_shader(adapter, &overflow, reason,
+                                         sizeof reason) != EU4_OK,
+          c, "the shader registry must refuse overflow");
+    eu4_live_metal_cancel_shader(adapter, slots[7]);
+    check(eu4_live_metal_reserve_shader(adapter, &overflow, reason,
+                                         sizeof reason) != EU4_OK,
+          c, "a published record cannot be cancelled into a new slot");
+
+    uint8_t texture_header[0x44] = {};
+    uint8_t rgba[16] = {};
+    Eu4TextureLevel level = {};
+    level.width = level.height = 2;
+    level.internal_format = 0x8058u;
+    level.layout = EU4_LAYOUT_BGRA8;
+    level.row_stride = 8;
+    level.data = {rgba, sizeof rgba};
+    Eu4Texture texture = {};
+    texture.target = 0x0de1u;
+    texture.levels = &level;
+    texture.level_count = 1;
+    uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
+    check(eu4_live_metal_create_texture(adapter, texture_header, &texture, false,
+                                         &texture_index, reason, sizeof reason) == EU4_OK &&
+              !eu4_live_metal_texture_is_projected(adapter, texture_header),
+          c, "a single-level texture must not be reported as projected");
+    check(!eu4_live_metal_texture_is_projected(adapter, texture_header),
+          c, "an ordinary texture must remain sampleable storage");
+    eu4_live_metal_shutdown(&adapter);
     if (g_failures == base) pass(c);
 }
 
@@ -1066,6 +1552,7 @@ int main() {
         control_settings_walk();
         control_default_target_and_resource_registries();
         control_engine_resource_creation();
+        control_shader_registry_and_projection();
         control_first_engine_clear_checkpoint();
         control_site_table_guards_and_hardening();
         control_patch_transaction();

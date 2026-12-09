@@ -12,6 +12,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import signal
 import sys
 import time
@@ -63,6 +64,7 @@ def _bounded(name: str, value: int, low: int, high: int) -> int:
 def prepare(out: Path | str, *, executable: Path | str | None = None,
             library: Path | str | None = None, require_target: bool = False,
             metal: bool = False, checkpoint: bool = False,
+            prepared_programs: Path | str | None = None,
             **selectors: int | None) -> dict:
     destination = admit_output(out)
     pinned = target()
@@ -90,6 +92,19 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
             "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
             "selection": selection,
         }
+        if prepared_programs is not None:
+            if not checkpoint:
+                raise CaptureError("a prepared program association requires the checkpoint selection")
+            root = Path(prepared_programs).expanduser().resolve()
+            association = root / "association.json"
+            if not root.is_dir() or not association.is_file():
+                raise CaptureError(f"prepared program root {root} has no association.json")
+            digest = sha256_file(association)
+            _verify_association_closure(root, digest)
+            request["prepared_programs"] = {
+                "directory": str(root),
+                "association_sha256": digest,
+            }
     else:
         if unknown := selectors.keys() - SELECTORS.keys():
             raise CaptureError(f"unknown capture selectors: {sorted(unknown)}")
@@ -107,6 +122,97 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
     with (destination / "request.json").open("x") as file:
         file.write(json.dumps(request, indent=2, sort_keys=True) + "\n")
     return request
+
+
+def _verify_association_closure(root: Path, association_sha256: str) -> dict:
+    """Verify the retained prepared-association executable closure.
+
+    Observation provenance is owned by the research procedure; this check
+    ensures a cold acceptance cannot survive a missing or changed document,
+    stage file or observation report.
+    """
+    root = root.resolve()
+    association_path = root / "association.json"
+    if not association_path.is_file() or \
+            sha256_file(association_path) != association_sha256:
+        raise CaptureError("the prepared association is missing or differs")
+    try:
+        association = json.loads(association_path.read_text())
+    except (OSError, ValueError) as error:
+        raise CaptureError(f"the prepared association is unreadable: {error}") from error
+    if not isinstance(association, dict) or \
+            not _integer(association.get("format_version")) or \
+            association.get("format_version") != 1 or \
+            association.get("synthetic") is not False or \
+            not isinstance(association.get("programs"), list) or \
+            not association["programs"] or len(association["programs"]) > 16:
+        raise CaptureError("the prepared association is not a non-synthetic v1 input")
+
+    def relative(value: object) -> str:
+        if not isinstance(value, str) or not value or Path(value).is_absolute() or \
+                ".." in Path(value).parts:
+            raise CaptureError("a prepared path is not a confined relative file")
+        return value
+    observation = association.get("observation")
+    if not isinstance(observation, dict) or \
+            not isinstance(observation.get("directory"), str) or \
+            not _digest(observation.get("report_sha256")):
+        raise CaptureError("the prepared association has no observation identity")
+    report = Path(observation["directory"]) / "milestone-report.json"
+    if not report.is_file() or sha256_file(report) != observation["report_sha256"]:
+        raise CaptureError("the prepared association observation report differs")
+    seen = set()
+    for entry in association["programs"]:
+        if not isinstance(entry, dict) or \
+                not _digest(entry.get("engine_attributes_sha256")) or \
+                not _digest(entry.get("document_sha256")) or \
+                not _digest(entry.get("vertex_sha256")) or \
+                not _digest(entry.get("fragment_sha256")) or \
+                not _integer(entry.get("storage_uniform_bound")) or \
+                not 0 <= entry["storage_uniform_bound"] <= 6:
+            raise CaptureError("a prepared association entry is invalid")
+        document = admitted_output_file(root / relative(entry.get("artifact")), root)
+        if sha256_file(document) != entry.get("document_sha256"):
+            raise CaptureError("a prepared program document differs")
+        try:
+            program = json.loads(document.read_text())
+        except (OSError, ValueError) as error:
+            raise CaptureError(f"a prepared program document is unreadable: {error}") from error
+        if not isinstance(program, dict) or \
+                not _integer(program.get("format_version")) or \
+                program.get("format_version") != 2:
+            raise CaptureError("a prepared program document is not format 2")
+        stages = program.get("stages")
+        if not isinstance(stages, dict) or not isinstance(stages.get("vertex"), dict) or \
+                not isinstance(stages.get("fragment"), dict):
+            raise CaptureError("a prepared program document is missing a stage")
+        key = (stages["vertex"].get("original_sha256"),
+               stages["fragment"].get("original_sha256"))
+        if key != (entry.get("vertex_sha256"), entry.get("fragment_sha256")) or \
+                key in seen:
+            raise CaptureError("a prepared program stage identity differs or repeats")
+        seen.add(key)
+        for stage in stages.values():
+            if not isinstance(stage, dict) or not _digest(stage.get("original_sha256")) or \
+                    not _digest(stage.get("msl_sha256")):
+                raise CaptureError("a prepared program stage is invalid")
+            source = admitted_output_file(
+                document.parent / relative(stage.get("source")), document.parent)
+            if sha256_file(source) != stage.get("msl_sha256"):
+                raise CaptureError("a prepared program stage byte identity differs")
+        uniforms = program.get("uniforms")
+        if uniforms is None:
+            members = []
+        elif not isinstance(uniforms, dict):
+            raise CaptureError("a prepared uniform declaration is not an object")
+        else:
+            members = uniforms.get("members")
+            if not isinstance(members, list) or not members:
+                raise CaptureError("a prepared uniform member declaration is invalid")
+        if entry.get("storage_uniform_bound") != len(members):
+            raise CaptureError("a prepared storage bound differs from its document")
+    return {"association_sha256": association_sha256,
+            "programs": len(association["programs"])}
 
 
 def load_request(directory: Path | str) -> dict:
@@ -281,6 +387,12 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             if config.get("checkpoint") is not True or \
                     config.get("checkpoint_out_dir") != str(directory):
                 problems.append("metal-live-config.json checkpoint binding differs from the request")
+            prepared = request.get("prepared_programs")
+            if prepared is not None and (
+                    config.get("prepared_programs_dir") != prepared["directory"] or
+                    config.get("prepared_association_sha256") !=
+                    prepared["association_sha256"]):
+                problems.append("metal-live-config.json prepared program binding differs from the request")
         launch = json.loads(admitted_output_file(directory / "launch-receipt.json", directory).read_bytes())
         if not isinstance(launch, dict):
             raise ValueError("launch-receipt.json is not an object")
@@ -361,6 +473,30 @@ def _verify_request(request: dict, problems: list[str], current: bool) -> None:
             problems.append("the request mode is not supported")
         elif not _metal_selection_ok(request.get("selection")):
             problems.append("metal-live request selection is not an admitted initialization or checkpoint selection")
+        prepared = request.get("prepared_programs")
+        if prepared is not None and request.get("selection") != {"checkpoint": True}:
+            problems.append("prepared programs require the checkpoint selection")
+        if prepared is not None:
+            if not isinstance(prepared, dict) or set(prepared) != {
+                    "directory", "association_sha256"} or \
+                    not isinstance(prepared.get("directory"), str) or \
+                    not prepared["directory"] or \
+                    not _digest(prepared.get("association_sha256")):
+                problems.append("the prepared program binding is malformed")
+            else:
+                association = Path(prepared["directory"]) / "association.json"
+                try:
+                    actual = sha256_file(association)
+                except OSError:
+                    actual = None
+                if actual != prepared["association_sha256"]:
+                    problems.append("the prepared association does not match its digest")
+                else:
+                    try:
+                        _verify_association_closure(Path(prepared["directory"]),
+                                                    prepared["association_sha256"])
+                    except (CaptureError, EvidenceError, OSError, ValueError) as error:
+                        problems.append(f"the prepared association closure is invalid: {error}")
         return
     selection = _mapping(request.get("selection"), "request selection", problems)
     if selector_problem := _selection_problem(selection):
@@ -1020,6 +1156,8 @@ def main(argv: list[str] | None = None) -> int:
                                 help="prepare a bounded exclusive-Metal launch request")
     prepare_parser.add_argument("--checkpoint", choices=("clear",),
                                 help="reach the first full default-target clear and retain its checkpoint")
+    prepare_parser.add_argument("--prepared-programs", type=Path,
+                                help="bind a prepared program index to the Metal checkpoint")
     acquire_parser = commands.add_parser("acquire", help="run a prepared request with operator bindings")
     acquire_parser.add_argument("request", type=Path)
     acquire_parser.add_argument("operator", type=json.loads)
@@ -1040,6 +1178,7 @@ def main(argv: list[str] | None = None) -> int:
                              library=arguments.library, require_target=arguments.require_target,
                              metal=arguments.metal,
                              checkpoint=arguments.checkpoint is not None,
+                             prepared_programs=arguments.prepared_programs,
                              **{key: getattr(arguments, key) for key in SELECTORS})
             accepted = True
         elif arguments.command == "acquire":
