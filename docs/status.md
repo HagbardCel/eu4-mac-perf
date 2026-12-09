@@ -78,7 +78,9 @@ Verification at the accepted source commit
 `14cc6b1da9a95a73355032011cf99c6e3010417f`: 151 Python tests ran with 0
 failures and 13 declared skips (unprovisioned Ghidra/JDK and
 platform/toolchain-dependent cases); the native live controls passed on x86-64
-(201 checks) and ARM64 (197 checks). Independent renderer qualification from
+(201 checks), ARM64 (197 checks) and ARM64 AddressSanitizer with
+stack-use-after-return detection (197 checks). Independent renderer
+qualification from
 approved validator `951c4e458d215de36d9179bde7f1209246809abc` returned `pass`,
 `independent: true`, `focused: false`, with all 14 mandatory cases `exact`.
 The receipt is
