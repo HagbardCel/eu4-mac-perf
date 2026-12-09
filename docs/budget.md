@@ -689,16 +689,17 @@ the corrective pass.
 | Live Metal adapter | `renderer/live/metal_live_adapter.{h,mm}` | +355 |
 | Live shim | `renderer/live/eu4_metal_live.mm` | +644 |
 | Process owner and capture protocol | `tools/original_process.py`, `tools/capture.py` | +121 |
-| Native controls and Python tests | `validation/live_host.mm`, `tests/test_live.py` | +484 |
+| Native controls and Python tests | `validation/live_host.mm`, `tests/test_live.py` | +483 |
 | Build and validator closure | `CMakeLists.txt`, `validation/qualify.py` | +4 |
 | **Total** | | **+2,025** |
 
 The resulting census is **44,805 maintained LOC**. E.3b was planned at
 `+330`–`480`; the actual change is **+2,025** and exceeds both the estimate and
 the `500`-line net-change approval threshold in `AGENTS.md` §8. Operator
-approval for this overrun is required and has not been recorded. The
-corrective review pass reduced the initial `+2,050` by **25 net maintained
-lines** through unified texture identity, removal of unreached offscreen target
+approval was granted on 2026-12-09 for this corrected intermediate
+implementation only; it does not approve E.3b as complete or any further
+shader implementation. The corrective review reduced the initial `+2,050` by
+**25 net maintained lines** through unified texture identity, removal of unreached offscreen target
 and causal/omission interfaces, retained `_GfxCreateTexture`, shared
 submission/readback extraction, and test consolidation.
 

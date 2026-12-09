@@ -20,7 +20,7 @@ observation is retained at
 launch receipt SHA-256
 `c11ec3a60c13be3cc9df49a08a04aec01c17981249768309749c6057be61f908`),
 with clean process settlement and settings/display restoration. Cold
-`capture verify --current` reproduces `accepted_continuation`. The third
+`capture verify --current` reproduces `accepted_continuation`. The R6 final
 corrective candidate (`de7114b4…8198149`, linker map `dd70a89f…d7d41a561`) is
 host- and development-qualification-only; no new authentic session was run for
 it, as the third work order did not authorize one. The retained map lists the
