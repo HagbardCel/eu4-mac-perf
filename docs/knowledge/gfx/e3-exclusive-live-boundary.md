@@ -362,11 +362,11 @@ The corrected checkpoint request at
 `$EU4_EVIDENCE_ROOT/research/dsh-metal-616ne228/metal-live` is rejected as
 `checkpoint_not_reached` by both live settlement and cold verification.
 
-The third corrective candidate (`f25eb155…61291e5`) adds the restored BGR24
+The third corrective candidate (`ebdd306d…ddb5580`) adds the restored BGR24
 format predicate, corrected mapping-gap admission and the merged regression
 controls. It has host and development-qualification evidence only; no new
 authentic session was run for it. Its measured linker map is
-`62d17cb9b0f67de62a7375bd7adf8881f7bd08b2f53c399abdd813773afd9ea4`.
+`dd70a89f45d79017b3100989894b207e3bc9c7366cc841f6ba235d1d7d41a561`.
 
 The loading-screen texture descriptor observed at `LoadLoadingScreens` is
 `2048x1536`, format enum `9` (GL_RGB8 / GL_BGR / GL_UNSIGNED_BYTE), one

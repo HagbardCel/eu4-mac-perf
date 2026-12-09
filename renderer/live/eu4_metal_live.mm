@@ -161,8 +161,9 @@ bool range_readable(const void *ptr, size_t size) {
             mach_task_self(), &address, &region, VM_REGION_BASIC_INFO_64,
             reinterpret_cast<vm_region_info_t>(&info), &count, &object);
         if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
-        if (status != KERN_SUCCESS || region == 0 ||
-            (info.protection & VM_PROT_READ) == 0) {
+        if (status != KERN_SUCCESS || address > current || region == 0 ||
+            (info.protection & VM_PROT_READ) == 0 ||
+            region > UINTPTR_MAX - static_cast<uintptr_t>(address)) {
             return false;
         }
         const uintptr_t region_end = static_cast<uintptr_t>(address + region);
@@ -1097,6 +1098,16 @@ void wrapper_initialize_texture(void *handle, void *header,
     // retained _GfxCreateTexture wrapper. CTextureHandler::ReloadTexture also
     // reaches this entry with an existing store; that path is refused once the
     // header is registered rather than silently reinterpreting its contents.
+    if (g_exec_identity_verified) {
+        uint64_t caller = 0;
+        bool in_text = false;
+        char caller_text[96] = "";
+        format_caller(ra, caller_text, sizeof caller_text, &caller, &in_text);
+        if (!in_text || caller != 0x15ec663) {
+            stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
+                    "texture initialization is outside the verified _GfxCreateTexture callsite", ra);
+        }
+    }
     if (header == nullptr) {
         stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
                 "no engine texture header was supplied", ra);
@@ -1268,7 +1279,6 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "canonical clear admission failed", ra);
     }
-    if (!selected) return;
     if (eu4_live_metal_checkpoint_readback(adapter, clear.target, "clear", reason,
                                           sizeof reason) != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",

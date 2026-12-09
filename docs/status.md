@@ -21,7 +21,7 @@ launch receipt SHA-256
 `c11ec3a60c13be3cc9df49a08a04aec01c17981249768309749c6057be61f908`),
 with clean process settlement and settings/display restoration. Cold
 `capture verify --current` reproduces `accepted_continuation`. The third
-corrective candidate (`f25eb155…61291e5`, linker map `62d17cb9…afd9ea4`) is
+corrective candidate (`ebdd306d…ddb5580`, linker map `dd70a89f…d7d41a561`) is
 host- and development-qualification-only; no new authentic session was run for
 it, as the third work order did not authorize one.
 
@@ -42,8 +42,8 @@ a live BGRA8 resource while retaining the engine header fields, sampler-header
 creation, and a narrow `_GfxCreateShader` startup allocation. The original
 `_GfxCreateTexture` wrapper is retained; only its GPU-dependent
 `_GfxInitializeTexture` boundary is replaced. They pass native controls on
-ARM64 (197 checks), x86-64 (201 checks) and ARM64 ASan with
-stack-use-after-return detection (197 checks).
+ARM64 (200 checks), x86-64 (204 checks) and ARM64 ASan with
+stack-use-after-return detection (200 checks).
 
 **Remaining blocker:** the first reached operation is a shader-dependent
 loading-screen effect, not a clear or draw. `_GfxBuildAndAddVertexShader`
@@ -65,9 +65,9 @@ artifacts (`dsh-metal-3a353w7_`, `6spv8jl4`, `tzflkhbv`, `h_m98ule`,
 `t6feeb6e`, `xrlnj04y`, `5deqqbqp`, `nrzrgb39`, `b78j6h_p`, `5fug8bl4`); each is scoped to its own artifact. The E.3a `ca1e129a` acceptance remains scoped
 to its original artifact.
 
-Measured census is **44,788 maintained LOC**, or **+2,008** over the E.3a
+Measured census is **44,804 maintained LOC**, or **+2,024** over the E.3a
 boundary, and exceeds the E.3b `+330`–`480` estimate and the `500` net change
-threshold. The corrective pass reduced the initial +2,050 by 42 net lines; the remaining growth is the mandated format/range admission and checkpoint controls. The [E.3b census](budget.md#stage-e3b-census) records the
+threshold. The corrective pass reduced the initial +2,050 by 26 net lines; the remaining growth is the mandated format/range admission and checkpoint controls. The [E.3b census](budget.md#stage-e3b-census) records the
 responsibility split; operator approval for the overrun remains required, and
 the [budget exception](budget.md#stage-e3a-census) remains open and **not
 granted**. The scope and approval decision is tracked in

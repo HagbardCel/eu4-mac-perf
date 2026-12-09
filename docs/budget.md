@@ -687,22 +687,22 @@ the corrective pass.
 | Engine state and clear translation | `renderer/engine/gfx_state.{hpp,cpp}`, `renderer/engine/gfx_clear.{hpp,cpp}`, `renderer/engine/gfx_init_metal.cpp` | +339 |
 | Shared Metal submission/readback | `renderer/adapter_metal_common.{h,mm}`, `renderer/adapter_metal.mm` | +79 |
 | Live Metal adapter | `renderer/live/metal_live_adapter.{h,mm}` | +355 |
-| Live shim | `renderer/live/eu4_metal_live.mm` | +634 |
+| Live shim | `renderer/live/eu4_metal_live.mm` | +644 |
 | Process owner and capture protocol | `tools/original_process.py`, `tools/capture.py` | +121 |
-| Native controls and Python tests | `validation/live_host.mm`, `tests/test_live.py` | +476 |
+| Native controls and Python tests | `validation/live_host.mm`, `tests/test_live.py` | +482 |
 | Build and validator closure | `CMakeLists.txt`, `validation/qualify.py` | +4 |
-| **Total** | | **+2,008** |
+| **Total** | | **+2,024** |
 
-The resulting census is **44,788 maintained LOC**. E.3b was planned at
-`+330`–`480`; the actual change is **+2,008** and exceeds both the estimate and
+The resulting census is **44,804 maintained LOC**. E.3b was planned at
+`+330`–`480`; the actual change is **+2,024** and exceeds both the estimate and
 the `500`-line net-change approval threshold in `AGENTS.md` §8. Operator
 approval for this overrun is required and has not been recorded. The
-corrective review pass reduced the initial `+2,050` by **42 net maintained
+corrective review pass reduced the initial `+2,050` by **26 net maintained
 lines** through unified texture identity, removal of unreached offscreen target
 and causal/omission interfaces, retained `_GfxCreateTexture`, shared
 submission/readback extraction, and test consolidation.
 
-Test/control growth is `+476`, not the previously reported `+229` or `+365`;
+Test/control growth is `+482`, not the previously reported `+229` or `+365`;
 the earlier table sum omitted test growth. The `44,305` figure was a stale
 duplicate of the pre-correction E.3b census and has been removed. The E.3a
 boundary remains `42,780`.

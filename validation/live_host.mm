@@ -733,14 +733,12 @@ void control_engine_resource_creation() {
     store_u32(image, 0x10, sizeof payload);
     void *image_data = payload;
     std::memcpy(image + 0x18, &image_data, sizeof image_data);
+    uint8_t bad_texture_header[0x44] = {};
     NSDictionary *format_stop = catch_stop(true, true, true, report_path, [&] {
         eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
-        auto *header = static_cast<uint8_t *>(::operator new(0x44));
-        std::memset(header, 0, 0x44);
         reinterpret_cast<void (*)(void *, void *, const void *, const void *,
                                   uint32_t)>(init_tex->wrapper)(
-            master, header, bad_description, image, 1);
-        ::operator delete(header);
+            master, bad_texture_header, bad_description, image, 1);
     });
     check(format_stop != nil &&
               [format_stop[@"boundary"] isEqual:@"_GfxInitializeTexture"] &&
@@ -751,7 +749,7 @@ void control_engine_resource_creation() {
                         PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (mapped != MAP_FAILED) {
         auto *bytes = static_cast<uint8_t *>(mapped);
-        check(mprotect(bytes + page, static_cast<size_t>(page), PROT_NONE) == 0,
+        check(munmap(bytes + page, static_cast<size_t>(page)) == 0,
               c, "cannot create the unmapped-gap control");
         NSDictionary *gap_stop = catch_stop(true, true, true, report_path, [&] {
             eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
@@ -765,7 +763,8 @@ void control_engine_resource_creation() {
               c, "a payload range crossing an unmapped gap must be refused");
         munmap(mapped, static_cast<size_t>(page) * 3);
     }
-    catch_stop(true, true, true, report_path, [&] {
+    NSDictionary *positive_stop = catch_stop(true, true, true, report_path, [&] {
+        eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
         auto create_buffer = reinterpret_cast<void *(*)(void *, const void *,
                                                         uint32_t, uint32_t,
                                                         uint32_t, const char *)>(

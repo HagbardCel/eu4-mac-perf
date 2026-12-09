@@ -287,6 +287,13 @@ class LiveMetalTests(unittest.TestCase):
             self.assertFalse(original_process._checkpoint_evidence(
                 broken, scratch, problems))
             self.assertIn(fragment, " ".join(problems))
+        zero_ops = _checkpoint_fixture(
+            scratch, pid=51515, request_sha256="r" * 64,
+            executable_sha256="e" * 64, library_sha256="l" * 64, ops_executed=0)
+        problems = []
+        self.assertFalse(original_process._checkpoint_evidence(
+            zero_ops, scratch, problems))
+        self.assertIn("operation count", " ".join(problems))
         corrupt = _checkpoint_fixture(
             scratch, pid=51515, request_sha256="r" * 64,
             executable_sha256="e" * 64, library_sha256="l" * 64, corrupt=True)
