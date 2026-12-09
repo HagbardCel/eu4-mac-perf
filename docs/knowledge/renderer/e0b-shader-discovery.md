@@ -129,7 +129,9 @@ The Metal artifact uses ordinary-uniform binding 30 and 144 payload bytes.
 It has no native constant block. This gives
 `load_program_document(..., uniform_bound = 1, ...)` for each of the two
 admitted programs. This is a per-interface ordinary member count. Exact
-array extent and payload validation still apply. Engine CB slot count
+array extent and payload validation still apply. The corrected loading-screen
+path applies the same rule per prepared entry; it does not assume that six
+engine ordinary slots imply six ordinary members. Engine CB slot count
 and native constant blocks are separate quantities. Derive the bound
 for any newly admitted program from its demonstrated interface and
 reuse the existing loader validation.
@@ -225,12 +227,26 @@ The observation is retained at
 `$EU4_EVIDENCE_ROOT/research/dsh-metal-28jo5l6w/metal-live` (report SHA-256
 `05779f44b9fa69843a49e6247bde13513b799efd2f57e544d1c8f3292d20f361`), with
 the exact sources and engine attribute-link records under `shader-0` through
-`shader-6`. Offline translation produced the prepared program index
-`.../prepared-programs/index.json` (SHA-256
-`259a6e62ece71e15a0acd6b6c4d95fd12c166019f57a625e3bf151560eb7df14`). The live
-run binds that index by digest and admits a link only when one prepared
-artifact's stage digests and attribute locations/components match the reached
-engine inputs.
+`shader-6`.
+
+The historical observation produced a v1 prepared index
+(`.../prepared-programs/index.json`, SHA-256
+`259a6e62ece71e15a0acd6b6c4d95fd12c166019f57a625e3bf151560eb7df14`). The
+corrected implementation uses index format 2. Each entry binds the exact
+program document by SHA-256, the observation report/link/stage identities, the
+canonical engine-attribute identity and its own ordinary-uniform member bound.
+The indexed document is read through `eu4_io_read_file` and parsed from those
+verified bytes; the observation closure is built and checked by the maintained
+`tools.capture prepare-shaders` command and its cold verifier. The historical
+v1 index remains scoped to the historical run and is not admitted by the
+corrected verifier. A live link is admitted only for one exact stage/interface
+pair; numeric GL names are never read.
+
+The corrected observation writer hashes the adapter's retained stage copies
+(not the original mutable pointers), requires `NUL`-terminated engine names and
+retains the raw attribute bytes alongside their digest. Observation-only link
+is a diagnostic simulation of link success used to reach the clear; it creates
+no canonical Metal program and is never a rendering checkpoint.
 
 The first effect declares `in_POSITION` (location 0, three supplied
 components), `in_TEXCOORD0` (location 1, two), `in_PDX_COLOR` (location 2,
@@ -247,7 +263,7 @@ an 11-level chain; the incremental backend admits single-level 2-D storage, so
 the live path projects it to its base level and records the projection. No
 operation sampled that resource before the clear.
 
-The accepted checkpoint at `_GfxClear` is an **integration checkpoint**: the
+The historical accepted checkpoint at `_GfxClear` is an **integration checkpoint**: the
 default back buffer is undefined before the clear, no draw was reached, and the
 shader/texture admissions are not causally qualified. Exact draw semantics,
 sampler orientation, mip-chain sampling and causal omission remain open.

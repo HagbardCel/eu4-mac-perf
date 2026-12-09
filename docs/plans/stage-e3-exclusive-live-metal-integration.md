@@ -2,11 +2,12 @@
 
 **Status:** Proposed stage plan; requires explicit operator authorization for implementation and for a bounded live EU4 session under `AGENTS.md` §12 (autonomous experiments permitted within an authorized session and scope; no automatic extension).  
 **Implementation status (2026-12-09):** E.3a is accepted. E.3b's authentic
-integration checkpoint is accepted: the final x86-64 artifact reached the first
-engine-originated clear of the undefined default back buffer through the Metal
-backend after admitting the loading-screen shader path from a digest-bound
-prepared program index. No draw was reached, so causal rendering qualification
-and E.3c presentation remain open. See
+first engine-originated clear was observed at the pre-corrective artifact. The
+R01–R10 corrective implementation is complete at source commit `66ad3bec` with
+independent renderer qualification; its corrected deployment artifact has not
+yet been executed live, so authentic acceptance is pending an authorized
+session. No draw was reached; causal rendering qualification and E.3c
+presentation remain open. See
 [status.md](../status.md#stage-e3b-first-engine-driven-boundary-checkpoint).
 
 The immediate admitted experiment is the **first full clear of the undefined

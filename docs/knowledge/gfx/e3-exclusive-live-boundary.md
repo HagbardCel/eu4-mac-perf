@@ -328,7 +328,7 @@ identities, the reached `_GfxClear` boundary, the canonical operation, the
 target extent, the retained image digest and the pre-operation undefined
 attachments. Host controls exercise the seam on ARM64 and x86-64.
 
-## Authentic E.3b live frontier and accepted checkpoint
+## Authentic E.3b live frontier and historical accepted checkpoint
 
 Operator-authorized bounded sessions under the §12 BetterDisplay procedure
 advanced the exclusive-Metal frontier from the accepted E.3a initialization to
@@ -408,3 +408,12 @@ the clear, no draw was reached, and the shader/texture admissions are not
 causally qualified. The incremental backend projects the 11-level texture to
 its base level; no sampled draw preceded the clear. Exact draw semantics,
 sampler orientation, mip-chain sampling and causal omission remain open.
+
+The corrected implementation at source commit
+`66ad3bec0cf41bba4768d05e81e6daa8fc41f46e` supersedes this deployment for
+implementation acceptance. Its x86-64 artifact
+`5ff7627a1fc65d45238d2f9bd813ae5907beba66f7515181f35fc361fcca7131` has not
+been executed live; the observation above remains scoped to the pre-corrective
+artifact and v1 index. The corrected verifier requires v2 document/observation
+provenance and does not re-admit the historical index. Authentic acceptance of
+the corrected artifact is pending an authorized bounded session.
