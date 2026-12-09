@@ -798,34 +798,36 @@ temporarily accepted the consolidation plan and interim residual on
 
 ## Stage E.3b T01–T11 corrective census
 
-Measured at source commit `6f98e9f79d3ce67604c65a794ef4e308136f41c6`, after the
-T09 adapter-ownership relocation and authentic consolidated checkpoint.
+Measured at source commit `9ca942ebf8ad13ff6353392c349a605c33fefbf5`, after the
+U01–U10 narrow corrective. The accepted authentic artifact remains
+`ab7cf76b`/`jf2potu8`; the final candidate `b74c43d2` is not live-confirmed.
 
 | Responsibility | Files | Net |
 | --- | --- | ---: |
-| Retained live shader runtime, layout/name matching and texture transaction | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +932 |
+| Retained live shader runtime, layout/name matching and texture transaction | `renderer/live/eu4_metal_live.mm`, `renderer/live/metal_live_adapter.{h,mm}`, `renderer/live/eu4_metal_live.h` | +962 |
 | Native positive/negative prepared-admission and lifecycle controls | `validation/live_host.mm` | +431 |
 | Association closure verifier and prepared binding | `tools/capture.py` | +185 |
 | Python closure controls | `tests/test_capture.py` | +79 |
 | Shared helpers | `tools/original_process.py` | +4 |
-| **Total** | | **+1,631** |
+| **Total** | | **+1,675** |
 
-The resulting census is **46,436 maintained LOC**, **382 more** than the
+The resulting census is **46,480 maintained LOC**, **426 more** than the
 previous consolidation (`46,054`):
 
-| T01–T11/T09 addition | Net |
+| T01–T11/T09/U addition | Net |
 | --- | ---: |
-| Native positive/negative prepared-admission controls | +216 |
-| Association closure verifier and tests | +148 |
-| Runtime corrections and adapter ownership | +18 |
-| **Corrective subtotal** | **+382** |
+| Native positive/negative admission controls | +227 |
+| Association closure verifier and tests | +151 |
+| Runtime, adapter ownership, layout/match and final controls | +48 |
+| **Corrective subtotal** | **+426** |
 
-The review's **+500** target remains missed by **1,131 lines**. The added
-positive-path and closure controls were required by T03/T08; T09 is resolved.
-No L17–L24 net saving was achieved. The authentic run at
-`dsh-metal-jf2potu8` accepted the clear but does not approve a merge, E.3c or
-the residual overrun. The operator temporarily accepted the consolidation and
-interim residual; this census does not treat the overrun as finally approved.
+The review's **+500** target remains missed by **1,175 lines**. The added
+controls and ownership work were required by T01–T11/T09/U01–U10; no L17–L24
+net saving was achieved. The accepted authentic run at `dsh-metal-jf2potu8`
+applies to `ab7cf76b`; the final candidate `b74c43d2` changes native code and
+has no inherited authentic acceptance. The operator temporarily accepted the
+consolidation and interim residual; this census does not treat the overrun as
+finally approved.
 
 Independent qualification of candidate `4b50654a` with approved validator
 `951c4e45` passed all 14 mandatory cases (`independent: true`, `focused:

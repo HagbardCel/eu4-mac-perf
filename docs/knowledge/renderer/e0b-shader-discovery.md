@@ -234,12 +234,15 @@ The historical observation produced a v1 prepared index
 `259a6e62ece71e15a0acd6b6c4d95fd12c166019f57a625e3bf151560eb7df14`). That
 index remains scoped to the historical run. The consolidated implementation
 retires the maintained observation/preparation/verification pipeline: there is
-no maintained shader observation writer, `prepare_shaders` builder or prepared
-closure verifier in this repository. Discovery, interface investigation,
-translation and evidence preparation are research-workbench/agent
-responsibilities. The historical observation cannot feed the runtime prepared
-association without a fresh diagnostic observation; the corrected authentic
-checkpoint is pending.
+no maintained shader observation writer or `prepare_shaders` builder. A minimal
+`tools.capture._verify_association_closure` verifies the prepared executable
+closure. The historical observation was reused through a retained research
+script to build the prepared association; run `dsh-metal-jf2potu8` matched its
+stage and engine-interface identities and accepted `_GfxClear`. The research
+receipt (`e3b-consolidated-association/research-receipt.json`, SHA-256
+`5507e17a…`) records the joins. A fresh observation was not required for this
+loading-screen clear; shader translation semantics and draw execution remain
+unqualified.
 
 The runtime consumes only a digest-bound prepared association: the exact
 program document, stage identities, the checked engine-interface identity and
@@ -323,16 +326,16 @@ bound, not a claim about the original uniform interface.
 | --- | --- | --- | --- | --- |
 | 1 | Authorized live startup | Temporary agent-generated Add/Link instrumentation (retained with the research evidence) | Exact vertex/fragment bytes, layout records, reached identities | Stop at first unsupported boundary; retain request/library identities |
 | 2 | Retained stage + interface bytes | Existing `tools.shader_translate.translate_program` API or translator CLI | Individual version-2 `program-N/program.json` and MSL files | Translator refusal is terminal; no retry policy in maintained source |
-| 3 | Program document, observation report | Temporary research script retained with evidence | `association.json` (schema above) | Exact semantic attribute names; no declaration-order assumption; `synthetic: false` |
+| 3 | Program document, observation report | Retained research script (`build_association.py`, SHA-256 `ba2bbdd5…`) | `association.json` (schema above) | Source names retained in the document; engine raw names/ location-components ABI; `synthetic: false` |
 | 4 | Prepared root | `python3.14 -m tools.capture prepare --metal --checkpoint clear --prepared-programs <root> --out <request>` | Bound checkpoint request | Association closure verifier runs; missing/changed document, MSL or report refuses |
 | 5 | Authorized bounded session | `python3.14 -m tools.capture acquire <request> '<operator-binding>'`, then `verify --current` | Authentic checkpoint receipt | Only operator-authorized; cold closure required |
 
 The native prepared-admission controls construct the same association shape with
-a synthetic program document and exercise the production seam (positive
-admission, wrong document/stage/interface/name, duplicate and synthetic
-refusal). The historical observation does not contain the corrected association
-evidence; a fresh diagnostic observation is required, and historical evidence
-is never rewritten.
+a synthetic program document and exercise **structural admission** (positive
+admission, wrong document/stage/interface, duplicate and synthetic refusal).
+They do not compile a Metal pipeline or execute a draw. The historical evidence
+is never rewritten; its use is recorded in the research receipt and the
+authentic `dsh-metal-jf2potu8` confirmation.
 
 ## Verification and remaining boundary
 
