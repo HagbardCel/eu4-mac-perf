@@ -8,7 +8,7 @@ changes, budget increases, acceptance-policy changes, session extension and
 promotion require explicit approval
 ([AGENTS.md](../../AGENTS.md#authorization-envelope)).
 
-**Baseline:** `origin/redevelopment` at `eeafd46e`, census **46,624**. The
+**Baseline:** `origin/redevelopment` at `7327d712` (PR #356), census **49,830**. The
 preserved Metal-live acceptance and its limits are in
 [status.md](../status.md#a0-baseline-and-autonomous-reconstruction-preparation-2026-12-09).
 The permanent loop and O/G/M definitions are in
@@ -30,16 +30,17 @@ CLIs; there are no separate `eu4_*` binaries.
 | `eu4_inspect` | both | — |
 | `eu4_capture` | original-live and Metal-live candidate | per-run artifact closure (A1) |
 | `eu4_qualify` | independent regression corpus | not a live correspondence authority (A3) |
-| `eu4_trace` | original-live and candidate-live | observes an installed replacement (A3a) |
-| `eu4_live_compare` | two retained traces | minimal A3a differential; authentic O/G correspondence established (L3), Metal absent |
+| `eu4_trace` | original-live, reconstructed-GL and exclusive-Metal | observes an installed replacement in all three configurations (A3a) |
+| `eu4_live_compare` | two retained traces | authentic O/G, O/M and G/M correspondence established (L5); one pairwise contract |
 | `eu4_function_compare` | two functions | development diagnostic; not the trusted owner |
 
 `eu4_capture` has been dispatched through the bounded native session (A1).
-`eu4_trace` and `eu4_live_compare` have not: their request and admission paths
-are exercised by controls only, and the first G session must establish that
-`tools/trace.py` observes the installed replacement with correct provenance.
-No separate observation emitter was added; the existing observer and
-`native-function-observation/v3` carry the candidate records.
+`eu4_trace` and `eu4_live_compare` have since been dispatched through the
+bounded native session for O, G and M; the first G session established that
+`tools/trace.py` observes the installed replacement with correct provenance,
+and the Metal extension reuses the same observer and
+`native-function-observation/v3` records. No separate observation emitter was
+added.
 
 ## A1 — Autonomous live execution
 
@@ -175,14 +176,14 @@ O/G differential: the reconstructed entry ran in authentic EU4 (dispatch to the
 admitted snapshot observed), the clean candidate matched the original exactly, a
 deliberate conversion defect was detected as `divergent`, and the restored
 candidate matched exactly again (acceptance **L3**; retained record
-`research/a2a-authentic-20261210/`). The Metal observation path is still absent,
-so L4/L5 and the complete O/G/M cycle remain open. The change is **+2,208**
+`research/a2a-authentic-20261210/`). The Metal observation path is now implemented and exercised for the
+same function (see A3a below); the complete O/G/M cycle reaches **L5**. The
+change is **+2,208**
 maintained lines (**+1,115** enabling, **+1,093** tests and controls) against
-47,622, and its trusted observation-admission extension is still unapproved; see
-[status.md](../status.md#a2a-minimal-live-reconstructed-opengl-2026-12-10) and
-[budget.md](../budget.md#a2a-live-reconstructed-opengl-census). Metal observation
-is a stated prerequisite rather than an implemented mode. A2b is unchanged and
-remains deferred.
+47,622; its trusted observation-admission extension is approved in
+[knowledge/a2a-integration-authorization.md](../knowledge/a2a-integration-authorization.md).
+Metal observation is implemented and exercised for the same function (A3a).
+A2b is unchanged and remains deferred.
 
 **Budget.** A2a +80…+160 enabling, +30…+60 tests. A2b +250…+500 enabling,
 +80…+150 tests; it is a new execution configuration and is approved only with
@@ -263,11 +264,14 @@ session guard). The real observer is exercised against a native host in Release
 and Debug, and one composed offline control now runs the real producer for O and
 G, the real retained admission and the real comparator over the unmodified
 retained output (`exact`, with a mutated effect `divergent`, a null return
-`divergent` and a missing payload `incomplete`). It has not been exercised
-against an authentic O/G pair in one authorized bounded session (`exact`,
-`divergent` for a deliberate conversion defect, `exact` after restore); the
-observer/admission change still requires explicit approval before the result is
-relied on for scientific acceptance.
+`divergent` and a missing payload `incomplete`). It has since been exercised
+through the native DSH route: authentic O/G (`exact`), O/M and G/M (`exact` for
+the clean cycle), a meaningful temporary M defect (`divergent` in both pairs)
+and byte-identical restoration (`exact` again). The Metal extension is recorded
+in [status.md](../status.md#a3a-completion--first-autonomous-ogm-cycle-2026-12-10),
+authorized in
+[knowledge/metal-function-observation-authorization.md](../knowledge/metal-function-observation-authorization.md),
+and the L5 claim has the applicable independent qualification gate.
 
 **A3b — live rendering differential.** Extend the shared observation manifest
 (input identity, operation, target, prior attachment, selected readback,
@@ -275,8 +279,10 @@ producer chain) and run admission before comparison. Develop it **jointly with
 A2b** for the first reached rendering-affecting capability; neither is a
 general prerequisite for the first function-level cycle.
 
-**Budget.** A3a +40…+100 enabling, +30…+60 tests. A3b +200…+400 enabling,
-+80…+150 tests, approved jointly with A2b.
+**Budget.** A3a's measured extension is **+177 enabling** and **+150 tests**
+(+327 total) against 49,830; the estimate was +40…+100 and +30…+60. The measured
+allocation is in [budget.md](../budget.md#a3a-metal-function-observation-census).
+A3b +200…+400 enabling, +80…+150 tests, approved jointly with A2b.
 
 ## Execution order
 

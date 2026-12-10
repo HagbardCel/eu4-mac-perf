@@ -58,8 +58,14 @@ interface. A live adapter constructs typed state and supplies backend-owned
 resources directly.
 
 Live functional equivalence and independent regression qualification are
-distinct requirements. A live O/G or O/M result establishes equivalence only
-within its established correspondence scope. Independent regression
+distinct requirements. One function-observation adapter (`tools/trace.py`)
+observes all three configurations, and one pairwise contract
+(`validation/function_compare.py`) evaluates O/G, O/M and G/M; a reconstructed
+GL reference is admitted only against the exclusive-Metal candidate. An M
+observation requires admitted exclusive-Metal initialization evidence in
+addition to the observed replacement dispatch, so a breakpoint inside a
+candidate dylib is not by itself migration evidence. A live O/G or O/M result
+establishes equivalence only within its established correspondence scope. Independent regression
 qualification remains necessary where applicable and is not replaced by live
 equivalence; conversely, the offline qualification corpus does not establish
 live equivalence.

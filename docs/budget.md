@@ -1085,10 +1085,45 @@ surfaced.
 
 **Authorization.** The A2a work order described the allocation as a design
 target, not an approved exception, and the change exceeds the 200-net-enabling
-threshold and the 500-net-total threshold. **The operator approved the +2,208
-growth, of the trusted observation-admission change, or of the exception request
-is recorded here.** The approval requested after the authentic O/G cycle and
-all localized corrections is the **exact measured final implementation**:
-**+2,208** total (**+1,115** enabling, **+1,093** tests and controls), without
-unused headroom, recorded in
+threshold and the 500-net-total threshold. The operator approved the **exact
+measured final implementation** — **+2,208** total (**+1,115** enabling,
+**+1,093** tests and controls), without unused headroom — after the authentic
+O/G cycle and all localized corrections, as recorded in
 [knowledge/a2a-integration-authorization.md](knowledge/a2a-integration-authorization.md).
+
+
+## A3a Metal function observation census
+
+**Baseline:** `redevelopment` at `7327d712` (integrated PR #356), **49,830**
+maintained physical lines. The measured working tree after the A3a extension is
+**50,157**, net **+327**.
+
+| Responsibility | Files | Net |
+| --- | --- | ---: |
+| Enabling — Metal replacement identity | `renderer/live/eu4_metal_live.mm` | +9 |
+| Enabling — trace configuration and admission | `tools/trace.py` | +128 |
+| Enabling — pairwise role admission | `validation/function_compare.py` | +31 |
+| Enabling — DSH mode dispatch | `dsh/plugin/tools.js` | +9 |
+| Tests — composed M producer and controls | `tests/test_trace.py` | +93 |
+| Tests — G/M role controls | `tests/test_function_differential.py` | +26 |
+| Tests — exported symbol control | `tests/test_live.py` | +5 |
+| Tests — three-mode DSH dispatch | `dsh/plugin/tests/integration.test.js` | +26 |
+| **Total** | | **+327** |
+
+Split: **+177 enabling**, **+150 tests**. Documentation and retained evidence
+are outside the census.
+
+**Budget reconciliation.** The work order proposed +305 total with no more than
++185 enabling. Enabling is eight lines under that cap; tests exceed the 65–120
+estimate by 30 and the total exceeds +305 by 22, placing the change in the
++305–500 justification band. The cause is the required refusal matrix for the
+new configuration — wrong mode/role, configuration digest, report identity,
+PID, initialization state, prohibited GL and contradictory terminal state —
+plus the composed M producer and the G/M role controls. No unrelated growth,
+duplicate framework or second comparator was added; the existing trace,
+candidate, process, comparison and DSH owners carry the capability. The
+scientific acceptance and the retry/defect evidence do not relax exactness:
+only the existing five unwritten-byte exclusions remain.
+
+The source is at `bba84cda` (*feat/metal-function-observation*); the documentation
+commit that records the result adds no maintained source.

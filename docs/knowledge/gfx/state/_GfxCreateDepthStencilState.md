@@ -93,3 +93,34 @@ configuration, evidence tier, candidate artifact identity, clean settlement and
 restoration), and the reconstructed observation must have been taken in the
 admitted module with the patched original entry independently resolved to the
 observed replacement address.
+
+## Exclusive-Metal observation identity (2026-12-10)
+
+The live Metal shim installs the same canonical reconstruction at `0x15e9d61`.
+The replacement keeps one body — active-master check, descriptor-range check,
+registered ownership, allocation and `gfx_create_depth_state` — and is exported
+as `eu4_metal_live_create_depth_stencil_state` (`extern "C"`, default
+visibility); the patch inventory points at that exact entry. The observer
+resolves the exported symbol in the admitted x86-64 dylib and independently
+decodes the installed original entry to the observed address, so an
+unmodified-original invocation in a Metal-enabled process is not accepted as M
+evidence.
+
+The Metal acquisition derives the maintained `eu4-metal-live/v1` configuration
+from the admitted snapshot, the pinned executable and an acquisition-confined
+report path. Admission requires the native report's pid, configuration digest,
+executable and library identities, `after_init` status, `init_succeeded`,
+`handoff_verified`, `context_active`, the pinned initialization witness, and
+the `shim_installed`→`window_created`→`handoff_ok`→`init_success` order with no
+prohibited-GL, invariant, premature-stop or shutdown state. A debugger-directed
+stop at the constructor is not a rendering shutdown or checkpoint.
+
+The first authentic cycle reached **L5** for this function: clean O/G, O/M and
+G/M are `exact`; a temporary truncated descriptor-copy defect is `divergent` in
+both Metal pairs; the byte-identical restored artifact is `exact` again; and the
+approved independent validator passes. The preferred `compare_function →
+kGLAlways` defect is unusable as an M control because the admitted start-up
+descriptor is identical to the pinned default and the mutation aborts the
+initialization witness before an admitted observation. The campaign record is
+`$EU4_EVIDENCE_ROOT/research/a3a-authentic-20261210/`; the acceptance statement
+and limits are in [status.md](../../../status.md#a3a-completion--first-autonomous-ogm-cycle-2026-12-10).

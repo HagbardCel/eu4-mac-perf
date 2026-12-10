@@ -375,10 +375,9 @@ defect.
 **Acceptance level: L3.** The reconstructed G entry executed inside authentic
 EU4 (the patched entry resolves to the admitted snapshot and the observed
 frame is that replacement), and trusted live O/G correspondence with exact
-consequential effects is established for `_GfxCreateDepthStencilState`. L4/L5
-require the Metal observation path and are not claimed. This is the first
-authentic O/G differential of the reconstruction methodology; it is not yet the
-complete O/G/M A4 cycle.
+consequential effects is established for `_GfxCreateDepthStencilState`. This
+was the first authentic O/G differential of the reconstruction methodology; the
+Metal extension and the complete O/G/M A4 cycle are recorded below (L5).
 
 **Operational findings from the session.** The authenticated observer surfaced
 two real integration defects that the native controls could not: a JSON-encoded
@@ -418,12 +417,10 @@ missing lifecycle receipt after launch, and the budget conversion.
 
 ### Deferred scope
 
-Metal-live **function observation** is not implemented. The `eu4_trace` mode
-enumeration is `gl` and `gl-live`; a Metal observation needs the maintained
-Metal launch configuration and an exported wrapper identity for the observer, so
-it is reported as a bounded prerequisite rather than claimed. O/G is the
-immediate scope; O/M and G/M remain blocked on that prerequisite. A2b and A3b
-are unchanged and deferred.
+Metal-live **function observation** is implemented and exercised for
+`_GfxCreateDepthStencilState`; the `eu4_trace` mode enumeration is `gl`,
+`gl-live` and `metal-live`. It is not a general Metal wrapper observer. O/M and
+G/M are established for the depth-state capability. A2b/A3b remain deferred.
 
 ### Outstanding approvals
 
@@ -436,12 +433,16 @@ are unchanged and deferred.
    [knowledge/a2a-integration-authorization.md](knowledge/a2a-integration-authorization.md); see
    [budget.md](budget.md#a2a-live-reconstructed-opengl-census).
 2. **Trusted observation admission.** The observer admission, the retained
-   acquisition record and the A3a differential are a trusted-boundary change.
-   Implemented and controlled, **not approved**.
-3. **Scientific acceptance and integration.** The authentic O/G experiment has
-   been performed and its retained evidence cold-verifies; what remains is the
-   operator's acceptance of the trusted observation boundary and approval to
-   integrate. The complete O/G/M cycle is not claimed (L3).
+   acquisition record and the A3a differential were approved for the L3 O/G
+   scope in
+   [knowledge/a2a-integration-authorization.md](knowledge/a2a-integration-authorization.md).
+   The Metal extension is covered by
+   [knowledge/metal-function-observation-authorization.md](knowledge/metal-function-observation-authorization.md).
+3. **Scientific acceptance and integration.** The authentic O/G result (L3) is
+   preserved. The complete O/G/M cycle reaches **L5** under the Metal
+   authorization; see
+   [A3a completion](#a3a-completion--first-autonomous-ogm-cycle-2026-12-10).
+   Integration of this branch remains an operator decision.
 
 ### Pre-existing native flake
 
@@ -454,9 +455,9 @@ rerun passes.
 
 ### Limitations
 
-- No live G execution and no O/G/M evidence; object lifetime through the
-  original consumer and destroy path remains established statically and by the
-  native ABI control only, not by an authentic continuation.
+- Object lifetime through the original consumer and destroy path remains
+  established statically and by the native ABI control only, not by an
+  authentic continuation in this CPU-side cycle.
 - The original observation uses a symbol-name breakpoint whose resolved address
   is verified against the declared RVA; the replacement path uses the exact
   resolved entry. The post-load gate is the executable's `main`; that the
@@ -468,9 +469,138 @@ rerun passes.
   shared runner; whether debugserver and the debuggee further inherit them is
   not demonstrated. The existing-game refusal and PID-based emergency cleanup
   remain the compensating mechanisms, as in A1.
-- The Metal function-observation path is absent rather than unexercised.
+- The Metal function-observation path is exercised only for
+  `_GfxCreateDepthStencilState`; it is not a general Metal wrapper observer.
 - Historical original-only trace documents remain admissible for their existing
   diagnostic uses; they are not elevated to the trusted correspondence scope.
+
+## A3a completion — first autonomous O/G/M cycle (2026-12-10)
+
+**Acceptance level: L5.** The reconstructed `_GfxCreateDepthStencilState`
+executed in authentic original, reconstructed-GL and exclusive-Metal EU4; all
+three clean correspondences are `exact`, a meaningful temporary reconstruction
+defect was detected as `divergent` in both Metal pairs, the restored artifact
+re-established `exact`, and the approved validator returned an independent
+**pass**. The O/G L3 result is preserved; this section supersedes the A2a
+"Metal absent" limitation.
+
+### Implementation
+
+The maintained function-observation route now has three admitted modes:
+`gl` (O), `gl-live` (G, from `--live-candidate-gl`) and `metal-live` (M, from
+the operator-bound evolving `--live-candidate-metal`). The Metal path reuses the
+existing exclusive-Metal launch configuration and native report rather than
+adding a second process-control or observation mechanism:
+
+- `renderer/live/eu4_metal_live.mm` keeps one wrapper body for the depth-state
+  replacement and gives it a stable exported identity,
+  `eu4_metal_live_create_depth_stencil_state`, which the patch inventory
+  installs at `0x15e9d61`; the active-master, descriptor and ownership checks,
+  the caller capture and the shared `gfx_create_depth_state` semantics are
+  unchanged.
+- `tools/trace.py` derives the one `eu4-metal-live/v1` configuration from the
+  admitted snapshot, executable and acquisition-confined report path, retains
+  the config and report with the acquisition, and re-admits them with identity,
+  milestone order, active context and initialization-witness checks.
+- `validation/function_compare.py` admits a reconstructed-GL reference only
+  against the exclusive-Metal candidate; this is the same depth-state contract,
+  not a Metal-specific comparator. Three ordinary receipts establish O/G/M.
+- `dsh/plugin/tools.js` forwards the mode-selected operator candidate and never
+  inherits the rendering capture candidate into O or G.
+
+### Verification
+
+| Control | Result |
+| --- | --- |
+| x86-64 and ARM64 native hosts | build and pass |
+| Exported Metal replacement identity | the dylib exports `eu4_metal_live_create_depth_stencil_state` and the `0x15e9d61` inventory row resolves to it |
+| Composed producer for O, G and M | real request construction, snapshot admission, Metal config/report retention, cold admission and comparison; M report/role/configuration mutations are refused |
+| Python suite | 203 tests, 4 skipped, 0 failures |
+| DSH integration | 13/13, including the three-mode dispatch and Metal-candidate refusal |
+| Development self-test | not substituted for independent qualification |
+
+### Authentic campaign
+
+Two bounded native DSH windows ran the maintained tools with the established
+operator binding; the first ended after the restored M acquisition and the
+second (shorter) window completed the fallback defect and qualification.
+Combined acquisition and qualification wall time remained within the 45-minute
+envelope; the split is an operational DSH continuation limitation, not a
+different scientific scope.
+
+| Step | Evidence |
+| --- | --- |
+| O | `dsh-trace-q_lwhbsd`; request `224d4aae…`, observation `e9e76a4b…`; caller `CGraphics::InitGfx` return `0x149aed6` |
+| G | `dsh-trace-4a140cx7`; artifact `79aab6b4…`, module UUID `1C32D865-BDA6-34E2-9702-2E1FC6BD7C10`; request `4ecc7605…`, observation `b9434e1b…` |
+| G attempt refused | `dsh-trace-4epwpwdi` observed the other `InitGfx` callsite `0x149aef4`; the pair was `incomparable` and was retried, not coerced |
+| M clean | `dsh-trace-a9pmmr7o`; artifact `e01ca99e…`, module UUID `41FB95D2-ED42-387E-AB26-CBC735F0BD6E`; report `initialized`, `context_active`, zero GL/invariant counters; request `9376b5f2…`, observation `9e62486b…` |
+| M defect (preferred mutation) | `dsh-trace-aydx15dh`; `compare_function → kGLAlways` failed the unchanged initialization witness before an admitted observation; retained, not compared |
+| M defect (used) | `dsh-trace-zoflx2a2`; truncated descriptor copy (`0x28 → 0x24` bytes), artifact `0295119b…`; request `cc79a46d…`, observation `65e28c57…` |
+| M restored | `dsh-trace-lnv13sj4` (post-defect) and `dsh-trace-5ido7sci`; artifact byte-identical `e01ca99e…`; O/M and G/M `exact` |
+
+Cold re-admission from the trusted checkout reproduced all seven required
+dispositions:
+
+| Pair | Disposition |
+| --- | --- |
+| clean O/G | `exact` |
+| clean O/M | `exact` |
+| clean G/M | `exact` |
+| defective O/M | `divergent` — descriptor copy missing; object byte `0x48` `0x07`→`0x00` |
+| defective G/M | `divergent` — same findings |
+| restored O/M | `exact` |
+| restored G/M | `exact` |
+
+### Defect choice
+
+The previously established `compare_function → kGLAlways` mutation is the
+preferred control, but the admitted start-up depth descriptor is byte-identical
+to the pinned default. The Metal initialization witness validates those first
+`0x24` effect bytes, so the mutation aborted initialization before the
+constructor returned; the retained acquisition was refused rather than
+weakened. The used defect truncates the descriptor copy at object offset
+`+0x24`, which is outside the initialization snapshot and inside the compared
+consequential contract. It is a meaningful reconstruction defect, required no
+admission or initialization change, and was detected in both Metal pairs.
+
+### Independent qualification
+
+`eu4_qualify` from the approved validator `951c4e45…` at the clean candidate
+`bba84cda…` returned **verdict pass**, `independent: true`, 14/14 cases
+`exact`; receipt
+`$EU4_EVIDENCE_ROOT/qualification/dsh-1796941951164-5547cfd1/qualification.json`
+(sha256 `382b4db8…`). This is independent qualification, not the development
+self-test.
+
+### Retained evidence
+
+The campaign record is
+`$EU4_EVIDENCE_ROOT/research/a3a-authentic-20261210/`: `identities.json`, both
+launch tasks and the launcher description, both DSH session logs, the
+qualification receipt and `verification/` with all seven cold re-admissions.
+The trusted integration revision is `bba84cda…`; the approved validator is
+`951c4e45…`. The exact per-file source census is in
+[budget.md](budget.md#a3a-metal-function-observation-census).
+
+### Scope and limitations
+
+- This establishes reconstructed CPU-side depth-state creation in exclusive
+  Metal. It does not establish Metal rendering output equivalence, GPU
+  application of the depth state, downstream object lifetime through the
+  original consumer/destroy path, or general Metal wrapper observation.
+- The M report is written at initialization and the debugger-directed stop is
+  not a rendering shutdown or checkpoint; only the initialization-boundary
+  evidence is claimed.
+- The first G attempt observed the other `InitGfx` callsite and was
+  `incomparable`; identical selectors can reach either callsite, so
+  correspondence must be checked and a retry performed rather than normalized.
+- The first M defect attempt hit a transient LLDB step-out boundary and was
+  refused; the identical request succeeded on retry. Both outcomes are
+  retained.
+- The campaign used two DSH launcher windows because the first round ended
+  before the continuation was armed; the second completed the fallback defect
+  and qualification. The bounded-session continuation limitation is
+  operational, not a scientific substitution.
 
 ## Stage E.3b first engine-driven boundary checkpoint
 
@@ -1563,8 +1693,9 @@ report SHA-256. Historical receipts are provenance, not current authority.
   operator-authorized bounded tools: six `_GfxSetConstantBuffer` observations and
   an authentic-original differential are retained. Continuous rendering
   acquisition has an exact authentic offscreen result and diagnostic
-  consecutive-frame evidence. Executable menu-frame and startup acquisition,
-  live `_Gfx*` integration and the live three-way differential remain open.
+  consecutive-frame evidence. The function-level O/G/M differential for
+  `_GfxCreateDepthStencilState` is established (L5); executable menu-frame and
+  startup acquisition and live rendering `_Gfx*` integration remain open.
 - The complete authentic menu frame is not currently replayable: the corrected
   array-prefix admission refuses seven draws pending proof of equivalent
   inactivity of the already observed original interface tail. The historical 25-pixel Metal and 18,603-pixel GL results are
@@ -1583,9 +1714,9 @@ report SHA-256. Historical receipts are provenance, not current authority.
   engine-object lifetime management, general engine layout and shader coverage,
   complete authentic frame execution through the seam, and live Metal
   performance measurements remain open for subsequent stages.
-- Any source change beyond the qualified `0032129b` revision (except
-  documentation-only closure updates) requires a new reviewed validator
-  revision and aggregate qualification run.
+- Any source change beyond the qualified revision (except documentation-only
+  closure updates) requires a new reviewed validator revision and aggregate
+  qualification run; the current approved validator is `951c4e45`.
 
 ### Open workbench and live integration boundaries
 
@@ -1593,10 +1724,11 @@ report SHA-256. Historical receipts are provenance, not current authority.
   menu frames remains open.
 - No incremental clear and no general dynamic program or target creation.
 - No authentic continuous menu-frame or startup acquisition.
-- No live `_Gfx*` hook integration or live three-way original/OpenGL/Metal
-  differential.
-- No autonomous migration session occurred, and no new development package is
-  authorized.
+- Live rendering `_GfxDraw` hook integration and a rendering three-way
+  original/OpenGL/Metal differential remain open; the function-level O/G/M
+  cycle is established for `_GfxCreateDepthStencilState`.
+- One bounded autonomous O/G/M campaign occurred; no further development
+  package is authorized.
 - Ordinary common/backend preflight refusals are nonterminal and leave a valid
   context usable. Failures during native preparation may be terminal; some
   unsupported vertex-binding allocation conditions are discovered during

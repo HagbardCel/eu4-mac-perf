@@ -35,3 +35,24 @@ separate pre-authorization document.
 - Relaxing any correspondence, exactness or qualification requirement, or
   adding tolerances or ignored bytes.
 - Extending the session deadline or per-experiment limit.
+
+## Result (2026-12-10)
+
+The extension and one authentic campaign were executed. The first bounded
+window acquired clean O/G/M and restored M, then ended before the continuation
+was armed; a second bounded window (28-minute configured limit) completed the
+fallback defect and independent qualification. Combined acquisition and
+qualification wall time remained within the 45-minute envelope. The campaign
+reached **L5**: clean O/G, O/M and G/M `exact`; a meaningful temporary M defect
+`divergent` in both pairs; the byte-identical restored artifact `exact` again;
+and the approved validator returned `pass` at `bba84cda` under `951c4e45`.
+Evidence: `$EU4_EVIDENCE_ROOT/research/a3a-authentic-20261210/`.
+
+The measured maintained growth is **+327** lines (**+177** enabling, **+150**
+tests) against 49,830. Enabling is within the +185 cap; the total is 22 lines
+above the proposed +305 target and is reported for operator acceptance in
+[budget.md](../budget.md#a3a-metal-function-observation-census). The
+acquisition used the recorded scope; no acceptance rule was relaxed.
+
+**Not authorized by this record:** merging the branch; the PR remains open for
+operator review.
