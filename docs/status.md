@@ -521,7 +521,7 @@ adding a second process-control or observation mechanism:
 | x86-64 and ARM64 native hosts | build and pass |
 | Exported Metal replacement identity | the dylib exports `eu4_metal_live_create_depth_stencil_state` and the `0x15e9d61` inventory row resolves to it |
 | Composed producer for O, G and M | real request construction, snapshot admission, Metal config/report retention, cold admission and comparison; M scope, report, role and configuration mutations are refused |
-| Corrected admission | clean O/G/M re-admitted and all seven dispositions reproduced from `9656d916` (`verification-corrected/`) |
+| Corrected admission | clean O/G/M re-admitted and all seven dispositions reproduced from `bcba2c3a` (`verification-final/`) |
 | Python suite | 202 tests, 4 skipped, 0 failures |
 | DSH integration | 13/13, including the three-mode dispatch and Metal-candidate refusal |
 | Development self-test | not substituted for independent qualification |
@@ -576,10 +576,10 @@ admission or initialization change, and was detected in both Metal pairs.
 ### Independent qualification
 
 `eu4_qualify` from the approved validator `951c4e45…` at the corrected clean
-candidate `9656d916…` returned **verdict pass**, `independent: true`, 14/14 cases
+candidate `232ed1c0…` returned **verdict pass**, `independent: true`, 14/14 cases
 `exact`; receipt
-`$EU4_EVIDENCE_ROOT/qualification/dsh-corr-1796943522/qualification.json`
-(sha256 `85d6b77c…`), retained in the campaign record as `qualification.json`.
+`$EU4_EVIDENCE_ROOT/qualification/dsh-final3-1796943973/qualification.json`
+(sha256 `79705501…`), retained in the campaign record as `qualification.json`.
 The earlier `bba84cda` receipt is retained separately. This is independent
 qualification, not the development self-test.
 

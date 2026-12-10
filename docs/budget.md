@@ -1095,13 +1095,13 @@ O/G cycle and all localized corrections, as recorded in
 ## A3a Metal function observation census
 
 **Baseline:** `redevelopment` at `7327d712` (integrated PR #356), **49,830**
-maintained physical lines. The corrected A3a implementation (`9656d916`) is
-**50,230**, net **+400**.
+maintained physical lines. The corrected A3a implementation (`bcba2c3a`) is
+**50,231**, net **+401**.
 
 | Responsibility | Files | Net |
 | --- | --- | ---: |
 | Enabling — Metal replacement identity | `renderer/live/eu4_metal_live.mm` | +9 |
-| Enabling — trace configuration and admission | `tools/trace.py` | +163 |
+| Enabling — trace configuration and admission | `tools/trace.py` | +164 |
 | Enabling — pairwise role admission | `validation/function_compare.py` | +25 |
 | Enabling — shared report identity | `tools/original_process.py` | +11 |
 | Enabling — DSH mode dispatch | `dsh/plugin/tools.js` | +9 |
@@ -1109,16 +1109,16 @@ maintained physical lines. The corrected A3a implementation (`9656d916`) is
 | Tests — G/M pair and tier controls | `tests/test_function_differential.py` | +30 |
 | Tests — exported symbol control | `tests/test_live.py` | +5 |
 | Tests — three-mode DSH dispatch | `dsh/plugin/tests/integration.test.js` | +26 |
-| **Total** | | **+400** |
+| **Total** | | **+401** |
 
-Split: **+217 enabling**, **+183 tests**. Documentation and retained evidence
+Split: **+218 enabling**, **+183 tests**. Documentation and retained evidence
 are outside the census.
 
 ### Corrective pass
 
 The pre-correction implementation (`bba84cda`) measured **+327** (**+177**
-enabling, **+150** tests). The W01–W06 corrective pass measured **+73** net
-(**+40** enabling, **+33** tests) at `9656d916`, after 56 lines of consolidation
+enabling, **+150** tests). The W01–W06 corrective pass measured **+74** net
+(**+41** enabling, **+33** tests) at `bcba2c3a`, after 56 lines of consolidation
 from the first corrective draft: the immediate Metal report path was removed,
 the retained admission now hashes/parses/evaluates one document, the duplicate
 G/M artifact branch was merged, the candidate-tier fallback and same-acquisition
@@ -1135,5 +1135,5 @@ and the refusal matrix were not weakened to meet the earlier estimate. The
 scientific acceptance and retry/defect evidence do not relax exactness: only the
 existing five unwritten-byte exclusions remain.
 
-The source is at `9656d916` (*feat/metal-function-observation*); the documentation
+The source is at `bcba2c3a` (*feat/metal-function-observation*); the final documentation head is `232ed1c0`; the documentation
 commit that records the result adds no maintained source.

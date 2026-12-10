@@ -285,8 +285,8 @@ general prerequisite for the first function-level cycle.
 **Budget.** The original A3a estimate was +40…+100 enabling and +30…+60 tests.
 The separate Metal-extension work order proposed +95…+185 enabling and
 +65…+120 tests (target +220, upper +305). The pre-correction implementation
-measured +177/+150 (+327); the W01–W06 corrective pass measured +217/+183
-(+400 total). The measured allocation and the deviation are in
+measured +177/+150 (+327); the W01–W06 corrective pass measured +218/+183
+(+401 total). The measured allocation and the deviation are in
 [budget.md](../budget.md#a3a-metal-function-observation-census). A3b +200…+400
 enabling, +80…+150 tests, approved jointly with A2b.
 

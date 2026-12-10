@@ -29,10 +29,10 @@ retrospective reconciliation for the completed bounded work:
 1. **Scope and trusted boundary.** The `metal-live` function-observation
    extension, its retained admission and the G/M comparison pair are accepted
    retrospectively, conditional on W01–W06 being applied and re-verified. They
-   are now applied in `9656d916`.
-2. **Source budget.** The measured implementation is **+400** maintained lines
-   (**+217 enabling**, **+183 tests**) against 49,830. The pre-correction
-   implementation was +327. The correction adds **+73** net after 56 lines of
+   are now applied in `bcba2c3a`.
+2. **Source budget.** The measured implementation is **+401** maintained lines
+   (**+218 enabling**, **+183 tests**) against 49,830. The pre-correction
+   implementation was +327. The correction adds **+74** net after 56 lines of
    consolidation, and enabling is 32 lines above the work order's +185 cap.
    This is recorded as the final measured exception, not as prior approval of
    the proposed +305 allocation; see
@@ -43,7 +43,7 @@ retrospective reconciliation for the completed bounded work:
    independently. The campaign was not pre-authorized; the exception is
    retrospective.
 4. **Independent qualification.** The corrected implementation is re-qualified
-   at `9656d916` by the approved validator `951c4e45`: `pass`, independent,
+   at `232ed1c0` by the approved validator `951c4e45`: `pass`, independent,
    14/14 `exact`. The earlier `bba84cda` qualification is retained.
 
 This record does **not** claim prior authorization for the original execution,
