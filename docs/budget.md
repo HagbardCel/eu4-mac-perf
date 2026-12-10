@@ -873,3 +873,108 @@ qualification.json`, SHA-256
 operator approved the +2,025 LOC exception for this corrected intermediate
 implementation only; it does not approve E.3b as complete or further shader
 implementation.
+
+## A0 baseline and reuse / retirement audit
+
+Measured at the integrated baseline `eeafd46e` (PR #353 merge). The census uses
+the unchanged grouped definition in
+[Reproducing the census](#reproducing-the-census); no accounting methodology
+changed. The census was rerun on `eeafd46e` and on the A0 candidate; every
+responsibility row is identical and both runs total 46,624. The rows sum to the
+reported total.
+
+| Responsibility | LOC |
+| --- | ---: |
+| Canonical workload contract | 3,692 |
+| OpenGL backend | 1,917 |
+| Metal backend | 4,432 |
+| Engine reconstruction | 1,661 |
+| Acquisition, adapters and replay | 6,025 |
+| Independent qualification | 5,868 |
+| Static reverse engineering | 2,611 |
+| Shader translation | 1,303 |
+| Native agent integration | 1,036 |
+| Shared enabling primitives | 2,457 |
+| Build and configuration | 201 |
+| Live execution and patching (`renderer/live/`) | 3,616 |
+| Tests | 11,805 |
+| **Maintained total** | **46,624** |
+
+This total reconciles with the approved E.3b implementation (46,584) plus the
+40 verification-only W01/W02 lines. **The +40 acknowledgment is not recorded
+as an explicit operator approval** (see
+[status.md](status.md#a0-baseline-and-autonomous-reconstruction-preparation-2026-12-09));
+it remains outstanding. A0 itself adds **0 net maintained LOC**: it changes
+documentation only, and this section is outside the census.
+
+### Separate measurements (do not conflate)
+
+These are physical source-line counts, not compiled binary size, executed
+instructions or runtime complexity. Transiently included headers are not
+separately attributed, so each closure figure is a source-file lower bound.
+
+| Scope | Measurement | Identity |
+| --- | --- | --- |
+| Maintained repository source | **46,624** physical LOC; 46,624 is the grouped census above | `eeafd46e` working tree |
+| Candidate qualification source closure | **9,118** physical LOC over the 15 `ALLOWLIST` files; the validator materialises them from the immutable candidate commit | `5aa9c4b1` / receipt `05ba2fbf…` |
+| Trusted qualification source closure | **6,849** physical LOC over the 10 validator source files named by the case recipes; the validator owns these files in its own checkout | `951c4e45` |
+| Live deployment source and linker closure | **10,722** physical LOC over the 9 `EU4_LIVE_SOURCES` build files (`renderer/live/*`, `adapter_metal_common.mm`, `gfx_init_metal.cpp`, `gfx_state.cpp`, `gfx_clear.cpp`, `metal/backend.mm`, `workload.mm`); the linker map excludes the finite replay path | `31fbbc9b` / `cab464ad…` |
+| Historical source excluded from maintained execution | **248,508** physical LOC over 622 census-matched source files in the pinned tree (1,907 tracked files in total), using the same extension regex and excluding `docs/`; not built, imported or executed | `23e8b99c` |
+
+The repository total is not the deployed runtime total; the qualification
+closure is not the candidate tree; and the historical figure is not a measure
+of current capability.
+
+### Reuse and retirement findings
+
+Measured means counted from the current tree; provisional means estimated from
+function boundaries and not yet implemented. Moving source between files is not
+a saving. No unique scientific control, negative control or the independently
+qualified OpenGL reference is a retirement candidate.
+
+| Finding | Source paths / symbols | Class | Est. net | Future work package | Verification required |
+| --- | --- | --- | ---: | --- | --- |
+| Dead shader-digest accessor: defined, not declared, no caller (the U09 note claimed it removed) | `renderer/live/metal_live_adapter.mm` `eu4_live_metal_shader_digest` | Safe, independent | −6 (measured) | A1 contraction | arm64/x86-64 build; native live controls; no behavioural change |
+| Duplicate engine state-header sizes/offsets and clear-window literals | `renderer/engine/gfx_state.hpp` vs `gfx_init_metal.hpp`; literals in `renderer/live/eu4_metal_live.mm`; `gfx_clear.cpp` vs `gfx_init_metal.hpp` | Safe, independent | −8…−12 (provisional) | A1 or A2a | Native controls; prepared-admission controls; no artifact-identity change claimed |
+| Duplicated capture/Metal-live launch prologue | `tools/original_process.py` `run_capture` vs `run_metal_live` | Naturally resolved while changing A1 binding | −10…−15 (provisional) | A1 | Process-owner lifecycle, settings/display restoration and cancellation controls |
+| Stale U09 status sentence | `docs/status.md` U09 | Documentation correction | 0 | A0 (done) | Documentation review |
+
+The total identified contraction is **24–33 LOC of potential saving, of which
+only the six-line dead accessor is directly measured**; the state-offset and
+launch-prologue figures are provisional. None has been implemented during A0.
+
+**Not savings:** the JS `OPERATIONS` list in `dsh/plugin/tools.js` and the
+Python CLI choices in `tools/research.py` are separate interfaces in different
+languages; two declarative lines are preferable to schema generation or a
+cross-language loader. Repeated observation-identity admission between
+`tools/function_differential.py` and `tools/trace.py` may be distinct admission
+layers across a trust boundary; investigate before removing, and do not count
+it as a saving now.
+
+The larger historical contraction candidates are **not** savings: the
+historical Metal frame replay (7,115 lines), entry-harness table and shadow
+renderer were already replaced, and restoring them would duplicate the current
+backend. They are retired in
+[knowledge/historical_coverage.md](knowledge/historical_coverage.md#c-metal).
+
+No contraction found in `renderer/adapter_metal_common.mm` versus
+`renderer/adapter_metal.mm`: program-document parsing, submission and readback
+were already consolidated in PR #353. `tools/capture.py`'s Python association
+checker and the native association admission are deliberately separate
+implementations across a trust boundary, not duplication.
+
+### Priority
+
+- **Required before autonomous execution:** per-run candidate admission with an
+  immutable snapshot (A1); trusted correspondence admission (A3).
+- **Required before live OpenGL reconstruction:** the minimal CPU-side live
+  replacement (A2a) and its function differential (A3a).
+- **Naturally resolved while making the necessary changes:** launch-prologue
+  consolidation (A1).
+- **Safe independent contraction:** dead accessor, state-offset duplication.
+- **Later / speculative:** compressed-texture expansion, resolve and
+  presentation until a reached authentic boundary demands them.
+
+The provisional A1–A3 ranges and their scientific/enabling/test split are in
+[the handover plan](plans/autonomous-reconstruction-handover.md#provisional-budget);
+they are not approved by A0. The E.3a exception remains outstanding.

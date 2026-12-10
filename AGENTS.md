@@ -20,6 +20,27 @@ Reconstructed OpenGL is authoritative only within its independently qualified sc
 
 Production Metal must not depend on OpenGL/Metal interoperability.
 
+### Reconstruction loop
+
+The permanent order of work is:
+
+1. Investigate the original EU4 behaviour.
+2. Reconstruct the function or capability in OpenGL.
+3. Establish functional equivalence in an authentic live EU4 run using reconstructed OpenGL.
+4. Implement or reuse the corresponding Metal capability.
+5. Establish correctness in an authentic live EU4 run using exclusive Metal.
+6. Retain differential evidence and protect existing capabilities through independent regression qualification.
+7. Advance autonomously to the next load-bearing capability.
+
+The three execution configurations are O (original EU4 and original OpenGL),
+G (authentic EU4 with selected reconstructed OpenGL functions) and M (authentic
+EU4 with exclusive reconstructed Metal). Live reconstructed OpenGL may use
+narrowly scoped hybrid substitution, but a replaced function must not delegate
+the behaviour it claims to have reconstructed to the original implementation,
+and compatible ownership must be demonstrated. The detailed architecture and
+handover order are in [docs/architecture.md](docs/architecture.md) and
+[docs/plans/autonomous-reconstruction-handover.md](docs/plans/autonomous-reconstruction-handover.md).
+
 The purpose of this repository is scientific progress and a maintainable renderer, not the development of infrastructure for its own sake.
 
 ## 2. Simplicity is a functional requirement
@@ -362,6 +383,20 @@ Preserve cancellation and practical worker cleanup. Do not claim lifecycle guara
 Autonomous live acquisition is an intended permanent workbench capability. Live EU4 launch or capture requires an operator-authorized bounded session, but within that session the agent conducts the permitted experiments without requesting individual launch authorization. This policy does not itself authorize starting a session.
 
 Operational contract: provision with `dsh/provision.sh` and start one bounded window with `python3.14 dsh/run.py --workspace <linked-worktree> --validator <clean-checkout> --validator-commit <approved-sha>`. The native tools invoke the existing CLIs; `eu4_replay` is development execution, not qualification. Deadline, checkpoint, cancellation and containment limits are in [dsh/README.md](dsh/README.md).
+
+### Authorization envelope
+
+One recorded operator authorization covers a bounded reconstruction envelope: the approved scientific scope, permitted execution configurations, session deadline and aggregate source budget. Within that envelope the agent selects, investigates, implements, runs permitted experiments, compares observations and records scoped results for individual capabilities without requesting per-capability or per-launch approval.
+
+Explicit operator approval remains required to:
+
+- change trusted infrastructure (validator revision, admission boundaries, process owner, launch or sandbox policy);
+- exceed the approved aggregate source budget, or introduce a new maintained execution model or enabling subsystem;
+- relax a scientific acceptance criterion or introduce nonzero tolerance;
+- extend the authorized session beyond its recorded deadline;
+- promote or merge an accepted candidate under the existing integration policy.
+
+Selecting the next load-bearing capability and recording a scoped result are autonomous decisions, not approval events. A candidate declaring its own goal complete is still not a qualification decision.
 
 ## 13. Knowledge and documentation
 

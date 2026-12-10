@@ -1,5 +1,13 @@
 # Stage E.3 — Exclusive Live Metal Integration (E.3a / E.3b / E.3c)
 
+**A0 ownership note (2026-12-09):** E.3 remains the functional and scientific
+milestone described here. Development ownership follows
+[the autonomous reconstruction handover](autonomous-reconstruction-handover.md).
+E.3c presentation is a **demand-driven functional milestone**, not an obligatory
+A2/A3 infrastructure deliverable: it is reached when a reconstructed capability
+requires presentation. The accepted E.3b integration clear and all outstanding
+acceptance requirements are unchanged.
+
 **Status:** Proposed stage plan; requires explicit operator authorization for implementation and for a bounded live EU4 session under `AGENTS.md` §12 (autonomous experiments permitted within an authorized session and scope; no automatic extension).  
 **Implementation status (2026-12-09):** E.3a is accepted. E.3b's authentic
 first engine-originated clear was observed at the pre-corrective artifact, and

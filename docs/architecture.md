@@ -2,6 +2,61 @@
 
 One canonical owner per responsibility. Nothing else is authorised to implement the same semantics.
 
+## Reconstruction methodology
+
+There is **one original executable oracle** and **one reconstructed
+engine-semantics implementation**, executed in three configurations:
+
+| Configuration | Meaning |
+| --- | --- |
+| **O** | Authentic EU4 with original OpenGL rendering and trusted observation instrumentation. |
+| **G** | Authentic EU4 with selected reconstructed OpenGL graphics functions. |
+| **M** | Authentic EU4 with exclusive reconstructed Metal execution. No OpenGL fallback or interoperation. |
+
+For every load-bearing capability the permanent loop is:
+
+1. Investigate the original EU4 behaviour.
+2. Reconstruct the function or capability in OpenGL.
+3. Establish functional equivalence in an authentic live EU4 run using
+   reconstructed OpenGL (O against G).
+4. Implement or reuse the corresponding Metal capability.
+5. Establish correctness in an authentic live EU4 run using exclusive Metal
+   (O against M, and G against M where applicable).
+6. Retain differential evidence and protect existing capabilities through
+   independent regression qualification.
+7. Advance autonomously to the next load-bearing capability.
+
+Authentic observations of the running original executable remain the primary
+authority. Offline replay, emulation and static analysis support investigation
+and regression testing; they do not establish live equivalence on their own.
+A capability is claimed only within the tier that actually demonstrated it.
+
+Live reconstructed OpenGL may initially use narrowly scoped hybrid
+substitution: some `_Gfx*` functions are replaced while others still delegate to
+the original. A replaced function must not delegate the behaviour it claims to
+have reconstructed to the original implementation, and compatible context,
+resource and presentation ownership must be demonstrated. Replacement is
+scoped to the reached engine boundary, never selected by a case identity, scene
+or expected image.
+
+**O executes the pinned original EU4 graphics implementation** and supplies
+authoritative observations. **G and M share reconstructed engine semantics** and
+the applicable canonical rendering contract: G executes through the maintained
+OpenGL backend, and M executes through the maintained Metal backend. The three
+configurations share scientific observation, process ownership and comparison
+tooling where applicable; they do not share a renderer implementation. They
+differ in context creation, resource acquisition, presentation, synchronization
+and observation. The serialized workload remains an interchange artifact for
+offline replay; it is not the live rendering interface. A live adapter
+constructs typed state and supplies backend-owned resources directly.
+
+Live functional equivalence and independent regression qualification are
+distinct requirements. A live O/G or O/M result establishes equivalence only
+within its established correspondence scope. Independent regression
+qualification remains necessary where applicable and is not replaced by live
+equivalence; conversely, the offline qualification corpus does not establish
+live equivalence.
+
 ## Owners
 
 | Responsibility                       | Owner                |
@@ -12,6 +67,10 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 | Metal persistent resources, ordered execution and pipeline construction | `renderer/metal/backend.mm` |
 | Incremental seed admission and runtime allocation lifecycle | `renderer/gl/backend.c`, `renderer/metal/backend.mm`, `eu4_workload_admit_seed`/`eu4_workload_admit_texture` in `renderer/workload.mm` |
 | Context, submission and readback     | `renderer/adapter_*.mm` |
+| Live execution configurations, replacement tables and patching | `renderer/live/` |
+| Live process ownership, settings and display isolation | `tools/original_process.py` (with the operator-pinned `automation/gfx_display.py` procedure) |
+| Autonomous session, continuation and tool dispatch | DSH runtime; `dsh/` supplies only the bound session and CLI mappings |
+| Observation comparison               | `tools/compare.py`, `validation/function_compare.py` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
 | Offline shader translation           | `tools/shader_translate.py` |
@@ -26,7 +85,9 @@ One canonical owner per responsibility. Nothing else is authorised to implement 
 2. **Typed native workload** — in-memory descriptors and byte views (`renderer/workload.h`), shared by both backends.
 3. **Backend resources** — GL objects or Metal textures, buffers and pipelines, owned by the backend that created them.
 
-The serialized layer never becomes the renderer's execution interface. A future live adapter constructs typed state and supplies backend-owned resources directly; it does not serialize engine state to disk and does not reconstruct a fake process.
+The serialized layer never becomes the renderer's execution interface. A live
+adapter constructs typed state and supplies backend-owned resources directly; it
+does not serialize engine state to disk and does not reconstruct a fake process.
 
 The typed workload has exactly one form: resource tables (buffers, textures,
 programs, targets) and an ordered array of draw, clear and buffer-update
@@ -260,6 +321,14 @@ The current implementation covers a strict subset of that contract, recorded in
 and independently qualified; everything else is listed as unimplemented rather
 than approximated. New functionality is introduced because a demonstrated
 requirement needs it, not because the contract lists it.
+
+Missing capabilities are developed in the order in
+[the autonomous reconstruction handover](plans/autonomous-reconstruction-handover.md):
+execution infrastructure (A1), live reconstructed OpenGL (A2), live O/G/M
+differential (A3), an autonomous pilot (A4) and systematic expansion (A5).
+E.3b, E.3c, E.4 and Phase F remain the functional and scientific milestones they
+describe; A1–A5 change their development ownership and ordering, not their
+acceptance requirements.
 
 ## Native agent integration
 
