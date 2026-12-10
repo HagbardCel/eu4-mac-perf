@@ -726,7 +726,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
 
             gl_request = scratch / "req-misclassified"
             capture.prepare(gl_request, executable=exe, library=output, mode=4)
-            with self.assertRaisesRegex(capture.CaptureError, "prepared library differs"):
+            with self.assertRaisesRegex(capture.CaptureError, "library"):
                 capture._acquire(gl_request, operator)
             unknown = scratch / "req-unknown"
             unknown.mkdir()
@@ -750,6 +750,52 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                                             "closed during artifact preparation"):
                     capture._acquire(cancel_request, operator)
             self.assertEqual(_display.prepare_windowed_settings.call_count, settings_calls)
+            self.assertEqual(runner.call_count, 2)
+
+            orphan = scratch / "orphan-admission"
+            (orphan / "metal-live").mkdir(parents=True)
+            (orphan / "artifacts").mkdir()
+            shutil.copyfile(snapshot_a, orphan / "artifacts/libeu4-metal-live.dylib")
+            orphan_request = json.loads((raw_a / "request.json").read_text())
+            orphan_request["library"]["path"] = str(
+                orphan / "artifacts/libeu4-metal-live.dylib")
+            orphan_bytes = (json.dumps(orphan_request, indent=2, sort_keys=True) + "\n").encode()
+            (orphan / "metal-live/request.json").write_bytes(orphan_bytes)
+            problems = []
+            capture._verify_admission(orphan / "metal-live", orphan_request,
+                                      sha256_bytes(orphan_bytes), problems)
+            self.assertTrue(any("admission record is missing" in problem
+                                for problem in problems))
+
+            malformed = scratch / "req-array"
+            malformed.mkdir()
+            (malformed / "request.json").write_text("[]")
+            with self.assertRaisesRegex(capture.CaptureError, "not an object"):
+                capture._acquire(malformed, operator)
+            malformed_library = scratch / "req-bad-library"
+            malformed_library.mkdir()
+            (malformed_library / "request.json").write_text(json.dumps(
+                {**request, "library": []}, indent=2, sort_keys=True) + "\n")
+            with self.assertRaisesRegex(capture.CaptureError, "library"):
+                capture._acquire(malformed_library, operator)
+
+            output.write_bytes(b"candidate-copy-error")
+            error_request = scratch / "req-copy-error"
+            capture.prepare(error_request, executable=exe, library=output, metal=True)
+            real_root = capture._retained_root
+            roots: list[Path] = []
+
+            def tracked_root(*args, **kwargs):
+                value = real_root(*args, **kwargs)
+                roots.append(value)
+                return value
+
+            with mock.patch.object(capture, "_retained_root", side_effect=tracked_root), \
+                    mock.patch.object(capture.shutil, "copyfile",
+                                      side_effect=OSError("copy failed")):
+                with self.assertRaises(OSError):
+                    capture._acquire(error_request, operator)
+            self.assertTrue(roots and not roots[0].exists())
             self.assertEqual(runner.call_count, 2)
 
             output.write_bytes(b"candidate-d")
@@ -789,11 +835,12 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
 
     def test_candidate_dependency_policy(self):
         capture._dependency_closure(
-            ["@rpath/libeu4-metal-live.dylib",
-             "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+            ["/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
              "/usr/lib/libSystem.B.dylib"], "libeu4-metal-live.dylib")
-        with self.assertRaisesRegex(capture.CaptureError, "unadmitted executable dependency"):
-            capture._dependency_closure(["/tmp/evil.dylib"], "libeu4-metal-live.dylib")
+        for dependency in ("/tmp/evil.dylib", "@rpath/evil.dylib"):
+            with self.assertRaisesRegex(capture.CaptureError,
+                                        "unadmitted executable dependency"):
+                capture._dependency_closure([dependency], "libeu4-metal-live.dylib")
 
     def test_research_destination_is_protected(self):
         scratch = support.scratch(self, prefix="metal-research-",
@@ -839,15 +886,14 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         program = association_root / "program-0"
         program.mkdir(parents=True)
         msl = b"// msl\n"
-        (program / "vertex.metal").write_bytes(msl)
-        (program / "fragment.metal").write_bytes(msl)
+        (program / "shared.metal").write_bytes(msl)
         document = {
             "format_version": 2,
             "stages": {
-                "vertex": {"source": "vertex.metal", "entry_point": "vertex_main",
+                "vertex": {"source": "shared.metal", "entry_point": "vertex_main",
                            "original_sha256": sha256_bytes(b"vertex-source"),
                            "msl_sha256": sha256_bytes(msl)},
-                "fragment": {"source": "fragment.metal", "entry_point": "fragment_main",
+                "fragment": {"source": "shared.metal", "entry_point": "fragment_main",
                              "original_sha256": sha256_bytes(b"fragment-source"),
                              "msl_sha256": sha256_bytes(msl)},
             },
@@ -885,7 +931,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         root.mkdir()
         with (mock.patch.object(capture, "evidence_root", return_value=evidence),
               mock.patch.object(capture, "_verify_dependencies")):
-            effective, _bytes, admission = capture._candidate_snapshot(
+            effective, effective_bytes, admission = capture._candidate_snapshot(
                 prepared, binding, submitted, root)
         retained = Path(effective["prepared_programs"]["directory"])
         self.assertEqual(effective["prepared_programs"]["association_sha256"], association_sha)
@@ -916,28 +962,47 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             "directory": str(external_observation),
             "report_sha256": sha256_file(external_observation / "milestone-report.json")}
         (external_association / "association.json").write_text(json.dumps(document))
+        external_request = {
+            **prepared, "prepared_programs": {
+                "directory": str(external_association),
+                "association_sha256": sha256_file(external_association / "association.json")}}
         with mock.patch.object(capture, "evidence_root", return_value=evidence):
             with self.assertRaisesRegex(capture.CaptureError, "not retained evidence"):
-                capture._admit_prepared(
-                    {"directory": str(external_association),
-                     "association_sha256": sha256_file(external_association / "association.json")},
-                    binding, evidence)
+                capture._retain_prepared(external_request, binding, evidence, scratch / "external-acq")
 
-        (program / "vertex.metal").write_bytes(b"mutated")
+        self.assertTrue((retained / "program-0/shared.metal").is_file())
+        raw = root / "metal-live"
+        raw.mkdir()
+        (raw / "request.json").write_bytes(effective_bytes)
+        (root / "submitted-request.json").write_bytes(submitted)
+        (root / "artifact-admission.json").write_text(json.dumps(admission))
+        problems = []
+        capture._verify_admission(raw, effective, sha256_bytes(effective_bytes), problems)
+        self.assertFalse(problems)
+        changed = json.loads((root / "artifact-admission.json").read_text())
+        changed["prepared_programs"]["association_sha256"] = "0" * 64
+        (root / "artifact-admission.json").write_text(json.dumps(changed))
+        problems = []
+        capture._verify_admission(raw, effective, sha256_bytes(effective_bytes), problems)
+        self.assertTrue(any("prepared association" in problem for problem in problems))
+        (program / "shared.metal").write_bytes(b"mutated")
         with self.assertRaises(capture.CaptureError):
             capture._verify_association_closure(association_root, association_sha)
+        capture._verify_association_closure(retained, association_sha)
+        shutil.rmtree(association_root)
         capture._verify_association_closure(retained, association_sha)
         problems = []
         capture._verify_request(effective, problems, current=False)
         self.assertFalse(problems)
 
         external = scratch / "external-association"
-        shutil.copytree(association_root, external)
+        shutil.copytree(reused_root, external)
+        external_request = {
+            **prepared, "prepared_programs": {
+                "directory": str(external), "association_sha256": association_sha}}
         with mock.patch.object(capture, "evidence_root", return_value=evidence):
             with self.assertRaisesRegex(capture.CaptureError, "not authorized"):
-                capture._admit_prepared({"directory": str(external),
-                                         "association_sha256": association_sha},
-                                        binding, evidence)
+                capture._retain_prepared(external_request, binding, evidence, scratch / "external-acq")
 
 
 if __name__ == "__main__":

@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "docs/knowledge/target.json"
 DSH, PROFILE, GIT = "0.2.2-rc.5", "eu4", "/usr/bin/git"
 PATCH, PLUGIN = ROOT / "dsh/profile/cordis.patch.yml", ROOT / "dsh/plugin"
-HEADLESS_PATCH = ROOT / "dsh/profile/cordis.headless.patch.yml"
 SHA, ENV = re.compile(r"[0-9a-f]{40}"), os.environ
 GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                "-c", "commit.gpgSign=false"]
@@ -187,10 +186,10 @@ def admit(paths: dict, args) -> dict:
 
 
 def headless_binding(paths: dict) -> Path:
-    """Render the tracked headless overlay with the trusted plugin path."""
+    """Render the one tracked policy with the trusted plugin path."""
     target = paths["home"] / "state/headless.patch.yml"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(HEADLESS_PATCH.read_text().replace(
+    target.write_text(PATCH.read_text().replace(
         "'@eu4/dsh'", json.dumps(str(PLUGIN / "index.js"))))
     return target
 
@@ -204,9 +203,13 @@ def compose(paths: dict, environment: dict, headless: Path | None = None) -> Non
         link = profile / "node_modules/@eu4/dsh"
         if not link.exists() or link.resolve() != PLUGIN:
             raise SystemExit("run: the EU4 plugin is not linked from the trusted checkout")
-    elif not (paths["home"] / "profiles/headless").is_dir():
-        run_once([str(paths["dsh"]), "--profile", "headless", "--from-default-profile",
-                  "headless", "--dump-config"], env=environment)
+    else:
+        profile = paths["home"] / "profiles/headless"
+        if not profile.is_dir():
+            run_once([str(paths["dsh"]), "--profile", "headless", "--from-default-profile",
+                      "headless", "--dump-config"], env=environment)
+        profile = protect(profile, paths["candidate"], writable_roots(), overlap=False)
+        headless = protect(headless, paths["candidate"], writable_roots(), overlap=False)
     if run_once([str(paths["dsh"]), "--version"], env=environment).strip() != DSH:
         raise SystemExit(f"run: install the pinned DSH {DSH}")
     command = ([str(paths["dsh"]), "--profile", "headless", "--patch", str(headless),
@@ -218,11 +221,14 @@ def compose(paths: dict, environment: dict, headless: Path | None = None) -> Non
         row = rows.get(name, "")
         if not row or re.search(r"(?m)^  disabled: (?!false\s*$)", row):
             raise SystemExit(f"run: {name} is unavailable in the composed profile")
-    if headless is None:
-        for name in DISABLED:
-            if "  disabled: true\n" not in rows.get(name, ""):
+    for name in DISABLED:
+        row = rows.get(name)
+        if headless is None:
+            if row is None or "  disabled: true\n" not in row:
                 raise SystemExit(f"run: {name} must be disabled in the composed profile")
-    elif str(PLUGIN) not in rows.get("eu4", ""):
+        elif row is not None and "  disabled: true\n" not in row:
+            raise SystemExit(f"run: {name} must be absent or disabled in the headless profile")
+    if headless is not None and (PLUGIN / "index.js").resolve().as_uri() not in rows.get("eu4", ""):
         raise SystemExit("run: the headless profile does not bind the trusted EU4 plugin")
     if "config: !!js JSON.parse(process.env.EU4_DSH_BINDINGS)" not in rows.get("eu4", ""):
         raise SystemExit("run: unexpected EU4 plugin configuration binding")

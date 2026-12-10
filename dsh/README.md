@@ -47,10 +47,11 @@ python3.14 dsh/run.py \
 `--minutes` is 1..120 and defaults to 120. `--port 0` selects an available port.
 
 For one native autonomous task, add `--headless "<task>"`. The launcher boots
-the shipped `headless` profile with the tracked
-`dsh/profile/cordis.headless.patch.yml` overlay and the same admission, locks,
-binding, deadline, plugin and checkpoint path; it changes to the candidate
-workspace and passes the task as the first user message. The agent creates a
+the shipped `headless` profile with the tracked common
+`dsh/profile/cordis.patch.yml` policy (only the plugin path is substituted) and
+the same admission, locks, binding, deadline, plugin and checkpoint path; it
+changes to the candidate workspace and passes the task as the first user
+message. The agent creates a
 goal through the native goal tool. The provider credential must be present in
 the launch environment, as for the web profile.
 
@@ -188,19 +189,24 @@ replacing the build output with a later candidate does not invalidate an
 earlier retained acquisition. The artifact-admission record also retains the
 candidate workspace, HEAD and dirty state as **unverified source context**;
 these fields do not prove that the artifact was compiled from that source.
-Only system and framework Mach-O dependencies are admitted; a candidate-owned
-dynamic dependency is refused. Cold verification checks the submitted and
-effective request digests, the retained snapshot and the admission record, and
+Only system and framework Mach-O dependencies are admitted for the executing
+x86-64 slice; candidate-relative dependencies and paths escaping the
+system/framework domain are refused. Cold verification requires both provenance
+records for snapshot-based acquisitions and checks the submitted/effective
+request digests, the unchanged library and prepared-association digests, the
+retained snapshot and the admission record; genuine historical fixed-library
 acquisitions that predate the record remain valid. `gl` acquisitions keep the
 existing layout and the pinned original observer.
 
 For a checkpoint acquisition with prepared programs, the worker first admits
-the association root (under the candidate `.build` or retained `research/`) and
-its observation report. When the association is candidate-mutable it retains
-the association, program documents and referenced MSL files under
+the association root (under the candidate workspace or retained `research/`)
+and its observation report. One validated traversal reads each required file
+once, checks every relative path before use, and deduplicates shared MSL
+references; when the association is candidate-mutable it retains the validated
+association, program documents and MSL files under
 `artifacts/prepared-programs/`, preserving their relative paths and document
-digests; a closure already under retained `research/` is reused. The effective
-request names the retained closure and the existing closure verifier checks it.
+digests. A closure already under retained `research/` is reused. The effective
+request names the retained closure and the existing verifier checks it.
 
 The worker acquires the host-wide lease, checks the established BetterDisplay,
 and invokes the existing direct owner. It refuses an unqualified display

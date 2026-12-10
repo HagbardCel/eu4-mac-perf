@@ -103,3 +103,55 @@ class LauncherPathTests(unittest.TestCase):
         self.assertNotIn("'@eu4/dsh'", overlay)
         with self.assertRaises(SystemExit):
             run_cli(base_argv + ["--headless", "  "])
+
+    def test_headless_composition_checks_services_and_plugin(self):
+        root = support.scratch(self).resolve()
+        home, candidate, dsh = root / "home", root / "candidate", root / "dsh"
+        (home / "profiles/headless").mkdir(parents=True)
+        candidate.mkdir()
+        dsh.write_bytes(b"dsh")
+        overlay = home / "state/headless.patch.yml"
+        paths = {"home": home, "candidate": candidate, "profile": home / "profiles/eu4",
+                 "dsh": dsh}
+        plugin = (LAUNCHER.PLUGIN / "index.js").resolve().as_uri()
+        rows = f"""- id: eu4
+  name: >-
+    {plugin}
+  config: !!js JSON.parse(process.env.EU4_DSH_BINDINGS)
+- id: goal
+  name: goal
+- id: goal-round-driver
+  name: goal-round-driver
+- id: tools
+  name: tools
+- id: sandbox
+  name: sandbox
+- id: sandbox-policy
+  name: sandbox-policy
+- id: approval
+  config:
+    policy: never
+- id: permission
+  config:
+    defaultPreset: autonomous
+"""
+        def fake(command, **_):
+            return "0.2.2-rc.5" if "--version" in command else rows
+        with (mock.patch.object(LAUNCHER, "writable_roots", return_value=set()),
+              mock.patch.object(LAUNCHER, "run_once", side_effect=fake)):
+            LAUNCHER.headless_binding(paths)
+            self.assertIn(str(LAUNCHER.PLUGIN / "index.js"), overlay.read_text())
+            LAUNCHER.compose(paths, {}, overlay)
+            for name in ("terminal-controller", "schedule"):
+                bad = rows.replace("- id: goal", f"- id: {name}\n  disabled: false\n- id: goal")
+                with mock.patch.object(LAUNCHER, "run_once",
+                                       side_effect=lambda command, **_: (
+                                           "0.2.2-rc.5" if "--version" in command else bad)):
+                    with self.assertRaises(SystemExit):
+                        LAUNCHER.compose(paths, {}, overlay)
+            wrong = rows.replace(plugin, "file:///tmp/evil.js")
+            with mock.patch.object(LAUNCHER, "run_once",
+                                   side_effect=lambda command, **_: (
+                                       "0.2.2-rc.5" if "--version" in command else wrong)):
+                with self.assertRaises(SystemExit):
+                    LAUNCHER.compose(paths, {}, overlay)

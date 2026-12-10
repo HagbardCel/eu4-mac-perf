@@ -232,8 +232,7 @@ groups = {
                               "renderer/draw_semantics.h", "renderer/sha256.h"),
     "build": lambda p: p in ("CMakeLists.txt", "dsh/provision.sh",
                              "dsh/plugin/package.json",
-                             "dsh/profile/cordis.patch.yml",
-                             "dsh/profile/cordis.headless.patch.yml"),
+                             "dsh/profile/cordis.patch.yml"),
     "tests": lambda p: p.startswith("tests/") or p.startswith("dsh/plugin/tests/"),
     "live": lambda p: p.startswith("renderer/live/"),
 }
@@ -911,32 +910,34 @@ documentation only, and this section is outside the census.
 ## A1 autonomous live execution census
 
 Measured against the integrated A0 baseline `9624726c` (46,624) with the
-unchanged grouped census; the headless overlay is assigned to build and
-configuration. Documentation is outside the census.
+unchanged grouped census. Documentation is outside the census.
 
-| Responsibility | A0 baseline | A1 initial | R01–R10 final | Net vs A0 |
-| --- | ---: | ---: | ---: | ---: |
-| Acquisition, adapters and replay (`tools/capture.py`) | 6,025 | 6,073 | 6,311 | +286 |
-| Native agent integration (`dsh/run.py`, `dsh/plugin/tools.js`, `session.js`) | 1,036 | 1,061 | 1,098 | +62 |
-| Build and configuration (`dsh/profile/cordis.headless.patch.yml`) | 201 | 201 | 244 | +43 |
-| Tests (`tests/test_live.py`, `test_launcher.py`, `support.py`, DSH integration) | 11,805 | 11,941 | 12,174 | +369 |
-| **Maintained total** | **46,624** | **46,833** | **47,384** | **+760** |
+| Responsibility | A0 baseline | A1 initial | R01–R10 | S01–S10 final | Net vs A0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Acquisition, adapters and replay (`tools/capture.py`) | 6,025 | 6,073 | 6,311 | 6,364 | +339 |
+| Native agent integration (`dsh/run.py`, DSH plugin) | 1,036 | 1,061 | 1,098 | 1,104 | +68 |
+| Build and configuration | 201 | 201 | 244 | 201 | 0 |
+| Tests (`tests/`, DSH integration) | 11,805 | 11,941 | 12,174 | 12,291 | +486 |
+| **Maintained total** | **46,624** | **46,833** | **47,384** | **47,517** | **+893** |
 
 The A1 initial pass added **+209** net (**+73** enabling, **+136** tests). The
-R01–R10 corrective pass added **+551** net (**+318** enabling, **+233** tests):
-prepared-association retention, cold admission verification, source-state
-context, dependency admission, the tracked headless route and the required
-negative controls. Final A1 growth is **+760** net (**+391** enabling, **+369**
-tests), above the preferred 200-line target and above the 200-line enabling
-approval threshold.
+R01–R10 corrective pass added **+551** (**+318** enabling, **+233** tests).
+The S01–S10 consolidation pass added **+133** (**+16** enabling, **+117**
+tests): it removed the 43-line duplicated headless overlay, consolidated the
+prepared-association traversal into one validated pass, and added the required
+provenance, dependency, admission-order, cleanup and regression controls.
+Final A1 growth is **+893** net (**+407** enabling, **+486** tests).
 
-**Authorization.** The operator's corrective review R01–R10 (2026-12-10)
-explicitly authorized this pass, including the trusted admission boundary, the
-native headless launch route and the measured source growth; it imposed no
-fixed LOC cap and directed that useful controls not be removed to meet the
-earlier preferred target. The E.3a exception remains separate and outstanding.
-No launch-prologue consolidation was performed: `_run_monitored` already owns
-the lifecycle, and the remaining `run_capture`/`run_metal_live` prologue is
+**Authorization.** The initial A1 work order directed the admission-boundary
+change, but it did not approve a numeric corrective budget, and the R01–R10
+review did not approve the measured increase. No explicit operator approval of
+the final **+893** maintained increase (or of the final trusted-boundary
+changes) is recorded here. Those remain **pending explicit operator approval**;
+the E.3a exception also remains outstanding. The consolidation was performed
+without removing useful controls.
+
+No launch-prologue consolidation is counted: `_run_monitored` already owns the
+lifecycle, and the remaining `run_capture`/`run_metal_live` prologue is
 request/config and completion policy. The disposable acceptance candidate's
 source changes are not included.
 
@@ -975,7 +976,10 @@ qualified OpenGL reference is a retirement candidate.
 The total identified contraction is **14–18 LOC of potential saving, of which
 only the six-line dead accessor is directly measured**; the state-offset figure
 is provisional. A1 reviewed the launch prologue and found no genuine
-duplication, so it contributes no saving. None has been implemented during A0.
+duplication, so it contributes no saving. The S01–S10 pass removed the 43-line
+duplicated headless overlay and consolidated the prepared-association traversal;
+those are measured deletions, not additional savings. None of the remaining
+contraction has been implemented.
 
 **Not savings:** the JS `OPERATIONS` list in `dsh/plugin/tools.js` and the
 Python CLI choices in `tools/research.py` are separate interfaces in different
