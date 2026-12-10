@@ -228,7 +228,6 @@ const DEFINITIONS = [
     },
     module: 'validation.function_compare',
     root: config => config.infra,
-    privileged: true,
     argv: (args, config) => ['--reference', candidate(args.reference, 'reference', config),
       '--candidate', candidate(args.candidate, 'candidate', config),
       '--out', candidate(args.out, 'out', config)],
