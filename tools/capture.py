@@ -330,7 +330,7 @@ def _verify(directory: Path | str, *, current: bool = False
     if status != "complete":
         problems.append(f"status is {status!r}: {observation.get('reason', '')}")
     summary = {"ok": not problems, "status": status, "prefix_admitted": prefix_admitted,
-               "evidence_tier": tier,
+               "evidence_tier": tier, "evidence_class": "original" if tier == "original-eu4" else "synthetic",
                "artifacts": len(observation.get("artifacts", []))
                if isinstance(observation.get("artifacts"), list) else 0,
                "problems": problems}
@@ -425,7 +425,8 @@ def _verify_metal(directory: Path, request: dict, retained: str,
         return {"ok": False, "status": "missing", "mode": "metal-live",
                 "protocol_outcome": "missing_receipt", "boundary_kind": None,
                 "boundary_disposition": None, "prefix_admitted": False,
-                "evidence_tier": tier, "artifacts": 0, "problems": problems}
+                "evidence_tier": tier, "evidence_class": "candidate",
+                "artifacts": 0, "problems": problems}
 
     accepted, outcome, eval_problems = original_process.evaluate_metal_acceptance(
         request, launch, report, request_sha256=retained, config_sha256=config_sha,
@@ -440,6 +441,7 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             "boundary_disposition": (report or {}).get("boundary_disposition"),
             "prefix_admitted": False,
             "evidence_tier": tier,
+            "evidence_class": "candidate",
             "artifacts": 0,
             "problems": problems}
 
@@ -1021,6 +1023,37 @@ def _write_file(path: Path, data: bytes) -> None:
         file.write(data)
 
 
+def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
+                        root: Path) -> tuple[dict, bytes, dict]:
+    """Admit the authorized candidate Metal output as one immutable per-run artifact."""
+    source, build = Path(binding["path"]), Path(binding["root"])
+    library = prepared.get("library") or {}
+    try:
+        resolved = source.resolve(strict=True)
+    except OSError as error:
+        raise CaptureError(f"the candidate Metal output is unavailable: {error}") from error
+    if resolved != source or source.is_symlink() or not source.is_file() or \
+            build not in resolved.parents or library.get("path") != str(source):
+        raise CaptureError("the candidate Metal output is not the authorized regular file")
+    digest = sha256_file(source)
+    if digest != library.get("sha256"):
+        raise CaptureError("the candidate Metal output does not match the submitted request")
+    artifacts = root / "artifacts"
+    artifacts.mkdir()
+    snapshot = artifacts / source.name
+    shutil.copyfile(source, snapshot)
+    if sha256_file(snapshot) != digest:
+        raise CaptureError("the candidate Metal snapshot does not match the submitted request")
+    effective = {**prepared, "library": {"path": str(snapshot), "sha256": digest}}
+    effective_bytes = (json.dumps(effective, indent=2, sort_keys=True) + "\n").encode()
+    admission = {"format": 1, "mode": "metal-live", "evidence_class": "candidate",
+                 "submitted_request_sha256": sha256_bytes(submitted),
+                 "effective_request_sha256": sha256_bytes(effective_bytes),
+                 "library": {"submitted_path": str(source),
+                             "snapshot_path": str(snapshot), "sha256": digest}}
+    return effective, effective_bytes, admission
+
+
 def _acquire(directory: Path, operator: dict) -> dict:
     from tools import original_process
 
@@ -1029,17 +1062,21 @@ def _acquire(directory: Path, operator: dict) -> dict:
     request = admitted_output_file(directory / "request.json", directory).read_bytes()
     prepared = json.loads(request)
     is_metal = prepared.get("mode") == "metal-live"
+    candidate = operator.get("candidate")
+    authorized = operator.get("modes") or [operator.get("mode") or "gl"]
     problems: list[str] = []
     _verify_request(prepared, problems, current=False)
-    op_mode = operator.get("mode")
-    if is_metal and op_mode != "metal-live" and "metal-live" not in (operator.get("modes") or ()):
+    if is_metal and "metal-live" not in authorized:
         problems.append("the operator binding does not authorize metal-live execution")
-    elif not is_metal and op_mode not in (None, "gl") and "gl" not in (operator.get("modes") or ()):
+    elif "mode" not in prepared and "gl" not in authorized:
         problems.append("the operator binding does not authorize GL capture execution")
-    for role, key in (("executable", "exe"), ("library", "library")):
-        path, digest = operator["files"][key]
-        if prepared[role] != {"path": path, "sha256": digest}:
-            problems.append(f"the prepared {role} differs from the operator binding")
+    executable = operator["files"]["exe"]
+    if prepared.get("executable") != {"path": executable[0], "sha256": executable[1]}:
+        problems.append("the prepared executable differs from the operator binding")
+    if not (is_metal and candidate):
+        library = operator["files"]["library"]
+        if prepared.get("library") != {"path": library[0], "sha256": library[1]}:
+            problems.append("the prepared library differs from the operator binding")
     if (not is_metal and not replay_executable("gl").is_file()) or \
             min(limit, deadline - time.time()) < 15 or any(
                 sha256_file(path) != operator["files"][key][1] for key, path in paths.items()):
@@ -1053,12 +1090,19 @@ def _acquire(directory: Path, operator: dict) -> dict:
     root = Path(mkdtemp(prefix="dsh-metal-" if is_metal else "dsh-capture-",
                         dir=evidence_root() / "research"))
     raw = root / ("metal-live" if is_metal else "acquisition")
+    effective, effective_bytes = prepared, request
     if is_metal:
         raw.mkdir(parents=True)
-        (raw / "request.json").write_bytes(request)
+        if candidate:
+            effective, effective_bytes, admission = _candidate_snapshot(
+                prepared, candidate, request, root)
+            (root / "submitted-request.json").write_bytes(request)
+            (root / "artifact-admission.json").write_text(
+                json.dumps(admission, indent=2, sort_keys=True) + "\n")
+        (raw / "request.json").write_bytes(effective_bytes)
     else:
         (raw / "blobs").mkdir(parents=True)
-        (raw / "request.json").write_bytes(request)
+        (raw / "request.json").write_bytes(effective_bytes)
     cancelled = False
 
     def cancel(_signum, _frame):
@@ -1093,8 +1137,9 @@ def _acquire(directory: Path, operator: dict) -> dict:
             try:
                 if is_metal:
                     launch = original_process.run_metal_live(
-                        prepared, launch_request, raw, executable=paths["exe"],
-                        library=paths["library"], duration=min(limit, deadline - time.time()),
+                        effective, launch_request, raw, executable=paths["exe"],
+                        library=Path(effective["library"]["path"]),
+                        duration=min(limit, deadline - time.time()),
                         lease_fds=lease.child_fds(), display_env=env,
                         cancelled=lambda: cancelled)
                 else:
@@ -1135,7 +1180,10 @@ def _acquire(directory: Path, operator: dict) -> dict:
         result["ok"] = False
         if restoration_problem not in result["problems"]:
             result["problems"].append(restoration_problem)
-    return dict(result, acquisition=str(raw))
+    admitted = ({"submitted_request": str(root / "submitted-request.json"),
+                 "artifact_admission": str(root / "artifact-admission.json")}
+                if candidate and is_metal else {})
+    return dict(result, acquisition=str(raw), **admitted)
 
 
 def main(argv: list[str] | None = None) -> int:

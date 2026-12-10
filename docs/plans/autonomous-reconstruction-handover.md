@@ -92,6 +92,13 @@ build → prepare → execute → inspect workflow, not just a CLI invocation.
 Negative controls: mutation between admission and use; unauthorized mode;
 escaping the admitted roots; candidate evidence misclassified as original.
 
+**Status (2026-12-10).** Implemented and offline-verified through the existing
+launcher, native tool and capture owners; authentic session acceptance is
+outstanding. The operator binding is `--live-candidate-metal`; per-run snapshot,
+effective request and provenance behaviour are documented in
+[dsh/README.md](../../dsh/README.md#scientific-tools). The status record is in
+[status.md](../status.md#a1-autonomous-live-execution).
+
 ### Operational limitation
 
 The DSH checkpoint allowlist (`dsh/plugin/session.js`: `renderer/`, `tests/`,

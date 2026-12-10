@@ -137,30 +137,53 @@ qualification manually instead.
 
 Rendering acquisition is opt-in. The operator adds `--live-capture-lib`,
 `--live-display-procedure`, and optionally `--live-capture-mode` (`gl` default,
-or `metal-live` when binding `libeu4-metal-live.dylib`) to the existing live
-bindings. For exclusive Metal startup (`--live-capture-mode metal-live`),
-prepare the request with `tools.capture prepare --metal` and invoke the
-same launcher with `--live-capture-mode metal-live --live-capture-lib .../libeu4-metal-live.dylib`.
-The procedure takes
-a separate clean checkout at `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`.
-The trusted integration checkout needs the normal arm64 GL host for
-GL capture admission. The operator approves the capture library, window probe,
-display libraries and executable by digest. `--live-timeout` bounds one launch
-to 15–120 seconds and the DSH session deadline can shorten it.
+or `metal-live` when binding a fixed `libeu4-metal-live.dylib`) to the existing
+live bindings. `--live-capture-lib` is always the immutable original observer
+for `gl`; the legacy fixed Metal mode pairs it with the one approved Metal
+library. The procedure takes a separate clean checkout at
+`23e8b99c79231fe5b9de7844d152edcbfd51bc9a`. The trusted integration checkout
+needs the normal arm64 GL host for GL capture admission. The operator approves
+the executable, observer, window probe and display libraries by digest.
+`--live-timeout` bounds one launch to 15–120 seconds and the DSH session
+deadline can shorten it.
+
+One session may instead authorize an evolving candidate Metal output:
+
+```sh
+--live-capture-lib <pinned original GL observer> \
+--live-candidate-metal .build/x86_64/libeu4-metal-live.dylib
+```
+
+The option resolves the path relative to the candidate worktree and requires it
+to stay strictly inside `.build`; it may not exist before the first build. The
+binding authorizes both `gl` (always the pinned observer) and `metal-live`
+(only the authorized output), and cannot be combined with the fixed Metal mode.
+The operator authorizes the output path once; each acquisition admits different
+bytes.
 
 Prepare the request with `tools.capture prepare` (adding `--metal` for
-`metal-live`) and the operator-bound
-executable and capture library. Call `eu4_capture` with that directory's
-workspace-relative path. The worker snapshots the request into a fresh
-`research/dsh-capture-*/acquisition` (or `research/dsh-metal-*/metal-live` for
-`metal-live`) directory, acquires the host-wide
-lease, checks the established BetterDisplay, and invokes the existing direct
-owner. The worker refuses an unqualified display without configuring it.
-It returns the retained acquisition path and verification disposition. Each
-call obtains the lease within the same authorized session. Cancellation is
-shared with the process owner. Cleanup receipts distinguish refused launches,
-confirmed reaping and unestablished termination, and record each settings
-path's disposition.
+`metal-live`) and the operator-bound executable and capture library. Call
+`eu4_capture` with that directory's workspace-relative path. For a candidate
+Metal acquisition the worker verifies the authorized path, copies the bytes to
+a fresh `research/dsh-metal-*/artifacts/` snapshot, rejects a digest that no
+longer matches the submitted request, and launches the snapshot rather than the
+mutable build output. It retains `submitted-request.json`, the effective
+`metal-live/request.json`, and a compact `artifact-admission.json` linking the
+submitted and effective request digests to the snapshot. The existing config,
+report, launch receipt and cold verifier therefore bind the effective request;
+replacing the build output with a later candidate does not invalidate an
+earlier retained acquisition. `gl` acquisitions keep the existing layout and
+the pinned original observer.
+
+The worker acquires the host-wide lease, checks the established BetterDisplay,
+and invokes the existing direct owner. It refuses an unqualified display
+without configuring it. It returns the retained acquisition path and
+verification disposition, including `evidence_class` (`original` or
+`candidate`); a candidate acquisition is never qualified or staged as original
+evidence. Each call obtains the lease within the same authorized session.
+Cancellation is shared with the process owner. Cleanup receipts distinguish
+refused launches, confirmed reaping and unestablished termination, and record
+each settings path's disposition.
 
 ## Deadline, cancellation, checkpoints
 
@@ -201,10 +224,11 @@ Reconnecting to an existing session is not a new authorisation window.
 
 ## Honest limits
 
-- Retained evidence and development execution; authentic live EU4 observation is
-  the intended next workbench capability. Live launch/capture runs only within an
-  operator-authorized bounded session; profiling, agent delegation and automatic
-  promotion remain outside this integration.
+- Live original and candidate acquisitions run only within an
+  operator-authorized bounded session. The candidate snapshot gives a
+  reproducible per-run identity and cooperative containment; it does not prove
+  that the artifact was built from a recorded commit. Profiling, agent
+  delegation and automatic promotion remain outside this integration.
 - Workers deliberately detached beyond DSH's process-group observation, or
   killed by an unconditional `SIGKILL`, are outside the cancellation guarantee.
 - `workspace-write` restricts writes; it is not a filesystem-read boundary.

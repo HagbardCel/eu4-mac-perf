@@ -8,6 +8,7 @@ from unittest import mock
 
 from dsh import run as LAUNCHER
 from tests import support
+from tools.evidence import sha256_file
 
 
 class LauncherPathTests(unittest.TestCase):
@@ -33,6 +34,8 @@ class LauncherPathTests(unittest.TestCase):
             paths[k].mkdir()
         for k in ("dsh", "exe", "lib", "place", "iso", "probe"):
             paths[k].write_bytes(k.encode())
+        target = root / "pinned.json"
+        target.write_text(json.dumps({"sha256": sha256_file(paths["exe"])}))
         base_argv = ["--workspace", str(paths["candidate"]), "--validator", str(paths["validator"]),
                      "--validator-commit", "a" * 40, "--live-exe", str(paths["exe"]),
                      "--live-placement-lib", str(paths["place"]), "--live-isolate-lib", str(paths["iso"]),
@@ -55,6 +58,7 @@ class LauncherPathTests(unittest.TestCase):
                       "23e8b99c79231fe5b9de7844d152edcbfd51bc9a\n", ""]),
                   mock.patch.object(LAUNCHER, "compose"),
                   mock.patch.object(LAUNCHER, "register_workspace"),
+                  mock.patch.object(LAUNCHER, "TARGET", target),
                   mock.patch.object(LAUNCHER.os, "execvpe") as exec_mock):
                 LAUNCHER.main(argv)
             return json.loads(exec_mock.call_args.args[2]["EU4_DSH_BINDINGS"])
@@ -64,3 +68,23 @@ class LauncherPathTests(unittest.TestCase):
                          "metal-live")
         with self.assertRaises(SystemExit):
             LAUNCHER.main(base_argv[:-4] + ["--live-capture-mode", "metal-live"])
+
+        evolving = run_cli(base_argv + ["--live-candidate-metal", ".build/x86_64/libeu4-metal-live.dylib"])
+        capture = evolving["live"]["capture"]
+        self.assertNotIn("mode", capture)
+        self.assertEqual(capture["modes"], ["gl", "metal-live"])
+        self.assertEqual(capture["candidate"], {
+            "path": str((paths["candidate"] / ".build/x86_64/libeu4-metal-live.dylib").resolve()),
+            "root": str((paths["candidate"] / ".build").resolve())})
+        self.assertEqual(capture["files"]["library"], [str(paths["lib"].resolve()),
+                                                       sha256_file(paths["lib"])])
+        (paths["candidate"] / ".build").mkdir()
+        (root / "outside.dylib").write_bytes(b"outside")
+        (paths["candidate"] / ".build/escape.dylib").symlink_to(root / "outside.dylib")
+        for relative in ("/absolute/lib.dylib", "../escape.dylib", ".build/escape.dylib",
+                         ".build/../../escape.dylib"):
+            with self.subTest(relative=relative), self.assertRaises(SystemExit):
+                run_cli(base_argv + ["--live-candidate-metal", relative])
+        with self.assertRaises(SystemExit):
+            run_cli(base_argv + ["--live-candidate-metal", ".build/x.dylib",
+                                 "--live-capture-mode", "metal-live"])

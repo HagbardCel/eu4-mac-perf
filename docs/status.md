@@ -87,18 +87,15 @@ on the validator revision, not on the candidate's repository total.
 
 **Confirmed autonomy blockers** (verified against source, not assumed):
 
-1. A bounded DSH session binds exactly one live capture mode and one
-   `(library path, SHA-256)` identity at launch (`dsh/run.py`
-   `--live-capture-lib`/`--live-capture-mode`; `dsh/plugin/tools.js`
-   `eu4_capture`). `tools/capture.py:_acquire` re-hashes the bound files and
-   refuses a changed request. A rebuilt candidate or a second configuration
-   requires a new launch and authorization.
-2. No live reconstructed-GL configuration exists; there is no GL live shim,
-   patch table or GL live adapter.
-3. The live Metal checkpoint witness is not shaped as an observation manifest:
+1. No live reconstructed-GL configuration exists; there is no GL live shim,
+   patch table or GL live adapter. Configuration G is not implemented.
+2. The live Metal checkpoint witness is not shaped as an observation manifest:
    it carries no `input_sha256`, operation or target correspondence, so the
    existing ordered comparator cannot join an original observation to it.
-4. E.3c presentation and frame continuity are absent; no draw is reached.
+3. E.3c presentation and frame continuity are absent; no draw is reached.
+4. A1 candidate admission is implemented (below), but no authentic autonomous
+   original → candidate A → candidate B session has yet been demonstrated. The
+   implementation is offline-verified only.
 
 **Additional autonomy limitation:** the runtime consumes a digest-bound prepared
 shader association, but there is no maintained association builder; the
@@ -122,6 +119,37 @@ The E.3a budget exception remains **outstanding and not granted**. The E.3b
 approval applies only to the 46,584-line implementation and scope recorded in
 [budget.md](budget.md#stage-e3b-t01t11-corrective-census); it does not approve
 E.3a, E.3c or broad new expansion.
+
+### A1 autonomous live execution
+
+A1 removes the fixed-candidate-artifact limitation without weakening the
+original-reference boundary. The operator may add
+`--live-candidate-metal <candidate-relative path>`; the launcher requires the
+path to resolve strictly inside the candidate `.build`, rejects it together
+with the legacy fixed Metal mode, and keeps `--live-capture-lib`,
+`--live-display-procedure`, the pinned executable and the display dependencies
+immutable. The resulting session authorizes original `gl` acquisition and
+evolving `metal-live` acquisition of that one output.
+
+For each candidate acquisition, `tools/capture.py:_acquire` verifies the
+authorized path and the submitted digest, copies the bytes into a fresh
+`artifacts/` snapshot, retains `submitted-request.json` and constructs the
+effective `metal-live/request.json` naming that snapshot. The existing native
+config, report, launch receipt, request/config identity chain and cold verifier
+consume the effective request. A later build therefore cannot mutate or
+invalidate an earlier retained acquisition. Metal verification reports
+`evidence_class: candidate`; candidate evidence remains excluded from protected
+original staging, and the fixed-library mode remains supported. Prepared shader
+associations keep the existing closure admission and are not copied by this
+change; a candidate checkpoint still references the verified association.
+
+Implementation: 46,833 maintained LOC (+209; +73 enabling, +136 tests). Offline
+verification executed 153 Python tests (149 passed, 4 skipped) and 10 native
+DSH tests (all passed) on macOS build `26A434`. **Authentic autonomous
+acceptance is outstanding**: no bounded DSH session was launched for this
+change, so the required original → candidate A → candidate B cycle, distinct
+admitted identities, retained-A cold verification and settlement have not been
+demonstrated. A1 is not complete until that session succeeds.
 
 ## Stage E.3b first engine-driven boundary checkpoint
 

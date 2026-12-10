@@ -217,7 +217,8 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_capture',
-    description: 'Acquire a prepared original rendering request using the operator-bound display and launch lease.',
+    description: 'Acquire a prepared original-OpenGL or operator-authorized candidate-Metal '
+      + 'rendering request using the operator-bound display and launch lease.',
     parameters: { request: { type: 'string', required: true } },
     module: 'tools.capture',
     root: config => config.infra,

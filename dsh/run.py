@@ -21,6 +21,7 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
+TARGET = ROOT / "docs/knowledge/target.json"
 DSH, PROFILE, GIT = "0.2.2-rc.5", "eu4", "/usr/bin/git"
 PATCH, PLUGIN = ROOT / "dsh/profile/cordis.patch.yml", ROOT / "dsh/plugin"
 SHA, ENV = re.compile(r"[0-9a-f]{40}"), os.environ
@@ -235,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--live-capture-lib", type=Path, help="approved original rendering interposer")
     parser.add_argument("--live-capture-mode", choices=("gl", "metal-live"), default="gl",
                         help="operator-authorized rendering acquisition mode (default: gl)")
+    parser.add_argument("--live-candidate-metal", type=Path,
+                        help="candidate-relative authorized Metal output for evolving artifacts")
     parser.add_argument("--live-display-procedure", type=Path, help="pinned operator procedure checkout")
     args = parser.parse_args(argv)
     if not 1 <= args.minutes <= 120 or not 0 <= args.port <= 65535:
@@ -266,9 +269,18 @@ def main(argv: list[str] | None = None) -> int:
             "displayOrigin": "1728,0", "displaySize": "1920x1200",
             "timeout": args.live_timeout,
         }
-    if args.live_capture_lib or args.live_display_procedure or args.live_capture_mode != "gl":
+    if args.live_capture_lib or args.live_display_procedure or args.live_capture_mode != "gl" \
+            or args.live_candidate_metal is not None:
         if not (live and args.live_capture_lib and args.live_display_procedure and 15 <= args.live_timeout <= 120):
             raise SystemExit("run: capture needs the live identities, procedure and a 15..120 second launch limit")
+        if args.live_candidate_metal is not None and args.live_capture_mode == "metal-live":
+            raise SystemExit("run: --live-candidate-metal cannot be combined with the fixed Metal mode")
+        try:
+            executable = sha256_file(Path(live["exe"]))
+        except OSError:
+            executable = None
+        if executable != json.loads(TARGET.read_text())["sha256"]:
+            raise SystemExit("run: --live-exe is not the pinned original executable")
         procedure = protect(args.live_display_procedure, paths["candidate"], writable_roots(), overlap=True)
         if (git(procedure, "rev-parse", "HEAD").strip() != "23e8b99c79231fe5b9de7844d152edcbfd51bc9a"
                 or git(procedure, "status", "--porcelain", "--untracked-files=all").strip()):
@@ -277,9 +289,21 @@ def main(argv: list[str] | None = None) -> int:
                      isolate=live["isolateLib"], window_probe=live["windowProbe"])
         bound = {key: protect(Path(value), paths["candidate"], writable_roots(), overlap=False)
                  for key, value in files.items()}
-        live["capture"] = dict(mode=args.live_capture_mode, procedure=str(procedure), deadline=deadline,
-                               limit=args.live_timeout,
-                               files={key: [str(path), sha256_file(path)] for key, path in bound.items()})
+        capture = dict(procedure=str(procedure), deadline=deadline, limit=args.live_timeout,
+                       files={key: [str(path), sha256_file(path)] for key, path in bound.items()})
+        if args.live_candidate_metal is None:
+            capture["mode"] = args.live_capture_mode
+        else:
+            relative = args.live_candidate_metal
+            if relative.is_absolute() or ".." in relative.parts:
+                raise SystemExit("run: --live-candidate-metal must be a candidate-relative path")
+            build = (paths["candidate"] / ".build").resolve()
+            artifact = (paths["candidate"] / relative).resolve()
+            if build not in artifact.parents:
+                raise SystemExit("run: --live-candidate-metal must resolve strictly inside the candidate .build")
+            capture.update(modes=["gl", "metal-live"],
+                           candidate={"path": str(artifact), "root": str(build)})
+        live["capture"] = capture
     session = {
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,

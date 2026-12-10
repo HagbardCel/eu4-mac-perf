@@ -121,11 +121,14 @@ test('eu4_trace routes operator-bound launch prerequisites with model selectors 
 })
 
 test('eu4_capture confines request selection and forwards only the operator binding', async t => {
-  const capture = { mode: 'metal-live', limit: 50, deadline: 120, files: { library: ['/approved', 'digest'] } }
+  const capture = { modes: ['gl', 'metal-live'], limit: 50, deadline: 120,
+    candidate: { path: '/candidate/.build/x86_64/libeu4-metal-live.dylib', root: '/candidate/.build' },
+    files: { library: ['/approved', 'digest'] } }
   await assert.rejects(toolHarness(t).execute('eu4_capture', { request: 'prepared' }), /configuration is absent/)
   const routing = toolHarness(t, { live: { capture } })
   await assert.rejects(routing.execute('eu4_capture', { request: '/outside' }), /candidate-relative/)
-  await routing.execute('eu4_capture', { request: 'prepared', operator: { mode: 'gl', limit: 999 } })
+  await routing.execute('eu4_capture', { request: 'prepared', operator: { mode: 'gl', limit: 999 },
+    candidate: { path: '/evil' }, modes: ['gl'] })
   assert.deepEqual(routing.spawned[0].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
     'acquire', path.join(routing.workspace, 'prepared'), JSON.stringify(capture)])
 })
@@ -355,7 +358,7 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
   delete h.policy.additionalWritableRoots
   assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: { run_in_background: true } }), /foreground/)
-  assert.equal(h.guards.at(-1)({ agent, name: 'eu4_replay', arguments: {} }), undefined)
+  for (const name of ['eu4_replay', 'eu4_capture']) assert.equal(h.guards.at(-1)({ agent, name, arguments: {} }), undefined)
   const baseline = git(h.workspace, 'rev-parse', 'HEAD')
   h.runtime.spawn({})
   h.jobs.push({ id: 'active' })
