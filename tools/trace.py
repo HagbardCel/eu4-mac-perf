@@ -30,7 +30,8 @@ TARGET = original_process.TARGET
 SCRIPT = Path(__file__).resolve().parent / "trace/function_trace.py"
 DEFAULT_REGISTERS = ("rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "rbp",
                      "rsp", "rip")
-MODES = ("gl", "gl-live")
+MODES = ("gl", "gl-live", "metal-live")
+CANDIDATE_ROLES = {"gl-live": "gl", "metal-live": "metal"}
 
 
 class TraceError(RuntimeError):
@@ -77,6 +78,19 @@ def _request_bytes(request: dict) -> bytes:
     return (json.dumps(request, indent=2, sort_keys=True) + "\n").encode()
 
 
+def _metal_config(submitted: dict, admission: dict) -> dict:
+    """The one native Metal configuration derived from an admitted request."""
+    metal = submitted.get("metal")
+    if not isinstance(metal, dict):
+        raise TraceError("a Metal request has no configuration binding")
+    library = admission["library"]
+    return original_process._metal_live_config(
+        Path(metal["report_path"]),
+        {"executable": {"sha256": submitted["executable_sha256"]},
+         "library": {"sha256": library["sha256"]}},
+        Path(metal["report_path"]).parent)
+
+
 def _derive_effective(submitted: dict, admission: dict) -> dict:
     """The one permitted reconstructed-execution transformation of a request."""
     library = admission["library"]
@@ -86,8 +100,18 @@ def _derive_effective(submitted: dict, admission: dict) -> dict:
         environment = dict(submitted["environment"])
         environment["DYLD_INSERT_LIBRARIES"] = (
             f"{submitted['environment']['DYLD_INSERT_LIBRARIES']}:{snapshot['path']}")
-        # The reconstructed library activates only for the admitted executable.
-        environment["EU4_GL_LIVE_EXECUTABLE_SHA256"] = submitted["executable_sha256"]
+        if "metal" in submitted:
+            # The Metal library activates only through its admitted native
+            # configuration; the report stays inside this acquisition.
+            config = _metal_config(submitted, admission)
+            environment["EU4_METAL_LIVE_CONFIG"] = submitted["metal"]["config_path"]
+            effective["metal"] = {
+                "config_path": submitted["metal"]["config_path"],
+                "config_sha256": sha256_bytes(_request_bytes(config)),
+                "report_path": submitted["metal"]["report_path"]}
+        else:
+            # The reconstructed GL library activates only for the admitted executable.
+            environment["EU4_GL_LIVE_EXECUTABLE_SHA256"] = submitted["executable_sha256"]
         effective["environment"] = environment
     return effective
 
@@ -112,8 +136,14 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         raise TraceError("the operator envelope names no candidate workspace boundary")
     if mode not in MODES:
         raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
-    if (mode == "gl-live") != (candidate is not None):
-        raise TraceError("gl-live requires exactly one operator-bound candidate output")
+    if mode == "gl":
+        if candidate is not None:
+            raise TraceError("an original observation carries no candidate binding")
+    else:
+        if candidate is None:
+            raise TraceError(f"{mode} requires exactly one operator-bound candidate output")
+        if candidate.get("role") != CANDIDATE_ROLES[mode]:
+            raise TraceError(f"{mode} requires the operator-bound {CANDIDATE_ROLES[mode]} candidate")
     trusted = out is None
     if trusted:
         root = artifacts.retained_root("dsh-trace-", workspace)
@@ -136,7 +166,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                          "memory": memory, "timeout": session["limit"],
                          "invocation": max(1, int(invocation)),
                          "count": min(64, max(1, int(count)))}
-            if mode == "gl-live":
+            if mode in ("gl-live", "metal-live"):
                 source = Path(candidate["path"]).expanduser().resolve()
                 if not source.is_file():
                     raise TraceError("the candidate library is not a file")
@@ -149,12 +179,19 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                                          "sha256": sha256_file(source)},
                              "replacement": {"symbol": candidate["symbol"],
                                              "uuid": uuid}}
+                if mode == "metal-live":
+                    submitted["metal"] = {
+                        "config_path": str(root / "metal-live-config.json"),
+                        "report_path": str(root / "metal-report.json")}
                 submitted_bytes = _request_bytes(submitted)
                 _, admission = artifacts.snapshot(
                     candidate, submitted, submitted_bytes, root, mode=mode)
                 effective = _derive_effective(submitted, admission)
                 effective_bytes = _request_bytes(effective)
                 admission = artifacts.finalize(admission, effective_bytes)
+                if mode == "metal-live":
+                    (root / "metal-live-config.json").write_bytes(
+                        _request_bytes(_metal_config(submitted, admission)))
                 (root / "submitted-request.json").write_bytes(submitted_bytes)
                 (root / "artifact-admission.json").write_text(
                     json.dumps(admission, indent=2, sort_keys=True) + "\n")
@@ -183,6 +220,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                     "the original process could not be verified as settled")
             if (native / "request.json").read_bytes() != effective_bytes:
                 raise TraceError("the executed request is not the retained effective request")
+            if mode == "metal-live":
+                _metal_launch_evidence(effective, observation)
         if trusted:
             _retain_acquisition(root, mode)
             # The trusted boundary is the same admission cold comparison uses.
@@ -239,6 +278,54 @@ def _settled(lifecycle: dict | None) -> bool:
             and cleanup.get("terminated") is True)
 
 
+def _metal_prepared(request: dict) -> dict:
+    return {"executable": {"sha256": request["executable_sha256"]},
+            "library": {"sha256": request["library"]["sha256"]}}
+
+
+def _metal_report_problems(report: dict | None, pid: int) -> list[str]:
+    """Exclusive-Metal initialization evidence at the observed boundary."""
+    if not isinstance(report, dict):
+        return ["no identity-bound native Metal report was admitted"]
+    problems = []
+    if report.get("pid") != pid:
+        problems.append("the native Metal report does not name the acquired process")
+    if report.get("status") != "initialized" or report.get("phase") != "after_init":
+        problems.append("the native Metal report did not establish initialization")
+    for key in ("executable_identity_verified", "init_attempted", "init_succeeded",
+                "handoff_verified", "context_active"):
+        if report.get(key) is not True:
+            problems.append(f"native Metal {key} is not established")
+    if report.get("shutdown_entered") is not False or \
+            report.get("shutdown_completed") is not False or \
+            report.get("terminal_failure") is not False:
+        problems.append("the native Metal report contains a contradictory terminal state")
+    if report.get("boundary_kind") is not None or report.get("boundary") is not None:
+        problems.append("the native Metal session stopped before the observed invocation")
+    for key in ("gl_trap_count", "prohibited_gl_count", "invariant_failure_count",
+                "premature_stop_count"):
+        if type(report.get(key)) is not int or report[key] != 0:
+            problems.append(f"native Metal {key} is not zero")
+    if not original_process._metal_events_ok(report, "initialized", None, None):
+        problems.append("native Metal milestone order does not witness initialization")
+    if not original_process._init_witness_ok(report.get("init_witness")):
+        problems.append("the native Metal initialization witness is missing or invalid")
+    return problems
+
+
+def _metal_launch_evidence(request: dict, observation: dict) -> None:
+    """Refuse an M observation whose execution was not initialized exclusive Metal."""
+    pid = observation.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        raise TraceError("the M observation has no acquired process identity")
+    report = original_process.read_metal_report(
+        Path(request["metal"]["report_path"]), pid, _metal_prepared(request),
+        request["metal"]["config_sha256"])
+    problems = _metal_report_problems(report, pid)
+    if problems:
+        raise TraceError(", ".join(problems))
+
+
 def _retain_acquisition(root: Path, mode: str) -> None:
     """Bind the documents this acquisition retained to one identity."""
     native = root / "native"
@@ -250,6 +337,9 @@ def _retain_acquisition(root: Path, mode: str) -> None:
         "lifecycle_sha256": sha256_file(native / "lifecycle.json"),
         "restoration_sha256": sha256_file(restoration),
     }
+    if mode == "metal-live":
+        record["metal_config_sha256"] = sha256_file(root / "metal-live-config.json")
+        record["metal_report_sha256"] = sha256_file(root / "metal-report.json")
     (root / "acquisition.json").write_text(
         json.dumps(record, indent=2, sort_keys=True) + "\n")
 
@@ -319,6 +409,35 @@ def admit_observation(directory: Path, *, invocation: int | None = None
     return _admit(observation, request, root, selected=invocation), request
 
 
+def _admit_metal(directory: Path, request: dict, record: dict, lifecycle: dict,
+                 observation: dict, problems: list[str]) -> None:
+    """The retained native Metal configuration, report and initialization state."""
+    pid = lifecycle.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        problems.append("the M acquisition has no retained process identity")
+        return
+    if observation.get("pid") != pid:
+        problems.append("the M observation and lifecycle disagree on the process")
+        return
+    config_path = Path(request["metal"]["config_path"])
+    report_path = Path(request["metal"]["report_path"])
+    config_bytes = _admitted_bytes(config_path, directory)
+    report_bytes = _admitted_bytes(report_path, directory)
+    if sha256_bytes(config_bytes) != request["metal"]["config_sha256"] or \
+            sha256_bytes(config_bytes) != record.get("metal_config_sha256"):
+        problems.append("the retained Metal configuration does not match its identity")
+    if sha256_bytes(report_bytes) != record.get("metal_report_sha256"):
+        problems.append("the retained Metal report does not match its acquisition digest")
+    config = _parse(config_bytes, "Metal configuration")
+    if config != _metal_config(request, {"library": request["library"]}):
+        problems.append("the retained Metal configuration is not the derived one")
+    if request["environment"].get("EU4_METAL_LIVE_CONFIG") != str(config_path):
+        problems.append("the executed environment does not activate the retained configuration")
+    report = original_process.read_metal_report(
+        report_path, pid, _metal_prepared(request), request["metal"]["config_sha256"])
+    problems.extend(_metal_report_problems(report, pid))
+
+
 def admit_acquisition(directory: Path | str) -> dict:
     """Admit one retained acquisition as a trusted live observation."""
     research = evidence_root() / "research"
@@ -353,17 +472,25 @@ def admit_acquisition(directory: Path | str) -> dict:
     observation = _parse(documents["observation_sha256"], "observation")
     lifecycle = _parse(documents["lifecycle_sha256"], "lifecycle")
     restoration = _parse(documents["restoration_sha256"], "restoration")
-    mode = "gl-live" if candidate_binding(request) is not None else "gl"
+    mode = ("metal-live" if "metal" in request
+            else "gl-live" if candidate_binding(request) is not None else "gl")
     if record.get("mode") != mode:
         raise TraceError("the acquisition record mode disagrees with its request")
     target = json.loads(TARGET.read_text(encoding="utf-8"))
     if request.get("executable_sha256") != target.get("sha256"):
         raise TraceError("the acquisition did not execute the pinned original executable")
-    expected_tier = "authentic-candidate" if mode == "gl-live" else "authentic-original"
+    expected_tier = ("authentic-candidate" if mode != "gl"
+                     else "authentic-original")
     if observation.get("evidence_tier") != expected_tier:
         raise TraceError(f"the observation is not {expected_tier} evidence")
     problems: list[str] = []
-    if mode == "gl-live":
+    if mode == "metal-live":
+        if artifacts.verify(directory, request, record.get("request_sha256"), problems,
+                            modes=("metal-live",), derive=_derive_effective) is None \
+                and not problems:
+            problems.append("the candidate admission record is missing")
+        _admit_metal(directory, request, record, lifecycle, observation, problems)
+    elif mode == "gl-live":
         if artifacts.verify(directory, request, record.get("request_sha256"), problems,
                             modes=("gl-live",), derive=_derive_effective) is None \
                 and not problems:
@@ -714,15 +841,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     bound = binding.get("candidate")
     candidate = None
-    if arguments.mode == "gl-live":
+    if arguments.mode in ("gl-live", "metal-live"):
         symbol = arguments.replacement_symbol
         if not isinstance(bound, dict) or not isinstance(symbol, str) or not symbol:
-            print("trace: gl-live requires the operator-bound candidate output and "
-                  "--replacement-symbol", file=sys.stderr)
+            print(f"trace: {arguments.mode} requires the operator-bound candidate "
+                  "output and --replacement-symbol", file=sys.stderr)
             return 2
-        candidate = {**bound, "symbol": symbol}
+        candidate = {**bound, "symbol": symbol,
+                     "role": binding.get("candidateRole")}
     elif bound is not None or arguments.replacement_symbol is not None:
-        print("trace: a candidate binding requires mode gl-live", file=sys.stderr)
+        print("trace: a candidate binding requires a candidate mode", file=sys.stderr)
         return 2
     try:
         observation = observe(

@@ -570,7 +570,8 @@ def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
                 tier: str | None = None, preserved: bool = True,
                 descriptor_address: int = DESCRIPTOR_ADDRESS,
                 object_address: int = OBJECT_ADDRESS,
-                rva: str = "0x15e9d61"):
+                rva: str = "0x15e9d61", mode: str | None = None,
+                path: str | None = None):
     descriptor = _descriptor() if descriptor is None else descriptor
     effect = _depth_effect(descriptor) if effect is None else effect
     returned = object_address if returned is None else returned
@@ -602,7 +603,12 @@ def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
                "executable_sha256": "b" * 64,
                "replacement": ({"symbol": REPLACEMENT, "uuid": "c" * 32}
                                if candidate else None)}
-    return {"observation": observation, "request": request}
+    mode = mode or ("gl-live" if candidate else "gl")
+    record = {"mode": mode,
+              "request_sha256": (mode + "r" * 64)[:64],
+              "observation_sha256": (mode + "o" * 64)[:64]}
+    return {"observation": observation, "request": request, "record": record,
+            "path": path or f"/evidence/{mode}-{invocation}"}
 
 
 class LiveDepthStateDifferentialTests(unittest.TestCase):
@@ -683,6 +689,26 @@ class LiveDepthStateDifferentialTests(unittest.TestCase):
 
     def test_candidate_reference_is_never_accepted(self):
         result = fc.compare_depth_state(_live_state(), _live_state())
+        self.assertEqual(result["disposition"], "unsupported", result)
+
+    def test_g10_reconstructed_gl_reference_is_admitted_against_metal(self):
+        result = fc.compare_depth_state(_live_state(mode="gl-live"),
+                                        _live_state(mode="metal-live"))
+        self.assertEqual(result["disposition"], "exact", result)
+
+    def test_g11_original_reference_is_admitted_against_metal(self):
+        result = fc.compare_depth_state(_live_state(candidate=False),
+                                        _live_state(mode="metal-live"))
+        self.assertEqual(result["disposition"], "exact", result)
+
+    def test_g12_metal_reference_is_not_an_admitted_role(self):
+        result = fc.compare_depth_state(_live_state(mode="metal-live"),
+                                        _live_state(mode="gl-live"))
+        self.assertEqual(result["disposition"], "unsupported", result)
+
+    def test_g13_the_same_acquisition_is_not_a_comparison(self):
+        state = _live_state(candidate=False)
+        result = fc.compare_depth_state(state, dict(state))
         self.assertEqual(result["disposition"], "unsupported", result)
 
     def test_a_different_semantic_entry_is_unsupported(self):

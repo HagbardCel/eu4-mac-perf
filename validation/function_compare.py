@@ -565,27 +565,57 @@ def _disposition(findings: list[str], kind: str) -> dict:
             "excluded_offsets": [hex(offset) for offset in DEPTH_STATE_UNWRITTEN]}
 
 
+def _execution_mode(state: dict) -> str | None:
+    record = state.get("record")
+    if isinstance(record, dict) and record.get("mode") in ("gl", "gl-live", "metal-live"):
+        return record["mode"]
+    tier = (state.get("observation") or {}).get("evidence_tier")
+    return "gl" if tier == "authentic-original" else "gl-live"
+
+
 def compare_depth_state(reference: dict, candidate: dict) -> dict:
-    """Compare one original and one reconstructed depth-state creation.
+    """Compare one original or reconstructed-GL reference with one reconstructed run.
 
     Both observations must already be admitted acquisitions. Correspondence
     precedes effects: the same executable, semantic entry, invocation, calling
     context and declared descriptor. The descriptor must be preserved by both
     executions; a reconstructed mutation is divergent even when the returned
-    object is identical. No candidate-provided flag is consulted.
+    object is identical. No candidate-provided flag is consulted. A
+    reconstructed GL reference is admitted only against exclusive Metal, so the
+    complete O/G/M set is three ordinary pairwise receipts.
     """
     if (reference["request"].get("rva") != DEPTH_STATE_ENTRY
             or candidate["request"].get("rva") != DEPTH_STATE_ENTRY):
         return _disposition(
             ["the observations are not of the reconstructed depth-state entry"],
             "unsupported")
+    reference_mode = _execution_mode(reference)
+    candidate_mode = _execution_mode(candidate)
+    if reference_mode not in ("gl", "gl-live") or \
+            candidate_mode not in ("gl-live", "metal-live"):
+        return _disposition(
+            ["the execution configurations are not an admitted comparison pair"],
+            "unsupported")
+    if reference.get("path") == candidate.get("path"):
+        return _disposition(
+            ["the same acquisition is not a scientific comparison"], "unsupported")
+    reference_record = reference["record"] if isinstance(reference.get("record"), dict) else {}
+    candidate_record = candidate["record"] if isinstance(candidate.get("record"), dict) else {}
+    if reference_record and candidate_record and \
+            reference_record.get("request_sha256") == candidate_record.get("request_sha256") and \
+            reference_record.get("observation_sha256") == candidate_record.get("observation_sha256"):
+        return _disposition(
+            ["the two acquisitions retain the same observation identity"], "unsupported")
     try:
         original = native_depth_state(reference["observation"], reference["request"])
         replacement = native_depth_state(candidate["observation"], candidate["request"])
     except ObservationError as error:
         return _disposition([str(error)], "incomplete")
     if original["candidate"] is not None or original["tier"] == "authentic-candidate":
-        return _disposition(["the reference is not original evidence"], "unsupported")
+        if reference_mode != "gl-live" or candidate_mode != "metal-live":
+            return _disposition(
+                ["a reconstructed reference is admitted only against exclusive Metal"],
+                "unsupported")
     if replacement["candidate"] is None or replacement["tier"] != "authentic-candidate":
         return _disposition(["the candidate observation has no candidate provenance"],
                             "unsupported")
@@ -678,7 +708,8 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
                       "observation_sha256": second["record"].get("observation_sha256")},
         "function": first["request"].get("function"),
         "invocation": first["observation"].get("invocation"),
-        "mode": second["record"].get("mode"),
+        "reference_mode": first["record"].get("mode"),
+        "candidate_mode": second["record"].get("mode"),
     }
     return result
 

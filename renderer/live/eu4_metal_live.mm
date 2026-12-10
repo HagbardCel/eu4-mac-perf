@@ -758,11 +758,6 @@ void *wrapper_create_blend(void *handle, const void *description) {
                                __builtin_return_address(0),
                                eu4::re::gfx::gfx_create_blend_state);
 }
-void *wrapper_create_depth(void *handle, const void *description) {
-    return create_engine_state(handle, description, eu4::re::gfx::kGfxDepthDescriptorSize, 0x15e9d61, "_GfxCreateDepthStencilState",
-                               __builtin_return_address(0),
-                               eu4::re::gfx::gfx_create_depth_state);
-}
 void *wrapper_create_raster(void *handle, const void *description) {
     return create_engine_state(handle, description, eu4::re::gfx::kGfxRasterDescriptorSize, 0x15e9db2, "_GfxCreateRasterizerState",
                                __builtin_return_address(0),
@@ -1856,6 +1851,20 @@ EU4_GUARD_SITES(EU4_LIVE_GUARD)
 
 }  // namespace
 
+/* Stable externally resolvable identity for the admitted Metal replacement.
+ * The debugger observer resolves this exported entry and independently follows
+ * the installed original entry to it; the returned object, caller capture and
+ * active-master/descriptor/ownership checks stay in the one wrapper body. */
+extern "C" __attribute__((visibility("default")))
+void *eu4_metal_live_create_depth_stencil_state(void *handle,
+                                                const void *description) {
+    return create_engine_state(handle, description,
+                               eu4::re::gfx::kGfxDepthDescriptorSize, 0x15e9d61,
+                               "_GfxCreateDepthStencilState",
+                               __builtin_return_address(0),
+                               eu4::re::gfx::gfx_create_depth_state);
+}
+
 const Eu4LiveSite *eu4_live_sites(int *count) {
     // The attributed constructor can run before C++ global initializers.
     // Materialize the inventory here before any constructor reads it.
@@ -1873,7 +1882,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ec419, "_GfxDestroyDepthStencilState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_depth)},
         {0x15ec42a, "_GfxDestroyRasterizerState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_raster)},
         {0x15e9d11, "_GfxCreateBlendState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_blend)},
-        {0x15e9d61, "_GfxCreateDepthStencilState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_depth)},
+        {0x15e9d61, "_GfxCreateDepthStencilState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_depth_stencil_state)},
         {0x15e9db2, "_GfxCreateRasterizerState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_raster)},
         {0x15ea6df, "_GfxBeginScene", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_begin_scene)},
         {0x15ea552, "_GfxClear", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_clear)},

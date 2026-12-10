@@ -71,6 +71,7 @@ def _clean_report(**overrides) -> dict:
         "boundary": boundary, "boundary_rva": boundary_rva,
         "gl_trap_count": 0, "prohibited_gl_count": 0,
         "invariant_failure_count": 0, "premature_stop_count": 0,
+        "terminal_failure": False,
         "events": events, "init_witness": _init_witness(),
     }
     doc.update(overrides)
@@ -191,12 +192,16 @@ class LiveMetalTests(unittest.TestCase):
             "    if (sites == nullptr) return 2;\n"
             "    int count = 0, binary = 0, traps = 0, bad = 0;\n"
             "    const Eu4LiveSite *table = sites(&count);\n"
+            "    void *depth = dlsym(lib, \"eu4_metal_live_create_depth_stencil_state\");\n"
+            "    int depth_site = 0;\n"
             "    for (int i = 0; i < count; ++i) {\n"
             "      const bool trap = std::strcmp(table[i].kind, \"gl_trap\") == 0;\n"
             "      if (trap) ++traps; else ++binary;\n"
             "      if ((table[i].rva == 0) != trap || table[i].wrapper == nullptr) ++bad;\n"
+            "      if (table[i].rva == 0x15e9d61 && depth != nullptr &&\n"
+            "          table[i].wrapper == reinterpret_cast<void (*)(void)>(depth)) depth_site = 1;\n"
             "    }\n"
-            "    std::printf(\"%d %d %d %d\\n\", count, binary, traps, bad);\n"
+            "    std::printf(\"%d %d %d %d %d\\n\", count, binary, traps, bad, depth_site);\n"
             "    return 0;\n  }\n"
             "  if (std::getenv(\"EU4_CALL_GL\")) {\n"
             "    CGLPixelFormatAttribute a[] = {kCGLPFARendererID, (CGLPixelFormatAttribute)0x20400, (CGLPixelFormatAttribute)0};\n"
@@ -218,7 +223,7 @@ class LiveMetalTests(unittest.TestCase):
 
         inventory = subprocess.run([str(exe), "--inventory", str(dylib)],
                                    capture_output=True, text=True, timeout=30)
-        self.assertEqual((inventory.returncode, inventory.stdout), (0, "112 68 44 0\n"),
+        self.assertEqual((inventory.returncode, inventory.stdout), (0, "112 68 44 0 1\n"),
                          inventory.stderr)
 
         cfg, exe_sha = scratch / "req.json", sha256_file(exe)
