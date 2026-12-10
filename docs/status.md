@@ -319,7 +319,7 @@ excluded or normalized.
 | Native host controls | 248 checks / 0 failures (x86-64) and 244 / 0 (ARM64), including `reconstructed_gl_entry` |
 | Native LLDB observer controls | the real observer against a native host: replacement breakpoint, dispatch, exit-phase object and admission in Release **and** Debug builds; original-mode observation |
 | Composed offline acquisition | the real producer for O and G, the real retained admission and the real comparator over the unmodified retained output: `exact`; a mutated effect is `divergent`, a null candidate return `divergent`, a missing effect payload `incomplete` |
-| Python suite | 196 tests, 4 skipped, 0 failures |
+| Python suite | 194 tests, 4 skipped, 0 failures |
 | DSH integration | 12/12, including the composed O → G → comparison dispatch and the session guard |
 | Development qualification self-test | 14/14 cases `exact`; aggregate `fail` by design (not independent) |
 | Cold verification | `dsh-capture-464bn285`, `dsh-metal-08_85t3f`, `dsh-metal-cx8lb8rf` all `ok` |
@@ -390,6 +390,19 @@ per-experiment budget on a cold start; the identical request succeeded on
 retry. A cold first run should therefore be expected to be retried, or the
 session limit should be used in full.
 
+**Final integration corrections (U01–U04).** Settlement is conservative at the
+attempt boundary: immediately before the execution owner is invoked the attempt
+is recorded with unestablished settlement, and only an explicit
+`launch_possible: false` refines it to verified pre-launch failure; a missing,
+malformed or incomplete receipt preserves the evidence and forbids restoration.
+The request records the configured launch limit while the lifecycle receipt
+carries the effective deadline (preparation consumes the session budget, the
+launch limit restarts at launch, as in A1). The UUID helper selects the
+executing x86-64 slice explicitly. The comparator revision uses the bounded
+process runner and the capture path reuses the shared budget owner. The
+producer tests are consolidated onto the production fixture
+(194 tests total, net −58 lines).
+
 **Localized corrective pass (T01–T07).** The session deadline is now converted
 from wall-clock to the monotonic domain through one shared remaining-budget
 calculation; a missing lifecycle receipt after an attempted launch is
@@ -412,9 +425,10 @@ are unchanged and deferred.
 
 ### Outstanding approvals
 
-1. **Source budget.** The change adds **+2,230** maintained lines against the
-   47,622 baseline (**49,852**): **+1,105** enabling and **+1,125** tests and
-   controls (the final localized corrective pass is included). The consolidation is roughly line-neutral (the shared candidate
+1. **Source budget.** The change adds **+2,172** maintained lines against the
+   47,622 baseline (**49,794**): **+1,113** enabling and **+1,059** tests and
+   controls. The final U pass contracted the producer tests onto the shared
+   fixture and simplified settlement (net −58 lines: 118 added, 176 deleted). The consolidation is roughly line-neutral (the shared candidate
    owner and launch envelope replace capture's own copies: `tools/capture.py`
    −181, `tools/candidate.py` +224, `tools/live_session.py` +87). No approval is
    recorded; see

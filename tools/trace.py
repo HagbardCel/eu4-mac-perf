@@ -128,12 +128,12 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
     try:
         with live_session.bounded(binding, root=root,
                                   terminated=lambda: state["settled"]) as session:
-            remaining, deadline = live_session.budget(session["deadline"],
-                                                      session["limit"])
+            remaining, _ = live_session.budget(session["deadline"],
+                                               session["limit"])
             if remaining < 15:
                 raise TraceError("the bounded session closed before preparation")
             selectors = {"function": function, "rva": rva, "registers": registers,
-                         "memory": memory, "timeout": round(remaining, 3),
+                         "memory": memory, "timeout": session["limit"],
                          "invocation": max(1, int(invocation)),
                          "count": min(64, max(1, int(count)))}
             if mode == "gl-live":
@@ -150,7 +150,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                              "replacement": {"symbol": candidate["symbol"],
                                              "uuid": uuid}}
                 submitted_bytes = _request_bytes(submitted)
-                library, admission = artifacts.snapshot(
+                _, admission = artifacts.snapshot(
                     candidate, submitted, submitted_bytes, root, mode=mode)
                 effective = _derive_effective(submitted, admission)
                 effective_bytes = _request_bytes(effective)
@@ -165,6 +165,10 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                                                       session["limit"])
             if remaining < 15:
                 raise TraceError("the bounded session closed during preparation")
+            # The execution owner is about to be invoked: attempt is established
+            # and settlement is unknown until an authoritative receipt refines it.
+            state["started"] = True
+            state["settled"] = False
             try:
                 observation, request, destination = original_process.run(
                     SCRIPT, effective, exe=exe, timeout=remaining,
@@ -207,22 +211,20 @@ def _document(path: Path) -> dict | None:
 
 
 def _settlement(native: Path, state: dict) -> None:
-    """Classify the owner's settlement from the authoritative receipts.
+    """Refine an attempted launch from the authoritative lifecycle receipt.
 
-    A missing lifecycle receipt after an attempted launch is not proof that no
-    process ran: it is unestablished settlement, which preserves the evidence
-    and forbids settings restoration.
+    The attempt is already recorded conservatively. Only an explicit
+    pre-launch result establishes that no process ran; a missing, malformed or
+    incomplete receipt leaves settlement unestablished, which preserves the
+    evidence and forbids settings restoration.
     """
     lifecycle = _document(native / "lifecycle.json")
-    if lifecycle is not None:
-        launched = (lifecycle.get("launch_possible") is True
-                    and lifecycle.get("launch_failed") is False)
-        state["started"] = launched
-        state["settled"] = _settled(lifecycle) if launched else True
-    elif (native / "game.pid").is_file():
-        state["started"] = True
-        state["settled"] = False
-    else:
+    if lifecycle is None:
+        return
+    possible = lifecycle.get("launch_possible")
+    if possible is True:
+        state["settled"] = _settled(lifecycle)
+    elif possible is False:
         state["started"] = False
         state["settled"] = True
 
@@ -391,13 +393,7 @@ def _admitted_bytes(path: Path, directory: Path) -> bytes:
 
 
 def _admitted_json(path: Path, directory: Path) -> dict:
-    try:
-        document = json.loads(_admitted_bytes(path, directory))
-    except (OSError, ValueError) as error:
-        raise TraceError(f"the acquisition record is unavailable: {error}") from None
-    if not isinstance(document, dict):
-        raise TraceError("the acquisition record is not an object")
-    return document
+    return _parse(_admitted_bytes(path, directory), path.name)
 
 
 def _parse(data: bytes, name: str) -> dict:

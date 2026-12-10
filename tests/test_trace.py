@@ -552,7 +552,8 @@ def simulated_observation(spec: dict, *, effect_offset: int | None = None,
 
 def produce(testcase, *, mode: str, effect_offset: int | None = None,
             entry_padding: int = 0x90, evidence=None, null_return: bool = False,
-            omit_object: bool = False, patch=None):
+            omit_object: bool = False, patch=None, operator_patch=None,
+            write_pid: bool = True):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -571,6 +572,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
                for name, path in (("exe", exe), ("lib", lib))}
     operator, target, _primary, alternate, display, lease, automation = (
         support.operator_fixture(root, records["exe"], records["lib"]))
+    if operator_patch:
+        operator.update(operator_patch)
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     workspace = Path(operator["workspace"])
@@ -590,7 +593,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             null_return=null_return, omit_object=omit_object)
         document["pid"] = dead.pid
         Path(spec["out"]).write_text(json.dumps(document))
-        Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
+        if write_pid:
+            Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
         return subprocess.CompletedProcess(command, 0, "", "")
 
     with (mock.patch.dict(sys.modules, {"automation": automation}),
@@ -636,19 +640,11 @@ def compare_acquisitions(original, candidate, evidence: Path) -> dict:
 class ProducerVerifierTests(unittest.TestCase):
     """The real producer's retained output is admitted and compared."""
 
-    def produce(self, *, mode: str, effect_offset: int | None = None,
-                entry_padding: int = 0x90, evidence=None,
-                null_return: bool = False, omit_object: bool = False, patch=None):
-        return produce(self, mode=mode, effect_offset=effect_offset,
-                       entry_padding=entry_padding, evidence=evidence,
-                       null_return=null_return, omit_object=omit_object,
-                       patch=patch)
-
-    def pair(self):
+    def pair(self, **candidate):
         evidence = support.scratch(self, prefix="trace-evidence-",
                                    base=support.REPO_ROOT / ".build").resolve()
-        return evidence, self.produce(mode="gl", evidence=evidence), \
-            self.produce(mode="gl-live", evidence=evidence)
+        return (evidence, produce(self, mode="gl", evidence=evidence),
+                produce(self, mode="gl-live", evidence=evidence, **candidate))
 
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
@@ -658,6 +654,8 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(candidate["evidence_tier"], "authentic-candidate")
         result = compare_acquisitions(original, candidate, evidence)
         self.assertEqual(result["disposition"], "exact", result)
+        self.assertRegex(result["identity"].get("comparator_revision") or "",
+                         r"^[0-9a-f]{40}$")
         root = Path(candidate["acquisition"])
         for name in ("acquisition.json", "native/request.json",
                      "native/lifecycle.json", "display-restoration.json",
@@ -676,29 +674,19 @@ class ProducerVerifierTests(unittest.TestCase):
                          effective["executable_sha256"])
         self.assertNotEqual(effective["library"]["path"], submitted["library"]["path"])
 
-    def test_a_mutated_effect_is_divergent(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
-        original = self.produce(mode="gl", evidence=evidence)
-        candidate = self.produce(mode="gl-live", effect_offset=0x04, evidence=evidence)
-        result = compare_acquisitions(original, candidate, evidence)
-        self.assertEqual(result["disposition"], "divergent", result)
-
-    def test_a_null_candidate_return_is_divergent(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
-        original = self.produce(mode="gl", evidence=evidence)
-        candidate = self.produce(mode="gl-live", null_return=True, evidence=evidence)
-        result = compare_acquisitions(original, candidate, evidence)
-        self.assertEqual(result["disposition"], "divergent", result)
-
-    def test_missing_effect_payload_is_incomplete(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
-        original = self.produce(mode="gl", evidence=evidence)
-        candidate = self.produce(mode="gl-live", omit_object=True, evidence=evidence)
-        result = compare_acquisitions(original, candidate, evidence)
-        self.assertEqual(result["disposition"], "incomplete", result)
+    def test_effect_dispositions(self):
+        cases = (
+            ({"effect_offset": 0x04}, "divergent", "0x4"),
+            ({"null_return": True}, "divergent", "return status"),
+            ({"omit_object": True}, "incomplete", "object"),
+        )
+        for candidate, disposition, finding in cases:
+            with self.subTest(case=finding):
+                evidence, original, produced = self.pair(**candidate)
+                result = compare_acquisitions(original, produced, evidence)
+                self.assertEqual(result["disposition"], disposition, result)
+                self.assertTrue(any(finding in item for item in result["findings"]),
+                                result)
 
     def test_a_candidate_created_directory_is_not_trusted(self):
         evidence, original, candidate = self.pair()
@@ -724,10 +712,7 @@ class ProducerVerifierTests(unittest.TestCase):
         }
         for name, mutate in mutations.items():
             with self.subTest(case=name):
-                evidence = support.scratch(self, prefix="trace-evidence-",
-                                           base=support.REPO_ROOT / ".build").resolve()
-                original = self.produce(mode="gl", evidence=evidence)
-                candidate = self.produce(mode="gl-live", evidence=evidence)
+                evidence, original, candidate = self.pair()
                 root = Path(candidate["acquisition"])
                 record = json.loads((root / "acquisition.json").read_text())
                 mutate(root, record)
@@ -736,109 +721,49 @@ class ProducerVerifierTests(unittest.TestCase):
                 result = compare_acquisitions(original, candidate, evidence)
                 self.assertNotIn(result["disposition"], ("exact", "divergent"), result)
 
-    def test_the_session_deadline_bounds_the_experiment(self):
+    def test_the_session_bounds_the_experiment(self):
+        deadline = time.time() + 20
         evidence = support.scratch(self, prefix="trace-evidence-",
                                    base=support.REPO_ROOT / ".build").resolve()
-        root = support.scratch(self, prefix="trace-producer-",
-                               base=support.REPO_ROOT / ".build").resolve()
-        (evidence / "research").mkdir(parents=True, exist_ok=True)
-        exe, lib = root / "eu4", root / "lib.dylib"
-        exe.write_bytes(b"pinned")
-        lib.write_bytes(b"library")
-        records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
-                   for name, path in (("exe", exe), ("lib", lib))}
-        operator, target, _primary, alternate, _display, _lease, automation = (
-            support.operator_fixture(root, records["exe"], records["lib"]))
-        operator["deadline"] = time.time() + 20
-        dead = subprocess.Popen([sys.executable, "-c", "pass"])
-        dead.wait()
-
-        def spawn(command, **options):
-            if Path(command[0]).name != "lldb":
-                return subprocess.CompletedProcess(command, 1, "", "")
-            spec = json.loads(Path(options["env"]["EU4_TRACE_SPEC"]).read_text())
-            document = simulated_observation(spec)
-            document["pid"] = dead.pid
-            Path(spec["out"]).write_text(json.dumps(document))
-            Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
-            return subprocess.CompletedProcess(command, 0, "", "")
-
-        with (mock.patch.dict(sys.modules, {"automation": automation}),
-              mock.patch.object(trace.original_process, "TARGET", target),
-              mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
-              mock.patch.object(trace.original_process, "_library_uuid",
-                                return_value=MODULE_UUID),
-              mock.patch.object(trace.original_process.process, "run", side_effect=spawn),
-              mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
-              mock.patch.object(trace, "evidence_root", return_value=evidence),
-              mock.patch.object(trace, "TARGET", target)):
-            observation = trace.observe(
-                operator, "_GfxCreateDepthStencilState", "0x15e9d61",
-                registers=["rdi", "rsi", "rax"],
-                memory=[{"name": "description", "source": "rsi", "offset": 0,
-                         "size": 0x28, "indirection": False, "phase": "both"},
-                        {"name": "object", "source": "rax", "offset": 0,
-                         "size": 0x4C, "indirection": False, "phase": "exit"}],
-                mode="gl")
+        observation = produce(self, mode="gl", evidence=evidence,
+                              operator_patch={"deadline": deadline})
         acquisition = Path(observation["acquisition"])
         lifecycle = json.loads((acquisition / "native/lifecycle.json").read_text())
         self.assertLessEqual(lifecycle["deadline_s"], 21)
         request = json.loads((acquisition / "native/request.json").read_text())
-        self.assertLessEqual(request["timeout"], 21,
-                             "the experiment limit must not exceed the session budget")
+        self.assertEqual(request["timeout"], 30,
+                         "the request records the configured launch limit")
 
     def test_a_closed_session_is_refused_before_preparation(self):
         evidence = support.scratch(self, prefix="trace-evidence-",
                                    base=support.REPO_ROOT / ".build").resolve()
         researched = evidence / "research"
         researched.mkdir(parents=True, exist_ok=True)
-        root = support.scratch(self, prefix="trace-producer-",
-                               base=support.REPO_ROOT / ".build").resolve()
-        exe, lib = root / "eu4", root / "lib.dylib"
-        exe.write_bytes(b"pinned")
-        lib.write_bytes(b"library")
-        records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
-                   for name, path in (("exe", exe), ("lib", lib))}
-        operator, target, _primary, alternate, _display, _lease, automation = (
-            support.operator_fixture(root, records["exe"], records["lib"]))
-        operator["deadline"] = time.time() + 5
-        with (mock.patch.dict(sys.modules, {"automation": automation}),
-              mock.patch.object(trace.original_process, "TARGET", target),
-              mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
-              mock.patch.object(trace.original_process, "_library_uuid",
-                                return_value=MODULE_UUID),
-              mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
-              mock.patch.object(trace, "evidence_root", return_value=evidence)):
-            with self.assertRaisesRegex(trace.TraceError, "closed"):
-                trace.observe(operator, "f", "0x15e9d61", registers=["rdi"],
-                              memory=[{"name": "description", "source": "rsi",
-                                       "offset": 0, "size": 0x28,
-                                       "indirection": False, "phase": "both"}],
-                              mode="gl")
+        with self.assertRaisesRegex(trace.TraceError, "closed"):
+            produce(self, mode="gl", evidence=evidence,
+                    operator_patch={"deadline": time.time() + 5})
         self.assertEqual(list(researched.iterdir()), [])
 
-    def test_a_missing_lifecycle_receipt_after_launch_preserves_evidence(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
-        researched = evidence / "research"
-        researched.mkdir(parents=True, exist_ok=True)
-        with self.assertRaisesRegex(trace.TraceError, "verified as settled"):
-            self.produce(mode="gl", evidence=evidence,
-                         patch=mock.patch.object(trace, "_document", return_value=None))
-        retained = list(researched.iterdir())
-        self.assertEqual(len(retained), 1)
-        self.assertTrue((retained[0] / "native/game.pid").is_file())
-        self.assertFalse((retained[0] / "acquisition.json").exists())
-
-    def test_budget_converts_the_wall_clock_session_into_a_monotonic_deadline(self):
-        from tools import live_session
-        now = time.monotonic()
-        remaining, deadline = live_session.budget(time.time() + 20, 120)
-        self.assertLessEqual(remaining, 20.5)
-        self.assertGreaterEqual(remaining, 19)
-        self.assertGreaterEqual(deadline, now + 19)
-        self.assertLessEqual(deadline, now + 21)
-        self.assertLess(live_session.budget(time.time() - 5, 120)[0], 0)
+    def test_unknown_settlement_preserves_evidence(self):
+        cases = (
+            ("missing receipt, pid retained", None, True),
+            ("missing receipt, no pid", None, False),
+            ("incomplete receipt", {}, True),
+        )
+        for label, document, write_pid in cases:
+            with self.subTest(case=label):
+                evidence = support.scratch(self, prefix="trace-evidence-",
+                                           base=support.REPO_ROOT / ".build").resolve()
+                researched = evidence / "research"
+                researched.mkdir(parents=True, exist_ok=True)
+                with self.assertRaises(trace.TraceError):
+                    produce(self, mode="gl", evidence=evidence,
+                            write_pid=write_pid,
+                            patch=mock.patch.object(trace, "_document",
+                                                    return_value=document))
+                retained = list(researched.iterdir())
+                self.assertEqual(len(retained), 1)
+                self.assertFalse((retained[0] / "acquisition.json").exists())
 
     def test_a_pre_launch_failure_retains_nothing(self):
         evidence = support.scratch(self, prefix="trace-evidence-",
@@ -846,8 +771,8 @@ class ProducerVerifierTests(unittest.TestCase):
         researched = evidence / "research"
         researched.mkdir(parents=True, exist_ok=True)
         with self.assertRaises(trace.TraceError):
-            self.produce(
-                mode="gl-live", evidence=evidence,
+            produce(
+                self, mode="gl-live", evidence=evidence,
                 patch=mock.patch.object(
                     trace.artifacts, "verify_dependencies",
                     side_effect=trace.artifacts.Refused("unadmitted dependency")))
@@ -859,14 +784,23 @@ class ProducerVerifierTests(unittest.TestCase):
         cleaned = {"started": True, "identity_known": True, "terminated": False,
                    "reaped": False, "state": "alive", "reason": "unestablished"}
         with self.assertRaises(trace.TraceError):
-            self.produce(mode="gl", evidence=evidence,
-                         patch=mock.patch.object(
-                             trace.original_process, "_stop_game",
-                             return_value=cleaned))
+            produce(self, mode="gl", evidence=evidence,
+                    patch=mock.patch.object(trace.original_process, "_stop_game",
+                                            return_value=cleaned))
         retained = list((evidence / "research").iterdir())
         self.assertEqual(len(retained), 1)
         self.assertTrue((retained[0] / "native/lifecycle.json").is_file())
         self.assertFalse((retained[0] / "acquisition.json").exists())
+
+    def test_budget_converts_the_wall_clock_session_into_a_monotonic_deadline(self):
+        from tools import live_session
+        now = time.monotonic()
+        remaining, deadline = live_session.budget(time.time() + 20, 120)
+        self.assertLessEqual(remaining, 20.5)
+        self.assertGreaterEqual(remaining, 19)
+        self.assertGreaterEqual(deadline, now + 19)
+        self.assertLessEqual(deadline, now + 21)
+        self.assertLess(live_session.budget(time.time() - 5, 120)[0], 0)
 
     def test_a_rebuilt_candidate_output_does_not_change_the_acquisition(self):
         evidence, original, candidate = self.pair()

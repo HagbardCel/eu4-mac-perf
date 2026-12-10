@@ -1206,7 +1206,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     prepared_ok = False
     root = None
     try:
-        if min(limit, deadline - time.time()) < 15:
+        if live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session deadline closed before artifact preparation")
         _verify_request(prepared, problems, current=False, verify_prepared=False)
         executable = operator["files"]["exe"]
@@ -1234,7 +1234,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             problems.append("the trusted GL host or approved file identity is unavailable")
         if problems:
             raise CaptureError(", ".join(problems))
-        if cancelled or min(limit, deadline - time.time()) < 15:
+        if cancelled or live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session closed before artifact preparation")
         workspace = operator.get("workspace") or (candidate or {}).get("workspace")
         if not workspace:
@@ -1264,7 +1264,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
         else:
             (raw / "blobs").mkdir(parents=True)
             (raw / "request.json").write_bytes(effective_bytes)
-        if cancelled or min(limit, deadline - time.time()) < 15:
+        if cancelled or live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session closed during artifact preparation")
         prepared_ok = True
         launch = None
@@ -1274,20 +1274,20 @@ def _acquire(directory: Path, operator: dict) -> dict:
                     not (raw / "game.stdout").exists() or
                     bool(launch and launch["cleanup"]["terminated"])),
                 cancelled=lambda: cancelled) as session:
-            if cancelled or min(limit, deadline - time.time()) < 15:
+            if cancelled or live_session.close_to(deadline, limit, 15):
                 raise CaptureError("the bounded session closed before launch")
             launch_request = session["launch_request"]
             launch = (original_process.run_metal_live(
                 effective, launch_request, raw, executable=paths["exe"],
                 library=Path(effective["library"]["path"]),
-                duration=min(limit, deadline - time.time()),
+                duration=live_session.budget(deadline, limit)[0],
                 lease_fds=session["lease_fds"],
                 display_env=session["environment"], cancelled=lambda: cancelled)
                 if is_metal else
                 original_process.run_capture(
                     launch_request, raw, executable=paths["exe"],
                     library=paths["library"],
-                    duration=min(limit, deadline - time.time()),
+                    duration=live_session.budget(deadline, limit)[0],
                     lease_fds=session["lease_fds"],
                     display_env=session["environment"], cancelled=lambda: cancelled))
         restored = session["restored"]

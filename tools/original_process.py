@@ -28,19 +28,29 @@ class LaunchError(RuntimeError):
 
 
 def _library_uuid(path: Path) -> str | None:
-    """The approved Mach-O UUID of one supplied display library."""
+    """The Mach-O UUID of one supplied library for the executing x86-64 slice.
+
+    A universal artifact has one UUID per slice; the executing identity is the
+    x86-64 one. A thin artifact whose output omits the architecture is accepted
+    only when it reports a single UUID.
+    """
     try:
         completed = process.run(["dwarfdump", "--uuid", str(path)], timeout=10)
     except (OSError, TimeoutError):
         return None
     if completed.returncode != 0:
         return None
+    candidates = []
     for line in (completed.stdout or "").splitlines():
-        if "UUID:" in line:
-            token = line.split("UUID:", 1)[1].strip().split()
-            if token:
-                return token[0]
-    return None
+        if "UUID:" not in line:
+            continue
+        token = line.split("UUID:", 1)[1].strip().split()
+        if token:
+            candidates.append((token[0], "x86_64" in line))
+    for value, executing in candidates:
+        if executing:
+            return value
+    return candidates[0][0] if len(candidates) == 1 else None
 
 
 def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,

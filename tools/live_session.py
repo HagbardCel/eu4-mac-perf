@@ -34,7 +34,8 @@ def budget(deadline: float, limit: float) -> tuple[float, float]:
     return remaining, time.monotonic() + max(0.0, remaining)
 
 
-def _close_to(deadline: float, limit: float, reserve: float) -> bool:
+def close_to(deadline: float, limit: float, reserve: float) -> bool:
+    """Whether the session or experiment budget is within the reserve."""
     return budget(deadline, limit)[0] < reserve
 
 
@@ -69,7 +70,7 @@ def bounded(binding: dict, *, root: Path, terminated, cancelled=lambda: False):
         lease.check_manual_game()
         alternate = original_process.DEFAULT_SETTINGS
         prior = alternate.read_bytes() if alternate.is_file() else None
-        if cancelled() or _close_to(deadline, limit, 15):
+        if cancelled() or close_to(deadline, limit, 15):
             raise SessionError("the bounded session closed before settings preparation")
         user_data = alternate.parent.with_name("Europa Universalis IV")
         settings = gfx_display.prepare_windowed_settings(user_data, run_dir=root)

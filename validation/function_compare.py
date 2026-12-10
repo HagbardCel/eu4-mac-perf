@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from tools import process as bounded_run
 from tools.evidence import admit_output, sha256_bytes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -640,10 +641,10 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
 def _revision() -> str | None:
     """The trusted checkout revision that produced this disposition, if known."""
     try:
-        completed = subprocess.run(
+        completed = bounded_run.run(
             ["/usr/bin/git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
+            timeout=5, handle_sigterm=False)
+    except (OSError, TimeoutError):
         return None
     value = completed.stdout.strip()
     return value if completed.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", value) else None
