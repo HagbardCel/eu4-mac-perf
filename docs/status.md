@@ -321,7 +321,7 @@ excluded or normalized.
 | DSH integration | 12/12, including the composed O → G → comparison dispatch and the session guard |
 | Development qualification self-test | 14/14 cases `exact`; aggregate `fail` by design (not independent) |
 | Cold verification | `dsh-capture-464bn285`, `dsh-metal-08_85t3f`, `dsh-metal-cx8lb8rf` all `ok` |
-| Authentic EU4 execution in G | **not performed** |
+| Authentic EU4 execution in G | performed in one authorized bounded session (below) |
 
 The observer controls found and corrected three real defects: an asynchronous
 launch race that hid the inserted module, the incompatibility of a breakpoint at
@@ -334,14 +334,48 @@ document, and dispatch verified from a declared target instead of the retained
 bytes. The primary control now runs the real producer, the real admission and
 the real comparator over the unmodified retained output.
 
-### Acceptance level: L0
+### Authentic O/G cycle (2026-12-10, authorized bounded session)
 
-No operator-authorized bounded native session was active in this environment (no
-session bindings, no approved validator commit), so the authentic O/G/M
-experiment was not run. The G dylib has never been loaded by EU4. The observer,
-its admission and the differential are verified natively and by controls, not by
-an authentic acquisition. A2a still does **not** establish scientific
-reconstruction success.
+One operator-authorized bounded native session (45-minute deadline, 120-second
+launch limit) ran the maintained `eu4_trace` and `eu4_live_compare` tools with
+the established operator binding (pinned executable, original observer, display
+procedure, display libraries, window probe) plus
+`--live-candidate-gl .build/x86_64/libeu4-gl-live.dylib`. Only the session
+report is summarized here; the acquisitions are retained under
+`$EU4_EVIDENCE_ROOT/research/`.
+
+| Step | Evidence |
+| --- | --- |
+| O | `dsh-trace-yx6oh_le`: `authentic-original`; entry `0x15e9d61` reached from `CGraphics::InitGfx` (return `0x149aed6`), descriptor and object observed, request `224d4aae…`, observation `88955efb…` |
+| G | `dsh-trace-4igy448d`: `authentic-candidate`, admitted snapshot `79aab6b4…` (UUID `1C32D865-BDA6-34E2-9702-2E1FC6BD7C10`), dispatch target `0x10ead61d0` = module load `0x10ead5000` + symbol offset `4560`; request `698aedd1…`, observation `fc8f4b91…` |
+| O/G exact | `exact`; only the five unwritten offsets excluded |
+| Deliberate defect | `compare_function` in `renderer/engine/gfx_state.cpp` returned `kGLAlways`; artifact `242b3a69…`; acquisition `dsh-trace-3a7q0fm6`; differential **`divergent`**: consequential object byte `0x04` `0x03`→`0x07` (depth comparison `0x203`→`0x207`) |
+| Restore | defect reverted, artifact byte-identical to `79aab6b4…`; acquisition `dsh-trace-n1fxig0k`; differential **`exact`** |
+
+Cold re-verification from the trusted integration checkout reproduces
+`exact` / `divergent` / `exact` over the retained acquisitions. All four
+successful acquisitions record captured observations, verified termination,
+restored settings and display restoration; the candidate source was clean for
+the clean acquisitions and `worktree_dirty: true` only for the deliberate
+defect.
+
+**Acceptance level: L3.** The reconstructed G entry executed inside authentic
+EU4 (the patched entry resolves to the admitted snapshot and the observed
+frame is that replacement), and trusted live O/G correspondence with exact
+consequential effects is established for `_GfxCreateDepthStencilState`. L4/L5
+require the Metal observation path and are not claimed. This is the first
+authentic O/G differential of the reconstruction methodology; it is not yet the
+complete O/G/M A4 cycle.
+
+**Operational findings from the session.** The authenticated observer surfaced
+two real integration defects that the native controls could not: a JSON-encoded
+array from the model was iterated character by character (fixed by parsing and
+validating arrays at the tool boundary), and an LLDB name breakpoint cannot
+resolve EU4's local symbols (both modes now gate on `main` after dyld and break
+at the exact entry address). The first authenticated launch exceeded the
+per-experiment budget on a cold start; the identical request succeeded on
+retry. A cold first run should therefore be expected to be retried, or the
+session limit should be used in full.
 
 ### Deferred scope
 
@@ -354,8 +388,8 @@ are unchanged and deferred.
 
 ### Outstanding approvals
 
-1. **Source budget.** The change adds **+2,029** maintained lines against the
-   47,622 baseline (**49,651**): **+1,015** enabling and **+1,014** tests and
+1. **Source budget.** The change adds **+2,057** maintained lines against the
+   47,622 baseline (**49,679**): **+1,037** enabling and **+1,020** tests and
    controls. The consolidation is roughly line-neutral (the shared candidate
    owner and launch envelope replace capture's own copies: `tools/capture.py`
    −181, `tools/candidate.py` +224, `tools/live_session.py` +87). No approval is

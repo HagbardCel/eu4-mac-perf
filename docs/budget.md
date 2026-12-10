@@ -1031,15 +1031,15 @@ unchanged grouped census. Documentation is outside the census.
 | --- | ---: | ---: | ---: |
 | Live execution and patching (`renderer/live/`) | 3,616 | 3,673 | +57 |
 | Shared enabling primitives | 2,457 | 2,599 | +142 |
-| Static reverse engineering (`tools/trace.py`, `tools/trace/`) | 2,611 | 3,050 | +439 |
+| Static reverse engineering (`tools/trace.py`, `tools/trace/`) | 2,611 | 3,055 | +444 |
 | Independent qualification (`validation/`) | 5,868 | 6,278 | +410 |
 | Acquisition, adapters and replay | 6,373 | 6,437 | +64 |
-| Native agent integration | 1,105 | 1,159 | +54 |
+| Native agent integration | 1,105 | 1,176 | +71 |
 | Build and configuration | 201 | 236 | +35 |
-| Tests (`tests/`) | 12,386 | 13,214 | +828 |
-| **Maintained total** | **47,622** | **49,651** | **+2,029** |
+| Tests (`tests/`) | 12,386 | 13,220 | +834 |
+| **Maintained total** | **47,622** | **49,679** | **+2,057** |
 
-Of the total, **+1,015** is enabling source and **+1,014** is test and control
+Of the total, **+1,037** is enabling source and **+1,020** is test and control
 source (`tests/` including the DSH integration tests, plus the native controls
 in `validation/`: the live host extends by 62 lines and the LLDB observer
 controls add 124).
@@ -1076,13 +1076,14 @@ enabling and **60–120** tests (**180–380** total). The measured change is
 account for the shared admission extraction, retained-acquisition provenance,
 the observer's post-load and exact-entry mechanics, the native debugger controls,
 the production-composed integration controls, or the lifecycle and restoration
-receipts the trusted boundary requires.
+receipts the trusted boundary requires. The authenticated session itself added
+the array-argument validation and the exact-entry observer correction (+28).
 
 **Authorization.** The A2a work order described the allocation as a design
 target, not an approved exception, and the change exceeds the 200-net-enabling
-threshold and the 500-net-total threshold. **No operator approval of the +2,029
+threshold and the 500-net-total threshold. **No operator approval of the +2,057
 growth, of the trusted observation-admission change, or of the exception request
 is recorded here.** The exception requested after consolidation and composition
-is an A2a+A3a envelope of **+2,100** total (**+1,050** enabling, **+1,050**
+is an A2a+A3a envelope of **+2,120** total (**+1,060** enabling, **+1,060**
 tests and controls). It is not approved by this document, and the change must
 not be merged on the strength of it.

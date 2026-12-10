@@ -171,9 +171,14 @@ consolidated candidate admission into one shared owner (`tools/candidate.py`)
 and the launch envelope into one owner (`tools/live_session.py`), both used by
 rendering capture and function observation. Reaching L1 needs only an authorized
 session. No O/G correspondence, replacement-execution or deliberate-defect
-evidence exists yet, so acceptance is **L0**. The change is **+2,029** maintained
-lines (**+1,015** enabling, **+1,014** tests and controls) against 47,622, and
-its trusted observation-admission extension is unapproved; see
+evidence exists yet, so acceptance was **L0**. One operator-authorized bounded
+session then executed the authentic O/G differential: the reconstructed entry
+ran in authentic EU4, the clean candidate matched the original exactly, a
+deliberate conversion defect was detected as `divergent`, and the restored
+candidate matched exactly again (acceptance **L3**). The Metal observation path
+is still absent. The change is **+2,057** maintained lines (**+1,037** enabling,
+**+1,020** tests and controls) against 47,622, and its trusted
+observation-admission extension is still unapproved; see
 [status.md](../status.md#a2a-minimal-live-reconstructed-opengl-2026-12-10) and
 [budget.md](../budget.md#a2a-live-reconstructed-opengl-census). Metal observation
 is a stated prerequisite rather than an implemented mode. A2b is unchanged and
@@ -259,8 +264,10 @@ and Debug, and one composed offline control now runs the real producer for O and
 G, the real retained admission and the real comparator over the unmodified
 retained output (`exact`, with a mutated effect `divergent`, a null return
 `divergent` and a missing payload `incomplete`). It has not been exercised
-against an authentic pair, and the observer/admission change requires explicit
-approval before any acceptance cites it.
+against an authentic O/G pair in one authorized bounded session (`exact`,
+`divergent` for a deliberate conversion defect, `exact` after restore); the
+observer/admission change still requires explicit approval before the result is
+relied on for scientific acceptance.
 
 **A3b — live rendering differential.** Extend the shared observation manifest
 (input identity, operation, target, prior attachment, selected readback,
