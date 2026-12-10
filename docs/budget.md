@@ -907,6 +907,43 @@ as an explicit operator approval** (see
 it remains outstanding. A0 itself adds **0 net maintained LOC**: it changes
 documentation only, and this section is outside the census.
 
+## A1 autonomous live execution census
+
+Measured against the integrated A0 baseline `9624726c` (46,624) with the
+unchanged grouped census. Documentation is outside the census.
+
+| Responsibility | A0 baseline | A1 initial | R01–R10 | S01–S10 | T01–T06 final | Net vs A0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Acquisition, adapters and replay (`tools/capture.py`) | 6,025 | 6,073 | 6,311 | 6,364 | 6,373 | +348 |
+| Native agent integration (`dsh/run.py`, DSH plugin) | 1,036 | 1,061 | 1,098 | 1,104 | 1,105 | +69 |
+| Build and configuration | 201 | 201 | 244 | 201 | 201 | 0 |
+| Tests (`tests/`, DSH integration) | 11,805 | 11,941 | 12,174 | 12,291 | 12,386 | +581 |
+| **Maintained total** | **46,624** | **46,833** | **47,384** | **47,517** | **47,622** | **+998** |
+
+The A1 initial pass added **+209** net (**+73** enabling, **+136** tests). The
+R01–R10 corrective pass added **+551** (**+318** enabling, **+233** tests).
+The S01–S10 consolidation added **+133** (**+16** enabling, **+117** tests).
+The T01–T06 final localized correction added **+105** (**+10** enabling, **+95**
+tests): fail-closed dependency inspection, exact association-byte verification,
+program-local source confinement, headless destination ordering, retained-layout
+enforcement and their controls. Final A1 growth is **+998** net (**+417**
+enabling, **+581** tests). The final pass did not reach the recommended zero
+net enabling growth; the remaining ten lines are rejection/layout checks, not a
+new abstraction.
+
+**Authorization.** The initial A1 work order directed the admission-boundary
+change, but it did not approve a numeric corrective budget, and the R01–R10
+review did not approve the measured increase. No explicit operator approval of
+the final **+998** maintained increase (or of the final trusted-boundary
+changes) is recorded here. Those remain **pending explicit operator approval**;
+the E.3a exception also remains outstanding. The consolidation was performed
+without removing useful controls.
+
+No launch-prologue consolidation is counted: `_run_monitored` already owns the
+lifecycle, and the remaining `run_capture`/`run_metal_live` prologue is
+request/config and completion policy. The disposable acceptance candidate's
+source changes are not included.
+
 ### Separate measurements (do not conflate)
 
 These are physical source-line counts, not compiled binary size, executed
@@ -934,14 +971,18 @@ qualified OpenGL reference is a retirement candidate.
 
 | Finding | Source paths / symbols | Class | Est. net | Future work package | Verification required |
 | --- | --- | --- | ---: | --- | --- |
-| Dead shader-digest accessor: defined, not declared, no caller (the U09 note claimed it removed) | `renderer/live/metal_live_adapter.mm` `eu4_live_metal_shader_digest` | Safe, independent | −6 (measured) | A1 contraction | arm64/x86-64 build; native live controls; no behavioural change |
-| Duplicate engine state-header sizes/offsets and clear-window literals | `renderer/engine/gfx_state.hpp` vs `gfx_init_metal.hpp`; literals in `renderer/live/eu4_metal_live.mm`; `gfx_clear.cpp` vs `gfx_init_metal.hpp` | Safe, independent | −8…−12 (provisional) | A1 or A2a | Native controls; prepared-admission controls; no artifact-identity change claimed |
-| Duplicated capture/Metal-live launch prologue | `tools/original_process.py` `run_capture` vs `run_metal_live` | Naturally resolved while changing A1 binding | −10…−15 (provisional) | A1 | Process-owner lifecycle, settings/display restoration and cancellation controls |
+| Dead shader-digest accessor: defined, not declared, no caller (the U09 note claimed it removed) | `renderer/live/metal_live_adapter.mm` `eu4_live_metal_shader_digest` | Safe, independent | −6 (measured) | A2a contraction | arm64/x86-64 build; native live controls; no behavioural change |
+| Duplicate engine state-header sizes/offsets and clear-window literals | `renderer/engine/gfx_state.hpp` vs `gfx_init_metal.hpp`; literals in `renderer/live/eu4_metal_live.mm`; `gfx_clear.cpp` vs `gfx_init_metal.hpp` | Safe, independent | −8…−12 (provisional) | A2a | Native controls; prepared-admission controls; no artifact-identity change claimed |
+| Duplicated capture/Metal-live launch prologue | `tools/original_process.py` `run_capture` vs `run_metal_live` | Not a saving after A1 review: the shared `_run_monitored` already owns the lifecycle; the remaining prologue is request/config and completion policy | 0 (reviewed in A1) | — | Existing process-owner controls |
 | Stale U09 status sentence | `docs/status.md` U09 | Documentation correction | 0 | A0 (done) | Documentation review |
 
-The total identified contraction is **24–33 LOC of potential saving, of which
-only the six-line dead accessor is directly measured**; the state-offset and
-launch-prologue figures are provisional. None has been implemented during A0.
+The total identified contraction is **14–18 LOC of potential saving, of which
+only the six-line dead accessor is directly measured**; the state-offset figure
+is provisional. A1 reviewed the launch prologue and found no genuine
+duplication, so it contributes no saving. The S01–S10 pass removed the 43-line
+duplicated headless overlay and consolidated the prepared-association traversal;
+those are measured deletions, not additional savings. None of the remaining
+contraction has been implemented.
 
 **Not savings:** the JS `OPERATIONS` list in `dsh/plugin/tools.js` and the
 Python CLI choices in `tools/research.py` are separate interfaces in different
@@ -965,12 +1006,13 @@ implementations across a trust boundary, not duplication.
 
 ### Priority
 
-- **Required before autonomous execution:** per-run candidate admission with an
-  immutable snapshot (A1); trusted correspondence admission (A3).
+- **Implemented and accepted in A1:** per-run candidate admission with an
+  immutable snapshot and a retained prepared-association closure.
 - **Required before live OpenGL reconstruction:** the minimal CPU-side live
-  replacement (A2a) and its function differential (A3a).
-- **Naturally resolved while making the necessary changes:** launch-prologue
-  consolidation (A1).
+  replacement (A2a) and its function differential (A3a); trusted correspondence
+  admission (A3).
+- **Reviewed in A1, no contraction taken:** the launch prologue differs by
+  request/config and completion policy rather than duplicated lifecycle code.
 - **Safe independent contraction:** dead accessor, state-offset duplication.
 - **Later / speculative:** compressed-texture expansion, resolve and
   presentation until a reached authentic boundary demands them.

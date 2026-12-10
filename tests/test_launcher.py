@@ -8,6 +8,7 @@ from unittest import mock
 
 from dsh import run as LAUNCHER
 from tests import support
+from tools.evidence import sha256_file
 
 
 class LauncherPathTests(unittest.TestCase):
@@ -33,11 +34,15 @@ class LauncherPathTests(unittest.TestCase):
             paths[k].mkdir()
         for k in ("dsh", "exe", "lib", "place", "iso", "probe"):
             paths[k].write_bytes(k.encode())
+        target = root / "pinned.json"
+        target.write_text(json.dumps({"sha256": sha256_file(paths["exe"])}))
         base_argv = ["--workspace", str(paths["candidate"]), "--validator", str(paths["validator"]),
                      "--validator-commit", "a" * 40, "--live-exe", str(paths["exe"]),
                      "--live-placement-lib", str(paths["place"]), "--live-isolate-lib", str(paths["iso"]),
                      "--live-window-probe", str(paths["probe"]), "--live-display-procedure", str(paths["proc"]),
                      "--live-capture-lib", str(paths["lib"])]
+
+        last = {}
 
         def run_cli(argv):
             resolved = {"candidate": paths["candidate"], "validator": paths["validator"],
@@ -55,8 +60,11 @@ class LauncherPathTests(unittest.TestCase):
                       "23e8b99c79231fe5b9de7844d152edcbfd51bc9a\n", ""]),
                   mock.patch.object(LAUNCHER, "compose"),
                   mock.patch.object(LAUNCHER, "register_workspace"),
+                  mock.patch.object(LAUNCHER, "TARGET", target),
+                  mock.patch.object(LAUNCHER.os, "chdir"),
                   mock.patch.object(LAUNCHER.os, "execvpe") as exec_mock):
                 LAUNCHER.main(argv)
+            last["argv"] = exec_mock.call_args.args[1]
             return json.loads(exec_mock.call_args.args[2]["EU4_DSH_BINDINGS"])
 
         self.assertEqual(run_cli(base_argv)["live"]["capture"]["mode"], "gl")
@@ -64,3 +72,99 @@ class LauncherPathTests(unittest.TestCase):
                          "metal-live")
         with self.assertRaises(SystemExit):
             LAUNCHER.main(base_argv[:-4] + ["--live-capture-mode", "metal-live"])
+
+        evolving = run_cli(base_argv + ["--live-candidate-metal", ".build/x86_64/libeu4-metal-live.dylib"])
+        capture = evolving["live"]["capture"]
+        self.assertNotIn("mode", capture)
+        self.assertEqual(capture["modes"], ["gl", "metal-live"])
+        self.assertEqual(capture["candidate"], {
+            "path": str((paths["candidate"] / ".build/x86_64/libeu4-metal-live.dylib").resolve()),
+            "root": str((paths["candidate"] / ".build").resolve()),
+            "workspace": str(paths["candidate"])})
+        self.assertEqual(capture["files"]["library"], [str(paths["lib"].resolve()),
+                                                       sha256_file(paths["lib"])])
+        (paths["candidate"] / ".build").mkdir()
+        (root / "outside.dylib").write_bytes(b"outside")
+        (paths["candidate"] / ".build/escape.dylib").symlink_to(root / "outside.dylib")
+        for relative in ("/absolute/lib.dylib", "../escape.dylib", ".build/escape.dylib",
+                         ".build/../../escape.dylib"):
+            with self.subTest(relative=relative), self.assertRaises(SystemExit):
+                run_cli(base_argv + ["--live-candidate-metal", relative])
+        with self.assertRaises(SystemExit):
+            run_cli(base_argv + ["--live-candidate-metal", ".build/x.dylib",
+                                 "--live-capture-mode", "metal-live"])
+
+        run_cli(base_argv + ["--headless", "acceptance task"])
+        self.assertEqual(last["argv"][:5], [str(paths["dsh"]), "--profile", "headless",
+                                            "--patch", str(paths["home"] / "state/headless.patch.yml")])
+        self.assertEqual(last["argv"][-1], "acceptance task")
+        with self.assertRaises(SystemExit):
+            run_cli(base_argv + ["--headless", "  "])
+
+    def test_headless_composition_checks_services_and_plugin(self):
+        root = support.scratch(self).resolve()
+        home, candidate, dsh = root / "home", root / "candidate", root / "dsh"
+        (home / "profiles/headless").mkdir(parents=True)
+        candidate.mkdir()
+        dsh.write_bytes(b"dsh")
+        overlay = home / "state/headless.patch.yml"
+        paths = {"home": home, "candidate": candidate, "profile": home / "profiles/eu4",
+                 "dsh": dsh}
+        plugin = (LAUNCHER.PLUGIN / "index.js").resolve().as_uri()
+        rows = f"""- id: eu4
+  name: >-
+    {plugin}
+  config: !!js JSON.parse(process.env.EU4_DSH_BINDINGS)
+- id: goal
+  name: goal
+- id: goal-round-driver
+  name: goal-round-driver
+- id: tools
+  name: tools
+- id: sandbox
+  name: sandbox
+- id: sandbox-policy
+  name: sandbox-policy
+- id: approval
+  config:
+    policy: never
+- id: permission
+  config:
+    defaultPreset: autonomous
+"""
+        def fake(command, **_):
+            return "0.2.2-rc.5" if "--version" in command else rows
+        with (mock.patch.object(LAUNCHER, "writable_roots", return_value=set()),
+              mock.patch.object(LAUNCHER, "run_once", side_effect=fake)):
+            LAUNCHER.compose(paths, {}, overlay)
+            self.assertIn(str(LAUNCHER.PLUGIN / "index.js"), overlay.read_text())
+            self.assertNotIn("'@eu4/dsh'", overlay.read_text())
+            for name in ("terminal-controller", "schedule"):
+                bad = rows.replace("- id: goal", f"- id: {name}\n  disabled: false\n- id: goal")
+                with mock.patch.object(LAUNCHER, "run_once",
+                                       side_effect=lambda command, **_: (
+                                           "0.2.2-rc.5" if "--version" in command else bad)):
+                    with self.assertRaises(SystemExit):
+                        LAUNCHER.compose(paths, {}, overlay)
+            escaped = root / "escaped-overlay"
+            escaped.mkdir()
+            (escaped / "state").symlink_to(candidate)
+            with mock.patch.object(LAUNCHER, "writable_roots", return_value=set()):
+                with self.assertRaises(SystemExit):
+                    LAUNCHER.compose({**paths, "home": escaped}, {},
+                                     escaped / "state/headless.patch.yml")
+            self.assertFalse((candidate / "headless.patch.yml").exists())
+            escaped = root / "escaped-profile"
+            (escaped / "profiles").mkdir(parents=True)
+            (escaped / "profiles/headless").symlink_to(candidate)
+            escaped_overlay = escaped / "state/headless.patch.yml"
+            with mock.patch.object(LAUNCHER, "writable_roots", return_value=set()):
+                with self.assertRaises(SystemExit):
+                    LAUNCHER.compose({**paths, "home": escaped}, {}, escaped_overlay)
+            self.assertFalse(escaped_overlay.exists())
+            wrong = rows.replace(plugin, "file:///tmp/evil.js")
+            with mock.patch.object(LAUNCHER, "run_once",
+                                   side_effect=lambda command, **_: (
+                                       "0.2.2-rc.5" if "--version" in command else wrong)):
+                with self.assertRaises(SystemExit):
+                    LAUNCHER.compose(paths, {}, overlay)

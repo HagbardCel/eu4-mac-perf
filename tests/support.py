@@ -35,8 +35,10 @@ FILL_FRAGMENT = (b"#version 120\nuniform vec4 u_Color;\n"
 def build(architecture: str = "arm64") -> Path:
     return REPO_ROOT / f".build/{architecture}"
 
-def scratch(test, prefix: str = "eu4-test-") -> Path:
-    directory = Path(tempfile.mkdtemp(prefix=prefix))
+def scratch(test, prefix: str = "eu4-test-", *, base: Path | None = None) -> Path:
+    if base is not None:
+        base.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix=prefix, dir=base))
     test.addCleanup(shutil.rmtree, directory, ignore_errors=True)
     return directory
 

@@ -87,18 +87,12 @@ on the validator revision, not on the candidate's repository total.
 
 **Confirmed autonomy blockers** (verified against source, not assumed):
 
-1. A bounded DSH session binds exactly one live capture mode and one
-   `(library path, SHA-256)` identity at launch (`dsh/run.py`
-   `--live-capture-lib`/`--live-capture-mode`; `dsh/plugin/tools.js`
-   `eu4_capture`). `tools/capture.py:_acquire` re-hashes the bound files and
-   refuses a changed request. A rebuilt candidate or a second configuration
-   requires a new launch and authorization.
-2. No live reconstructed-GL configuration exists; there is no GL live shim,
-   patch table or GL live adapter.
-3. The live Metal checkpoint witness is not shaped as an observation manifest:
+1. No live reconstructed-GL configuration exists; there is no GL live shim,
+   patch table or GL live adapter. Configuration G is not implemented.
+2. The live Metal checkpoint witness is not shaped as an observation manifest:
    it carries no `input_sha256`, operation or target correspondence, so the
    existing ordered comparator cannot join an original observation to it.
-4. E.3c presentation and frame continuity are absent; no draw is reached.
+3. E.3c presentation and frame continuity are absent; no draw is reached.
 
 **Additional autonomy limitation:** the runtime consumes a digest-bound prepared
 shader association, but there is no maintained association builder; the
@@ -122,6 +116,129 @@ The E.3a budget exception remains **outstanding and not granted**. The E.3b
 approval applies only to the 46,584-line implementation and scope recorded in
 [budget.md](budget.md#stage-e3b-t01t11-corrective-census); it does not approve
 E.3a, E.3c or broad new expansion.
+
+### A1 autonomous live execution
+
+A1 removes the fixed-candidate-artifact limitation without weakening the
+original-reference boundary. The operator may add
+`--live-candidate-metal <candidate-relative path>`; the launcher requires the
+path to resolve strictly inside the candidate `.build`, rejects it together
+with the legacy fixed Metal mode, and keeps `--live-capture-lib`,
+`--live-display-procedure`, the pinned executable and the display dependencies
+immutable. The resulting session authorizes original `gl` acquisition and
+evolving `metal-live` acquisition of that one output.
+
+For each candidate acquisition, `_acquire` parses and validates the request
+structure once, establishes the authorized mode and pinned identities, resolves
+the retained research root before following any prepared-association reference,
+and then admits and retains the executable inputs. The prepared-association
+verifier is the single validated traversal: it reads each required file,
+validates relative paths before use, retains each shared MSL file once, rejects
+conflicting identities, and—when retaining—writes exactly the validated bytes.
+Repeated references to the same shared file may still read it more than once.
+The effective request names the retained closure (or reuses a closure already
+under retained research). The candidate dylib is snapshotted and only
+system/framework Mach-O dependencies are admitted. The admission record retains
+candidate workspace, HEAD and dirty state as **unverified source context**.
+Cold verification requires both provenance records for snapshot-based
+acquisitions and checks the submitted/effective pair (library digest, prepared
+presence and association digest unchanged; only the admitted relocation), the
+retained snapshot and the prepared block; genuine historical fixed-library
+acquisitions remain compatible. Incomplete preparation is removed on all
+pre-launch failures; authentic failed experiments after launch are retained.
+`eu4_capture` remains admitted by the bounded session guard, and candidate
+evidence is never staged as original evidence.
+
+**Corrective and consolidation disposition (S01–S10).**
+
+| Finding | Disposition |
+| --- | --- |
+| S01 | One validated association traversal performs admission and byte-preserving retention; shared stage files are retained once and conflicting identities are refused |
+| S02 | Snapshot acquisitions require both provenance records; submitted/effective library digest, prepared presence and association digest must be unchanged; historical fixed-library acquisitions remain compatible |
+| S03 | The x86-64 slice and install identity are inspected separately; candidate-relative dependencies and paths escaping the system/framework domain are refused |
+| S04 | The headless route reuses the tracked `cordis.patch.yml` policy with only the plugin path substituted; the duplicated headless overlay was deleted |
+| S05 | Headless composition accepts absent or disabled forbidden services, refuses enabled ones, protects the profile/overlay destinations and checks the exact plugin file identity |
+| S06 | Source observation and dependency inspection reuse the bounded process runner and established Git options |
+| S07 | One linear admission sequence validates structure, mode, identities, retained roots, prepared inputs and the effective request; malformed objects are refused |
+| S08 | Preparation cleanup is state-based on every pre-launch failure; post-launch failures retain evidence |
+| S09 | Controls cover shared MSL files, missing provenance, prepared-digest transformation, retained closure after source removal, forbidden headless services, malformed requests and non-`CaptureError` cleanup |
+| S10 | The source growth and trusted-boundary change are recorded as pending explicit operator approval; the final accepted E.3b acquisition `dsh-metal-08_85t3f` cold-verifies at `accepted_checkpoint` |
+
+**Final localized correction T01–T06 (2026-12-10).**
+
+| Finding | Disposition |
+| --- | --- |
+| T01 | Dependency inspection fails closed: both `otool` calls must succeed with structurally valid output, the x86-64 install identity must agree with the listing, and empty/malformed output is refused. The unused `name` argument was removed. |
+| T02 | The association file is read once; its exact bytes are hashed against the declared digest before parsing or following nested references, and the same bytes are retained. |
+| T03 | Stage sources are admitted against the individual program document's directory, preserving the previous program-local confinement. |
+| T04 | The headless profile and generated overlay destinations are validated before directory creation, overlay writing or provisioning. |
+| T05 | Retained snapshots must resolve inside the acquisition `artifacts` directory; the retained prepared-program directory must resolve inside the acquisition. |
+| T06 | The measured growth and trusted-boundary change remain pending explicit operator approval; the final accepted E.3b `dsh-metal-08_85t3f` and the earlier `jf2potu8` cold-verify. |
+
+Implementation: **47,622** maintained LOC (+998; +417 enabling, +581 tests).
+Offline verification executed 160 Python tests (156 passed, 4 skipped) and 10
+native DSH tests (all passed) on macOS build `26A434`. The T corrections change
+rejection and destination-ordering behaviour only; the previously accepted
+valid inputs and the retained O/A/B/prepared-checkpoint evidence still cold-
+verify. The earlier accepted E.3b acquisition `dsh-metal-jf2potu8` remains
+cold-verifiable; the final accepted artifact `dsh-metal-08_85t3f` also
+cold-verifies at `accepted_checkpoint`.
+
+**Final closure verification.** The valid candidate Mach-O artifact
+`research/dsh-metal-cx8lb8rf/artifacts/libeu4-metal-live.dylib` passes the final
+`_verify_dependencies` using the actual `/usr/bin/otool -arch x86_64` tools. A
+short native headless session after T01–T06 (`session-f7d81f5e-9bad-44bb-82c5-
+1a323c80517b`, task `Say OK only.`) verified the maintained profile and
+admission route only; it performed no live acquisition and produced no GPU
+evidence. Its exact command, overlay, session log and scope are retained in
+`$EU4_EVIDENCE_ROOT/research/a1-final-closure-20261210T1600Z/`. No production
+source changed after `cdbe06cc`; the only later changes are `docs/budget.md` and
+`docs/status.md`. The full O/A/B/prepared-checkpoint acceptance remains the
+`b24ebb74` session and its cold-verification results.
+
+**Pre-consolidation authentic acceptance (implementation `fcd65a9e`).** The
+final O/A/B session recorded below used the maintained `--headless` route before
+the S01–S10 consolidation. Its evidence remains valid for that code and is
+retained, but the consolidated implementation changes the admission and
+profile-composition code, so it does not establish the consolidated route.
+
+| Step | Evidence |
+| --- | --- |
+| Original GL | `research/dsh-capture-dkoqdv80/acquisition`; request `da5d00c129574658c70de274e75143a136031a2d238fa1263cee03ac412795f9`, observation `755534ede5a4722660615b4ed799d6659b7237419bf0ede66a772dcf6cd00807`; cold verify `ok`, `evidence_class=original`, `status=complete` |
+| Candidate A | `research/dsh-metal-efolapg9/metal-live`; submitted `b29c5c09b92aecc152a2c120f7952174df3d1f03286c1fb2186a8802e768fdb1`, effective `b671431d9efd2085912599044d3678087f846fae3f28c1019dc2b95dd6372683`, snapshot `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8`; `accepted_continuation`, cold verify `ok`; source clean at `9624726c` |
+| Candidate B | `research/dsh-metal-iibndn9d/metal-live`; submitted `fbae6dd174585390bfd011db29d2d0ba769640f3960b3b0e4c4c7ac7e263a5ed`, effective `4ba2560f08935cf911e07073234927f380c2ff6752d802758aa7a3a56379fc40`, snapshot `2114a7135a91cc45d3d3f9f7734fb1dcf262839583fb92e0eaf1dc4fbb7f7c0d`; `accepted_continuation`, cold verify `ok`; source dirty at `9624726c` |
+| Diagnostic change | `renderer/live/eu4_metal_live.mm` +6 lines, checkpoint `05155c64e04eb873b66b72a9728773bc57abec02`; B's `game.stderr` contains `eu4_metal_live: init_diagnostic size=1728x1117 device=Apple M5 Max`, A's is empty |
+| Settlement | both launch receipts terminated/reaped, settings and display restored, no owned EU4 process; A's snapshot is unchanged after B's build and A still cold-verifies |
+
+The pre-consolidation acceptance record is in
+`$EU4_EVIDENCE_ROOT/research/a1-native-acceptance-20261210T1308Z/`.
+
+**Final consolidated-route authentic acceptance (implementation `b24ebb74`).**
+One bounded native DSH session (60-minute deadline, 120-second launch limit)
+started with `dsh/run.py --headless` on the consolidated code, using a fresh
+disposable linked candidate at `9624726c` and the approved validator
+`951c4e45`. The agent performed the original acquisition, candidates A and B,
+and a prepared-shader checkpoint from the retained E.3b association in one
+turn; the session checkpointed the diagnostic change. No continuation round was
+required.
+
+| Step | Evidence |
+| --- | --- |
+| Original GL | `research/dsh-capture-464bn285/acquisition`; request `da5d00c129574658c70de274e75143a136031a2d238fa1263cee03ac412795f9`, observation `eacaca6a360d193482960b33dce88afc0490681e24c36edd9bcce9f78f759507`; cold verify `ok`, `evidence_class=original`, `status=complete` |
+| Candidate A | `research/dsh-metal-hv7a1euu/metal-live`; submitted `c3a5dcf5dc9b49bce44f2a0f07353e2c5aed86b285682fa77d32e80e4ab22894`, effective `53a99bb59a2b6435e6f1120ae52580fdf8d18774f0db15d916c15f445990f7aa`, snapshot `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8`; `accepted_continuation`, cold verify `ok`; source clean |
+| Candidate B | `research/dsh-metal-mt9fbnyc/metal-live`; submitted `0b8ab9cf504e8e59567d8bf6bead7b799c77791db92cfbc1d98896885565d406`, effective `ff759814e160c6323681e07bc540c73e4e42ee8c17e1caf755de6dad4681cf83`, snapshot `ae85e279c92df0b70d7bd1ebd364c03eae4a234f553f36ae4e2cfb5fca34bec9`; `accepted_continuation`, cold verify `ok`; source dirty; stderr `eu4_metal_live: initialization complete (diagnostic-b)` |
+| Prepared checkpoint | `research/dsh-metal-cx8lb8rf/metal-live`; submitted `f75ec321f0b26906e15bb29146dcb556125afc88f310ce75304fecbfe48de2a3`, effective `583eefa82c70adb7abe2f9ead4d2a4402e9621f45af0b9baf32ea4a422e775c1`, snapshot `ae85e279…`, retained association `d3e347143812540e4436569faecc25859d86dbd443c34d6199d9ad5a8e4bef34` (`reused:false`); `accepted_checkpoint` at `_GfxClear`, checkpoint image `f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e`, witness `085ae3a174699ecf9e7bc70a89f37e7bc9af3924ea0676b0e0858f9a01fe104b`; cold `verify --current` still succeeds after the workspace association copy was deleted |
+| Diagnostic change | `renderer/live/eu4_metal_live.mm` +1 line, checkpoint `2b4eba0ede8b78b3293350195b0c85ca28e1f539`; B and checkpoint stderr contain the diagnostic, A's is empty |
+| Settlement | all receipts terminated/reaped, settings and display restored, no owned EU4 process; A still cold-verifies after B and the checkpoint |
+
+The final record (session log, goal, common-policy overlay, launch command,
+candidate patch, checkpoint and verification results, including the final
+accepted E.3b `dsh-metal-08_85t3f`) is in
+`$EU4_EVIDENCE_ROOT/research/a1-native-acceptance-20261210T1430Z/`. The T01–T06
+corrections were verified against that retained evidence and with focused
+controls; the unchanged successful launch path was also exercised by a short
+native headless session after the corrections. A2a/A3a and the
+shader-association builder limitation above remain open.
 
 ## Stage E.3b first engine-driven boundary checkpoint
 

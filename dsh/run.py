@@ -21,6 +21,7 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parent.parent
+TARGET = ROOT / "docs/knowledge/target.json"
 DSH, PROFILE, GIT = "0.2.2-rc.5", "eu4", "/usr/bin/git"
 PATCH, PLUGIN = ROOT / "dsh/profile/cordis.patch.yml", ROOT / "dsh/plugin"
 SHA, ENV = re.compile(r"[0-9a-f]{40}"), os.environ
@@ -133,6 +134,10 @@ def validate(paths: dict) -> dict:
     if report_link.is_symlink():
         raise SystemExit(f"run: qualification report directory is a symlink: {report_link}")
     protect(report_link, candidate, roots, overlap=True)
+    research = paths["evidence"] / "research"
+    if research.is_symlink() or not research.is_dir():
+        raise SystemExit(f"run: retained research destination is not a directory: {research}")
+    protect(research, candidate, roots, overlap=False)
     qualification_tmp = protect(paths["home"] / "state/qualification-tmp",
                                 candidate, roots, overlap=False)
     trusted_home = protect(Path(ENV.get("HOME", "/tmp")), candidate, roots, overlap=False)
@@ -180,26 +185,51 @@ def admit(paths: dict, args) -> dict:
     return {"branch": branch.removeprefix("refs/heads/"), "head": head}
 
 
-def compose(paths: dict, environment: dict) -> None:
-    profile = paths["profile"]
-    if not profile.is_dir():
-        raise SystemExit("run: the dedicated profile is absent; run dsh/provision.sh")
-    profile.joinpath("cordis.patch.yml").write_bytes(PATCH.read_bytes())
-    link = profile / "node_modules/@eu4/dsh"
-    if not link.exists() or link.resolve() != PLUGIN:
-        raise SystemExit("run: the EU4 plugin is not linked from the trusted checkout")
+def compose(paths: dict, environment: dict, headless: Path | None = None) -> None:
+    if headless is None:
+        profile = paths["profile"]
+        if not profile.is_dir():
+            raise SystemExit("run: the dedicated profile is absent; run dsh/provision.sh")
+        profile.joinpath("cordis.patch.yml").write_bytes(PATCH.read_bytes())
+        link = profile / "node_modules/@eu4/dsh"
+        if not link.exists() or link.resolve() != PLUGIN:
+            raise SystemExit("run: the EU4 plugin is not linked from the trusted checkout")
+    else:
+        home = paths["home"].resolve()
+        profiles = paths["home"] / "profiles"
+        profile = profiles / "headless"
+        if profile.is_symlink() or home not in profile.resolve().parents:
+            raise SystemExit("run: the headless profile destination escapes the dedicated home")
+        profile = protect(profile, paths["candidate"], writable_roots(), overlap=False)
+        if headless.is_symlink() or home not in headless.resolve().parents:
+            raise SystemExit("run: the headless overlay destination escapes the dedicated home")
+        headless = protect(headless, paths["candidate"], writable_roots(), overlap=False)
+        headless.parent.mkdir(parents=True, exist_ok=True)
+        headless.write_text(PATCH.read_text().replace(
+            "'@eu4/dsh'", json.dumps(str(PLUGIN / "index.js"))))
+        if not profile.is_dir():
+            run_once([str(paths["dsh"]), "--profile", "headless", "--from-default-profile",
+                      "headless", "--dump-config"], env=environment)
     if run_once([str(paths["dsh"]), "--version"], env=environment).strip() != DSH:
         raise SystemExit(f"run: install the pinned DSH {DSH}")
+    command = ([str(paths["dsh"]), "--profile", "headless", "--patch", str(headless),
+                "--dump-config"] if headless is not None else
+               [str(paths["dsh"]), "--profile", PROFILE, "--dump-config"])
     rows = dict(re.findall(r"(?ms)^- id: ([^\n]+)\n(.*?)(?=^- id: |\Z)",
-                           run_once([str(paths["dsh"]), "--profile", PROFILE, "--dump-config"],
-                                    env=environment)))
+                           run_once(command, env=environment)))
     for name in REQUIRED:
         row = rows.get(name, "")
         if not row or re.search(r"(?m)^  disabled: (?!false\s*$)", row):
             raise SystemExit(f"run: {name} is unavailable in the composed profile")
     for name in DISABLED:
-        if "  disabled: true\n" not in rows.get(name, ""):
-            raise SystemExit(f"run: {name} must be disabled in the composed profile")
+        row = rows.get(name)
+        if headless is None:
+            if row is None or "  disabled: true\n" not in row:
+                raise SystemExit(f"run: {name} must be disabled in the composed profile")
+        elif row is not None and "  disabled: true\n" not in row:
+            raise SystemExit(f"run: {name} must be absent or disabled in the headless profile")
+    if headless is not None and (PLUGIN / "index.js").resolve().as_uri() not in rows.get("eu4", ""):
+        raise SystemExit("run: the headless profile does not bind the trusted EU4 plugin")
     if "config: !!js JSON.parse(process.env.EU4_DSH_BINDINGS)" not in rows.get("eu4", ""):
         raise SystemExit("run: unexpected EU4 plugin configuration binding")
     if "policy: never" not in rows.get("approval", ""):
@@ -227,6 +257,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validator-commit", required=True, help="approved full validator SHA")
     parser.add_argument("--minutes", type=int, default=120, help="1..120, default 120")
     parser.add_argument("--port", type=int, default=0, help="web port; 0 selects dynamically")
+    parser.add_argument("--headless", metavar="TASK",
+                        help="run one native headless DSH task instead of the web UI")
     parser.add_argument("--live-exe", help="operator-authorized original executable")
     parser.add_argument("--live-placement-lib", help="approved placement library")
     parser.add_argument("--live-isolate-lib", help="approved isolation library")
@@ -235,10 +267,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--live-capture-lib", type=Path, help="approved original rendering interposer")
     parser.add_argument("--live-capture-mode", choices=("gl", "metal-live"), default="gl",
                         help="operator-authorized rendering acquisition mode (default: gl)")
+    parser.add_argument("--live-candidate-metal", type=Path,
+                        help="candidate-relative authorized Metal output for evolving artifacts")
     parser.add_argument("--live-display-procedure", type=Path, help="pinned operator procedure checkout")
     args = parser.parse_args(argv)
     if not 1 <= args.minutes <= 120 or not 0 <= args.port <= 65535:
         raise SystemExit("run: --minutes must be 1..120 and --port 0..65535")
+    if args.headless is not None and not args.headless.strip():
+        raise SystemExit("run: --headless requires a non-empty task")
     paths = resolve(args)
     trusted = validate(paths)
     paths["dsh"] = trusted["dsh"]
@@ -266,9 +302,18 @@ def main(argv: list[str] | None = None) -> int:
             "displayOrigin": "1728,0", "displaySize": "1920x1200",
             "timeout": args.live_timeout,
         }
-    if args.live_capture_lib or args.live_display_procedure or args.live_capture_mode != "gl":
+    if args.live_capture_lib or args.live_display_procedure or args.live_capture_mode != "gl" \
+            or args.live_candidate_metal is not None:
         if not (live and args.live_capture_lib and args.live_display_procedure and 15 <= args.live_timeout <= 120):
             raise SystemExit("run: capture needs the live identities, procedure and a 15..120 second launch limit")
+        if args.live_candidate_metal is not None and args.live_capture_mode == "metal-live":
+            raise SystemExit("run: --live-candidate-metal cannot be combined with the fixed Metal mode")
+        try:
+            executable = sha256_file(Path(live["exe"]))
+        except OSError:
+            executable = None
+        if executable != json.loads(TARGET.read_text())["sha256"]:
+            raise SystemExit("run: --live-exe is not the pinned original executable")
         procedure = protect(args.live_display_procedure, paths["candidate"], writable_roots(), overlap=True)
         if (git(procedure, "rev-parse", "HEAD").strip() != "23e8b99c79231fe5b9de7844d152edcbfd51bc9a"
                 or git(procedure, "status", "--porcelain", "--untracked-files=all").strip()):
@@ -277,9 +322,22 @@ def main(argv: list[str] | None = None) -> int:
                      isolate=live["isolateLib"], window_probe=live["windowProbe"])
         bound = {key: protect(Path(value), paths["candidate"], writable_roots(), overlap=False)
                  for key, value in files.items()}
-        live["capture"] = dict(mode=args.live_capture_mode, procedure=str(procedure), deadline=deadline,
-                               limit=args.live_timeout,
-                               files={key: [str(path), sha256_file(path)] for key, path in bound.items()})
+        capture = dict(procedure=str(procedure), deadline=deadline, limit=args.live_timeout,
+                       files={key: [str(path), sha256_file(path)] for key, path in bound.items()})
+        if args.live_candidate_metal is None:
+            capture["mode"] = args.live_capture_mode
+        else:
+            relative = args.live_candidate_metal
+            if relative.is_absolute() or ".." in relative.parts:
+                raise SystemExit("run: --live-candidate-metal must be a candidate-relative path")
+            build = (paths["candidate"] / ".build").resolve()
+            artifact = (paths["candidate"] / relative).resolve()
+            if build not in artifact.parents:
+                raise SystemExit("run: --live-candidate-metal must resolve strictly inside the candidate .build")
+            capture.update(modes=["gl", "metal-live"],
+                           candidate={"path": str(artifact), "root": str(build),
+                                      "workspace": str(paths["candidate"])})
+        live["capture"] = capture
     session = {
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
@@ -294,7 +352,9 @@ def main(argv: list[str] | None = None) -> int:
                    "DSH_PERMISSION_MODE": "workspace-write",
                    "EU4_DSH_BINDINGS": json.dumps(session),
                    "EU4_EVIDENCE_ROOT": str(paths["evidence"])}
-    compose(paths, environment)
+    headless = (paths["home"] / "state/headless.patch.yml"
+                if args.headless is not None else None)
+    compose(paths, environment, headless)
     register_workspace(paths["home"], paths["candidate"])
     print(f"Native candidate {identity['head']} on {identity['branch']}\n"
           f"Worktree {paths['candidate']}\n"
@@ -302,6 +362,14 @@ def main(argv: list[str] | None = None) -> int:
           f"Python {python}, evidence {paths['evidence']}\n"
           f"Deadline {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline))}, "
           f"stop marker {stop}", flush=True)
+    if headless is not None:
+        print(f"Headless task {args.headless!r}, overlay {headless}", flush=True)
+        os.chdir(paths["candidate"])
+        os.execvpe(str(paths["dsh"]), [str(paths["dsh"]), "--profile", "headless",
+                                      "--patch", str(headless), "--permission-mode",
+                                      "workspace-write", "--approval-policy", "never",
+                                      "--json", args.headless], environment)
+        return 0
     os.execvpe(str(paths["dsh"]), [str(paths["dsh"]), "--profile", PROFILE,
                                   "--port", str(args.port)], environment)
     return 0

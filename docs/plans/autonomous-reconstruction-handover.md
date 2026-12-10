@@ -92,6 +92,21 @@ build → prepare → execute → inspect workflow, not just a CLI invocation.
 Negative controls: mutation between admission and use; unauthorized mode;
 escaping the admitted roots; candidate evidence misclassified as original.
 
+**Status (2026-12-10).** Implemented and accepted in one bounded native DSH
+session through the maintained `--headless` route: original GL acquisition,
+candidate A, diagnostic change, candidate B, distinct admitted snapshots,
+retained-A cold verification and clean settlement. The S01–S10 consolidation
+keeps one validated prepared-association traversal, requires complete
+snapshot provenance, inspects the executing Mach-O dependency closure, records
+unverified source context, reuses the bounded process runner, protects the
+retained research destination, and uses one common DSH policy for web and
+headless. The operator binding is `--live-candidate-metal`; per-run snapshot,
+closure, effective request and provenance behaviour are documented in
+[dsh/README.md](../../dsh/README.md#scientific-tools). The acceptance record and
+the pending source-budget/boundary approval are in
+[status.md](../status.md#a1-autonomous-live-execution) and
+[budget.md](../budget.md#a1-autonomous-live-execution-census).
+
 ### Operational limitation
 
 The DSH checkpoint allowlist (`dsh/plugin/session.js`: `renderer/`, `tests/`,
