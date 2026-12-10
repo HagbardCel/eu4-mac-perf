@@ -23,6 +23,7 @@ import unittest
 from unittest import mock
 
 from tests import support
+from tools import candidate as artifacts
 from tools import capture, original_process
 from tools.compare import compare_observations
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file, workload_record
@@ -709,7 +710,7 @@ class CaptureTests(unittest.TestCase):
                         lambda: os.kill(os.getpid(), signal.SIGTERM)) if phase == "preparation" else None
                     display.restore_settings.side_effect = primary.unlink if phase == "restore_failure" else None
                     display.restore_settings.return_value = {"restored": False, "reason": "unchanged"}
-                    with mock.patch.object(capture, "evidence_root", return_value=owned):
+                    with mock.patch.object(artifacts, "evidence_root", return_value=owned):
                         if phase == "preparation":
                             with self.assertRaisesRegex(capture.CaptureError, "closed before settings"):
                                 capture._acquire(directory, operator)

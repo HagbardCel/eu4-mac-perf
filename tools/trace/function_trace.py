@@ -70,7 +70,7 @@ def _memory(process, addresses, records, error):
     return values
 
 
-def _capture(debugger, spec, process, target, thread, deadline, error, module,
+def _capture(debugger, spec, process, target, thread, deadline, error, candidate,
              image_base):
     """Capture one breakpoint invocation as an authentic observation record."""
     record = {}
@@ -92,17 +92,29 @@ def _capture(debugger, spec, process, target, thread, deadline, error, module,
                 loaded_record["uuid"] = library.GetUUIDString() or ""
         loaded[role] = loaded_record
     record["loaded_libraries"] = loaded
+    if candidate:
+        module_record = target.FindModule(lldb.SBFileSpec(candidate["library"]))
+        symbol = (module_record.FindSymbol(candidate["symbol"])
+                  if module_record.IsValid() else None)
+    else:
+        symbol = frame.GetSymbol()
     record["function"] = {
         "declared": spec["function"],
         "frame": frame.GetFunctionName(),
+        "symbol_name": (symbol.GetName() if symbol is not None and symbol.IsValid()
+                        else None),
         "entry_rva": spec["rva"],
         "frame_pc": frame.GetPC(),
     }
-    if module is not None:
+    if candidate:
+        module = target.FindModule(lldb.SBFileSpec(spec["candidate"]["library"]))
+        load_address = module.GetObjectFileHeaderAddress().GetLoadAddress(target)
+        entry = _resolved_symbol(target, module, spec["candidate"]["symbol"])
         record["module"] = {
             "path": module.GetFileSpec().fullpath,
             "uuid": module.GetUUIDString() or "",
-            "load_address": module.GetObjectFileHeaderAddress().GetLoadAddress(target),
+            "load_address": load_address,
+            "symbol_offset": None if entry is None else entry - load_address,
         }
         def read(address, size):
             data = process.ReadMemory(address, size, error)
@@ -167,7 +179,7 @@ def _capture(debugger, spec, process, target, thread, deadline, error, module,
     record["returned"] = record["step_out_error"] is None
     record["return_pc"] = frame.GetPC()
     record["return_thread_id"] = thread.GetThreadID()
-    exit_rsp = record["registers"]["exit"].get("rsp")
+    exit_rsp = _register_value(frame, "rsp")
     record["exit_rsp"] = exit_rsp
     record["return_matched"] = (
         isinstance(record.get("return_address"), int)
@@ -199,6 +211,17 @@ def _wait_for_breakpoint(process, breakpoint, deadline):
     return None
 
 
+def _resolved_symbol(target, module, name):
+    """The exact exported replacement entry inside the admitted module."""
+    if module is None or not module.IsValid():
+        return None
+    symbol = module.FindSymbol(name)
+    if not symbol.IsValid():
+        return None
+    address = symbol.GetStartAddress().GetLoadAddress(target)
+    return address if address else None
+
+
 def main(debugger):
     spec = json.loads(open(os.environ["EU4_TRACE_SPEC"], encoding="utf-8").read())
     candidate = spec.get("candidate")
@@ -218,10 +241,24 @@ def main(debugger):
         _write(spec, observation)
         return
     launch = lldb.SBLaunchInfo([])
-    environment = spec.get("environment", {})
-    launch.SetEnvironmentEntries([f"{key}={value}" for key, value in environment.items()],
+    launch.SetEnvironmentEntries([f"{key}={value}"
+                                  for key, value in spec.get("environment", {}).items()],
                                  True)
     launch.SetWorkingDirectory(os.path.dirname(spec["exe"]))
+    invocation = max(1, int(spec.get("invocation", 1)))
+    count = min(64, max(1, int(spec.get("count", 1))))
+    # Breakpoints are created before the launch: with asynchronous launch the
+    # process is already running when Launch returns. The original entry is
+    # known from the main image; a replacement is resolved only after the
+    # inserted module is loaded, at a gate on the executable's `main`, so no
+    # breakpoint ever writes into the patched entry.
+    if candidate:
+        breakpoint = target.BreakpointCreateByName(
+            "main", os.path.basename(spec["exe"]))
+    else:
+        breakpoint = target.BreakpointCreateByName(
+            spec["function"], os.path.basename(spec["exe"]))
+    observation["breakpoint_locations"] = breakpoint.GetNumLocations()
     error = lldb.SBError()
     debugger.SetAsync(True)
     process = target.Launch(launch, error)
@@ -243,40 +280,46 @@ def main(debugger):
         if executable.IsValid():
             observation["image_base"] = executable.GetObjectFileHeaderAddress().GetLoadAddress(target)
         image_base = observation.get("image_base")
-        replacement = None
-        if candidate:
-            replacement = target.FindModule(lldb.SBFileSpec(candidate["library"]))
-            if not replacement.IsValid() or not isinstance(image_base, int):
-                observation["status"] = "unknown-function"
-                observation["detail"] = "the candidate module or the image base is absent"
-                return
-            breakpoint = target.BreakpointCreateByName(
-                candidate["symbol"], replacement.GetFileSpec().GetFilename())
-        else:
-            breakpoint = target.BreakpointCreateByName(spec["function"])
-        observation["breakpoint_locations"] = breakpoint.GetNumLocations()
-        if breakpoint.GetNumLocations() == 0:
-            observation["status"] = "unknown-function"
-            return
-        invocation = max(1, int(spec.get("invocation", 1)))
-        count = min(64, max(1, int(spec.get("count", 1))))
-        breakpoint.SetIgnoreCount(invocation - 1)
         deadline = spec.get("deadline_monotonic")
         if not isinstance(deadline, (int, float)):
             deadline = time.monotonic() + float(spec["timeout"])
-        debugger.SetAsync(True)
-        process.Continue()
-        for index in range(invocation, invocation + count):
+        thread = _wait_for_breakpoint(process, breakpoint, deadline)
+        if candidate:
+            if thread is None or breakpoint.GetNumLocations() == 0:
+                observation["status"] = "unknown-function"
+                observation["detail"] = ("the post-load gate or the replacement "
+                                         "could not be resolved")
+                return
+            module = target.FindModule(lldb.SBFileSpec(candidate["library"]))
+            address = _resolved_symbol(target, module, candidate["symbol"])
+            if not address:
+                observation["status"] = "unknown-function"
+                observation["detail"] = "the replacement entry could not be resolved"
+                return
+            breakpoint.SetEnabled(False)
+            breakpoint = target.BreakpointCreateByAddress(address)
+            breakpoint.SetIgnoreCount(invocation - 1)
+            debugger.SetAsync(True)
+            process.Continue()
             thread = _wait_for_breakpoint(process, breakpoint, deadline)
-            if thread is None:
-                break
+        else:
+            index = 1
+            while thread is not None and index < invocation:
+                index += 1
+                debugger.SetAsync(True)
+                process.Continue()
+                thread = _wait_for_breakpoint(process, breakpoint, deadline)
+        index = invocation
+        while thread is not None and len(captured) < count:
             record = _capture(debugger, spec, process, target, thread, deadline, error,
-                              replacement, image_base)
+                              candidate, image_base)
             record["invocation"] = index
             captured.append(record)
+            index += 1
             if len(captured) < count:
                 debugger.SetAsync(True)
                 process.Continue()
+                thread = _wait_for_breakpoint(process, breakpoint, deadline)
         if not captured:
             observation["status"] = "no-invocation"
     finally:

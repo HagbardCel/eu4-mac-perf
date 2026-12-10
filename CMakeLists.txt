@@ -103,6 +103,28 @@ add_executable(eu4-live-host validation/live_host.mm ${EU4_LIVE_SOURCES}
   renderer/live/eu4_gl_live.cpp)
 target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING)
 
+# Native LLDB observer control: a host whose stub entry is patched by an
+# inserted fixture, exercised by the maintained trace script x86-64 only.
+set(EU4_TRACE_CONTROL_SOURCES validation/trace_host.cpp)
+foreach(variant "" "-debug")
+  add_executable(eu4-trace-host${variant} ${EU4_TRACE_CONTROL_SOURCES})
+  target_compile_definitions(eu4-trace-host${variant} PRIVATE EU4_TRACE_HOST_RVA)
+  if(variant)
+    target_compile_options(eu4-trace-host${variant} PRIVATE -O0 -g)
+  endif()
+  target_link_options(eu4-trace-host${variant} PRIVATE -Wl,-export_dynamic)
+  set_target_properties(eu4-trace-host${variant} PROPERTIES OSX_ARCHITECTURES x86_64)
+  add_library(eu4-trace-fixture${variant} SHARED validation/trace_fixture.cpp
+    renderer/live/live_patch.cpp)
+  target_include_directories(eu4-trace-fixture${variant} PRIVATE renderer tools)
+  if(variant)
+    target_compile_options(eu4-trace-fixture${variant} PRIVATE -O0 -g)
+  endif()
+  set_target_properties(eu4-trace-fixture${variant} PROPERTIES OSX_ARCHITECTURES x86_64)
+endforeach()
+add_library(eu4-trace-display SHARED validation/trace_display.cpp)
+set_target_properties(eu4-trace-display PROPERTIES OSX_ARCHITECTURES x86_64)
+
 # Minimal live reconstructed-OpenGL seam. One reconstructed engine entry, the
 # shared patcher and the shared state reconstruction; no renderer is linked.
 add_library(eu4-gl-live SHARED

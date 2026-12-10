@@ -524,10 +524,11 @@ class DifferentialIntegrationTests(unittest.TestCase):
 
 # --- Live reconstructed depth-state differential ------------------------------
 
-DEPTH_RVA = 0x15E9D61
 REPLACEMENT = "eu4_gl_live_create_depth_stencil_state"
 CANDIDATE = {"library": "/admitted/libeu4-gl-live.dylib", "sha256": "c" * 64,
              "symbol": REPLACEMENT, "retained": "artifacts/libeu4-gl-live.dylib"}
+DESCRIPTOR_ADDRESS = 0x7FFFE0001200
+OBJECT_ADDRESS = 0x7F0000001000
 
 
 def _depth_effect(descriptor: bytes) -> bytes:
@@ -565,17 +566,23 @@ def _descriptor() -> bytes:
 
 def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
                 caller_rva: int = 0x149AED6, invocation: int = 1,
-                candidate: bool = True, dispatch: dict | None = None,
-                module: dict | None = None, returned: int | None = None,
-                tier: str | None = None, rva: str = hex(DEPTH_RVA)):
+                candidate: bool = True, returned: int | None = None,
+                tier: str | None = None, preserved: bool = True,
+                descriptor_address: int = DESCRIPTOR_ADDRESS,
+                object_address: int = OBJECT_ADDRESS,
+                rva: str = "0x15e9d61"):
     descriptor = _descriptor() if descriptor is None else descriptor
     effect = _depth_effect(descriptor) if effect is None else effect
-    object_address, descriptor_address = 0x7F0000001000, 0x7FFFE0001200
     returned = object_address if returned is None else returned
+    mutated = bytearray(descriptor)
+    mutated[0x0C] = 0
+    exit_descriptor = descriptor if preserved else bytes(mutated)
     memory = {
         "entry": {"description": {"address": descriptor_address,
                                   "bytes": descriptor.hex()}},
-        "exit": {"object": {"address": returned or None,
+        "exit": {"description": {"address": descriptor_address,
+                                 "bytes": exit_descriptor.hex()},
+                 "object": {"address": returned or None,
                             "bytes": effect.hex() if returned else None}},
     }
     observation = {
@@ -590,10 +597,6 @@ def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
         "memory": memory,
         "function": {"frame": REPLACEMENT if candidate else "_GfxCreateDepthStencilState",
                      "entry_rva": rva, "frame_pc": 0x7FFF00001000},
-        "module": module if module is not None else (
-            {"path": CANDIDATE["library"]} if candidate else None),
-        "dispatch": dispatch if dispatch is not None else (
-            {"target": 0x7FFF00001000} if candidate else None),
     }
     request = {"function": "_GfxCreateDepthStencilState", "rva": rva,
                "executable_sha256": "b" * 64,
@@ -602,7 +605,12 @@ def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
 
 
 class LiveDepthStateDifferentialTests(unittest.TestCase):
-    """Correspondence precedes effects; no candidate assertion is consulted."""
+    """Correspondence precedes effects; no candidate assertion is consulted.
+
+    Execution provenance and replacement dispatch are admitted before this
+    comparison (controls A08-A10 in `test_trace`); this suite covers the
+    semantic contract and the dispositions it can produce.
+    """
 
     def test_c01_corresponding_inputs_and_effects_are_exact(self):
         result = fc.compare_depth_state(_live_state(candidate=False), _live_state())
@@ -624,9 +632,7 @@ class LiveDepthStateDifferentialTests(unittest.TestCase):
         self.assertEqual(result["disposition"], "incomparable", result)
 
     def test_c04_distinct_addresses_with_equal_roles_are_comparable(self):
-        moved = _live_state()
-        moved["observation"]["memory"]["exit"]["object"]["address"] = 0x7F0000099000
-        moved["observation"]["registers"]["exit"]["rax"] = 0x7F0000099000
+        moved = _live_state(object_address=0x7F0000099000)
         result = fc.compare_depth_state(_live_state(candidate=False), moved)
         self.assertEqual(result["disposition"], "exact", result)
 
@@ -634,9 +640,7 @@ class LiveDepthStateDifferentialTests(unittest.TestCase):
         null = _live_state(returned=0)
         self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), null)
                          ["disposition"], "divergent")
-        aliased = _live_state()
-        aliased["observation"]["memory"]["exit"]["object"]["address"] = 0x7FFFE0001200
-        aliased["observation"]["registers"]["exit"]["rax"] = 0x7FFFE0001200
+        aliased = _live_state(object_address=DESCRIPTOR_ADDRESS)
         self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), aliased)
                          ["disposition"], "divergent")
 
@@ -647,35 +651,40 @@ class LiveDepthStateDifferentialTests(unittest.TestCase):
                          ["disposition"], "incomplete")
 
     def test_c07_one_incorrect_field_is_divergent(self):
-        effect = bytearray(bytes.fromhex(
-            _live_state()["observation"]["memory"]["exit"]["object"]["bytes"]))
+        effect = bytearray(_depth_effect(_descriptor()))
         effect[0x04] ^= 0x02        # depth comparison function
         result = fc.compare_depth_state(
             _live_state(candidate=False), _live_state(effect=bytes(effect)))
         self.assertEqual(result["disposition"], "divergent", result)
         self.assertTrue(any("0x4" in finding for finding in result["findings"]), result)
 
-    def test_c08_unestablished_provenance_has_no_pass(self):
-        no_dispatch = _live_state(dispatch={"target": None})
-        result = fc.compare_depth_state(_live_state(candidate=False), no_dispatch)
-        self.assertEqual(result["disposition"], "incomplete", result)
+    def test_c07b_descriptor_mutation_is_divergent(self):
+        mutated = _live_state(preserved=False)
+        result = fc.compare_depth_state(_live_state(candidate=False), mutated)
+        self.assertEqual(result["disposition"], "divergent", result)
+        self.assertIn("descriptor", " ".join(result["findings"]))
+
+    def test_c07c_partial_overlap_is_divergent(self):
+        overlapping = _live_state(object_address=DESCRIPTOR_ADDRESS + 0x10)
+        self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), overlapping)
+                         ["disposition"], "divergent")
+
+    def test_c08_wrong_descriptor_register_is_incomplete(self):
+        wrong = _live_state()
+        wrong["observation"]["registers"]["entry"]["rsi"] = DESCRIPTOR_ADDRESS + 0x8
+        self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), wrong)
+                         ["disposition"], "incomplete")
+
+    def test_c09_candidate_provenance_is_required_for_the_pair(self):
         unlabelled = _live_state(tier="authentic-original")
         result = fc.compare_depth_state(_live_state(candidate=False), unlabelled)
         self.assertEqual(result["disposition"], "unsupported", result)
-        wrong_module = _live_state(module={"path": "/other/lib.dylib"})
-        result = fc.compare_depth_state(_live_state(candidate=False), wrong_module)
-        self.assertEqual(result["disposition"], "unsupported", result)
-
-    def test_c09_original_executed_instead_of_replacement_has_no_pass(self):
-        original_tier = _live_state(tier="authentic-original",
-                                    module={"path": CANDIDATE["library"]},
-                                    dispatch={"target": 0x7FFF00001000})
-        result = fc.compare_depth_state(_live_state(candidate=False), original_tier)
-        self.assertEqual(result["disposition"], "unsupported", result)
-        target_elsewhere = _live_state(dispatch={"target": 0x7FFF00002000})
-        result = fc.compare_depth_state(_live_state(candidate=False), target_elsewhere)
-        self.assertEqual(result["disposition"], "incomplete", result)
 
     def test_candidate_reference_is_never_accepted(self):
         result = fc.compare_depth_state(_live_state(), _live_state())
+        self.assertEqual(result["disposition"], "unsupported", result)
+
+    def test_a_different_semantic_entry_is_unsupported(self):
+        result = fc.compare_depth_state(_live_state(candidate=False),
+                                        _live_state(rva="0x15ec36a"))
         self.assertEqual(result["disposition"], "unsupported", result)

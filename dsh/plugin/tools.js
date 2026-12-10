@@ -228,9 +228,17 @@ const DEFINITIONS = [
     },
     module: 'validation.function_compare',
     root: config => config.infra,
-    argv: (args, config) => ['--reference', candidate(args.reference, 'reference', config),
-      '--candidate', candidate(args.candidate, 'candidate', config),
-      '--out', candidate(args.out, 'out', config)],
+    argv: (args, config) => {
+      const retained = (value, name) => {
+        if (typeof value !== 'string' || !value.startsWith('evidence:')) {
+          throw new Error(`${name} must name a retained acquisition under evidence:research/`)
+        }
+        return source(value, name, config, 'directory')
+      }
+      return ['--reference', retained(args.reference, 'reference'),
+        '--candidate', retained(args.candidate, 'candidate'),
+        '--out', candidate(args.out, 'out', config)]
+    },
   },
   {
     name: 'eu4_capture',
@@ -247,47 +255,42 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_trace',
-    description: 'Acquire selected function observations within the operator-authorized '
-      + 'bounded session: the authentic original entry, or the operator-bound reconstructed '
-      + 'candidate with candidate: true. Launch prerequisites and display configuration are '
-      + 'operator-bound; the model supplies only scientific selectors.',
+    description: 'Acquire one function observation within the operator-authorized bounded '
+      + 'session, in the execution configuration the operator bound: `gl` observes the '
+      + 'authentic original entry, `gl-live` observes the operator-bound reconstructed '
+      + 'library. The acquisition is retained as evidence the trusted comparison admits; '
+      + 'the model supplies only scientific selectors.',
     parameters: {
       function: { type: 'string', required: true },
       rva: { type: 'string', required: true },
+      mode: { type: 'string', enum: ['gl', 'gl-live'], required: true },
+      replacement: { type: 'string' },
       registers: { type: 'array', items: { type: 'string' } },
       memory: { type: 'array', items: { type: 'string' } },
       invocation: { type: 'integer' },
       count: { type: 'integer' },
-      candidate: { type: 'boolean' },
-      replacement: { type: 'string' },
-      out: { type: 'string', required: true },
     },
     module: 'tools.trace',
     root: config => config.infra,
     privileged: true,
     argv: (args, config) => {
       const live = config.live
-      if (!live || !live.exe) {
-        throw new Error('the operator-bound live acquisition configuration is absent')
+      if (!live || !live.capture) {
+        throw new Error('the operator-bound live launch envelope is absent')
       }
-      const argv = ['--exe', live.exe, '--function', required(args.function, 'function'),
-        '--rva', required(args.rva, 'rva'),
-        '--placement-lib', live.placementLib, '--isolate-lib', live.isolateLib,
-        '--window-pos', live.windowPos,
-        '--display-name', live.displayName, '--display-id', live.displayId,
-        '--window-size', live.windowSize, '--margin', live.margin,
-        '--display-origin', live.displayOrigin, '--display-size', live.displaySize,
-        '--timeout', String(live.timeout),
-        '--out', candidate(args.out, 'out', config)]
-      if (live.windowProbe) argv.push('--window-probe', live.windowProbe)
-      if (args.candidate === true) {
+      const operator = { ...live.capture }
+      if (args.mode === 'gl-live') {
         if (!live.candidateGl) {
           throw new Error('no operator-authorized reconstructed-GL candidate is bound')
         }
-        argv.push('--candidate-lib', live.candidateGl.path,
-          '--replacement-symbol', required(args.replacement, 'replacement'))
-      } else if (args.replacement !== undefined) {
-        throw new Error('replacement requires candidate: true')
+        if (args.replacement === undefined) throw new Error('replacement is required')
+        operator.candidate = live.candidateGl
+      }
+      const argv = ['--operator', JSON.stringify(operator),
+        '--function', required(args.function, 'function'),
+        '--rva', required(args.rva, 'rva'), '--mode', required(args.mode, 'mode')]
+      if (args.replacement !== undefined) {
+        argv.push('--replacement-symbol', required(args.replacement, 'replacement'))
       }
       for (const register of args.registers ?? []) {
         argv.push('--observe-register', required(register, 'register'))

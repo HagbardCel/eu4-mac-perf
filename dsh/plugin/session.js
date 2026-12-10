@@ -24,6 +24,7 @@ const FOREGROUND_TOOLS = new Set([
   'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image',
   'skill', 'todo_write', 'get_goal', 'create_goal', 'update_goal',
   'eu4_research', 'eu4_emulate', 'eu4_replay', 'eu4_compare', 'eu4_inspect', 'eu4_translate', 'eu4_qualify', 'eu4_function_compare', 'eu4_trace', 'eu4_capture',
+  'eu4_live_compare',
 ])
 
 async function assertCandidateIdentity(config, expectedHead) {

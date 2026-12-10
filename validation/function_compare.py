@@ -475,11 +475,14 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
 # --- Live native differential -------------------------------------------------
 #
 # One reconstructed `_GfxCreateDepthStencilState` invocation is compared between
-# two authentic EU4 processes: the original entry and the installed replacement.
-# The contract below is the verified original body (0x15e9d61): a 0x4c-byte
-# header, the 0x28-byte descriptor copied to +0x24, and the converted depth,
-# stencil and compare fields written by `SOpenGLDepthStencilState::Init`. The
-# five bytes no original instruction writes are allocator memory, not effects.
+# two admitted authentic acquisitions: the original entry and the installed
+# replacement. The contract is the verified original body (0x15e9d61): a
+# 0x4c-byte header, the 0x28-byte descriptor supplied in RSI and copied to
+# +0x24, and the converted depth, stencil and compare fields written by
+# `SOpenGLDepthStencilState::Init`. The five bytes no original instruction
+# writes are allocator memory, not effects. Execution provenance, dispatch and
+# lifecycle admission belong to `tools.trace.admit_acquisition`; this module
+# owns semantic correspondence and effect comparison only.
 
 DEPTH_STATE_ENTRY = "0x15e9d61"
 DEPTH_STATE_SIZE = 0x4C
@@ -503,6 +506,10 @@ def _native_region(record: dict, phase: str, name: str, size: int) -> tuple[int,
     return observed["address"], payload
 
 
+def _overlaps(first: int, first_size: int, second: int, second_size: int) -> bool:
+    return first < second + second_size and second < first + first_size
+
+
 def native_depth_state(observation: dict, request: dict) -> dict:
     """Normalize one admitted live `_GfxCreateDepthStencilState` observation."""
     if not isinstance(observation, dict) or observation.get("status") != "observed":
@@ -514,12 +521,19 @@ def native_depth_state(observation: dict, request: dict) -> dict:
     image_base = observation.get("image_base")
     return_address = observation.get("return_address")
     returned = final.get("rax")
+    descriptor_register = entry.get("rsi")
     if not isinstance(image_base, int) or not isinstance(return_address, int):
         raise ObservationError("the observation has no image base or return boundary")
-    if not isinstance(returned, int):
-        raise ObservationError("the exit return register was not observed")
-    descriptor_address, descriptor = _native_region(
+    if not isinstance(returned, int) or not isinstance(descriptor_register, int):
+        raise ObservationError("the declared ABI registers were not observed")
+    entry_address, descriptor = _native_region(
         observation, "entry", "description", DEPTH_DESCRIPTOR_SIZE)
+    exit_address, exit_descriptor = _native_region(
+        observation, "exit", "description", DEPTH_DESCRIPTOR_SIZE)
+    if entry_address != descriptor_register:
+        raise ObservationError("the observed descriptor is not the RSI argument")
+    if exit_address != entry_address:
+        raise ObservationError("the descriptor identity changed between entry and exit")
     object_address, effect = None, None
     if returned != 0:
         object_address, effect = _native_region(
@@ -533,14 +547,13 @@ def native_depth_state(observation: dict, request: dict) -> dict:
         "rva": request.get("rva"),
         "invocation": observation.get("invocation"),
         "caller_rva": return_address - image_base,
-        "handle": entry.get("rdi"),
         "descriptor": descriptor,
+        "preserved": descriptor == exit_descriptor,
         "returned": returned != 0,
-        "aliased": returned == descriptor_address,
+        "aliased": returned == descriptor_register,
+        "overlaps": returned != 0 and _overlaps(
+            object_address, DEPTH_STATE_SIZE, entry_address, DEPTH_DESCRIPTOR_SIZE),
         "object": effect,
-        "dispatch": observation.get("dispatch"),
-        "frame_pc": (observation.get("function") or {}).get("frame_pc"),
-        "module": observation.get("module"),
     }
 
 
@@ -552,11 +565,11 @@ def _disposition(findings: list[str], kind: str) -> dict:
 def compare_depth_state(reference: dict, candidate: dict) -> dict:
     """Compare one original and one reconstructed depth-state creation.
 
-    Correspondence precedes effects: the two observations must share the
-    executable, the semantic entry, the invocation, its calling context and the
-    declared descriptor. Only then are consequential effects compared. A
-    candidate observation without established replacement dispatch establishes
-    nothing, and no candidate-provided flag is consulted.
+    Both observations must already be admitted acquisitions. Correspondence
+    precedes effects: the same executable, semantic entry, invocation, calling
+    context and declared descriptor. The descriptor must be preserved by both
+    executions; a reconstructed mutation is divergent even when the returned
+    object is identical. No candidate-provided flag is consulted.
     """
     if (reference["request"].get("rva") != DEPTH_STATE_ENTRY
             or candidate["request"].get("rva") != DEPTH_STATE_ENTRY):
@@ -573,14 +586,6 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
     if replacement["candidate"] is None or replacement["tier"] != "authentic-candidate":
         return _disposition(["the candidate observation has no candidate provenance"],
                             "unsupported")
-    if (replacement["module"] or {}).get("path") != replacement["candidate"]["library"]:
-        return _disposition(["the observed replacement is not in the admitted module"],
-                            "unsupported")
-    if replacement["dispatch"] is None:
-        return _disposition(["replacement dispatch was not observed"], "incomplete")
-    if replacement["dispatch"].get("target") != replacement["frame_pc"]:
-        return _disposition(["the patched original entry does not dispatch to the "
-                             "observed replacement"], "incomplete")
     if original["executable_sha256"] != replacement["executable_sha256"]:
         return _disposition(["the two executions are not the same game build"],
                             "unsupported")
@@ -599,6 +604,18 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
         ) if not holds]
     if incomparable:
         return _disposition(incomparable, "incomparable")
+    if not original["preserved"]:
+        return _disposition(["the original modified the caller's descriptor"],
+                            "unsupported")
+    if not replacement["preserved"]:
+        return _disposition(["the reconstructed function modified the caller's "
+                             "descriptor"], "divergent")
+    if original["aliased"] or original["overlaps"]:
+        return _disposition(["the original returned object aliases its input"],
+                            "unsupported")
+    if replacement["aliased"] or replacement["overlaps"]:
+        return _disposition(["the reconstructed return aliases the input descriptor"],
+                            "divergent")
     if original["returned"] != replacement["returned"]:
         return _disposition(
             [f"the return status differs (object={original['returned']} vs "
@@ -606,12 +623,6 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
     if not replacement["returned"]:
         return _disposition(
             ["both executions created no object; no effect was admitted"], "incomplete")
-    if original["aliased"]:
-        return _disposition(["the original return aliases the input descriptor"],
-                            "unsupported")
-    if replacement["aliased"]:
-        return _disposition(["the reconstructed return aliases the input descriptor"],
-                            "divergent")
     findings = []
     if replacement["object"][0x24:] != replacement["descriptor"]:
         findings.append("the reconstructed object did not copy the admitted descriptor")
@@ -625,18 +636,25 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
 
 
 def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
-    """Compare two retained trace acquisitions through their admitted documents."""
+    """Compare two retained acquisitions through their trusted acquisition admission."""
     from tools import trace
 
     def admitted(directory: Path | str) -> dict:
-        observation, request = trace.admit_observation(Path(directory))
-        return {"observation": observation, "request": request}
+        try:
+            return trace.admit_acquisition(directory)
+        except trace.TraceError as error:
+            return {"refused": str(error)}
 
-    return compare_depth_state(admitted(reference), admitted(candidate))
+    first, second = admitted(reference), admitted(candidate)
+    for name, document in (("reference", first), ("candidate", second)):
+        if "refused" in document:
+            return _disposition([f"the {name} acquisition is not admitted: "
+                                 f"{document['refused']}"], "incomplete")
+    return compare_depth_state(first, second)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Compare one retained original and one retained reconstructed-trace acquisition."""
+    """Compare one retained original and one retained reconstructed acquisition."""
     import argparse
 
     parser = argparse.ArgumentParser(description=main.__doc__)

@@ -15,19 +15,20 @@ import argparse
 import json
 import os
 from pathlib import Path
-from tempfile import mkdtemp
 import re
 import shutil
 import sys
 
+from tools import candidate as artifacts
+from tools import live_session
 from tools import original_process
-from tools.evidence import EvidenceError, root, sha256_file
+from tools.evidence import (EvidenceError, root as evidence_root, sha256_bytes,
+                            sha256_file)
 
 TARGET = original_process.TARGET
 SCRIPT = Path(__file__).resolve().parent / "trace/function_trace.py"
 DEFAULT_REGISTERS = ("rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "rbp",
                      "rsp", "rip")
-_SHA = re.compile(r"[0-9a-f]{64}")
 
 
 class TraceError(RuntimeError):
@@ -35,11 +36,11 @@ class TraceError(RuntimeError):
 
 
 def _memory_spec(value: str) -> dict:
-    """Parse `name[@entry|@exit]=source:offset:size[:indirect]`.
+    """Parse `name[@exit]=source:offset:size[:indirect]`.
 
-    The phase selects where the region is resolved: `entry` and `both` read the
-    declared registers at function entry, `exit` resolves from the return
-    registers (a newly allocated object only exists there).
+    A region is resolved from the entry registers and read before and after the
+    call. `@exit` instead resolves it from the return registers, for an object
+    that only exists once the function has returned.
     """
     if "=" not in value:
         raise argparse.ArgumentTypeError("memory selector must be name=source:offset:size[:indirect]")
@@ -47,8 +48,8 @@ def _memory_spec(value: str) -> dict:
     phase = "both"
     if "@" in name:
         name, phase = name.split("@", 1)
-        if phase not in ("entry", "exit"):
-            raise argparse.ArgumentTypeError("memory selector phase must be @entry or @exit")
+        if phase != "exit":
+            raise argparse.ArgumentTypeError("memory selector phase must be @exit")
     parts = selector.split(":")
     if len(parts) not in (3, 4) or not name:
         raise argparse.ArgumentTypeError("memory selector must be name=source:offset:size[:indirect]")
@@ -70,128 +71,218 @@ def _hex_rva(value: str) -> str:
     return f"0x{int(value, 16):x}"
 
 
-def observe(exe: Path, function: str, rva: str, *, registers: list[str],
-            memory: list[dict], placement: Path, isolate: Path,
-            window_pos: str, display_name: str, display_id: str,
-            window_size: str, margin: str, display_origin: str,
-            display_size: str, window_probe: Path | None, timeout: float,
-            out: Path, invocation: int = 1, count: int = 1,
-            candidate: dict | None = None) -> dict:
-    """Launch the original through the shared owner and capture one invocation.
+def observe(binding: dict, function: str, rva: str, *, registers: list[str],
+            memory: list[dict], mode: str = "gl", candidate: dict | None = None,
+            invocation: int = 1, count: int = 1, out: Path | None = None) -> dict:
+    """Run one operator-enveloped authentic launch and observe one invocation.
 
-    With a candidate binding the same launch inserts the admitted reconstructed
-    library snapshot, and the observation is taken at the declared replacement
-    symbol in that module instead of at the original entry.
+    The acquisition is retained under the external research destination. With
+    ``mode == "gl-live"`` the operator-bound candidate output is admitted as the
+    immutable snapshot the process executes, and the observation is taken at
+    the declared replacement symbol in that module. ``out`` names a diagnostic
+    destination instead and is not a trusted acquisition.
     """
-    snapshot_root = None
+    exe = Path(binding["files"]["exe"][0])
+    if mode not in ("gl", "gl-live"):
+        raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
+    if (mode == "gl-live") != (candidate is not None):
+        raise TraceError("gl-live requires exactly one operator-bound candidate output")
+    symbol = (candidate or {}).get("symbol")
+    retained = out is None
+    root = (artifacts.retained_root("dsh-trace-", candidate) if retained
+            else Path(out).expanduser().resolve())
+    native = root / "native"
+    launched = False
+    state = {"terminated": False}
     try:
-        request = original_process.prepare(
-            exe=exe, placement=placement, isolate=isolate,
-            window_pos=window_pos, display_name=display_name,
-            display_id=display_id, window_size=window_size, margin=margin,
-            display_origin=display_origin, display_size=display_size,
-            window_probe=window_probe)
-        if window_probe is None:
-            raise TraceError(
-                "the trace requires the placement probe for verified isolation")
-        if candidate is not None:
-            request["candidate"], snapshot_root = _candidate_binding(request, candidate)
-        request.update({"function": function, "rva": rva,
-                        "registers": registers, "memory": memory,
-                        "timeout": timeout, "invocation": max(1, int(invocation)),
-                        "count": min(64, max(1, int(count)))})
-        observation, request, destination = original_process.run(
-            SCRIPT, request, exe=exe, timeout=timeout, out=out)
-        binding = request.get("candidate")
-        if binding is not None:
-            retained = destination / binding["retained"]
-            retained.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(binding["library"], retained)
-            if sha256_file(retained) != binding["sha256"]:
-                raise TraceError(
-                    "the retained candidate artifact is not the executed snapshot")
+        with live_session.bounded(binding, root=root,
+                                  terminated=lambda: state["terminated"]) as session:
+            request = dict(session["launch_request"])
+            if candidate is not None:
+                source = Path(candidate["path"]).expanduser().resolve()
+                if not source.is_file():
+                    raise TraceError("the candidate library is not a file")
+                submitted = {**request,
+                             "library": {"path": str(source),
+                                         "sha256": sha256_file(source)}}
+                submitted_bytes = _request_bytes(submitted)
+                library, record = artifacts.snapshot(
+                    candidate, submitted, submitted_bytes, root, mode=mode)
+                request = {**submitted, "library": library}
+                effective_bytes = _request_bytes(request)
+                record = artifacts.finalize(record, effective_bytes)
+                (root / "submitted-request.json").write_bytes(submitted_bytes)
+                (root / "artifact-admission.json").write_text(
+                    json.dumps(record, indent=2, sort_keys=True) + "\n")
+                request["environment"]["DYLD_INSERT_LIBRARIES"] += f":{library['path']}"
+                # The reconstructed library activates only for the admitted executable.
+                request["environment"]["EU4_GL_LIVE_EXECUTABLE_SHA256"] = \
+                    request["executable_sha256"]
+                request["candidate"] = {
+                    "library": library["path"], "sha256": library["sha256"],
+                    "symbol": symbol,
+                    "uuid": original_process._library_uuid(Path(library["path"]))}
+            request.update({"function": function, "rva": rva,
+                            "registers": registers, "memory": memory,
+                            "timeout": session["limit"],
+                            "invocation": max(1, int(invocation)),
+                            "count": min(64, max(1, int(count)))})
+            observation, request, destination = original_process.run(
+                SCRIPT, request, exe=exe, timeout=session["limit"], out=native)
+            launched = True
+            state["terminated"] = observation.get("killed") is True
+            admitted = _admit(observation, request, root)
+        if retained:
+            _retain_acquisition(root, request, state, session)
+    except live_session.SessionError as error:
+        raise TraceError(str(error)) from None
     except original_process.LaunchError as error:
         raise TraceError(str(error)) from None
     finally:
-        if snapshot_root is not None:
-            shutil.rmtree(snapshot_root, ignore_errors=True)
-    try:
-        return _admit(observation, request, destination)
-    except TraceError as error:
-        raise TraceError(
-            f"{error}; LLDB diagnostics in {destination / 'lldb.log'}") from None
+        if not launched:
+            shutil.rmtree(root, ignore_errors=True)
+    return admitted
 
 
-def _candidate_binding(request: dict, candidate: dict) -> tuple[dict, Path]:
-    """Admit one reconstructed candidate library as an immutable run snapshot."""
-    library = Path(candidate["library"]).expanduser().resolve()
-    symbol = candidate.get("symbol")
-    if not library.is_file():
-        raise TraceError("the candidate library is not a file")
-    if not isinstance(symbol, str) or not symbol:
-        raise TraceError("the replacement symbol is absent")
-    sources = {
-        (request.get("display") or {}).get("placement_library"),
-        (request.get("display") or {}).get("isolation_library"),
-        request["executable"],
+def _request_bytes(request: dict) -> bytes:
+    return (json.dumps(request, indent=2, sort_keys=True) + "\n").encode()
+
+
+def _retain_acquisition(root: Path, request: dict, state: dict,
+                        session: dict) -> None:
+    """Retain the per-run record the trusted comparator admits."""
+    native = root / "native"
+    restoration = root / "display-restoration.json"
+    record = {
+        "format": 1, "kind": "native-trace",
+        "mode": "gl-live" if request.get("candidate") is not None else "gl",
+        "evidence_class": "candidate" if request.get("candidate") is not None else "original",
+        "executable": {"path": request["executable"],
+                       "sha256": request["executable_sha256"]},
+        "request_sha256": sha256_file(native / "request.json"),
+        "observation_sha256": sha256_file(native / "observation.json"),
+        "invocation": request["invocation"], "count": request["count"],
+        "candidate": request.get("candidate"),
+        "restored": session.get("restored") is True,
+        "restoration_sha256": sha256_file(restoration) if restoration.is_file() else None,
     }
-    if str(library) in sources:
-        raise TraceError("the candidate library is not a distinct executable input")
-    root = Path(mkdtemp(prefix="eu4-live-candidate-")).resolve()
-    snapshot = root / library.name
-    shutil.copyfile(library, snapshot)
-    digest = sha256_file(snapshot)
-    if digest != sha256_file(library):
-        raise TraceError("the candidate library snapshot is not identical")
-    request["environment"]["DYLD_INSERT_LIBRARIES"] += f":{snapshot}"
-    request["environment"].update(candidate.get("environment") or {})
-    # The reconstructed library activates only for the admitted executable.
-    request["environment"]["EU4_GL_LIVE_EXECUTABLE_SHA256"] = request["executable_sha256"]
-    binding = {"library": str(snapshot), "sha256": digest, "symbol": symbol,
-               "retained": f"artifacts/{library.name}"}
-    return binding, root
+    (root / "acquisition.json").write_text(
+        json.dumps(record, indent=2, sort_keys=True) + "\n")
+    del state
 
 
-def resolve_dispatch(read, image_base: int, rva: int, replacement: int,
-                     limit: int = 4) -> dict:
-    """Follow the installed original-entry jump chain to the replacement.
+def resolve_dispatch(read, image_base: int, rva: int, replacement: int) -> dict:
+    """Follow the installed entry jump through the maintained relay encoding.
 
-    ``read(address, size)`` returns the mapped bytes or None. A replacement
-    further than a rel32 reaches is entered through an absolute near relay, so
-    the observed replacement may be two hops from the patched entry.
+    The maintained patcher rewrites the original entry with ``E9 rel32`` and,
+    when the replacement is beyond a rel32, encodes an absolute near relay as
+    ``FF 25 00000000 <address>``. Only those two forms are decoded.
     """
     address = image_base + rva
-    hops, entry = [address], None
-    for _ in range(limit):
-        data = read(address, 14)
-        if not data or len(data) < 6:
-            break
-        if entry is None:
-            entry = data[:6].hex()
-        if data[0] in (0xE8, 0xE9):
-            address += 5 + int.from_bytes(data[1:5], "little", signed=True)
-        elif data[0] == 0xFF and data[1] == 0x25 and len(data) == 14:
-            address = int.from_bytes(data[6:14], "little")
-        else:
-            break
-        hops.append(address)
-        if address == replacement:
-            return {"entry_bytes": entry, "hops": hops, "target": address}
-    return {"entry_bytes": entry, "hops": hops, "target": None}
+    entry = read(address, 6) or b""
+    record = {"entry_bytes": entry.hex() if len(entry) == 6 else None,
+              "relay_bytes": None, "hops": [address], "target": None}
+    if len(entry) != 6 or entry[0] != 0xE9 or not isinstance(replacement, int) \
+            or replacement <= 0:
+        return record
+    target = address + 5 + int.from_bytes(entry[1:5], "little", signed=True)
+    record["hops"].append(target)
+    if target == replacement:
+        record["target"] = target
+        return record
+    relay = read(target, 14) or b""
+    if len(relay) != 14 or relay[0] != 0xFF or relay[1] != 0x25 or relay[2:6] != b"\x00" * 4:
+        return record
+    record["relay_bytes"] = relay.hex()
+    target = int.from_bytes(relay[6:14], "little")
+    record["hops"].append(target)
+    if target == replacement:
+        record["target"] = target
+    return record
 
 
 def admit_observation(directory: Path, *, invocation: int | None = None
                       ) -> tuple[dict, dict]:
-    """Load and admit one retained authentic acquisition artifact.
+    """Load and admit one retained observation document for diagnostics.
 
-    An explicit ``invocation`` selects one of the retained invocations; the
-    request's own selection is used otherwise.
+    This is the observation-format admission, not the trusted acquisition
+    admission used for a scientific correspondence.
     """
-    destination = Path(directory)
-    request = json.loads((destination / "request.json").read_text(encoding="utf-8"))
-    observation = json.loads((destination / "observation.json").read_text(encoding="utf-8"))
-    # The original request is retained; an explicit selector is admission-time.
-    return _admit(observation, request, destination, selected=invocation), request
+    directory = Path(directory)
+    request = json.loads((directory / "request.json").read_text(encoding="utf-8"))
+    observation = json.loads((directory / "observation.json").read_text(encoding="utf-8"))
+    root = directory.parent if (directory.parent / "artifacts").is_dir() else directory
+    return _admit(observation, request, root, selected=invocation), request
+
+
+def admit_acquisition(directory: Path | str) -> dict:
+    """Admit one retained acquisition as a trusted live observation.
+
+    Establishes the pinned executable, the execution configuration, the
+    evidence tier, the executing candidate artifact, the launch lifecycle, the
+    restoration and the observation itself. A candidate-writable directory
+    without this record is not a trusted acquisition.
+    """
+    research = (evidence_root() / "research")
+    if research.is_symlink() or not research.is_dir():
+        raise TraceError("the retained research destination is not a directory")
+    research = research.resolve(strict=True)
+    directory = Path(directory)
+    if directory.is_symlink():
+        raise TraceError("a retained acquisition is not a symlink")
+    try:
+        directory = directory.resolve(strict=True)
+    except OSError as error:
+        raise TraceError(f"the retained acquisition is unavailable: {error}") from None
+    if directory.is_dir() is False or research not in directory.parents:
+        raise TraceError("the acquisition is not retained evidence")
+    try:
+        record = json.loads((directory / "acquisition.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise TraceError(f"the acquisition record is unavailable: {error}") from None
+    if not isinstance(record, dict) or record.get("format") != 1 or \
+            record.get("kind") != "native-trace" or \
+            record.get("mode") not in ("gl", "gl-live"):
+        raise TraceError("the acquisition record is not a supported native trace")
+    native = directory / "native"
+    try:
+        request_bytes = (native / "request.json").read_bytes()
+        observation_bytes = (native / "observation.json").read_bytes()
+        request = json.loads(request_bytes)
+        observation = json.loads(observation_bytes)
+    except (OSError, ValueError) as error:
+        raise TraceError(f"the acquisition documents are unavailable: {error}") from None
+    if sha256_bytes(request_bytes) != record.get("request_sha256"):
+        raise TraceError("the retained request does not match its acquisition digest")
+    if sha256_bytes(observation_bytes) != record.get("observation_sha256"):
+        raise TraceError("the retained observation does not match its acquisition digest")
+    target = json.loads(TARGET.read_text(encoding="utf-8"))
+    executable = request.get("executable_sha256")
+    if executable != target.get("sha256"):
+        raise TraceError("the acquisition did not execute the pinned original executable")
+    if record.get("restored") is not True or record.get("restoration_sha256") is None:
+        raise TraceError("the acquisition did not establish display and settings restoration")
+    lifecycle = observation.get("cleanup") or {}
+    if observation.get("killed") is not True or lifecycle.get("terminated") is not True \
+            or lifecycle.get("reaped") is not True:
+        raise TraceError("the acquisition did not establish clean process settlement")
+    problems: list[str] = []
+    if request.get("candidate") is None:
+        if record.get("evidence_class") != "original":
+            problems.append("an original acquisition is labelled candidate evidence")
+    else:
+        if record.get("evidence_class") != "candidate":
+            problems.append("a candidate acquisition is labelled original evidence")
+        admitted = artifacts.verify(directory, request, record.get("request_sha256"),
+                                    problems, modes=("gl-live",),
+                                    transformed=("library",))
+        if admitted is None and not problems:
+            problems.append("the candidate admission record is missing")
+    if problems:
+        raise TraceError(", ".join(problems))
+    admitted_observation = _admit(observation, request, directory)
+    return {"observation": admitted_observation, "request": request,
+            "record": record, "path": str(directory)}
 
 
 def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
@@ -199,7 +290,10 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     function = record.get("function") or {}
     candidate = request.get("candidate")
     expected_frame = candidate["symbol"] if candidate else request["function"]
-    if function.get("frame") != expected_frame:
+    # The resolved symbol name is exact; LLDB's display name carries the
+    # signature and parameter list for unoptimised code.
+    observed_frame = function.get("symbol_name") or function.get("frame")
+    if observed_frame != expected_frame:
         raise TraceError("the observed frame is not the declared function")
     if function.get("entry_rva") != request["rva"]:
         raise TraceError("the observation does not describe the declared RVA")
@@ -207,12 +301,30 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
         # A replacement is observed in its own module; the patched original
         # entry must independently resolve to that exact observed address.
         module = record.get("module") or {}
+        frame_pc = function.get("frame_pc")
+        if not isinstance(frame_pc, int) or isinstance(frame_pc, bool) or frame_pc <= 0:
+            raise TraceError("the observed replacement address is not a native address")
         if module.get("path") != candidate["library"]:
             raise TraceError(
                 "the observed replacement is not in the admitted candidate module")
-        if (record.get("dispatch") or {}).get("target") != function.get("frame_pc"):
+        if not isinstance(module.get("uuid"), str) or not module["uuid"]:
+            raise TraceError("the observed replacement module has no identity")
+        if candidate.get("uuid") is not None and module["uuid"] != candidate["uuid"]:
+            raise TraceError("the observed module is not the admitted artifact")
+        if (not isinstance(module.get("load_address"), int)
+                or not isinstance(module.get("symbol_offset"), int)
+                or frame_pc - module["load_address"] != module["symbol_offset"]):
+            raise TraceError("the observed frame is not the resolved replacement entry")
+        dispatch = record.get("dispatch") or {}
+        target = dispatch.get("target")
+        if not isinstance(target, int) or isinstance(target, bool) or target <= 0:
+            raise TraceError("the installation dispatch target was not observed")
+        if target != frame_pc:
             raise TraceError(
                 "the patched original entry does not dispatch to the observed replacement")
+        if not isinstance(dispatch.get("entry_bytes"), str) or \
+                len(dispatch["entry_bytes"]) != 12:
+            raise TraceError("the installed entry bytes were not retained")
     elif function.get("frame_pc", -1) - image_base != int(request["rva"], 16):
         raise TraceError("the observed entry does not match the declared RVA")
     registers = record.get("registers") or {}
@@ -297,6 +409,9 @@ def _admit_provenance(observation: dict, request: dict, destination: Path) -> No
     retained = destination / candidate["retained"]
     if not retained.is_file() or sha256_file(retained) != candidate["sha256"]:
         raise TraceError("the retained candidate artifact is not the admitted snapshot")
+    if candidate.get("uuid") is not None and \
+            original_process._library_uuid(retained) != candidate["uuid"]:
+        raise TraceError("the retained artifact is not the observed module")
 
 
 def _admit_display(record: dict, request: dict) -> None:
@@ -415,40 +530,26 @@ def _admit(observation: dict, request: dict, destination: Path,
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Capture one bounded authentic original-function observation.")
-    parser.add_argument("--exe", required=True, type=Path)
+        description="Capture one bounded authentic function observation.")
+    parser.add_argument("--operator", required=True,
+                        help="operator-bound live envelope (JSON)")
     parser.add_argument("--function", required=True,
                         help="LLDB symbol name, e.g. GfxSetConstantBuffer")
     parser.add_argument("--rva", required=True, type=_hex_rva)
+    parser.add_argument("--mode", choices=("gl", "gl-live"), default="gl",
+                        help="execution configuration under observation")
     parser.add_argument("--observe-register", action="append", dest="registers",
                         help="register name; defaults to the ABI register set")
     parser.add_argument("--observe-memory", action="append", type=_memory_spec,
-                        default=[], metavar="NAME=SOURCE:OFFSET:SIZE[:indirect]")
-    parser.add_argument("--placement-lib", required=True, type=Path)
-    parser.add_argument("--isolate-lib", required=True, type=Path)
-    parser.add_argument("--window-pos", required=True)
-    parser.add_argument("--display-name", default="EU4 Test")
-    parser.add_argument("--display-id", default="8")
-    parser.add_argument("--window-size", default="1728x1117")
-    parser.add_argument("--margin", default="27")
-    parser.add_argument("--display-origin", default="1728,0")
-    parser.add_argument("--display-size", default="1920x1200")
-    parser.add_argument("--window-probe", type=Path,
-                        help="operator-built placement probe (eu4-window-probe)")
-    parser.add_argument("--timeout", type=float, default=120)
+                        default=[], metavar="NAME[@exit]=SOURCE:OFFSET:SIZE[:indirect]")
+    parser.add_argument("--replacement-symbol",
+                        help="replacement symbol in the operator-bound candidate")
     parser.add_argument("--invocation", type=int, default=1,
                         help="1-based matching invocation to capture")
     parser.add_argument("--count", type=int, default=1,
                         help="bounded number of consecutive invocations to capture")
-    parser.add_argument("--out", required=True, type=Path,
-                        help="fresh observation directory")
-    parser.add_argument("--candidate-lib", type=Path,
-                        help="reconstructed live library observed instead of the original")
-    parser.add_argument("--replacement-symbol",
-                        help="replacement symbol in the candidate library")
-    parser.add_argument("--candidate-env", action="append", default=[],
-                        metavar="KEY=VALUE",
-                        help="environment entry for the candidate configuration")
+    parser.add_argument("--out", type=Path,
+                        help="fresh diagnostic destination instead of retained evidence")
     return parser
 
 
@@ -458,35 +559,33 @@ def main(argv: list[str] | None = None) -> int:
         print("trace: at least one --observe-memory selector is required",
               file=sys.stderr)
         return 2
+    try:
+        binding = json.loads(arguments.operator)
+    except ValueError as error:
+        print(f"trace: the operator envelope is not valid JSON: {error}", file=sys.stderr)
+        return 2
+    if not isinstance(binding, dict):
+        print("trace: the operator envelope is not an object", file=sys.stderr)
+        return 2
+    bound = binding.get("candidate")
     candidate = None
-    if arguments.candidate_lib is not None or arguments.replacement_symbol is not None:
-        if arguments.candidate_lib is None or arguments.replacement_symbol is None:
-            print("trace: a candidate needs both --candidate-lib and "
+    if arguments.mode == "gl-live":
+        symbol = arguments.replacement_symbol
+        if not isinstance(bound, dict) or not isinstance(symbol, str) or not symbol:
+            print("trace: gl-live requires the operator-bound candidate output and "
                   "--replacement-symbol", file=sys.stderr)
             return 2
-        environment = {}
-        for entry in arguments.candidate_env:
-            key, separator, value = entry.partition("=")
-            if not key or not separator:
-                print(f"trace: invalid --candidate-env {entry!r}", file=sys.stderr)
-                return 2
-            environment[key] = value
-        candidate = {"library": arguments.candidate_lib,
-                     "symbol": arguments.replacement_symbol,
-                     "environment": environment}
+        candidate = {**bound, "symbol": symbol}
+    elif bound is not None or arguments.replacement_symbol is not None:
+        print("trace: a candidate binding requires mode gl-live", file=sys.stderr)
+        return 2
     try:
         observation = observe(
-            arguments.exe, arguments.function, arguments.rva,
+            binding, arguments.function, arguments.rva,
             registers=arguments.registers or list(DEFAULT_REGISTERS),
-            memory=arguments.observe_memory,
-            placement=arguments.placement_lib, isolate=arguments.isolate_lib,
-            window_pos=arguments.window_pos, display_name=arguments.display_name,
-            display_id=arguments.display_id, window_size=arguments.window_size,
-            margin=arguments.margin, display_origin=arguments.display_origin,
-            display_size=arguments.display_size,
-            window_probe=arguments.window_probe, timeout=arguments.timeout,
-            out=arguments.out, invocation=arguments.invocation,
-            count=arguments.count, candidate=candidate)
+            memory=arguments.observe_memory, mode=arguments.mode,
+            candidate=candidate, invocation=arguments.invocation,
+            count=arguments.count, out=arguments.out)
     except (TraceError, EvidenceError, OSError, ValueError) as error:
         print(f"trace: {error}", file=sys.stderr)
         return 2

@@ -58,7 +58,7 @@ void check(bool ok, const char *ctrl, const char *what) {
     ++g_checks;
     if (!ok) { ++g_failures; std::fprintf(stderr, "FAIL %s: %s\n", ctrl, what); }
 }
-void pass(const char *ctrl) { std::printf("PASS %s\n", ctrl); }
+void pass(const char *ctrl) { std::printf("PASS %s\n", ctrl); std::fflush(stdout); }
 
 uint32_t read_u32(const void *p, size_t off) {
     uint32_t v = 0; std::memcpy(&v, static_cast<const uint8_t *>(p) + off, sizeof v); return v;
