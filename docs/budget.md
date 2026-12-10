@@ -1030,18 +1030,19 @@ unchanged grouped census. Documentation is outside the census.
 | Responsibility | A1 baseline | A2a | Delta |
 | --- | ---: | ---: | ---: |
 | Live execution and patching (`renderer/live/`) | 3,616 | 3,673 | +57 |
-| Shared enabling primitives | 2,457 | 2,592 | +135 |
-| Static reverse engineering (`tools/trace.py`, `tools/trace/`) | 2,611 | 2,945 | +334 |
-| Independent qualification (`validation/`) | 5,868 | 6,264 | +396 |
-| Acquisition, adapters and replay | 6,373 | 6,416 | +43 |
-| Native agent integration | 1,105 | 1,153 | +48 |
+| Shared enabling primitives | 2,457 | 2,599 | +142 |
+| Static reverse engineering (`tools/trace.py`, `tools/trace/`) | 2,611 | 3,050 | +439 |
+| Independent qualification (`validation/`) | 5,868 | 6,278 | +410 |
+| Acquisition, adapters and replay | 6,373 | 6,437 | +64 |
+| Native agent integration | 1,105 | 1,159 | +54 |
 | Build and configuration | 201 | 236 | +35 |
-| Tests (`tests/`) | 12,386 | 13,091 | +705 |
-| **Maintained total** | **47,622** | **49,375** | **+1,753** |
+| Tests (`tests/`) | 12,386 | 13,214 | +828 |
+| **Maintained total** | **47,622** | **49,651** | **+2,029** |
 
-Of the total, **+862** is enabling source and **+891** is test and control
-source (the `tests/` growth plus the native controls in `validation/`: the live
-host extends by 62 lines and the new LLDB observer controls add 124).
+Of the total, **+1,015** is enabling source and **+1,014** is test and control
+source (`tests/` including the DSH integration tests, plus the native controls
+in `validation/`: the live host extends by 62 lines and the LLDB observer
+controls add 124).
 
 Per file:
 
@@ -1050,39 +1051,38 @@ Per file:
 | `renderer/live/eu4_gl_live.cpp` | +80 | minimal G shim: identity activation, one verified site, fail-closed transaction |
 | `renderer/live/eu4_metal_live.mm` | −23 | the Metal pin's private Mach-O parser, replaced by the shared locator |
 | `tools/process_identity.h` | +48 | one `__TEXT,__text`/LC_UUID locator for both live shims |
-| `tools/candidate.py` | +224 | the one candidate-artifact owner: confinement, snapshot, dependency closure, source context, retained provenance |
+| `tools/candidate.py` | +232 | the one candidate-artifact owner: confinement, snapshot, dependency closure, source context, retained provenance |
 | `tools/live_session.py` | +87 | the one operator launch envelope: lease, qualified display, settings, restoration |
-| `tools/capture.py` | −181 | its own candidate admission and launch prologue, replaced by the shared owners |
-| `tools/trace.py` | +257 | retained acquisition, explicit modes, candidate snapshot admission, dispatch admission, acquisition admission |
-| `tools/trace/function_trace.py` | +77 | post-load gate, exact replacement breakpoint, symbol identity, exit-phase reads, dispatch capture |
-| `validation/function_compare.py` | +210 | depth-state contract (descriptor preservation, ABI binding, overlap), admitted-pair runner |
+| `tools/capture.py` | −168 | its own candidate admission and launch prologue, replaced by the shared owners |
+| `tools/trace.py` | +361 | one canonical request, retained acquisition, lifecycle-driven settlement, dispatch admission from retained bytes |
+| `tools/trace/function_trace.py` | +78 | post-load gate, exact replacement breakpoint, symbol identity, exit-phase reads |
+| `tools/original_process.py` | +7 | an explicit bounded deadline for the LLDB owner |
+| `validation/function_compare.py` | +224 | depth-state contract (descriptor preservation, ABI binding, overlap), admitted-pair runner with result identity |
 | `validation/live_host.mm` | +62 | native `reconstructed_gl_entry` control |
 | `validation/trace_host.cpp`, `trace_fixture.cpp`, `trace_display.cpp` | +124 | native host, inserted patching fixture and display identity for the real LLDB observer controls |
-| `dsh/run.py`, `dsh/plugin/tools.js`, `dsh/plugin/session.js` | +48 | candidate binding, explicit trace modes, evidence-scoped comparison, guard admission |
+| `dsh/run.py`, `dsh/plugin/tools.js`, `dsh/plugin/session.js` | +54 | explicit trace modes, evidence-scoped comparison, session guard admission |
 | `CMakeLists.txt` | +35 | the G target, link map and the native trace controls |
-| `tests/` (including the DSH integration tests) | +705 | correspondence controls, candidate/admission/observer controls, DSH dispatch |
+| `tests/` (including the DSH integration tests) | +828 | production-composed acquisition and comparison controls, producer/verifier mutations, observer controls, DSH dispatch |
 
-**Consolidation.** The corrective pass replaced capture's own candidate
-admission (−181 in `tools/capture.py`) with one shared owner (+224), and
-capture's launch prologue with one shared envelope (+87). The extraction is
-therefore close to line-neutral and removes a second, weaker admission path; the
-remaining growth is the missing safeguards that the first submission lacked
-(retained trusted acquisitions, module/dispatch admission, descriptor
-preservation, exact-entry observation, native debugger controls).
+**Consolidation.** `tools/capture.py` lost its own candidate admission and launch
+prologue (−168) to the shared owners; `tools/candidate.py` and
+`tools/live_session.py` are the single implementations. The differential
+compares admitted documents only; the trace producer and the trusted verifier
+share one canonical request and the process owner's lifecycle receipt.
 
 **Budget reconciliation.** The A2a+A3a provisional allocation was **120–260**
 enabling and **60–120** tests (**180–380** total). The measured change is
-**+862** enabling and **+891** tests and controls: the enabling upper estimate
-is exceeded by 602 and the test upper estimate by 771. The estimate did not
+**+1,015** enabling and **+1,014** tests and controls. The estimate did not
 account for the shared admission extraction, retained-acquisition provenance,
 the observer's post-load and exact-entry mechanics, the native debugger controls,
-or the required discriminating controls the review added.
+the production-composed integration controls, or the lifecycle and restoration
+receipts the trusted boundary requires.
 
 **Authorization.** The A2a work order described the allocation as a design
 target, not an approved exception, and the change exceeds the 200-net-enabling
-threshold and the 500-net-total threshold. **No operator approval of the +1,753
+threshold and the 500-net-total threshold. **No operator approval of the +2,029
 growth, of the trusted observation-admission change, or of the exception request
-is recorded here.** The exception requested after consolidation is an A2a+A3a
-envelope of **+1,800** total (**+880** enabling, **+920** tests and controls).
-It is not approved by this document, and the change must not be merged on the
-strength of it.
+is recorded here.** The exception requested after consolidation and composition
+is an A2a+A3a envelope of **+2,100** total (**+1,050** enabling, **+1,050**
+tests and controls). It is not approved by this document, and the change must
+not be merged on the strength of it.

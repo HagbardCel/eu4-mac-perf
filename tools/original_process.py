@@ -882,8 +882,13 @@ def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:
 
 
 def run(script: Path, request: dict, *, exe: Path, timeout: float,
-        out: Path) -> tuple[dict, dict, Path]:
-    """Run one LLDB script under the single deadline and unconditional owner."""
+        out: Path, deadline: float | None = None) -> tuple[dict, dict, Path]:
+    """Run one LLDB script under the single deadline and unconditional owner.
+
+    ``deadline`` is an absolute monotonic bound for the whole operation when the
+    caller owns the experiment budget; otherwise the historical timeout plus a
+    fixed reserve is used.
+    """
     destination = admit_output(out)
     destination.mkdir(parents=True, exist_ok=True)
     request = dict(request)
@@ -893,7 +898,9 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     pid_path = destination / "game.pid"
     settings_path = Path(request.get("settings_path") or DEFAULT_SETTINGS).expanduser()
     settings_before = settings_path.read_bytes() if settings_path.is_file() else None
-    deadline = time.monotonic() + timeout + 60
+    started = time.monotonic()
+    deadline = (time.monotonic() + timeout + 60 if deadline is None
+                else float(deadline))
     cleanup_reserve = min(2.0 * TERMINATION_GRACE, 15.0)
     completed = None
     failure = None
@@ -961,7 +968,7 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                         "restored": False,
                         "blocked": "the acquired process may still be using "
                                    "the settings"}
-        lifecycle = {"deadline_s": timeout + 60,
+        lifecycle = {"deadline_s": round(max(0.0, deadline - started), 3),
                      "cleanup_reserve_s": cleanup_reserve,
                      "timed_out": timed_out, "interrupted": interrupted is not None,
                      "launch_possible": possible, "launch_failed": launch_failed,

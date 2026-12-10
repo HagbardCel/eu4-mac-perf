@@ -1,12 +1,12 @@
 """Bounded native observation of one function through LLDB.
 
-Operator-authorized live tool. The caller supplies the pinned executable, the
-LLDB function symbol, its RVA, the display isolation libraries and the
-observation selectors. The result is an authentic-original observation of one
-invocation, not qualification. A candidate binding observes the declared
-replacement inside an admitted reconstructed library snapshot instead; that is
-candidate evidence, and the patched original entry must independently resolve
-to the observed replacement.
+Operator-authorized live tool. One invocation of a declared function is recorded
+against the admitted executable and retained as one acquisition under the
+external research destination; the trusted comparison admits only those
+acquisitions. With ``gl-live`` the admitted reconstructed library snapshot is
+executed and the observation is taken at the declared replacement, with the
+patched original entry independently resolved to that address. This is candidate
+evidence, never qualification.
 """
 
 from __future__ import annotations
@@ -18,17 +18,19 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import time
 
 from tools import candidate as artifacts
 from tools import live_session
 from tools import original_process
-from tools.evidence import (EvidenceError, root as evidence_root, sha256_bytes,
-                            sha256_file)
+from tools.evidence import (EvidenceError, admitted_output_file,
+                            root as evidence_root, sha256_bytes, sha256_file)
 
 TARGET = original_process.TARGET
 SCRIPT = Path(__file__).resolve().parent / "trace/function_trace.py"
 DEFAULT_REGISTERS = ("rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "rbp",
                      "rsp", "rip")
+MODES = ("gl", "gl-live")
 
 
 class TraceError(RuntimeError):
@@ -39,7 +41,7 @@ def _memory_spec(value: str) -> dict:
     """Parse `name[@exit]=source:offset:size[:indirect]`.
 
     A region is resolved from the entry registers and read before and after the
-    call. `@exit` instead resolves it from the return registers, for an object
+    call. `@exit` resolves it from the return registers instead, for an object
     that only exists once the function has returned.
     """
     if "=" not in value:
@@ -71,119 +73,168 @@ def _hex_rva(value: str) -> str:
     return f"0x{int(value, 16):x}"
 
 
-def observe(binding: dict, function: str, rva: str, *, registers: list[str],
-            memory: list[dict], mode: str = "gl", candidate: dict | None = None,
-            invocation: int = 1, count: int = 1, out: Path | None = None) -> dict:
-    """Run one operator-enveloped authentic launch and observe one invocation.
-
-    The acquisition is retained under the external research destination. With
-    ``mode == "gl-live"`` the operator-bound candidate output is admitted as the
-    immutable snapshot the process executes, and the observation is taken at
-    the declared replacement symbol in that module. ``out`` names a diagnostic
-    destination instead and is not a trusted acquisition.
-    """
-    exe = Path(binding["files"]["exe"][0])
-    if mode not in ("gl", "gl-live"):
-        raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
-    if (mode == "gl-live") != (candidate is not None):
-        raise TraceError("gl-live requires exactly one operator-bound candidate output")
-    symbol = (candidate or {}).get("symbol")
-    retained = out is None
-    root = (artifacts.retained_root("dsh-trace-", candidate) if retained
-            else Path(out).expanduser().resolve())
-    native = root / "native"
-    launched = False
-    state = {"terminated": False}
-    try:
-        with live_session.bounded(binding, root=root,
-                                  terminated=lambda: state["terminated"]) as session:
-            request = dict(session["launch_request"])
-            if candidate is not None:
-                source = Path(candidate["path"]).expanduser().resolve()
-                if not source.is_file():
-                    raise TraceError("the candidate library is not a file")
-                submitted = {**request,
-                             "library": {"path": str(source),
-                                         "sha256": sha256_file(source)}}
-                submitted_bytes = _request_bytes(submitted)
-                library, record = artifacts.snapshot(
-                    candidate, submitted, submitted_bytes, root, mode=mode)
-                request = {**submitted, "library": library}
-                effective_bytes = _request_bytes(request)
-                record = artifacts.finalize(record, effective_bytes)
-                (root / "submitted-request.json").write_bytes(submitted_bytes)
-                (root / "artifact-admission.json").write_text(
-                    json.dumps(record, indent=2, sort_keys=True) + "\n")
-                request["environment"]["DYLD_INSERT_LIBRARIES"] += f":{library['path']}"
-                # The reconstructed library activates only for the admitted executable.
-                request["environment"]["EU4_GL_LIVE_EXECUTABLE_SHA256"] = \
-                    request["executable_sha256"]
-                request["candidate"] = {
-                    "library": library["path"], "sha256": library["sha256"],
-                    "symbol": symbol,
-                    "uuid": original_process._library_uuid(Path(library["path"]))}
-            request.update({"function": function, "rva": rva,
-                            "registers": registers, "memory": memory,
-                            "timeout": session["limit"],
-                            "invocation": max(1, int(invocation)),
-                            "count": min(64, max(1, int(count)))})
-            observation, request, destination = original_process.run(
-                SCRIPT, request, exe=exe, timeout=session["limit"], out=native)
-            launched = True
-            state["terminated"] = observation.get("killed") is True
-            admitted = _admit(observation, request, root)
-        if retained:
-            _retain_acquisition(root, request, state, session)
-    except live_session.SessionError as error:
-        raise TraceError(str(error)) from None
-    except original_process.LaunchError as error:
-        raise TraceError(str(error)) from None
-    finally:
-        if not launched:
-            shutil.rmtree(root, ignore_errors=True)
-    return admitted
-
-
 def _request_bytes(request: dict) -> bytes:
     return (json.dumps(request, indent=2, sort_keys=True) + "\n").encode()
 
 
-def _retain_acquisition(root: Path, request: dict, state: dict,
-                        session: dict) -> None:
-    """Retain the per-run record the trusted comparator admits."""
+def _derive_effective(submitted: dict, admission: dict) -> dict:
+    """The one permitted reconstructed-execution transformation of a request."""
+    library = admission["library"]
+    snapshot = {"path": library["snapshot_path"], "sha256": library["sha256"]}
+    effective = {**submitted, "library": snapshot}
+    if "replacement" in submitted:
+        environment = dict(submitted["environment"])
+        environment["DYLD_INSERT_LIBRARIES"] = (
+            f"{submitted['environment']['DYLD_INSERT_LIBRARIES']}:{snapshot['path']}")
+        # The reconstructed library activates only for the admitted executable.
+        environment["EU4_GL_LIVE_EXECUTABLE_SHA256"] = submitted["executable_sha256"]
+        effective["environment"] = environment
+    return effective
+
+
+def candidate_binding(request: dict) -> dict | None:
+    """The reconstructed-execution identity of one request, or None for O."""
+    replacement = request.get("replacement")
+    if not isinstance(replacement, dict):
+        return None
+    library = request.get("library") if isinstance(request.get("library"), dict) else {}
+    return {"library": library.get("path"), "sha256": library.get("sha256"),
+            "symbol": replacement.get("symbol"), "uuid": replacement.get("uuid")}
+
+
+def observe(binding: dict, function: str, rva: str, *, registers: list[str],
+            memory: list[dict], mode: str = "gl", candidate: dict | None = None,
+            invocation: int = 1, count: int = 1, out: Path | None = None) -> dict:
+    """Run one operator-enveloped authentic launch and retain one observation."""
+    exe = Path(binding["files"]["exe"][0])
+    workspace = binding.get("workspace")
+    if not workspace:
+        raise TraceError("the operator envelope names no candidate workspace boundary")
+    if mode not in MODES:
+        raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
+    if (mode == "gl-live") != (candidate is not None):
+        raise TraceError("gl-live requires exactly one operator-bound candidate output")
+    trusted = out is None
+    if trusted:
+        root = artifacts.retained_root("dsh-trace-", workspace)
+    else:
+        root = Path(out).expanduser().resolve()
+        if root.exists() and any(root.iterdir()):
+            raise TraceError("a diagnostic destination must be fresh")
+        root.mkdir(parents=True, exist_ok=True)
+    native = root / "native"
+    state = {"started": False, "settled": True}
+    observation = None
+    try:
+        with live_session.bounded(binding, root=root,
+                                  terminated=lambda: state["settled"]) as session:
+            selectors = {"function": function, "rva": rva, "registers": registers,
+                         "memory": memory, "timeout": session["limit"],
+                         "invocation": max(1, int(invocation)),
+                         "count": min(64, max(1, int(count)))}
+            if mode == "gl-live":
+                source = Path(candidate["path"]).expanduser().resolve()
+                if not source.is_file():
+                    raise TraceError("the candidate library is not a file")
+                uuid = original_process._library_uuid(source)
+                if not uuid:
+                    raise TraceError(
+                        "the candidate artifact has no executable-architecture UUID")
+                submitted = {**session["launch_request"], **selectors,
+                             "library": {"path": str(source),
+                                         "sha256": sha256_file(source)},
+                             "replacement": {"symbol": candidate["symbol"],
+                                             "uuid": uuid}}
+                submitted_bytes = _request_bytes(submitted)
+                library, admission = artifacts.snapshot(
+                    candidate, submitted, submitted_bytes, root, mode=mode)
+                effective = _derive_effective(submitted, admission)
+                effective_bytes = _request_bytes(effective)
+                admission = artifacts.finalize(admission, effective_bytes)
+                (root / "submitted-request.json").write_bytes(submitted_bytes)
+                (root / "artifact-admission.json").write_text(
+                    json.dumps(admission, indent=2, sort_keys=True) + "\n")
+            else:
+                effective = {**session["launch_request"], **selectors}
+                effective_bytes = _request_bytes(effective)
+            deadline = min(session["deadline"],
+                           time.monotonic() + session["limit"])
+            if deadline - time.monotonic() < 15:
+                raise TraceError("the bounded session closed before launch")
+            try:
+                observation, request, destination = original_process.run(
+                    SCRIPT, effective, exe=exe, timeout=session["limit"],
+                    out=native, deadline=deadline)
+            finally:
+                lifecycle = _document(native / "lifecycle.json")
+                state["started"] = bool(lifecycle and lifecycle.get("launch_possible")
+                                        and not lifecycle.get("launch_failed"))
+                state["settled"] = _settled(lifecycle) if state["started"] else True
+            if not state["settled"]:
+                raise TraceError(
+                    "the original process could not be verified as settled")
+            if (native / "request.json").read_bytes() != effective_bytes:
+                raise TraceError("the executed request is not the retained effective request")
+        if trusted:
+            _retain_acquisition(root, mode)
+        admitted = _admit(observation, request, root)
+        admitted["acquisition"] = str(root)
+        return admitted
+    except (live_session.SessionError, original_process.LaunchError,
+            artifacts.Refused, TraceError) as error:
+        if not state["started"] and trusted:
+            shutil.rmtree(root, ignore_errors=True)
+        if isinstance(error, (live_session.SessionError,
+                              original_process.LaunchError,
+                              artifacts.Refused)):
+            raise TraceError(str(error)) from None
+        raise
+
+
+def _document(path: Path) -> dict | None:
+    try:
+        document = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def _settled(lifecycle: dict | None) -> bool:
+    cleanup = (lifecycle or {}).get("cleanup") or {}
+    # The debugger owns the child in this route; the process owner establishes
+    # the acquired identity and verified termination (it does not reap).
+    return (cleanup.get("identity_known") is True
+            and cleanup.get("terminated") is True)
+
+
+def _retain_acquisition(root: Path, mode: str) -> None:
+    """Bind the documents this acquisition retained to one identity."""
     native = root / "native"
     restoration = root / "display-restoration.json"
     record = {
-        "format": 1, "kind": "native-trace",
-        "mode": "gl-live" if request.get("candidate") is not None else "gl",
-        "evidence_class": "candidate" if request.get("candidate") is not None else "original",
-        "executable": {"path": request["executable"],
-                       "sha256": request["executable_sha256"]},
-        "request_sha256": sha256_file(native / "request.json"),
+        "format": 1, "kind": "native-trace", "mode": mode,
+        "request_sha256": sha256_bytes((native / "request.json").read_bytes()),
         "observation_sha256": sha256_file(native / "observation.json"),
-        "invocation": request["invocation"], "count": request["count"],
-        "candidate": request.get("candidate"),
-        "restored": session.get("restored") is True,
-        "restoration_sha256": sha256_file(restoration) if restoration.is_file() else None,
+        "lifecycle_sha256": sha256_file(native / "lifecycle.json"),
+        "restoration_sha256": sha256_file(restoration),
     }
     (root / "acquisition.json").write_text(
         json.dumps(record, indent=2, sort_keys=True) + "\n")
-    del state
 
 
 def resolve_dispatch(read, image_base: int, rva: int, replacement: int) -> dict:
     """Follow the installed entry jump through the maintained relay encoding.
 
-    The maintained patcher rewrites the original entry with ``E9 rel32`` and,
-    when the replacement is beyond a rel32, encodes an absolute near relay as
-    ``FF 25 00000000 <address>``. Only those two forms are decoded.
+    The maintained patcher rewrites the original entry with ``E9 rel32`` plus
+    NOP padding and, when the replacement is beyond a rel32, encodes an absolute
+    near relay as ``FF 25 00000000 <address>``. Only those two forms decode.
     """
     address = image_base + rva
     entry = read(address, 6) or b""
     record = {"entry_bytes": entry.hex() if len(entry) == 6 else None,
               "relay_bytes": None, "hops": [address], "target": None}
-    if len(entry) != 6 or entry[0] != 0xE9 or not isinstance(replacement, int) \
-            or replacement <= 0:
+    if (len(entry) != 6 or entry[0] != 0xE9 or entry[5] != 0x90
+            or not isinstance(replacement, int) or replacement <= 0):
         return record
     target = address + 5 + int.from_bytes(entry[1:5], "little", signed=True)
     record["hops"].append(target)
@@ -191,7 +242,8 @@ def resolve_dispatch(read, image_base: int, rva: int, replacement: int) -> dict:
         record["target"] = target
         return record
     relay = read(target, 14) or b""
-    if len(relay) != 14 or relay[0] != 0xFF or relay[1] != 0x25 or relay[2:6] != b"\x00" * 4:
+    if (len(relay) != 14 or relay[0] != 0xFF or relay[1] != 0x25
+            or relay[2:6] != b"\x00" * 4):
         return record
     record["relay_bytes"] = relay.hex()
     target = int.from_bytes(relay[6:14], "little")
@@ -201,13 +253,33 @@ def resolve_dispatch(read, image_base: int, rva: int, replacement: int) -> dict:
     return record
 
 
+def _retained_reader(dispatch: dict):
+    """A read function backed only by the retained dispatch bytes."""
+    hops = dispatch.get("hops")
+    entry, relay = dispatch.get("entry_bytes"), dispatch.get("relay_bytes")
+    if not isinstance(hops, list) or not hops or not isinstance(entry, str):
+        return None
+    try:
+        entry_bytes = bytes.fromhex(entry)
+        relay_bytes = bytes.fromhex(relay) if isinstance(relay, str) else None
+    except ValueError:
+        return None
+    first = hops[0]
+    second = hops[1] if len(hops) > 1 else None
+
+    def read(address, size):
+        if address == first and size == 6:
+            return entry_bytes
+        if second is not None and address == second and size == 14:
+            return relay_bytes
+        return None
+
+    return read
+
+
 def admit_observation(directory: Path, *, invocation: int | None = None
                       ) -> tuple[dict, dict]:
-    """Load and admit one retained observation document for diagnostics.
-
-    This is the observation-format admission, not the trusted acquisition
-    admission used for a scientific correspondence.
-    """
+    """Load and admit one retained observation document for diagnostics."""
     directory = Path(directory)
     request = json.loads((directory / "request.json").read_text(encoding="utf-8"))
     observation = json.loads((directory / "observation.json").read_text(encoding="utf-8"))
@@ -216,14 +288,8 @@ def admit_observation(directory: Path, *, invocation: int | None = None
 
 
 def admit_acquisition(directory: Path | str) -> dict:
-    """Admit one retained acquisition as a trusted live observation.
-
-    Establishes the pinned executable, the execution configuration, the
-    evidence tier, the executing candidate artifact, the launch lifecycle, the
-    restoration and the observation itself. A candidate-writable directory
-    without this record is not a trusted acquisition.
-    """
-    research = (evidence_root() / "research")
+    """Admit one retained acquisition as a trusted live observation."""
+    research = evidence_root() / "research"
     if research.is_symlink() or not research.is_dir():
         raise TraceError("the retained research destination is not a directory")
     research = research.resolve(strict=True)
@@ -234,72 +300,100 @@ def admit_acquisition(directory: Path | str) -> dict:
         directory = directory.resolve(strict=True)
     except OSError as error:
         raise TraceError(f"the retained acquisition is unavailable: {error}") from None
-    if directory.is_dir() is False or research not in directory.parents:
+    if not directory.is_dir() or research not in directory.parents:
         raise TraceError("the acquisition is not retained evidence")
-    try:
-        record = json.loads((directory / "acquisition.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise TraceError(f"the acquisition record is unavailable: {error}") from None
-    if not isinstance(record, dict) or record.get("format") != 1 or \
-            record.get("kind") != "native-trace" or \
-            record.get("mode") not in ("gl", "gl-live"):
+    record = _admitted_json(directory / "acquisition.json", directory)
+    if (not isinstance(record, dict) or record.get("format") != 1
+            or record.get("kind") != "native-trace" or record.get("mode") not in MODES):
         raise TraceError("the acquisition record is not a supported native trace")
     native = directory / "native"
-    try:
-        request_bytes = (native / "request.json").read_bytes()
-        observation_bytes = (native / "observation.json").read_bytes()
-        request = json.loads(request_bytes)
-        observation = json.loads(observation_bytes)
-    except (OSError, ValueError) as error:
-        raise TraceError(f"the acquisition documents are unavailable: {error}") from None
-    if sha256_bytes(request_bytes) != record.get("request_sha256"):
-        raise TraceError("the retained request does not match its acquisition digest")
-    if sha256_bytes(observation_bytes) != record.get("observation_sha256"):
-        raise TraceError("the retained observation does not match its acquisition digest")
+    documents = {
+        "request_sha256": _admitted_bytes(native / "request.json", directory),
+        "observation_sha256": _admitted_bytes(native / "observation.json", directory),
+        "lifecycle_sha256": _admitted_bytes(native / "lifecycle.json", directory),
+        "restoration_sha256": _admitted_bytes(directory / "display-restoration.json",
+                                              directory),
+    }
+    for name, data in documents.items():
+        if sha256_bytes(data) != record.get(name):
+            raise TraceError(f"the retained {name[:-7]} does not match its acquisition digest")
+    request = _parse(documents["request_sha256"], "request")
+    observation = _parse(documents["observation_sha256"], "observation")
+    lifecycle = _parse(documents["lifecycle_sha256"], "lifecycle")
+    restoration = _parse(documents["restoration_sha256"], "restoration")
+    mode = "gl-live" if candidate_binding(request) is not None else "gl"
+    if record.get("mode") != mode:
+        raise TraceError("the acquisition record mode disagrees with its request")
     target = json.loads(TARGET.read_text(encoding="utf-8"))
-    executable = request.get("executable_sha256")
-    if executable != target.get("sha256"):
+    if request.get("executable_sha256") != target.get("sha256"):
         raise TraceError("the acquisition did not execute the pinned original executable")
-    if record.get("restored") is not True or record.get("restoration_sha256") is None:
-        raise TraceError("the acquisition did not establish display and settings restoration")
-    lifecycle = observation.get("cleanup") or {}
-    if observation.get("killed") is not True or lifecycle.get("terminated") is not True \
-            or lifecycle.get("reaped") is not True:
-        raise TraceError("the acquisition did not establish clean process settlement")
+    expected_tier = "authentic-candidate" if mode == "gl-live" else "authentic-original"
+    if observation.get("evidence_tier") != expected_tier:
+        raise TraceError(f"the observation is not {expected_tier} evidence")
     problems: list[str] = []
-    if request.get("candidate") is None:
-        if record.get("evidence_class") != "original":
-            problems.append("an original acquisition is labelled candidate evidence")
-    else:
-        if record.get("evidence_class") != "candidate":
-            problems.append("a candidate acquisition is labelled original evidence")
-        admitted = artifacts.verify(directory, request, record.get("request_sha256"),
-                                    problems, modes=("gl-live",),
-                                    transformed=("library",))
-        if admitted is None and not problems:
+    if mode == "gl-live":
+        if artifacts.verify(directory, request, record.get("request_sha256"), problems,
+                            modes=("gl-live",), derive=_derive_effective) is None \
+                and not problems:
             problems.append("the candidate admission record is missing")
+    elif (directory / "artifact-admission.json").exists():
+        problems.append("an original acquisition carries a candidate admission record")
+    if not _settled(lifecycle) or lifecycle.get("launch_possible") is not True \
+            or lifecycle.get("launch_failed") is not False:
+        problems.append("the acquisition did not establish clean process settlement")
+    settings = (lifecycle or {}).get("settings") or {}
+    if settings.get("restored") is not True:
+        problems.append("the acquisition did not restore the original settings")
+    if not isinstance(restoration, dict) or restoration.get("restored") is not True \
+            or (restoration.get("primary") or {}).get("restored") is not True \
+            or (restoration.get("alternate") or {}).get("restored") is not True:
+        problems.append("the acquisition did not establish display restoration")
     if problems:
         raise TraceError(", ".join(problems))
-    admitted_observation = _admit(observation, request, directory)
-    return {"observation": admitted_observation, "request": request,
-            "record": record, "path": str(directory)}
+    return {"observation": _admit(observation, request, directory),
+            "request": request, "record": record, "path": str(directory)}
+
+
+def _admitted_bytes(path: Path, directory: Path) -> bytes:
+    try:
+        return admitted_output_file(path, directory).read_bytes()
+    except (EvidenceError, OSError) as error:
+        raise TraceError(f"the required document is inadmissible: {error}") from None
+
+
+def _admitted_json(path: Path, directory: Path) -> dict:
+    try:
+        document = json.loads(_admitted_bytes(path, directory))
+    except (OSError, ValueError) as error:
+        raise TraceError(f"the acquisition record is unavailable: {error}") from None
+    if not isinstance(document, dict):
+        raise TraceError("the acquisition record is not an object")
+    return document
+
+
+def _parse(data: bytes, name: str) -> dict:
+    try:
+        document = json.loads(data)
+    except ValueError as error:
+        raise TraceError(f"the retained {name} is not valid JSON: {error}") from None
+    if not isinstance(document, dict):
+        raise TraceError(f"the retained {name} is not an object")
+    return document
 
 
 def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     """Admission checks for one retained invocation of one acquisition."""
     function = record.get("function") or {}
-    candidate = request.get("candidate")
+    candidate = candidate_binding(request)
     expected_frame = candidate["symbol"] if candidate else request["function"]
-    # The resolved symbol name is exact; LLDB's display name carries the
-    # signature and parameter list for unoptimised code.
     observed_frame = function.get("symbol_name") or function.get("frame")
     if observed_frame != expected_frame:
         raise TraceError("the observed frame is not the declared function")
     if function.get("entry_rva") != request["rva"]:
         raise TraceError("the observation does not describe the declared RVA")
     if candidate is not None:
-        # A replacement is observed in its own module; the patched original
-        # entry must independently resolve to that exact observed address.
+        # The replacement is observed in its own module, and the retained
+        # patched-entry bytes must independently resolve to that address.
         module = record.get("module") or {}
         frame_pc = function.get("frame_pc")
         if not isinstance(frame_pc, int) or isinstance(frame_pc, bool) or frame_pc <= 0:
@@ -307,25 +401,26 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
         if module.get("path") != candidate["library"]:
             raise TraceError(
                 "the observed replacement is not in the admitted candidate module")
-        if not isinstance(module.get("uuid"), str) or not module["uuid"]:
-            raise TraceError("the observed replacement module has no identity")
-        if candidate.get("uuid") is not None and module["uuid"] != candidate["uuid"]:
+        if not candidate.get("uuid") or module.get("uuid") != candidate["uuid"]:
             raise TraceError("the observed module is not the admitted artifact")
-        if (not isinstance(module.get("load_address"), int)
-                or not isinstance(module.get("symbol_offset"), int)
-                or frame_pc - module["load_address"] != module["symbol_offset"]):
+        load = module.get("load_address")
+        offset = module.get("symbol_offset")
+        if (not isinstance(load, int) or not isinstance(offset, int)
+                or frame_pc - load != offset):
             raise TraceError("the observed frame is not the resolved replacement entry")
         dispatch = record.get("dispatch") or {}
-        target = dispatch.get("target")
-        if not isinstance(target, int) or isinstance(target, bool) or target <= 0:
-            raise TraceError("the installation dispatch target was not observed")
-        if target != frame_pc:
-            raise TraceError(
-                "the patched original entry does not dispatch to the observed replacement")
-        if not isinstance(dispatch.get("entry_bytes"), str) or \
-                len(dispatch["entry_bytes"]) != 12:
+        read = _retained_reader(dispatch)
+        if read is None:
             raise TraceError("the installed entry bytes were not retained")
-    elif function.get("frame_pc", -1) - image_base != int(request["rva"], 16):
+        resolved = resolve_dispatch(read, image_base, int(request["rva"], 16), frame_pc)
+        if (resolved["target"] != frame_pc
+                or resolved["hops"] != dispatch.get("hops")
+                or resolved["entry_bytes"] != dispatch.get("entry_bytes")
+                or resolved["relay_bytes"] != dispatch.get("relay_bytes")):
+            raise TraceError(
+                "the retained entry bytes do not resolve to the observed replacement")
+    elif (not isinstance(function.get("frame_pc"), int)
+          or function["frame_pc"] - image_base != int(request["rva"], 16)):
         raise TraceError("the observed entry does not match the declared RVA")
     registers = record.get("registers") or {}
     if (not isinstance(registers.get("entry"), dict)
@@ -360,14 +455,27 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
         if not isinstance(values, dict):
             raise TraceError(f"the trace has no {phase} memory observations")
         for selector in request["memory"]:
-            if selector.get("phase") == "exit" and phase == "entry":
+            if phase == "entry" and selector.get("phase") == "exit":
                 continue
             observed = values.get(selector["name"])
-            if (not isinstance(observed, dict) or
-                    not isinstance(observed.get("address"), int) or
-                    not isinstance(observed.get("bytes"), str)):
+            if not isinstance(observed, dict):
                 raise TraceError(
                     f"the trace has no {selector['name']} {phase} memory")
+            if observed.get("bytes") is None:
+                # An exit-phase region whose payload was not readable is a
+                # complete observation of the *absence*; the function contract
+                # classifies it (a null return is consequential, a non-null
+                # return without its payload is incomplete).
+                if selector.get("phase") == "exit" and phase == "exit":
+                    if not isinstance(observed.get("address"), int):
+                        raise TraceError(
+                            f"the {selector['name']} {phase} payload has no identity")
+                    continue
+                raise TraceError(
+                    f"the {selector['name']} {phase} payload was not observed")
+            if not isinstance(observed.get("address"), int):
+                raise TraceError(
+                    f"the {selector['name']} {phase} payload has no identity")
             try:
                 payload = bytes.fromhex(observed["bytes"])
             except ValueError:
@@ -377,7 +485,6 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
                 raise TraceError(
                     f"the {selector['name']} {phase} payload has the wrong extent")
     for selector in request["memory"]:
-        # Only a region resolved at entry keeps one identity across the call.
         if selector.get("phase") == "exit":
             continue
         if (memory["entry"][selector["name"]]["address"] !=
@@ -388,29 +495,27 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     return record
 
 
-def _admit_provenance(observation: dict, request: dict, destination: Path) -> None:
-    """Original and candidate evidence never substitute for one another.
-
-    A candidate acquisition binds the bytes it executed: the immutable per-run
-    snapshot is retained with the observation and re-hashed here. Source context
-    alone never establishes that the snapshot was built from it.
-    """
-    candidate = request.get("candidate")
+def _admit_provenance(observation: dict, request: dict, root: Path) -> None:
+    """Original and candidate evidence never substitute for one another."""
+    candidate = candidate_binding(request)
     tier = observation.get("evidence_tier")
     if candidate is None:
-        if tier == "authentic-candidate":
-            raise TraceError("candidate provenance on an original request")
+        if tier != "authentic-original":
+            raise TraceError("the original observation is not original evidence")
         return
     if tier != "authentic-candidate":
         raise TraceError("the replacement observation is not candidate evidence")
-    for key in ("library", "sha256", "symbol", "retained"):
-        if not isinstance(candidate.get(key), str) or not candidate[key]:
-            raise TraceError("the candidate binding is incomplete")
-    retained = destination / candidate["retained"]
-    if not retained.is_file() or sha256_file(retained) != candidate["sha256"]:
+    if not isinstance(candidate.get("symbol"), str) or not candidate["symbol"]:
+        raise TraceError("the candidate binding is incomplete")
+    retained = Path(str(candidate["library"]))
+    artifacts_root = (Path(root) / "artifacts").resolve()
+    try:
+        retained = retained.resolve(strict=True)
+    except OSError as error:
+        raise TraceError(f"the retained candidate artifact is unavailable: {error}") from None
+    if artifacts_root not in retained.parents or sha256_file(retained) != candidate["sha256"]:
         raise TraceError("the retained candidate artifact is not the admitted snapshot")
-    if candidate.get("uuid") is not None and \
-            original_process._library_uuid(retained) != candidate["uuid"]:
+    if original_process._library_uuid(retained) != candidate.get("uuid"):
         raise TraceError("the retained artifact is not the observed module")
 
 
@@ -474,8 +579,6 @@ def _admit(observation: dict, request: dict, destination: Path,
         return observation
     retained = observation.get("invocations")
     if not isinstance(retained, list) or not retained:
-        # The historical single-invocation representation projects the one
-        # record at the top level and retains an index-only list.
         if isinstance(retained, list):
             retained = [observation]
         else:
@@ -536,7 +639,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--function", required=True,
                         help="LLDB symbol name, e.g. GfxSetConstantBuffer")
     parser.add_argument("--rva", required=True, type=_hex_rva)
-    parser.add_argument("--mode", choices=("gl", "gl-live"), default="gl",
+    parser.add_argument("--mode", choices=MODES, default="gl",
                         help="execution configuration under observation")
     parser.add_argument("--observe-register", action="append", dest="registers",
                         help="register name; defaults to the ABI register set")
@@ -562,7 +665,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         binding = json.loads(arguments.operator)
     except ValueError as error:
-        print(f"trace: the operator envelope is not valid JSON: {error}", file=sys.stderr)
+        print(f"trace: the operator envelope is not valid JSON: {error}",
+              file=sys.stderr)
         return 2
     if not isinstance(binding, dict):
         print("trace: the operator envelope is not an object", file=sys.stderr)

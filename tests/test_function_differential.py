@@ -600,7 +600,8 @@ def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
     }
     request = {"function": "_GfxCreateDepthStencilState", "rva": rva,
                "executable_sha256": "b" * 64,
-               "candidate": CANDIDATE if candidate else None}
+               "replacement": ({"symbol": REPLACEMENT, "uuid": "c" * 32}
+                               if candidate else None)}
     return {"observation": observation, "request": request}
 
 

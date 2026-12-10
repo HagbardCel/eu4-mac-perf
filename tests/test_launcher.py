@@ -89,10 +89,19 @@ class LauncherPathTests(unittest.TestCase):
             "path": str((paths["candidate"] / ".build/x86_64/libeu4-gl-live.dylib").resolve()),
             "root": str((paths["candidate"] / ".build").resolve()),
             "workspace": str(paths["candidate"])})
-        with self.assertRaises(SystemExit):
-            run_cli(["--workspace", str(paths["candidate"]), "--validator",
-                     str(paths["validator"]), "--validator-commit", "a" * 40,
-                     "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"])
+        for argv in (
+                ["--workspace", str(paths["candidate"]), "--validator",
+                 str(paths["validator"]), "--validator-commit", "a" * 40,
+                 "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"],
+                ["--workspace", str(paths["candidate"]), "--validator",
+                 str(paths["validator"]), "--validator-commit", "a" * 40,
+                 "--live-exe", str(paths["exe"]),
+                 "--live-placement-lib", str(paths["place"]),
+                 "--live-isolate-lib", str(paths["iso"]),
+                 "--live-window-probe", str(paths["probe"]),
+                 "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"]):
+            with self.assertRaises(SystemExit):
+                run_cli(argv)
         (paths["candidate"] / ".build").mkdir()
         (root / "outside.dylib").write_bytes(b"outside")
         (paths["candidate"] / ".build/escape.dylib").symlink_to(root / "outside.dylib")

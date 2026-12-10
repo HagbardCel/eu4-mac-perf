@@ -316,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
             "timeout": args.live_timeout,
         }
     if args.live_capture_lib or args.live_display_procedure or args.live_capture_mode != "gl" \
-            or args.live_candidate_metal is not None:
+            or args.live_candidate_metal is not None or args.live_candidate_gl is not None:
         if not (live and args.live_capture_lib and args.live_display_procedure and 15 <= args.live_timeout <= 120):
             raise SystemExit("run: capture needs the live identities, procedure and a 15..120 second launch limit")
         if args.live_candidate_metal is not None and args.live_capture_mode == "metal-live":
@@ -336,6 +336,7 @@ def main(argv: list[str] | None = None) -> int:
         bound = {key: protect(Path(value), paths["candidate"], writable_roots(), overlap=False)
                  for key, value in files.items()}
         capture = dict(procedure=str(procedure), deadline=deadline, limit=args.live_timeout,
+                       workspace=str(paths["candidate"]),
                        files={key: [str(path), sha256_file(path)] for key, path in bound.items()})
         if args.live_candidate_metal is None:
             capture["mode"] = args.live_capture_mode
@@ -347,8 +348,9 @@ def main(argv: list[str] | None = None) -> int:
                                       "workspace": str(paths["candidate"])})
         live["capture"] = capture
     if args.live_candidate_gl is not None:
-        if not live:
-            raise SystemExit("run: --live-candidate-gl requires the operator-bound live identities")
+        if not live or "capture" not in live:
+            raise SystemExit(
+                "run: --live-candidate-gl requires the operator-bound live launch envelope")
         artifact, build = candidate_output(paths, args.live_candidate_gl,
                                            "--live-candidate-gl")
         live["candidateGl"] = {"path": str(artifact), "root": str(build),

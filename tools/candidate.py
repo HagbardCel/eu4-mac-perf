@@ -32,8 +32,12 @@ def inside(root: Path, path: Path) -> bool:
     return root == path or root in path.parents
 
 
-def retained_root(prefix: str, candidate: dict | None) -> Path:
-    """Allocate one acquisition root under the actual retained research destination."""
+def retained_root(prefix: str, workspace: Path | str) -> Path:
+    """Allocate one acquisition root outside every candidate-writable location.
+
+    The workspace authorization boundary applies to every trusted acquisition,
+    original or reconstructed; it does not depend on a candidate being selected.
+    """
     evidence = evidence_root().resolve()
     research = evidence / "research"
     if research.is_symlink() or not research.is_dir():
@@ -41,12 +45,12 @@ def retained_root(prefix: str, candidate: dict | None) -> Path:
     research = research.resolve(strict=True)
     if evidence not in research.parents:
         raise Refused(f"the retained research destination escapes evidence: {research}")
-    if candidate is not None:
-        if any(inside(root, research) for root in (Path("/tmp").resolve(), Path(gettempdir()).resolve())):
-            raise Refused("the retained research destination is temporary storage")
-        workspace = Path(candidate.get("workspace") or candidate["root"]).resolve()
-        if inside(workspace, research) or workspace in research.parents:
-            raise Refused("the retained research destination is candidate-controlled")
+    temporary = {Path("/tmp").resolve(), Path(gettempdir()).resolve()}
+    if any(inside(root, research) or research in root.parents for root in temporary):
+        raise Refused("the retained research destination is temporary storage")
+    workspace = Path(workspace).resolve()
+    if inside(workspace, research) or research in workspace.parents:
+        raise Refused("the retained research destination is candidate-controlled")
     root = Path(mkdtemp(prefix=prefix, dir=research)).resolve()
     if research not in root.parents:
         raise Refused("the acquisition root is not inside the retained research destination")
@@ -149,13 +153,14 @@ def finalize(record: dict, effective_bytes: bytes) -> dict:
 
 
 def verify(root: Path, request: dict, effective_sha256: str, problems: list[str],
-           *, modes: tuple[str, ...], transformed: tuple[str, ...]
+           *, modes: tuple[str, ...], derive
            ) -> tuple[dict, dict] | None:
     """Verify one retained submitted/effective provenance record and snapshot.
 
-    ``transformed`` names the request fields the mode owner may rewrite; every
-    other field must be identical to the submitted request. Both documents are
-    returned from the single admitted read.
+    ``derive(submitted, admission)`` is the mode owner's exact permitted
+    transformation; the effective request must equal its output, so no field can
+    change outside the declared derivation. Both documents are returned from the
+    single admitted read.
     """
     root = Path(root)
     submitted_path = root / "submitted-request.json"
@@ -196,10 +201,13 @@ def verify(root: Path, request: dict, effective_sha256: str, problems: list[str]
         problems.append("the admitted library identities disagree with the requests")
     if submitted_library.get("sha256") != effective_library.get("sha256"):
         problems.append("the submitted and effective library digests differ")
-    expected = {**submitted, **{name: request[name] for name in transformed
-                                if name in request}}
-    if expected != request:
-        problems.append("the effective request is not the permitted submitted-request transformation")
+    try:
+        expected = derive(submitted, admission)
+    except (KeyError, TypeError, ValueError) as error:
+        problems.append(f"the submitted request is not the mode's expected shape: {error}")
+        expected = None
+    if expected is not None and expected != request:
+        problems.append("the effective request is not the derived submitted request")
     snapshot = Path(str(library.get("snapshot_path", "")))
     try:
         snapshot_file = admitted_output_file(snapshot, root)

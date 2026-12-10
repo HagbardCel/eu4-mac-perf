@@ -278,7 +278,11 @@ const DEFINITIONS = [
       if (!live || !live.capture) {
         throw new Error('the operator-bound live launch envelope is absent')
       }
+      // The trace envelope is constructed explicitly: a rendering candidate
+      // binding inherited from the capture configuration never selects the
+      // library this observation executes.
       const operator = { ...live.capture }
+      delete operator.candidate
       if (args.mode === 'gl-live') {
         if (!live.candidateGl) {
           throw new Error('no operator-authorized reconstructed-GL candidate is bound')

@@ -40,8 +40,6 @@ def observation(spec: dict, *, status: str = "observed",
                                  "bytes": "00" * record["size"]}
                 for record in spec["memory"]}
         for phase in ("entry", "exit")}
-    memory["exit_resolved"] = {
-        record["name"]: 0x2000 for record in spec["memory"]}
     registers = {
         phase: {name: 0x2000 for name in spec.get("registers", [])}
         for phase in ("entry", "exit")}
@@ -71,8 +69,10 @@ def observation(spec: dict, *, status: str = "observed",
         if window is not None:
             record["window_observation"] = window
         return dict(MANIFEST, status=status, invocation=1,
+                    evidence_tier="authentic-original",
                     invocations=[record], launch={"executable": spec["exe"]})
     document = dict(MANIFEST, status=status, invocation=1,
+                    evidence_tier="authentic-original",
                     invocations=[{"invocation": 1}],
                     launch={"executable": spec["exe"]},
                     function={"frame": spec["function"], "entry_rva": spec["rva"],
@@ -418,7 +418,8 @@ class TraceRequestTests(unittest.TestCase):
     def test_the_envelope_refuses_before_any_launch(self):
         root, _exe, operator, target, _primary, alternate, display, automation = (
             self.envelope())
-        evidence = support.scratch(self).resolve()
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
         (evidence / "research").mkdir()
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
@@ -443,247 +444,458 @@ class TraceRequestTests(unittest.TestCase):
                 self.observe(operator)
             spawned.assert_not_called()
 
-    def test_candidate_configuration_cannot_replace_the_admitted_inputs(self):
-        root, _exe, operator, target, _primary, alternate, display, automation = (
-            self.envelope())
-        evidence = support.scratch(self).resolve()
-        retained = evidence / "acquisition"
-        retained.mkdir()
-        fixture = root / "libeu4-gl-live.dylib"
-        fixture.write_bytes(b"reconstructed")
-        candidate = {"path": str(fixture), "root": str(root), "workspace": str(root),
-                     "symbol": "eu4_gl_live_create_depth_stencil_state"}
-        dead = subprocess.Popen([sys.executable, "-c", "pass"])
-        dead.wait()
+_descriptor = bytearray(0x28)
+_descriptor[0x00] = 1
+_descriptor[0x04:0x08] = (1).to_bytes(4, "little")
+_descriptor[0x08:0x0C] = (3).to_bytes(4, "little")
+_descriptor[0x0C] = 1
+_descriptor[0x10:0x14] = (0xFF).to_bytes(4, "little")
+_descriptor[0x14:0x18] = (0x0F).to_bytes(4, "little")
+_descriptor[0x18:0x1C] = (1).to_bytes(4, "little")
+_descriptor[0x1C:0x20] = (7).to_bytes(4, "little")
+_descriptor[0x20:0x24] = (3).to_bytes(4, "little")
+_descriptor[0x24:0x28] = (5).to_bytes(4, "little")
+DESCRIPTOR = bytes(_descriptor)
+DESCRIPTOR_ADDRESS = 0x7FFFE0001200
+OBJECT_ADDRESS = 0x7F0000001000
+REPLACEMENT = "eu4_gl_live_create_depth_stencil_state"
+MODULE_UUID = "058C1D58-6688-327C-893B-397CD6993BAE"
 
-        def spawn(command, **options):
-            if Path(command[0]).name != "lldb":
-                return subprocess.CompletedProcess(command, 0, "", "")
-            spec = json.loads(Path(options["env"]["EU4_TRACE_SPEC"]).read_text())
-            document = observation(spec)
-            document["killed"] = True
-            Path(spec["out"]).write_text(json.dumps(document))
-            Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
-            return subprocess.CompletedProcess(command, 0, "", "")
 
-        with (mock.patch.dict(sys.modules, {"automation": automation}),
-              mock.patch.object(trace.original_process, "TARGET", target),
-              mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
-              mock.patch.object(trace.original_process, "_library_uuid", return_value="U"),
-              mock.patch.object(trace.original_process.process, "run", side_effect=spawn),
-              mock.patch.object(trace.artifacts, "retained_root",
-                                return_value=retained),
-              mock.patch.object(trace.artifacts, "verify_dependencies"),
-              mock.patch.object(trace, "evidence_root", return_value=evidence)):
-            with self.assertRaises(trace.TraceError):
-                self.observe(operator, mode="gl-live", candidate=candidate)
-        request = json.loads((retained / "native/request.json").read_text())
-        insert = request["environment"]["DYLD_INSERT_LIBRARIES"].split(":")
-        self.assertEqual(len(insert), 3)
-        self.assertEqual(insert[0], insert[1])
-        self.assertEqual(insert[2], request["candidate"]["library"])
-        self.assertEqual(request["environment"]["EU4_GL_LIVE_EXECUTABLE_SHA256"],
-                         request["executable_sha256"])
-        self.assertEqual(request["candidate"]["uuid"], "U")
-        self.assertTrue((retained / "artifact-admission.json").is_file())
+def depth_effect(descriptor: bytes) -> bytes:
+    """The verified original effect for one descriptor, as the CPU contract."""
+    effect = bytearray(0x4C)
+    effect[0x24:0x4C] = descriptor
+    effect[0x00] = descriptor[0x00]
+    effect[0x01] = 1 if int.from_bytes(descriptor[0x04:0x08], "little") == 1 else 0
+    effect[0x04:0x08] = (0x200 + int.from_bytes(descriptor[0x08:0x0C], "little")).to_bytes(4, "little")
+    effect[0x08] = descriptor[0x0C]
+    effect[0x0C:0x10] = descriptor[0x10:0x14]
+    effect[0x10:0x14] = descriptor[0x14:0x18]
+    effect[0x14:0x18] = (0x200 + int.from_bytes(descriptor[0x24:0x28], "little")).to_bytes(4, "little")
+    for target, source in ((0x18, 0x18), (0x1C, 0x1C), (0x20, 0x20)):
+        op = int.from_bytes(descriptor[source:source + 4], "little")
+        table = (0, 1, 0x8507, 0x8508, 0x150A, 0x1E02, 0x1E03)
+        effect[target:target + 4] = (table[op - 1] if 1 <= op <= 7 else 0x1E00).to_bytes(4, "little")
+    return bytes(effect)
 
-    def test_a_bounded_launch_retains_the_acquisition(self):
-        root, _exe, operator, target, _primary, alternate, display, automation = (
-            self.envelope())
-        evidence = support.scratch(self).resolve()
-        (evidence / "research").mkdir()
-        dead = subprocess.Popen([sys.executable, "-c", "pass"])
-        dead.wait()
 
-        def spawn(command, **options):
-            if Path(command[0]).name == "ps":
-                return subprocess.CompletedProcess(command, 1, "", "")
-            spec = json.loads(Path(options["env"]["EU4_TRACE_SPEC"]).read_text())
-            document = observation(spec)
-            document["killed"] = True
-            Path(spec["out"]).write_text(json.dumps(document))
-            Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
-            return subprocess.CompletedProcess(command, 0, "", "")
+def simulated_observation(spec: dict, *, effect_offset: int | None = None,
+                          entry_padding: int = 0x90, null_return: bool = False,
+                          omit_object: bool = False) -> dict:
+    """The observation the maintained LLDB script would produce for a request."""
+    image_base = 0x100000000
+    entry = image_base + int(spec["rva"], 16)
+    effect = bytearray(depth_effect(DESCRIPTOR))
+    if effect_offset is not None:
+        effect[effect_offset] ^= 0x01
+    object_address = 0 if null_return else OBJECT_ADDRESS
+    record = {"function": {"declared": spec["function"],
+                           "entry_rva": spec["rva"], "frame_pc": entry,
+                           "symbol_name": spec["function"]}}
+    if isinstance(spec.get("replacement"), dict):
+        load, offset = 0x7FFF00000000, 0x1000
+        replacement_pc = load + offset
+        relay = image_base + 0x02000000
+        encoded = b"\xe9" + (relay - (entry + 5)).to_bytes(4, "little", signed=True)
+        encoded += bytes([entry_padding])
+        record["function"].update(frame_pc=replacement_pc,
+                                  symbol_name=spec["replacement"]["symbol"])
+        record["module"] = {"path": spec["library"]["path"],
+                            "uuid": spec["replacement"]["uuid"],
+                            "load_address": load, "symbol_offset": offset}
+        record["dispatch"] = {
+            "entry_bytes": encoded.hex(),
+            "relay_bytes": (b"\xff\x25\x00\x00\x00\x00"
+                            + replacement_pc.to_bytes(8, "little")).hex(),
+            "hops": [entry, relay, replacement_pc],
+            "target": replacement_pc}
+    record.update({
+        "invocation": 1, "thread_id": 7, "return_thread_id": 7,
+        "returned": True, "return_address": image_base + 0x149AED6,
+        "return_pc": image_base + 0x149AED6,
+        "entry_rsp": 0x700000000, "exit_rsp": 0x700000008,
+        "registers": {"entry": {"rdi": 0x101DE4000, "rsi": DESCRIPTOR_ADDRESS,
+                                "rax": 0},
+                      "exit": {"rdi": 0, "rsi": DESCRIPTOR_ADDRESS,
+                               "rax": object_address}},
+        "memory": {
+            "entry": {"description": {"address": DESCRIPTOR_ADDRESS,
+                                      "bytes": DESCRIPTOR.hex()}},
+            "exit": {"description": {"address": DESCRIPTOR_ADDRESS,
+                                     "bytes": DESCRIPTOR.hex()},
+                     "object": {"address": object_address,
+                                "bytes": (None if null_return or omit_object
+                                          else bytes(effect).hex())}}},
+        "loaded_libraries": {
+            "placement": {"path": spec["display"]["placement_library"],
+                          "valid": True, "load_address": 0x1000,
+                          "uuid": spec["display"]["placement_library_uuid"]},
+            "isolation": {"path": spec["display"]["isolation_library"],
+                          "valid": True, "load_address": 0x2000,
+                          "uuid": spec["display"]["isolation_library_uuid"]}},
+        "window_observation": {"ok": True, "on_display": True,
+                               "frontmost_is_target": False, "frontmost_pid": 1,
+                               "windows": [{"owner_pid": 7, "onscreen": True,
+                                            "on_display": True,
+                                            "bounds": [1755, 28, 1728, 1117]}]},
+    })
+    return {"schema": "native-function-observation/v3",
+            "evidence_tier": ("authentic-candidate" if "replacement" in spec
+                              else "authentic-original"),
+            "status": "captured", "pid": 51515, "killed": True,
+            "image_base": image_base,
+            "launch": {"executable": spec["exe"], "environment": {}},
+            "invocations": [record]}
 
-        with (mock.patch.dict(sys.modules, {"automation": automation}),
-              mock.patch.object(trace.original_process, "TARGET", target),
-              mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
-              mock.patch.object(trace.original_process, "_library_uuid", return_value="U"),
-              mock.patch.object(trace.original_process.process, "run", side_effect=spawn),
-              mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
-              mock.patch.object(trace, "evidence_root", return_value=evidence)):
-            document = self.observe(
-                operator, memory=[{"name": "context", "source": "rdi", "offset": 0,
-                                   "size": 304, "indirection": True}])
-        self.assertEqual(document["status"], "observed")
-        retained = next((evidence / "research").iterdir())
-        self.assertTrue((retained / "native/request.json").is_file())
-        self.assertTrue((retained / "native/observation.json").is_file())
-        record = json.loads((retained / "acquisition.json").read_text())
-        self.assertEqual(record["mode"], "gl")
-        self.assertEqual(record["evidence_class"], "original")
-        self.assertTrue(record["restored"])
-        self.assertEqual(record["request_sha256"],
-                         trace.sha256_file(retained / "native/request.json"))
-        request = json.loads((retained / "native/request.json").read_text())
-        self.assertIn("SDL_VIDEO_WINDOW_POS", request["environment"])
-        self.assertEqual(record["executable"]["sha256"],
-                         trace.sha256_file(Path(request["executable"])))
+
+def produce(testcase, *, mode: str, effect_offset: int | None = None,
+            entry_padding: int = 0x90, evidence=None, null_return: bool = False,
+            omit_object: bool = False, patch=None):
+    """Run the real acquisition producer and return the admitted reference.
+
+    Only the external OS boundary is simulated: the LLDB subprocess and the
+    display/lease procedure. Request construction, artifact admission, the
+    process owner, the lifecycle and restoration receipts, retention and
+    admission are the maintained implementation.
+    """
+    root = support.scratch(testcase, prefix="trace-producer-",
+                           base=support.REPO_ROOT / ".build").resolve()
+    evidence = Path(evidence) if evidence else root / "evidence"
+    (evidence / "research").mkdir(parents=True, exist_ok=True)
+    exe, lib = root / "eu4", root / "lib.dylib"
+    exe.write_bytes(b"pinned")
+    lib.write_bytes(b"library")
+    records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
+               for name, path in (("exe", exe), ("lib", lib))}
+    operator, target, _primary, alternate, display, lease, automation = (
+        support.operator_fixture(root, records["exe"], records["lib"]))
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    workspace = Path(operator["workspace"])
+    build = workspace / ".build"
+    build.mkdir(parents=True, exist_ok=True)
+    fixture = build / "libeu4-gl-live.dylib"
+    fixture.write_bytes(b"reconstructed")
+    candidate = {"path": str(fixture), "root": str(build),
+                 "workspace": str(workspace), "symbol": REPLACEMENT}
+
+    def spawn(command, **options):
+        if Path(command[0]).name != "lldb":
+            return subprocess.CompletedProcess(command, 1, "", "")
+        spec = json.loads(Path(options["env"]["EU4_TRACE_SPEC"]).read_text())
+        document = simulated_observation(
+            spec, effect_offset=effect_offset, entry_padding=entry_padding,
+            null_return=null_return, omit_object=omit_object)
+        document["pid"] = dead.pid
+        Path(spec["out"]).write_text(json.dumps(document))
+        Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with (mock.patch.dict(sys.modules, {"automation": automation}),
+          mock.patch.object(trace.original_process, "TARGET", target),
+          mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
+          mock.patch.object(trace.original_process, "_library_uuid",
+                            return_value=MODULE_UUID),
+          mock.patch.object(trace.original_process.process, "run", side_effect=spawn),
+          mock.patch.object(trace.artifacts, "verify_dependencies"),
+          mock.patch.object(trace, "TARGET", target),
+          mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
+          mock.patch.object(trace, "evidence_root", return_value=evidence),
+          patch or mock.patch.object(trace, "_document", return_value=None)):
+        return trace.observe(
+            operator, "_GfxCreateDepthStencilState", "0x15e9d61",
+            registers=["rdi", "rsi", "rax"],
+            memory=[{"name": "description", "source": "rsi", "offset": 0,
+                     "size": 0x28, "indirection": False, "phase": "both"},
+                    {"name": "object", "source": "rax", "offset": 0,
+                     "size": 0x4C, "indirection": False, "phase": "exit"}],
+            mode=mode, candidate=(candidate if mode == "gl-live" else None))
+
+
+def _acquisition(value) -> Path:
+    return Path(value["acquisition"]) if isinstance(value, dict) else Path(value)
+
+
+def compare_acquisitions(original, candidate, evidence: Path) -> dict:
+    """Compare two produced acquisitions through the trusted admission."""
+    from validation import function_compare as fc
+
+    request = json.loads((_acquisition(original) / "native/request.json").read_text())
+    target = Path(evidence) / "target.json"
+    target.write_text(json.dumps({"sha256": request["executable_sha256"]}))
+    with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+            mock.patch.object(trace, "TARGET", target), \
+            mock.patch.object(trace.original_process, "_library_uuid",
+                              return_value=MODULE_UUID):
+        return fc.compare_retained(str(_acquisition(original)),
+                                   str(_acquisition(candidate)))
+
+
+class ProducerVerifierTests(unittest.TestCase):
+    """The real producer's retained output is admitted and compared."""
+
+    def produce(self, *, mode: str, effect_offset: int | None = None,
+                entry_padding: int = 0x90, evidence=None,
+                null_return: bool = False, omit_object: bool = False, patch=None):
+        return produce(self, mode=mode, effect_offset=effect_offset,
+                       entry_padding=entry_padding, evidence=evidence,
+                       null_return=null_return, omit_object=omit_object,
+                       patch=patch)
+
+    def pair(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        return evidence, self.produce(mode="gl", evidence=evidence), \
+            self.produce(mode="gl-live", evidence=evidence)
+
+    def test_produced_acquisitions_compose(self):
+        evidence, original, candidate = self.pair()
+        self.assertEqual(original["status"], "observed")
+        self.assertEqual(original["evidence_tier"], "authentic-original")
+        self.assertEqual(candidate["status"], "observed")
+        self.assertEqual(candidate["evidence_tier"], "authentic-candidate")
+        result = compare_acquisitions(original, candidate, evidence)
+        self.assertEqual(result["disposition"], "exact", result)
+        root = Path(candidate["acquisition"])
+        for name in ("acquisition.json", "native/request.json",
+                     "native/lifecycle.json", "display-restoration.json",
+                     "submitted-request.json", "artifact-admission.json"):
+            self.assertTrue((root / name).is_file(), name)
+        submitted = json.loads((root / "submitted-request.json").read_text())
+        effective = json.loads((root / "native/request.json").read_text())
+        display = submitted["environment"]["DYLD_INSERT_LIBRARIES"].split(":")
+        insert = effective["environment"]["DYLD_INSERT_LIBRARIES"].split(":")
+        self.assertEqual(insert[:len(display)], display)
+        self.assertEqual(insert[-1], effective["library"]["path"])
+        self.assertEqual(effective["library"]["path"],
+                         json.loads((root / "artifact-admission.json").read_text())
+                         ["library"]["snapshot_path"])
+        self.assertEqual(effective["environment"]["EU4_GL_LIVE_EXECUTABLE_SHA256"],
+                         effective["executable_sha256"])
+        self.assertNotEqual(effective["library"]["path"], submitted["library"]["path"])
+
+    def test_a_mutated_effect_is_divergent(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        original = self.produce(mode="gl", evidence=evidence)
+        candidate = self.produce(mode="gl-live", effect_offset=0x04, evidence=evidence)
+        result = compare_acquisitions(original, candidate, evidence)
+        self.assertEqual(result["disposition"], "divergent", result)
+
+    def test_a_null_candidate_return_is_divergent(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        original = self.produce(mode="gl", evidence=evidence)
+        candidate = self.produce(mode="gl-live", null_return=True, evidence=evidence)
+        result = compare_acquisitions(original, candidate, evidence)
+        self.assertEqual(result["disposition"], "divergent", result)
+
+    def test_missing_effect_payload_is_incomplete(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        original = self.produce(mode="gl", evidence=evidence)
+        candidate = self.produce(mode="gl-live", omit_object=True, evidence=evidence)
+        result = compare_acquisitions(original, candidate, evidence)
+        self.assertEqual(result["disposition"], "incomplete", result)
+
+    def test_a_candidate_created_directory_is_not_trusted(self):
+        evidence, original, candidate = self.pair()
+        forged = support.scratch(self) / "forged"
+        shutil.copytree(Path(original["acquisition"]), forged)
+        result = compare_acquisitions(forged, candidate, evidence)
+        self.assertEqual(result["disposition"], "incomplete", result)
+
+    def test_negative_mutations_of_the_produced_acquisition(self):
+        mutations = {
+            "altered effective request": lambda root, record: (
+                (root / "native/request.json").write_bytes(
+                    (root / "native/request.json").read_bytes() + b" ")),
+            "missing lifecycle receipt": lambda root, record: (
+                (root / "native/lifecycle.json").unlink()),
+            "altered restoration receipt": lambda root, record: (
+                (root / "display-restoration.json").write_text(
+                    json.dumps({"restored": False, "primary": {}, "alternate": {}}))),
+            "missing artifact admission": lambda root, record: (
+                (root / "artifact-admission.json").unlink()),
+            "wrong execution mode": lambda root, record: record.update(mode="gl"),
+            "incorrect dispatch bytes": lambda root, record: mutate_dispatch(root),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(case=name):
+                evidence = support.scratch(self, prefix="trace-evidence-",
+                                           base=support.REPO_ROOT / ".build").resolve()
+                original = self.produce(mode="gl", evidence=evidence)
+                candidate = self.produce(mode="gl-live", evidence=evidence)
+                root = Path(candidate["acquisition"])
+                record = json.loads((root / "acquisition.json").read_text())
+                mutate(root, record)
+                if name == "wrong execution mode":
+                    (root / "acquisition.json").write_text(json.dumps(record))
+                result = compare_acquisitions(original, candidate, evidence)
+                self.assertNotIn(result["disposition"], ("exact", "divergent"), result)
+
+    def test_a_pre_launch_failure_retains_nothing(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        researched = evidence / "research"
+        researched.mkdir(parents=True, exist_ok=True)
+        with self.assertRaises(trace.TraceError):
+            self.produce(
+                mode="gl-live", evidence=evidence,
+                patch=mock.patch.object(
+                    trace.artifacts, "verify_dependencies",
+                    side_effect=trace.artifacts.Refused("unadmitted dependency")))
+        self.assertEqual(list(researched.iterdir()), [])
+
+    def test_post_launch_failure_preserves_the_acquisition(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        cleaned = {"started": True, "identity_known": True, "terminated": False,
+                   "reaped": False, "state": "alive", "reason": "unestablished"}
+        with self.assertRaises(trace.TraceError):
+            self.produce(mode="gl", evidence=evidence,
+                         patch=mock.patch.object(
+                             trace.original_process, "_stop_game",
+                             return_value=cleaned))
+        retained = list((evidence / "research").iterdir())
+        self.assertEqual(len(retained), 1)
+        self.assertTrue((retained[0] / "native/lifecycle.json").is_file())
+        self.assertFalse((retained[0] / "acquisition.json").exists())
+
+    def test_a_rebuilt_candidate_output_does_not_change_the_acquisition(self):
+        evidence, original, candidate = self.pair()
+        submitted = json.loads(
+            (Path(candidate["acquisition"]) / "submitted-request.json").read_text())
+        Path(submitted["library"]["path"]).write_bytes(b"rebuilt-after-admission")
+        result = compare_acquisitions(original, candidate, evidence)
+        self.assertEqual(result["disposition"], "exact", result)
+
+
+def mutate_dispatch(root: Path) -> None:
+    """One retained entry byte contradicts the observed replacement."""
+    path = root / "native/observation.json"
+    observation = json.loads(path.read_text())
+    dispatch = observation["invocations"][0]["dispatch"]
+    dispatch["entry_bytes"] = "e9" + "00" * 4 + "90"
+    path.write_text(json.dumps(observation))
 
 
 class CandidateObservationTests(unittest.TestCase):
-    """A reconstruction is observed in its own admitted module, and its dispatch
-    from the patched original entry is established independently."""
+    """One admitted invocation of the depth-state contract."""
 
-    SYMBOL = "eu4_gl_live_create_depth_stencil_state"
-
-    def fixture(self, *, phase="exit") -> tuple[dict, dict, Path]:
-        libraries = support.scratch(self)
-        placement, isolate = libraries / "placement.dylib", libraries / "isolate.dylib"
-        placement.write_bytes(b"placement")
-        isolate.write_bytes(b"isolate")
-        display = {"placement_library": str(placement),
-                   "isolation_library": str(isolate),
-                   "placement_library_sha256": trace.sha256_file(placement),
-                   "isolation_library_sha256": trace.sha256_file(isolate),
-                   "placement_library_uuid": "U",
-                   "isolation_library_uuid": "U"}
-        destination = support.scratch(self)
-        artifact = destination / "artifacts/libeu4-gl-live.dylib"
-        artifact.parent.mkdir(parents=True)
+    def fixture(self):
+        root = support.scratch(self)
+        artifact = root / "artifacts/libeu4-gl-live.dylib"
+        artifact.parent.mkdir()
         artifact.write_bytes(b"reconstructed")
-        snapshot = libraries / "eu4-live-candidate" / "libeu4-gl-live.dylib"
-        snapshot.parent.mkdir()
-        snapshot.write_bytes(b"reconstructed")
-        request = {"executable": "/pinned/eu4", "function": "_GfxCreateDepthStencilState",
-                   "rva": "0x15e9d61", "registers": ["rdi", "rsi", "rax"],
-                   "memory": [{"name": "description", "size": 0x28, "phase": "entry"},
-                              {"name": "object", "size": 0x4c, "phase": phase}],
-                   "display": display,
-                   "candidate": {"library": str(snapshot),
-                                 "sha256": trace.sha256_file(snapshot),
-                                 "symbol": self.SYMBOL,
-                                 "retained": "artifacts/libeu4-gl-live.dylib"}}
-        spec = {"exe": "/pinned/eu4", "function": "_GfxCreateDepthStencilState",
-                "rva": "0x15e9d61", "registers": request["registers"],
-                "memory": request["memory"], "display": display,
-                "candidate": request["candidate"]}
-        return request, spec, destination
+        library = artifact.resolve()
+        request = {
+            "executable": "/pinned/eu4", "rva": "0x15e9d61",
+            "function": "_GfxCreateDepthStencilState",
+            "registers": ["rdi", "rsi", "rax"],
+            "memory": [{"name": "description", "source": "rsi", "offset": 0,
+                        "size": 0x28, "indirection": False, "phase": "both"},
+                       {"name": "object", "source": "rax", "offset": 0,
+                        "size": 0x4C, "indirection": False, "phase": "exit"}],
+            "library": {"path": str(library), "sha256": trace.sha256_file(library)},
+            "replacement": {"symbol": REPLACEMENT, "uuid": MODULE_UUID},
+            "display": {"placement_library": str(root / "placement.dylib"),
+                        "isolation_library": str(root / "isolate.dylib")},
+        }
+        for role, key, path in (("placement", "placement", root / "placement.dylib"),
+                                ("isolation", "isolate", root / "isolate.dylib")):
+            path.write_bytes(role.encode())
+            request["display"][f"{role}_library_sha256"] = trace.sha256_file(path)
+            request["display"][f"{role}_library_uuid"] = f"{role}-uuid"
+        spec = {"exe": "/pinned/eu4", "rva": "0x15e9d61",
+                "function": "_GfxCreateDepthStencilState"}
+        table = {"placement": (str(root / "placement.dylib"), "placement-uuid"),
+                 "isolation": (str(root / "isolate.dylib"), "isolate-uuid")}
+        document = simulated_observation(
+            {"exe": spec["exe"], "rva": spec["rva"], "function": spec["function"],
+             "library": request["library"], "replacement": request["replacement"],
+             "display": request["display"]})
+        for role, (path, uuid) in table.items():
+            document["invocations"][0]["loaded_libraries"][role].update(
+                path=path, uuid=uuid)
+        document["invocations"][0]["loaded_libraries"]["placement"]["path"] = \
+            request["display"]["placement_library"]
+        document["invocations"][0]["loaded_libraries"]["isolation"]["path"] = \
+            request["display"]["isolation_library"]
+        document["invocations"][0]["loaded_libraries"]["placement"]["uuid"] = \
+            request["display"]["placement_library_uuid"]
+        document["invocations"][0]["loaded_libraries"]["isolation"]["uuid"] = \
+            request["display"]["isolation_library_uuid"]
+        document["invocations"][0]["window_observation"] = None
+        return request, document, root
 
-    def document(self, spec: dict) -> dict:
-        document = observation(spec, current=True)
-        record = document["invocations"][0]
-        record["function"] = {"frame": self.SYMBOL, "entry_rva": spec["rva"],
-                             "frame_pc": 0x7FFF00001000}
-        record["module"] = {"path": spec["candidate"]["library"],
-                            "uuid": "candidate-uuid",
-                            "load_address": 0x7FFF00000000,
-                            "symbol_offset": 0x1000}
-        record["dispatch"] = {"entry_bytes": "e90000000090",
-                              "hops": [0x100000000 + int(spec["rva"], 16), 0x7FFF00001000],
-                              "target": 0x7FFF00001000}
-        record["memory"]["entry"].pop("object", None)
-        document["evidence_tier"] = "authentic-candidate"
-        return document
+    def admit(self, request, document, root):
+        with mock.patch.object(trace.original_process, "_library_uuid",
+                               return_value=MODULE_UUID):
+            return trace._admit(document, request, root)
 
-    def test_candidate_observation_is_admitted(self):
-        request, spec, destination = self.fixture()
-        admitted = trace._admit(self.document(spec), request, destination)
+    def test_admitted_invocation(self):
+        request, document, root = self.fixture()
+        admitted = self.admit(request, document, root)
         self.assertEqual(admitted["status"], "observed")
         self.assertEqual(admitted["evidence_tier"], "authentic-candidate")
+        self.assertEqual(admitted["function"]["symbol_name"], REPLACEMENT)
 
     def test_candidate_negative_controls(self):
         cases = {
-            "unchanged original tier": lambda d: d.update(
-                evidence_tier="authentic-original"),
-            "wrong module": lambda d: d["invocations"][0]["module"].update(
+            "wrong tier": lambda d, r: d.update(evidence_tier="authentic-original"),
+            "wrong module": lambda d, r: d["invocations"][0]["module"].update(
                 path="/tampered/libeu4-gl-live.dylib"),
-            "missing dispatch": lambda d: d["invocations"][0].pop("dispatch"),
-            "different dispatch target": lambda d: d["invocations"][0]["dispatch"].update(
-                target=0x7FFF00002000),
-            "original entry executed": lambda d: d["invocations"][0]["dispatch"].update(
-                target=None),
-            "wrong frame": lambda d: d["invocations"][0]["function"].update(
-                frame="gfx_create_depth_state"),
-            "entry-only object": lambda d: d["invocations"][0]["memory"]["exit"].pop("object"),
+            "wrong module identity": lambda d, r: d["invocations"][0]["module"].update(
+                uuid="00000000-0000-0000-0000-000000000000"),
+            "missing dispatch": lambda d, r: d["invocations"][0].pop("dispatch"),
+            "inconsistent dispatch hops": lambda d, r: d["invocations"][0]["dispatch"].update(
+                hops=[d["invocations"][0]["dispatch"]["hops"][0], 0x7FFF00002000,
+                      0x7FFF00003000]),
+            "altered entry bytes": lambda d, r: d["invocations"][0]["dispatch"].update(
+                entry_bytes="e900000000" + "00"),
+            "unsupported entry opcode": lambda d, r: d["invocations"][0]["dispatch"].update(
+                entry_bytes="e8" + d["invocations"][0]["dispatch"]["entry_bytes"][2:]),
+            "wrong frame": lambda d, r: d["invocations"][0]["function"].update(
+                symbol_name="gfx_create_depth_state"),
+            "missing exit object": lambda d, r: d["invocations"][0]["memory"]["exit"].pop("object"),
         }
         for name, mutate in cases.items():
             with self.subTest(case=name):
-                request, spec, destination = self.fixture()
-                document = self.document(spec)
-                mutate(document)
+                request, document, root = self.fixture()
+                mutate(document, request)
                 with self.assertRaises(trace.TraceError):
-                    trace._admit(document, request, destination)
+                    self.admit(request, document, root)
 
-    def test_retained_artifact_is_the_executing_identity(self):
-        request, spec, destination = self.fixture()
-        artifact = destination / request["candidate"]["retained"]
-        artifact.write_bytes(b"rebuilt")
+    def test_a_replaced_artifact_is_refused(self):
+        request, document, root = self.fixture()
+        (root / "artifacts/libeu4-gl-live.dylib").write_bytes(b"rebuilt")
         with self.assertRaisesRegex(trace.TraceError, "retained candidate"):
-            trace._admit(self.document(spec), request, destination)
+            self.admit(request, document, root)
 
-    def test_original_request_cannot_claim_candidate_provenance(self):
-        request, spec, destination = self.fixture()
-        document = self.document(spec)
-        request = {key: value for key, value in request.items() if key != "candidate"}
-        document["invocations"][0].pop("module")
-        document["invocations"][0].pop("dispatch")
-        with self.assertRaisesRegex(trace.TraceError, "candidate provenance"):
-            trace._admit(document, request, destination)
+    def test_null_return_is_a_complete_observation(self):
+        request, document, root = self.fixture()
+        record = document["invocations"][0]
+        record["registers"]["exit"]["rax"] = 0
+        record["memory"]["exit"]["object"] = {"address": 0, "bytes": None}
+        admitted = self.admit(request, document, root)
+        self.assertEqual(admitted["status"], "observed")
 
-    def test_candidate_snapshot_admits_only_the_authorized_output(self):
-        root = support.scratch(self).resolve()
-        workspace = root / "candidate"
-        build = workspace / ".build"
-        build.mkdir(parents=True)
-        source = build / "libeu4-gl-live.dylib"
-        source.write_bytes(b"built-candidate")
-        outside = root / "outside.dylib"
-        outside.write_bytes(b"outside")
-        acquisition = root / "acquisition"
-        acquisition.mkdir()
-        submitted = {"executable": "/pinned/eu4",
-                     "library": {"path": str(source),
-                                 "sha256": trace.sha256_file(source)}}
-        binding = {"path": str(source), "root": str(build), "workspace": str(workspace)}
-        with mock.patch.object(artifacts, "verify_dependencies"):
-            library, record = artifacts.snapshot(binding, submitted, b"{}\n", acquisition,
-                                                mode="gl-live")
-        snapshot = Path(library["path"])
-        self.assertEqual(trace.sha256_file(snapshot), library["sha256"])
-        self.assertEqual(record["mode"], "gl-live")
-        self.assertEqual(record["evidence_class"], "candidate")
-        self.assertEqual(record["library"]["snapshot_path"], str(snapshot))
-        source.write_bytes(b"rebuilt-after-admission")
-        self.assertEqual(trace.sha256_file(snapshot), library["sha256"])
-        link = build / "escape.dylib"
-        link.symlink_to(outside)
-        for path in (str(link), str(outside)):
-            with self.subTest(path=path), \
-                    mock.patch.object(artifacts, "verify_dependencies"), \
-                    self.assertRaises(artifacts.Refused):
-                artifacts.snapshot({**binding, "path": path},
-                                   {"executable": "/pinned/eu4",
-                                    "library": {"path": path,
-                                                "sha256": trace.sha256_file(Path(path))}},
-                                   b"{}\n", support.scratch(self), mode="gl-live")
-        current = {"executable": "/pinned/eu4",
-                   "library": {"path": str(source),
-                               "sha256": trace.sha256_file(source)}}
-        with mock.patch.object(artifacts, "verify_dependencies",
-                               side_effect=artifacts.Refused("unadmitted dependency")):
-            with self.assertRaisesRegex(artifacts.Refused, "unadmitted dependency"):
-                artifacts.snapshot(binding, current, b"{}\n", support.scratch(self),
-                                   mode="gl-live")
-        self.assertEqual(trace.sha256_file(library["path"]), library["sha256"])
-
-    def test_memory_selector_phases(self):
-        self.assertEqual(trace._memory_spec("object@exit=rax:0:76"),
-                         {"name": "object", "source": "rax", "offset": 0, "size": 76,
-                          "indirection": False, "phase": "exit"})
-        self.assertEqual(trace._memory_spec("description=rsi:0:40")["phase"], "both")
-        with self.assertRaises(Exception):
-            trace._memory_spec("object@return=rax:0:76")
+    def test_original_observation_requires_original_tier(self):
+        request, document, root = self.fixture()
+        request = {key: value for key, value in request.items()
+                   if key not in ("replacement", "library")}
+        record = document["invocations"][0]
+        record["function"]["frame_pc"] = 0x100000000 + int(request["rva"], 16)
+        record["function"]["symbol_name"] = "_GfxCreateDepthStencilState"
+        record.pop("module")
+        record.pop("dispatch")
+        document["evidence_tier"] = "authentic-candidate"
+        with self.assertRaisesRegex(trace.TraceError, "original evidence"):
+            trace._admit(document, request, root)
+        document["evidence_tier"] = "authentic-original"
+        self.assertEqual(trace._admit(document, request, root)["status"], "observed")
 
 
 class DispatchResolutionTests(unittest.TestCase):
@@ -730,154 +942,6 @@ class DispatchResolutionTests(unittest.TestCase):
                                                  0x1020000800)["target"])
 
 
-def retained_acquisition(testcase, evidence=None, *, candidate: bool = True,
-                         mode: str | None = None, mutate=None):
-    """Build one complete retained acquisition under a scratch evidence root."""
-    owner = CandidateObservationTests()
-    request, spec, _ = owner.fixture()
-    evidence = Path(evidence) if evidence else support.scratch(testcase).resolve()
-    (evidence / "research").mkdir(parents=True, exist_ok=True)
-    root = evidence / "research" / ("dsh-trace-candidate" if candidate
-                                    else "dsh-trace-original")
-    native = root / "native"
-    native.mkdir(parents=True)
-    executable = evidence / "eu4"
-    executable.write_bytes(b"pinned")
-    executable_sha = trace.sha256_file(executable)
-    target = evidence / "target.json"
-    target.write_text(json.dumps({"sha256": executable_sha}))
-    record = {"format": 1, "mode": "gl-live" if candidate else "gl",
-              "evidence_class": "candidate" if candidate else "original"}
-    if candidate:
-        (root / "artifacts").mkdir()
-        artifact = root / "artifacts" / Path(spec["candidate"]["library"]).name
-        artifact.write_bytes(Path(spec["candidate"]["library"]).read_bytes())
-        digest = trace.sha256_file(artifact)
-        request["library"] = {"path": str(artifact), "sha256": digest}
-        request["candidate"] = {**spec["candidate"], "library": str(artifact),
-                                "sha256": digest, "uuid": "candidate-uuid",
-                                "retained": f"artifacts/{artifact.name}"}
-        document = owner.document(spec)
-        document["invocations"][0]["module"]["path"] = str(artifact)
-    else:
-        request = {key: value for key, value in request.items() if key != "candidate"}
-        document = observation(spec, current=True)
-        document["invocations"][0]["function"]["frame"] = "_GfxCreateDepthStencilState"
-    request.update({"executable": str(executable),
-                    "executable_sha256": executable_sha, "invocation": 1, "count": 1})
-    record_invocation = document["invocations"][0]
-    record_invocation["memory"]["exit"]["object"] = {"address": 0x3000,
-                                                    "bytes": "00" * 0x4C}
-    record_invocation["registers"]["exit"]["rax"] = 0x3000
-    document["launch"] = {"executable": str(executable),
-                          "environment": request.get("environment", {})}
-    document["killed"] = True
-    document["cleanup"] = {"terminated": True, "reaped": True}
-    if mutate is not None:
-        mutate(document, request, record, root)
-    if candidate:
-        submitted_library = {"path": "/authorized/build/libeu4-gl-live.dylib",
-                             "sha256": digest}
-        submitted_bytes = (json.dumps({**request, "library": submitted_library},
-                                      indent=2, sort_keys=True) + "\n").encode()
-        (root / "submitted-request.json").write_bytes(submitted_bytes)
-        effective_bytes = (json.dumps(request, indent=2, sort_keys=True) + "\n").encode()
-        record.update({"submitted_request_sha256": trace.sha256_bytes(submitted_bytes),
-                       "effective_request_sha256": trace.sha256_bytes(effective_bytes),
-                       "library": {"submitted_path": submitted_library["path"],
-                                   "snapshot_path": str(artifact),
-                                   "sha256": digest}})
-        (root / "artifact-admission.json").write_text(
-            json.dumps(record, indent=2, sort_keys=True) + "\n")
-    request_bytes = (json.dumps(request, indent=2, sort_keys=True) + "\n").encode()
-    observation_bytes = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode()
-    (native / "request.json").write_bytes(request_bytes)
-    (native / "observation.json").write_bytes(observation_bytes)
-    restoration = root / "display-restoration.json"
-    restoration.write_text(json.dumps({"restored": True}))
-    acquisition = {"format": 1, "kind": "native-trace",
-                   "mode": mode or ("gl-live" if candidate else "gl"),
-                   "evidence_class": "candidate" if candidate else "original",
-                   "executable": {"path": str(executable), "sha256": executable_sha},
-                   "request_sha256": trace.sha256_bytes(request_bytes),
-                   "observation_sha256": trace.sha256_bytes(observation_bytes),
-                   "invocation": 1, "count": 1,
-                   "candidate": request.get("candidate"),
-                   "restored": True,
-                   "restoration_sha256": trace.sha256_file(restoration)}
-    (root / "acquisition.json").write_text(
-        json.dumps(acquisition, indent=2, sort_keys=True) + "\n")
-    return evidence, root
-
-
-class RetainedLiveComparisonTests(unittest.TestCase):
-    """The trusted comparison consumes two admitted acquisitions end to end."""
-
-    def compare(self, reference, candidate, uuid="candidate-uuid"):
-        from validation import function_compare as fc
-        with mock.patch.object(trace.original_process, "_library_uuid",
-                               return_value=uuid):
-            return fc.compare_retained(reference, candidate)
-
-    def test_retained_pair_composes_through_admission(self):
-        evidence, candidate = retained_acquisition(self)
-        _, original = retained_acquisition(self, evidence, candidate=False)
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"):
-            result = self.compare(original, candidate)
-            self.assertEqual(result["disposition"], "exact", result)
-            swapped = self.compare(candidate, candidate)
-            self.assertEqual(swapped["disposition"], "unsupported", swapped)
-
-    def test_a_replaced_artifact_is_not_the_observed_module(self):
-        evidence, candidate = retained_acquisition(self)
-        _, original = retained_acquisition(self, evidence, candidate=False)
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"):
-            result = self.compare(original, candidate, uuid="other-module")
-        self.assertEqual(result["disposition"], "incomplete", result)
-        self.assertIn("observed module", " ".join(result["findings"]))
-
-    def test_a_candidate_created_observation_is_not_trusted(self):
-        evidence, candidate = retained_acquisition(self)
-        _, original = retained_acquisition(self, evidence, candidate=False)
-        forged = support.scratch(self) / "forged"
-        forged.mkdir()
-        (forged / "request.json").write_text(
-            (original / "native/request.json").read_text())
-        (forged / "observation.json").write_text(
-            (original / "native/observation.json").read_text())
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"):
-            result = self.compare(forged, candidate)
-        self.assertEqual(result["disposition"], "incomplete", result)
-        self.assertIn("not admitted", " ".join(result["findings"]))
-
-    def test_unaltered_documents_without_settlement_are_refused(self):
-        evidence, candidate = retained_acquisition(self)
-        _, original = retained_acquisition(self, evidence, candidate=False)
-        record = json.loads((original / "acquisition.json").read_text())
-        record["restored"] = False
-        (original / "acquisition.json").write_text(json.dumps(record))
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"):
-            result = self.compare(original, candidate)
-        self.assertEqual(result["disposition"], "incomplete", result)
-        self.assertIn("restoration", " ".join(result["findings"]))
-
-    def test_a_candidate_acquisition_labelled_original_is_refused(self):
-        evidence, candidate = retained_acquisition(self)
-        _, original = retained_acquisition(self, evidence, candidate=False)
-        record = json.loads((candidate / "acquisition.json").read_text())
-        record["evidence_class"] = "original"
-        (candidate / "acquisition.json").write_text(json.dumps(record))
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"):
-            result = self.compare(original, candidate)
-        self.assertEqual(result["disposition"], "incomplete", result)
-        self.assertIn("labelled", " ".join(result["findings"]))
-
-
 class NativeObserverTests(unittest.TestCase):
     """The maintained LLDB observer runs against the native control host.
 
@@ -896,9 +960,15 @@ class NativeObserverTests(unittest.TestCase):
             self.skipTest(f"the native trace control is not built in {build}")
         rva = subprocess.run([str(host), "--print-rva"], capture_output=True,
                              text=True, check=True).stdout.strip()
-        out = support.scratch(self) / "out"
-        settings = out.parent / "settings.txt"
+        root = support.scratch(self).resolve()
+        out = root / "out"
+        settings = root / "settings.txt"
         settings.write_bytes(b"x")
+        if candidate:
+            (root / "artifacts").mkdir()
+            retained = root / "artifacts" / fixture.name
+            shutil.copyfile(fixture, retained)
+            fixture = retained
         display_record = {
             "placement_library": str(display),
             "placement_library_sha256": trace.sha256_file(display),
@@ -923,17 +993,14 @@ class NativeObserverTests(unittest.TestCase):
                    "timeout": 90, "invocation": 1, "count": 1}
         if candidate:
             environment["EU4_TRACE_FIXTURE_ACTIVE"] = "1"
-            request["candidate"] = {"library": str(fixture),
-                                    "sha256": trace.sha256_file(fixture),
-                                    "symbol": "eu4_trace_fixture_replacement",
-                                    "retained": f"artifacts/{fixture.name}"}
+            request["library"] = {"path": str(fixture),
+                                  "sha256": trace.sha256_file(fixture)}
+            request["replacement"] = {
+                "symbol": "eu4_trace_fixture_replacement",
+                "uuid": trace.original_process._library_uuid(fixture)}
         observation, request, destination = trace.original_process.run(
             trace.SCRIPT, request, exe=host, timeout=90, out=out)
-        destination = Path(destination)
-        if candidate:
-            (destination / "artifacts").mkdir()
-            shutil.copyfile(fixture, destination / "artifacts" / fixture.name)
-        return observation, request, destination
+        return observation, request, root
 
     def test_candidate_observation_is_admitted(self):
         for variant in ("", "-debug"):
@@ -947,7 +1014,7 @@ class NativeObserverTests(unittest.TestCase):
                                  "eu4_trace_fixture_replacement")
                 self.assertEqual(admitted["dispatch"]["target"],
                                  admitted["function"]["frame_pc"])
-                self.assertEqual(admitted["module"]["path"], request["candidate"]["library"])
+                self.assertEqual(admitted["module"]["path"], request["library"]["path"])
                 self.assertIsNotNone(admitted["memory"]["exit"]["object"]["bytes"])
 
     def test_original_observation_is_admitted(self):

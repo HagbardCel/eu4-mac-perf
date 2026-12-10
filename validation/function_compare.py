@@ -542,7 +542,7 @@ def native_depth_state(observation: dict, request: dict) -> dict:
             raise ObservationError("the observed object is not the returned pointer")
     return {
         "tier": observation.get("evidence_tier"),
-        "candidate": request.get("candidate"),
+        "candidate": request.get("replacement"),
         "executable_sha256": request.get("executable_sha256"),
         "rva": request.get("rva"),
         "invocation": observation.get("invocation"),
@@ -650,7 +650,21 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
         if "refused" in document:
             return _disposition([f"the {name} acquisition is not admitted: "
                                  f"{document['refused']}"], "incomplete")
-    return compare_depth_state(first, second)
+    result = compare_depth_state(first, second)
+    result["identity"] = {
+        "format": 1,
+        "comparator": "validation/function_compare.py",
+        "reference": {"acquisition": first["path"],
+                      "request_sha256": first["record"].get("request_sha256"),
+                      "observation_sha256": first["record"].get("observation_sha256")},
+        "candidate": {"acquisition": second["path"],
+                      "request_sha256": second["record"].get("request_sha256"),
+                      "observation_sha256": second["record"].get("observation_sha256")},
+        "function": first["request"].get("function"),
+        "invocation": first["observation"].get("invocation"),
+        "mode": second["record"].get("mode"),
+    }
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:

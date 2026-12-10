@@ -171,9 +171,9 @@ consolidated candidate admission into one shared owner (`tools/candidate.py`)
 and the launch envelope into one owner (`tools/live_session.py`), both used by
 rendering capture and function observation. Reaching L1 needs only an authorized
 session. No O/G correspondence, replacement-execution or deliberate-defect
-evidence exists yet, so acceptance is **L0**. The change is **+1,753** maintained
-lines (**+862** enabling, **+891** tests and controls) against 47,622, and its
-trusted observation-admission extension is unapproved; see
+evidence exists yet, so acceptance is **L0**. The change is **+2,029** maintained
+lines (**+1,015** enabling, **+1,014** tests and controls) against 47,622, and
+its trusted observation-admission extension is unapproved; see
 [status.md](../status.md#a2a-minimal-live-reconstructed-opengl-2026-12-10) and
 [budget.md](../budget.md#a2a-live-reconstructed-opengl-census). Metal observation
 is a stated prerequisite rather than an implemented mode. A2b is unchanged and
@@ -255,9 +255,12 @@ including descriptor preservation and the `RSI`/`RAX` bindings, and returns
 `exact`/`divergent`/`incomparable`/`incomplete`/`unsupported`. It is reachable
 only from the trusted checkout (`eu4_live_compare`, admitted by the bounded
 session guard). The real observer is exercised against a native host in Release
-and Debug; it has not been exercised against an authentic pair, and the
-observer/admission change requires explicit approval before any acceptance cites
-it.
+and Debug, and one composed offline control now runs the real producer for O and
+G, the real retained admission and the real comparator over the unmodified
+retained output (`exact`, with a mutated effect `divergent`, a null return
+`divergent` and a missing payload `incomplete`). It has not been exercised
+against an authentic pair, and the observer/admission change requires explicit
+approval before any acceptance cites it.
 
 **A3b — live rendering differential.** Extend the shared observation manifest
 (input identity, operation, target, prior attachment, selected readback,

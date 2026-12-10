@@ -577,7 +577,8 @@ class LiveMetalTests(unittest.TestCase):
                 executable=Path("/bin/ls"), library=Path("/bin/ls"),
                 duration=30, lease_fds=(), display_env={"EU4_DISPLAY_MODE": "background"})
 
-        scratch = support.scratch(self, prefix="metal-acquire-").resolve()
+        scratch = support.scratch(self, prefix="metal-acquire-",
+                                  base=support.REPO_ROOT / ".build").resolve()
         exe, lib = scratch / "eu4", scratch / "libeu4-metal-live.dylib"
         exe.write_bytes(b"exe")
         lib.write_bytes(b"lib")
@@ -878,13 +879,13 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         (scratch / "research").symlink_to(scratch / "real")
         with mock.patch.object(artifacts, "evidence_root", return_value=scratch):
             with self.assertRaisesRegex(artifacts.Refused, "retained research destination"):
-                artifacts.retained_root("dsh-metal-", {"root": str(scratch / "candidate/.build")})
+                artifacts.retained_root("dsh-metal-", scratch / "candidate/.build")
         (scratch / "research").unlink()
         (scratch / "candidate/.build/research").mkdir()
         with mock.patch.object(artifacts, "evidence_root",
                                return_value=scratch / "candidate/.build"):
             with self.assertRaisesRegex(artifacts.Refused, "candidate-controlled"):
-                artifacts.retained_root("dsh-metal-", {"root": str(scratch / "candidate/.build")})
+                artifacts.retained_root("dsh-metal-", scratch / "candidate/.build")
 
     def test_launch_rechecks_snapshot_identity(self):
         scratch = support.scratch(self, prefix="metal-identity-").resolve()

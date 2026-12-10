@@ -638,7 +638,8 @@ class CaptureTests(unittest.TestCase):
                                  (baseline / "final.bgra").read_bytes())
 
     def test_preparation_controls_without_native_builds(self):
-        scratch = support.scratch(self, prefix="capture-prepare-")
+        scratch = support.scratch(self, prefix="capture-prepare-",
+                                  base=support.REPO_ROOT / ".build")
         executable = scratch / "executable"
         executable.write_bytes(b"executable")
         library = scratch / "library"

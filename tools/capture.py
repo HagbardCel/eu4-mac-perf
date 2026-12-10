@@ -399,17 +399,30 @@ def _selection_problem(selection: dict) -> str | None:
     return None
 
 
+def _derive_effective(submitted: dict, admission: dict) -> dict:
+    """The one permitted Metal candidate transformation of a submitted request."""
+    library = admission["library"]
+    effective = {**submitted,
+                 "library": {"path": library["snapshot_path"],
+                             "sha256": library["sha256"]}}
+    prepared = admission.get("prepared_programs")
+    if prepared is not None:
+        effective["prepared_programs"] = {
+            "directory": prepared["directory"],
+            "association_sha256": prepared["association_sha256"]}
+    return effective
+
+
 def _verify_admission(directory: Path, request: dict, retained: str,
                       problems: list[str]) -> None:
     """Verify the retained submitted/effective provenance of one candidate acquisition."""
     root = directory.parent
     admitted = artifacts.verify(root, request, retained, problems,
                                 modes=("metal-live",),
-                                transformed=("library", "prepared_programs"))
+                                derive=_derive_effective)
     if admitted is None:
         return
     admission, submitted = admitted
-    effective_library = request.get("library") if isinstance(request.get("library"), dict) else {}
     submitted_prepared = submitted.get("prepared_programs")
     effective_prepared = request.get("prepared_programs")
     if (submitted_prepared is None) != (effective_prepared is None):
@@ -446,7 +459,6 @@ def _verify_admission(directory: Path, request: dict, retained: str,
                             "the retained prepared association is outside the acquisition")
     elif admission.get("prepared_programs") is not None:
         problems.append("the admission prepared association presence disagrees")
-    del effective_library
 
 
 def _verify_metal(directory: Path, request: dict, retained: str,
@@ -1224,7 +1236,12 @@ def _acquire(directory: Path, operator: dict) -> dict:
             raise CaptureError(", ".join(problems))
         if cancelled or min(limit, deadline - time.time()) < 15:
             raise CaptureError("the bounded session closed before artifact preparation")
-        root = artifacts.retained_root("dsh-metal-" if is_metal else "dsh-capture-", candidate)
+        workspace = operator.get("workspace") or (candidate or {}).get("workspace")
+        if not workspace:
+            raise CaptureError(
+                "the operator binding names no candidate workspace boundary")
+        root = artifacts.retained_root(
+            "dsh-metal-" if is_metal else "dsh-capture-", workspace)
         raw = root / ("metal-live" if is_metal else "acquisition")
         if is_metal and candidate:
             try:
@@ -1251,35 +1268,31 @@ def _acquire(directory: Path, operator: dict) -> dict:
             raise CaptureError("the bounded session closed during artifact preparation")
         prepared_ok = True
         launch = None
-        rehabilitation = None
-        try:
-            with live_session.bounded(
-                    operator, root=root,
-                    terminated=lambda: (
-                        not (raw / "game.stdout").exists() or
-                        bool(launch and launch["cleanup"]["terminated"])),
-                    cancelled=lambda: cancelled) as session:
-                if cancelled or min(limit, deadline - time.time()) < 15:
-                    raise CaptureError("the bounded session closed before launch")
-                launch_request = session["launch_request"]
-                launch = (original_process.run_metal_live(
-                    effective, launch_request, raw, executable=paths["exe"],
-                    library=Path(effective["library"]["path"]),
+        with live_session.bounded(
+                operator, root=root,
+                terminated=lambda: (
+                    not (raw / "game.stdout").exists() or
+                    bool(launch and launch["cleanup"]["terminated"])),
+                cancelled=lambda: cancelled) as session:
+            if cancelled or min(limit, deadline - time.time()) < 15:
+                raise CaptureError("the bounded session closed before launch")
+            launch_request = session["launch_request"]
+            launch = (original_process.run_metal_live(
+                effective, launch_request, raw, executable=paths["exe"],
+                library=Path(effective["library"]["path"]),
+                duration=min(limit, deadline - time.time()),
+                lease_fds=session["lease_fds"],
+                display_env=session["environment"], cancelled=lambda: cancelled)
+                if is_metal else
+                original_process.run_capture(
+                    launch_request, raw, executable=paths["exe"],
+                    library=paths["library"],
                     duration=min(limit, deadline - time.time()),
                     lease_fds=session["lease_fds"],
-                    display_env=session["environment"], cancelled=lambda: cancelled)
-                    if is_metal else
-                    original_process.run_capture(
-                        launch_request, raw, executable=paths["exe"],
-                        library=paths["library"],
-                        duration=min(limit, deadline - time.time()),
-                        lease_fds=session["lease_fds"],
-                        display_env=session["environment"], cancelled=lambda: cancelled))
-            restored = session["restored"]
-            if is_metal:
-                (raw / "display-restoration.json").write_text(session["restoration"])
-        finally:
-            rehabilitation = None
+                    display_env=session["environment"], cancelled=lambda: cancelled))
+        restored = session["restored"]
+        if is_metal:
+            (raw / "display-restoration.json").write_text(session["restoration"])
     except (gfx_display.DisplayError, launch_lease.LeaseError, campaign_guard.CampaignRefusal,
             original_process.LaunchError, live_session.SessionError) as error:
         raise CaptureError(str(error)) from error

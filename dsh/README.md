@@ -166,7 +166,8 @@ the authentic original entry, `mode: 'gl-live'` observes the declared
 `--live-candidate-gl`. Each observation becomes a retained acquisition under the
 research destination, holding the admitted executable, the candidate snapshot
 and its provenance, the process lifecycle and the display/settings restoration;
-there is no model-chosen output directory. Memory selectors accept
+there is no model-chosen output directory, and the result returns the retained
+`acquisition` reference the comparison consumes. Memory selectors accept
 `name@exit=register:offset:size` for a region that only exists after the call
 (the returned object read from `rax`). The tool refuses a candidate whose
 snapshot digest changed, an observation outside the admitted module, a dispatch
@@ -181,9 +182,11 @@ live bindings. `--live-capture-lib` is always the immutable original observer
 for `gl`; the legacy fixed Metal mode pairs it with the one approved Metal
 library. A G function experiment additionally binds
 `--live-candidate-gl .build/x86_64/libeu4-gl-live.dylib` (candidate-relative and
-strictly inside `.build`, with the live identities required); it authorizes one
-reconstructed executable input for `eu4_trace` and does not change the original
-observer binding. The procedure takes a separate clean checkout at
+strictly inside `.build`, with the live identities required); it requires the
+same launch envelope as rendering capture (`--live-capture-lib`,
+`--live-display-procedure` and a 15–120 second limit) and does not change the
+original observer binding. A `gl` trace never inherits a rendering candidate
+binding. The procedure takes a separate clean checkout at
 `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`. The trusted integration checkout
 needs the normal arm64 GL host for GL capture admission. The operator approves
 the executable, observer, window probe and display libraries by digest.

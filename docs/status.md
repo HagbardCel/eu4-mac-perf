@@ -271,31 +271,42 @@ digest is present; otherwise a mismatched image, an unpatchable `__text` extent
 or a refused transaction terminates the process rather than leaving the original
 entry running as apparently successful G evidence.
 
-A trace is one **retained acquisition**. `tools/trace.py` and
-`tools/live_session.py` run it inside the same operator envelope as rendering
-capture: host-wide launch lease, qualified background display, pinned display
-identities, windowed settings, bounded duration and restoration. The candidate
-library is admitted by the one shared candidate owner (`tools/candidate.py`) as
-an immutable per-run snapshot with its Mach-O dependency closure, source
-context and submitted/effective provenance. The observer breaks at the exact
-resolved replacement entry after a post-load gate and independently resolves the
-patched original entry to that observed address; it never writes a breakpoint
-into the patched entry. Memory selectors accept `@exit` for a region that only
-exists after the call.
+A trace is one **retained acquisition**, and the producer and the verifier
+compose. The producer builds the complete submitted scientific request first,
+admits the operator-bound candidate output as the immutable artifact the process
+executes, derives the one permitted effective request (the snapshot identity and
+the launch environment derived from it), serializes those bytes and executes
+exactly them. The process owner's `lifecycle.json` and the envelope's
+`display-restoration.json` are the authoritative settlement and restoration
+receipts. Pre-launch failure retains nothing and restores settings; every
+post-launch outcome, including an unestablished settlement, is preserved and is
+not admitted as a trusted acquisition.
 
+The acquisition is retained under the external research destination for **both**
+O and G, inside the same operator envelope as rendering capture: host-wide
+launch lease, qualified background display, pinned display identities, windowed
+settings, the session deadline with a cleanup reserve, and restoration. The
+observer breaks at the exact resolved replacement entry after a post-load gate
+and independently resolves the patched original entry to that observed address;
+it never writes a breakpoint into the patched entry. Memory selectors accept
+`@exit` for a region that only exists after the call, and a null return pointer
+is a complete consequential observation.
+
+`tools/trace.admit_acquisition` is the one trusted admission: confined retained
+documents read and hashed once, pinned executable, execution mode and evidence
+tier, the candidate artifact admission, the lifecycle and restoration receipts
+and the observation itself. The retained entry and relay bytes are re-decoded
+during admission and must independently resolve to the observed replacement.
 The trusted comparison (`validation/function_compare.py`, dispatched as
-`eu4_live_compare`) admits only retained acquisitions: pinned executable,
-execution configuration, evidence tier, candidate artifact identity, clean
-process settlement and display/settings restoration. A candidate-workspace
-observation is a diagnostic, never original or candidate evidence. Correspondence
-(same executable, semantic entry, invocation, calling context, descriptor)
-precedes effect comparison; results are `exact`, `divergent`, `incomparable`,
-`incomplete` or `unsupported`. The descriptor must be preserved by both
-executions and is bound to the observed `RSI`; the returned object is bound to
-`RAX`; partial input/output overlap is refused. The five bytes no original
-instruction writes (`0x02`, `0x03`, `0x09`, `0x0a`, `0x0b`) are declared
-allocator memory and excluded; nothing else is excluded or normalized. No
-candidate-provided flag authorizes an equivalence claim.
+`eu4_live_compare`) admits only those acquisitions; a candidate-workspace
+document is a diagnostic, never evidence. It retains the acquisition and
+observation identities with the result. Correspondence (same executable,
+semantic entry, invocation, calling context, descriptor) precedes effect
+comparison; the descriptor must be preserved by both executions and is bound to
+the observed `RSI`, the returned object to `RAX`, and partial input/output
+overlap is refused. The five bytes no original instruction writes (`0x02`,
+`0x03`, `0x09`, `0x0a`, `0x0b`) are declared allocator memory; nothing else is
+excluded or normalized.
 
 ### Verification actually executed
 
@@ -305,8 +316,9 @@ candidate-provided flag authorizes an equivalence claim.
 | ARM64 build | the same sources compile and the native host passes |
 | Native host controls | 248 checks / 0 failures (x86-64) and 244 / 0 (ARM64), including `reconstructed_gl_entry` |
 | Native LLDB observer controls | the real observer against a native host: replacement breakpoint, dispatch, exit-phase object and admission in Release **and** Debug builds; original-mode observation |
-| Python suite | 191 tests, 4 skipped, 0 failures |
-| DSH integration | 11/11, including `eu4_live_compare` dispatch through the bounded session guard |
+| Composed offline acquisition | the real producer for O and G, the real retained admission and the real comparator over the unmodified retained output: `exact`; a mutated effect is `divergent`, a null candidate return `divergent`, a missing effect payload `incomplete` |
+| Python suite | 192 tests, 4 skipped, 0 failures |
+| DSH integration | 12/12, including the composed O → G → comparison dispatch and the session guard |
 | Development qualification self-test | 14/14 cases `exact`; aggregate `fail` by design (not independent) |
 | Cold verification | `dsh-capture-464bn285`, `dsh-metal-08_85t3f`, `dsh-metal-cx8lb8rf` all `ok` |
 | Authentic EU4 execution in G | **not performed** |
@@ -314,7 +326,13 @@ candidate-provided flag authorizes an equivalence claim.
 The observer controls found and corrected three real defects: an asynchronous
 launch race that hid the inserted module, the incompatibility of a breakpoint at
 the patched original entry with the installer's byte verification, and a stack
-check derived from the requested register list instead of the frame.
+check derived from the requested register list instead of the frame. The
+composition correction (S01–S12) removed a producer/verifier mismatch that the
+previous isolated controls could not expose: a missing retained field, digests
+computed before the request was complete, settlement read from the wrong
+document, and dispatch verified from a declared target instead of the retained
+bytes. The primary control now runs the real producer, the real admission and
+the real comparator over the unmodified retained output.
 
 ### Acceptance level: L0
 
@@ -336,8 +354,8 @@ are unchanged and deferred.
 
 ### Outstanding approvals
 
-1. **Source budget.** The change adds **+1,753** maintained lines against the
-   47,622 baseline (**49,375**): **+862** enabling and **+891** tests and
+1. **Source budget.** The change adds **+2,029** maintained lines against the
+   47,622 baseline (**49,651**): **+1,015** enabling and **+1,014** tests and
    controls. The consolidation is roughly line-neutral (the shared candidate
    owner and launch envelope replace capture's own copies: `tools/capture.py`
    −181, `tools/candidate.py` +224, `tools/live_session.py` +87). No approval is
@@ -364,6 +382,13 @@ rerun passes.
 - No live G execution and no O/G/M evidence; object lifetime through the
   original consumer and destroy path remains established statically and by the
   native ABI control only, not by an authentic continuation.
+- The original observation uses a symbol-name breakpoint whose resolved address
+  is verified against the declared RVA; the replacement path uses the exact
+  resolved entry. The post-load gate is the executable's `main`; that the
+  selected authentic EU4 function is not reached before it is unverified (the
+  native controls prove the mechanism, not the startup order).
+- Display placement is verified before launch and observed at the deferred
+  invocation stop; it is not continuously monitored for the whole process.
 - The Metal function-observation path is absent rather than unexercised.
 - Historical original-only trace documents remain admissible for their existing
   diagnostic uses; they are not elevated to the trusted correspondence scope.

@@ -107,9 +107,9 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
         "frame_pc": frame.GetPC(),
     }
     if candidate:
-        module = target.FindModule(lldb.SBFileSpec(spec["candidate"]["library"]))
+        module = target.FindModule(lldb.SBFileSpec(candidate["library"]))
         load_address = module.GetObjectFileHeaderAddress().GetLoadAddress(target)
-        entry = _resolved_symbol(target, module, spec["candidate"]["symbol"])
+        entry = _resolved_symbol(target, module, candidate["symbol"])
         record["module"] = {
             "path": module.GetFileSpec().fullpath,
             "uuid": module.GetUUIDString() or "",
@@ -172,7 +172,6 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
         _addresses(process, frame, spec["memory"], ("exit",), error))
     record["memory"]["exit"] = _memory(
         process, exit_addresses, spec["memory"], error)
-    record["memory"]["exit_resolved"] = exit_addresses
     record["step_out_error"] = (None if step_error is None
                                 or step_error.Success()
                                 else str(step_error))
@@ -224,7 +223,9 @@ def _resolved_symbol(target, module, name):
 
 def main(debugger):
     spec = json.loads(open(os.environ["EU4_TRACE_SPEC"], encoding="utf-8").read())
-    candidate = spec.get("candidate")
+    candidate = ({"library": spec["library"]["path"],
+                  "symbol": spec["replacement"]["symbol"]}
+                 if isinstance(spec.get("replacement"), dict) else None)
     observation = {
         "schema": "native-function-observation/v3",
         "evidence_tier": "authentic-candidate" if candidate else "authentic-original",
