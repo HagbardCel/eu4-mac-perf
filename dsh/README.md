@@ -151,29 +151,44 @@ Its fixed module root and bound environment are not a general privileged
 command interface; if the deployment cannot establish that separation, run
 qualification manually instead.
 
-`eu4_live_compare` compares one retained original acquisition with one retained
-reconstructed-candidate acquisition under the trusted correspondence and effect
-contract. Both operands must be retained acquisitions named as
-`evidence:<directory>` under the research destination; a candidate-workspace
-document is a development diagnostic and is refused. It runs from the trusted
-checkout, so the candidate supplies observations but never the comparison. The
-result is `exact`, `divergent`, `incomparable`, `incomplete` or `unsupported`,
-and only `exact` from an admitted correspondence is a scientific pass.
+`eu4_live_compare` compares two retained acquisitions under the trusted
+correspondence and effect contract: original against reconstructed GL, original
+against exclusive Metal, or reconstructed GL against exclusive Metal. Both
+operands must be retained acquisitions named as `evidence:<directory>` under the
+research destination; a candidate-workspace document is a development diagnostic
+and is refused. A reconstructed reference is admitted only against the Metal
+candidate, and the same acquisition is never a scientific pass. It runs from the
+trusted checkout, so the candidate supplies observations but never the
+comparison. The result is `exact`, `divergent`, `incomparable`, `incomplete` or
+`unsupported`, and only `exact` from an admitted correspondence is a scientific
+pass.
 
 `eu4_trace` takes the execution configuration explicitly: `mode: 'gl'` observes
 the authentic original entry, `mode: 'gl-live'` observes the declared
 `replacement` inside the operator-bound reconstructed library from
-`--live-candidate-gl`. Each observation becomes a retained acquisition under the
-research destination, holding the admitted executable, the candidate snapshot
-and its provenance, the process lifecycle and the display/settings restoration;
-there is no model-chosen output directory, and the result returns the retained
-`acquisition` reference the comparison consumes. Memory selectors accept
-`name@exit=register:offset:size` for a region that only exists after the call
-(the returned object read from `rax`). The tool refuses a candidate whose
+`--live-candidate-gl`, and `mode: 'metal-live'` observes the declared
+`replacement` inside the operator-bound exclusive-Metal output from
+`--live-candidate-metal`. Each observation becomes a retained acquisition under
+the research destination, holding the admitted executable, the candidate
+snapshot and its provenance, the process lifecycle and the display/settings
+restoration; there is no model-chosen output directory, and the result returns
+the retained `acquisition` reference the comparison consumes. Memory selectors
+accept `name@exit=register:offset:size` for a region that only exists after the
+call (the returned object read from `rax`). The tool refuses a candidate whose
 snapshot digest changed, an observation outside the admitted module, a dispatch
 that does not reach the observed replacement, and any acquisition that did not
-settle and restore cleanly. `metal-live` function observation is not implemented
-and is refused as a bounded prerequisite rather than claimed.
+settle and restore cleanly.
+
+The Metal mode additionally derives and retains the `eu4-metal-live/v1`
+configuration from the admitted snapshot, the pinned executable and an
+acquisition-confined report path, and re-admits the native report's identity,
+milestone order, active context and initialization witness. It is admitted only
+for the verified replacement and entry named in the request; it is not a
+general Metal wrapper observer: trusted M observation is refused unless the
+request names `_GfxCreateDepthStencilState`, RVA `0x15e9d61` and
+`eu4_metal_live_create_depth_stencil_state`. A clean `metal-live` acquisition
+establishes reconstructed CPU-side behavior in an exclusive-Metal execution, not
+Metal rendering output or GPU application of the state.
 
 Rendering acquisition is opt-in. The operator adds `--live-capture-lib`,
 `--live-display-procedure`, and optionally `--live-capture-mode` (`gl` default,

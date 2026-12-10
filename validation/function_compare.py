@@ -565,27 +565,51 @@ def _disposition(findings: list[str], kind: str) -> dict:
             "excluded_offsets": [hex(offset) for offset in DEPTH_STATE_UNWRITTEN]}
 
 
+def _execution_mode(state: dict) -> str | None:
+    record = state.get("record")
+    mode = record.get("mode") if isinstance(record, dict) else None
+    return mode if mode in ("gl", "gl-live", "metal-live") else None
+
+
+# Only these pairs are scientific comparisons. The reversed directions and
+# same-configuration pairs are not required and are refused.
+ALLOWED_PAIRS = (("gl", "gl-live"), ("gl", "metal-live"), ("gl-live", "metal-live"))
+
+
 def compare_depth_state(reference: dict, candidate: dict) -> dict:
-    """Compare one original and one reconstructed depth-state creation.
+    """Compare one admitted reference with one admitted reconstructed run.
 
     Both observations must already be admitted acquisitions. Correspondence
     precedes effects: the same executable, semantic entry, invocation, calling
     context and declared descriptor. The descriptor must be preserved by both
     executions; a reconstructed mutation is divergent even when the returned
-    object is identical. No candidate-provided flag is consulted.
+    object is identical. No candidate-provided flag is consulted. A
+    reconstructed GL reference is admitted only against exclusive Metal, so the
+    complete O/G/M set is three ordinary pairwise receipts.
     """
     if (reference["request"].get("rva") != DEPTH_STATE_ENTRY
             or candidate["request"].get("rva") != DEPTH_STATE_ENTRY):
         return _disposition(
             ["the observations are not of the reconstructed depth-state entry"],
             "unsupported")
+    reference_mode = _execution_mode(reference)
+    candidate_mode = _execution_mode(candidate)
+    if (reference_mode, candidate_mode) not in ALLOWED_PAIRS:
+        return _disposition(
+            ["the execution configurations are not an admitted comparison pair"],
+            "unsupported")
     try:
         original = native_depth_state(reference["observation"], reference["request"])
         replacement = native_depth_state(candidate["observation"], candidate["request"])
     except ObservationError as error:
         return _disposition([str(error)], "incomplete")
-    if original["candidate"] is not None or original["tier"] == "authentic-candidate":
-        return _disposition(["the reference is not original evidence"], "unsupported")
+    if reference_mode == "gl":
+        if original["candidate"] is not None or original["tier"] != "authentic-original":
+            return _disposition(
+                ["the original reference has candidate provenance"], "unsupported")
+    elif original["candidate"] is None or original["tier"] != "authentic-candidate":
+        return _disposition(
+            ["the reconstructed reference has no candidate provenance"], "unsupported")
     if replacement["candidate"] is None or replacement["tier"] != "authentic-candidate":
         return _disposition(["the candidate observation has no candidate provenance"],
                             "unsupported")
@@ -678,7 +702,8 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
                       "observation_sha256": second["record"].get("observation_sha256")},
         "function": first["request"].get("function"),
         "invocation": first["observation"].get("invocation"),
-        "mode": second["record"].get("mode"),
+        "reference_mode": first["record"].get("mode"),
+        "candidate_mode": second["record"].get("mode"),
     }
     return result
 

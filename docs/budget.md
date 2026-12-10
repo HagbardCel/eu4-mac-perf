@@ -1085,10 +1085,59 @@ surfaced.
 
 **Authorization.** The A2a work order described the allocation as a design
 target, not an approved exception, and the change exceeds the 200-net-enabling
-threshold and the 500-net-total threshold. **The operator approved the +2,208
-growth, of the trusted observation-admission change, or of the exception request
-is recorded here.** The approval requested after the authentic O/G cycle and
-all localized corrections is the **exact measured final implementation**:
-**+2,208** total (**+1,115** enabling, **+1,093** tests and controls), without
-unused headroom, recorded in
+threshold and the 500-net-total threshold. The operator approved the **exact
+measured final implementation** — **+2,208** total (**+1,115** enabling,
+**+1,093** tests and controls), without unused headroom — after the authentic
+O/G cycle and all localized corrections, as recorded in
 [knowledge/a2a-integration-authorization.md](knowledge/a2a-integration-authorization.md).
+
+
+## A3a Metal function observation census
+
+**Baseline:** `redevelopment` at `7327d712` (integrated PR #356), **49,830**
+maintained physical lines. The corrected A3a implementation (`c08800d9`) is
+**50,230**, net **+400**.
+
+| Responsibility | Files | Net |
+| --- | --- | ---: |
+| Enabling — Metal replacement identity | `renderer/live/eu4_metal_live.mm` | +9 |
+| Enabling — trace configuration and admission | `tools/trace.py` | +161 |
+| Enabling — pairwise role admission | `validation/function_compare.py` | +25 |
+| Enabling — shared report identity | `tools/original_process.py` | +11 |
+| Enabling — DSH mode dispatch | `dsh/plugin/tools.js` | +9 |
+| Tests — composed M producer and controls | `tests/test_trace.py` | +134 |
+| Tests — G/M pair and tier controls | `tests/test_function_differential.py` | +20 |
+| Tests — exported symbol control | `tests/test_live.py` | +5 |
+| Tests — three-mode DSH dispatch | `dsh/plugin/tests/integration.test.js` | +26 |
+| **Total** | | **+400** |
+
+Split: **+215 enabling**, **+185 tests**. Documentation and retained evidence
+are outside the census.
+
+### Corrective passes
+
+The pre-correction implementation (`bba84cda`) measured **+327** (**+177**
+enabling, **+150** tests). The W01–W06 correction measured **+74** net
+(**+41** enabling, **+33** tests) at `bcba2c3a`. The X01–X04 correction at
+`c08800d9` contracted the total to **+400** (**+215** enabling, **+185**
+tests), **+73** over the pre-correction implementation (**+38** enabling,
+**+35** tests) after 59 lines of consolidation across the two corrective
+passes. The consolidation removed the immediate Metal report path, merged the
+candidate-admission branches, removed the candidate-tier fallback and the
+same-acquisition check with its synthetic identity fields, removed the
+redundant G/M exactness test, and merged the composed/role tests.
+
+**Budget reconciliation.** The original A3a work order proposed +305 total with
+no more than +185 enabling; the Metal-extension work order estimated +95–185
+enabling and +65–120 tests. The final enabling is **+30 above** the +185 cap
+and the total is **+95 above** the +305 proposal, within the +500 justification
+band. The operator approved the pre-reconciliation **+401** measurement
+(**+218 enabling**, **+183 tests**) subject to final census reconciliation;
+this section reconciles the approval to the final **+400** (**+215 enabling**,
+**+185 tests**). The correction was required by the trusted-admission reviews;
+correctness and the refusal matrix were not weakened to meet the estimate. The
+scientific acceptance and retry/defect evidence do not relax exactness: only
+the existing five unwritten-byte exclusions remain.
+
+The source is at `c08800d9` (*feat/metal-function-observation*); later heads are
+documentation-only and add no maintained source.

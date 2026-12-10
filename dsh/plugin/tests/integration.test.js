@@ -111,6 +111,8 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
     candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
       root: '/candidate/.build', workspace: '/candidate' } }
   const routing = toolHarness(t, { live })
+  const traceBase = { ...capture }
+  delete traceBase.candidate
   await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
     mode: 'gl-live' }), /replacement is required/)
   await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
@@ -126,7 +128,7 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
   const originalOperator = JSON.parse(original.argv[original.argv.indexOf('--operator') + 1])
   assert.equal(originalOperator.candidate, undefined)
   assert.deepEqual(original.argv.slice(6), [
-    '--operator', JSON.stringify({ ...capture, candidate: undefined }),
+    '--operator', JSON.stringify({ ...traceBase, candidate: undefined }),
     '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61', '--mode', 'gl',
     '--observe-register', 'rdi', '--observe-register', 'rsi',
     '--observe-register', 'rax', '--observe-memory', 'description=rsi:0:40'])
@@ -140,13 +142,37 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
   assert.deepEqual(spawn.argv.slice(0, 6),
     [PYTHON, '-E', '-s', '-B', '-m', 'tools.trace'])
   assert.deepEqual(spawn.argv.slice(6), [
-    '--operator', JSON.stringify({ ...capture, candidate: live.candidateGl }),
+    '--operator', JSON.stringify({ ...traceBase, candidate: live.candidateGl,
+      candidateRole: 'gl' }),
     '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61', '--mode', 'gl-live',
     '--replacement-symbol', 'eu4_gl_live_create_depth_stencil_state',
     '--observe-register', 'rsi', '--observe-register', 'rax',
     '--observe-memory', 'description=rsi:0:40', '--observe-memory', 'object@exit=rax:0:76',
     '--invocation', '1', '--count', '1'])
   assert.equal(routing.confined.length, 0)
+
+  await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
+    rva: '0x15e9d61', mode: 'metal-live',
+    replacement: 'eu4_metal_live_create_depth_stencil_state', registers: ['rsi', 'rax'],
+    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'] })
+  const metal = routing.spawned.at(-1)
+  assert.deepEqual(metal.argv.slice(6), [
+    '--operator', JSON.stringify({ ...traceBase, candidate: capture.candidate,
+      candidateRole: 'metal' }),
+    '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61',
+    '--mode', 'metal-live',
+    '--replacement-symbol', 'eu4_metal_live_create_depth_stencil_state',
+    '--observe-register', 'rsi', '--observe-register', 'rax',
+    '--observe-memory', 'description=rsi:0:40', '--observe-memory', 'object@exit=rax:0:76'])
+})
+
+test('eu4_trace refuses a Metal observation without the authorized candidate', async t => {
+  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
+    workspace: '/candidate', files: { exe: ['/original', 'exe-sha'] } }
+  const routing = toolHarness(t, { live: { capture } })
+  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
+    mode: 'metal-live', replacement: 'eu4_metal_live_create_depth_stencil_state' }),
+  /no operator-authorized Metal candidate/)
 })
 
 test('the composed O, G and comparison dispatch uses returned acquisition references', async t => {

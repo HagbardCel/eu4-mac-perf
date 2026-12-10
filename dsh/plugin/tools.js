@@ -232,10 +232,10 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_live_compare',
-    description: 'Compare one retained authentic original observation with one retained '
-      + 'reconstructed-candidate observation under the trusted correspondence and effect '
-      + 'contract. Runs from the trusted checkout; the candidate supplies observations, '
-      + 'never the comparison.',
+    description: 'Compare two retained authentic function observations under the trusted '
+      + 'correspondence and effect contract: original against reconstructed GL, original '
+      + 'against exclusive Metal, or reconstructed GL against exclusive Metal. Runs from '
+      + 'the trusted checkout; the candidate supplies observations, never the comparison.',
     parameters: {
       reference: { type: 'string', required: true },
       candidate: { type: 'string', required: true },
@@ -272,13 +272,14 @@ const DEFINITIONS = [
     name: 'eu4_trace',
     description: 'Acquire one function observation within the operator-authorized bounded '
       + 'session, in the execution configuration the operator bound: `gl` observes the '
-      + 'authentic original entry, `gl-live` observes the operator-bound reconstructed '
-      + 'library. The acquisition is retained as evidence the trusted comparison admits; '
+      + 'authentic original entry, `gl-live` observes the operator-bound reconstructed-GL '
+      + 'library, and `metal-live` observes the operator-bound exclusive-Metal library. '
+      + 'The acquisition is retained as evidence the trusted comparison admits; '
       + 'the model supplies only scientific selectors.',
     parameters: {
       function: { type: 'string', required: true },
       rva: { type: 'string', required: true },
-      mode: { type: 'string', enum: ['gl', 'gl-live'], required: true },
+      mode: { type: 'string', enum: ['gl', 'gl-live', 'metal-live'], required: true },
       replacement: { type: 'string' },
       registers: { type: 'array', items: { type: 'string' } },
       memory: { type: 'array', items: { type: 'string' } },
@@ -304,6 +305,14 @@ const DEFINITIONS = [
         }
         if (args.replacement === undefined) throw new Error('replacement is required')
         operator.candidate = live.candidateGl
+        operator.candidateRole = 'gl'
+      } else if (args.mode === 'metal-live') {
+        if (!live.capture.candidate) {
+          throw new Error('no operator-authorized Metal candidate is bound')
+        }
+        if (args.replacement === undefined) throw new Error('replacement is required')
+        operator.candidate = live.capture.candidate
+        operator.candidateRole = 'metal'
       }
       const argv = ['--operator', JSON.stringify(operator),
         '--function', required(args.function, 'function'),
