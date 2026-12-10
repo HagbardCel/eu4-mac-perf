@@ -113,17 +113,23 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
   const routing = toolHarness(t, { live })
   await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
     mode: 'gl-live' }), /replacement is required/)
+  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
+    mode: 'gl', memory: [''] }), /array of strings/)
+  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
+    mode: 'gl', memory: 'not-json' }), /array of strings/)
 
   await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
     rva: '0x15e9d61', mode: 'gl',
-    memory: ['description=rsi:0:40'] })
+    memory: JSON.stringify(['description=rsi:0:40']),
+    registers: JSON.stringify(['rdi', 'rsi', 'rax']) })
   const original = routing.spawned.at(-1)
   const originalOperator = JSON.parse(original.argv[original.argv.indexOf('--operator') + 1])
   assert.equal(originalOperator.candidate, undefined)
   assert.deepEqual(original.argv.slice(6), [
     '--operator', JSON.stringify({ ...capture, candidate: undefined }),
     '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61', '--mode', 'gl',
-    '--observe-memory', 'description=rsi:0:40'])
+    '--observe-register', 'rdi', '--observe-register', 'rsi',
+    '--observe-register', 'rax', '--observe-memory', 'description=rsi:0:40'])
 
   await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
     rva: '0x15e9d61', mode: 'gl-live',

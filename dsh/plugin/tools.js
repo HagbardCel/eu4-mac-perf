@@ -84,6 +84,21 @@ function verifyEvidenceTree(root, base, refused) {
 
 const optional = (argv, flag, value) => value === undefined ? argv : [...argv, flag, String(value)]
 
+/** An array of strings, accepting a JSON-encoded array from the model. */
+function strings(value, name) {
+  let items = value
+  if (typeof value === 'string') {
+    try { items = JSON.parse(value) } catch {
+      throw new Error(`${name} must be an array of strings`)
+    }
+  }
+  if (!Array.isArray(items) || items.some(item => typeof item !== 'string' ||
+      item.length === 0)) {
+    throw new Error(`${name} must be an array of strings`)
+  }
+  return items
+}
+
 const DEFINITIONS = [
   {
     name: 'eu4_research',
@@ -296,11 +311,13 @@ const DEFINITIONS = [
       if (args.replacement !== undefined) {
         argv.push('--replacement-symbol', required(args.replacement, 'replacement'))
       }
-      for (const register of args.registers ?? []) {
-        argv.push('--observe-register', required(register, 'register'))
+      for (const register of args.registers === undefined
+        ? [] : strings(args.registers, 'registers')) {
+        argv.push('--observe-register', register)
       }
-      for (const memory of args.memory ?? []) {
-        argv.push('--observe-memory', required(memory, 'memory selector'))
+      for (const memory of args.memory === undefined
+        ? [] : strings(args.memory, 'memory')) {
+        argv.push('--observe-memory', memory)
       }
       if (args.invocation !== undefined) argv.push('--invocation', String(args.invocation))
       if (args.count !== undefined) argv.push('--count', String(args.count))
