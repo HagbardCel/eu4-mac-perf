@@ -97,10 +97,10 @@ class TraceRequestTests(unittest.TestCase):
     def test_memory_selector_parsing(self):
         self.assertEqual(trace._memory_spec("context=rdi:0:304:indirect"),
                          {"name": "context", "source": "rdi", "offset": 0,
-                          "size": 304, "indirection": True})
+                          "size": 304, "indirection": True, "phase": "both"})
         self.assertEqual(trace._memory_spec("buffer=rsi:0:8"),
                          {"name": "buffer", "source": "rsi", "offset": 0,
-                          "size": 8, "indirection": False})
+                          "size": 8, "indirection": False, "phase": "both"})
         for value in ("context", "context=rdi", "context=rdi:x:8",
                       "context=rdi:0:0", "=rdi:0:8"):
             with self.subTest(value=value), self.assertRaises(Exception):
@@ -465,3 +465,181 @@ class TraceRequestTests(unittest.TestCase):
         request = json.loads((root / "out/request.json").read_text())
         self.assertIn("SDL_VIDEO_WINDOW_POS", request["environment"])
         self.assertEqual(request["executable_sha256"], TARGET["sha256"])
+
+
+class CandidateObservationTests(unittest.TestCase):
+    """A reconstruction is observed in its own admitted module, and its dispatch
+    from the patched original entry is established independently."""
+
+    SYMBOL = "eu4_gl_live_create_depth_stencil_state"
+
+    def fixture(self, *, phase="exit") -> tuple[dict, dict, Path]:
+        libraries = support.scratch(self)
+        placement, isolate = libraries / "placement.dylib", libraries / "isolate.dylib"
+        placement.write_bytes(b"placement")
+        isolate.write_bytes(b"isolate")
+        display = {"placement_library": str(placement),
+                   "isolation_library": str(isolate),
+                   "placement_library_sha256": trace.sha256_file(placement),
+                   "isolation_library_sha256": trace.sha256_file(isolate),
+                   "placement_library_uuid": "U",
+                   "isolation_library_uuid": "U"}
+        destination = support.scratch(self)
+        artifact = destination / "artifacts/libeu4-gl-live.dylib"
+        artifact.parent.mkdir(parents=True)
+        artifact.write_bytes(b"reconstructed")
+        snapshot = libraries / "eu4-live-candidate" / "libeu4-gl-live.dylib"
+        snapshot.parent.mkdir()
+        snapshot.write_bytes(b"reconstructed")
+        request = {"executable": "/pinned/eu4", "function": "_GfxCreateDepthStencilState",
+                   "rva": "0x15e9d61", "registers": ["rdi", "rsi", "rax"],
+                   "memory": [{"name": "description", "size": 0x28, "phase": "entry"},
+                              {"name": "object", "size": 0x4c, "phase": phase}],
+                   "display": display,
+                   "candidate": {"library": str(snapshot),
+                                 "sha256": trace.sha256_file(snapshot),
+                                 "symbol": self.SYMBOL,
+                                 "retained": "artifacts/libeu4-gl-live.dylib"}}
+        spec = {"exe": "/pinned/eu4", "function": "_GfxCreateDepthStencilState",
+                "rva": "0x15e9d61", "registers": request["registers"],
+                "memory": request["memory"], "display": display,
+                "candidate": request["candidate"]}
+        return request, spec, destination
+
+    def document(self, spec: dict) -> dict:
+        document = observation(spec, current=True)
+        record = document["invocations"][0]
+        record["function"] = {"frame": self.SYMBOL, "entry_rva": spec["rva"],
+                             "frame_pc": 0x7FFF00001000}
+        record["module"] = {"path": spec["candidate"]["library"],
+                            "uuid": "candidate-uuid",
+                            "load_address": 0x7FFF00000000}
+        record["dispatch"] = {"entry_bytes": "e90000000090",
+                              "hops": [0x100000000 + int(spec["rva"], 16), 0x7FFF00001000],
+                              "target": 0x7FFF00001000}
+        record["memory"]["entry"].pop("object", None)
+        document["evidence_tier"] = "authentic-candidate"
+        return document
+
+    def test_candidate_observation_is_admitted(self):
+        request, spec, destination = self.fixture()
+        admitted = trace._admit(self.document(spec), request, destination)
+        self.assertEqual(admitted["status"], "observed")
+        self.assertEqual(admitted["evidence_tier"], "authentic-candidate")
+
+    def test_candidate_negative_controls(self):
+        cases = {
+            "unchanged original tier": lambda d: d.update(
+                evidence_tier="authentic-original"),
+            "wrong module": lambda d: d["invocations"][0]["module"].update(
+                path="/tampered/libeu4-gl-live.dylib"),
+            "missing dispatch": lambda d: d["invocations"][0].pop("dispatch"),
+            "different dispatch target": lambda d: d["invocations"][0]["dispatch"].update(
+                target=0x7FFF00002000),
+            "original entry executed": lambda d: d["invocations"][0]["dispatch"].update(
+                target=None),
+            "wrong frame": lambda d: d["invocations"][0]["function"].update(
+                frame="gfx_create_depth_state"),
+            "entry-only object": lambda d: d["invocations"][0]["memory"]["exit"].pop("object"),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(case=name):
+                request, spec, destination = self.fixture()
+                document = self.document(spec)
+                mutate(document)
+                with self.assertRaises(trace.TraceError):
+                    trace._admit(document, request, destination)
+
+    def test_retained_artifact_is_the_executing_identity(self):
+        request, spec, destination = self.fixture()
+        artifact = destination / request["candidate"]["retained"]
+        artifact.write_bytes(b"rebuilt")
+        with self.assertRaisesRegex(trace.TraceError, "retained candidate"):
+            trace._admit(self.document(spec), request, destination)
+
+    def test_original_request_cannot_claim_candidate_provenance(self):
+        request, spec, destination = self.fixture()
+        document = self.document(spec)
+        request = {key: value for key, value in request.items() if key != "candidate"}
+        document["invocations"][0].pop("module")
+        document["invocations"][0].pop("dispatch")
+        with self.assertRaisesRegex(trace.TraceError, "candidate provenance"):
+            trace._admit(document, request, destination)
+
+    def test_candidate_binding_snapshots_the_library(self):
+        libraries = support.scratch(self)
+        source = libraries / "libeu4-gl-live.dylib"
+        source.write_bytes(b"built-candidate")
+        request = {"executable": "/pinned/eu4", "executable_sha256": "a" * 64,
+                   "environment": {"DYLD_INSERT_LIBRARIES": "/approved/placement:/approved/isolate"},
+                   "display": {"placement_library": "/approved/placement",
+                               "isolation_library": "/approved/isolate"}}
+        binding, root = trace._candidate_binding(
+            request, {"library": source, "symbol": self.SYMBOL})
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
+        snapshot = Path(binding["library"])
+        self.assertEqual(trace.sha256_file(snapshot), binding["sha256"])
+        self.assertEqual(request["environment"]["EU4_GL_LIVE_EXECUTABLE_SHA256"], "a" * 64)
+        self.assertTrue(request["environment"]["DYLD_INSERT_LIBRARIES"].endswith(
+            f":{snapshot}"))
+        source.write_bytes(b"rebuilt-after-admission")
+        self.assertEqual(trace.sha256_file(snapshot), binding["sha256"])
+        placement = libraries / "placement.dylib"
+        placement.write_bytes(b"placement")
+        with self.assertRaisesRegex(trace.TraceError, "distinct executable input"):
+            trace._candidate_binding(
+                dict(request, display={**request["display"],
+                                       "placement_library": str(placement.resolve())}),
+                {"library": placement, "symbol": self.SYMBOL})
+
+    def test_memory_selector_phases(self):
+        self.assertEqual(trace._memory_spec("object@exit=rax:0:76"),
+                         {"name": "object", "source": "rax", "offset": 0, "size": 76,
+                          "indirection": False, "phase": "exit"})
+        self.assertEqual(trace._memory_spec("description=rsi:0:40")["phase"], "both")
+        with self.assertRaises(Exception):
+            trace._memory_spec("object@return=rax:0:76")
+
+
+class DispatchResolutionTests(unittest.TestCase):
+    """The observed replacement is reached from the patched entry, not assumed."""
+
+    def pages(self, *, relay: bool) -> dict:
+        entry, wrapper = 0x1015E9D61, 0x7FFF00001000
+        pages = {}
+        if relay:
+            hop = entry + 0x04000000
+            encoded = b"\xe9" + ((hop - (entry + 5)) & 0xFFFFFFFF).to_bytes(4, "little")
+            pages[hop] = b"\xff\x25" + b"\x00" * 4 + wrapper.to_bytes(8, "little")
+        else:
+            hop = entry - 0x04000000
+            encoded = b"\xe9" + ((hop - (entry + 5)) & 0xFFFFFFFF).to_bytes(4, "little")
+        pages[entry] = encoded + b"\x90" * 9
+        return pages
+
+    def test_relay_chain_resolves(self):
+        pages = self.pages(relay=True)
+        read = lambda address, size: pages.get(address, b"")[:size]
+        resolved = trace.resolve_dispatch(read, 0x100000000, 0x15E9D61, 0x7FFF00001000)
+        self.assertEqual(resolved["target"], 0x7FFF00001000)
+        self.assertEqual(len(resolved["hops"]), 3)
+        self.assertEqual(resolved["entry_bytes"], pages[0x1015E9D61][:6].hex())
+
+    def test_direct_jump_resolves(self):
+        pages = self.pages(relay=False)
+        read = lambda address, size: pages.get(address, b"")[:size]
+        self.assertEqual(trace.resolve_dispatch(read, 0x100000000, 0x15E9D61,
+                                                0x1015E9D61 - 0x04000000)["target"],
+                         0x1015E9D61 - 0x04000000)
+
+    def test_unpatched_entry_establishes_no_dispatch(self):
+        pages = {0x1015E9D61: b"\x55\x48\x89\xe5\x41\x56" + b"\x90" * 9}
+        read = lambda address, size: pages.get(address, b"")[:size]
+        self.assertIsNone(trace.resolve_dispatch(read, 0x100000000, 0x15E9D61,
+                                                 0x7FFF00001000)["target"])
+
+    def test_a_jump_away_from_the_replacement_is_not_establishment(self):
+        pages = self.pages(relay=False)
+        read = lambda address, size: pages.get(address, b"")[:size]
+        self.assertIsNone(trace.resolve_dispatch(read, 0x100000000, 0x15E9D61,
+                                                 0x1020000800)["target"])

@@ -1982,37 +1982,14 @@ bool verify_pinned_macho() {
     if (!g_identity.image_matched || g_identity.image_base == 0 || !is_eu4_executable(g_identity.executable)) {
         return false;
     }
-    const auto *header = reinterpret_cast<const struct mach_header_64 *>(g_identity.image_base);
-    if (header->magic != MH_MAGIC_64 || header->filetype != MH_EXECUTE || header->cputype != CPU_TYPE_X86_64) {
-        return false;
+    uint64_t lo = 0, hi = 0;
+    uint8_t uuid[16] = {};
+    g_exec_identity_verified = eu4_text_range(g_identity.image_base, &lo, &hi, uuid) &&
+                               std::memcmp(uuid, kPinnedUuid, 16) == 0;
+    if (g_exec_identity_verified) {
+        g_text_start = static_cast<size_t>(lo);
+        g_text_end = static_cast<size_t>(hi);
     }
-    bool uuid_ok = false, text_ok = false;
-    const uint8_t *cursor = reinterpret_cast<const uint8_t *>(header + 1);
-    const uint8_t *end = cursor + header->sizeofcmds;
-    for (uint32_t i = 0; i < header->ncmds && cursor + sizeof(load_command) <= end; i++) {
-        const auto *cmd = reinterpret_cast<const load_command *>(cursor);
-        if (cmd->cmdsize < sizeof(load_command) || cursor + cmd->cmdsize > end) return false;
-        if (cmd->cmd == LC_UUID && cmd->cmdsize >= sizeof(uuid_command)) {
-            uuid_ok = std::memcmp(reinterpret_cast<const uuid_command *>(cursor)->uuid, kPinnedUuid, 16) == 0;
-        } else if (cmd->cmd == LC_SEGMENT_64 && cmd->cmdsize >= sizeof(segment_command_64)) {
-            const auto *seg = reinterpret_cast<const segment_command_64 *>(cursor);
-            if (std::strncmp(seg->segname, "__TEXT", sizeof seg->segname) == 0 && seg->vmaddr == 0x100000000ULL &&
-                seg->fileoff == 0 && (seg->initprot & (VM_PROT_READ | VM_PROT_EXECUTE)) == (VM_PROT_READ | VM_PROT_EXECUTE) &&
-                cmd->cmdsize >= sizeof(*seg) + seg->nsects * sizeof(section_64)) {
-                const auto *sects = reinterpret_cast<const section_64 *>(seg + 1);
-                for (uint32_t s = 0; s < seg->nsects; s++) {
-                    if (std::strncmp(sects[s].sectname, "__text", sizeof sects[s].sectname) == 0 &&
-                        sects[s].addr >= seg->vmaddr && sects[s].addr + sects[s].size <= seg->vmaddr + seg->vmsize) {
-                        g_text_start = static_cast<size_t>(sects[s].addr - seg->vmaddr);
-                        g_text_end = g_text_start + static_cast<size_t>(sects[s].size);
-                        text_ok = g_text_end > g_text_start;
-                    }
-                }
-            }
-        }
-        cursor += cmd->cmdsize;
-    }
-    g_exec_identity_verified = uuid_ok && text_ok;
     return g_exec_identity_verified;
 }
 

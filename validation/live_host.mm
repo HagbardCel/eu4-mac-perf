@@ -3,6 +3,7 @@
 // +0xac viewport & positive dim checks (R14), R16 post-reserve fault,
 // R3/R6/R7/R15 hardening, signed settings walk, and live_patch TX.
 
+#include <climits>
 #include <csetjmp>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +18,8 @@
 #import <QuartzCore/CAMetalLayer.h>
 
 #include <mach/mach_vm.h>
+#include <mach-o/dyld.h>
+#include <spawn.h>
 #include <objc/runtime.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -36,6 +39,7 @@ void eu4_live_test_set_witness(void *master, const void *slot, const void *windo
                                void *adapter, void *layer);
 void eu4_live_test_set_checkpoint(const char *out_dir);
 bool eu4_live_test_write_report(void);
+void *eu4_gl_live_create_depth_stencil_state(void *handle, const void *description);
 }
 
 using namespace eu4::re::gfx;
@@ -1427,6 +1431,63 @@ void control_first_engine_clear_checkpoint() {
     if (g_failures == base) pass(c);
 }
 
+// The reconstructed-OpenGL entry takes the verified original ABI: rdi is not
+// read, rsi is the 0x28-byte descriptor, rax is the 0x4c-byte header. The
+// installer refuses a process whose executable digest is not the pinned one
+// instead of leaving the original entry running.
+void control_reconstructed_gl_entry() {
+    const char *c = "reconstructed_gl_entry";
+    const int base = g_failures;
+    uint8_t descriptor[0x28] = {};
+    descriptor[0x00] = 1;                 // depth test enable
+    store_u32(descriptor, 0x04, 1);       // depth write enable
+    store_u32(descriptor, 0x08, 3);       // compare 3 -> GL_NEVER + 3
+    descriptor[0x0c] = 1;                 // stencil test enable
+    store_u32(descriptor, 0x10, 0xffu);   // stencil read mask, verbatim
+    store_u32(descriptor, 0x14, 0x0fu);   // stencil write mask, verbatim
+    store_u32(descriptor, 0x18, 1);       // stencil op -> GL_ZERO
+    store_u32(descriptor, 0x1c, 7);       // stencil op -> GL_DECR_WRAP
+    store_u32(descriptor, 0x20, 3);       // stencil op -> GL_INCR_WRAP
+    store_u32(descriptor, 0x24, 5);       // compare 5 -> GL_NEVER + 5
+    auto *header = static_cast<uint8_t *>(
+        eu4_gl_live_create_depth_stencil_state(reinterpret_cast<void *>(0x1234), descriptor));
+    check(header != nullptr, c, "the reconstructed entry did not return a header");
+    if (header != nullptr) {
+        check(header[0x00] == 1 && header[0x01] == 1 && read_u32(header, 0x04) == 0x203 &&
+                  header[0x08] == 1 && read_u32(header, 0x0c) == 0xff &&
+                  read_u32(header, 0x10) == 0x0f && read_u32(header, 0x14) == 0x205 &&
+                  read_u32(header, 0x18) == 0 && read_u32(header, 0x1c) == 0x1e03 &&
+                  read_u32(header, 0x20) == 0x8507,
+              c, "the reconstructed field conversions differ from the original Init");
+        check(std::memcmp(header + 0x24, descriptor, sizeof descriptor) == 0,
+              c, "the descriptor copy at +0x24 differs");
+        check(all_bytes(header, 0x02, 2, 0) && all_bytes(header, 0x09, 3, 0),
+              c, "unwritten struct padding must be the reconstruction's zero fill");
+        // The original destroy tail-jumps to the same libc++ operator delete.
+        ::operator delete(header);
+    }
+    check(eu4_gl_live_create_depth_stencil_state(nullptr, nullptr) == nullptr,
+          c, "a null descriptor must not be dereferenced");
+    // The refusal runs in a spawned process: the parent stays in its own
+    // translated, multi-threaded image instead of forking one.
+    char self[PATH_MAX] = "";
+    uint32_t size = sizeof self;
+    const char *arguments[] = {"eu4-live-host", nullptr};
+    const char *environment[] = {
+        "EU4_GL_LIVE_EXECUTABLE_SHA256="
+        "0000000000000000000000000000000000000000000000000000000000000000", nullptr};
+    pid_t child = -1;
+    int status = 0;
+    bool spawned = _NSGetExecutablePath(self, &size) == 0 &&
+                   posix_spawn(&child, self, nullptr, nullptr,
+                               const_cast<char *const *>(arguments),
+                               const_cast<char *const *>(environment)) == 0;
+    check(spawned && waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+              WEXITSTATUS(status) == 3,
+          c, "an unadmitted executable identity must terminate, not run the original entry");
+    if (g_failures == base) pass(c);
+}
+
 void control_patch_transaction() {
     const char *c = "patch_transaction";
     const int base = g_failures;
@@ -1556,6 +1617,7 @@ int main() {
         control_first_engine_clear_checkpoint();
         control_site_table_guards_and_hardening();
         control_patch_transaction();
+        control_reconstructed_gl_entry();
     }
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

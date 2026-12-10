@@ -238,6 +238,17 @@ def compose(paths: dict, environment: dict, headless: Path | None = None) -> Non
         raise SystemExit("run: the bounded permission preset is not configured")
 
 
+def candidate_output(paths: dict, relative: Path, flag: str) -> tuple[Path, Path]:
+    """One candidate-relative executable output admitted strictly inside .build."""
+    if relative.is_absolute() or ".." in relative.parts:
+        raise SystemExit(f"run: {flag} must be a candidate-relative path")
+    build = (paths["candidate"] / ".build").resolve()
+    artifact = (paths["candidate"] / relative).resolve()
+    if build not in artifact.parents:
+        raise SystemExit(f"run: {flag} must resolve strictly inside the candidate .build")
+    return artifact, build
+
+
 def hold_lock(path: Path) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
@@ -269,6 +280,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="operator-authorized rendering acquisition mode (default: gl)")
     parser.add_argument("--live-candidate-metal", type=Path,
                         help="candidate-relative authorized Metal output for evolving artifacts")
+    parser.add_argument("--live-candidate-gl", type=Path,
+                        help="candidate-relative authorized reconstructed-GL output")
     parser.add_argument("--live-display-procedure", type=Path, help="pinned operator procedure checkout")
     args = parser.parse_args(argv)
     if not 1 <= args.minutes <= 120 or not 0 <= args.port <= 65535:
@@ -327,17 +340,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.live_candidate_metal is None:
             capture["mode"] = args.live_capture_mode
         else:
-            relative = args.live_candidate_metal
-            if relative.is_absolute() or ".." in relative.parts:
-                raise SystemExit("run: --live-candidate-metal must be a candidate-relative path")
-            build = (paths["candidate"] / ".build").resolve()
-            artifact = (paths["candidate"] / relative).resolve()
-            if build not in artifact.parents:
-                raise SystemExit("run: --live-candidate-metal must resolve strictly inside the candidate .build")
+            artifact, build = candidate_output(paths, args.live_candidate_metal,
+                                               "--live-candidate-metal")
             capture.update(modes=["gl", "metal-live"],
                            candidate={"path": str(artifact), "root": str(build),
                                       "workspace": str(paths["candidate"])})
         live["capture"] = capture
+    if args.live_candidate_gl is not None:
+        if not live:
+            raise SystemExit("run: --live-candidate-gl requires the operator-bound live identities")
+        artifact, build = candidate_output(paths, args.live_candidate_gl,
+                                           "--live-candidate-gl")
+        live["candidateGl"] = {"path": str(artifact), "root": str(build),
+                               "workspace": str(paths["candidate"])}
     session = {
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,

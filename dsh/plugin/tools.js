@@ -216,6 +216,24 @@ const DEFINITIONS = [
     },
   },
   {
+    name: 'eu4_live_compare',
+    description: 'Compare one retained authentic original observation with one retained '
+      + 'reconstructed-candidate observation under the trusted correspondence and effect '
+      + 'contract. Runs from the trusted checkout; the candidate supplies observations, '
+      + 'never the comparison.',
+    parameters: {
+      reference: { type: 'string', required: true },
+      candidate: { type: 'string', required: true },
+      out: { type: 'string', required: true },
+    },
+    module: 'validation.function_compare',
+    root: config => config.infra,
+    privileged: true,
+    argv: (args, config) => ['--reference', candidate(args.reference, 'reference', config),
+      '--candidate', candidate(args.candidate, 'candidate', config),
+      '--out', candidate(args.out, 'out', config)],
+  },
+  {
     name: 'eu4_capture',
     description: 'Acquire a prepared original-OpenGL or operator-authorized candidate-Metal '
       + 'rendering request using the operator-bound display and launch lease.',
@@ -230,9 +248,10 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_trace',
-    description: 'Acquire selected authentic original-function observations within the '
-      + 'operator-authorized bounded session. Launch prerequisites and display configuration '
-      + 'are operator-bound; the model supplies only scientific selectors.',
+    description: 'Acquire selected function observations within the operator-authorized '
+      + 'bounded session: the authentic original entry, or the operator-bound reconstructed '
+      + 'candidate with candidate: true. Launch prerequisites and display configuration are '
+      + 'operator-bound; the model supplies only scientific selectors.',
     parameters: {
       function: { type: 'string', required: true },
       rva: { type: 'string', required: true },
@@ -240,6 +259,8 @@ const DEFINITIONS = [
       memory: { type: 'array', items: { type: 'string' } },
       invocation: { type: 'integer' },
       count: { type: 'integer' },
+      candidate: { type: 'boolean' },
+      replacement: { type: 'string' },
       out: { type: 'string', required: true },
     },
     module: 'tools.trace',
@@ -260,6 +281,15 @@ const DEFINITIONS = [
         '--timeout', String(live.timeout),
         '--out', candidate(args.out, 'out', config)]
       if (live.windowProbe) argv.push('--window-probe', live.windowProbe)
+      if (args.candidate === true) {
+        if (!live.candidateGl) {
+          throw new Error('no operator-authorized reconstructed-GL candidate is bound')
+        }
+        argv.push('--candidate-lib', live.candidateGl.path,
+          '--replacement-symbol', required(args.replacement, 'replacement'))
+      } else if (args.replacement !== undefined) {
+        throw new Error('replacement requires candidate: true')
+      }
       for (const register of args.registers ?? []) {
         argv.push('--observe-register', required(register, 'register'))
       }

@@ -99,8 +99,21 @@ set_target_properties(eu4-metal-live PROPERTIES OSX_ARCHITECTURES x86_64)
 target_link_options(eu4-metal-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-metal-live.map)
 
-add_executable(eu4-live-host validation/live_host.mm ${EU4_LIVE_SOURCES})
+add_executable(eu4-live-host validation/live_host.mm ${EU4_LIVE_SOURCES}
+  renderer/live/eu4_gl_live.cpp)
 target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING)
+
+# Minimal live reconstructed-OpenGL seam. One reconstructed engine entry, the
+# shared patcher and the shared state reconstruction; no renderer is linked.
+add_library(eu4-gl-live SHARED
+  renderer/live/eu4_gl_live.cpp
+  renderer/live/live_patch.cpp
+  renderer/engine/gfx_state.cpp)
+set_target_properties(eu4-gl-live PROPERTIES OSX_ARCHITECTURES x86_64)
+target_include_directories(eu4-gl-live PRIVATE renderer tools)
+target_compile_options(eu4-gl-live PRIVATE -Wall)
+target_link_options(eu4-gl-live PRIVATE
+  -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-gl-live.map)
 
 foreach(target eu4-metal-live eu4-live-host)
   target_include_directories(${target} PRIVATE renderer tools)

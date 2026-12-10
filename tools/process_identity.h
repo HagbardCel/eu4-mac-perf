@@ -9,6 +9,7 @@
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
+#include <mach/vm_prot.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -84,6 +85,53 @@ static inline int eu4_main_image_base(const char *executable, uint64_t *base) {
         return 1;
     }
     return 0;
+}
+
+/* The `__TEXT,__text` extent, as RVAs from the loaded image base, and its
+ * LC_UUID when requested. One parser owns the executable layout both live
+ * shims patch against. */
+static inline int eu4_text_range(uint64_t base, uint64_t *lo, uint64_t *hi,
+                                 uint8_t uuid[16]) {
+    const struct mach_header_64 *header =
+        (const struct mach_header_64 *)(uintptr_t)base;
+    if (header == NULL || header->magic != MH_MAGIC_64 ||
+        header->filetype != MH_EXECUTE || header->cputype != CPU_TYPE_X86_64) {
+        return 0;
+    }
+    int text = 0;
+    const uint8_t *cursor = (const uint8_t *)(header + 1);
+    const uint8_t *end = cursor + header->sizeofcmds;
+    for (uint32_t i = 0; i < header->ncmds &&
+                        cursor + sizeof(struct load_command) <= end; i++) {
+        const struct load_command *cmd = (const struct load_command *)cursor;
+        if (cmd->cmdsize < sizeof(struct load_command) || cursor + cmd->cmdsize > end)
+            return 0;
+        if (uuid != NULL && cmd->cmd == LC_UUID &&
+            cmd->cmdsize >= sizeof(struct uuid_command)) {
+            memcpy(uuid, ((const struct uuid_command *)cursor)->uuid, 16);
+        } else if (cmd->cmd == LC_SEGMENT_64 &&
+                   cmd->cmdsize >= sizeof(struct segment_command_64)) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)cursor;
+            if (strncmp(seg->segname, "__TEXT", sizeof seg->segname) == 0 &&
+                seg->fileoff == 0 &&
+                (seg->initprot & (VM_PROT_READ | VM_PROT_EXECUTE)) ==
+                    (VM_PROT_READ | VM_PROT_EXECUTE) &&
+                cmd->cmdsize >= sizeof(*seg) + seg->nsects * sizeof(struct section_64)) {
+                const struct section_64 *sects = (const struct section_64 *)(seg + 1);
+                for (uint32_t s = 0; s < seg->nsects; s++) {
+                    if (strncmp(sects[s].sectname, "__text", sizeof sects[s].sectname) == 0 &&
+                        sects[s].addr >= seg->vmaddr &&
+                        sects[s].addr + sects[s].size <= seg->vmaddr + seg->vmsize) {
+                        *lo = sects[s].addr - seg->vmaddr;
+                        *hi = *lo + sects[s].size;
+                        text = 1;
+                    }
+                }
+            }
+        }
+        cursor += cmd->cmdsize;
+    }
+    return text;
 }
 
 static inline bool eu4_caller_identity(const void *caller, uint64_t base, uint64_t *rva) {

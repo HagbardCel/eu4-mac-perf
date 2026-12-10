@@ -520,3 +520,162 @@ class DifferentialIntegrationTests(unittest.TestCase):
              result["initial_registers"]["RBP"], result["registers"]["RIP"]),
             ("0x101de4000", "0xdeadbeef", "0xfeedface",
              hex(int(research.load_target()["image_base"]) + 0x15ED182)))
+
+
+# --- Live reconstructed depth-state differential ------------------------------
+
+DEPTH_RVA = 0x15E9D61
+REPLACEMENT = "eu4_gl_live_create_depth_stencil_state"
+CANDIDATE = {"library": "/admitted/libeu4-gl-live.dylib", "sha256": "c" * 64,
+             "symbol": REPLACEMENT, "retained": "artifacts/libeu4-gl-live.dylib"}
+
+
+def _depth_effect(descriptor: bytes) -> bytes:
+    """The verified original effect for one descriptor, as the CPU contract."""
+    effect = bytearray(0x4C)
+    effect[0x24:0x4C] = descriptor
+    effect[0x00] = descriptor[0x00]
+    effect[0x01] = 1 if int.from_bytes(descriptor[0x04:0x08], "little") == 1 else 0
+    effect[0x04:0x08] = (0x200 + int.from_bytes(descriptor[0x08:0x0C], "little")).to_bytes(4, "little")
+    effect[0x08] = descriptor[0x0C]
+    effect[0x0C:0x10] = descriptor[0x10:0x14]
+    effect[0x10:0x14] = descriptor[0x14:0x18]
+    effect[0x14:0x18] = (0x200 + int.from_bytes(descriptor[0x24:0x28], "little")).to_bytes(4, "little")
+    for target, source in ((0x18, 0x18), (0x1C, 0x1C), (0x20, 0x20)):
+        op = int.from_bytes(descriptor[source:source + 4], "little")
+        table = (0, 1, 0x8507, 0x8508, 0x150A, 0x1E02, 0x1E03)
+        effect[target:target + 4] = (table[op - 1] if 1 <= op <= 7 else 0x1E00).to_bytes(4, "little")
+    return bytes(effect)
+
+
+def _descriptor() -> bytes:
+    descriptor = bytearray(0x28)
+    descriptor[0x00] = 1
+    descriptor[0x04:0x08] = (1).to_bytes(4, "little")
+    descriptor[0x08:0x0C] = (3).to_bytes(4, "little")
+    descriptor[0x0C] = 1
+    descriptor[0x10:0x14] = (0xFF).to_bytes(4, "little")
+    descriptor[0x14:0x18] = (0x0F).to_bytes(4, "little")
+    descriptor[0x18:0x1C] = (1).to_bytes(4, "little")
+    descriptor[0x1C:0x20] = (7).to_bytes(4, "little")
+    descriptor[0x20:0x24] = (3).to_bytes(4, "little")
+    descriptor[0x24:0x28] = (5).to_bytes(4, "little")
+    return bytes(descriptor)
+
+
+def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
+                caller_rva: int = 0x149AED6, invocation: int = 1,
+                candidate: bool = True, dispatch: dict | None = None,
+                module: dict | None = None, returned: int | None = None,
+                tier: str | None = None, rva: str = hex(DEPTH_RVA)):
+    descriptor = _descriptor() if descriptor is None else descriptor
+    effect = _depth_effect(descriptor) if effect is None else effect
+    object_address, descriptor_address = 0x7F0000001000, 0x7FFFE0001200
+    returned = object_address if returned is None else returned
+    memory = {
+        "entry": {"description": {"address": descriptor_address,
+                                  "bytes": descriptor.hex()}},
+        "exit": {"object": {"address": returned or None,
+                            "bytes": effect.hex() if returned else None}},
+    }
+    observation = {
+        "status": "observed",
+        "evidence_tier": tier or ("authentic-candidate" if candidate else "authentic-original"),
+        "admission": {"complete": True, "selected": invocation},
+        "image_base": 0x100000000,
+        "return_address": 0x100000000 + caller_rva,
+        "invocation": invocation,
+        "registers": {"entry": {"rdi": 0x101DE4000, "rsi": descriptor_address},
+                      "exit": {"rax": returned}},
+        "memory": memory,
+        "function": {"frame": REPLACEMENT if candidate else "_GfxCreateDepthStencilState",
+                     "entry_rva": rva, "frame_pc": 0x7FFF00001000},
+        "module": module if module is not None else (
+            {"path": CANDIDATE["library"]} if candidate else None),
+        "dispatch": dispatch if dispatch is not None else (
+            {"target": 0x7FFF00001000} if candidate else None),
+    }
+    request = {"function": "_GfxCreateDepthStencilState", "rva": rva,
+               "executable_sha256": "b" * 64,
+               "candidate": CANDIDATE if candidate else None}
+    return {"observation": observation, "request": request}
+
+
+class LiveDepthStateDifferentialTests(unittest.TestCase):
+    """Correspondence precedes effects; no candidate assertion is consulted."""
+
+    def test_c01_corresponding_inputs_and_effects_are_exact(self):
+        result = fc.compare_depth_state(_live_state(candidate=False), _live_state())
+        self.assertEqual(result["disposition"], "exact", result)
+        self.assertEqual(result["excluded_offsets"],
+                         ["0x2", "0x3", "0x9", "0xa", "0xb"])
+
+    def test_c02_equal_effects_different_descriptor_are_incomparable(self):
+        other = bytearray(_descriptor())
+        other[0x08:0x0C] = (4).to_bytes(4, "little")
+        result = fc.compare_depth_state(
+            _live_state(candidate=False),
+            _live_state(descriptor=bytes(other), effect=_depth_effect(_descriptor())))
+        self.assertEqual(result["disposition"], "incomparable", result)
+
+    def test_c03_same_ordinal_different_context_is_incomparable(self):
+        result = fc.compare_depth_state(_live_state(candidate=False),
+                                        _live_state(caller_rva=0x149AEEF))
+        self.assertEqual(result["disposition"], "incomparable", result)
+
+    def test_c04_distinct_addresses_with_equal_roles_are_comparable(self):
+        moved = _live_state()
+        moved["observation"]["memory"]["exit"]["object"]["address"] = 0x7F0000099000
+        moved["observation"]["registers"]["exit"]["rax"] = 0x7F0000099000
+        result = fc.compare_depth_state(_live_state(candidate=False), moved)
+        self.assertEqual(result["disposition"], "exact", result)
+
+    def test_c05_wrong_return_identity_is_divergent(self):
+        null = _live_state(returned=0)
+        self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), null)
+                         ["disposition"], "divergent")
+        aliased = _live_state()
+        aliased["observation"]["memory"]["exit"]["object"]["address"] = 0x7FFFE0001200
+        aliased["observation"]["registers"]["exit"]["rax"] = 0x7FFFE0001200
+        self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), aliased)
+                         ["disposition"], "divergent")
+
+    def test_c06_missing_output_region_is_incomplete(self):
+        missing = _live_state()
+        missing["observation"]["memory"]["exit"].pop("object")
+        self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), missing)
+                         ["disposition"], "incomplete")
+
+    def test_c07_one_incorrect_field_is_divergent(self):
+        effect = bytearray(bytes.fromhex(
+            _live_state()["observation"]["memory"]["exit"]["object"]["bytes"]))
+        effect[0x04] ^= 0x02        # depth comparison function
+        result = fc.compare_depth_state(
+            _live_state(candidate=False), _live_state(effect=bytes(effect)))
+        self.assertEqual(result["disposition"], "divergent", result)
+        self.assertTrue(any("0x4" in finding for finding in result["findings"]), result)
+
+    def test_c08_unestablished_provenance_has_no_pass(self):
+        no_dispatch = _live_state(dispatch={"target": None})
+        result = fc.compare_depth_state(_live_state(candidate=False), no_dispatch)
+        self.assertEqual(result["disposition"], "incomplete", result)
+        unlabelled = _live_state(tier="authentic-original")
+        result = fc.compare_depth_state(_live_state(candidate=False), unlabelled)
+        self.assertEqual(result["disposition"], "unsupported", result)
+        wrong_module = _live_state(module={"path": "/other/lib.dylib"})
+        result = fc.compare_depth_state(_live_state(candidate=False), wrong_module)
+        self.assertEqual(result["disposition"], "unsupported", result)
+
+    def test_c09_original_executed_instead_of_replacement_has_no_pass(self):
+        original_tier = _live_state(tier="authentic-original",
+                                    module={"path": CANDIDATE["library"]},
+                                    dispatch={"target": 0x7FFF00001000})
+        result = fc.compare_depth_state(_live_state(candidate=False), original_tier)
+        self.assertEqual(result["disposition"], "unsupported", result)
+        target_elsewhere = _live_state(dispatch={"target": 0x7FFF00002000})
+        result = fc.compare_depth_state(_live_state(candidate=False), target_elsewhere)
+        self.assertEqual(result["disposition"], "incomplete", result)
+
+    def test_candidate_reference_is_never_accepted(self):
+        result = fc.compare_depth_state(_live_state(), _live_state())
+        self.assertEqual(result["disposition"], "unsupported", result)

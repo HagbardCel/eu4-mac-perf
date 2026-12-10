@@ -83,6 +83,16 @@ class LauncherPathTests(unittest.TestCase):
             "workspace": str(paths["candidate"])})
         self.assertEqual(capture["files"]["library"], [str(paths["lib"].resolve()),
                                                        sha256_file(paths["lib"])])
+        gl = run_cli(base_argv + ["--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"])
+        self.assertNotIn("captureGl", gl["live"])
+        self.assertEqual(gl["live"]["candidateGl"], {
+            "path": str((paths["candidate"] / ".build/x86_64/libeu4-gl-live.dylib").resolve()),
+            "root": str((paths["candidate"] / ".build").resolve()),
+            "workspace": str(paths["candidate"])})
+        with self.assertRaises(SystemExit):
+            run_cli(["--workspace", str(paths["candidate"]), "--validator",
+                     str(paths["validator"]), "--validator-commit", "a" * 40,
+                     "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"])
         (paths["candidate"] / ".build").mkdir()
         (root / "outside.dylib").write_bytes(b"outside")
         (paths["candidate"] / ".build/escape.dylib").symlink_to(root / "outside.dylib")
@@ -90,6 +100,8 @@ class LauncherPathTests(unittest.TestCase):
                          ".build/../../escape.dylib"):
             with self.subTest(relative=relative), self.assertRaises(SystemExit):
                 run_cli(base_argv + ["--live-candidate-metal", relative])
+            with self.subTest(gl=relative), self.assertRaises(SystemExit):
+                run_cli(base_argv + ["--live-candidate-gl", relative])
         with self.assertRaises(SystemExit):
             run_cli(base_argv + ["--live-candidate-metal", ".build/x.dylib",
                                  "--live-capture-mode", "metal-live"])
