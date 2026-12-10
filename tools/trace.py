@@ -179,12 +179,10 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             raise TraceError(f"{mode} requires exactly one operator-bound candidate output")
         if candidate.get("role") != CANDIDATE_ROLES[mode]:
             raise TraceError(f"{mode} requires the operator-bound {CANDIDATE_ROLES[mode]} candidate")
-        if mode == "metal-live":
-            problems = _metal_admission_problems({
+        if mode == "metal-live" and (problems := _metal_admission_problems({
                 "function": function, "rva": rva,
-                "replacement": {"symbol": candidate["symbol"]}})
-            if problems:
-                raise TraceError(", ".join(problems))
+                "replacement": {"symbol": candidate["symbol"]}})):
+            raise TraceError(", ".join(problems))
     trusted = out is None
     if trusted:
         root = artifacts.retained_root("dsh-trace-", workspace)

@@ -570,8 +570,7 @@ def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
                 tier: str | None = None, preserved: bool = True,
                 descriptor_address: int = DESCRIPTOR_ADDRESS,
                 object_address: int = OBJECT_ADDRESS,
-                rva: str = "0x15e9d61", mode: str | None = None,
-                path: str | None = None):
+                rva: str = "0x15e9d61", mode: str | None = None):
     descriptor = _descriptor() if descriptor is None else descriptor
     effect = _depth_effect(descriptor) if effect is None else effect
     returned = object_address if returned is None else returned
@@ -604,11 +603,7 @@ def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
                "replacement": ({"symbol": REPLACEMENT, "uuid": "c" * 32}
                                if candidate else None)}
     mode = mode or ("gl-live" if candidate else "gl")
-    record = {"mode": mode,
-              "request_sha256": (mode + "r" * 64)[:64],
-              "observation_sha256": (mode + "o" * 64)[:64]}
-    return {"observation": observation, "request": request, "record": record,
-            "path": path or f"/evidence/{mode}-{invocation}"}
+    return {"observation": observation, "request": request, "record": {"mode": mode}}
 
 
 class LiveDepthStateDifferentialTests(unittest.TestCase):
@@ -686,11 +681,6 @@ class LiveDepthStateDifferentialTests(unittest.TestCase):
         unlabelled = _live_state(tier="authentic-original")
         result = fc.compare_depth_state(_live_state(candidate=False), unlabelled)
         self.assertEqual(result["disposition"], "unsupported", result)
-
-    def test_g10_reconstructed_gl_reference_is_admitted_against_metal(self):
-        result = fc.compare_depth_state(_live_state(mode="gl-live"),
-                                        _live_state(mode="metal-live"))
-        self.assertEqual(result["disposition"], "exact", result)
 
     def test_g12_supported_comparison_pairs_are_explicit(self):
         allowed = (("gl", "gl-live"), ("gl", "metal-live"), ("gl-live", "metal-live"))

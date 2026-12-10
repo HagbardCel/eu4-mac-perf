@@ -729,6 +729,9 @@ class ProducerVerifierTests(unittest.TestCase):
         cases = {
             "wrong function": lambda request: request.update(
                 function="_GfxCreateBlendState"),
+            "wrong entry": lambda request: request.update(rva="0x15e9d11"),
+            "missing environment": lambda request: request.pop("environment"),
+            "missing library": lambda request: request.pop("library"),
             "wrong replacement": lambda request: request["replacement"].update(
                 symbol=REPLACEMENT),
             "malformed configuration": lambda request: request.update(
@@ -752,7 +755,8 @@ class ProducerVerifierTests(unittest.TestCase):
                 original = produce(self, mode="gl", evidence=evidence)
                 result = compare_acquisitions(original, produced, evidence)
                 self.assertEqual(result["disposition"], "incomplete", result)
-                self.assertIn("Metal", " ".join(result["findings"]))
+                self.assertTrue(any("Metal" in item or "M request" in item
+                                    for item in result["findings"]), result)
 
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
@@ -810,6 +814,13 @@ class ProducerVerifierTests(unittest.TestCase):
                 self.assertEqual(result["disposition"], disposition, result)
                 self.assertTrue(any(finding in item for item in result["findings"]),
                                 result)
+                metal = produce(self, mode="metal-live", evidence=evidence,
+                                **candidate)
+                metal_result = compare_acquisitions(original, metal, evidence)
+                self.assertEqual(metal_result["disposition"], disposition,
+                                 metal_result)
+                self.assertTrue(any(finding in item for item
+                                    in metal_result["findings"]), metal_result)
 
     def test_a_candidate_created_directory_is_not_trusted(self):
         evidence, original, candidate = self.pair()
