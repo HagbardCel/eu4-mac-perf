@@ -176,8 +176,8 @@ admitted snapshot observed), the clean candidate matched the original exactly, a
 deliberate conversion defect was detected as `divergent`, and the restored
 candidate matched exactly again (acceptance **L3**; retained record
 `research/a2a-authentic-20261210/`). The Metal observation path is still absent,
-so L4/L5 and the complete O/G/M cycle remain open. The change is **+2,202**
-maintained lines (**+1,113** enabling, **+1,089** tests and controls) against
+so L4/L5 and the complete O/G/M cycle remain open. The change is **+2,208**
+maintained lines (**+1,115** enabling, **+1,093** tests and controls) against
 47,622, and its trusted observation-admission extension is still unapproved; see
 [status.md](../status.md#a2a-minimal-live-reconstructed-opengl-2026-12-10) and
 [budget.md](../budget.md#a2a-live-reconstructed-opengl-census). Metal observation

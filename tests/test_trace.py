@@ -749,6 +749,10 @@ class ProducerVerifierTests(unittest.TestCase):
             ("missing receipt, pid retained", None, True),
             ("missing receipt, no pid", None, False),
             ("incomplete receipt", {}, True),
+            ("contradictory receipt", {"launch_possible": True,
+                                       "launch_failed": True}, True),
+            ("unverified pre-launch", {"launch_possible": False,
+                                       "launch_failed": True, "pid": 7}, True),
         )
         for label, document, write_pid in cases:
             with self.subTest(case=label):

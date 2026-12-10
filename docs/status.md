@@ -427,12 +427,13 @@ are unchanged and deferred.
 
 ### Outstanding approvals
 
-1. **Source budget.** The change adds **+2,202** maintained lines against the
-   47,622 baseline (**49,824**): **+1,113** enabling and **+1,089** tests and
+1. **Source budget.** The change adds **+2,208** maintained lines against the
+   47,622 baseline (**49,830**): **+1,115** enabling and **+1,093** tests and
    controls. The final U pass contracted the producer tests onto the shared
    fixture and simplified settlement (net −58 lines: 118 added, 176 deleted).
-   Per-file attribution is in the canonical census, not duplicated here. No
-   approval is recorded; see
+   Per-file attribution is in the canonical census, not duplicated here. The
+   exact measured implementation is approved in
+   [knowledge/a2a-integration-authorization.md](knowledge/a2a-integration-authorization.md); see
    [budget.md](budget.md#a2a-live-reconstructed-opengl-census).
 2. **Trusted observation admission.** The observer admission, the retained
    acquisition record and the A3a differential are a trusted-boundary change.
