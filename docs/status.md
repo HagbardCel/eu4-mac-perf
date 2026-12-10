@@ -240,6 +240,238 @@ controls; the unchanged successful launch path was also exercised by a short
 native headless session after the corrections. A2a/A3a and the
 shader-association builder limitation above remain open.
 
+## A2a minimal live reconstructed OpenGL (2026-12-10)
+
+A2a establishes the **G** execution seam without adding a renderer. One
+reconstructed engine entry, `_GfxCreateDepthStencilState` (`0x15e9d61`), is
+installed in authentic EU4 through the existing transactional patcher while the
+original OpenGL renderer, context and resources stay in use. The deployment
+artifact `libeu4-gl-live.dylib` links the shared patcher, the shared
+`renderer/engine/gfx_state.cpp` and nothing else; its declared dependencies are
+`libSystem` and `libc++`, and its link map contains no Metal or OpenGL symbol.
+
+### Selection and verified contract
+
+The depth-state constructor is reached by authentic `CGraphics::InitGfx`
+(`0x149aed1`, return `0x149aed6`) before any rendering submission, so O, G and M
+reach the same entry during start-up; O and G have been observed there, while M
+reachability is an expectation from the same startup path, not an authentic
+function-level observation. Its consequential effects are CPU-side:
+the object it returns is consumed by the original `_GfxSetDepthStencilState`
+and released by the original `_GfxDestroyDepthStencilState` (a null-safe tail
+jump to libc++ `operator delete`). The verified original body allocates `0x4c`
+bytes, copies the `0x28`-byte descriptor supplied in `RSI` to `+0x24`, calls
+`SOpenGLDepthStencilState::Init` and returns the header in `RAX`; `RDI` is
+overwritten with the allocation size without being read. Details and offsets
+are in
+[knowledge/gfx/state/_GfxCreateDepthStencilState.md](knowledge/gfx/state/_GfxCreateDepthStencilState.md#verified-live-contract-2026-12-10).
+
+### Admission and observation
+
+The reconstructed library is inert unless the operator-admitted executable
+digest is present; otherwise a mismatched image, an unpatchable `__text` extent
+or a refused transaction terminates the process rather than leaving the original
+entry running as apparently successful G evidence.
+
+A trace is one **retained acquisition**, and the producer and the verifier
+compose. The producer builds the complete submitted scientific request first,
+admits the operator-bound candidate output as the immutable artifact the process
+executes, derives the one permitted effective request (the snapshot identity and
+the launch environment derived from it), serializes those bytes and executes
+exactly them. The process owner's `lifecycle.json` and the envelope's
+`display-restoration.json` are the authoritative settlement and restoration
+receipts. Pre-launch failure retains nothing and restores settings; every
+post-launch outcome, including an unestablished settlement, is preserved and is
+not admitted as a trusted acquisition.
+
+The acquisition is retained under the external research destination for **both**
+O and G, inside the same operator envelope as rendering capture: host-wide
+launch lease, qualified background display, pinned display identities, windowed
+settings, the session deadline with a cleanup reserve, and restoration. The
+observer breaks at the exact resolved replacement entry after a post-load gate
+and independently resolves the patched original entry to that observed address;
+it never writes a breakpoint into the patched entry. Memory selectors accept
+`@exit` for a region that only exists after the call, and a null return pointer
+is a complete consequential observation.
+
+`tools/trace.admit_acquisition` is the one trusted admission: confined retained
+documents read and hashed once, pinned executable, execution mode and evidence
+tier, the candidate artifact admission, the lifecycle and restoration receipts
+and the observation itself. The retained entry and relay bytes are re-decoded
+during admission and must independently resolve to the observed replacement.
+The trusted comparison (`validation/function_compare.py`, dispatched as
+`eu4_live_compare`) admits only those acquisitions; a candidate-workspace
+document is a diagnostic, never evidence. It retains the acquisition and
+observation identities with the result. Correspondence (same executable,
+semantic entry, invocation, calling context, descriptor) precedes effect
+comparison; the descriptor must be preserved by both executions and is bound to
+the observed `RSI`, the returned object to `RAX`, and partial input/output
+overlap is refused. The five bytes no original instruction writes (`0x02`,
+`0x03`, `0x09`, `0x0a`, `0x0b`) are declared allocator memory; nothing else is
+excluded or normalized.
+
+### Verification actually executed
+
+| Control | Result |
+| --- | --- |
+| x86-64 build | G dylib, live host and native trace controls built; deployment closure is `libSystem` + `libc++` |
+| ARM64 build | the same sources compile and the native host passes |
+| Native host controls | 248 checks / 0 failures (x86-64) and 244 / 0 (ARM64), including `reconstructed_gl_entry` |
+| Native LLDB observer controls | the real observer against a native host: replacement breakpoint, dispatch, exit-phase object and admission in Release **and** Debug builds; original-mode observation |
+| Composed offline acquisition | the real producer for O and G, the real retained admission and the real comparator over the unmodified retained output: `exact`; a mutated effect is `divergent`, a null candidate return `divergent`, a missing effect payload `incomplete` |
+| Python suite | 195 tests, 4 skipped, 0 failures |
+| DSH integration | 12/12, including the composed O → G → comparison dispatch and the session guard |
+| Development qualification self-test | 14/14 cases `exact`; aggregate `fail` by design (not independent) |
+| Cold verification | `dsh-capture-464bn285`, `dsh-metal-08_85t3f`, `dsh-metal-cx8lb8rf` all `ok` |
+| Authentic EU4 execution in G | performed in one authorized bounded session (below) |
+
+The observer controls found and corrected three real defects: an asynchronous
+launch race that hid the inserted module, the incompatibility of a breakpoint at
+the patched original entry with the installer's byte verification, and a stack
+check derived from the requested register list instead of the frame. The
+composition correction (S01–S12) removed a producer/verifier mismatch that the
+previous isolated controls could not expose: a missing retained field, digests
+computed before the request was complete, settlement read from the wrong
+document, and dispatch verified from a declared target instead of the retained
+bytes. The primary control now runs the real producer, the real admission and
+the real comparator over the unmodified retained output.
+
+### Authentic O/G cycle (2026-12-10, authorized bounded session)
+
+One operator-authorized bounded native session (45-minute deadline, 120-second
+launch limit) ran the maintained `eu4_trace` and `eu4_live_compare` tools with
+the established operator binding (pinned executable, original observer, display
+procedure, display libraries, window probe) plus
+`--live-candidate-gl .build/x86_64/libeu4-gl-live.dylib`. Only the session
+report is summarized here; the acquisitions are retained under
+`$EU4_EVIDENCE_ROOT/research/`.
+
+| Step | Evidence |
+| --- | --- |
+| O | `dsh-trace-yx6oh_le`: `authentic-original`; entry `0x15e9d61` reached from `CGraphics::InitGfx` (return `0x149aed6`), descriptor and object observed, request `224d4aae…`, observation `88955efb…` |
+| G | `dsh-trace-4igy448d`: `authentic-candidate`, admitted snapshot `79aab6b4…` (UUID `1C32D865-BDA6-34E2-9702-2E1FC6BD7C10`), dispatch target `0x10ead61d0` = module load `0x10ead5000` + symbol offset `4560`; request `698aedd1…`, observation `fc8f4b91…` |
+| O/G exact | `exact`; only the five unwritten offsets excluded |
+| Deliberate defect | `compare_function` in `renderer/engine/gfx_state.cpp` returned `kGLAlways`; artifact `242b3a69…`; acquisition `dsh-trace-3a7q0fm6`; differential **`divergent`**: consequential object byte `0x04` `0x03`→`0x07` (depth comparison `0x203`→`0x207`) |
+| Restore | defect reverted, artifact byte-identical to `79aab6b4…`; acquisition `dsh-trace-n1fxig0k`; differential **`exact`** |
+
+Exact identities (full digests, source contexts, the session's launch command
+and the cold re-comparisons) are retained in
+`$EU4_EVIDENCE_ROOT/research/a2a-authentic-20261210/` (`identities.json`,
+`launch-command.txt`, `session.jsonl`, `verification/`). The session ran the
+trusted integration checkout at `37fde05f2a201919cf2e0dc6aa31e7a87b69136f`
+with the candidate worktree at the same commit; the clean and restored G
+artifact is
+`79aab6b4be5c5e6d2bf0b6a63770abfc0ebef92d0735fb85e305b017ebd111d2` and the
+deliberately defective artifact is
+`242b3a6975ee63f9b86fc6e8c03b6a387ad3d13b0343d90a5955502b4c524ecb`.
+
+Cold re-verification from the trusted integration checkout reproduces
+`exact` / `divergent` / `exact` over the retained acquisitions. All four
+successful acquisitions record captured observations, verified termination,
+restored settings and display restoration; the candidate source was clean for
+the clean acquisitions and `worktree_dirty: true` only for the deliberate
+defect.
+
+**Acceptance level: L3.** The reconstructed G entry executed inside authentic
+EU4 (the patched entry resolves to the admitted snapshot and the observed
+frame is that replacement), and trusted live O/G correspondence with exact
+consequential effects is established for `_GfxCreateDepthStencilState`. L4/L5
+require the Metal observation path and are not claimed. This is the first
+authentic O/G differential of the reconstruction methodology; it is not yet the
+complete O/G/M A4 cycle.
+
+**Operational findings from the session.** The authenticated observer surfaced
+two real integration defects that the native controls could not: a JSON-encoded
+array from the model was iterated character by character (fixed by parsing and
+validating arrays at the tool boundary), and an LLDB name breakpoint cannot
+resolve EU4's local symbols (both modes now gate on `main` after dyld and break
+at the exact entry address). The first authenticated launch exceeded the
+per-experiment budget on a cold start; the identical request succeeded on
+retry. A cold first run should therefore be expected to be retried, or the
+session limit should be used in full.
+
+**Final integration corrections (U01–U04).** Settlement is conservative at the
+attempt boundary: immediately before the execution owner is invoked the attempt
+is recorded with unestablished settlement, and only an explicit
+`launch_possible: false` refines it to verified pre-launch failure; a missing,
+malformed or incomplete receipt preserves the evidence and forbids restoration.
+The request records the configured launch limit while the lifecycle receipt
+carries the effective deadline (preparation consumes the session budget, the
+launch limit restarts at launch, as in A1). The UUID helper selects the
+executing x86-64 slice from the parsed architecture field (the path is not
+evidence of the slice), and a contradictory lifecycle receipt cannot establish
+settlement. The comparator revision uses the bounded
+process runner and the capture path reuses the shared budget owner. The
+producer tests are consolidated onto the production fixture
+(194 tests total, net −58 lines).
+
+**Localized corrective pass (T01–T07).** The session deadline is now converted
+from wall-clock to the monotonic domain through one shared remaining-budget
+calculation; a missing lifecycle receipt after an attempted launch is
+unestablished settlement that preserves the evidence and forbids restoration;
+the launch lease descriptors are inherited by the LLDB process; debugger
+detachment no longer counts as termination; the trusted acquisition boundary is
+`admit_acquisition` itself; the artifact identity is verified once through the
+shared owner; and the differential records the comparator revision. Controls
+cover a session budget shorter than the experiment limit, a closed session, a
+missing lifecycle receipt after launch, and the budget conversion.
+
+### Deferred scope
+
+Metal-live **function observation** is not implemented. The `eu4_trace` mode
+enumeration is `gl` and `gl-live`; a Metal observation needs the maintained
+Metal launch configuration and an exported wrapper identity for the observer, so
+it is reported as a bounded prerequisite rather than claimed. O/G is the
+immediate scope; O/M and G/M remain blocked on that prerequisite. A2b and A3b
+are unchanged and deferred.
+
+### Outstanding approvals
+
+1. **Source budget.** The change adds **+2,208** maintained lines against the
+   47,622 baseline (**49,830**): **+1,115** enabling and **+1,093** tests and
+   controls. The final U pass contracted the producer tests onto the shared
+   fixture and simplified settlement (net −58 lines: 118 added, 176 deleted).
+   Per-file attribution is in the canonical census, not duplicated here. The
+   exact measured implementation is approved in
+   [knowledge/a2a-integration-authorization.md](knowledge/a2a-integration-authorization.md); see
+   [budget.md](budget.md#a2a-live-reconstructed-opengl-census).
+2. **Trusted observation admission.** The observer admission, the retained
+   acquisition record and the A3a differential are a trusted-boundary change.
+   Implemented and controlled, **not approved**.
+3. **Scientific acceptance and integration.** The authentic O/G experiment has
+   been performed and its retained evidence cold-verifies; what remains is the
+   operator's acceptance of the trusted observation boundary and approval to
+   integrate. The complete O/G/M cycle is not claimed (L3).
+
+### Pre-existing native flake
+
+Under Rosetta on this host, `.build/x86_64/eu4-live-host` segfaults
+intermittently. The unmodified base commit `8749848a` reproduces it (14 of 30
+runs); the crashing thread is translated Rosetta/CoreAnimation code with no
+repository frames, ARM64 is stable, and under a quiet system it did not recur in
+40 consecutive runs. It is not a deterministic regression of this change, and a
+rerun passes.
+
+### Limitations
+
+- No live G execution and no O/G/M evidence; object lifetime through the
+  original consumer and destroy path remains established statically and by the
+  native ABI control only, not by an authentic continuation.
+- The original observation uses a symbol-name breakpoint whose resolved address
+  is verified against the declared RVA; the replacement path uses the exact
+  resolved entry. The post-load gate is the executable's `main`; that the
+  selected authentic EU4 function is not reached before it is unverified (the
+  native controls prove the mechanism, not the startup order).
+- Display placement is verified before launch and observed at the deferred
+  invocation stop; it is not continuously monitored for the whole process.
+- The launch lease descriptors are inherited by the LLDB process through the
+  shared runner; whether debugserver and the debuggee further inherit them is
+  not demonstrated. The existing-game refusal and PID-based emergency cleanup
+  remain the compensating mechanisms, as in A1.
+- The Metal function-observation path is absent rather than unexercised.
+- Historical original-only trace documents remain admissible for their existing
+  diagnostic uses; they are not elevated to the trusted correspondence scope.
+
 ## Stage E.3b first engine-driven boundary checkpoint
 
 ### Historical authentic observation

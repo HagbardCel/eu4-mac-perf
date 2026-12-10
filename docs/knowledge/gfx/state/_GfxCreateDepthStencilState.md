@@ -32,3 +32,64 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 - `static-verified`: 26 instructions, static `success`, decompile `success`, in `gfx-batch-00043.zip`. First call in the body is `/usr/lib/libc++.1.dylib::operator.new` at instruction `0x00000000015e9d70`. Non-logging calls, in first-seen order: `/usr/lib/libc++.1.dylib::operator.new`, `SOpenGLDepthStencilState::Init`.
 - `inferred`: Allocates 0x4c bytes, copies the description from +0x24, and calls SOpenGLDepthStencilState::Init.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
+
+## Verified live contract (2026-12-10)
+
+Verified against the pinned `1.37.5` x86_64 executable (`b3d38876…`) by
+disassembly of `0x15e9d61`, its `SOpenGLDepthStencilState::Init`
+(`0x15edb8c`), `_GfxSetDepthStencilState` (`0x15ea261`) and
+`_GfxDestroyDepthStencilState` (`0x15ec419`), and by the native
+`reconstructed_gl_entry` control.
+
+**Entry and call.** `CGraphics::InitGfx` calls the entry at `0x149aed1` and
+continues at `0x149aed6` with `rdi` = the graphics context slot and `rsi` = a
+`0x28`-byte descriptor on the caller's frame.
+
+**Arguments.** `rdi` is written (`movl $0x4c, %edi`) before any read and is
+therefore unused. The first six entry bytes are `55 48 89 e5 41 56`
+(`push rbp; mov rbp,rsp; push r14`); the frame also pushes `rbx`. The
+reconstructed entry may ignore `rdi`; it must not require a live context.
+
+**Effects, in order.** `operator new(0x4c)`; five `qword` copies of the
+descriptor to `+0x24…+0x4b`; `Init(header, descriptor)` writes
+`header[0x00]=desc[0x00]`, `header[0x01]=(desc[0x04]==1)`,
+`u32@0x04=compare(desc[0x08])`, `header[0x08]=desc[0x0c]`,
+`u32@0x0c=desc[0x10]`, `u32@0x10=desc[0x14]`, `u32@0x14=compare(desc[0x24])`,
+`u32@0x18/0x1c/0x20=stencil_op(desc[0x18/0x1c/0x20])`; `eax = header`.
+`compare(v) = v + 0x200` for `v ≤ 7`, else `0x207`; `stencil_op(v)` indexes the
+seven-entry table from `GL_ZERO` and falls back to `0x1e00` (`GL_KEEP`).
+
+**Never written.** Bytes `0x02`, `0x03`, `0x09`, `0x0a`, `0x0b` are struct
+padding. The original leaves them as allocator memory; the reconstruction zero
+fills them. They are excluded from the live differential as indeterminate.
+
+**Lifetime and consumers.** `_GfxDestroyDepthStencilState` is null-safe and
+tail-jumps to the same libc++ `operator delete`, so a header allocated by the
+reconstruction is released by the original path. `_GfxSetDepthStencilState`
+reads `header[0x01]`, `header[0x00]`, `u32@0x04`, `header[0x08]`, and the
+remaining converted fields to issue OpenGL calls; it never re-derives them from
+the descriptor. The GL effect therefore belongs to that untouched consumer, not
+to this constructor: a CPU-side replacement is complete for this function and
+needs no context, resource or backend.
+
+**Reconstruction differences at the boundary.** A null descriptor returns null
+instead of dereferencing it, and a failed allocation returns null instead of
+dereferencing. Both are unreachable in the admitted start-up invocation.
+
+**Live differential contract.** `validation/function_compare.py` compares one
+original and one reconstructed invocation over: the executable digest, the
+semantic entry `0x15e9d61`, the invocation ordinal, the caller return RVA (the
+semantic calling context) and the `0x28`-byte descriptor observed at entry.
+Correspondence precedes effects. Before comparing, the descriptor is read again
+at exit: both executions must preserve it, and a reconstructed mutation is
+`divergent` even when the returned object is identical. The observed descriptor
+address must equal the entry `RSI` and the returned object address the exit
+`RAX`; an input/output overlap is refused. Pointer values are otherwise never
+compared: the object is identified by its role and contents, and must not alias
+the descriptor. Effects cover the return status and every header byte except the
+five unwritten ones. Execution provenance is admitted before this comparison:
+both observations come from retained acquisitions (pinned executable, execution
+configuration, evidence tier, candidate artifact identity, clean settlement and
+restoration), and the reconstructed observation must have been taken in the
+admitted module with the patched original entry independently resolved to the
+observed replacement address.

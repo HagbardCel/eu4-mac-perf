@@ -214,7 +214,8 @@ groups = {
     "gl": lambda p: p.startswith("renderer/gl/"),
     "metal": lambda p: p.startswith("renderer/metal/"),
     "acquisition": lambda p: p.startswith("renderer/adapter")
-        or p.startswith("tools/capture") or p == "tools/replay.py",
+        or p.startswith("tools/capture") or p == "tools/candidate.py"
+        or p == "tools/replay.py",
     "qualification": lambda p: p.startswith("validation/"),
     "research": lambda p: p.startswith("tools/research.py")
         or p.startswith("tools/ghidra/") or p in ("tools/emulate.py",
@@ -227,7 +228,7 @@ groups = {
                              "dsh/plugin/tools.js"),
     "shared": lambda p: p in ("tools/compare.py", "tools/evidence.py",
                               "tools/process.py", "tools/original_process.py",
-                              "tools/process_identity.h",
+                              "tools/live_session.py", "tools/process_identity.h",
                               "tools/window_probe.mm",
                               "renderer/draw_semantics.h", "renderer/sha256.h"),
     "build": lambda p: p in ("CMakeLists.txt", "dsh/provision.sh",
@@ -1020,3 +1021,74 @@ implementations across a trust boundary, not duplication.
 The provisional A1–A3 ranges and their scientific/enabling/test split are in
 [the handover plan](plans/autonomous-reconstruction-handover.md#provisional-budget);
 they are not approved by A0. The E.3a exception remains outstanding.
+
+## A2a live reconstructed OpenGL census
+
+Measured against the integrated A1 baseline `8749848a` (47,622) with the
+unchanged grouped census. Documentation is outside the census.
+
+| Responsibility | A1 baseline | A2a | Delta |
+| --- | ---: | ---: | ---: |
+| Live execution and patching (`renderer/live/`) | 3,616 | 3,673 | +57 |
+| Shared enabling primitives | 2,457 | 2,624 | +167 |
+| Static reverse engineering (`tools/trace.py`, `tools/trace/`) | 2,611 | 3,090 | +479 |
+| Independent qualification (`validation/`) | 5,868 | 6,294 | +426 |
+| Acquisition, adapters and replay | 6,373 | 6,437 | +64 |
+| Native agent integration | 1,105 | 1,176 | +71 |
+| Build and configuration | 201 | 236 | +35 |
+| Tests (`tests/`) | 12,386 | 13,293 | +907 |
+| **Maintained total** | **47,622** | **49,830** | **+2,208** |
+
+Of the total, **+1,115** is enabling source and **+1,093** is test and control
+source (`tests/` including the DSH integration tests, plus the native controls
+in `validation/`: the live host extends by 62 lines and the LLDB observer
+controls add 124).
+
+Per file (deltas sum to the grouped total):
+
+| File | Net | Content |
+| --- | ---: | --- |
+| `renderer/live/eu4_gl_live.cpp` | +80 | minimal G shim: identity activation, one verified site, fail-closed transaction |
+| `renderer/live/eu4_metal_live.mm` | −23 | the Metal pin's private Mach-O parser, replaced by the shared locator |
+| `tools/process_identity.h` | +48 | one `__TEXT,__text`/LC_UUID locator for both live shims |
+| `tools/candidate.py` | +232 | the one candidate-artifact owner: confinement, snapshot, dependency closure, source context, retained provenance |
+| `tools/live_session.py` | +99 | the one operator launch envelope, qualified display, settings, restoration and the shared remaining-budget calculation |
+| `tools/capture.py` | −168 | its own candidate admission and launch prologue, replaced by the shared owners |
+| `tools/trace.py` | +400 | one canonical request, retained acquisition, conservative settlement, dispatch admission from retained bytes, cold-admission success boundary |
+| `tools/trace/function_trace.py` | +79 | post-load gate, exact entry breakpoints, symbol identity, exit-phase reads |
+| `tools/original_process.py` | +19 | bounded LLDB deadline, lease-descriptor inheritance, x86-64 UUID selection |
+| `tools/process.py` | +1 | descriptor inheritance through the shared runner |
+| `validation/function_compare.py` | +240 | depth-state contract, admitted-pair runner with comparator revision identity |
+| `validation/live_host.mm` | +62 | native `reconstructed_gl_entry` control |
+| `validation/trace_host.cpp`, `trace_fixture.cpp`, `trace_display.cpp` | +124 | native host, inserted patching fixture and display identity for the real LLDB observer controls |
+| `dsh/run.py`, `dsh/plugin/tools.js`, `dsh/plugin/session.js` | +71 | explicit trace modes, evidence-scoped comparison, session guard admission, array-argument validation |
+| `CMakeLists.txt` | +35 | the G target, link map and the native trace controls |
+| `tests/` (including the DSH integration tests) | +907 | production-composed acquisition and comparison controls, parameterized effects and settlement controls, observer controls, DSH dispatch |
+
+**Consolidation.** `tools/capture.py` lost its own candidate admission and launch
+prologue (−168) to the shared owners; `tools/candidate.py` and
+`tools/live_session.py` are the single implementations. The differential
+compares admitted documents only; the trace producer and the trusted verifier
+share one canonical request, one artifact identity and the process owner's
+lifecycle receipt. The final U pass contracted the tests onto the production
+fixture, simplified settlement and the architecture-specific UUID selection
+(net contraction over the U pass, followed by the small V correction: +30).
+
+**Budget reconciliation.** The A2a+A3a provisional allocation was **120–260**
+enabling and **60–120** tests (**180–380** total). The measured change is
+**+1,115** enabling and **+1,093** tests and controls. The estimate did not
+account for the shared admission extraction, retained-acquisition provenance,
+the observer's post-load and exact-entry mechanics, the native debugger controls,
+the production-composed integration controls, the lifecycle and restoration
+receipts the trusted boundary requires, or the defects the authentic session
+surfaced.
+
+**Authorization.** The A2a work order described the allocation as a design
+target, not an approved exception, and the change exceeds the 200-net-enabling
+threshold and the 500-net-total threshold. **The operator approved the +2,208
+growth, of the trusted observation-admission change, or of the exception request
+is recorded here.** The approval requested after the authentic O/G cycle and
+all localized corrections is the **exact measured final implementation**:
+**+2,208** total (**+1,115** enabling, **+1,093** tests and controls), without
+unused headroom, recorded in
+[knowledge/a2a-integration-authorization.md](knowledge/a2a-integration-authorization.md).

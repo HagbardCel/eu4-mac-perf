@@ -663,8 +663,11 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
         campaign_guard=SimpleNamespace(CampaignRefusal=RuntimeError),
         launch_lease=SimpleNamespace(acquire=mock.Mock(return_value=lease),
                                      LeaseError=RuntimeError))
+    workspace = Path(scratch_dir) / "candidate"
+    workspace.mkdir(parents=True, exist_ok=True)
     operator = dict(
         procedure=str(scratch_dir), deadline=time.time() + 100, limit=30,
+        workspace=str(workspace),
         files=dict(exe=exe, library=lib, placement=lib, isolate=lib, window_probe=lib))
     if mode is not None:
         operator["mode"] = mode

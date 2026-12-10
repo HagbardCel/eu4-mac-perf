@@ -102,10 +102,12 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 | `eu4_translate` | `tools.shader_translate` | candidate worktree |
 | `eu4_inspect` | `tools.workload_view`, `tools.evidence` | trusted integration checkout |
 | `eu4_capture` | `tools.capture acquire` | trusted integration checkout |
+| `eu4_live_compare` | `validation.function_compare` | trusted integration checkout |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout |
 
 The bounded session guard admits only foreground scientific and development
-tools, including `eu4_capture` and `eu4_trace`; background jobs and unconfined
+tools, including `eu4_capture`, `eu4_trace` and `eu4_live_compare`; background
+jobs and unconfined
 tools are refused. Each tool maps model arguments to an argument array and
 spawns the Python module through DSH's subprocess service; there is no Python
 tool dispatcher.
@@ -149,12 +151,42 @@ Its fixed module root and bound environment are not a general privileged
 command interface; if the deployment cannot establish that separation, run
 qualification manually instead.
 
+`eu4_live_compare` compares one retained original acquisition with one retained
+reconstructed-candidate acquisition under the trusted correspondence and effect
+contract. Both operands must be retained acquisitions named as
+`evidence:<directory>` under the research destination; a candidate-workspace
+document is a development diagnostic and is refused. It runs from the trusted
+checkout, so the candidate supplies observations but never the comparison. The
+result is `exact`, `divergent`, `incomparable`, `incomplete` or `unsupported`,
+and only `exact` from an admitted correspondence is a scientific pass.
+
+`eu4_trace` takes the execution configuration explicitly: `mode: 'gl'` observes
+the authentic original entry, `mode: 'gl-live'` observes the declared
+`replacement` inside the operator-bound reconstructed library from
+`--live-candidate-gl`. Each observation becomes a retained acquisition under the
+research destination, holding the admitted executable, the candidate snapshot
+and its provenance, the process lifecycle and the display/settings restoration;
+there is no model-chosen output directory, and the result returns the retained
+`acquisition` reference the comparison consumes. Memory selectors accept
+`name@exit=register:offset:size` for a region that only exists after the call
+(the returned object read from `rax`). The tool refuses a candidate whose
+snapshot digest changed, an observation outside the admitted module, a dispatch
+that does not reach the observed replacement, and any acquisition that did not
+settle and restore cleanly. `metal-live` function observation is not implemented
+and is refused as a bounded prerequisite rather than claimed.
+
 Rendering acquisition is opt-in. The operator adds `--live-capture-lib`,
 `--live-display-procedure`, and optionally `--live-capture-mode` (`gl` default,
 or `metal-live` when binding a fixed `libeu4-metal-live.dylib`) to the existing
 live bindings. `--live-capture-lib` is always the immutable original observer
 for `gl`; the legacy fixed Metal mode pairs it with the one approved Metal
-library. The procedure takes a separate clean checkout at
+library. A G function experiment additionally binds
+`--live-candidate-gl .build/x86_64/libeu4-gl-live.dylib` (candidate-relative and
+strictly inside `.build`, with the live identities required); it requires the
+same launch envelope as rendering capture (`--live-capture-lib`,
+`--live-display-procedure` and a 15–120 second limit) and does not change the
+original observer binding. A `gl` trace never inherits a rendering candidate
+binding. The procedure takes a separate clean checkout at
 `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`. The trusted integration checkout
 needs the normal arm64 GL host for GL capture admission. The operator approves
 the executable, observer, window probe and display libraries by digest.

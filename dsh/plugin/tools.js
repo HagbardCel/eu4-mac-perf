@@ -84,6 +84,21 @@ function verifyEvidenceTree(root, base, refused) {
 
 const optional = (argv, flag, value) => value === undefined ? argv : [...argv, flag, String(value)]
 
+/** An array of strings, accepting a JSON-encoded array from the model. */
+function strings(value, name) {
+  let items = value
+  if (typeof value === 'string') {
+    try { items = JSON.parse(value) } catch {
+      throw new Error(`${name} must be an array of strings`)
+    }
+  }
+  if (!Array.isArray(items) || items.some(item => typeof item !== 'string' ||
+      item.length === 0)) {
+    throw new Error(`${name} must be an array of strings`)
+  }
+  return items
+}
+
 const DEFINITIONS = [
   {
     name: 'eu4_research',
@@ -216,6 +231,31 @@ const DEFINITIONS = [
     },
   },
   {
+    name: 'eu4_live_compare',
+    description: 'Compare one retained authentic original observation with one retained '
+      + 'reconstructed-candidate observation under the trusted correspondence and effect '
+      + 'contract. Runs from the trusted checkout; the candidate supplies observations, '
+      + 'never the comparison.',
+    parameters: {
+      reference: { type: 'string', required: true },
+      candidate: { type: 'string', required: true },
+      out: { type: 'string', required: true },
+    },
+    module: 'validation.function_compare',
+    root: config => config.infra,
+    argv: (args, config) => {
+      const retained = (value, name) => {
+        if (typeof value !== 'string' || !value.startsWith('evidence:')) {
+          throw new Error(`${name} must name a retained acquisition under evidence:research/`)
+        }
+        return source(value, name, config, 'directory')
+      }
+      return ['--reference', retained(args.reference, 'reference'),
+        '--candidate', retained(args.candidate, 'candidate'),
+        '--out', candidate(args.out, 'out', config)]
+    },
+  },
+  {
     name: 'eu4_capture',
     description: 'Acquire a prepared original-OpenGL or operator-authorized candidate-Metal '
       + 'rendering request using the operator-bound display and launch lease.',
@@ -230,41 +270,54 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_trace',
-    description: 'Acquire selected authentic original-function observations within the '
-      + 'operator-authorized bounded session. Launch prerequisites and display configuration '
-      + 'are operator-bound; the model supplies only scientific selectors.',
+    description: 'Acquire one function observation within the operator-authorized bounded '
+      + 'session, in the execution configuration the operator bound: `gl` observes the '
+      + 'authentic original entry, `gl-live` observes the operator-bound reconstructed '
+      + 'library. The acquisition is retained as evidence the trusted comparison admits; '
+      + 'the model supplies only scientific selectors.',
     parameters: {
       function: { type: 'string', required: true },
       rva: { type: 'string', required: true },
+      mode: { type: 'string', enum: ['gl', 'gl-live'], required: true },
+      replacement: { type: 'string' },
       registers: { type: 'array', items: { type: 'string' } },
       memory: { type: 'array', items: { type: 'string' } },
       invocation: { type: 'integer' },
       count: { type: 'integer' },
-      out: { type: 'string', required: true },
     },
     module: 'tools.trace',
     root: config => config.infra,
     privileged: true,
     argv: (args, config) => {
       const live = config.live
-      if (!live || !live.exe) {
-        throw new Error('the operator-bound live acquisition configuration is absent')
+      if (!live || !live.capture) {
+        throw new Error('the operator-bound live launch envelope is absent')
       }
-      const argv = ['--exe', live.exe, '--function', required(args.function, 'function'),
-        '--rva', required(args.rva, 'rva'),
-        '--placement-lib', live.placementLib, '--isolate-lib', live.isolateLib,
-        '--window-pos', live.windowPos,
-        '--display-name', live.displayName, '--display-id', live.displayId,
-        '--window-size', live.windowSize, '--margin', live.margin,
-        '--display-origin', live.displayOrigin, '--display-size', live.displaySize,
-        '--timeout', String(live.timeout),
-        '--out', candidate(args.out, 'out', config)]
-      if (live.windowProbe) argv.push('--window-probe', live.windowProbe)
-      for (const register of args.registers ?? []) {
-        argv.push('--observe-register', required(register, 'register'))
+      // The trace envelope is constructed explicitly: a rendering candidate
+      // binding inherited from the capture configuration never selects the
+      // library this observation executes.
+      const operator = { ...live.capture }
+      delete operator.candidate
+      if (args.mode === 'gl-live') {
+        if (!live.candidateGl) {
+          throw new Error('no operator-authorized reconstructed-GL candidate is bound')
+        }
+        if (args.replacement === undefined) throw new Error('replacement is required')
+        operator.candidate = live.candidateGl
       }
-      for (const memory of args.memory ?? []) {
-        argv.push('--observe-memory', required(memory, 'memory selector'))
+      const argv = ['--operator', JSON.stringify(operator),
+        '--function', required(args.function, 'function'),
+        '--rva', required(args.rva, 'rva'), '--mode', required(args.mode, 'mode')]
+      if (args.replacement !== undefined) {
+        argv.push('--replacement-symbol', required(args.replacement, 'replacement'))
+      }
+      for (const register of args.registers === undefined
+        ? [] : strings(args.registers, 'registers')) {
+        argv.push('--observe-register', register)
+      }
+      for (const memory of args.memory === undefined
+        ? [] : strings(args.memory, 'memory')) {
+        argv.push('--observe-memory', memory)
       }
       if (args.invocation !== undefined) argv.push('--invocation', String(args.invocation))
       if (args.count !== undefined) argv.push('--count', String(args.count))

@@ -30,14 +30,16 @@ CLIs; there are no separate `eu4_*` binaries.
 | `eu4_inspect` | both | — |
 | `eu4_capture` | original-live and Metal-live candidate | per-run artifact closure (A1) |
 | `eu4_qualify` | independent regression corpus | not a live correspondence authority (A3) |
-| `eu4_trace` | original-live | observe an installed replacement (A3a) |
+| `eu4_trace` | original-live and candidate-live | observes an installed replacement (A3a) |
+| `eu4_live_compare` | two retained traces | minimal A3a differential; authentic O/G correspondence established (L3), Metal absent |
 | `eu4_function_compare` | two functions | development diagnostic; not the trusted owner |
 
-`eu4_capture`/`eu4_trace` were never dispatched by a DSH session (provider
-quota); only their CLI/worker paths were exercised. Before adding G/M
-observation emitters, investigate whether `tools/trace.py` and
-`native-function-observation/v3` can observe the installed replacement with
-correct provenance.
+`eu4_capture` has been dispatched through the bounded native session (A1).
+`eu4_trace` and `eu4_live_compare` have not: their request and admission paths
+are exercised by controls only, and the first G session must establish that
+`tools/trace.py` observes the installed replacement with correct provenance.
+No separate observation emitter was added; the existing observer and
+`native-function-observation/v3` carry the candidate records.
 
 ## A1 — Autonomous live execution
 
@@ -128,12 +130,12 @@ the 200-line enabling threshold.
 
 ## A2 — Live reconstructed OpenGL (A2a / A2b)
 
-**Gap.** No live reconstructed-GL deployment exists. `renderer/gl/backend.c`
-has offline execution and native test consumers, but no live G shim, patch
-table or adapter; the capture modes are `gl` (original) and `metal-live`. The
-legacy `gl_bind` is an ordered single-draw entry that refuses incremental
-resources; `gl_prepare` allocates and owns GL objects and `gl_release` deletes
-them. They are not an adoption interface for engine-owned objects.
+**Gap at A0.** No live reconstructed-GL deployment existed. `renderer/gl/backend.c`
+has offline execution and native test consumers, but it was not an adoption
+interface for engine-owned objects: the legacy `gl_bind` is an ordered
+single-draw entry that refuses incremental resources, `gl_prepare` allocates and
+owns GL objects and `gl_release` deletes them. That gap is unchanged for
+rendering-affecting replacement; a CPU-side entry needs no GL adoption at all.
 
 **A2a — minimal CPU-side replacement.** Reuse `renderer/live/live_patch.*` and
 the engine-semantics implementation. No GL context, prepared workload, resource
@@ -160,6 +162,27 @@ implementations: object layout, allocation identity and state initialization
 can be compared without a draw submission. `_GfxSetViewPort`/`_GfxClear` are
 candidates only when the smallest required A2b/A3b part is pulled forward.
 These are candidates, not claims of existing equivalence.
+
+**Status (2026-12-10).** A2a is implemented and has executed in authentic EU4.
+`libeu4-gl-live.dylib` installs `_GfxCreateDepthStencilState` through the
+existing patcher, links no renderer, is inert without the operator-admitted
+executable digest and terminates on any failed precondition. The corrective
+passes consolidated candidate admission into one shared owner
+(`tools/candidate.py`) and the launch envelope into one owner
+(`tools/live_session.py`), both used by rendering capture and function
+observation. One operator-authorized bounded session then executed the authentic
+O/G differential: the reconstructed entry ran in authentic EU4 (dispatch to the
+admitted snapshot observed), the clean candidate matched the original exactly, a
+deliberate conversion defect was detected as `divergent`, and the restored
+candidate matched exactly again (acceptance **L3**; retained record
+`research/a2a-authentic-20261210/`). The Metal observation path is still absent,
+so L4/L5 and the complete O/G/M cycle remain open. The change is **+2,208**
+maintained lines (**+1,115** enabling, **+1,093** tests and controls) against
+47,622, and its trusted observation-admission extension is still unapproved; see
+[status.md](../status.md#a2a-minimal-live-reconstructed-opengl-2026-12-10) and
+[budget.md](../budget.md#a2a-live-reconstructed-opengl-census). Metal observation
+is a stated prerequisite rather than an implemented mode. A2b is unchanged and
+remains deferred.
 
 **Budget.** A2a +80…+160 enabling, +30…+60 tests. A2b +250…+500 enabling,
 +80…+150 tests; it is a new execution configuration and is approved only with
@@ -222,6 +245,29 @@ is. Output comparison remains `compare_pixels`/`compare_observations` and
 replacement and compare effects using `native-function-observation/v3` and
 `validation/function_compare.py`; reuse `tools/trace.py` if it can attach to
 the replacement module, otherwise add the minimum emitter.
+
+**Status (2026-12-10, corrected).** The minimum is implemented without a second
+emitter or format. `tools/trace.py` retains each observation as an acquisition
+under the external research destination: the admitted executable, the execution
+configuration, the candidate snapshot and its provenance, the launch lifecycle
+and the restoration. The observer breaks at the exact replacement entry after a
+post-load gate (never in the patched original entry), records the resolved
+module identity, independently resolves the installed original entry to that
+observed address, and reads the returned object at exit. The trusted comparison
+admits only those acquisitions — a candidate-workspace document is a diagnostic
+— and `compare_depth_state` then establishes correspondence before effects,
+including descriptor preservation and the `RSI`/`RAX` bindings, and returns
+`exact`/`divergent`/`incomparable`/`incomplete`/`unsupported`. It is reachable
+only from the trusted checkout (`eu4_live_compare`, admitted by the bounded
+session guard). The real observer is exercised against a native host in Release
+and Debug, and one composed offline control now runs the real producer for O and
+G, the real retained admission and the real comparator over the unmodified
+retained output (`exact`, with a mutated effect `divergent`, a null return
+`divergent` and a missing payload `incomplete`). It has not been exercised
+against an authentic O/G pair in one authorized bounded session (`exact`,
+`divergent` for a deliberate conversion defect, `exact` after restore); the
+observer/admission change still requires explicit approval before the result is
+relied on for scientific acceptance.
 
 **A3b — live rendering differential.** Extend the shared observation manifest
 (input identity, operation, target, prior attachment, selected readback,

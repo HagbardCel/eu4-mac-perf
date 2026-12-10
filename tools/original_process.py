@@ -28,19 +28,29 @@ class LaunchError(RuntimeError):
 
 
 def _library_uuid(path: Path) -> str | None:
-    """The approved Mach-O UUID of one supplied display library."""
+    """The Mach-O UUID of one supplied library for the executing x86-64 slice.
+
+    A universal artifact has one UUID per slice; the executing identity is the
+    x86-64 one. A thin artifact whose output omits the architecture is accepted
+    only when it reports a single UUID.
+    """
     try:
         completed = process.run(["dwarfdump", "--uuid", str(path)], timeout=10)
     except (OSError, TimeoutError):
         return None
     if completed.returncode != 0:
         return None
+    candidates = []
     for line in (completed.stdout or "").splitlines():
-        if "UUID:" in line:
-            token = line.split("UUID:", 1)[1].strip().split()
-            if token:
-                return token[0]
-    return None
+        match = re.match(r"^UUID:\s*([0-9A-Fa-f-]+)\s*(?:\(([^)]*)\))?", line)
+        if match is None:
+            continue
+        candidates.append((match.group(1), (match.group(2) or "").strip()))
+    executing = [value for value, arch in candidates if arch == "x86_64"]
+    if executing:
+        return executing[0] if len(executing) == 1 else None
+    archless = [value for value, arch in candidates if not arch]
+    return archless[0] if len(archless) == 1 and len(candidates) == 1 else None
 
 
 def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
@@ -882,8 +892,14 @@ def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:
 
 
 def run(script: Path, request: dict, *, exe: Path, timeout: float,
-        out: Path) -> tuple[dict, dict, Path]:
-    """Run one LLDB script under the single deadline and unconditional owner."""
+        out: Path, deadline: float | None = None,
+        lease_fds: tuple[int, ...] = ()) -> tuple[dict, dict, Path]:
+    """Run one LLDB script under the single deadline and unconditional owner.
+
+    ``deadline`` is an absolute monotonic bound for the whole operation when the
+    caller owns the experiment budget; otherwise the historical timeout plus a
+    fixed reserve is used.
+    """
     destination = admit_output(out)
     destination.mkdir(parents=True, exist_ok=True)
     request = dict(request)
@@ -893,7 +909,9 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     pid_path = destination / "game.pid"
     settings_path = Path(request.get("settings_path") or DEFAULT_SETTINGS).expanduser()
     settings_before = settings_path.read_bytes() if settings_path.is_file() else None
-    deadline = time.monotonic() + timeout + 60
+    started = time.monotonic()
+    deadline = (time.monotonic() + timeout + 60 if deadline is None
+                else float(deadline))
     cleanup_reserve = min(2.0 * TERMINATION_GRACE, 15.0)
     completed = None
     failure = None
@@ -916,7 +934,8 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
             try:
                 completed = process.run(
                     command, timeout=budget,
-                    cwd=str(Path(exe).resolve().parent), env=environment)
+                    cwd=str(Path(exe).resolve().parent), env=environment,
+                    pass_fds=lease_fds)
             except TimeoutError:
                 timed_out = True
                 failure = "LLDB exceeded the bounded trace budget"
@@ -961,7 +980,7 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                         "restored": False,
                         "blocked": "the acquired process may still be using "
                                    "the settings"}
-        lifecycle = {"deadline_s": timeout + 60,
+        lifecycle = {"deadline_s": round(max(0.0, deadline - started), 3),
                      "cleanup_reserve_s": cleanup_reserve,
                      "timed_out": timed_out, "interrupted": interrupted is not None,
                      "launch_possible": possible, "launch_failed": launch_failed,

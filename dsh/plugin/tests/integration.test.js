@@ -91,33 +91,109 @@ test('eu4_function_compare routes from the candidate workspace', async t => {
   assert.equal(routing.confined.length, 1)
 })
 
-test('eu4_trace requires the operator-bound live configuration', async t => {
+test('eu4_trace requires the operator-bound launch envelope', async t => {
   const routing = toolHarness(t)
   await assert.rejects(
-    routing.execute('eu4_trace', { function: 'GfxSetConstantBuffer', rva: '0x15ec36a', out: 'obs' }),
-    /operator-bound live acquisition configuration is absent/)
+    routing.execute('eu4_trace', { function: 'GfxCreateDepthStencilState', rva: '0x15e9d61',
+      mode: 'gl' }),
+    /operator-bound live launch envelope is absent/)
 })
 
-test('eu4_trace routes operator-bound launch prerequisites with model selectors only', async t => {
-  const live = { exe: '/original', placementLib: '/placement.dylib', isolateLib: '/isolate.dylib',
-    windowProbe: '/probe', windowPos: '1755,27', displayName: 'EU4 Test', displayId: '8',
-    windowSize: '1728x1117', margin: '27', displayOrigin: '1728,0', displaySize: '1920x1200',
-    timeout: 120 }
+test('eu4_trace constructs each execution configuration explicitly', async t => {
+  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
+    workspace: '/candidate',
+    files: { exe: ['/original', 'exe-sha'], library: ['/approved', 'lib-sha'],
+      placement: ['/placement.dylib', 'p'], isolate: ['/isolate.dylib', 'i'],
+      window_probe: ['/probe', 'w'] },
+    candidate: { path: '/candidate/.build/metal.dylib', root: '/candidate/.build',
+      workspace: '/candidate' } }
+  const live = { capture,
+    candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
+      root: '/candidate/.build', workspace: '/candidate' } }
   const routing = toolHarness(t, { live })
-  await routing.execute('eu4_trace', { function: 'GfxSetConstantBuffer', rva: '0x15ec36a',
-    registers: ['rdi'], memory: ['context=rdi:0:304'], invocation: 2, count: 1, out: 'obs' })
+  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
+    mode: 'gl-live' }), /replacement is required/)
+  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
+    mode: 'gl', memory: [''] }), /array of strings/)
+  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
+    mode: 'gl', memory: 'not-json' }), /array of strings/)
+
+  await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
+    rva: '0x15e9d61', mode: 'gl',
+    memory: JSON.stringify(['description=rsi:0:40']),
+    registers: JSON.stringify(['rdi', 'rsi', 'rax']) })
+  const original = routing.spawned.at(-1)
+  const originalOperator = JSON.parse(original.argv[original.argv.indexOf('--operator') + 1])
+  assert.equal(originalOperator.candidate, undefined)
+  assert.deepEqual(original.argv.slice(6), [
+    '--operator', JSON.stringify({ ...capture, candidate: undefined }),
+    '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61', '--mode', 'gl',
+    '--observe-register', 'rdi', '--observe-register', 'rsi',
+    '--observe-register', 'rax', '--observe-memory', 'description=rsi:0:40'])
+
+  await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
+    rva: '0x15e9d61', mode: 'gl-live',
+    replacement: 'eu4_gl_live_create_depth_stencil_state', registers: ['rsi', 'rax'],
+    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'], invocation: 1, count: 1 })
   const spawn = routing.spawned.at(-1)
   assert.equal(spawn.cwd, INFRA)
-  assert.equal(spawn.argv.slice(0, 6).join(' '), `${PYTHON} -E -s -B -m tools.trace`)
+  assert.deepEqual(spawn.argv.slice(0, 6),
+    [PYTHON, '-E', '-s', '-B', '-m', 'tools.trace'])
   assert.deepEqual(spawn.argv.slice(6), [
-    '--exe', '/original', '--function', 'GfxSetConstantBuffer', '--rva', '0x15ec36a',
-    '--placement-lib', '/placement.dylib', '--isolate-lib', '/isolate.dylib',
-    '--window-pos', '1755,27', '--display-name', 'EU4 Test', '--display-id', '8',
-    '--window-size', '1728x1117', '--margin', '27', '--display-origin', '1728,0',
-    '--display-size', '1920x1200', '--timeout', '120', '--out', path.join(routing.workspace, 'obs'),
-    '--window-probe', '/probe', '--observe-register', 'rdi',
-    '--observe-memory', 'context=rdi:0:304', '--invocation', '2', '--count', '1'])
+    '--operator', JSON.stringify({ ...capture, candidate: live.candidateGl }),
+    '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61', '--mode', 'gl-live',
+    '--replacement-symbol', 'eu4_gl_live_create_depth_stencil_state',
+    '--observe-register', 'rsi', '--observe-register', 'rax',
+    '--observe-memory', 'description=rsi:0:40', '--observe-memory', 'object@exit=rax:0:76',
+    '--invocation', '1', '--count', '1'])
   assert.equal(routing.confined.length, 0)
+})
+
+test('the composed O, G and comparison dispatch uses returned acquisition references', async t => {
+  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
+    workspace: '/candidate', files: { exe: ['/original', 'exe-sha'] } }
+  const live = { capture,
+    candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
+      root: '/candidate/.build', workspace: '/candidate' } }
+  const routing = toolHarness(t, { live, stdout: JSON.stringify({
+    status: 'observed', acquisition: 'evidence/dsh-trace-composed' }) })
+  write(routing.evidence, 'research/dsh-trace-composed/native/request.json', '{}')
+  const original = await routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
+    mode: 'gl', memory: ['description=rsi:0:40'] })
+  const candidate = await routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
+    mode: 'gl-live', replacement: 'eu4_gl_live_create_depth_stencil_state',
+    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'] })
+  assert.equal(original.acquisition, 'evidence/dsh-trace-composed')
+  assert.equal(candidate.acquisition, 'evidence/dsh-trace-composed')
+  await routing.execute('eu4_live_compare', {
+    reference: 'evidence:dsh-trace-composed',
+    candidate: 'evidence:dsh-trace-composed', out: '.build/live' })
+  const spawn = routing.spawned.at(-1)
+  assert.deepEqual(spawn.argv.slice(6), [
+    '--reference', path.join(routing.evidence, 'research/dsh-trace-composed'),
+    '--candidate', path.join(routing.evidence, 'research/dsh-trace-composed'),
+    '--out', path.join(routing.workspace, '.build/live')])
+})
+
+test('eu4_live_compare admits retained evidence references only', async t => {
+  const routing = toolHarness(t)
+  for (const name of ['dsh-trace-a', 'dsh-trace-b']) {
+    write(routing.evidence, `research/${name}/native/request.json`, '{}')
+  }
+  await routing.execute('eu4_live_compare', { reference: 'evidence:dsh-trace-a',
+    candidate: 'evidence:dsh-trace-b', out: '.build/live' })
+  const spawn = routing.spawned.at(-1)
+  assert.equal(spawn.cwd, INFRA)
+  const evidence = routing.evidence
+  assert.deepEqual(spawn.argv.slice(6), ['--reference', path.join(evidence, 'research/dsh-trace-a'),
+    '--candidate', path.join(evidence, 'research/dsh-trace-b'),
+    '--out', path.join(routing.workspace, '.build/live')])
+  await assert.rejects(routing.execute('eu4_live_compare',
+    { reference: 'evidence:../outside', candidate: 'evidence:a', out: 'out' }),
+  /admitted diagnostic reference/)
+  await assert.rejects(routing.execute('eu4_live_compare',
+    { reference: '.build/forged', candidate: 'evidence:a', out: 'out' }),
+  /retained acquisition/)
 })
 
 test('eu4_capture confines request selection and forwards only the operator binding', async t => {
@@ -358,7 +434,8 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
   delete h.policy.additionalWritableRoots
   assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: { run_in_background: true } }), /foreground/)
-  for (const name of ['eu4_replay', 'eu4_capture']) assert.equal(h.guards.at(-1)({ agent, name, arguments: {} }), undefined)
+  for (const name of ['eu4_replay', 'eu4_capture', 'eu4_live_compare']) assert.equal(h.guards.at(-1)({ agent, name, arguments: {} }), undefined)
+  assert.match(h.guards.at(-1)({ agent, name: 'eu4_unbound', arguments: {} }) ?? '', /confined foreground/)
   const baseline = git(h.workspace, 'rev-parse', 'HEAD')
   h.runtime.spawn({})
   h.jobs.push({ id: 'active' })

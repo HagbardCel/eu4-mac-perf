@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 from tests import support
+from tools import candidate as artifacts
 from tools import capture, original_process
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file
 
@@ -576,7 +577,8 @@ class LiveMetalTests(unittest.TestCase):
                 executable=Path("/bin/ls"), library=Path("/bin/ls"),
                 duration=30, lease_fds=(), display_env={"EU4_DISPLAY_MODE": "background"})
 
-        scratch = support.scratch(self, prefix="metal-acquire-").resolve()
+        scratch = support.scratch(self, prefix="metal-acquire-",
+                                  base=support.REPO_ROOT / ".build").resolve()
         exe, lib = scratch / "eu4", scratch / "libeu4-metal-live.dylib"
         exe.write_bytes(b"exe")
         lib.write_bytes(b"lib")
@@ -604,7 +606,7 @@ class LiveMetalTests(unittest.TestCase):
                 capture._acquire(gl_dir, operator)
 
             with (mock.patch.object(capture, "TARGET_PATH", target_file),
-                  mock.patch.object(capture, "evidence_root", return_value=scratch),
+                  mock.patch.object(artifacts, "evidence_root", return_value=scratch),
                   mock.patch.object(original_process, "TARGET", target_file),
                   mock.patch.object(original_process, "DEFAULT_SETTINGS", scratch / "alternate"),
                   mock.patch.object(original_process, "_library_uuid", return_value="uuid"),
@@ -665,11 +667,11 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         with (mock.patch.object(sys, "path", sys.path.copy()),
               mock.patch.dict(sys.modules, {"automation": automation}),
               mock.patch.object(capture, "TARGET_PATH", target_file),
-              mock.patch.object(capture, "evidence_root", return_value=scratch),
+              mock.patch.object(artifacts, "evidence_root", return_value=scratch),
               mock.patch.object(original_process, "TARGET", target_file),
               mock.patch.object(original_process, "DEFAULT_SETTINGS", scratch / "alternate"),
               mock.patch.object(original_process, "_library_uuid", return_value="uuid"),
-              mock.patch.object(capture, "_verify_dependencies"),
+              mock.patch.object(artifacts, "verify_dependencies"),
               mock.patch.object(original_process, "run_metal_live",
                                 side_effect=_fake_metal_runner) as runner):
             first = capture._acquire(request_dir, operator)
@@ -782,7 +784,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             output.write_bytes(b"candidate-copy-error")
             error_request = scratch / "req-copy-error"
             capture.prepare(error_request, executable=exe, library=output, metal=True)
-            real_root = capture._retained_root
+            real_root = artifacts.retained_root
             roots: list[Path] = []
 
             def tracked_root(*args, **kwargs):
@@ -790,7 +792,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                 roots.append(value)
                 return value
 
-            with mock.patch.object(capture, "_retained_root", side_effect=tracked_root), \
+            with mock.patch.object(artifacts, "retained_root", side_effect=tracked_root), \
                     mock.patch.object(capture.shutil, "copyfile",
                                       side_effect=OSError("copy failed")):
                 with self.assertRaises(OSError):
@@ -834,13 +836,13 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
 
 
     def test_candidate_dependency_policy(self):
-        capture._dependency_closure(
+        artifacts.dependency_closure(
             ["/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
              "/usr/lib/libSystem.B.dylib"])
         for dependency in ("/tmp/evil.dylib", "@rpath/evil.dylib"):
-            with self.assertRaisesRegex(capture.CaptureError,
+            with self.assertRaisesRegex(artifacts.Refused,
                                         "unadmitted executable dependency"):
-                capture._dependency_closure([dependency])
+                artifacts.dependency_closure([dependency])
 
     def test_dependency_inspection_fails_closed(self):
         snapshot = Path("/tmp/libeu4-metal-live.dylib")
@@ -854,8 +856,8 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         def fake(command, **_):
             return result(command, 0, install if "-D" in command else listing)
 
-        with mock.patch.object(capture.bounded_run, "run", side_effect=fake):
-            capture._verify_dependencies(snapshot)
+        with mock.patch.object(artifacts.bounded_run, "run", side_effect=fake):
+            artifacts.verify_dependencies(snapshot)
         for code, install_output, listing_output in (
                 (1, install, listing),
                 (0, "", listing),
@@ -865,9 +867,9 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                     listing_output=listing_output, **_):
                 return result(command, code,
                               install_output if "-D" in command else listing_output)
-            with mock.patch.object(capture.bounded_run, "run", side_effect=bad):
-                with self.assertRaises(capture.CaptureError):
-                    capture._verify_dependencies(snapshot)
+            with mock.patch.object(artifacts.bounded_run, "run", side_effect=bad):
+                with self.assertRaises(artifacts.Refused):
+                    artifacts.verify_dependencies(snapshot)
 
     def test_research_destination_is_protected(self):
         scratch = support.scratch(self, prefix="metal-research-",
@@ -875,15 +877,15 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         (scratch / "candidate/.build").mkdir(parents=True)
         (scratch / "real").mkdir()
         (scratch / "research").symlink_to(scratch / "real")
-        with mock.patch.object(capture, "evidence_root", return_value=scratch):
-            with self.assertRaisesRegex(capture.CaptureError, "retained research destination"):
-                capture._retained_root("dsh-metal-", {"root": str(scratch / "candidate/.build")})
+        with mock.patch.object(artifacts, "evidence_root", return_value=scratch):
+            with self.assertRaisesRegex(artifacts.Refused, "retained research destination"):
+                artifacts.retained_root("dsh-metal-", scratch / "candidate/.build")
         (scratch / "research").unlink()
         (scratch / "candidate/.build/research").mkdir()
-        with mock.patch.object(capture, "evidence_root",
+        with mock.patch.object(artifacts, "evidence_root",
                                return_value=scratch / "candidate/.build"):
-            with self.assertRaisesRegex(capture.CaptureError, "candidate-controlled"):
-                capture._retained_root("dsh-metal-", {"root": str(scratch / "candidate/.build")})
+            with self.assertRaisesRegex(artifacts.Refused, "candidate-controlled"):
+                artifacts.retained_root("dsh-metal-", scratch / "candidate/.build")
 
     def test_launch_rechecks_snapshot_identity(self):
         scratch = support.scratch(self, prefix="metal-identity-").resolve()
@@ -961,8 +963,8 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         (association_root / "association.json").write_bytes(association_bytes)
         root = scratch / "acquisition"
         root.mkdir()
-        with (mock.patch.object(capture, "evidence_root", return_value=evidence),
-              mock.patch.object(capture, "_verify_dependencies")):
+        with (mock.patch.object(artifacts, "evidence_root", return_value=evidence),
+              mock.patch.object(artifacts, "verify_dependencies")):
             effective, effective_bytes, admission = capture._candidate_snapshot(
                 prepared, binding, submitted, root)
         retained = Path(effective["prepared_programs"]["directory"])
@@ -976,8 +978,8 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                                  checkpoint=True, prepared_programs=reused_root)
         reused_acquisition = scratch / "acquisition-reused"
         reused_acquisition.mkdir()
-        with (mock.patch.object(capture, "evidence_root", return_value=evidence),
-              mock.patch.object(capture, "_verify_dependencies")):
+        with (mock.patch.object(artifacts, "evidence_root", return_value=evidence),
+              mock.patch.object(artifacts, "verify_dependencies")):
             effective_reused, _bytes, admission_reused = capture._candidate_snapshot(
                 reused, binding, (reused_request / "request.json").read_bytes(),
                 reused_acquisition)
@@ -998,7 +1000,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             **prepared, "prepared_programs": {
                 "directory": str(external_association),
                 "association_sha256": sha256_file(external_association / "association.json")}}
-        with mock.patch.object(capture, "evidence_root", return_value=evidence):
+        with mock.patch.object(artifacts, "evidence_root", return_value=evidence):
             with self.assertRaisesRegex(capture.CaptureError, "not retained evidence"):
                 capture._retain_prepared(external_request, binding, evidence, scratch / "external-acq")
 
@@ -1049,7 +1051,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         external_request = {
             **prepared, "prepared_programs": {
                 "directory": str(external), "association_sha256": association_sha}}
-        with mock.patch.object(capture, "evidence_root", return_value=evidence):
+        with mock.patch.object(artifacts, "evidence_root", return_value=evidence):
             with self.assertRaisesRegex(capture.CaptureError, "not authorized"):
                 capture._retain_prepared(external_request, binding, evidence, scratch / "external-acq")
 

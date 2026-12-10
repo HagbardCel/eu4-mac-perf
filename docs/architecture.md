@@ -41,14 +41,21 @@ or expected image.
 
 **O executes the pinned original EU4 graphics implementation** and supplies
 authoritative observations. **G and M share reconstructed engine semantics** and
-the applicable canonical rendering contract: G executes through the maintained
-OpenGL backend, and M executes through the maintained Metal backend. The three
-configurations share scientific observation, process ownership and comparison
-tooling where applicable; they do not share a renderer implementation. They
-differ in context creation, resource acquisition, presentation, synchronization
-and observation. The serialized workload remains an interchange artifact for
-offline replay; it is not the live rendering interface. A live adapter
-constructs typed state and supplies backend-owned resources directly.
+the applicable canonical rendering contract: M executes through the maintained
+Metal backend, and G keeps the original OpenGL renderer while executing selected
+reconstructed entries. A G replacement whose effect is CPU-side owns only the
+engine-semantics implementation and must satisfy the original entry's verified
+ABI, allocation and lifetime contract; it introduces no context, no resource
+registry and no rendering path. A rendering-affecting replacement additionally
+executes through the maintained OpenGL backend's operations against the
+engine's active context, never a competing context, and never through the
+serialized workload. The three configurations share scientific observation,
+process ownership and comparison tooling where applicable; they do not share a
+renderer implementation. They differ in context creation, resource acquisition,
+presentation, synchronization and observation. The serialized workload remains
+an interchange artifact for offline replay; it is not the live rendering
+interface. A live adapter constructs typed state and supplies backend-owned
+resources directly.
 
 Live functional equivalence and independent regression qualification are
 distinct requirements. A live O/G or O/M result establishes equivalence only
@@ -194,6 +201,18 @@ directory descriptor. Python reconciles the evidence and invokes the
 existing native workload loader without opening a graphics context.
 `tools/original_process.py` owns process observation and cleanup under the
 operator-held display lease. [Acquisition evidence](evidence.md#raw-acquisition-artifacts).
+
+Native function observation follows the same boundary.
+`tools/trace.py` records one invocation of a declared function against the
+admitted executable; for a reconstructed entry it breaks at the exact
+replacement symbol and independently resolves the installed original entry to
+that observed address, and it retains the acquisition together with the
+candidate artifact identity under the external research destination. The
+trusted comparison (`validation/function_compare.py`) admits only those
+retained acquisitions, never a candidate-writable document, and establishes
+semantic correspondence before comparing effects. Execution provenance,
+dispatch and lifecycle settlement belong to the observer's admission, not to
+the comparison.
 
 An unsupported submission can end the canonical projection while observation
 continues for diagnostic presentation boundaries. Verification admits the

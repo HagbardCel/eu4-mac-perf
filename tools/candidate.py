@@ -1,0 +1,232 @@
+"""Candidate executable admission for one live experiment.
+
+One owner for the A1 invariants applied to a mutable candidate artifact:
+authorized-output confinement, an immutable per-run snapshot, the Mach-O
+dependency closure, candidate source context and the retained
+submitted/effective provenance record. Rendering capture and function
+observation both admit through it; mode-specific request transformation and
+prepared shader association handling stay with their existing owners.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import shutil
+from tempfile import mkdtemp, gettempdir
+
+from tools import process as bounded_run
+from tools.evidence import EvidenceError, admitted_output_file, root as evidence_root, sha256_bytes, sha256_file
+
+SYSTEM_DEPENDENCIES = ("/System/Library/", "/usr/lib/", "/Library/Apple/")
+GIT_OPTIONS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+               "-c", "commit.gpgSign=false")
+
+
+class Refused(RuntimeError):
+    """The candidate artifact is not admissible as the executing identity."""
+
+
+def inside(root: Path, path: Path) -> bool:
+    return root == path or root in path.parents
+
+
+def retained_root(prefix: str, workspace: Path | str) -> Path:
+    """Allocate one acquisition root outside every candidate-writable location.
+
+    The workspace authorization boundary applies to every trusted acquisition,
+    original or reconstructed; it does not depend on a candidate being selected.
+    """
+    evidence = evidence_root().resolve()
+    research = evidence / "research"
+    if research.is_symlink() or not research.is_dir():
+        raise Refused(f"the retained research destination is not a directory: {research}")
+    research = research.resolve(strict=True)
+    if evidence not in research.parents:
+        raise Refused(f"the retained research destination escapes evidence: {research}")
+    temporary = {Path("/tmp").resolve(), Path(gettempdir()).resolve()}
+    if any(inside(root, research) or research in root.parents for root in temporary):
+        raise Refused("the retained research destination is temporary storage")
+    workspace = Path(workspace).resolve()
+    if inside(workspace, research) or research in workspace.parents:
+        raise Refused("the retained research destination is candidate-controlled")
+    root = Path(mkdtemp(prefix=prefix, dir=research)).resolve()
+    if research not in root.parents:
+        raise Refused("the acquisition root is not inside the retained research destination")
+    return root
+
+
+def _git_observation(workspace: str, *arguments: str) -> str | None:
+    try:
+        completed = bounded_run.run(
+            ["/usr/bin/git", "-C", workspace, *GIT_OPTIONS, *arguments],
+            timeout=10, handle_sigterm=False,
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": str(Path.home())})
+    except (OSError, TimeoutError):
+        return None
+    return completed.stdout.strip() if completed.returncode == 0 else None
+
+
+def source(workspace: str) -> dict:
+    """Retained source context for one evolving candidate acquisition."""
+    head = _git_observation(workspace, "rev-parse", "HEAD")
+    status = _git_observation(workspace, "status", "--porcelain")
+    return {"workspace": workspace,
+            "head": head if head is not None and re.fullmatch(r"[0-9a-f]{40}", head) else None,
+            "worktree_dirty": None if status is None else bool(status),
+            "build_association": "unverified"}
+
+
+def dependency_closure(dependencies: list[str]) -> None:
+    for path in dependencies:
+        if path.startswith(("@rpath/", "@loader_path/", "@executable_path/")):
+            raise Refused(f"the candidate artifact has an unadmitted executable dependency: {path}")
+        if not path.startswith(SYSTEM_DEPENDENCIES):
+            raise Refused(f"the candidate artifact has an unadmitted executable dependency: {path}")
+        resolved = str(Path(path).resolve())
+        if not resolved.startswith(SYSTEM_DEPENDENCIES):
+            raise Refused(f"the candidate artifact has an unadmitted executable dependency: {path}")
+
+
+def verify_dependencies(snapshot: Path) -> None:
+    """Admit the x86-64 slice's declared Mach-O dependency closure."""
+    def otool(flag: str) -> list[str]:
+        try:
+            completed = bounded_run.run(
+                ["/usr/bin/otool", "-arch", "x86_64", flag, str(snapshot)],
+                timeout=10, handle_sigterm=False)
+        except (OSError, TimeoutError) as error:
+            raise Refused(
+                f"the candidate dependency closure is unavailable: {error}") from error
+        if completed.returncode != 0 or not completed.stdout.strip():
+            raise Refused("the candidate dependency closure is unavailable")
+        return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
+
+    install, listing = otool("-D"), otool("-L")
+    if len(install) < 2 or len(listing) < 3:
+        raise Refused("the candidate dependency closure is malformed")
+    image = listing[1].split(" (compatibility version", 1)[0].strip()
+    if install[1] != image:
+        raise Refused("the candidate install identity differs from its image")
+    dependency_closure([line.split(" (compatibility version", 1)[0].strip()
+                        for line in listing[2:]])
+
+
+def snapshot(binding: dict, submitted: dict, submitted_bytes: bytes, root: Path,
+             *, mode: str) -> tuple[dict, dict]:
+    """Admit one candidate output as the immutable artifact this run executes."""
+    source_path, build = Path(binding["path"]), Path(binding["root"])
+    workspace = Path(binding["workspace"]).resolve()
+    submitted_library = submitted.get("library") if isinstance(submitted.get("library"), dict) else {}
+    try:
+        resolved = source_path.resolve(strict=True)
+    except OSError as error:
+        raise Refused(f"the candidate output is unavailable: {error}") from error
+    if (resolved != source_path or source_path.is_symlink() or not source_path.is_file()
+            or not inside(build.resolve(), resolved)
+            or not inside(workspace, build.resolve())
+            or submitted_library.get("path") != str(source_path)):
+        raise Refused("the candidate output is not the authorized regular file")
+    digest = sha256_file(source_path)
+    if digest != submitted_library.get("sha256"):
+        raise Refused("the candidate output does not match the submitted request")
+    artifacts = root / "artifacts"
+    artifacts.mkdir()
+    target = artifacts / source_path.name
+    shutil.copyfile(source_path, target)
+    if sha256_file(target) != digest:
+        raise Refused("the candidate snapshot does not match the submitted request")
+    verify_dependencies(target)
+    record = {"format": 1, "mode": mode, "evidence_class": "candidate",
+              "submitted_request_sha256": sha256_bytes(submitted_bytes),
+              "library": {"submitted_path": str(source_path),
+                          "snapshot_path": str(target), "sha256": digest}}
+    if binding.get("workspace"):
+        record["source"] = source(binding["workspace"])
+    return {"path": str(target), "sha256": digest}, record
+
+
+def finalize(record: dict, effective_bytes: bytes) -> dict:
+    record["effective_request_sha256"] = sha256_bytes(effective_bytes)
+    return record
+
+
+def verify(root: Path, request: dict, effective_sha256: str, problems: list[str],
+           *, modes: tuple[str, ...], derive
+           ) -> tuple[dict, dict] | None:
+    """Verify one retained submitted/effective provenance record and snapshot.
+
+    ``derive(submitted, admission)`` is the mode owner's exact permitted
+    transformation; the effective request must equal its output, so no field can
+    change outside the declared derivation. Both documents are returned from the
+    single admitted read.
+    """
+    root = Path(root)
+    submitted_path = root / "submitted-request.json"
+    admission_path = root / "artifact-admission.json"
+    effective_library = request.get("library") if isinstance(request.get("library"), dict) else {}
+    snapshot_path = Path(str(effective_library.get("path", "")))
+    try:
+        snapshot_marker = (root / "artifacts").resolve() in snapshot_path.resolve().parents
+    except OSError:
+        snapshot_marker = False
+    if not submitted_path.is_file() and not admission_path.is_file():
+        if snapshot_marker:
+            problems.append("the candidate admission record is missing")
+        return None
+    try:
+        submitted_bytes = admitted_output_file(submitted_path, root).read_bytes()
+        admission = json.loads(admitted_output_file(admission_path, root).read_bytes())
+        submitted = json.loads(submitted_bytes)
+    except (EvidenceError, OSError, ValueError) as error:
+        problems.append(f"the candidate admission record is unreadable: {error}")
+        return None
+    if not isinstance(admission, dict) or admission.get("format") != 1 or \
+            admission.get("mode") not in modes or \
+            admission.get("evidence_class") != "candidate" or \
+            not isinstance(submitted, dict):
+        problems.append("the candidate admission record is malformed")
+        return None
+    if admission.get("submitted_request_sha256") != sha256_bytes(submitted_bytes):
+        problems.append("the submitted request does not match its admission digest")
+    if admission.get("effective_request_sha256") != effective_sha256:
+        problems.append("the effective request does not match its admission digest")
+    library = admission.get("library") if isinstance(admission.get("library"), dict) else {}
+    submitted_library = submitted.get("library") if isinstance(submitted.get("library"), dict) else {}
+    if submitted_library != {"path": library.get("submitted_path"),
+                             "sha256": library.get("sha256")} or \
+            effective_library != {"path": library.get("snapshot_path"),
+                                  "sha256": library.get("sha256")}:
+        problems.append("the admitted library identities disagree with the requests")
+    if submitted_library.get("sha256") != effective_library.get("sha256"):
+        problems.append("the submitted and effective library digests differ")
+    try:
+        expected = derive(submitted, admission)
+    except (KeyError, TypeError, ValueError) as error:
+        problems.append(f"the submitted request is not the mode's expected shape: {error}")
+        expected = None
+    if expected is not None and expected != request:
+        problems.append("the effective request is not the derived submitted request")
+    snapshot = Path(str(library.get("snapshot_path", "")))
+    try:
+        snapshot_file = admitted_output_file(snapshot, root)
+        snapshot_sha = sha256_file(snapshot_file)
+    except (EvidenceError, OSError) as error:
+        problems.append(f"the retained snapshot is inadmissible: {error}")
+    else:
+        if (root / "artifacts").resolve() not in snapshot_file.parents:
+            problems.append("the retained snapshot is outside the acquisition artifacts")
+        if snapshot_sha != library.get("sha256"):
+            problems.append("the retained snapshot does not match its admitted digest")
+    source_record = admission.get("source")
+    if source_record is not None and (
+            not isinstance(source_record, dict) or
+            not isinstance(source_record.get("workspace"), str) or
+            source_record.get("build_association") != "unverified" or
+            (source_record.get("head") is not None and
+             not isinstance(source_record.get("head"), str)) or
+            (source_record.get("worktree_dirty") is not None and
+             not isinstance(source_record.get("worktree_dirty"), bool))):
+        problems.append("the candidate source observation is malformed")
+    return admission, submitted

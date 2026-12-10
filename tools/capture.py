@@ -16,11 +16,12 @@ import shutil
 import signal
 import sys
 import time
-from tempfile import TemporaryDirectory, gettempdir, mkdtemp
+from tempfile import TemporaryDirectory
 
 from tools.evidence import (EvidenceError, admit_output, admitted_output_file, legacy_gl_context, sha256_bytes,
-                            root as evidence_root, sha256_file, verified_file)
-from tools import process as bounded_run
+                            sha256_file, verified_file)
+from tools import candidate as artifacts
+from tools import live_session
 from tools.replay import executable as replay_executable, replay
 from tools.workload_view import view, _relations
 
@@ -180,7 +181,7 @@ def _association_closure(root: Path, association_sha256: str, *,
         report_dir = report_dir.resolve(strict=True)
     except OSError as error:
         raise CaptureError(f"the prepared association observation is unavailable: {error}") from error
-    if report_root is not None and not _inside(report_root, report_dir):
+    if report_root is not None and not artifacts.inside(report_root, report_dir):
         raise CaptureError("the prepared association observation is not retained evidence")
     report = report_dir / "milestone-report.json"
     if not report.is_file() or report.is_symlink() or \
@@ -398,44 +399,30 @@ def _selection_problem(selection: dict) -> str | None:
     return None
 
 
+def _derive_effective(submitted: dict, admission: dict) -> dict:
+    """The one permitted Metal candidate transformation of a submitted request."""
+    library = admission["library"]
+    effective = {**submitted,
+                 "library": {"path": library["snapshot_path"],
+                             "sha256": library["sha256"]}}
+    prepared = admission.get("prepared_programs")
+    if prepared is not None:
+        effective["prepared_programs"] = {
+            "directory": prepared["directory"],
+            "association_sha256": prepared["association_sha256"]}
+    return effective
+
+
 def _verify_admission(directory: Path, request: dict, retained: str,
                       problems: list[str]) -> None:
-    """Verify the retained submitted/effective provenance for one candidate acquisition."""
+    """Verify the retained submitted/effective provenance of one candidate acquisition."""
     root = directory.parent
-    submitted_path, admission_path = root / "submitted-request.json", root / "artifact-admission.json"
-    effective_library = request.get("library") if isinstance(request.get("library"), dict) else {}
-    snapshot_path = Path(str(effective_library.get("path", "")))
-    snapshot_marker = (root / "artifacts").resolve() in snapshot_path.resolve().parents
-    if not submitted_path.is_file() and not admission_path.is_file():
-        if snapshot_marker:
-            problems.append("the candidate admission record is missing")
+    admitted = artifacts.verify(root, request, retained, problems,
+                                modes=("metal-live",),
+                                derive=_derive_effective)
+    if admitted is None:
         return
-    try:
-        submitted_bytes = admitted_output_file(submitted_path, root).read_bytes()
-        admission = json.loads(admitted_output_file(admission_path, root).read_bytes())
-        submitted = json.loads(submitted_bytes)
-    except (EvidenceError, OSError, ValueError) as error:
-        problems.append(f"the candidate admission record is unreadable: {error}")
-        return
-    if not isinstance(admission, dict) or admission.get("format") != 1 or \
-            admission.get("mode") != "metal-live" or \
-            admission.get("evidence_class") != "candidate" or \
-            not isinstance(submitted, dict):
-        problems.append("the candidate admission record is malformed")
-        return
-    if admission.get("submitted_request_sha256") != sha256_bytes(submitted_bytes):
-        problems.append("the submitted request does not match its admission digest")
-    if admission.get("effective_request_sha256") != retained:
-        problems.append("the effective request does not match its admission digest")
-    library = admission.get("library") if isinstance(admission.get("library"), dict) else {}
-    submitted_library = submitted.get("library") if isinstance(submitted.get("library"), dict) else {}
-    if submitted_library != {"path": library.get("submitted_path"),
-                             "sha256": library.get("sha256")} or \
-            effective_library != {"path": library.get("snapshot_path"),
-                                  "sha256": library.get("sha256")}:
-        problems.append("the admitted library identities disagree with the requests")
-    if submitted_library.get("sha256") != effective_library.get("sha256"):
-        problems.append("the submitted and effective library digests differ")
+    admission, submitted = admitted
     submitted_prepared = submitted.get("prepared_programs")
     effective_prepared = request.get("prepared_programs")
     if (submitted_prepared is None) != (effective_prepared is None):
@@ -461,43 +448,17 @@ def _verify_admission(directory: Path, request: dict, retained: str,
                             submitted_prepared.get("directory"):
                         problems.append("a reused prepared association changed its directory")
                 else:
-                    retained = (root / "artifacts" / "prepared-programs").resolve()
+                    retained_root = (root / "artifacts" / "prepared-programs").resolve()
                     try:
                         location = Path(str(effective_prepared.get("directory", ""))).resolve()
                     except OSError:
                         location = None
                     if location is None or root.resolve() not in location.parents or (
-                            location != retained and retained not in location.parents):
+                            location != retained_root and retained_root not in location.parents):
                         problems.append(
                             "the retained prepared association is outside the acquisition")
     elif admission.get("prepared_programs") is not None:
         problems.append("the admission prepared association presence disagrees")
-    expected = {**submitted, "library": effective_library}
-    if "prepared_programs" in submitted or "prepared_programs" in request:
-        expected["prepared_programs"] = effective_prepared
-    if expected != request:
-        problems.append("the effective request is not the permitted submitted-request transformation")
-    snapshot = Path(str(library.get("snapshot_path", "")))
-    try:
-        snapshot_file = admitted_output_file(snapshot, root)
-        snapshot_sha = sha256_file(snapshot_file)
-    except (EvidenceError, OSError) as error:
-        problems.append(f"the retained snapshot is inadmissible: {error}")
-    else:
-        if root.resolve() not in snapshot_file.parents or \
-                (root / "artifacts").resolve() not in snapshot_file.parents:
-            problems.append("the retained snapshot is outside the acquisition artifacts")
-        if snapshot_sha != library.get("sha256"):
-            problems.append("the retained snapshot does not match its admitted digest")
-    source = admission.get("source")
-    if source is not None and (not isinstance(source, dict) or
-                               not isinstance(source.get("workspace"), str) or
-                               source.get("build_association") != "unverified" or
-                               (source.get("head") is not None and
-                                not isinstance(source.get("head"), str)) or
-                               (source.get("worktree_dirty") is not None and
-                                not isinstance(source.get("worktree_dirty"), bool))):
-        problems.append("the candidate source observation is malformed")
 
 
 def _verify_metal(directory: Path, request: dict, retained: str,
@@ -1076,7 +1037,7 @@ def stage_evidence(directory: Path | str, out: Path | str, *, name: str,
             destination in source.parents:
         raise CaptureError("the staging destination overlaps the acquisition")
     destination = admit_output(destination)
-    if destination == evidence_root():
+    if destination == artifacts.evidence_root():
         raise CaptureError("staging destination must not be the evidence root")
     summary, request, observation = _verify(source)
     if "mode" in request:
@@ -1161,94 +1122,6 @@ def _write_file(path: Path, data: bytes) -> None:
         file.write(data)
 
 
-def _inside(root: Path, path: Path) -> bool:
-    return root == path or root in path.parents
-
-
-def _retained_root(prefix: str, candidate: dict | None) -> Path:
-    """Allocate one acquisition root under the actual retained research destination."""
-    evidence = evidence_root().resolve()
-    research = evidence / "research"
-    if research.is_symlink() or not research.is_dir():
-        raise CaptureError(f"the retained research destination is not a directory: {research}")
-    research = research.resolve(strict=True)
-    if evidence not in research.parents:
-        raise CaptureError(f"the retained research destination escapes evidence: {research}")
-    if candidate is not None:
-        if any(_inside(root, research) for root in (Path("/tmp").resolve(), Path(gettempdir()).resolve())):
-            raise CaptureError("the retained research destination is temporary storage")
-        workspace = Path(candidate.get("workspace") or candidate["root"]).resolve()
-        if _inside(workspace, research) or workspace in research.parents:
-            raise CaptureError("the retained research destination is candidate-controlled")
-    root = Path(mkdtemp(prefix=prefix, dir=research)).resolve()
-    if research not in root.parents:
-        raise CaptureError("the acquisition root is not inside the retained research destination")
-    return root
-
-
-GIT_OPTIONS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
-               "-c", "commit.gpgSign=false")
-
-
-def _git_observation(workspace: str, *arguments: str) -> str | None:
-    try:
-        completed = bounded_run.run(
-            ["/usr/bin/git", "-C", workspace, *GIT_OPTIONS, *arguments],
-            timeout=10, handle_sigterm=False,
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": str(Path.home())})
-    except (OSError, TimeoutError):
-        return None
-    return completed.stdout.strip() if completed.returncode == 0 else None
-
-
-def _candidate_source(workspace: str) -> dict:
-    """Retained source context for one evolving candidate acquisition."""
-    head = _git_observation(workspace, "rev-parse", "HEAD")
-    status = _git_observation(workspace, "status", "--porcelain")
-    return {"workspace": workspace,
-            "head": head if head is not None and re.fullmatch(r"[0-9a-f]{40}", head) else None,
-            "worktree_dirty": None if status is None else bool(status),
-            "build_association": "unverified"}
-
-
-SYSTEM_DEPENDENCIES = ("/System/Library/", "/usr/lib/", "/Library/Apple/")
-
-
-def _dependency_closure(dependencies: list[str]) -> None:
-    for path in dependencies:
-        if path.startswith(("@rpath/", "@loader_path/", "@executable_path/")):
-            raise CaptureError(f"the candidate Metal artifact has an unadmitted executable dependency: {path}")
-        if not path.startswith(SYSTEM_DEPENDENCIES):
-            raise CaptureError(f"the candidate Metal artifact has an unadmitted executable dependency: {path}")
-        resolved = str(Path(path).resolve())
-        if not resolved.startswith(SYSTEM_DEPENDENCIES):
-            raise CaptureError(f"the candidate Metal artifact has an unadmitted executable dependency: {path}")
-
-
-def _verify_dependencies(snapshot: Path) -> None:
-    def otool(flag: str) -> list[str]:
-        try:
-            completed = bounded_run.run(
-                ["/usr/bin/otool", "-arch", "x86_64", flag, str(snapshot)],
-                timeout=10, handle_sigterm=False)
-        except (OSError, TimeoutError) as error:
-            raise CaptureError(
-                f"the candidate Metal dependency closure is unavailable: {error}") from error
-        if completed.returncode != 0 or not completed.stdout.strip():
-            raise CaptureError("the candidate Metal dependency closure is unavailable")
-        return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-
-    install, listing = otool("-D"), otool("-L")
-    if len(install) < 2 or len(listing) < 3:
-        raise CaptureError("the candidate Metal dependency closure is malformed")
-    image = listing[1].split(" (compatibility version", 1)[0].strip()
-    if install[1] != image:
-        raise CaptureError("the candidate Metal install identity differs from its image")
-    dependencies = [line.split(" (compatibility version", 1)[0].strip()
-                    for line in listing[2:]]
-    _dependency_closure(dependencies)
-
-
 def _retain_prepared(prepared: dict, binding: dict, evidence: Path,
                      root: Path) -> tuple[dict, dict]:
     """Admit and retain the prepared association closure for one acquisition."""
@@ -1289,38 +1162,15 @@ def _retain_prepared(prepared: dict, binding: dict, evidence: Path,
 def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
                         root: Path) -> tuple[dict, bytes, dict]:
     """Admit the authorized candidate Metal output and closure as one per-run artifact."""
-    source, build = Path(binding["path"]), Path(binding["root"])
-    library = prepared.get("library") or {}
-    try:
-        resolved = source.resolve(strict=True)
-    except OSError as error:
-        raise CaptureError(f"the candidate Metal output is unavailable: {error}") from error
-    if resolved != source or source.is_symlink() or not source.is_file() or \
-            build not in resolved.parents or library.get("path") != str(source):
-        raise CaptureError("the candidate Metal output is not the authorized regular file")
-    digest = sha256_file(source)
-    if digest != library.get("sha256"):
-        raise CaptureError("the candidate Metal output does not match the submitted request")
-    artifacts = root / "artifacts"
-    artifacts.mkdir()
-    snapshot = artifacts / source.name
-    shutil.copyfile(source, snapshot)
-    if sha256_file(snapshot) != digest:
-        raise CaptureError("the candidate Metal snapshot does not match the submitted request")
-    _verify_dependencies(snapshot)
+    library, admission = artifacts.snapshot(binding, prepared, submitted, root,
+                                            mode="metal-live")
     effective, association = prepared, {}
     if prepared.get("prepared_programs"):
         effective, association = _retain_prepared(
-            prepared, binding, evidence_root(), root)
-    effective = {**effective, "library": {"path": str(snapshot), "sha256": digest}}
+            prepared, binding, artifacts.evidence_root(), root)
+    effective = {**effective, "library": library}
     effective_bytes = (json.dumps(effective, indent=2, sort_keys=True) + "\n").encode()
-    admission = {"format": 1, "mode": "metal-live", "evidence_class": "candidate",
-                 "submitted_request_sha256": sha256_bytes(submitted),
-                 "effective_request_sha256": sha256_bytes(effective_bytes),
-                 "library": {"submitted_path": str(source),
-                             "snapshot_path": str(snapshot), "sha256": digest}}
-    if binding.get("workspace"):
-        admission["source"] = _candidate_source(binding["workspace"])
+    admission = artifacts.finalize(admission, effective_bytes)
     if association:
         admission["prepared_programs"] = association
     return effective, effective_bytes, admission
@@ -1356,7 +1206,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     prepared_ok = False
     root = None
     try:
-        if min(limit, deadline - time.time()) < 15:
+        if live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session deadline closed before artifact preparation")
         _verify_request(prepared, problems, current=False, verify_prepared=False)
         executable = operator["files"]["exe"]
@@ -1384,13 +1234,21 @@ def _acquire(directory: Path, operator: dict) -> dict:
             problems.append("the trusted GL host or approved file identity is unavailable")
         if problems:
             raise CaptureError(", ".join(problems))
-        if cancelled or min(limit, deadline - time.time()) < 15:
+        if cancelled or live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session closed before artifact preparation")
-        root = _retained_root("dsh-metal-" if is_metal else "dsh-capture-", candidate)
+        workspace = operator.get("workspace") or (candidate or {}).get("workspace")
+        if not workspace:
+            raise CaptureError(
+                "the operator binding names no candidate workspace boundary")
+        root = artifacts.retained_root(
+            "dsh-metal-" if is_metal else "dsh-capture-", workspace)
         raw = root / ("metal-live" if is_metal else "acquisition")
         if is_metal and candidate:
-            effective, effective_bytes, admission = _candidate_snapshot(
-                prepared, candidate, request, root)
+            try:
+                effective, effective_bytes, admission = _candidate_snapshot(
+                    prepared, candidate, request, root)
+            except artifacts.Refused as error:
+                raise CaptureError(str(error)) from None
         else:
             effective, effective_bytes = prepared, request
         _verify_request(effective, problems, current=False)
@@ -1406,63 +1264,37 @@ def _acquire(directory: Path, operator: dict) -> dict:
         else:
             (raw / "blobs").mkdir(parents=True)
             (raw / "request.json").write_bytes(effective_bytes)
-        if cancelled or min(limit, deadline - time.time()) < 15:
+        if cancelled or live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session closed during artifact preparation")
         prepared_ok = True
-        with launch_lease.acquire(paths["exe"], output=root) as lease:
-            screen = gfx_display.find_display()
-            if not screen or screen.main or screen.hidpi or (
-                    screen.width, screen.height, screen.pixel_width, screen.pixel_height) != (1920, 1200, 1920, 1200):
-                raise CaptureError("the qualified background display is unavailable")
-            env = gfx_display.launch_environment(screen)
-            launch_request = original_process.prepare(
-                **{k: v for k, v in paths.items() if k != "library"},
-                window_pos=env["SDL_VIDEO_WINDOW_POS"], display_name=screen.name,
-                display_id=str(screen.display_id), window_size="1728x1117", margin="27",
-                display_origin=f"{int(screen.origin_x)},{int(screen.origin_y)}", display_size="1920x1200")
-            if any(launch_request["display"][f"{key}_sha256"] != operator["files"][role][1]
-                   for key, role in (("placement_library", "placement"), ("isolation_library", "isolate"),
-                                     ("window_probe", "window_probe"))):
-                raise CaptureError("the display launch identities differ from the operator binding")
-            lease.check_manual_game()
-            alternate = original_process.DEFAULT_SETTINGS
-            prior = alternate.read_bytes() if alternate.is_file() else None
-            if cancelled or min(limit, deadline - time.time()) < 15:
-                raise CaptureError("the bounded session closed before settings preparation")
-            settings = gfx_display.prepare_windowed_settings(user_data, run_dir=root)
-            launch_request["settings_path"] = settings["path"]
-            launch = None
-            try:
-                if is_metal:
-                    launch = original_process.run_metal_live(
-                        effective, launch_request, raw, executable=paths["exe"],
-                        library=Path(effective["library"]["path"]),
-                        duration=min(limit, deadline - time.time()),
-                        lease_fds=lease.child_fds(), display_env=env,
-                        cancelled=lambda: cancelled)
-                else:
-                    launch = original_process.run_capture(
-                        launch_request, raw, executable=paths["exe"], library=paths["library"],
-                        duration=min(limit, deadline - time.time()), lease_fds=lease.child_fds(),
-                        display_env=env, cancelled=lambda: cancelled)
-            finally:
-                safe = not (raw / "game.stdout").exists() or (launch and launch["cleanup"]["terminated"])
-                primary = secondary = {"restored": False, "reason": "termination unestablished"}
-                if safe:
-                    try:
-                        primary = gfx_display.restore_settings(settings)
-                        primary["restored"] = sha256_file(Path(settings["path"])) == settings["original_sha256"]
-                    except (OSError, gfx_display.DisplayError) as error:
-                        primary = {"restored": False, "error": str(error)}
-                    secondary = original_process._restore_settings(alternate, prior)
-                restored = bool(primary.get("restored") is True and secondary.get("restored") is True)
-                restoration_payload = json.dumps(
-                    dict(restored=restored, primary=primary, alternate=secondary))
-                (root / "display-restoration.json").write_text(restoration_payload)
-                if is_metal:
-                    (raw / "display-restoration.json").write_text(restoration_payload)
+        launch = None
+        with live_session.bounded(
+                operator, root=root,
+                terminated=lambda: (
+                    not (raw / "game.stdout").exists() or
+                    bool(launch and launch["cleanup"]["terminated"])),
+                cancelled=lambda: cancelled) as session:
+            if cancelled or live_session.close_to(deadline, limit, 15):
+                raise CaptureError("the bounded session closed before launch")
+            launch_request = session["launch_request"]
+            launch = (original_process.run_metal_live(
+                effective, launch_request, raw, executable=paths["exe"],
+                library=Path(effective["library"]["path"]),
+                duration=live_session.budget(deadline, limit)[0],
+                lease_fds=session["lease_fds"],
+                display_env=session["environment"], cancelled=lambda: cancelled)
+                if is_metal else
+                original_process.run_capture(
+                    launch_request, raw, executable=paths["exe"],
+                    library=paths["library"],
+                    duration=live_session.budget(deadline, limit)[0],
+                    lease_fds=session["lease_fds"],
+                    display_env=session["environment"], cancelled=lambda: cancelled))
+        restored = session["restored"]
+        if is_metal:
+            (raw / "display-restoration.json").write_text(session["restoration"])
     except (gfx_display.DisplayError, launch_lease.LeaseError, campaign_guard.CampaignRefusal,
-            original_process.LaunchError) as error:
+            original_process.LaunchError, live_session.SessionError) as error:
         raise CaptureError(str(error)) from error
     finally:
         signal.signal(signal.SIGTERM, previous)
