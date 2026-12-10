@@ -42,6 +42,8 @@ class LauncherPathTests(unittest.TestCase):
                      "--live-window-probe", str(paths["probe"]), "--live-display-procedure", str(paths["proc"]),
                      "--live-capture-lib", str(paths["lib"])]
 
+        last = {}
+
         def run_cli(argv):
             resolved = {"candidate": paths["candidate"], "validator": paths["validator"],
                         "git_dir": str(paths["git_dir"]), "git_common": root,
@@ -59,8 +61,10 @@ class LauncherPathTests(unittest.TestCase):
                   mock.patch.object(LAUNCHER, "compose"),
                   mock.patch.object(LAUNCHER, "register_workspace"),
                   mock.patch.object(LAUNCHER, "TARGET", target),
+                  mock.patch.object(LAUNCHER.os, "chdir"),
                   mock.patch.object(LAUNCHER.os, "execvpe") as exec_mock):
                 LAUNCHER.main(argv)
+            last["argv"] = exec_mock.call_args.args[1]
             return json.loads(exec_mock.call_args.args[2]["EU4_DSH_BINDINGS"])
 
         self.assertEqual(run_cli(base_argv)["live"]["capture"]["mode"], "gl")
@@ -75,7 +79,8 @@ class LauncherPathTests(unittest.TestCase):
         self.assertEqual(capture["modes"], ["gl", "metal-live"])
         self.assertEqual(capture["candidate"], {
             "path": str((paths["candidate"] / ".build/x86_64/libeu4-metal-live.dylib").resolve()),
-            "root": str((paths["candidate"] / ".build").resolve())})
+            "root": str((paths["candidate"] / ".build").resolve()),
+            "workspace": str(paths["candidate"])})
         self.assertEqual(capture["files"]["library"], [str(paths["lib"].resolve()),
                                                        sha256_file(paths["lib"])])
         (paths["candidate"] / ".build").mkdir()
@@ -88,3 +93,13 @@ class LauncherPathTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             run_cli(base_argv + ["--live-candidate-metal", ".build/x.dylib",
                                  "--live-capture-mode", "metal-live"])
+
+        run_cli(base_argv + ["--headless", "acceptance task"])
+        self.assertEqual(last["argv"][:5], [str(paths["dsh"]), "--profile", "headless",
+                                            "--patch", str(paths["home"] / "state/headless.patch.yml")])
+        self.assertEqual(last["argv"][-1], "acceptance task")
+        overlay = (paths["home"] / "state/headless.patch.yml").read_text()
+        self.assertIn(str(LAUNCHER.PLUGIN / "index.js"), overlay)
+        self.assertNotIn("'@eu4/dsh'", overlay)
+        with self.assertRaises(SystemExit):
+            run_cli(base_argv + ["--headless", "  "])

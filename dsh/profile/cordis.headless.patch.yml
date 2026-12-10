@@ -1,0 +1,43 @@
+# Dedicated bounded EU4 headless profile overlay. The launcher substitutes the
+# plugin path and binds every session value through the environment; the model
+# cannot override them. This is the same policy as cordis.patch.yml without the
+# web-only rows, so the shipped headless app gains only the EU4 integration.
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      opencode-go:
+        apiKeyEnv: OPENCODE_GO_API_KEY
+
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: !!js process.env.EU4_DSH_PROVIDER ?? 'opencode-go'
+    model: !!js process.env.EU4_DSH_MODEL ?? 'deepseek-v4.1-flash'
+
+- insert:
+    - id: eu4
+      name: '@eu4/dsh'
+      config: !!js JSON.parse(process.env.EU4_DSH_BINDINGS)
+- id: approval
+  config:
+    policy: never
+- id: permission
+  config:
+    defaultPreset: autonomous
+    presets:
+      autonomous:
+        sandbox: workspace-write
+        approval: never
+      read-only:
+        sandbox: read-only
+        approval: ask
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: never
+- id: bash-sandbox
+  config:
+    graceMs: 12000
