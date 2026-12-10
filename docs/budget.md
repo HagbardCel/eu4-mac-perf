@@ -1135,5 +1135,6 @@ and the refusal matrix were not weakened to meet the earlier estimate. The
 scientific acceptance and retry/defect evidence do not relax exactness: only the
 existing five unwritten-byte exclusions remain.
 
-The source is at `bcba2c3a` (*feat/metal-function-observation*); the final documentation head is `232ed1c0`; the documentation
-commit that records the result adds no maintained source.
+The source is at `bcba2c3a` (*feat/metal-function-observation*); the qualified
+documentation/candidate head is `232ed1c0`, and the final documentation-only
+head is recorded in the PR. The documentation commits add no maintained source.

@@ -576,7 +576,7 @@ admission or initialization change, and was detected in both Metal pairs.
 ### Independent qualification
 
 `eu4_qualify` from the approved validator `951c4e45…` at the corrected clean
-candidate `232ed1c0…` returned **verdict pass**, `independent: true`, 14/14 cases
+candidate `232ed1c0…` (the qualified source revision; later documentation-only heads add no source) returned **verdict pass**, `independent: true`, 14/14 cases
 `exact`; receipt
 `$EU4_EVIDENCE_ROOT/qualification/dsh-final3-1796943973/qualification.json`
 (sha256 `79705501…`), retained in the campaign record as `qualification.json`.

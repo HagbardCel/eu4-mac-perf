@@ -43,7 +43,7 @@ retrospective reconciliation for the completed bounded work:
    independently. The campaign was not pre-authorized; the exception is
    retrospective.
 4. **Independent qualification.** The corrected implementation is re-qualified
-   at `232ed1c0` by the approved validator `951c4e45`: `pass`, independent,
+   at the qualified source revision `232ed1c0` by the approved validator `951c4e45`: `pass`, independent,
    14/14 `exact`. The earlier `bba84cda` qualification is retained.
 
 This record does **not** claim prior authorization for the original execution,
