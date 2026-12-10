@@ -1095,46 +1095,49 @@ O/G cycle and all localized corrections, as recorded in
 ## A3a Metal function observation census
 
 **Baseline:** `redevelopment` at `7327d712` (integrated PR #356), **49,830**
-maintained physical lines. The corrected A3a implementation (`bcba2c3a`) is
-**50,231**, net **+401**.
+maintained physical lines. The corrected A3a implementation (`c08800d9`) is
+**50,230**, net **+400**.
 
 | Responsibility | Files | Net |
 | --- | --- | ---: |
 | Enabling — Metal replacement identity | `renderer/live/eu4_metal_live.mm` | +9 |
-| Enabling — trace configuration and admission | `tools/trace.py` | +164 |
+| Enabling — trace configuration and admission | `tools/trace.py` | +161 |
 | Enabling — pairwise role admission | `validation/function_compare.py` | +25 |
 | Enabling — shared report identity | `tools/original_process.py` | +11 |
 | Enabling — DSH mode dispatch | `dsh/plugin/tools.js` | +9 |
-| Tests — composed M producer and controls | `tests/test_trace.py` | +122 |
-| Tests — G/M pair and tier controls | `tests/test_function_differential.py` | +30 |
+| Tests — composed M producer and controls | `tests/test_trace.py` | +134 |
+| Tests — G/M pair and tier controls | `tests/test_function_differential.py` | +20 |
 | Tests — exported symbol control | `tests/test_live.py` | +5 |
 | Tests — three-mode DSH dispatch | `dsh/plugin/tests/integration.test.js` | +26 |
-| **Total** | | **+401** |
+| **Total** | | **+400** |
 
-Split: **+218 enabling**, **+183 tests**. Documentation and retained evidence
+Split: **+215 enabling**, **+185 tests**. Documentation and retained evidence
 are outside the census.
 
-### Corrective pass
+### Corrective passes
 
 The pre-correction implementation (`bba84cda`) measured **+327** (**+177**
-enabling, **+150** tests). The W01–W06 corrective pass measured **+74** net
-(**+41** enabling, **+33** tests) at `bcba2c3a`, after 56 lines of consolidation
-from the first corrective draft: the immediate Metal report path was removed,
-the retained admission now hashes/parses/evaluates one document, the duplicate
-G/M artifact branch was merged, the candidate-tier fallback and same-acquisition
-check were deleted, and the composed/role tests were merged. The remaining
-growth is the W01 scope predicate and W03 request-shape/pair admission plus
-their controls; no new subsystem, observer, comparator or schema was added.
+enabling, **+150** tests). The W01–W06 correction measured **+74** net
+(**+41** enabling, **+33** tests) at `bcba2c3a`. The X01–X04 correction at
+`c08800d9` contracted the total to **+400** (**+215** enabling, **+185**
+tests), **+73** over the pre-correction implementation (**+38** enabling,
+**+35** tests) after 59 lines of consolidation across the two corrective
+passes. The consolidation removed the immediate Metal report path, merged the
+candidate-admission branches, removed the candidate-tier fallback and the
+same-acquisition check with its synthetic identity fields, removed the
+redundant G/M exactness test, and merged the composed/role tests.
 
 **Budget reconciliation.** The original A3a work order proposed +305 total with
 no more than +185 enabling; the Metal-extension work order estimated +95–185
-enabling and +65–120 tests. Enabling is **32 above** its cap and the total is
-**95 above** the +305 proposal, while remaining within the +500 justification
-band. The correction was required by the trusted-admission review; correctness
-and the refusal matrix were not weakened to meet the earlier estimate. The
-scientific acceptance and retry/defect evidence do not relax exactness: only the
-existing five unwritten-byte exclusions remain.
+enabling and +65–120 tests. The final enabling is **+30 above** the +185 cap
+and the total is **+95 above** the +305 proposal, within the +500 justification
+band. The operator approved the pre-reconciliation **+401** measurement
+(**+218 enabling**, **+183 tests**) subject to final census reconciliation;
+this section reconciles the approval to the final **+400** (**+215 enabling**,
+**+185 tests**). The correction was required by the trusted-admission reviews;
+correctness and the refusal matrix were not weakened to meet the estimate. The
+scientific acceptance and retry/defect evidence do not relax exactness: only
+the existing five unwritten-byte exclusions remain.
 
-The source is at `bcba2c3a` (*feat/metal-function-observation*); the qualified
-documentation/candidate head is `232ed1c0`, and the final documentation-only
-head is recorded in the PR. The documentation commits add no maintained source.
+The source is at `c08800d9` (*feat/metal-function-observation*); later heads are
+documentation-only and add no maintained source.

@@ -436,13 +436,13 @@ G/M are established for the depth-state capability. A2b/A3b remain deferred.
    acquisition record and the A3a differential were approved for the L3 O/G
    scope in
    [knowledge/a2a-integration-authorization.md](knowledge/a2a-integration-authorization.md).
-   The Metal extension is covered by
+   The Metal extension is retrospectively accepted in
    [knowledge/metal-function-observation-authorization.md](knowledge/metal-function-observation-authorization.md).
 3. **Scientific acceptance and integration.** The authentic O/G result (L3) is
-   preserved. The complete O/G/M cycle reaches **L5** under the Metal
-   authorization; see
+   preserved. The complete O/G/M cycle reaches **L5**, accepted retrospectively
+   on 2026-12-11; see
    [A3a completion](#a3a-completion--first-autonomous-ogm-cycle-2026-12-10).
-   Integration of this branch remains an operator decision.
+   Final integration authorization remains pending.
 
 ### Pre-existing native flake
 
@@ -475,7 +475,7 @@ rerun passes.
 
 ## A3a completion — first autonomous O/G/M cycle (2026-12-10)
 
-**Acceptance level: L5.** The reconstructed `_GfxCreateDepthStencilState`
+**Acceptance level: L5 (operator-accepted retrospectively on 2026-12-11).** The reconstructed `_GfxCreateDepthStencilState`
 executed in authentic original, reconstructed-GL and exclusive-Metal EU4; all
 three clean correspondences are `exact`, a meaningful temporary reconstruction
 defect was detected as `divergent` in both Metal pairs, the restored artifact
@@ -484,7 +484,9 @@ re-established `exact`, and the approved validator returned an independent
 re-qualified; the operator's retrospective reconciliation is recorded in
 [knowledge/metal-function-observation-authorization.md](knowledge/metal-function-observation-authorization.md).
 The O/G L3 result is preserved; this section supersedes the A2a "Metal absent"
-limitation. Merging remains the operator's decision.
+limitation. The operator accepted the L5 result, trusted boundary, measured
+budget exception and two-window exception retrospectively; **final integration
+authorization remains pending**.
 
 ### Implementation
 
@@ -521,8 +523,8 @@ adding a second process-control or observation mechanism:
 | x86-64 and ARM64 native hosts | build and pass |
 | Exported Metal replacement identity | the dylib exports `eu4_metal_live_create_depth_stencil_state` and the `0x15e9d61` inventory row resolves to it |
 | Composed producer for O, G and M | real request construction, snapshot admission, Metal config/report retention, cold admission and comparison; M scope, report, role and configuration mutations are refused |
-| Corrected admission | clean O/G/M re-admitted and all seven dispositions reproduced from `bcba2c3a` (`verification-final/`) |
-| Python suite | 202 tests, 4 skipped, 0 failures |
+| Corrected admission | clean O/G/M re-admitted and all seven dispositions reproduced from `c08800d9` (`verification-x/`) |
+| Python suite | 201 tests, 4 skipped, 0 failures |
 | DSH integration | 13/13, including the three-mode dispatch and Metal-candidate refusal |
 | Development self-test | not substituted for independent qualification |
 
@@ -576,12 +578,12 @@ admission or initialization change, and was detected in both Metal pairs.
 ### Independent qualification
 
 `eu4_qualify` from the approved validator `951c4e45…` at the corrected clean
-candidate `232ed1c0…` (the qualified source revision; later documentation-only heads add no source) returned **verdict pass**, `independent: true`, 14/14 cases
-`exact`; receipt
-`$EU4_EVIDENCE_ROOT/qualification/dsh-final3-1796943973/qualification.json`
-(sha256 `79705501…`), retained in the campaign record as `qualification.json`.
-The earlier `bba84cda` receipt is retained separately. This is independent
-qualification, not the development self-test.
+candidate `c08800d9…` returned **verdict pass**, `independent: true`, 14/14
+cases `exact`; receipt
+`$EU4_EVIDENCE_ROOT/qualification/dsh-x-1796945961/qualification.json`
+(sha256 `d926a67a…`), retained in the campaign record as `qualification.json`.
+Earlier receipts are retained separately. This is independent qualification,
+not the development self-test.
 
 ### Retained evidence
 

@@ -20,35 +20,37 @@ for the trusted boundary, source growth or live campaign. Disabling individual
 tool-approval prompts is an operational setting, not scientific, budget or
 infrastructure approval.
 
-## Operator reconciliation
+## Operator decision (2026-12-11)
 
-The operator reviewed PR #357 (implementation `bba84cda`, documentation head
-`ccc77e5e`) and issued the W01–W06 corrective work order. That review is the
-retrospective reconciliation for the completed bounded work:
+The technical review of PR #357 (head `4f5715b3`) recommended retrospective
+approval. **A technical-review recommendation is not an operator decision.** On
+2026-12-11 the operator issued an explicit decision:
 
-1. **Scope and trusted boundary.** The `metal-live` function-observation
-   extension, its retained admission and the G/M comparison pair are accepted
-   retrospectively, conditional on W01–W06 being applied and re-verified. They
-   are now applied in `bcba2c3a`.
-2. **Source budget.** The measured implementation is **+401** maintained lines
-   (**+218 enabling**, **+183 tests**) against 49,830. The pre-correction
-   implementation was +327. The correction adds **+74** net after 56 lines of
-   consolidation, and enabling is 32 lines above the work order's +185 cap.
-   This is recorded as the final measured exception, not as prior approval of
-   the proposed +305 allocation; see
+1. **Scope and trusted boundary.** Retrospective acceptance of the bounded
+   `metal-live` function-observation extension is approved, subject to
+   completion and verification of the final localized corrections (X01–X04,
+   now applied in `c08800d9`).
+2. **Two-window campaign.** The documented two-window DSH campaign is accepted
+   as an operational exception within the original 45-minute absolute deadline.
+3. **Scientific acceptance.** The demonstrated **L5** result for the scoped
+   authentic O/G/M `_GfxCreateDepthStencilState` differential is accepted,
+   including the deliberate-defect experiment, restored agreement and
+   independent qualification.
+4. **Prior authorization.** The operator acknowledges that the original
+   implementation and campaign lacked recorded prior approval. This decision is
+   retrospective acceptance, not attribution of prior authorization.
+5. **Source budget.** The operator approved the measured implementation of
+   **+401** maintained lines (**+218 enabling**, **+183 tests**), subject to
+   final census reconciliation. The final reconciled census is **+400**
+   (**+215 enabling**, **+185 tests**): enabling is **+30** over the +185 cap
+   and total is **+95** over the +305 proposal. This record reconciles the
+   approval to the final +400 implementation; the arithmetic correction is in
    [budget.md](../budget.md#a3a-metal-function-observation-census).
-3. **Live campaign.** The two-window campaign is accepted as a documented
-   operational exception: both windows lie inside the original absolute
-   45-minute deadline (below), and all seven comparisons re-admit
-   independently. The campaign was not pre-authorized; the exception is
-   retrospective.
-4. **Independent qualification.** The corrected implementation is re-qualified
-   at the qualified source revision `232ed1c0` by the approved validator `951c4e45`: `pass`, independent,
-   14/14 `exact`. The earlier `bba84cda` qualification is retained.
+6. **Scope limit.** No additional reconstruction capabilities, infrastructure
+   expansion or relaxed acceptance criteria are authorized.
 
-This record does **not** claim prior authorization for the original execution,
-and it does not authorize a merge. The PR remains open for the operator's final
-decision.
+**Final integration authorization has not been granted.** Obtain it before
+merging into `redevelopment`. The PR remains open.
 
 ## Session chronology and W06
 
@@ -73,14 +75,20 @@ round rather than ending the turn.
 
 ## Applied corrections
 
+The W01–W06 corrections are at `bcba2c3a`; X01–X04 are at `c08800d9`.
+
 | Finding | Disposition |
 | --- | --- |
 | W01 narrow M scope | Trusted `metal-live` observation is refused unless the function is `_GfxCreateDepthStencilState`, RVA `0x15e9d61` and replacement `eu4_metal_live_create_depth_stencil_state`; the same predicate runs before launch and during retained admission. |
 | W02 duplicate report admission | The immediate and cold paths now use one retained admission; the confined report bytes are hashed, parsed and semantically evaluated once, and the shared `original_process.metal_report_identity` is reused. Diagnostic observations use the same applicable validation without becoming trusted evidence. |
 | W03 mode/role admission | The comparator admits exactly O/G, O/M and G/M with mode/tier agreement, without the candidate-evidence → `gl-live` fallback. The M request shape is checked before nested access. Duplicate G/M artifact verification is merged. |
 | W04 scoped evidence | The initialization report, installed dispatch, wrapper preconditions, observed return and retained effects remain the evidence combination; no continuous monitoring or second observer was added. |
-| W05 authorization/budget | This record; prior approval was absent and is not claimed. |
+| W05 authorization/budget | Prior approval was absent and is not claimed; the operator decision above is retrospective. |
 | W06 session split | Chronology above; no continuation mechanism added. |
+| X01 authorization record | This decision: prior approval absent; retrospective acceptance recorded; integration still pending. |
+| X02 request-shape refusal | Effective Metal request fields (configuration, environment, snapshot identity) are checked before nested access; missing/malformed fields refuse precisely. The shared effective-request derivation remains the submitted-shape authority. |
+| X03 redundant controls | Removed the standalone G/M exactness test now covered by the explicit pair matrix; removed the synthetic request/observation digests and path left by the deleted same-acquisition check. |
+| X04 mode controls | The parameterized effect controls now exercise O/G and O/M; the cold Metal scope matrix includes the incorrect RVA. |
 
 ## Not covered
 
