@@ -248,18 +248,12 @@ def main(debugger):
     launch.SetWorkingDirectory(os.path.dirname(spec["exe"]))
     invocation = max(1, int(spec.get("invocation", 1)))
     count = min(64, max(1, int(spec.get("count", 1))))
-    # Breakpoints are created before the launch: with asynchronous launch the
-    # process is already running when Launch returns. The original entry is
-    # known from the main image; a replacement is resolved only after the
-    # inserted module is loaded, at a gate on the executable's `main`, so no
-    # breakpoint ever writes into the patched entry.
-    if candidate:
-        breakpoint = target.BreakpointCreateByName(
-            "main", os.path.basename(spec["exe"]))
-    else:
-        breakpoint = target.BreakpointCreateByName(
-            spec["function"], os.path.basename(spec["exe"]))
-    observation["breakpoint_locations"] = breakpoint.GetNumLocations()
+    # The only breakpoint created before the launch is the post-load gate on
+    # the executable's `main`: the process is already running when an
+    # asynchronous Launch returns, but `main` runs after dyld has loaded every
+    # inserted module. The exact entry breakpoint is created at that stop.
+    gate = target.BreakpointCreateByName("main", os.path.basename(spec["exe"]))
+    observation["breakpoint_locations"] = gate.GetNumLocations()
     error = lldb.SBError()
     debugger.SetAsync(True)
     process = target.Launch(launch, error)
@@ -278,38 +272,43 @@ def main(debugger):
     captured = []
     try:
         executable = target.FindModule(lldb.SBFileSpec(spec["exe"]))
-        if executable.IsValid():
-            observation["image_base"] = executable.GetObjectFileHeaderAddress().GetLoadAddress(target)
-        image_base = observation.get("image_base")
+        image_base = (executable.GetObjectFileHeaderAddress().GetLoadAddress(target)
+                      if executable.IsValid() else 0)
+        if not image_base or image_base >= 2 ** 64 - 4096:
+            observation["status"] = "unknown-function"
+            observation["detail"] = "the loaded image base is absent"
+            return
+        observation["image_base"] = image_base
         deadline = spec.get("deadline_monotonic")
         if not isinstance(deadline, (int, float)):
             deadline = time.monotonic() + float(spec["timeout"])
-        thread = _wait_for_breakpoint(process, breakpoint, deadline)
+        if gate.GetNumLocations() == 0:
+            observation["status"] = "unknown-function"
+            observation["detail"] = "the post-load observation gate did not bind"
+            return
+        thread = _wait_for_breakpoint(process, gate, deadline)
+        if thread is None:
+            observation["status"] = "no-invocation"
+            return
         if candidate:
-            if thread is None or breakpoint.GetNumLocations() == 0:
-                observation["status"] = "unknown-function"
-                observation["detail"] = ("the post-load gate or the replacement "
-                                         "could not be resolved")
-                return
             module = target.FindModule(lldb.SBFileSpec(candidate["library"]))
             address = _resolved_symbol(target, module, candidate["symbol"])
             if not address:
                 observation["status"] = "unknown-function"
                 observation["detail"] = "the replacement entry could not be resolved"
                 return
-            breakpoint.SetEnabled(False)
             breakpoint = target.BreakpointCreateByAddress(address)
-            breakpoint.SetIgnoreCount(invocation - 1)
-            debugger.SetAsync(True)
-            process.Continue()
-            thread = _wait_for_breakpoint(process, breakpoint, deadline)
         else:
-            index = 1
-            while thread is not None and index < invocation:
-                index += 1
-                debugger.SetAsync(True)
-                process.Continue()
-                thread = _wait_for_breakpoint(process, breakpoint, deadline)
+            breakpoint = target.BreakpointCreateByAddress(image_base + int(spec["rva"], 16))
+        if breakpoint.GetNumLocations() == 0:
+            observation["status"] = "unknown-function"
+            observation["detail"] = "the declared entry address did not bind"
+            return
+        breakpoint.SetIgnoreCount(invocation - 1)
+        gate.SetEnabled(False)
+        debugger.SetAsync(True)
+        process.Continue()
+        thread = _wait_for_breakpoint(process, breakpoint, deadline)
         index = invocation
         while thread is not None and len(captured) < count:
             record = _capture(debugger, spec, process, target, thread, deadline, error,

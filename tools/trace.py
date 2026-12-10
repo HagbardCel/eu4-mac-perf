@@ -386,8 +386,14 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     function = record.get("function") or {}
     candidate = candidate_binding(request)
     expected_frame = candidate["symbol"] if candidate else request["function"]
+
+    def same_symbol(observed, expected):
+        # LLDB reports a Mach-O symbol without its leading underscore.
+        return (isinstance(observed, str) and isinstance(expected, str)
+                and observed.lstrip("_") == expected.lstrip("_"))
+
     observed_frame = function.get("symbol_name") or function.get("frame")
-    if observed_frame != expected_frame:
+    if not same_symbol(observed_frame, expected_frame):
         raise TraceError("the observed frame is not the declared function")
     if function.get("entry_rva") != request["rva"]:
         raise TraceError("the observation does not describe the declared RVA")
