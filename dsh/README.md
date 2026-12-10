@@ -45,6 +45,15 @@ python3.14 dsh/run.py \
 ```
 
 `--minutes` is 1..120 and defaults to 120. `--port 0` selects an available port.
+
+For one native autonomous task, add `--headless "<task>"`. The launcher boots
+the shipped `headless` profile with the tracked
+`dsh/profile/cordis.headless.patch.yml` overlay and the same admission, locks,
+binding, deadline, plugin and checkpoint path; it changes to the candidate
+workspace and passes the task as the first user message. The agent creates a
+goal through the native goal tool. The provider credential must be present in
+the launch environment, as for the web profile.
+
 The launcher refuses to start unless:
 
 - the candidate is a clean, registered linked worktree on a named branch;
@@ -54,8 +63,9 @@ The launcher refuses to start unless:
   Git metadata are not inside writable temporary storage;
 - trusted components are not inside the candidate, and the candidate is not
   inside the integration checkout or validator;
-- the profile is provisioned from the tracked patch and `@eu4/dsh` resolves to
-  this checkout;
+- the web profile is provisioned from the tracked patch and `@eu4/dsh`
+  resolves to this checkout, or the headless overlay binds this checkout's
+  plugin and the shipped headless services;
 - the composed profile enables the native goal, goal driver, sandbox and EU4
   rows, disables scheduling, terminals and extra workspace roots, and selects
   the confined `workspace-write`/`never` permission preset;
@@ -93,8 +103,11 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 | `eu4_capture` | `tools.capture acquire` | trusted integration checkout |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout |
 
-Each tool maps model arguments to an argument array and spawns the Python
-module through DSH's subprocess service; there is no Python tool dispatcher.
+The bounded session guard admits only foreground scientific and development
+tools, including `eu4_capture` and `eu4_trace`; background jobs and unconfined
+tools are refused. Each tool maps model arguments to an argument array and
+spawns the Python module through DSH's subprocess service; there is no Python
+tool dispatcher.
 Every model-supplied path is interpreted relative to the bound candidate
 workspace. Admission refuses absolute paths, escaping paths and symlink targets
 outside the workspace. An absent output is checked through its nearest existing
@@ -172,8 +185,22 @@ mutable build output. It retains `submitted-request.json`, the effective
 submitted and effective request digests to the snapshot. The existing config,
 report, launch receipt and cold verifier therefore bind the effective request;
 replacing the build output with a later candidate does not invalidate an
-earlier retained acquisition. `gl` acquisitions keep the existing layout and
-the pinned original observer.
+earlier retained acquisition. The artifact-admission record also retains the
+candidate workspace, HEAD and dirty state as **unverified source context**;
+these fields do not prove that the artifact was compiled from that source.
+Only system and framework Mach-O dependencies are admitted; a candidate-owned
+dynamic dependency is refused. Cold verification checks the submitted and
+effective request digests, the retained snapshot and the admission record, and
+acquisitions that predate the record remain valid. `gl` acquisitions keep the
+existing layout and the pinned original observer.
+
+For a checkpoint acquisition with prepared programs, the worker first admits
+the association root (under the candidate `.build` or retained `research/`) and
+its observation report. When the association is candidate-mutable it retains
+the association, program documents and referenced MSL files under
+`artifacts/prepared-programs/`, preserving their relative paths and document
+digests; a closure already under retained `research/` is reused. The effective
+request names the retained closure and the existing closure verifier checks it.
 
 The worker acquires the host-wide lease, checks the established BetterDisplay,
 and invokes the existing direct owner. It refuses an unqualified display
@@ -225,10 +252,11 @@ Reconnecting to an existing session is not a new authorisation window.
 ## Honest limits
 
 - Live original and candidate acquisitions run only within an
-  operator-authorized bounded session. The candidate snapshot gives a
-  reproducible per-run identity and cooperative containment; it does not prove
-  that the artifact was built from a recorded commit. Profiling, agent
-  delegation and automatic promotion remain outside this integration.
+  operator-authorized bounded session. The candidate snapshot and retained
+  closure give a reproducible per-run identity and cooperative containment;
+  they do not prove that the artifact was built from a recorded commit.
+  Profiling, agent delegation and automatic promotion remain outside this
+  integration.
 - Workers deliberately detached beyond DSH's process-group observation, or
   killed by an unconditional `SIGKILL`, are outside the cancellation guarantee.
 - `workspace-write` restricts writes; it is not a filesystem-read boundary.

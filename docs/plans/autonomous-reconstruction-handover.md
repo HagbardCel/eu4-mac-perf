@@ -93,10 +93,14 @@ Negative controls: mutation between admission and use; unauthorized mode;
 escaping the admitted roots; candidate evidence misclassified as original.
 
 **Status (2026-12-10).** Implemented and accepted in one bounded native DSH
-session: original GL acquisition, candidate A, diagnostic change, candidate B,
-distinct admitted snapshots, retained-A cold verification and clean settlement.
-The operator binding is `--live-candidate-metal`; per-run snapshot, effective
-request and provenance behaviour are documented in
+session through the maintained `--headless` route: original GL acquisition,
+candidate A, diagnostic change, candidate B, distinct admitted snapshots,
+retained-A cold verification and clean settlement. The final corrective pass
+also retains or reuses prepared-association closures per run, cold-verifies the
+submitted/effective admission pair, records unverified source context, admits
+only system/framework executable dependencies, and protects the retained
+research destination. The operator binding is `--live-candidate-metal`; per-run
+snapshot, closure, effective request and provenance behaviour are documented in
 [dsh/README.md](../../dsh/README.md#scientific-tools). The acceptance record is
 in [status.md](../status.md#a1-autonomous-live-execution).
 

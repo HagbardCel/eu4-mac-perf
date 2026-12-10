@@ -232,7 +232,8 @@ groups = {
                               "renderer/draw_semantics.h", "renderer/sha256.h"),
     "build": lambda p: p in ("CMakeLists.txt", "dsh/provision.sh",
                              "dsh/plugin/package.json",
-                             "dsh/profile/cordis.patch.yml"),
+                             "dsh/profile/cordis.patch.yml",
+                             "dsh/profile/cordis.headless.patch.yml"),
     "tests": lambda p: p.startswith("tests/") or p.startswith("dsh/plugin/tests/"),
     "live": lambda p: p.startswith("renderer/live/"),
 }
@@ -910,25 +911,34 @@ documentation only, and this section is outside the census.
 ## A1 autonomous live execution census
 
 Measured against the integrated A0 baseline `9624726c` (46,624) with the
-unchanged grouped census. A1 changes only the live admission path and its
-controls; documentation is outside the census.
+unchanged grouped census; the headless overlay is assigned to build and
+configuration. Documentation is outside the census.
 
-| Responsibility | Baseline | A1 | Change |
-| --- | ---: | ---: | ---: |
-| Acquisition, adapters and replay (`tools/capture.py`) | 6,025 | 6,073 | +48 |
-| Native agent integration (`dsh/run.py`, `dsh/plugin/tools.js`) | 1,036 | 1,061 | +25 |
-| Tests (`tests/test_live.py`, `tests/test_launcher.py`, `dsh/plugin/tests/integration.test.js`) | 11,805 | 11,941 | +136 |
-| **Maintained total** | **46,624** | **46,833** | **+209** |
+| Responsibility | A0 baseline | A1 initial | R01–R10 final | Net vs A0 |
+| --- | ---: | ---: | ---: | ---: |
+| Acquisition, adapters and replay (`tools/capture.py`) | 6,025 | 6,073 | 6,311 | +286 |
+| Native agent integration (`dsh/run.py`, `dsh/plugin/tools.js`, `session.js`) | 1,036 | 1,061 | 1,098 | +62 |
+| Build and configuration (`dsh/profile/cordis.headless.patch.yml`) | 201 | 201 | 244 | +43 |
+| Tests (`tests/test_live.py`, `test_launcher.py`, `support.py`, DSH integration) | 11,805 | 11,941 | 12,174 | +369 |
+| **Maintained total** | **46,624** | **46,833** | **47,384** | **+760** |
 
-Enabling growth is **+73**, below the +120..+250 provisional A1 range and
-the 200-line approval threshold; tests are **+136**, and net is **+209**, nine
-above the work order's preferred 200-line target. The excess is the
-table-driven stale, escape, missing, directory and snapshot-identity controls
-(A1-T03..T06, T11), not additional production behaviour. No launch-prologue
-consolidation was performed: `_run_monitored` already owns the shared lifecycle,
-and the remaining `run_capture`/`run_metal_live` prologue difference is the
-request/config and completion policy rather than duplicated code. The
-disposable acceptance candidate's source changes are not included.
+The A1 initial pass added **+209** net (**+73** enabling, **+136** tests). The
+R01–R10 corrective pass added **+551** net (**+318** enabling, **+233** tests):
+prepared-association retention, cold admission verification, source-state
+context, dependency admission, the tracked headless route and the required
+negative controls. Final A1 growth is **+760** net (**+391** enabling, **+369**
+tests), above the preferred 200-line target and above the 200-line enabling
+approval threshold.
+
+**Authorization.** The operator's corrective review R01–R10 (2026-12-10)
+explicitly authorized this pass, including the trusted admission boundary, the
+native headless launch route and the measured source growth; it imposed no
+fixed LOC cap and directed that useful controls not be removed to meet the
+earlier preferred target. The E.3a exception remains separate and outstanding.
+No launch-prologue consolidation was performed: `_run_monitored` already owns
+the lifecycle, and the remaining `run_capture`/`run_metal_live` prologue is
+request/config and completion policy. The disposable acceptance candidate's
+source changes are not included.
 
 ### Separate measurements (do not conflate)
 
@@ -962,9 +972,10 @@ qualified OpenGL reference is a retirement candidate.
 | Duplicated capture/Metal-live launch prologue | `tools/original_process.py` `run_capture` vs `run_metal_live` | Not a saving after A1 review: the shared `_run_monitored` already owns the lifecycle; the remaining prologue is request/config and completion policy | 0 (reviewed in A1) | — | Existing process-owner controls |
 | Stale U09 status sentence | `docs/status.md` U09 | Documentation correction | 0 | A0 (done) | Documentation review |
 
-The total identified contraction is **24–33 LOC of potential saving, of which
-only the six-line dead accessor is directly measured**; the state-offset and
-launch-prologue figures are provisional. None has been implemented during A0.
+The total identified contraction is **14–18 LOC of potential saving, of which
+only the six-line dead accessor is directly measured**; the state-offset figure
+is provisional. A1 reviewed the launch prologue and found no genuine
+duplication, so it contributes no saving. None has been implemented during A0.
 
 **Not savings:** the JS `OPERATIONS` list in `dsh/plugin/tools.js` and the
 Python CLI choices in `tools/research.py` are separate interfaces in different
@@ -988,8 +999,8 @@ implementations across a trust boundary, not duplication.
 
 ### Priority
 
-- **Implemented in A1 (offline-verified; authentic acceptance outstanding):**
-  per-run candidate admission with an immutable snapshot.
+- **Implemented and accepted in A1:** per-run candidate admission with an
+  immutable snapshot and a retained prepared-association closure.
 - **Required before live OpenGL reconstruction:** the minimal CPU-side live
   replacement (A2a) and its function differential (A3a); trusted correspondence
   admission (A3).
