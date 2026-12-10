@@ -31,7 +31,7 @@ CLIs; there are no separate `eu4_*` binaries.
 | `eu4_capture` | original-live and Metal-live candidate | per-run artifact closure (A1) |
 | `eu4_qualify` | independent regression corpus | not a live correspondence authority (A3) |
 | `eu4_trace` | original-live and candidate-live | observes an installed replacement (A3a) |
-| `eu4_live_compare` | two retained traces | minimal A3a differential; trusted contract, no correspondence evidence yet |
+| `eu4_live_compare` | two retained traces | minimal A3a differential; authentic O/G correspondence established (L3), Metal absent |
 | `eu4_function_compare` | two functions | development diagnostic; not the trusted owner |
 
 `eu4_capture` has been dispatched through the bounded native session (A1).
@@ -163,22 +163,22 @@ can be compared without a draw submission. `_GfxSetViewPort`/`_GfxClear` are
 candidates only when the smallest required A2b/A3b part is pulled forward.
 These are candidates, not claims of existing equivalence.
 
-**Status (2026-12-10).** A2a is implemented and built, not executed in EU4.
+**Status (2026-12-10).** A2a is implemented and has executed in authentic EU4.
 `libeu4-gl-live.dylib` installs `_GfxCreateDepthStencilState` through the
 existing patcher, links no renderer, is inert without the operator-admitted
-executable digest and terminates on any failed precondition. The corrective pass
-consolidated candidate admission into one shared owner (`tools/candidate.py`)
-and the launch envelope into one owner (`tools/live_session.py`), both used by
-rendering capture and function observation. Reaching L1 needs only an authorized
-session. No O/G correspondence, replacement-execution or deliberate-defect
-evidence exists yet, so acceptance was **L0**. One operator-authorized bounded
-session then executed the authentic O/G differential: the reconstructed entry
-ran in authentic EU4, the clean candidate matched the original exactly, a
+executable digest and terminates on any failed precondition. The corrective
+passes consolidated candidate admission into one shared owner
+(`tools/candidate.py`) and the launch envelope into one owner
+(`tools/live_session.py`), both used by rendering capture and function
+observation. One operator-authorized bounded session then executed the authentic
+O/G differential: the reconstructed entry ran in authentic EU4 (dispatch to the
+admitted snapshot observed), the clean candidate matched the original exactly, a
 deliberate conversion defect was detected as `divergent`, and the restored
-candidate matched exactly again (acceptance **L3**). The Metal observation path
-is still absent. The change is **+2,057** maintained lines (**+1,037** enabling,
-**+1,020** tests and controls) against 47,622, and its trusted
-observation-admission extension is still unapproved; see
+candidate matched exactly again (acceptance **L3**; retained record
+`research/a2a-authentic-20261210/`). The Metal observation path is still absent,
+so L4/L5 and the complete O/G/M cycle remain open. The change is **+2,230**
+maintained lines (**+1,105** enabling, **+1,125** tests and controls) against
+47,622, and its trusted observation-admission extension is still unapproved; see
 [status.md](../status.md#a2a-minimal-live-reconstructed-opengl-2026-12-10) and
 [budget.md](../budget.md#a2a-live-reconstructed-opengl-census). Metal observation
 is a stated prerequisite rather than an implemented mode. A2b is unchanged and

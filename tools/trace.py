@@ -128,8 +128,12 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
     try:
         with live_session.bounded(binding, root=root,
                                   terminated=lambda: state["settled"]) as session:
+            remaining, deadline = live_session.budget(session["deadline"],
+                                                      session["limit"])
+            if remaining < 15:
+                raise TraceError("the bounded session closed before preparation")
             selectors = {"function": function, "rva": rva, "registers": registers,
-                         "memory": memory, "timeout": session["limit"],
+                         "memory": memory, "timeout": round(remaining, 3),
                          "invocation": max(1, int(invocation)),
                          "count": min(64, max(1, int(count)))}
             if mode == "gl-live":
@@ -157,19 +161,19 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             else:
                 effective = {**session["launch_request"], **selectors}
                 effective_bytes = _request_bytes(effective)
-            deadline = min(session["deadline"],
-                           time.monotonic() + session["limit"])
-            if deadline - time.monotonic() < 15:
-                raise TraceError("the bounded session closed before launch")
+            remaining, deadline = live_session.budget(session["deadline"],
+                                                      session["limit"])
+            if remaining < 15:
+                raise TraceError("the bounded session closed during preparation")
             try:
                 observation, request, destination = original_process.run(
-                    SCRIPT, effective, exe=exe, timeout=session["limit"],
-                    out=native, deadline=deadline)
+                    SCRIPT, effective, exe=exe, timeout=remaining,
+                    out=native, deadline=deadline,
+                    lease_fds=session["lease_fds"])
             finally:
-                lifecycle = _document(native / "lifecycle.json")
-                state["started"] = bool(lifecycle and lifecycle.get("launch_possible")
-                                        and not lifecycle.get("launch_failed"))
-                state["settled"] = _settled(lifecycle) if state["started"] else True
+                _settlement(native, state)
+            if not state["started"]:
+                raise TraceError("the launch did not start")
             if not state["settled"]:
                 raise TraceError(
                     "the original process could not be verified as settled")
@@ -177,7 +181,10 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 raise TraceError("the executed request is not the retained effective request")
         if trusted:
             _retain_acquisition(root, mode)
-        admitted = _admit(observation, request, root)
+            # The trusted boundary is the same admission cold comparison uses.
+            admitted = admit_acquisition(root)["observation"]
+        else:
+            admitted = _admit(observation, request, root)
         admitted["acquisition"] = str(root)
         return admitted
     except (live_session.SessionError, original_process.LaunchError,
@@ -197,6 +204,27 @@ def _document(path: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return document if isinstance(document, dict) else None
+
+
+def _settlement(native: Path, state: dict) -> None:
+    """Classify the owner's settlement from the authoritative receipts.
+
+    A missing lifecycle receipt after an attempted launch is not proof that no
+    process ran: it is unestablished settlement, which preserves the evidence
+    and forbids settings restoration.
+    """
+    lifecycle = _document(native / "lifecycle.json")
+    if lifecycle is not None:
+        launched = (lifecycle.get("launch_possible") is True
+                    and lifecycle.get("launch_failed") is False)
+        state["started"] = launched
+        state["settled"] = _settled(lifecycle) if launched else True
+    elif (native / "game.pid").is_file():
+        state["started"] = True
+        state["settled"] = False
+    else:
+        state["started"] = False
+        state["settled"] = True
 
 
 def _settled(lifecycle: dict | None) -> bool:
@@ -350,7 +378,8 @@ def admit_acquisition(directory: Path | str) -> dict:
         problems.append("the acquisition did not establish display restoration")
     if problems:
         raise TraceError(", ".join(problems))
-    return {"observation": _admit(observation, request, directory),
+    return {"observation": _admit(observation, request, directory,
+                                  verified_artifact=True),
             "request": request, "record": record, "path": str(directory)}
 
 
@@ -501,8 +530,14 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     return record
 
 
-def _admit_provenance(observation: dict, request: dict, root: Path) -> None:
-    """Original and candidate evidence never substitute for one another."""
+def _admit_provenance(observation: dict, request: dict, root: Path,
+                      verified_artifact: bool) -> None:
+    """Original and candidate evidence never substitute for one another.
+
+    When trusted acquisition admission already established the artifact
+    identity through the shared candidate owner, only the trace-specific
+    artifact-to-module relationship is re-checked here.
+    """
     candidate = candidate_binding(request)
     tier = observation.get("evidence_tier")
     if candidate is None:
@@ -514,13 +549,15 @@ def _admit_provenance(observation: dict, request: dict, root: Path) -> None:
     if not isinstance(candidate.get("symbol"), str) or not candidate["symbol"]:
         raise TraceError("the candidate binding is incomplete")
     retained = Path(str(candidate["library"]))
-    artifacts_root = (Path(root) / "artifacts").resolve()
     try:
         retained = retained.resolve(strict=True)
     except OSError as error:
         raise TraceError(f"the retained candidate artifact is unavailable: {error}") from None
-    if artifacts_root not in retained.parents or sha256_file(retained) != candidate["sha256"]:
-        raise TraceError("the retained candidate artifact is not the admitted snapshot")
+    if not verified_artifact:
+        artifacts_root = (Path(root) / "artifacts").resolve()
+        if (artifacts_root not in retained.parents
+                or sha256_file(retained) != candidate["sha256"]):
+            raise TraceError("the retained candidate artifact is not the admitted snapshot")
     if original_process._library_uuid(retained) != candidate.get("uuid"):
         raise TraceError("the retained artifact is not the observed module")
 
@@ -567,7 +604,7 @@ def _admit_display(record: dict, request: dict) -> None:
 
 
 def _admit(observation: dict, request: dict, destination: Path,
-           selected: int | None = None) -> dict:
+           selected: int | None = None, verified_artifact: bool = False) -> dict:
     names = [selector["name"] for selector in request["memory"]]
     if len(names) != len(set(names)):
         raise TraceError("the trace declares duplicate memory selector identities")
@@ -579,7 +616,7 @@ def _admit(observation: dict, request: dict, destination: Path,
         raise TraceError("trace observation does not name the requested executable")
     if observation.get("schema") != "native-function-observation/v3":
         raise TraceError("the trace observation schema is not supported")
-    _admit_provenance(observation, request, destination)
+    _admit_provenance(observation, request, destination, verified_artifact)
     if status in ("incomplete", "no-invocation", "unknown-function",
                   "launch-failed"):
         return observation

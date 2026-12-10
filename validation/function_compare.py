@@ -21,6 +21,8 @@ from pathlib import Path
 
 from tools.evidence import admit_output, sha256_bytes
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 PINNED_SCENARIOS_SHA256 = "c67f45ab6ec0116094673798175cc361833eed3b7f7131d838c8bbc95971dd88"
 PINNED_REFERENCE_SHA256 = "34b273977eddbbc658399d4515794887515dbf2d4957c148e9b29feb6d0df24e"
 
@@ -635,6 +637,18 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
     return _disposition(findings, "divergent" if findings else "exact")
 
 
+def _revision() -> str | None:
+    """The trusted checkout revision that produced this disposition, if known."""
+    try:
+        completed = subprocess.run(
+            ["/usr/bin/git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    value = completed.stdout.strip()
+    return value if completed.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", value) else None
+
+
 def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     """Compare two retained acquisitions through their trusted acquisition admission."""
     from tools import trace
@@ -654,6 +668,7 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     result["identity"] = {
         "format": 1,
         "comparator": "validation/function_compare.py",
+        "comparator_revision": _revision(),
         "reference": {"acquisition": first["path"],
                       "request_sha256": first["record"].get("request_sha256"),
                       "observation_sha256": first["record"].get("observation_sha256")},

@@ -882,7 +882,8 @@ def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:
 
 
 def run(script: Path, request: dict, *, exe: Path, timeout: float,
-        out: Path, deadline: float | None = None) -> tuple[dict, dict, Path]:
+        out: Path, deadline: float | None = None,
+        lease_fds: tuple[int, ...] = ()) -> tuple[dict, dict, Path]:
     """Run one LLDB script under the single deadline and unconditional owner.
 
     ``deadline`` is an absolute monotonic bound for the whole operation when the
@@ -923,7 +924,8 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
             try:
                 completed = process.run(
                     command, timeout=budget,
-                    cwd=str(Path(exe).resolve().parent), env=environment)
+                    cwd=str(Path(exe).resolve().parent), env=environment,
+                    pass_fds=lease_fds)
             except TimeoutError:
                 timed_out = True
                 failure = "LLDB exceeded the bounded trace budget"

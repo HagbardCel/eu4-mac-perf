@@ -327,9 +327,11 @@ def main(debugger):
         try:
             result = process.Kill()
             state = process.GetState()
+            # A detached process is not necessarily terminated; only an exited
+            # or killed debuggee establishes it here. Otherwise the process
+            # owner's PID-based emergency settlement decides.
             killed = ((result is None or result.Success()) and
-                      state in (lldb.eStateExited, lldb.eStateKilled,
-                                lldb.eStateDetached))
+                      state in (lldb.eStateExited, lldb.eStateKilled))
         except Exception:
             killed = False
         observation["killed"] = killed

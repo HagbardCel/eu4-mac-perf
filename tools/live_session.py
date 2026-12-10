@@ -23,8 +23,19 @@ class SessionError(RuntimeError):
     """The bounded launch conditions are not established."""
 
 
+def budget(deadline: float, limit: float) -> tuple[float, float]:
+    """The remaining experiment seconds and its absolute monotonic deadline.
+
+    The operator session deadline is wall-clock; the execution owners use the
+    monotonic clock, so the remaining session time is converted once here. The
+    experiment never outlives the session.
+    """
+    remaining = min(float(limit), float(deadline) - time.time())
+    return remaining, time.monotonic() + max(0.0, remaining)
+
+
 def _close_to(deadline: float, limit: float, reserve: float) -> bool:
-    return min(limit, deadline - time.time()) < reserve
+    return budget(deadline, limit)[0] < reserve
 
 
 @contextmanager

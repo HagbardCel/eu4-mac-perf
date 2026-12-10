@@ -6,6 +6,7 @@ exercise the request validation and result admission with a fake LLDB process.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -602,7 +603,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
           mock.patch.object(trace, "TARGET", target),
           mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
           mock.patch.object(trace, "evidence_root", return_value=evidence),
-          patch or mock.patch.object(trace, "_document", return_value=None)):
+          patch or contextlib.nullcontext()):
         return trace.observe(
             operator, "_GfxCreateDepthStencilState", "0x15e9d61",
             registers=["rdi", "rsi", "rax"],
@@ -734,6 +735,110 @@ class ProducerVerifierTests(unittest.TestCase):
                     (root / "acquisition.json").write_text(json.dumps(record))
                 result = compare_acquisitions(original, candidate, evidence)
                 self.assertNotIn(result["disposition"], ("exact", "divergent"), result)
+
+    def test_the_session_deadline_bounds_the_experiment(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        root = support.scratch(self, prefix="trace-producer-",
+                               base=support.REPO_ROOT / ".build").resolve()
+        (evidence / "research").mkdir(parents=True, exist_ok=True)
+        exe, lib = root / "eu4", root / "lib.dylib"
+        exe.write_bytes(b"pinned")
+        lib.write_bytes(b"library")
+        records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
+                   for name, path in (("exe", exe), ("lib", lib))}
+        operator, target, _primary, alternate, _display, _lease, automation = (
+            support.operator_fixture(root, records["exe"], records["lib"]))
+        operator["deadline"] = time.time() + 20
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+
+        def spawn(command, **options):
+            if Path(command[0]).name != "lldb":
+                return subprocess.CompletedProcess(command, 1, "", "")
+            spec = json.loads(Path(options["env"]["EU4_TRACE_SPEC"]).read_text())
+            document = simulated_observation(spec)
+            document["pid"] = dead.pid
+            Path(spec["out"]).write_text(json.dumps(document))
+            Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with (mock.patch.dict(sys.modules, {"automation": automation}),
+              mock.patch.object(trace.original_process, "TARGET", target),
+              mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
+              mock.patch.object(trace.original_process, "_library_uuid",
+                                return_value=MODULE_UUID),
+              mock.patch.object(trace.original_process.process, "run", side_effect=spawn),
+              mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
+              mock.patch.object(trace, "evidence_root", return_value=evidence),
+              mock.patch.object(trace, "TARGET", target)):
+            observation = trace.observe(
+                operator, "_GfxCreateDepthStencilState", "0x15e9d61",
+                registers=["rdi", "rsi", "rax"],
+                memory=[{"name": "description", "source": "rsi", "offset": 0,
+                         "size": 0x28, "indirection": False, "phase": "both"},
+                        {"name": "object", "source": "rax", "offset": 0,
+                         "size": 0x4C, "indirection": False, "phase": "exit"}],
+                mode="gl")
+        acquisition = Path(observation["acquisition"])
+        lifecycle = json.loads((acquisition / "native/lifecycle.json").read_text())
+        self.assertLessEqual(lifecycle["deadline_s"], 21)
+        request = json.loads((acquisition / "native/request.json").read_text())
+        self.assertLessEqual(request["timeout"], 21,
+                             "the experiment limit must not exceed the session budget")
+
+    def test_a_closed_session_is_refused_before_preparation(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        researched = evidence / "research"
+        researched.mkdir(parents=True, exist_ok=True)
+        root = support.scratch(self, prefix="trace-producer-",
+                               base=support.REPO_ROOT / ".build").resolve()
+        exe, lib = root / "eu4", root / "lib.dylib"
+        exe.write_bytes(b"pinned")
+        lib.write_bytes(b"library")
+        records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
+                   for name, path in (("exe", exe), ("lib", lib))}
+        operator, target, _primary, alternate, _display, _lease, automation = (
+            support.operator_fixture(root, records["exe"], records["lib"]))
+        operator["deadline"] = time.time() + 5
+        with (mock.patch.dict(sys.modules, {"automation": automation}),
+              mock.patch.object(trace.original_process, "TARGET", target),
+              mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
+              mock.patch.object(trace.original_process, "_library_uuid",
+                                return_value=MODULE_UUID),
+              mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
+              mock.patch.object(trace, "evidence_root", return_value=evidence)):
+            with self.assertRaisesRegex(trace.TraceError, "closed"):
+                trace.observe(operator, "f", "0x15e9d61", registers=["rdi"],
+                              memory=[{"name": "description", "source": "rsi",
+                                       "offset": 0, "size": 0x28,
+                                       "indirection": False, "phase": "both"}],
+                              mode="gl")
+        self.assertEqual(list(researched.iterdir()), [])
+
+    def test_a_missing_lifecycle_receipt_after_launch_preserves_evidence(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        researched = evidence / "research"
+        researched.mkdir(parents=True, exist_ok=True)
+        with self.assertRaisesRegex(trace.TraceError, "verified as settled"):
+            self.produce(mode="gl", evidence=evidence,
+                         patch=mock.patch.object(trace, "_document", return_value=None))
+        retained = list(researched.iterdir())
+        self.assertEqual(len(retained), 1)
+        self.assertTrue((retained[0] / "native/game.pid").is_file())
+        self.assertFalse((retained[0] / "acquisition.json").exists())
+
+    def test_budget_converts_the_wall_clock_session_into_a_monotonic_deadline(self):
+        from tools import live_session
+        now = time.monotonic()
+        remaining, deadline = live_session.budget(time.time() + 20, 120)
+        self.assertLessEqual(remaining, 20.5)
+        self.assertGreaterEqual(remaining, 19)
+        self.assertGreaterEqual(deadline, now + 19)
+        self.assertLessEqual(deadline, now + 21)
+        self.assertLess(live_session.budget(time.time() - 5, 120)[0], 0)
 
     def test_a_pre_launch_failure_retains_nothing(self):
         evidence = support.scratch(self, prefix="trace-evidence-",

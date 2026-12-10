@@ -254,7 +254,9 @@ artifact `libeu4-gl-live.dylib` links the shared patcher, the shared
 
 The depth-state constructor is reached by authentic `CGraphics::InitGfx`
 (`0x149aed1`, return `0x149aed6`) before any rendering submission, so O, G and M
-reach the same entry during start-up. Its consequential effects are CPU-side:
+reach the same entry during start-up; O and G have been observed there, while M
+reachability is an expectation from the same startup path, not an authentic
+function-level observation. Its consequential effects are CPU-side:
 the object it returns is consumed by the original `_GfxSetDepthStencilState`
 and released by the original `_GfxDestroyDepthStencilState` (a null-safe tail
 jump to libc++ `operator delete`). The verified original body allocates `0x4c`
@@ -317,7 +319,7 @@ excluded or normalized.
 | Native host controls | 248 checks / 0 failures (x86-64) and 244 / 0 (ARM64), including `reconstructed_gl_entry` |
 | Native LLDB observer controls | the real observer against a native host: replacement breakpoint, dispatch, exit-phase object and admission in Release **and** Debug builds; original-mode observation |
 | Composed offline acquisition | the real producer for O and G, the real retained admission and the real comparator over the unmodified retained output: `exact`; a mutated effect is `divergent`, a null candidate return `divergent`, a missing effect payload `incomplete` |
-| Python suite | 192 tests, 4 skipped, 0 failures |
+| Python suite | 196 tests, 4 skipped, 0 failures |
 | DSH integration | 12/12, including the composed O → G → comparison dispatch and the session guard |
 | Development qualification self-test | 14/14 cases `exact`; aggregate `fail` by design (not independent) |
 | Cold verification | `dsh-capture-464bn285`, `dsh-metal-08_85t3f`, `dsh-metal-cx8lb8rf` all `ok` |
@@ -352,6 +354,17 @@ report is summarized here; the acquisitions are retained under
 | Deliberate defect | `compare_function` in `renderer/engine/gfx_state.cpp` returned `kGLAlways`; artifact `242b3a69…`; acquisition `dsh-trace-3a7q0fm6`; differential **`divergent`**: consequential object byte `0x04` `0x03`→`0x07` (depth comparison `0x203`→`0x207`) |
 | Restore | defect reverted, artifact byte-identical to `79aab6b4…`; acquisition `dsh-trace-n1fxig0k`; differential **`exact`** |
 
+Exact identities (full digests, source contexts, the session's launch command
+and the cold re-comparisons) are retained in
+`$EU4_EVIDENCE_ROOT/research/a2a-authentic-20261210/` (`identities.json`,
+`launch-command.txt`, `session.jsonl`, `verification/`). The session ran the
+trusted integration checkout at `37fde05f2a201919cf2e0dc6aa31e7a87b69136f`
+with the candidate worktree at the same commit; the clean and restored G
+artifact is
+`79aab6b4be5c5e6d2bf0b6a63770abfc0ebef92d0735fb85e305b017ebd111d2` and the
+deliberately defective artifact is
+`242b3a6975ee63f9b86fc6e8c03b6a387ad3d13b0343d90a5955502b4c524ecb`.
+
 Cold re-verification from the trusted integration checkout reproduces
 `exact` / `divergent` / `exact` over the retained acquisitions. All four
 successful acquisitions record captured observations, verified termination,
@@ -377,6 +390,17 @@ per-experiment budget on a cold start; the identical request succeeded on
 retry. A cold first run should therefore be expected to be retried, or the
 session limit should be used in full.
 
+**Localized corrective pass (T01–T07).** The session deadline is now converted
+from wall-clock to the monotonic domain through one shared remaining-budget
+calculation; a missing lifecycle receipt after an attempted launch is
+unestablished settlement that preserves the evidence and forbids restoration;
+the launch lease descriptors are inherited by the LLDB process; debugger
+detachment no longer counts as termination; the trusted acquisition boundary is
+`admit_acquisition` itself; the artifact identity is verified once through the
+shared owner; and the differential records the comparator revision. Controls
+cover a session budget shorter than the experiment limit, a closed session, a
+missing lifecycle receipt after launch, and the budget conversion.
+
 ### Deferred scope
 
 Metal-live **function observation** is not implemented. The `eu4_trace` mode
@@ -388,9 +412,9 @@ are unchanged and deferred.
 
 ### Outstanding approvals
 
-1. **Source budget.** The change adds **+2,057** maintained lines against the
-   47,622 baseline (**49,679**): **+1,037** enabling and **+1,020** tests and
-   controls. The consolidation is roughly line-neutral (the shared candidate
+1. **Source budget.** The change adds **+2,230** maintained lines against the
+   47,622 baseline (**49,852**): **+1,105** enabling and **+1,125** tests and
+   controls (the final localized corrective pass is included). The consolidation is roughly line-neutral (the shared candidate
    owner and launch envelope replace capture's own copies: `tools/capture.py`
    −181, `tools/candidate.py` +224, `tools/live_session.py` +87). No approval is
    recorded; see
@@ -423,6 +447,10 @@ rerun passes.
   native controls prove the mechanism, not the startup order).
 - Display placement is verified before launch and observed at the deferred
   invocation stop; it is not continuously monitored for the whole process.
+- The launch lease descriptors are inherited by the LLDB process through the
+  shared runner; whether debugserver and the debuggee further inherit them is
+  not demonstrated. The existing-game refusal and PID-based emergency cleanup
+  remain the compensating mechanisms, as in A1.
 - The Metal function-observation path is absent rather than unexercised.
 - Historical original-only trace documents remain admissible for their existing
   diagnostic uses; they are not elevated to the trusted correspondence scope.
