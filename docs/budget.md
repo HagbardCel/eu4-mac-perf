@@ -1095,35 +1095,45 @@ O/G cycle and all localized corrections, as recorded in
 ## A3a Metal function observation census
 
 **Baseline:** `redevelopment` at `7327d712` (integrated PR #356), **49,830**
-maintained physical lines. The measured working tree after the A3a extension is
-**50,157**, net **+327**.
+maintained physical lines. The corrected A3a implementation (`9656d916`) is
+**50,230**, net **+400**.
 
 | Responsibility | Files | Net |
 | --- | --- | ---: |
 | Enabling — Metal replacement identity | `renderer/live/eu4_metal_live.mm` | +9 |
-| Enabling — trace configuration and admission | `tools/trace.py` | +128 |
-| Enabling — pairwise role admission | `validation/function_compare.py` | +31 |
+| Enabling — trace configuration and admission | `tools/trace.py` | +163 |
+| Enabling — pairwise role admission | `validation/function_compare.py` | +25 |
+| Enabling — shared report identity | `tools/original_process.py` | +11 |
 | Enabling — DSH mode dispatch | `dsh/plugin/tools.js` | +9 |
-| Tests — composed M producer and controls | `tests/test_trace.py` | +93 |
-| Tests — G/M role controls | `tests/test_function_differential.py` | +26 |
+| Tests — composed M producer and controls | `tests/test_trace.py` | +122 |
+| Tests — G/M pair and tier controls | `tests/test_function_differential.py` | +30 |
 | Tests — exported symbol control | `tests/test_live.py` | +5 |
 | Tests — three-mode DSH dispatch | `dsh/plugin/tests/integration.test.js` | +26 |
-| **Total** | | **+327** |
+| **Total** | | **+400** |
 
-Split: **+177 enabling**, **+150 tests**. Documentation and retained evidence
+Split: **+217 enabling**, **+183 tests**. Documentation and retained evidence
 are outside the census.
 
-**Budget reconciliation.** The work order proposed +305 total with no more than
-+185 enabling. Enabling is eight lines under that cap; tests exceed the 65–120
-estimate by 30 and the total exceeds +305 by 22, placing the change in the
-+305–500 justification band. The cause is the required refusal matrix for the
-new configuration — wrong mode/role, configuration digest, report identity,
-PID, initialization state, prohibited GL and contradictory terminal state —
-plus the composed M producer and the G/M role controls. No unrelated growth,
-duplicate framework or second comparator was added; the existing trace,
-candidate, process, comparison and DSH owners carry the capability. The
-scientific acceptance and the retry/defect evidence do not relax exactness:
-only the existing five unwritten-byte exclusions remain.
+### Corrective pass
 
-The source is at `bba84cda` (*feat/metal-function-observation*); the documentation
+The pre-correction implementation (`bba84cda`) measured **+327** (**+177**
+enabling, **+150** tests). The W01–W06 corrective pass measured **+73** net
+(**+40** enabling, **+33** tests) at `9656d916`, after 56 lines of consolidation
+from the first corrective draft: the immediate Metal report path was removed,
+the retained admission now hashes/parses/evaluates one document, the duplicate
+G/M artifact branch was merged, the candidate-tier fallback and same-acquisition
+check were deleted, and the composed/role tests were merged. The remaining
+growth is the W01 scope predicate and W03 request-shape/pair admission plus
+their controls; no new subsystem, observer, comparator or schema was added.
+
+**Budget reconciliation.** The original A3a work order proposed +305 total with
+no more than +185 enabling; the Metal-extension work order estimated +95–185
+enabling and +65–120 tests. Enabling is **32 above** its cap and the total is
+**95 above** the +305 proposal, while remaining within the +500 justification
+band. The correction was required by the trusted-admission review; correctness
+and the refusal matrix were not weakened to meet the earlier estimate. The
+scientific acceptance and retry/defect evidence do not relax exactness: only the
+existing five unwritten-byte exclusions remain.
+
+The source is at `9656d916` (*feat/metal-function-observation*); the documentation
 commit that records the result adds no maintained source.

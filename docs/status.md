@@ -458,11 +458,10 @@ rerun passes.
 - Object lifetime through the original consumer and destroy path remains
   established statically and by the native ABI control only, not by an
   authentic continuation in this CPU-side cycle.
-- The original observation uses a symbol-name breakpoint whose resolved address
-  is verified against the declared RVA; the replacement path uses the exact
-  resolved entry. The post-load gate is the executable's `main`; that the
-  selected authentic EU4 function is not reached before it is unverified (the
-  native controls prove the mechanism, not the startup order).
+- Original and replacement observations break at the exact entry address after
+  the post-load gate; the declared RVA is checked against the resolved entry.
+  That the selected authentic EU4 function is not reached before the gate is
+  unverified (the native controls prove the mechanism, not the startup order).
 - Display placement is verified before launch and observed at the deferred
   invocation stop; it is not continuously monitored for the whole process.
 - The launch lease descriptors are inherited by the LLDB process through the
@@ -481,8 +480,11 @@ executed in authentic original, reconstructed-GL and exclusive-Metal EU4; all
 three clean correspondences are `exact`, a meaningful temporary reconstruction
 defect was detected as `divergent` in both Metal pairs, the restored artifact
 re-established `exact`, and the approved validator returned an independent
-**pass**. The O/G L3 result is preserved; this section supersedes the A2a
-"Metal absent" limitation.
+**pass**. The W01–W06 corrective pass is applied and the corrected admission was
+re-qualified; the operator's retrospective reconciliation is recorded in
+[knowledge/metal-function-observation-authorization.md](knowledge/metal-function-observation-authorization.md).
+The O/G L3 result is preserved; this section supersedes the A2a "Metal absent"
+limitation. Merging remains the operator's decision.
 
 ### Implementation
 
@@ -501,10 +503,14 @@ adding a second process-control or observation mechanism:
 - `tools/trace.py` derives the one `eu4-metal-live/v1` configuration from the
   admitted snapshot, executable and acquisition-confined report path, retains
   the config and report with the acquisition, and re-admits them with identity,
-  milestone order, active context and initialization-witness checks.
-- `validation/function_compare.py` admits a reconstructed-GL reference only
-  against the exclusive-Metal candidate; this is the same depth-state contract,
-  not a Metal-specific comparator. Three ordinary receipts establish O/G/M.
+  milestone order, active context and initialization-witness checks. Trusted M
+  observation is deliberately limited to `_GfxCreateDepthStencilState` at
+  `0x15e9d61` through `eu4_metal_live_create_depth_stencil_state`; the same
+  predicate runs before launch and at retained admission. The retained report
+  is hashed, parsed and evaluated once.
+- `validation/function_compare.py` admits exactly O/G, O/M and G/M with mode and
+  evidence-tier agreement; this is the same depth-state contract, not a
+  Metal-specific comparator. Three ordinary receipts establish O/G/M.
 - `dsh/plugin/tools.js` forwards the mode-selected operator candidate and never
   inherits the rendering capture candidate into O or G.
 
@@ -514,19 +520,22 @@ adding a second process-control or observation mechanism:
 | --- | --- |
 | x86-64 and ARM64 native hosts | build and pass |
 | Exported Metal replacement identity | the dylib exports `eu4_metal_live_create_depth_stencil_state` and the `0x15e9d61` inventory row resolves to it |
-| Composed producer for O, G and M | real request construction, snapshot admission, Metal config/report retention, cold admission and comparison; M report/role/configuration mutations are refused |
-| Python suite | 203 tests, 4 skipped, 0 failures |
+| Composed producer for O, G and M | real request construction, snapshot admission, Metal config/report retention, cold admission and comparison; M scope, report, role and configuration mutations are refused |
+| Corrected admission | clean O/G/M re-admitted and all seven dispositions reproduced from `9656d916` (`verification-corrected/`) |
+| Python suite | 202 tests, 4 skipped, 0 failures |
 | DSH integration | 13/13, including the three-mode dispatch and Metal-candidate refusal |
 | Development self-test | not substituted for independent qualification |
 
 ### Authentic campaign
 
 Two bounded native DSH windows ran the maintained tools with the established
-operator binding; the first ended after the restored M acquisition and the
-second (shorter) window completed the fallback defect and qualification.
-Combined acquisition and qualification wall time remained within the 45-minute
-envelope; the split is an operational DSH continuation limitation, not a
-different scientific scope.
+operator binding. Window 1 ran 22:11:32–22:25:22Z (configured deadline
+22:56:31Z) through the restored acquisition; window 2 ran 22:26:35–22:33:46Z
+(configured deadline 22:54:33Z) and completed the fallback defect and
+qualification. Both lie inside the original absolute deadline; the split is a
+headless continuation limitation, not a different scientific scope. The first
+window ended because the agent ended its turn to wait for a checkpoint after the
+turn had already reached the settled clean HEAD.
 
 | Step | Evidence |
 | --- | --- |
@@ -536,7 +545,8 @@ different scientific scope.
 | M clean | `dsh-trace-a9pmmr7o`; artifact `e01ca99e…`, module UUID `41FB95D2-ED42-387E-AB26-CBC735F0BD6E`; report `initialized`, `context_active`, zero GL/invariant counters; request `9376b5f2…`, observation `9e62486b…` |
 | M defect (preferred mutation) | `dsh-trace-aydx15dh`; `compare_function → kGLAlways` failed the unchanged initialization witness before an admitted observation; retained, not compared |
 | M defect (used) | `dsh-trace-zoflx2a2`; truncated descriptor copy (`0x28 → 0x24` bytes), artifact `0295119b…`; request `cc79a46d…`, observation `65e28c57…` |
-| M restored | `dsh-trace-lnv13sj4` (post-defect) and `dsh-trace-5ido7sci`; artifact byte-identical `e01ca99e…`; O/M and G/M `exact` |
+| M restored after preferred defect | `dsh-trace-5ido7sci`; artifact byte-identical `e01ca99e…`; O/M and G/M `exact` |
+| M restored after used defect | `dsh-trace-lnv13sj4`; artifact byte-identical `e01ca99e…`; the seven dispositions use this post-used-defect restoration |
 
 Cold re-admission from the trusted checkout reproduced all seven required
 dispositions:
@@ -565,12 +575,13 @@ admission or initialization change, and was detected in both Metal pairs.
 
 ### Independent qualification
 
-`eu4_qualify` from the approved validator `951c4e45…` at the clean candidate
-`bba84cda…` returned **verdict pass**, `independent: true`, 14/14 cases
+`eu4_qualify` from the approved validator `951c4e45…` at the corrected clean
+candidate `9656d916…` returned **verdict pass**, `independent: true`, 14/14 cases
 `exact`; receipt
-`$EU4_EVIDENCE_ROOT/qualification/dsh-1796941951164-5547cfd1/qualification.json`
-(sha256 `382b4db8…`). This is independent qualification, not the development
-self-test.
+`$EU4_EVIDENCE_ROOT/qualification/dsh-corr-1796943522/qualification.json`
+(sha256 `85d6b77c…`), retained in the campaign record as `qualification.json`.
+The earlier `bba84cda` receipt is retained separately. This is independent
+qualification, not the development self-test.
 
 ### Retained evidence
 
@@ -587,7 +598,8 @@ The trusted integration revision is `bba84cda…`; the approved validator is
 - This establishes reconstructed CPU-side depth-state creation in exclusive
   Metal. It does not establish Metal rendering output equivalence, GPU
   application of the depth state, downstream object lifetime through the
-  original consumer/destroy path, or general Metal wrapper observation.
+  original consumer/destroy path, or general Metal wrapper observation. The
+  trusted M scope is enforced to the one verified wrapper.
 - The M report is written at initialization and the debugger-directed stop is
   not a rendering shutdown or checkpoint; only the initialization-boundary
   evidence is claimed.
@@ -597,10 +609,11 @@ The trusted integration revision is `bba84cda…`; the approved validator is
 - The first M defect attempt hit a transient LLDB step-out boundary and was
   refused; the identical request succeeded on retry. Both outcomes are
   retained.
-- The campaign used two DSH launcher windows because the first round ended
-  before the continuation was armed; the second completed the fallback defect
-  and qualification. The bounded-session continuation limitation is
-  operational, not a scientific substitution.
+- The campaign used two DSH launcher windows because the first headless turn
+  ended before continuation was armed; the second completed the fallback defect
+  and qualification. Both windows stayed inside the original absolute deadline.
+  The bounded-session continuation limitation is operational, not a scientific
+  substitution.
 
 ## Stage E.3b first engine-driven boundary checkpoint
 

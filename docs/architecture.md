@@ -64,7 +64,9 @@ observes all three configurations, and one pairwise contract
 GL reference is admitted only against the exclusive-Metal candidate. An M
 observation requires admitted exclusive-Metal initialization evidence in
 addition to the observed replacement dispatch, so a breakpoint inside a
-candidate dylib is not by itself migration evidence. A live O/G or O/M result
+candidate dylib is not by itself migration evidence. The trusted M observation
+is scoped to the verified replacement and entry; arbitrary wrappers are
+refused. A live O/G or O/M result
 establishes equivalence only within its established correspondence scope. Independent regression
 qualification remains necessary where applicable and is not replaced by live
 equivalence; conversely, the offline qualification corpus does not establish

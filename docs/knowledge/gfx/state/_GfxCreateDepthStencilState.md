@@ -124,3 +124,15 @@ descriptor is identical to the pinned default and the mutation aborts the
 initialization witness before an admitted observation. The campaign record is
 `$EU4_EVIDENCE_ROOT/research/a3a-authentic-20261210/`; the acceptance statement
 and limits are in [status.md](../../../status.md#a3a-completion--first-autonomous-ogm-cycle-2026-12-10).
+
+### Corrective admission scope (2026-12-11)
+
+Trusted M observation is deliberately limited to this function: the request must
+name `_GfxCreateDepthStencilState`, RVA `0x15e9d61` and the replacement
+`eu4_metal_live_create_depth_stencil_state`. The same predicate runs before the
+launch and during retained admission. The retained Metal configuration and
+report are hashed, parsed and semantically evaluated once in the shared
+admission; there is no separate immediate report path. The comparator admits
+exactly O/G, O/M and G/M with mode and evidence-tier agreement. The corrected
+implementation (`9656d916`) re-admits the retained campaign and reproduces all
+seven dispositions, and the approved validator passes 14/14 at that commit.

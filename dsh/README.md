@@ -184,9 +184,11 @@ configuration from the admitted snapshot, the pinned executable and an
 acquisition-confined report path, and re-admits the native report's identity,
 milestone order, active context and initialization witness. It is admitted only
 for the verified replacement and entry named in the request; it is not a
-general Metal wrapper observer. A clean `metal-live` acquisition establishes
-reconstructed CPU-side behavior in an exclusive-Metal execution, not Metal
-rendering output or GPU application of the state.
+general Metal wrapper observer: trusted M observation is refused unless the
+request names `_GfxCreateDepthStencilState`, RVA `0x15e9d61` and
+`eu4_metal_live_create_depth_stencil_state`. A clean `metal-live` acquisition
+establishes reconstructed CPU-side behavior in an exclusive-Metal execution, not
+Metal rendering output or GPU application of the state.
 
 Rendering acquisition is opt-in. The operator adds `--live-capture-lib`,
 `--live-display-procedure`, and optionally `--live-capture-mode` (`gl` default,
