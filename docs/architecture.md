@@ -41,14 +41,21 @@ or expected image.
 
 **O executes the pinned original EU4 graphics implementation** and supplies
 authoritative observations. **G and M share reconstructed engine semantics** and
-the applicable canonical rendering contract: G executes through the maintained
-OpenGL backend, and M executes through the maintained Metal backend. The three
-configurations share scientific observation, process ownership and comparison
-tooling where applicable; they do not share a renderer implementation. They
-differ in context creation, resource acquisition, presentation, synchronization
-and observation. The serialized workload remains an interchange artifact for
-offline replay; it is not the live rendering interface. A live adapter
-constructs typed state and supplies backend-owned resources directly.
+the applicable canonical rendering contract: M executes through the maintained
+Metal backend, and G keeps the original OpenGL renderer while executing selected
+reconstructed entries. A G replacement whose effect is CPU-side owns only the
+engine-semantics implementation and must satisfy the original entry's verified
+ABI, allocation and lifetime contract; it introduces no context, no resource
+registry and no rendering path. A rendering-affecting replacement additionally
+executes through the maintained OpenGL backend's operations against the
+engine's active context, never a competing context, and never through the
+serialized workload. The three configurations share scientific observation,
+process ownership and comparison tooling where applicable; they do not share a
+renderer implementation. They differ in context creation, resource acquisition,
+presentation, synchronization and observation. The serialized workload remains
+an interchange artifact for offline replay; it is not the live rendering
+interface. A live adapter constructs typed state and supplies backend-owned
+resources directly.
 
 Live functional equivalence and independent regression qualification are
 distinct requirements. A live O/G or O/M result establishes equivalence only

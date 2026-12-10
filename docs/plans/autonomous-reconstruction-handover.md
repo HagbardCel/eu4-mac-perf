@@ -30,14 +30,16 @@ CLIs; there are no separate `eu4_*` binaries.
 | `eu4_inspect` | both | — |
 | `eu4_capture` | original-live and Metal-live candidate | per-run artifact closure (A1) |
 | `eu4_qualify` | independent regression corpus | not a live correspondence authority (A3) |
-| `eu4_trace` | original-live | observe an installed replacement (A3a) |
+| `eu4_trace` | original-live and candidate-live | observes an installed replacement (A3a) |
+| `eu4_live_compare` | two retained traces | minimal A3a differential; trusted contract, no correspondence evidence yet |
 | `eu4_function_compare` | two functions | development diagnostic; not the trusted owner |
 
-`eu4_capture`/`eu4_trace` were never dispatched by a DSH session (provider
-quota); only their CLI/worker paths were exercised. Before adding G/M
-observation emitters, investigate whether `tools/trace.py` and
-`native-function-observation/v3` can observe the installed replacement with
-correct provenance.
+`eu4_capture` has been dispatched through the bounded native session (A1).
+`eu4_trace` and `eu4_live_compare` have not: their request and admission paths
+are exercised by controls only, and the first G session must establish that
+`tools/trace.py` observes the installed replacement with correct provenance.
+No separate observation emitter was added; the existing observer and
+`native-function-observation/v3` carry the candidate records.
 
 ## A1 — Autonomous live execution
 
@@ -128,12 +130,12 @@ the 200-line enabling threshold.
 
 ## A2 — Live reconstructed OpenGL (A2a / A2b)
 
-**Gap.** No live reconstructed-GL deployment exists. `renderer/gl/backend.c`
-has offline execution and native test consumers, but no live G shim, patch
-table or adapter; the capture modes are `gl` (original) and `metal-live`. The
-legacy `gl_bind` is an ordered single-draw entry that refuses incremental
-resources; `gl_prepare` allocates and owns GL objects and `gl_release` deletes
-them. They are not an adoption interface for engine-owned objects.
+**Gap at A0.** No live reconstructed-GL deployment existed. `renderer/gl/backend.c`
+has offline execution and native test consumers, but it was not an adoption
+interface for engine-owned objects: the legacy `gl_bind` is an ordered
+single-draw entry that refuses incremental resources, `gl_prepare` allocates and
+owns GL objects and `gl_release` deletes them. That gap is unchanged for
+rendering-affecting replacement; a CPU-side entry needs no GL adoption at all.
 
 **A2a — minimal CPU-side replacement.** Reuse `renderer/live/live_patch.*` and
 the engine-semantics implementation. No GL context, prepared workload, resource
@@ -160,6 +162,18 @@ implementations: object layout, allocation identity and state initialization
 can be compared without a draw submission. `_GfxSetViewPort`/`_GfxClear` are
 candidates only when the smallest required A2b/A3b part is pulled forward.
 These are candidates, not claims of existing equivalence.
+
+**Status (2026-12-10).** A2a is implemented and built, not executed in EU4.
+`libeu4-gl-live.dylib` installs `_GfxCreateDepthStencilState` through the
+existing patcher and links no renderer; it is inert without the operator-admitted
+executable digest and terminates on any failed precondition. Reaching L1 needs
+only an authorized session. No O/G correspondence, replacement-execution or
+deliberate-defect evidence exists yet, so acceptance is **L0**. The change is
+**+958** maintained lines (**+547** enabling, **+411** tests) against 47,622, and
+its trusted observation-admission extension is unapproved; see
+[status.md](../status.md#a2a-minimal-live-reconstructed-opengl-2026-12-10) and
+[budget.md](../budget.md#a2a-live-reconstructed-opengl-census). A2b is unchanged
+and remains deferred.
 
 **Budget.** A2a +80…+160 enabling, +30…+60 tests. A2b +250…+500 enabling,
 +80…+150 tests; it is a new execution configuration and is approved only with
@@ -222,6 +236,20 @@ is. Output comparison remains `compare_pixels`/`compare_observations` and
 replacement and compare effects using `native-function-observation/v3` and
 `validation/function_compare.py`; reuse `tools/trace.py` if it can attach to
 the replacement module, otherwise add the minimum emitter.
+
+**Status (2026-12-10).** The minimum is implemented without a second emitter or
+format: `tools/trace.py` breaks at the replacement symbol in the admitted
+per-run snapshot, records the module identity, resolves the patched original
+entry through its relay to the observed address, and gained an exit phase for
+the returned object. `native-function-observation/v3` is unchanged apart from
+the optional phase field and the candidate module/dispatch records; original
+provenance and historical observations remain compatible.
+`compare_depth_state` establishes correspondence before effects and returns
+`exact`/`divergent`/`incomparable`/`incomplete`/`unsupported`, with the five
+unwritten padding bytes declared as excluded. It is reachable only from the
+trusted checkout (`eu4_live_compare`). It has not been exercised against an
+authentic pair; the observer/admission change requires explicit approval before
+any acceptance cites it.
 
 **A3b — live rendering differential.** Extend the shared observation manifest
 (input identity, operation, target, prior attachment, selected readback,

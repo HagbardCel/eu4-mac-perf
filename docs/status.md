@@ -240,6 +240,105 @@ controls; the unchanged successful launch path was also exercised by a short
 native headless session after the corrections. A2a/A3a and the
 shader-association builder limitation above remain open.
 
+## A2a minimal live reconstructed OpenGL (2026-12-10)
+
+A2a establishes the **G** execution seam without adding a renderer. One
+reconstructed engine entry, `_GfxCreateDepthStencilState` (`0x15e9d61`), is
+installed in authentic EU4 through the existing transactional patcher while the
+original OpenGL renderer, context and resources stay in use. The deployment
+artifact `libeu4-gl-live.dylib` links the shared patcher, the shared
+`renderer/engine/gfx_state.cpp` and nothing else; its declared dependencies are
+`libSystem` and `libc++`, and its link map contains no Metal or OpenGL symbol.
+
+**Selection.** The depth-state constructor is reached by authentic
+`CGraphics::InitGfx` (`0x149aed1`, return `0x149aed6`) before any rendering
+submission, so O, G and M all reach the same entry during start-up. Its
+consequential effects are CPU-side: the object it returns is consumed by the
+original `_GfxSetDepthStencilState` and released by the original
+`_GfxDestroyDepthStencilState` (a null-safe tail jump to libc++ `operator
+delete`). The verified original body allocates `0x4c` bytes, copies the
+`0x28`-byte descriptor to `+0x24`, calls `SOpenGLDepthStencilState::Init` and
+returns the header in `rax`; `rdi` is overwritten with the allocation size
+without being read. Details and offsets are in
+[knowledge/gfx/state/_GfxCreateDepthStencilState.md](knowledge/gfx/state/_GfxCreateDepthStencilState.md#verified-live-contract-2026-12-10).
+
+**Activation and refusal.** The dylib is inert unless the operator-admitted
+executable digest is present in its environment. With it, the process identity,
+the loaded main image and the `__TEXT,__text` extent are verified, and the
+transactional patch must publish and verify its bytes; a mismatch, an
+unpatchable extent or a refused transaction terminates the process instead of
+leaving the original entry running as apparently successful G evidence.
+
+**Candidate observation (A3a, minimal).** `tools/trace.py` accepts a candidate
+binding: the library is admitted as an immutable per-run snapshot, inserted as
+an executable input, and retained with the observation. The observation is
+taken at the declared replacement symbol in that module, and the patched
+original entry is resolved independently from its installed bytes through the
+near relay to the observed address. Memory selectors gained an entry/exit phase,
+so a newly allocated object is read from the return register and the observed
+address must equal the returned pointer. Candidate observations carry
+`evidence_tier: authentic-candidate`; an original request may not claim that
+tier, and a candidate observation cannot be admitted as original evidence.
+
+**Differential.** `validation/function_compare.py` owns the depth-state effect
+contract and `compare_depth_state`. Correspondence — same executable, semantic
+entry, invocation, calling context and descriptor — precedes effect comparison;
+results are `exact`, `divergent`, `incomparable`, `incomplete` or `unsupported`.
+The five bytes no original instruction writes (`0x02`, `0x03`, `0x09`, `0x0a`,
+`0x0b`) are declared allocator memory and are excluded from comparison; nothing
+else is excluded or normalized. No candidate-provided flag authorizes an
+equivalence claim. The trusted entry point is
+`python3.14 -m validation.function_compare --reference <dir> --candidate <dir>`,
+dispatched by the bounded session as `eu4_live_compare`.
+
+**Verification actually executed.**
+
+| Control | Result |
+| --- | --- |
+| x86-64 build (`eu4-gl-live`, `eu4-live-host`) | built; `file` reports Mach-O x86_64; `otool -L` is the declared closure |
+| ARM64 build | built; the same sources compile and the native host passes |
+| Native host controls | 248 checks / 0 failures (x86-64) and 244 / 0 (ARM64), including `reconstructed_gl_entry` |
+| Correspondence controls C01–C09 and candidate observation admission | pass |
+| Full Python suite | 180 tests, 4 skipped, 0 failures |
+| Development qualification self-test | 14/14 cases `exact`; aggregate `fail` by design (not independent) |
+| Cold verification of earlier authentic acquisitions | `dsh-capture-464bn285`, `dsh-metal-08_85t3f`, `dsh-metal-cx8lb8rf` all `ok` |
+| Authentic EU4 execution in G | **not performed** |
+
+**Acceptance level: L0.** No operator-authorized bounded native session was
+active in this environment (no session bindings, no approved validator commit),
+so the authenticated O/G/M experiment was not run and no live correspondence,
+replacement-execution or deliberate-defect evidence exists. The G dylib has
+never been loaded by EU4. A2a therefore does **not** establish scientific
+reconstruction success; it establishes a built, refused-if-wrong seam and the
+trusted machinery to measure one in the next authorized session.
+
+**Outstanding approvals.**
+
+1. **Source budget.** The change adds **+958** maintained lines (+609 enabling,
+   +349 tests) against the 47,622 baseline, i.e. **48,580**. The A2a+A3a
+   provisional envelope was 180–380 total and the 200-net-enabling threshold is
+   exceeded. No approval is recorded; see
+   [budget.md](budget.md#a2a-live-reconstructed-opengl-census).
+2. **Trusted observation admission.** `tools/trace.py` admission and the A3a
+   differential are a trusted-boundary change. They are implemented and
+   controlled but **not approved**, and no scientific acceptance may cite them
+   until the operator records approval.
+
+**Pre-existing native flake (not introduced here).** Under Rosetta on this
+host, `.build/x86_64/eu4-live-host` segfaults intermittently. The unmodified
+base commit `8749848a` reproduces it (14 of 30 runs) and the ARM64 host does
+not; the crashing thread is Rosetta-translated CoreAnimation/objc code. The
+native control run can therefore fail spuriously; a rerun passes. This is
+reported, not repaired: it is outside A2a and not evidence about G.
+
+**Limitations.** The M observation path exists (candidate binding plus
+configured environment) but was not exercised. The LLDB-side module lookup,
+relay resolution and exit-phase reads are covered by unit-level resolution
+controls and the native ABI control, not by a live debugger session. No
+observation is admitted as original evidence unless it carries original
+provenance; the depth-state contract is the only function-specific contract
+added, and no rendering-affecting replacement (A2b) exists.
+
 ## Stage E.3b first engine-driven boundary checkpoint
 
 ### Historical authentic observation
