@@ -16,7 +16,7 @@ from unittest import mock
 
 from tests import support
 from tools import capture, original_process
-from tools.evidence import sha256_bytes, sha256_file
+from tools.evidence import EvidenceError, sha256_bytes, sha256_file
 
 HOST_CONTROLS = ("adapter_and_fallback_lifecycle", "init_abi_witness_and_state_refusals",
                  "partial_failure_and_retry", "settings_walk",
@@ -836,11 +836,38 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
     def test_candidate_dependency_policy(self):
         capture._dependency_closure(
             ["/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
-             "/usr/lib/libSystem.B.dylib"], "libeu4-metal-live.dylib")
+             "/usr/lib/libSystem.B.dylib"])
         for dependency in ("/tmp/evil.dylib", "@rpath/evil.dylib"):
             with self.assertRaisesRegex(capture.CaptureError,
                                         "unadmitted executable dependency"):
-                capture._dependency_closure([dependency], "libeu4-metal-live.dylib")
+                capture._dependency_closure([dependency])
+
+    def test_dependency_inspection_fails_closed(self):
+        snapshot = Path("/tmp/libeu4-metal-live.dylib")
+        install = "file:\n@rpath/libeu4-metal-live.dylib\n"
+        listing = ("file:\n@rpath/libeu4-metal-live.dylib (compatibility version 0.0.0)\n"
+                   "/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n")
+
+        def result(command, code, output):
+            return subprocess.CompletedProcess(command, code, output, "")
+
+        def fake(command, **_):
+            return result(command, 0, install if "-D" in command else listing)
+
+        with mock.patch.object(capture.bounded_run, "run", side_effect=fake):
+            capture._verify_dependencies(snapshot)
+        for code, install_output, listing_output in (
+                (1, install, listing),
+                (0, "", listing),
+                (0, install, "file:\n"),
+                (0, install.replace("libeu4-metal-live", "other"), listing)):
+            def bad(command, code=code, install_output=install_output,
+                    listing_output=listing_output, **_):
+                return result(command, code,
+                              install_output if "-D" in command else listing_output)
+            with mock.patch.object(capture.bounded_run, "run", side_effect=bad):
+                with self.assertRaises(capture.CaptureError):
+                    capture._verify_dependencies(snapshot)
 
     def test_research_destination_is_protected(self):
         scratch = support.scratch(self, prefix="metal-research-",
@@ -927,6 +954,11 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         binding = {"path": str(output.resolve()), "root": str(build.resolve()),
                    "workspace": str((scratch / "candidate").resolve())}
         submitted = (request_dir / "request.json").read_bytes()
+        association_bytes = (association_root / "association.json").read_bytes()
+        (association_root / "association.json").write_bytes(association_bytes + b" ")
+        with self.assertRaisesRegex(capture.CaptureError, "missing or differs"):
+            capture._association_closure(association_root, association_sha)
+        (association_root / "association.json").write_bytes(association_bytes)
         root = scratch / "acquisition"
         root.mkdir()
         with (mock.patch.object(capture, "evidence_root", return_value=evidence),
@@ -985,12 +1017,29 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         problems = []
         capture._verify_admission(raw, effective, sha256_bytes(effective_bytes), problems)
         self.assertTrue(any("prepared association" in problem for problem in problems))
+        linked = scratch / "linked-association"
+        shutil.copytree(reused_root, linked)
+        (linked / "outside").mkdir()
+        (linked / "outside/msl").write_bytes(msl)
+        (linked / "program-0/sub").symlink_to("../outside")
+        linked_document = json.loads((linked / "program-0/program.json").read_text())
+        linked_document["stages"]["vertex"]["source"] = "sub/msl"
+        (linked / "program-0/program.json").write_text(json.dumps(linked_document))
+        linked_association = json.loads((linked / "association.json").read_text())
+        linked_association["programs"][0]["document_sha256"] = sha256_file(
+            linked / "program-0/program.json")
+        (linked / "association.json").write_text(json.dumps(linked_association))
+        with self.assertRaisesRegex((capture.CaptureError, EvidenceError),
+                                    "outside its directory"):
+            capture._association_closure(
+                linked, sha256_file(linked / "association.json"))
+
         (program / "shared.metal").write_bytes(b"mutated")
         with self.assertRaises(capture.CaptureError):
-            capture._verify_association_closure(association_root, association_sha)
-        capture._verify_association_closure(retained, association_sha)
+            capture._association_closure(association_root, association_sha)
+        capture._association_closure(retained, association_sha)
         shutil.rmtree(association_root)
-        capture._verify_association_closure(retained, association_sha)
+        capture._association_closure(retained, association_sha)
         problems = []
         capture._verify_request(effective, problems, current=False)
         self.assertFalse(problems)
@@ -1003,6 +1052,39 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         with mock.patch.object(capture, "evidence_root", return_value=evidence):
             with self.assertRaisesRegex(capture.CaptureError, "not authorized"):
                 capture._retain_prepared(external_request, binding, evidence, scratch / "external-acq")
+
+
+    def test_snapshot_layout_is_enforced(self):
+        scratch = support.scratch(self, prefix="metal-layout-").resolve()
+        root = scratch / "acquisition"
+        (root / "metal-live").mkdir(parents=True)
+        (root / "artifacts").mkdir()
+        (root / "lib").mkdir()
+        data = b"dylib"
+        (root / "lib/libeu4-metal-live.dylib").write_bytes(data)
+        digest = sha256_bytes(data)
+        library = {"path": str(root / "lib/libeu4-metal-live.dylib"), "sha256": digest}
+        request = {"format": 1, "mode": "metal-live",
+                   "executable": {"path": "/exe", "sha256": "0" * 64},
+                   "library": library, "selection": {"initialization_only": True}}
+        effective_bytes = (json.dumps(request, indent=2, sort_keys=True) + "\n").encode()
+        (root / "metal-live/request.json").write_bytes(effective_bytes)
+        submitted = {**request, "library": {
+            "path": str(scratch / "build/libeu4-metal-live.dylib"), "sha256": digest}}
+        submitted_bytes = (json.dumps(submitted, indent=2, sort_keys=True) + "\n").encode()
+        (root / "submitted-request.json").write_bytes(submitted_bytes)
+        admission = {
+            "format": 1, "mode": "metal-live", "evidence_class": "candidate",
+            "submitted_request_sha256": sha256_bytes(submitted_bytes),
+            "effective_request_sha256": sha256_bytes(effective_bytes),
+            "library": {"submitted_path": submitted["library"]["path"],
+                        "snapshot_path": library["path"], "sha256": digest}}
+        (root / "artifact-admission.json").write_text(json.dumps(admission))
+        problems: list[str] = []
+        capture._verify_admission(root / "metal-live", request,
+                                  sha256_bytes(effective_bytes), problems)
+        self.assertTrue(any("outside the acquisition artifacts" in problem
+                            for problem in problems))
 
 
 if __name__ == "__main__":

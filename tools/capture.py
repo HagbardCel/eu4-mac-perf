@@ -101,7 +101,7 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
             if not root.is_dir() or not association.is_file():
                 raise CaptureError(f"prepared program root {root} has no association.json")
             digest = sha256_file(association)
-            _verify_association_closure(root, digest)
+            _association_closure(root, digest)
             request["prepared_programs"] = {
                 "directory": str(root),
                 "association_sha256": digest,
@@ -151,13 +151,15 @@ def _association_closure(root: Path, association_sha256: str, *,
     files are retained without exclusive-create collisions.
     """
     root = root.resolve()
-    association_path = root / "association.json"
-    if not association_path.is_file() or sha256_file(association_path) != association_sha256:
+    try:
+        association_bytes = admitted_output_file(root / "association.json", root).read_bytes()
+    except (EvidenceError, OSError) as error:
+        raise CaptureError(f"the prepared association is unavailable: {error}") from error
+    if sha256_bytes(association_bytes) != association_sha256:
         raise CaptureError("the prepared association is missing or differs")
     try:
-        association_bytes = admitted_output_file(association_path, root).read_bytes()
         association = json.loads(association_bytes)
-    except (OSError, ValueError) as error:
+    except ValueError as error:
         raise CaptureError(f"the prepared association is unreadable: {error}") from error
     if not isinstance(association, dict) or \
             not _integer(association.get("format_version")) or \
@@ -197,7 +199,8 @@ def _association_closure(root: Path, association_sha256: str, *,
                 not 0 <= entry["storage_uniform_bound"] <= 6:
             raise CaptureError("a prepared association entry is invalid")
         artifact = Path(_relative(entry.get("artifact")))
-        document_bytes = admitted_output_file(root / artifact, root).read_bytes()
+        document = admitted_output_file(root / artifact, root)
+        document_bytes = document.read_bytes()
         _retain_bytes(files, str(artifact), document_bytes, entry.get("document_sha256"))
         try:
             program = json.loads(document_bytes)
@@ -222,9 +225,11 @@ def _association_closure(root: Path, association_sha256: str, *,
             if not isinstance(stage, dict) or not _digest(stage.get("original_sha256")) or \
                     not _digest(stage.get("msl_sha256")):
                 raise CaptureError("a prepared program stage is invalid")
-            relative = artifact.parent / Path(_relative(stage.get("source")))
-            source_bytes = admitted_output_file(root / relative, root).read_bytes()
-            _retain_bytes(files, str(relative), source_bytes, stage.get("msl_sha256"))
+            stage_source = Path(_relative(stage.get("source")))
+            source_bytes = admitted_output_file(
+                document.parent / stage_source, document.parent).read_bytes()
+            _retain_bytes(files, str(artifact.parent / stage_source), source_bytes,
+                          stage.get("msl_sha256"))
         uniforms = program.get("uniforms")
         if uniforms is None:
             members = []
@@ -242,11 +247,6 @@ def _association_closure(root: Path, association_sha256: str, *,
         for relative, data in files.items():
             _write_file(destination / relative, data)
     return {"association_sha256": association_sha256, "programs": programs}
-
-
-def _verify_association_closure(root: Path, association_sha256: str) -> dict:
-    """Verify the retained prepared-association executable closure."""
-    return _association_closure(root, association_sha256)
 
 
 def load_request(directory: Path | str) -> dict:
@@ -405,7 +405,7 @@ def _verify_admission(directory: Path, request: dict, retained: str,
     submitted_path, admission_path = root / "submitted-request.json", root / "artifact-admission.json"
     effective_library = request.get("library") if isinstance(request.get("library"), dict) else {}
     snapshot_path = Path(str(effective_library.get("path", "")))
-    snapshot_marker = (root / "artifacts") in snapshot_path.parents
+    snapshot_marker = (root / "artifacts").resolve() in snapshot_path.resolve().parents
     if not submitted_path.is_file() and not admission_path.is_file():
         if snapshot_marker:
             problems.append("the candidate admission record is missing")
@@ -466,7 +466,8 @@ def _verify_admission(directory: Path, request: dict, retained: str,
                         location = Path(str(effective_prepared.get("directory", ""))).resolve()
                     except OSError:
                         location = None
-                    if location is None or (location != retained and retained not in location.parents):
+                    if location is None or root.resolve() not in location.parents or (
+                            location != retained and retained not in location.parents):
                         problems.append(
                             "the retained prepared association is outside the acquisition")
     elif admission.get("prepared_programs") is not None:
@@ -483,6 +484,9 @@ def _verify_admission(directory: Path, request: dict, retained: str,
     except (EvidenceError, OSError) as error:
         problems.append(f"the retained snapshot is inadmissible: {error}")
     else:
+        if root.resolve() not in snapshot_file.parents or \
+                (root / "artifacts").resolve() not in snapshot_file.parents:
+            problems.append("the retained snapshot is outside the acquisition artifacts")
         if snapshot_sha != library.get("sha256"):
             problems.append("the retained snapshot does not match its admitted digest")
     source = admission.get("source")
@@ -629,8 +633,8 @@ def _verify_request(request: dict, problems: list[str], current: bool, *,
                     problems.append("the prepared association does not match its digest")
                 else:
                     try:
-                        _verify_association_closure(Path(prepared["directory"]),
-                                                    prepared["association_sha256"])
+                        _association_closure(Path(prepared["directory"]),
+                                             prepared["association_sha256"])
                     except (CaptureError, EvidenceError, OSError, ValueError) as error:
                         problems.append(f"the prepared association closure is invalid: {error}")
         return
@@ -1210,7 +1214,7 @@ def _candidate_source(workspace: str) -> dict:
 SYSTEM_DEPENDENCIES = ("/System/Library/", "/usr/lib/", "/Library/Apple/")
 
 
-def _dependency_closure(dependencies: list[str], name: str) -> None:
+def _dependency_closure(dependencies: list[str]) -> None:
     for path in dependencies:
         if path.startswith(("@rpath/", "@loader_path/", "@executable_path/")):
             raise CaptureError(f"the candidate Metal artifact has an unadmitted executable dependency: {path}")
@@ -1222,22 +1226,27 @@ def _dependency_closure(dependencies: list[str], name: str) -> None:
 
 
 def _verify_dependencies(snapshot: Path) -> None:
-    def otool(flag: str):
+    def otool(flag: str) -> list[str]:
         try:
-            return bounded_run.run(["/usr/bin/otool", "-arch", "x86_64", flag, str(snapshot)],
-                                   timeout=10, handle_sigterm=False)
+            completed = bounded_run.run(
+                ["/usr/bin/otool", "-arch", "x86_64", flag, str(snapshot)],
+                timeout=10, handle_sigterm=False)
         except (OSError, TimeoutError) as error:
             raise CaptureError(
                 f"the candidate Metal dependency closure is unavailable: {error}") from error
+        if completed.returncode != 0 or not completed.stdout.strip():
+            raise CaptureError("the candidate Metal dependency closure is unavailable")
+        return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
 
-    install = [line.strip() for line in otool("-D").stdout.splitlines() if line.strip()]
-    lines = [line.strip() for line in otool("-L").stdout.splitlines() if line.strip()]
-    image = lines[1].split(" (compatibility version", 1)[0].strip() if len(lines) > 1 else None
-    dependencies = [line.split(" (compatibility version", 1)[0].strip()
-                    for line in lines[2:]]
-    if len(install) > 1 and image and install[1] != image:
+    install, listing = otool("-D"), otool("-L")
+    if len(install) < 2 or len(listing) < 3:
+        raise CaptureError("the candidate Metal dependency closure is malformed")
+    image = listing[1].split(" (compatibility version", 1)[0].strip()
+    if install[1] != image:
         raise CaptureError("the candidate Metal install identity differs from its image")
-    _dependency_closure(dependencies, snapshot.name)
+    dependencies = [line.split(" (compatibility version", 1)[0].strip()
+                    for line in listing[2:]]
+    _dependency_closure(dependencies)
 
 
 def _retain_prepared(prepared: dict, binding: dict, evidence: Path,

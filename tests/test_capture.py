@@ -825,7 +825,7 @@ class PreparedAssociationClosureTests(unittest.TestCase):
         return root
 
     def verify(self, root: Path) -> None:
-        capture._verify_association_closure(
+        capture._association_closure(
             root, sha256_file(root / "association.json"))
 
     def test_closure_mutations_are_refused(self):

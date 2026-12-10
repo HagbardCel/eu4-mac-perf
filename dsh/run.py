@@ -185,15 +185,6 @@ def admit(paths: dict, args) -> dict:
     return {"branch": branch.removeprefix("refs/heads/"), "head": head}
 
 
-def headless_binding(paths: dict) -> Path:
-    """Render the one tracked policy with the trusted plugin path."""
-    target = paths["home"] / "state/headless.patch.yml"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(PATCH.read_text().replace(
-        "'@eu4/dsh'", json.dumps(str(PLUGIN / "index.js"))))
-    return target
-
-
 def compose(paths: dict, environment: dict, headless: Path | None = None) -> None:
     if headless is None:
         profile = paths["profile"]
@@ -204,12 +195,21 @@ def compose(paths: dict, environment: dict, headless: Path | None = None) -> Non
         if not link.exists() or link.resolve() != PLUGIN:
             raise SystemExit("run: the EU4 plugin is not linked from the trusted checkout")
     else:
-        profile = paths["home"] / "profiles/headless"
+        home = paths["home"].resolve()
+        profiles = paths["home"] / "profiles"
+        profile = profiles / "headless"
+        if profile.is_symlink() or home not in profile.resolve().parents:
+            raise SystemExit("run: the headless profile destination escapes the dedicated home")
+        profile = protect(profile, paths["candidate"], writable_roots(), overlap=False)
+        if headless.is_symlink() or home not in headless.resolve().parents:
+            raise SystemExit("run: the headless overlay destination escapes the dedicated home")
+        headless = protect(headless, paths["candidate"], writable_roots(), overlap=False)
+        headless.parent.mkdir(parents=True, exist_ok=True)
+        headless.write_text(PATCH.read_text().replace(
+            "'@eu4/dsh'", json.dumps(str(PLUGIN / "index.js"))))
         if not profile.is_dir():
             run_once([str(paths["dsh"]), "--profile", "headless", "--from-default-profile",
                       "headless", "--dump-config"], env=environment)
-        profile = protect(profile, paths["candidate"], writable_roots(), overlap=False)
-        headless = protect(headless, paths["candidate"], writable_roots(), overlap=False)
     if run_once([str(paths["dsh"]), "--version"], env=environment).strip() != DSH:
         raise SystemExit(f"run: install the pinned DSH {DSH}")
     command = ([str(paths["dsh"]), "--profile", "headless", "--patch", str(headless),
@@ -352,7 +352,8 @@ def main(argv: list[str] | None = None) -> int:
                    "DSH_PERMISSION_MODE": "workspace-write",
                    "EU4_DSH_BINDINGS": json.dumps(session),
                    "EU4_EVIDENCE_ROOT": str(paths["evidence"])}
-    headless = headless_binding(paths) if args.headless is not None else None
+    headless = (paths["home"] / "state/headless.patch.yml"
+                if args.headless is not None else None)
     compose(paths, environment, headless)
     register_workspace(paths["home"], paths["candidate"])
     print(f"Native candidate {identity['head']} on {identity['branch']}\n"

@@ -98,9 +98,6 @@ class LauncherPathTests(unittest.TestCase):
         self.assertEqual(last["argv"][:5], [str(paths["dsh"]), "--profile", "headless",
                                             "--patch", str(paths["home"] / "state/headless.patch.yml")])
         self.assertEqual(last["argv"][-1], "acceptance task")
-        overlay = (paths["home"] / "state/headless.patch.yml").read_text()
-        self.assertIn(str(LAUNCHER.PLUGIN / "index.js"), overlay)
-        self.assertNotIn("'@eu4/dsh'", overlay)
         with self.assertRaises(SystemExit):
             run_cli(base_argv + ["--headless", "  "])
 
@@ -139,9 +136,9 @@ class LauncherPathTests(unittest.TestCase):
             return "0.2.2-rc.5" if "--version" in command else rows
         with (mock.patch.object(LAUNCHER, "writable_roots", return_value=set()),
               mock.patch.object(LAUNCHER, "run_once", side_effect=fake)):
-            LAUNCHER.headless_binding(paths)
-            self.assertIn(str(LAUNCHER.PLUGIN / "index.js"), overlay.read_text())
             LAUNCHER.compose(paths, {}, overlay)
+            self.assertIn(str(LAUNCHER.PLUGIN / "index.js"), overlay.read_text())
+            self.assertNotIn("'@eu4/dsh'", overlay.read_text())
             for name in ("terminal-controller", "schedule"):
                 bad = rows.replace("- id: goal", f"- id: {name}\n  disabled: false\n- id: goal")
                 with mock.patch.object(LAUNCHER, "run_once",
@@ -149,6 +146,22 @@ class LauncherPathTests(unittest.TestCase):
                                            "0.2.2-rc.5" if "--version" in command else bad)):
                     with self.assertRaises(SystemExit):
                         LAUNCHER.compose(paths, {}, overlay)
+            escaped = root / "escaped-overlay"
+            escaped.mkdir()
+            (escaped / "state").symlink_to(candidate)
+            with mock.patch.object(LAUNCHER, "writable_roots", return_value=set()):
+                with self.assertRaises(SystemExit):
+                    LAUNCHER.compose({**paths, "home": escaped}, {},
+                                     escaped / "state/headless.patch.yml")
+            self.assertFalse((candidate / "headless.patch.yml").exists())
+            escaped = root / "escaped-profile"
+            (escaped / "profiles").mkdir(parents=True)
+            (escaped / "profiles/headless").symlink_to(candidate)
+            escaped_overlay = escaped / "state/headless.patch.yml"
+            with mock.patch.object(LAUNCHER, "writable_roots", return_value=set()):
+                with self.assertRaises(SystemExit):
+                    LAUNCHER.compose({**paths, "home": escaped}, {}, escaped_overlay)
+            self.assertFalse(escaped_overlay.exists())
             wrong = rows.replace(plugin, "file:///tmp/evil.js")
             with mock.patch.object(LAUNCHER, "run_once",
                                    side_effect=lambda command, **_: (
