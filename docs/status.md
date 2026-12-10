@@ -163,9 +163,23 @@ evidence is never staged as original evidence.
 | S09 | Controls cover shared MSL files, missing provenance, prepared-digest transformation, retained closure after source removal, forbidden headless services, malformed requests and non-`CaptureError` cleanup |
 | S10 | The source growth and trusted-boundary change are recorded as pending explicit operator approval; the final accepted E.3b acquisition `dsh-metal-08_85t3f` cold-verifies at `accepted_checkpoint` |
 
-Implementation: **47,517** maintained LOC (+893; +407 enabling, +486 tests).
-Offline verification executed 158 Python tests (154 passed, 4 skipped) and 10
-native DSH tests (all passed) on macOS build `26A434`. The earlier accepted
+**Final localized correction T01–T06 (2026-12-10).**
+
+| Finding | Disposition |
+| --- | --- |
+| T01 | Dependency inspection fails closed: both `otool` calls must succeed with structurally valid output, the x86-64 install identity must agree with the listing, and empty/malformed output is refused. The unused `name` argument was removed. |
+| T02 | The association file is read once; its exact bytes are hashed against the declared digest before parsing or following nested references, and the same bytes are retained. |
+| T03 | Stage sources are admitted against the individual program document's directory, preserving the previous program-local confinement. |
+| T04 | The headless profile and generated overlay destinations are validated before directory creation, overlay writing or provisioning. |
+| T05 | Retained snapshots must resolve inside the acquisition `artifacts` directory; the retained prepared-program directory must resolve inside the acquisition. |
+| T06 | The measured growth and trusted-boundary change remain pending explicit operator approval; the final accepted E.3b `dsh-metal-08_85t3f` and the earlier `jf2potu8` cold-verify. |
+
+Implementation: **47,622** maintained LOC (+998; +417 enabling, +581 tests).
+Offline verification executed 160 Python tests (156 passed, 4 skipped) and 10
+native DSH tests (all passed) on macOS build `26A434`. The T corrections change
+rejection and destination-ordering behaviour only; the previously accepted
+valid inputs and the retained O/A/B/prepared-checkpoint evidence still cold-
+verify, and a short native headless session was re-run on the final route. The earlier accepted
 E.3b acquisition `dsh-metal-jf2potu8` remains cold-verifiable; the final accepted
 artifact `dsh-metal-08_85t3f` also cold-verifies at `accepted_checkpoint`.
 
@@ -207,8 +221,11 @@ required.
 The final record (session log, goal, common-policy overlay, launch command,
 candidate patch, checkpoint and verification results, including the final
 accepted E.3b `dsh-metal-08_85t3f`) is in
-`$EU4_EVIDENCE_ROOT/research/a1-native-acceptance-20261210T1430Z/`. A2a/A3a and
-the shader-association builder limitation above remain open.
+`$EU4_EVIDENCE_ROOT/research/a1-native-acceptance-20261210T1430Z/`. The T01–T06
+corrections were verified against that retained evidence and with focused
+controls; the unchanged successful launch path was also exercised by a short
+native headless session after the corrections. A2a/A3a and the
+shader-association builder limitation above remain open.
 
 ## Stage E.3b first engine-driven boundary checkpoint
 

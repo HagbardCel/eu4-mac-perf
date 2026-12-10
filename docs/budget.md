@@ -912,26 +912,29 @@ documentation only, and this section is outside the census.
 Measured against the integrated A0 baseline `9624726c` (46,624) with the
 unchanged grouped census. Documentation is outside the census.
 
-| Responsibility | A0 baseline | A1 initial | R01–R10 | S01–S10 final | Net vs A0 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Acquisition, adapters and replay (`tools/capture.py`) | 6,025 | 6,073 | 6,311 | 6,364 | +339 |
-| Native agent integration (`dsh/run.py`, DSH plugin) | 1,036 | 1,061 | 1,098 | 1,104 | +68 |
-| Build and configuration | 201 | 201 | 244 | 201 | 0 |
-| Tests (`tests/`, DSH integration) | 11,805 | 11,941 | 12,174 | 12,291 | +486 |
-| **Maintained total** | **46,624** | **46,833** | **47,384** | **47,517** | **+893** |
+| Responsibility | A0 baseline | A1 initial | R01–R10 | S01–S10 | T01–T06 final | Net vs A0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Acquisition, adapters and replay (`tools/capture.py`) | 6,025 | 6,073 | 6,311 | 6,364 | 6,373 | +348 |
+| Native agent integration (`dsh/run.py`, DSH plugin) | 1,036 | 1,061 | 1,098 | 1,104 | 1,105 | +69 |
+| Build and configuration | 201 | 201 | 244 | 201 | 201 | 0 |
+| Tests (`tests/`, DSH integration) | 11,805 | 11,941 | 12,174 | 12,291 | 12,386 | +581 |
+| **Maintained total** | **46,624** | **46,833** | **47,384** | **47,517** | **47,622** | **+998** |
 
 The A1 initial pass added **+209** net (**+73** enabling, **+136** tests). The
 R01–R10 corrective pass added **+551** (**+318** enabling, **+233** tests).
-The S01–S10 consolidation pass added **+133** (**+16** enabling, **+117**
-tests): it removed the 43-line duplicated headless overlay, consolidated the
-prepared-association traversal into one validated pass, and added the required
-provenance, dependency, admission-order, cleanup and regression controls.
-Final A1 growth is **+893** net (**+407** enabling, **+486** tests).
+The S01–S10 consolidation added **+133** (**+16** enabling, **+117** tests).
+The T01–T06 final localized correction added **+105** (**+10** enabling, **+95**
+tests): fail-closed dependency inspection, exact association-byte verification,
+program-local source confinement, headless destination ordering, retained-layout
+enforcement and their controls. Final A1 growth is **+998** net (**+417**
+enabling, **+581** tests). The final pass did not reach the recommended zero
+net enabling growth; the remaining ten lines are rejection/layout checks, not a
+new abstraction.
 
 **Authorization.** The initial A1 work order directed the admission-boundary
 change, but it did not approve a numeric corrective budget, and the R01–R10
 review did not approve the measured increase. No explicit operator approval of
-the final **+893** maintained increase (or of the final trusted-boundary
+the final **+998** maintained increase (or of the final trusted-boundary
 changes) is recorded here. Those remain **pending explicit operator approval**;
 the E.3a exception also remains outstanding. The consolidation was performed
 without removing useful controls.
