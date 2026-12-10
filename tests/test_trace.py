@@ -20,7 +20,7 @@ from unittest import mock
 
 from tests import support
 from tools import candidate as artifacts
-from tools import trace
+from tools import original_process, trace
 
 
 TARGET = json.loads(trace.TARGET.read_text())
@@ -764,6 +764,9 @@ class ProducerVerifierTests(unittest.TestCase):
                 retained = list(researched.iterdir())
                 self.assertEqual(len(retained), 1)
                 self.assertFalse((retained[0] / "acquisition.json").exists())
+                restoration = json.loads(
+                    (retained[0] / "display-restoration.json").read_text())
+                self.assertIs(restoration["restored"], False)
 
     def test_a_pre_launch_failure_retains_nothing(self):
         evidence = support.scratch(self, prefix="trace-evidence-",
@@ -935,6 +938,33 @@ class CandidateObservationTests(unittest.TestCase):
             trace._admit(document, request, root)
         document["evidence_tier"] = "authentic-original"
         self.assertEqual(trace._admit(document, request, root)["status"], "observed")
+
+
+class LibraryUuidTests(unittest.TestCase):
+    """The executing x86-64 UUID is selected from the architecture field."""
+
+    def select(self, output):
+        completed = subprocess.CompletedProcess([], 0, output, "")
+        with mock.patch.object(original_process.process, "run",
+                               return_value=completed):
+            return original_process._library_uuid(Path("/tmp/lib.dylib"))
+
+    def test_architecture_selection(self):
+        base = "/repo/.build/x86_64/lib.dylib"
+        cases = (
+            ("thin x86-64", f"UUID: AAAA (x86_64) {base}\n", "AAAA"),
+            ("universal, arm64 first",
+             f"UUID: BBBB (arm64) {base}\nUUID: AAAA (x86_64) {base}\n", "AAAA"),
+            ("x86_64 path, arm64 slice",
+             f"UUID: BBBB (arm64) {base}\nUUID: AAAA (x86_64) {base}\n", "AAAA"),
+            ("explicitly arm64 only", f"UUID: BBBB (arm64) {base}\n", None),
+            ("ambiguous", f"UUID: AAAA (x86_64) {base}\nUUID: CCCC (x86_64) {base}\n",
+             None),
+            ("architecture omitted", f"UUID: AAAA {base}\n", "AAAA"),
+        )
+        for label, output, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(self.select(output), expected)
 
 
 class DispatchResolutionTests(unittest.TestCase):

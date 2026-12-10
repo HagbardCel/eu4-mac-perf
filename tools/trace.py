@@ -222,7 +222,7 @@ def _settlement(native: Path, state: dict) -> None:
     if lifecycle is None:
         return
     possible = lifecycle.get("launch_possible")
-    if possible is True:
+    if possible is True and lifecycle.get("launch_failed") is not True:
         state["settled"] = _settled(lifecycle)
     elif possible is False:
         state["started"] = False

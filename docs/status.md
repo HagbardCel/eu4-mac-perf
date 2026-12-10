@@ -319,7 +319,7 @@ excluded or normalized.
 | Native host controls | 248 checks / 0 failures (x86-64) and 244 / 0 (ARM64), including `reconstructed_gl_entry` |
 | Native LLDB observer controls | the real observer against a native host: replacement breakpoint, dispatch, exit-phase object and admission in Release **and** Debug builds; original-mode observation |
 | Composed offline acquisition | the real producer for O and G, the real retained admission and the real comparator over the unmodified retained output: `exact`; a mutated effect is `divergent`, a null candidate return `divergent`, a missing effect payload `incomplete` |
-| Python suite | 194 tests, 4 skipped, 0 failures |
+| Python suite | 195 tests, 4 skipped, 0 failures |
 | DSH integration | 12/12, including the composed O → G → comparison dispatch and the session guard |
 | Development qualification self-test | 14/14 cases `exact`; aggregate `fail` by design (not independent) |
 | Cold verification | `dsh-capture-464bn285`, `dsh-metal-08_85t3f`, `dsh-metal-cx8lb8rf` all `ok` |
@@ -398,7 +398,9 @@ malformed or incomplete receipt preserves the evidence and forbids restoration.
 The request records the configured launch limit while the lifecycle receipt
 carries the effective deadline (preparation consumes the session budget, the
 launch limit restarts at launch, as in A1). The UUID helper selects the
-executing x86-64 slice explicitly. The comparator revision uses the bounded
+executing x86-64 slice from the parsed architecture field (the path is not
+evidence of the slice), and a contradictory lifecycle receipt cannot establish
+settlement. The comparator revision uses the bounded
 process runner and the capture path reuses the shared budget owner. The
 producer tests are consolidated onto the production fixture
 (194 tests total, net −58 lines).
@@ -425,20 +427,20 @@ are unchanged and deferred.
 
 ### Outstanding approvals
 
-1. **Source budget.** The change adds **+2,172** maintained lines against the
-   47,622 baseline (**49,794**): **+1,113** enabling and **+1,059** tests and
+1. **Source budget.** The change adds **+2,202** maintained lines against the
+   47,622 baseline (**49,824**): **+1,113** enabling and **+1,089** tests and
    controls. The final U pass contracted the producer tests onto the shared
-   fixture and simplified settlement (net −58 lines: 118 added, 176 deleted). The consolidation is roughly line-neutral (the shared candidate
-   owner and launch envelope replace capture's own copies: `tools/capture.py`
-   −181, `tools/candidate.py` +224, `tools/live_session.py` +87). No approval is
-   recorded; see
+   fixture and simplified settlement (net −58 lines: 118 added, 176 deleted).
+   Per-file attribution is in the canonical census, not duplicated here. No
+   approval is recorded; see
    [budget.md](budget.md#a2a-live-reconstructed-opengl-census).
 2. **Trusted observation admission.** The observer admission, the retained
    acquisition record and the A3a differential are a trusted-boundary change.
    Implemented and controlled, **not approved**.
-3. **The authentic experiment.** Requires one operator-authorized bounded native
-   session with the pinned executable, display procedure, approved validator and
-   the G candidate binding.
+3. **Scientific acceptance and integration.** The authentic O/G experiment has
+   been performed and its retained evidence cold-verifies; what remains is the
+   operator's acceptance of the trusted observation boundary and approval to
+   integrate. The complete O/G/M cycle is not claimed (L3).
 
 ### Pre-existing native flake
 

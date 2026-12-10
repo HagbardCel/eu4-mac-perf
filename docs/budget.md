@@ -1036,10 +1036,10 @@ unchanged grouped census. Documentation is outside the census.
 | Acquisition, adapters and replay | 6,373 | 6,437 | +64 |
 | Native agent integration | 1,105 | 1,176 | +71 |
 | Build and configuration | 201 | 236 | +35 |
-| Tests (`tests/`) | 12,386 | 13,259 | +873 |
-| **Maintained total** | **47,622** | **49,794** | **+2,172** |
+| Tests (`tests/`) | 12,386 | 13,289 | +903 |
+| **Maintained total** | **47,622** | **49,824** | **+2,202** |
 
-Of the total, **+1,113** is enabling source and **+1,059** is test and control
+Of the total, **+1,113** is enabling source and **+1,089** is test and control
 source (`tests/` including the DSH integration tests, plus the native controls
 in `validation/`: the live host extends by 62 lines and the LLDB observer
 controls add 124).
@@ -1063,7 +1063,7 @@ Per file (deltas sum to the grouped total):
 | `validation/trace_host.cpp`, `trace_fixture.cpp`, `trace_display.cpp` | +124 | native host, inserted patching fixture and display identity for the real LLDB observer controls |
 | `dsh/run.py`, `dsh/plugin/tools.js`, `dsh/plugin/session.js` | +71 | explicit trace modes, evidence-scoped comparison, session guard admission, array-argument validation |
 | `CMakeLists.txt` | +35 | the G target, link map and the native trace controls |
-| `tests/` (including the DSH integration tests) | +873 | production-composed acquisition and comparison controls, parameterized effects and settlement controls, observer controls, DSH dispatch |
+| `tests/` (including the DSH integration tests) | +903 | production-composed acquisition and comparison controls, parameterized effects and settlement controls, observer controls, DSH dispatch |
 
 **Consolidation.** `tools/capture.py` lost its own candidate admission and launch
 prologue (−168) to the shared owners; `tools/candidate.py` and
@@ -1071,11 +1071,12 @@ prologue (−168) to the shared owners; `tools/candidate.py` and
 compares admitted documents only; the trace producer and the trusted verifier
 share one canonical request, one artifact identity and the process owner's
 lifecycle receipt. The final U pass contracted the tests onto the production
-fixture and simplified settlement (net **−58** lines: 118 added, 176 deleted).
+fixture, simplified settlement and the architecture-specific UUID selection
+(net contraction over the U pass, followed by the small V correction: +30).
 
 **Budget reconciliation.** The A2a+A3a provisional allocation was **120–260**
 enabling and **60–120** tests (**180–380** total). The measured change is
-**+1,113** enabling and **+1,059** tests and controls. The estimate did not
+**+1,113** enabling and **+1,089** tests and controls. The estimate did not
 account for the shared admission extraction, retained-acquisition provenance,
 the observer's post-load and exact-entry mechanics, the native debugger controls,
 the production-composed integration controls, the lifecycle and restoration
@@ -1084,10 +1085,10 @@ surfaced.
 
 **Authorization.** The A2a work order described the allocation as a design
 target, not an approved exception, and the change exceeds the 200-net-enabling
-threshold and the 500-net-total threshold. **No operator approval of the +2,172
+threshold and the 500-net-total threshold. **No operator approval of the +2,202
 growth, of the trusted observation-admission change, or of the exception request
-is recorded here.** The exception requested after the authentic O/G cycle and
-all localized corrections is an A2a+A3a envelope of **+2,180** total (**+1,120**
-enabling, **+1,060** tests and controls), the measured final implementation
-rather than unused headroom. It is not approved by this document, and the change
-must not be merged on the strength of it.
+is recorded here.** The approval requested after the authentic O/G cycle and
+all localized corrections is the **exact measured final implementation**:
+**+2,202** total (**+1,113** enabling, **+1,089** tests and controls), without
+unused headroom. It is not approved by this document, and the change must not be
+merged on the strength of it.

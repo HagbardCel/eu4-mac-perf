@@ -42,15 +42,15 @@ def _library_uuid(path: Path) -> str | None:
         return None
     candidates = []
     for line in (completed.stdout or "").splitlines():
-        if "UUID:" not in line:
+        match = re.match(r"^UUID:\s*([0-9A-Fa-f-]+)\s*(?:\(([^)]*)\))?", line)
+        if match is None:
             continue
-        token = line.split("UUID:", 1)[1].strip().split()
-        if token:
-            candidates.append((token[0], "x86_64" in line))
-    for value, executing in candidates:
-        if executing:
-            return value
-    return candidates[0][0] if len(candidates) == 1 else None
+        candidates.append((match.group(1), (match.group(2) or "").strip()))
+    executing = [value for value, arch in candidates if arch == "x86_64"]
+    if executing:
+        return executing[0] if len(executing) == 1 else None
+    archless = [value for value, arch in candidates if not arch]
+    return archless[0] if len(archless) == 1 and len(candidates) == 1 else None
 
 
 def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
