@@ -643,3 +643,35 @@ class DispatchResolutionTests(unittest.TestCase):
         read = lambda address, size: pages.get(address, b"")[:size]
         self.assertIsNone(trace.resolve_dispatch(read, 0x100000000, 0x15E9D61,
                                                  0x1020000800)["target"])
+
+
+class RetainedLiveComparisonTests(unittest.TestCase):
+    """The trusted comparison consumes two retained acquisitions end to end."""
+
+    def test_retained_pair_composes_through_admission(self):
+        import json
+        from validation import function_compare as fc
+        def separated(document):
+            record = document["invocations"][0]
+            record["memory"]["exit"]["object"] = {"address": 0x3000,
+                                                  "bytes": "00" * 0x4C}
+            record["registers"]["exit"]["rax"] = 0x3000
+            return document
+
+        owner = CandidateObservationTests()
+        request, spec, candidate_dir = owner.fixture()
+        document = separated(owner.document(spec))
+        (candidate_dir / "request.json").write_text(json.dumps(request))
+        (candidate_dir / "observation.json").write_text(json.dumps(document))
+        original_dir = support.scratch(self) / "original"
+        original_dir.mkdir()
+        original_request = {key: value for key, value in request.items()
+                            if key != "candidate"}
+        original_document = separated(observation(spec, current=True))
+        original_document["invocations"][0]["function"]["frame"] = "_GfxCreateDepthStencilState"
+        (original_dir / "request.json").write_text(json.dumps(original_request))
+        (original_dir / "observation.json").write_text(json.dumps(original_document))
+        result = fc.compare_retained(original_dir, candidate_dir)
+        self.assertEqual(result["disposition"], "exact", result)
+        swapped = fc.compare_retained(candidate_dir, candidate_dir)
+        self.assertEqual(swapped["disposition"], "unsupported", swapped)

@@ -299,7 +299,7 @@ dispatched by the bounded session as `eu4_live_compare`.
 | ARM64 build | built; the same sources compile and the native host passes |
 | Native host controls | 248 checks / 0 failures (x86-64) and 244 / 0 (ARM64), including `reconstructed_gl_entry` |
 | Correspondence controls C01–C09 and candidate observation admission | pass |
-| Full Python suite | 180 tests, 4 skipped, 0 failures |
+| Full Python suite | 181 tests, 4 skipped, 0 failures |
 | Development qualification self-test | 14/14 cases `exact`; aggregate `fail` by design (not independent) |
 | Cold verification of earlier authentic acquisitions | `dsh-capture-464bn285`, `dsh-metal-08_85t3f`, `dsh-metal-cx8lb8rf` all `ok` |
 | Authentic EU4 execution in G | **not performed** |
@@ -314,10 +314,11 @@ trusted machinery to measure one in the next authorized session.
 
 **Outstanding approvals.**
 
-1. **Source budget.** The change adds **+958** maintained lines (+609 enabling,
-   +349 tests) against the 47,622 baseline, i.e. **48,580**. The A2a+A3a
+1. **Source budget.** The change adds **+989** maintained lines (+608 enabling,
+   +381 tests) against the 47,622 baseline, i.e. **48,611**. The A2a+A3a
    provisional envelope was 180–380 total and the 200-net-enabling threshold is
-   exceeded. No approval is recorded; see
+   exceeded (348 enabling and 323 test lines over the upper estimates). No
+   approval is recorded; see
    [budget.md](budget.md#a2a-live-reconstructed-opengl-census).
 2. **Trusted observation admission.** `tools/trace.py` admission and the A3a
    differential are a trusted-boundary change. They are implemented and

@@ -169,7 +169,7 @@ existing patcher and links no renderer; it is inert without the operator-admitte
 executable digest and terminates on any failed precondition. Reaching L1 needs
 only an authorized session. No O/G correspondence, replacement-execution or
 deliberate-defect evidence exists yet, so acceptance is **L0**. The change is
-**+958** maintained lines (**+547** enabling, **+411** tests) against 47,622, and
+**+989** maintained lines (**+608** enabling, **+381** tests) against 47,622, and
 its trusted observation-admission extension is unapproved; see
 [status.md](../status.md#a2a-minimal-live-reconstructed-opengl-2026-12-10) and
 [budget.md](../budget.md#a2a-live-reconstructed-opengl-census). A2b is unchanged

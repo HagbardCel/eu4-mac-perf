@@ -1032,10 +1032,10 @@ unchanged grouped census. Documentation is outside the census.
 | Shared enabling primitives (`tools/process_identity.h`) | 2,457 | 2,505 | +48 |
 | Static reverse engineering (`tools/trace.py`, `tools/trace/`) | 2,611 | 2,803 | +192 |
 | Independent qualification (`validation/`) | 5,868 | 6,122 | +254 |
-| Native agent integration (`dsh/run.py`, DSH plugin) | 1,105 | 1,150 | +45 |
+| Native agent integration (`dsh/run.py`, DSH plugin) | 1,105 | 1,149 | +44 |
 | Build and configuration | 201 | 214 | +13 |
-| Tests (`tests/`) | 12,386 | 12,735 | +349 |
-| **Maintained total** | **47,622** | **48,580** | **+958** |
+| Tests (`tests/`) | 12,386 | 12,767 | +381 |
+| **Maintained total** | **47,622** | **48,611** | **+989** |
 
 The delta is one execution seam and its trusted measurement path, not new
 infrastructure. Per file:
@@ -1052,16 +1052,16 @@ infrastructure. Per file:
 | `dsh/run.py` | +15 | `--live-candidate-gl` output admission, shared with the Metal binding |
 | `dsh/plugin/tools.js` | +30 | candidate arguments on `eu4_trace` and the `eu4_live_compare` binding |
 | `CMakeLists.txt` | +13 | the `eu4-gl-live` target and its link map |
-| `tests/` | +349 | correspondence controls C01–C09 (+159), candidate observation admission and dispatch resolution (+178), launcher binding (+12) |
+| `tests/` | +381 | correspondence controls C01–C09 (+159), candidate observation admission, dispatch resolution and the retained pair (+207), launcher binding (+12) |
 
-Of the total, **+547** is enabling source, **+411** is test source (the +349
-`tests/` growth plus the +62 native control inside the qualification row), and
-the Metal pin loses 23 lines that the shared locator replaces.
+Of the total, **+608** is enabling source and **+381** is `tests/` source; the
++62 native control sits in the qualification row, so test source including it is
+**+443**, and the Metal pin loses 23 lines that the shared locator replaces.
 
 **Budget reconciliation.** The A2a+A3a provisional allocation was **120–260**
 enabling and **60–120** tests (**180–380** total). The measured change is
-**+547** enabling and **+411** tests (**+958** total): the enabling estimate is
-exceeded by 287 and the test estimate by 291. The estimate treated as free the
+**+608** enabling and **+443** tests: the enabling upper estimate is exceeded by
+348 and the test upper estimate by 323. The estimate treated as free the
 parts the A1 admission contract makes mandatory for a second executable input
 (per-run snapshot, provenance, cold re-hash), the observer changes required to
 admit a replacement at all (module identity, independent dispatch, exit-phase
@@ -1071,8 +1071,8 @@ existing live host rather than adding one.
 
 **Authorization.** The A2a work order described the allocation as a design
 target, not an approved exception, and the change exceeds the 200-net-enabling
-threshold and the 500-net-total threshold. **No operator approval of the +958
+threshold and the 500-net-total threshold. **No operator approval of the +989
 growth, of the trusted observation-admission change, or of the exception request
-is recorded here.** The exception requested is an A2a+A3a envelope of **+1,000**
-total (**+550** enabling, **+450** tests). It is not approved by this document,
+is recorded here.** The exception requested is an A2a+A3a envelope of **+1,100**
+total (**+620** enabling, **+480** tests). It is not approved by this document,
 and the change must not be merged on the strength of it.
