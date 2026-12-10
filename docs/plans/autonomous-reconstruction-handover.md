@@ -165,15 +165,19 @@ These are candidates, not claims of existing equivalence.
 
 **Status (2026-12-10).** A2a is implemented and built, not executed in EU4.
 `libeu4-gl-live.dylib` installs `_GfxCreateDepthStencilState` through the
-existing patcher and links no renderer; it is inert without the operator-admitted
-executable digest and terminates on any failed precondition. Reaching L1 needs
-only an authorized session. No O/G correspondence, replacement-execution or
-deliberate-defect evidence exists yet, so acceptance is **L0**. The change is
-**+989** maintained lines (**+608** enabling, **+381** tests) against 47,622, and
-its trusted observation-admission extension is unapproved; see
+existing patcher, links no renderer, is inert without the operator-admitted
+executable digest and terminates on any failed precondition. The corrective pass
+consolidated candidate admission into one shared owner (`tools/candidate.py`)
+and the launch envelope into one owner (`tools/live_session.py`), both used by
+rendering capture and function observation. Reaching L1 needs only an authorized
+session. No O/G correspondence, replacement-execution or deliberate-defect
+evidence exists yet, so acceptance is **L0**. The change is **+1,753** maintained
+lines (**+862** enabling, **+891** tests and controls) against 47,622, and its
+trusted observation-admission extension is unapproved; see
 [status.md](../status.md#a2a-minimal-live-reconstructed-opengl-2026-12-10) and
-[budget.md](../budget.md#a2a-live-reconstructed-opengl-census). A2b is unchanged
-and remains deferred.
+[budget.md](../budget.md#a2a-live-reconstructed-opengl-census). Metal observation
+is a stated prerequisite rather than an implemented mode. A2b is unchanged and
+remains deferred.
 
 **Budget.** A2a +80…+160 enabling, +30…+60 tests. A2b +250…+500 enabling,
 +80…+150 tests; it is a new execution configuration and is approved only with
@@ -237,19 +241,23 @@ replacement and compare effects using `native-function-observation/v3` and
 `validation/function_compare.py`; reuse `tools/trace.py` if it can attach to
 the replacement module, otherwise add the minimum emitter.
 
-**Status (2026-12-10).** The minimum is implemented without a second emitter or
-format: `tools/trace.py` breaks at the replacement symbol in the admitted
-per-run snapshot, records the module identity, resolves the patched original
-entry through its relay to the observed address, and gained an exit phase for
-the returned object. `native-function-observation/v3` is unchanged apart from
-the optional phase field and the candidate module/dispatch records; original
-provenance and historical observations remain compatible.
-`compare_depth_state` establishes correspondence before effects and returns
-`exact`/`divergent`/`incomparable`/`incomplete`/`unsupported`, with the five
-unwritten padding bytes declared as excluded. It is reachable only from the
-trusted checkout (`eu4_live_compare`). It has not been exercised against an
-authentic pair; the observer/admission change requires explicit approval before
-any acceptance cites it.
+**Status (2026-12-10, corrected).** The minimum is implemented without a second
+emitter or format. `tools/trace.py` retains each observation as an acquisition
+under the external research destination: the admitted executable, the execution
+configuration, the candidate snapshot and its provenance, the launch lifecycle
+and the restoration. The observer breaks at the exact replacement entry after a
+post-load gate (never in the patched original entry), records the resolved
+module identity, independently resolves the installed original entry to that
+observed address, and reads the returned object at exit. The trusted comparison
+admits only those acquisitions — a candidate-workspace document is a diagnostic
+— and `compare_depth_state` then establishes correspondence before effects,
+including descriptor preservation and the `RSI`/`RAX` bindings, and returns
+`exact`/`divergent`/`incomparable`/`incomplete`/`unsupported`. It is reachable
+only from the trusted checkout (`eu4_live_compare`, admitted by the bounded
+session guard). The real observer is exercised against a native host in Release
+and Debug; it has not been exercised against an authentic pair, and the
+observer/admission change requires explicit approval before any acceptance cites
+it.
 
 **A3b — live rendering differential.** Extend the shared observation manifest
 (input identity, operation, target, prior attachment, selected readback,

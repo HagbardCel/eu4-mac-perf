@@ -151,23 +151,28 @@ Its fixed module root and bound environment are not a general privileged
 command interface; if the deployment cannot establish that separation, run
 qualification manually instead.
 
-`eu4_live_compare` compares one retained original trace acquisition with one
-retained reconstructed-candidate trace acquisition through the trusted
-correspondence and effect contract. It runs from the trusted checkout, so the
-candidate supplies observations but never the comparison; the result is
-`exact`, `divergent`, `incomparable`, `incomplete` or `unsupported`, and only
-`exact` from an admitted correspondence is a scientific pass.
+`eu4_live_compare` compares one retained original acquisition with one retained
+reconstructed-candidate acquisition under the trusted correspondence and effect
+contract. Both operands must be retained acquisitions named as
+`evidence:<directory>` under the research destination; a candidate-workspace
+document is a development diagnostic and is refused. It runs from the trusted
+checkout, so the candidate supplies observations but never the comparison. The
+result is `exact`, `divergent`, `incomparable`, `incomplete` or `unsupported`,
+and only `exact` from an admitted correspondence is a scientific pass.
 
-`eu4_trace` records the authentic original entry by default. With
-`candidate: true` and `replacement: <symbol>` it instead records the declared
-replacement inside the operator-bound reconstructed library from
-`--live-candidate-gl`, and independently resolves the patched original entry to
-that observed address. Memory selectors accept `name@exit=register:offset:size`
-for a region that only exists after the call (for example the returned object
-read from `rax`). The tool refuses an original request that claims candidate
-provenance, a candidate whose retained snapshot digest changed, an observation
-outside the admitted module, and a dispatch that does not reach the observed
-replacement.
+`eu4_trace` takes the execution configuration explicitly: `mode: 'gl'` observes
+the authentic original entry, `mode: 'gl-live'` observes the declared
+`replacement` inside the operator-bound reconstructed library from
+`--live-candidate-gl`. Each observation becomes a retained acquisition under the
+research destination, holding the admitted executable, the candidate snapshot
+and its provenance, the process lifecycle and the display/settings restoration;
+there is no model-chosen output directory. Memory selectors accept
+`name@exit=register:offset:size` for a region that only exists after the call
+(the returned object read from `rax`). The tool refuses a candidate whose
+snapshot digest changed, an observation outside the admitted module, a dispatch
+that does not reach the observed replacement, and any acquisition that did not
+settle and restore cleanly. `metal-live` function observation is not implemented
+and is refused as a bounded prerequisite rather than claimed.
 
 Rendering acquisition is opt-in. The operator adds `--live-capture-lib`,
 `--live-display-procedure`, and optionally `--live-capture-mode` (`gl` default,

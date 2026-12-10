@@ -79,10 +79,17 @@ dereferencing. Both are unreachable in the admitted start-up invocation.
 **Live differential contract.** `validation/function_compare.py` compares one
 original and one reconstructed invocation over: the executable digest, the
 semantic entry `0x15e9d61`, the invocation ordinal, the caller return RVA (the
-semantic calling context), the `0x28`-byte descriptor, the return status and
-every consequential header byte except the five unwritten ones. Pointer values
-are never compared: the returned object is identified by its role (the value
-`rax` returns) and its contents, and it must not alias the descriptor. A
-reconstructed observation is admitted only when it comes from the admitted
-candidate module and the patched original entry independently resolves to the
+semantic calling context) and the `0x28`-byte descriptor observed at entry.
+Correspondence precedes effects. Before comparing, the descriptor is read again
+at exit: both executions must preserve it, and a reconstructed mutation is
+`divergent` even when the returned object is identical. The observed descriptor
+address must equal the entry `RSI` and the returned object address the exit
+`RAX`; an input/output overlap is refused. Pointer values are otherwise never
+compared: the object is identified by its role and contents, and must not alias
+the descriptor. Effects cover the return status and every header byte except the
+five unwritten ones. Execution provenance is admitted before this comparison:
+both observations come from retained acquisitions (pinned executable, execution
+configuration, evidence tier, candidate artifact identity, clean settlement and
+restoration), and the reconstructed observation must have been taken in the
+admitted module with the patched original entry independently resolved to the
 observed replacement address.

@@ -202,6 +202,18 @@ existing native workload loader without opening a graphics context.
 `tools/original_process.py` owns process observation and cleanup under the
 operator-held display lease. [Acquisition evidence](evidence.md#raw-acquisition-artifacts).
 
+Native function observation follows the same boundary.
+`tools/trace.py` records one invocation of a declared function against the
+admitted executable; for a reconstructed entry it breaks at the exact
+replacement symbol and independently resolves the installed original entry to
+that observed address, and it retains the acquisition together with the
+candidate artifact identity under the external research destination. The
+trusted comparison (`validation/function_compare.py`) admits only those
+retained acquisitions, never a candidate-writable document, and establishes
+semantic correspondence before comparing effects. Execution provenance,
+dispatch and lifecycle settlement belong to the observer's admission, not to
+the comparison.
+
 An unsupported submission can end the canonical projection while observation
 continues for diagnostic presentation boundaries. Verification admits the
 established prefix through the same loader and keeps its incomplete status.

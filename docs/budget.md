@@ -214,7 +214,8 @@ groups = {
     "gl": lambda p: p.startswith("renderer/gl/"),
     "metal": lambda p: p.startswith("renderer/metal/"),
     "acquisition": lambda p: p.startswith("renderer/adapter")
-        or p.startswith("tools/capture") or p == "tools/replay.py",
+        or p.startswith("tools/capture") or p == "tools/candidate.py"
+        or p == "tools/replay.py",
     "qualification": lambda p: p.startswith("validation/"),
     "research": lambda p: p.startswith("tools/research.py")
         or p.startswith("tools/ghidra/") or p in ("tools/emulate.py",
@@ -227,7 +228,7 @@ groups = {
                              "dsh/plugin/tools.js"),
     "shared": lambda p: p in ("tools/compare.py", "tools/evidence.py",
                               "tools/process.py", "tools/original_process.py",
-                              "tools/process_identity.h",
+                              "tools/live_session.py", "tools/process_identity.h",
                               "tools/window_probe.mm",
                               "renderer/draw_semantics.h", "renderer/sha256.h"),
     "build": lambda p: p in ("CMakeLists.txt", "dsh/provision.sh",
@@ -1029,50 +1030,59 @@ unchanged grouped census. Documentation is outside the census.
 | Responsibility | A1 baseline | A2a | Delta |
 | --- | ---: | ---: | ---: |
 | Live execution and patching (`renderer/live/`) | 3,616 | 3,673 | +57 |
-| Shared enabling primitives (`tools/process_identity.h`) | 2,457 | 2,505 | +48 |
-| Static reverse engineering (`tools/trace.py`, `tools/trace/`) | 2,611 | 2,803 | +192 |
-| Independent qualification (`validation/`) | 5,868 | 6,122 | +254 |
-| Native agent integration (`dsh/run.py`, DSH plugin) | 1,105 | 1,149 | +44 |
-| Build and configuration | 201 | 214 | +13 |
-| Tests (`tests/`) | 12,386 | 12,767 | +381 |
-| **Maintained total** | **47,622** | **48,611** | **+989** |
+| Shared enabling primitives | 2,457 | 2,592 | +135 |
+| Static reverse engineering (`tools/trace.py`, `tools/trace/`) | 2,611 | 2,945 | +334 |
+| Independent qualification (`validation/`) | 5,868 | 6,264 | +396 |
+| Acquisition, adapters and replay | 6,373 | 6,416 | +43 |
+| Native agent integration | 1,105 | 1,153 | +48 |
+| Build and configuration | 201 | 236 | +35 |
+| Tests (`tests/`) | 12,386 | 13,091 | +705 |
+| **Maintained total** | **47,622** | **49,375** | **+1,753** |
 
-The delta is one execution seam and its trusted measurement path, not new
-infrastructure. Per file:
+Of the total, **+862** is enabling source and **+891** is test and control
+source (the `tests/` growth plus the native controls in `validation/`: the live
+host extends by 62 lines and the new LLDB observer controls add 124).
+
+Per file:
 
 | File | Net | Content |
 | --- | ---: | --- |
 | `renderer/live/eu4_gl_live.cpp` | +80 | minimal G shim: identity activation, one verified site, fail-closed transaction |
 | `renderer/live/eu4_metal_live.mm` | −23 | the Metal pin's private Mach-O parser, replaced by the shared locator |
 | `tools/process_identity.h` | +48 | one `__TEXT,__text`/LC_UUID locator for both live shims |
-| `tools/trace.py` | +158 | per-run candidate snapshot and provenance, module-aware admission, dispatch resolution, entry/exit memory phases |
-| `tools/trace/function_trace.py` | +34 | replacement-module breakpoint, dispatch capture and exit-phase reads |
-| `validation/function_compare.py` | +192 | depth-state effect contract, correspondence, dispositions and the trusted retained-pair runner |
-| `validation/live_host.mm` | +62 | native `reconstructed_gl_entry` control (ABI, effects, ownership, refusal) |
-| `dsh/run.py` | +15 | `--live-candidate-gl` output admission, shared with the Metal binding |
-| `dsh/plugin/tools.js` | +30 | candidate arguments on `eu4_trace` and the `eu4_live_compare` binding |
-| `CMakeLists.txt` | +13 | the `eu4-gl-live` target and its link map |
-| `tests/` | +381 | correspondence controls C01–C09 (+159), candidate observation admission, dispatch resolution and the retained pair (+207), launcher binding (+12) |
+| `tools/candidate.py` | +224 | the one candidate-artifact owner: confinement, snapshot, dependency closure, source context, retained provenance |
+| `tools/live_session.py` | +87 | the one operator launch envelope: lease, qualified display, settings, restoration |
+| `tools/capture.py` | −181 | its own candidate admission and launch prologue, replaced by the shared owners |
+| `tools/trace.py` | +257 | retained acquisition, explicit modes, candidate snapshot admission, dispatch admission, acquisition admission |
+| `tools/trace/function_trace.py` | +77 | post-load gate, exact replacement breakpoint, symbol identity, exit-phase reads, dispatch capture |
+| `validation/function_compare.py` | +210 | depth-state contract (descriptor preservation, ABI binding, overlap), admitted-pair runner |
+| `validation/live_host.mm` | +62 | native `reconstructed_gl_entry` control |
+| `validation/trace_host.cpp`, `trace_fixture.cpp`, `trace_display.cpp` | +124 | native host, inserted patching fixture and display identity for the real LLDB observer controls |
+| `dsh/run.py`, `dsh/plugin/tools.js`, `dsh/plugin/session.js` | +48 | candidate binding, explicit trace modes, evidence-scoped comparison, guard admission |
+| `CMakeLists.txt` | +35 | the G target, link map and the native trace controls |
+| `tests/` (including the DSH integration tests) | +705 | correspondence controls, candidate/admission/observer controls, DSH dispatch |
 
-Of the total, **+608** is enabling source and **+381** is `tests/` source; the
-+62 native control sits in the qualification row, so test source including it is
-**+443**, and the Metal pin loses 23 lines that the shared locator replaces.
+**Consolidation.** The corrective pass replaced capture's own candidate
+admission (−181 in `tools/capture.py`) with one shared owner (+224), and
+capture's launch prologue with one shared envelope (+87). The extraction is
+therefore close to line-neutral and removes a second, weaker admission path; the
+remaining growth is the missing safeguards that the first submission lacked
+(retained trusted acquisitions, module/dispatch admission, descriptor
+preservation, exact-entry observation, native debugger controls).
 
 **Budget reconciliation.** The A2a+A3a provisional allocation was **120–260**
 enabling and **60–120** tests (**180–380** total). The measured change is
-**+608** enabling and **+443** tests: the enabling upper estimate is exceeded by
-348 and the test upper estimate by 323. The estimate treated as free the
-parts the A1 admission contract makes mandatory for a second executable input
-(per-run snapshot, provenance, cold re-hash), the observer changes required to
-admit a replacement at all (module identity, independent dispatch, exit-phase
-memory) and the trusted comparison entry point. No second observer, comparator,
-launcher, patcher or renderer was introduced, and the native control extends the
-existing live host rather than adding one.
+**+862** enabling and **+891** tests and controls: the enabling upper estimate
+is exceeded by 602 and the test upper estimate by 771. The estimate did not
+account for the shared admission extraction, retained-acquisition provenance,
+the observer's post-load and exact-entry mechanics, the native debugger controls,
+or the required discriminating controls the review added.
 
 **Authorization.** The A2a work order described the allocation as a design
 target, not an approved exception, and the change exceeds the 200-net-enabling
-threshold and the 500-net-total threshold. **No operator approval of the +989
+threshold and the 500-net-total threshold. **No operator approval of the +1,753
 growth, of the trusted observation-admission change, or of the exception request
-is recorded here.** The exception requested is an A2a+A3a envelope of **+1,100**
-total (**+620** enabling, **+480** tests). It is not approved by this document,
-and the change must not be merged on the strength of it.
+is recorded here.** The exception requested after consolidation is an A2a+A3a
+envelope of **+1,800** total (**+880** enabling, **+920** tests and controls).
+It is not approved by this document, and the change must not be merged on the
+strength of it.
