@@ -1,359 +1,309 @@
 # Autonomous reconstruction handover (A0 → A5)
 
-**Status:** Handover plan prepared by A0. It authorizes no implementation, live
-session, budget increase or validator revision. Within a recorded
-reconstruction envelope (approved scope, permitted configurations, session
-deadline and aggregate budget) individual capabilities are selected and
-validated autonomously; trusted-infrastructure changes, budget increases,
-acceptance-policy changes, session extension and promotion still require
-explicit operator approval ([AGENTS.md](../../AGENTS.md#authorization-envelope)
-section 12).
+**Status:** Handover plan; authorizes no implementation, live session, budget
+increase or validator revision. Within a recorded reconstruction envelope
+(scope, permitted configurations, deadline and aggregate budget) individual
+capabilities are selected and validated autonomously. Trusted-infrastructure
+changes, budget increases, acceptance-policy changes, session extension and
+promotion require explicit approval
+([AGENTS.md](../../AGENTS.md#authorization-envelope)).
 
-**Baseline:** `origin/redevelopment` at `eeafd46e` (PR #353). Maintained census
-**46,624**; the preserved Metal-live acceptance, its limits and the recorded
-identities are in
+**Baseline:** `origin/redevelopment` at `eeafd46e`, census **46,624**. The
+preserved Metal-live acceptance and its limits are in
 [status.md](../status.md#a0-baseline-and-autonomous-reconstruction-preparation-2026-12-09).
-Causal rendering, authentic draws, full mip-chain sampling and E.3c
-presentation are **not** established.
-
-The permanent loop and the O/G/M configuration definitions are in
-[architecture.md](../architecture.md#reconstruction-methodology). The recovery
-inventory is
+The permanent loop and O/G/M definitions are in
+[architecture.md](../architecture.md#reconstruction-methodology); recovery
+dispositions are in
 [knowledge/historical_coverage.md](../knowledge/historical_coverage.md#a0-historical-capability-recovery-inventory-2026-12-09).
 
-## Current tooling inventory (A0.4, verified against source)
+## Tooling (verified)
 
-All native tools are DSH tool definitions in `dsh/plugin/tools.js` over the
-existing Python CLIs; there are no separate `eu4_*` binaries. `eu4_capture` and
-`eu4_trace` require the operator-bound live configuration and were never
-successfully dispatched by an autonomous DSH session (provider quota); their
-CLI and worker paths are exercised.
+Native tools are DSH definitions in `dsh/plugin/tools.js` over existing Python
+CLIs; there are no separate `eu4_*` binaries.
 
-| Tool | Implementation | Evidence | Demonstrated | Smallest missing capability |
-| --- | --- | --- | --- | --- |
-| `eu4_research` | `tools.research` | static original (Ghidra) | yes | none for the documented queries |
-| `eu4_emulate` | `tools.emulate` | original emulation | yes | none for the bounded windows |
-| `eu4_replay` | `tools.replay` | offline replay | yes, offline | a live typed path (A2/A3), not a second replay engine |
-| `eu4_compare` | `tools.compare` | original + candidate | yes | correspondence admission before comparison (A3) |
-| `eu4_translate` | `tools.shader_translate` | original shader → candidate artifact | yes, 15/17 programs | programs 262/346 remain refused, not a tooling gap |
-| `eu4_inspect` | `tools.evidence`, `tools.workload_view` | both | yes | none |
-| `eu4_capture` | `tools.capture` `acquire` | original-live | CLI/worker yes; DSH dispatch unverified | per-run candidate admission (A1) |
-| `eu4_qualify` | `validation.qualify` | candidate vs protected references | yes, independent pass | none |
-| `eu4_trace` | `tools.trace` | original-live | six observations; DSH dispatch unverified | observe the installed replacement (§A3) |
-| `eu4_function_compare` | `tools.function_differential` | original (authentic/emulated) + candidate | yes, two functions | run from a trusted comparison owner when used diagnostically |
+| Tool | Evidence | Gap |
+| --- | --- | --- |
+| `eu4_research`, `eu4_emulate` | static / original emulation | — |
+| `eu4_replay` | offline replay | live typed path (A2), not a second replay engine |
+| `eu4_compare` | original + candidate | correspondence admission (A3) |
+| `eu4_translate` | 15/17 authentic programs | programs 262/346 refused, not a tooling gap |
+| `eu4_inspect` | both | — |
+| `eu4_capture` | original-live and Metal-live candidate | per-run artifact closure (A1) |
+| `eu4_qualify` | independent regression corpus | not a live correspondence authority (A3) |
+| `eu4_trace` | original-live | observe an installed replacement (A3a) |
+| `eu4_function_compare` | two functions | development diagnostic; not the trusted owner |
 
-`eu4_function_compare` executes the candidate's copy of
-`validation/function_compare.py`; it is a development diagnostic, not the
-trusted qualifier. The trusted comparison remains the validator revision.
-Before adding G/M observation producers to both shims, investigate whether
-`tools/trace.py` and `native-function-observation/v3` can observe the installed
-replacement in the same live process with correct provenance.
+`eu4_capture`/`eu4_trace` were never dispatched by a DSH session (provider
+quota); only their CLI/worker paths were exercised. Before adding G/M
+observation emitters, investigate whether `tools/trace.py` and
+`native-function-observation/v3` can observe the installed replacement with
+correct provenance.
 
 ## A1 — Autonomous live execution
 
-**Requirement.** One authorized session must be able to rebuild a candidate,
-acquire with that exact build, modify it, rebuild, acquire again, and retain
-per-run provenance — without a new launch per build.
+**Gap.** `dsh/run.py` binds one `--live-capture-lib` and one
+`--live-capture-mode` at launch; `dsh/plugin/tools.js` forwards that binding;
+`tools/capture.py:_acquire` re-hashes the bound `(executable, library)` pair and
+refuses a changed request. A rebuilt library or a second configuration is not
+representable.
 
-**Verified gap.** `dsh/run.py` binds one `--live-capture-lib` and one
-`--live-capture-mode` at launch. `dsh/plugin/tools.js` forwards that immutable
-binding to `eu4_capture`; `tools/capture.py:_acquire` re-hashes the bound
-`(executable, library)` pair and refuses any request that differs. A rebuilt
-dylib at the same path fails; a second library or mode is not representable.
+### Per-run experimental artifact closure
 
-### Artifact admission contract
-
-| Artifact | Admission policy |
+| Artifact | Treatment |
 | --- | --- |
-| Original EU4 executable | Immutable, operator-pinned |
-| Original observation instrumentation | Immutable, operator-pinned |
-| Display, placement and isolation libraries, window probe | Immutable, operator-pinned |
-| Trusted process owner and display procedure | Immutable for the session |
-| Candidate GL renderer | Mutable between experiments; frozen per invocation |
-| Candidate Metal renderer | Mutable between experiments; frozen per invocation |
+| Original executable, observation instrumentation, display/placement/isolation libraries, window probe, process owner, display procedure | Immutable, operator-pinned |
+| Candidate renderer dylib | Mutable between experiments; admitted as an immutable per-run snapshot |
+| Prepared shader association and its referenced documents/MSL | Verified and bound by the existing association-closure admission |
+| Candidate-dependent launch configuration and other candidate executable inputs | Explicitly admitted or excluded; retained in per-run provenance |
 | Approved validator | Immutable, separately approved |
 
-A candidate artifact must be admitted as an **immutable per-run snapshot**
-outside the candidate's mutable build directory, for example by copying it to a
-session-owned location and hashing the copy. The load path must use that
-snapshot; the source build directory must not be executable after admission.
-The implementation must prevent or detect mutation between admission and
-loading (compare the bytes actually mapped, or re-hash immediately before the
-load and fail closed on a mismatch). Candidate source/build identity is
-recorded separately from the binary digest: recording a Git commit and a dylib
-SHA-256 independently does not prove the dylib was built from that commit, and
-the provenance record must say so.
+The authentic invocation must load the admitted snapshot, not the mutable build
+artifact. Placing mutable executable inputs in a candidate-nonwritable per-run
+location and recording their identities is the simplest adequate approach.
+Rehashing a mutable file immediately before loading is **not** by itself an
+immutability guarantee: mutation between verification and use must be prevented
+by the snapshot, or detected from the bytes actually mapped and failed closed.
+Do **not** require the source build directory to become non-executable; it must
+remain usable for later builds and offline tests. Reuse the existing
+association/shader closure verification; do not build a generic artifact
+manager.
 
-Candidate-generated observations are **candidate evidence**. They must never be
-classified, stored or referenced as original reference evidence.
+Candidate source/build identity is recorded separately from the binary digest:
+a Git commit and a dylib SHA-256 recorded independently do not prove the dylib
+was built from that commit. Candidate-generated observations are **candidate
+evidence** and must never be stored or referenced as original evidence.
 
 ### Smallest complete change
 
-Replace the single fixed identity with an operator-bound admission set:
-permitted candidate build roots (or a build output directory), permitted modes,
-and the immutable pinned artifacts above. The agent prepares requests for
-builds it produced; `_acquire` admits the per-run snapshot and records its
-identity. This is a trusted-boundary change in `dsh/run.py`,
-`dsh/plugin/tools.js` and `tools/capture.py`; the operator decides the roots and
-modes. Do not accept model-supplied absolute paths, arbitrary executables or a
-mode outside the bound set.
+Replace the fixed identity with an operator-bound admission set: permitted
+candidate build roots, permitted modes, and the pinned artifacts. The agent
+prepares requests for builds it produced; `_acquire` admits the per-run
+closure. The change is in `dsh/run.py`, `dsh/plugin/tools.js` and
+`tools/capture.py`; model-supplied absolute paths, arbitrary executables and
+unbound modes remain refused.
 
-**Reuse.** `tools/original_process.py` process ownership, settings and display
-restoration, cancellation and reaping; `renderer/live/live_patch.*`; the
-existing `eu4_capture` and `eu4_trace` CLI paths. No new orchestration layer.
+**Acceptance.** Through native DSH dispatch in one authorized bounded session,
+using the actual provisioned profile and the existing **O and M**
+configurations (G does not exist yet): original acquisition → candidate A build
+→ prepare request → authentic acquisition → candidate B build (meaningful
+change) → authentic acquisition → inspect retained evidence → distinct bound
+identities → clean settlement and restoration. Demonstrate the ordinary
+build → prepare → execute → inspect workflow, not just a CLI invocation.
+Negative controls: mutation between admission and use; unauthorized mode;
+escaping the admitted roots; candidate evidence misclassified as original.
 
-### Required acceptance experiment
+### Operational limitation
 
-Through native DSH tool dispatch in **one** authorized bounded session:
+The DSH checkpoint allowlist (`dsh/plugin/session.js`: `renderer/`, `tests/`,
+`docs/knowledge/`, `CMakeLists.txt`, `requirements.txt`,
+`tools/shader_translate.py`) and the separately approved validator closure are
+deliberate boundaries.
 
-```
-original acquisition
-  → candidate A build → authentic acquisition
-  → candidate B build (meaningful, verifiable change) → authentic acquisition
-  → distinct, correctly bound artifact identities
-  → clean settlement, settings and display restoration
-```
+| Situation | Behaviour |
+| --- | --- |
+| Capability fits the existing contract and approved qualification closure | Continue autonomously |
+| Capability requires extending the trusted workload contract, observer, validator or acceptance criteria | Retain evidence and request a bounded infrastructure approval; do not silently change or weaken the validator |
 
-An offline mock, a direct Python worker invocation or a single capture is
-insufficient. Required negative controls: mutation between admission and
-loading; unauthorized mode; path escaping the admitted roots; candidate
-evidence misclassified as original.
+A missing trusted extension is a blocker for the affected qualification claim,
+not a reason to discard unrelated permitted work.
 
-**Budget.** Provisional: +120…+250 enabling and +40…+80 test LOC
-(net +160…+330), minus the launch-prologue consolidation in
-[budget.md](../budget.md#a0-baseline-and-reuse--retirement-audit) (−10…−15).
-A1 may cross the 200-line enabling threshold depending on the final
-implementation; obtain approval before crossing it.
+**Budget.** +120…+250 enabling, +40…+80 tests (+160…+330), minus the
+launch-prologue consolidation (−10…−15). Approval is required before crossing
+the 200-line enabling threshold.
 
 ## A2 — Live reconstructed OpenGL (A2a / A2b)
 
-**Requirement.** A G configuration exists: authentic EU4 executes selected
-reconstructed `_Gfx*` functions while the remaining functions and the original
-GL context/resources are still the engine's.
+**Gap.** No live reconstructed-GL deployment exists. `renderer/gl/backend.c`
+has offline execution and native test consumers, but no live G shim, patch
+table or adapter; the capture modes are `gl` (original) and `metal-live`. The
+legacy `gl_bind` is an ordered single-draw entry that refuses incremental
+resources; `gl_prepare` allocates and owns GL objects and `gl_release` deletes
+them. They are not an adoption interface for engine-owned objects.
 
-**Verified gap.** There is no live reconstructed-GL deployment: no GL shim, no
-G patch table, no GL live adapter. `renderer/gl/backend.c` is reached only by
-the offline `eu4-gl-host` replay, which creates its own CGL context. The
-capture modes are `gl` (original interposer) and `metal-live` (exclusive
-Metal). The current `gl_bind` is a **legacy ordered single-draw entry point**
-that explicitly refuses incremental resources and requires a prepared workload
-whose first operation is a draw; `gl_prepare` allocates and owns native GL
-objects and `gl_release` deletes them. They are not an adoption interface for
-engine-owned GL objects.
-
-### A2a — Minimal CPU-side live replacement
-
-Reuse `renderer/live/live_patch.*` and the engine-semantics implementation to
-replace one CPU-side function. No GL context, prepared workload, resource
-registry or rendering path is introduced for this proof. `_GfxSetConstantBuffer`
-is the recommended first candidate if it is reachable in the authentic Metal
-configuration (see A4); otherwise the smallest reached CPU-side function is
-selected.
-
-**First proof.** Verify that the live replacement installs at the reached
-RVA/callsite, preserves the original six-position call interface
-(`gfx_set_constant_buffer_abi` already provides it) and produces the same
-register/memory effects as the original for the observed callers. A replaced
-function must not call the original function it replaces for the claimed
+**A2a — minimal CPU-side replacement.** Reuse `renderer/live/live_patch.*` and
+the engine-semantics implementation. No GL context, prepared workload, resource
+registry or rendering path is introduced. Verify the replacement installs at
+the reached callsite, preserves the original six-position call interface
+(`gfx_set_constant_buffer_abi` already provides it), produces the same
+register/memory effects, and does not call the original for the claimed
 behaviour.
 
-### A2b — First rendering-affecting replacement
+**A2b — rendering-affecting replacement, joined with A3b.** Only for a reached
+capability, and only the needed part: authentic active GL context (no competing
+context), verified engine resource-identity mapping, owned/borrowed lifetimes,
+state restoration, direct typed incremental submission. Do not route through
+`gl_bind` or a synthetic ordered workload, and do not mirror all engine
+resources into a second registry by default.
 
-Only when a reached capability requires it, extend the existing GL backend or
-its thin adapter to establish:
+**Pilot selection.** Reachability and consequential effects decide the first
+capability; there is no CPU-only prerequisite. `_GfxSetConstantBuffer` is usable
+only if reachable in M (otherwise a smoke test). Also assess the already
+live-replaced `_GfxCreateBlendState`, `_GfxCreateDepthStencilState` and
+`_GfxCreateRasterizerState` against their `renderer/engine/gfx_state.cpp`
+implementations: object layout, allocation identity and state initialization
+can be compared without a draw submission. `_GfxSetViewPort`/`_GfxClear` are
+candidates only when the smallest required A2b/A3b part is pulled forward.
+These are candidates, not claims of existing equivalence.
 
-- use of the authentic active GL context (no competing context);
-- verified mapping of engine resource identities;
-- owned versus borrowed native resource lifetimes;
-- compatibility with retained original callers;
-- restoration of observable state the original renderer expects;
-- direct typed incremental submission.
+**Budget.** A2a +80…+160 enabling, +30…+60 tests. A2b +250…+500 enabling,
++80…+150 tests; it is a new execution configuration and is approved only with
+the concrete capability that requires it.
 
-Do **not** route live rendering through `gl_bind` and a synthetic ordered
-workload. Do not copy all engine resources into a second backend-owned registry
-by default: resource adoption is demand-driven, and a mirror registry would
-undermine correspondence and create an inefficient live renderer.
+## A3 — Correspondence admission and differential (A3a / A3b)
 
-**Shared between G and M.** `renderer/engine/` (engine semantics; note
-`gfx_init_metal.*` is Metal-specific), `renderer/workload.{h,mm}`,
-`renderer/draw_semantics.h`, `renderer/adapter.h`, `renderer/live/live_patch.*`
-and the process/acquisition owner in `tools/original_process.py` are reusable.
-Not shared: context creation and presentation (`renderer/adapter_gl.mm` vs
-`adapter_metal*.mm`), the Metal backend, and the exclusive Metal shim/adapter.
-`gfx_draw.*` is not in the current live Metal closure, so neither configuration
-has a live draw path yet.
+**Gap.** `tools/compare.py:compare_observations` matches `(operation, target)`,
+compares declared `input_sha256` and pixels, and accepts `established: bool`.
+That flag is a caller assertion; the function can return `exact` with
+provenance `unestablished`. The live Metal checkpoint witness has no
+input/operation/target correspondence. The existing offline qualifier
+establishes correspondence over a shared admitted workload selected by the
+validator; it does **not** establish cross-process live correspondence.
 
-**Verification.** A2a: authentic G run with the replacement reached, O/G effect
-comparison, a negative control and no-delegation control. A2b: reached
-rendering boundary, authentic context, engine resource identity mapping,
-state restoration and O/G observation within the A3 correspondence scope.
+### Ownership
 
-**Budget.** A2a provisional +80…+160 scientific/enabling and +30…+60 test LOC.
-A2b provisional +250…+500 scientific/enabling and +80…+150 test LOC. A2b is a
-new maintained execution configuration; prior operator approval is required.
+| Responsibility | Owner to extend |
+| --- | --- |
+| Live rendering acquisition/admission | `tools/capture.py` |
+| Native function observation/admission | `tools/trace.py` |
+| Normalized function-effect comparison | `validation/function_compare.py` |
+| Image and ordered-observation comparison | `tools/compare.py` |
+| Independent regression qualification | `validation/qualify.py` |
+| Tool dispatch | existing DSH bindings |
 
-## A3 — Live correspondence admission and integrated differential (A3a / A3b)
+The smallest natural owner of live cross-run correspondence admission should be
+chosen in A3, reusing these owners. Do not add a second qualifier, make the
+offline runner mandatory for every development experiment, or introduce
+`tools/correspondence.py` or a universal witness.
 
-**Requirement.** O, G and M observations are compared only after trusted
-correspondence admission establishes that the observed inputs, resources and
-boundaries are semantically equivalent. Output comparison is a separate step.
-
-**Verified gap.** `tools/compare.py:compare_observations` matches by
-`(operation, target)`, compares declared `input_sha256` values and pixels, and
-accepts an `established: bool` argument. That flag is a **caller assertion**;
-the function can return an `exact` result whose provenance is `unestablished`.
-Matching a digest, operation index or target index is not independently
-established cross-process correspondence. The live Metal checkpoint witness
-(`eu4-metal-live-checkpoint/v1`) carries no `input_sha256`, operation or target
-correspondence; G has no observations; `eu4_trace` observes only the original.
-
-### Trusted correspondence admission
+### Trusted admission
 
 Inherit the Phase F requirements
-([E.4 §2.1–2.2](stage-e4-representative-scope-expansion-and-phase-f.md))
-rather than inventing a weaker substitute. For every claimed observation
-boundary, admission must establish from verified evidence:
+([E.4 §2.1–2.2](stage-e4-representative-scope-expansion-and-phase-f.md)):
+verified CPU inputs/pre-state, semantic resource identities, consumed resource
+and shader payloads, effective constants/uniforms/state, prior colour/depth/
+stencil where consumed, ordered producer→consumer dependencies, equivalent
+observation boundaries and original/candidate provenance. Results are
+**established**, **incomplete**, **incomparable** or **unsupported**. A
+candidate boolean, a shared digest alone or a matching index is insufficient.
 
-- relevant CPU-side inputs and pre-state;
-- semantic resource identities (never equal numeric handles);
-- consumed resource and shader payloads (digest or verified producer chain);
-- effective constants, uniforms and rendering state;
-- prior colour, depth and stencil contents where consumed;
-- ordered operations and producer→consumer dependencies;
-- equivalent observation boundaries;
-- original and candidate provenance, with the candidate never labelled
-  original.
+Required controls:
 
-The admission result is one of **established**, **incomplete**, **incomparable**
-or **unsupported**. A candidate-provided boolean, a common digest alone or a
-matching operation index is insufficient. Missing or nondeterministic inputs
-remain incomplete/incomparable.
+| Condition | Required result |
+| --- | --- |
+| Identical images, different effective inputs | incomparable |
+| Declared digest agreement, unestablished provenance | no scientific pass |
+| Same invocation ordinal, different semantic invocation | incomparable |
+| Missing observation in a required interval | incomplete |
+| Different native addresses, equivalent semantic pointer roles | comparable |
+| Nondeterministic inputs with demonstrated correspondence | comparable |
+| Corresponding inputs, incorrect relevant output | divergent |
 
-Extend the existing trusted admission/admission-owner code — `tools/capture.py`
-observation/workload verification and `validation/qualify.py`'s trusted
-correspondence for qualification claims — by the minimum required capability.
-Do not introduce `tools/correspondence.py`, a universal witness format or a
-second comparison framework.
+Nondeterminism is not inherently disqualifying; unestablished correspondence
+is. Output comparison remains `compare_pixels`/`compare_observations` and
+`validation/function_compare.py`; `exact` requires established correspondence.
 
-### Output comparison
+**A3a — minimal live function differential.** Observe one installed
+replacement and compare effects using `native-function-observation/v3` and
+`validation/function_compare.py`; reuse `tools/trace.py` if it can attach to
+the replacement module, otherwise add the minimum emitter.
 
-Reuse `tools.compare.compare_pixels`/`compare_observations` for pixels and
-ordered observations and `validation/function_compare.py` for function effects.
-Final statuses are `exact` (correspondence established and outputs equal),
-`divergent`, `incomparable`, `incomplete` or `unsupported`. Exact output is not
-scientific equivalence until correspondence is established.
+**A3b — live rendering differential.** Extend the shared observation manifest
+(input identity, operation, target, prior attachment, selected readback,
+producer chain) and run admission before comparison. Develop it **jointly with
+A2b** for the first reached rendering-affecting capability; neither is a
+general prerequisite for the first function-level cycle.
 
-### A3a — Minimal live function differential
+**Budget.** A3a +40…+100 enabling, +30…+60 tests. A3b +200…+400 enabling,
++80…+150 tests, approved jointly with A2b.
 
-Observe one installed replacement in the live process and compare its effects
-with the original using the existing `native-function-observation/v3` schema
-and `validation/function_compare.py`. First investigate whether `tools/trace.py`
-can attach to the replacement symbol/module in the same process with correct
-provenance; only add shim emitters if it cannot.
-
-### A3b — Live rendering differential
-
-Extend the shared observation manifest (input identity, operation, target, prior
-attachment state, selected readback, producer chain) and run trusted
-correspondence admission before `compare_observations`. This is the A3 scope
-that carries the real correspondence cost; the earlier estimate of manifest
-fields alone was too optimistic.
-
-**Verification.** A crafted divergence/omission is detected; an incomplete or
-nondeterministic input stays incomplete/incomparable rather than passing; an
-original observation is never substituted by candidate output; workload
-identity and correspondence join across configurations.
-
-**Budget.** A3a provisional +40…+100 enabling and +30…+60 test LOC. A3b
-provisional +200…+400 scientific/enabling and +80…+150 test LOC (correspondence
-admission dominates; not manifest fields alone).
-
-## Dependency order (R05)
+## Execution order
 
 ```
 A1  autonomous live execution
-  → A2a  minimal CPU-side live GL replacement
-  → A3a  minimal live function differential
-  → first complete O/G/M function-level proof
-  → A2b  rendering-affecting GL seam
-  → A3b  live rendering correspondence
-  → A4   autonomous pilot
-  → A5   expansion
+  → A2a + A3a  minimal function replacement and observation
+  → first complete autonomous O/G/M cycle   (counts as A4's first cycle)
+  → A2b + A3b  only the part the reached capability requires
+  → A4  a new capability, reconstructed autonomously
+  → A5  permanent autonomous reconstruction
 ```
 
-A2a's acceptance needs A3a, so they are a joint sequential slice rather than an
-undefined later dependency. These are dependency slices, not necessarily
-separate PRs or permanent phases. A2b/A3b are demand-driven and remain blocked
-until a reached capability needs a rendering-affecting replacement.
+The first complete autonomous O/G/M proof is not repeated: it satisfies A4's
+first-cycle requirement. If the selected capability requires rendering state or
+resources, pull forward only the required A2b/A3b part. Do not complete a
+general resource-adoption or rendering-correspondence system before the first
+concrete experiment needs it.
 
-## A4 — Autonomous pilot
+## A4 — Autonomous reconstruction cycle
 
-**Requirement.** Each pilot completes its own full cycle: original observation
-→ live reconstructed OpenGL equivalence → live Metal equivalence for the same
-capability. Testing OpenGL on one function and Metal on another does not
-demonstrate the reconstruction loop.
+Each completed capability has its own original, live reconstructed-GL and live
+Metal differential evidence for the same capability; OpenGL on one function and
+Metal on another does not count.
 
-**First cycle.** `_GfxSetConstantBuffer` is a suitable small candidate only if
-it is reachable in the authentic Metal configuration. Its consequential effects
-(word count, buffer association, dirty flag, pointer relationships and the
-RAX/return outcome) can be compared in Metal-live execution without requiring
-an immediate pixel change. If it is not reachable there, it remains an
-infrastructure smoke test and does not count as a completed pilot; select an
-already reached capability instead (for example `_GfxSetViewPort` or `_GfxClear`,
-subject to a proper evidence and dependency assessment). Do not expand
-unrelated Metal capabilities merely to reach the originally suggested pilot.
+1. Select a reached capability by authentic evidence, not by an unimplemented
+   function inventory.
+2. Observe the original and establish its consequential effects.
+3. Implement the minimum GL replacement/internal seam; compare live O/G.
+4. Reuse or extend Metal; compare live O/M and G/M within the A3 admission
+   scope.
+5. Retain evidence, detect a deliberate defect, keep a regression control, and
+   record the scoped result.
 
-**Second capability.** Select it from the latest authentic frontier, not from
-the unimplemented-function list. After the accepted clear, new authentic
-evidence of the next reached `_Gfx*` boundary is required before choosing.
-`_GfxBuildAndAddVertexShader` is not automatically next: PR #353 already
-established scoped structural shader admission.
+The first cycle under A1–A3 is the first A4 cycle. After it, select a **new**
+capability from the authentic frontier; new evidence of the next reached
+`_Gfx*` boundary is required. `_GfxBuildAndAddVertexShader` is not automatically
+next: PR #353 already established scoped structural shader admission.
 
-**Verification.** Complete O/G/M records for the same capability, per-run
-provenance, a detected deliberate defect, and a regression control that still
-passes. An autonomous session declaring success is not a qualification
-decision.
+## A5 — Shader-dependent preparation and expansion
 
-## A5 — Autonomous reconstruction
+The runtime consumes a digest-bound prepared shader association; the specialized
+assembly pipeline is retired. The current research procedure is documented in
+[E.0b](../knowledge/renderer/e0b-shader-discovery.md#research-work-order-loading-screen-shader-association).
+Autonomous shader-dependent advancement needs:
 
-Demand-driven expansion of live-qualified capabilities, one load-bearing
-boundary at a time, reusing A1–A4. Entry condition: A4 has completed one full
-O/G/M cycle and one newly selected capability. Expansion is bounded by the
-reached authentic frontier and independent regression qualification; it is not
-a mandate to port the historical 92-function inventory or the historical Metal
-renderer.
+1. observe the original shader sources and linked interface;
+2. investigate/verify the original GL semantics;
+3. translate with `tools/shader_translate.py`;
+4. prepare the association (program documents, observation report, digests);
+5. verify the closure with `tools/capture.py:_verify_association_closure`;
+6. execute in authentic EU4 through the native parser/admission and retain
+   live differential evidence.
 
-## Provisional budget (R13)
+**Known gap:** there is no maintained association builder; the historical
+`build_association.py` is retired, and the observation report/step is
+research-owned (the historical work order used temporary Add/Link
+instrumentation). The association is ordinary digested data and the closure
+verifier is maintained, so a documented one-off research step may suffice. If
+the operation recurs, add one bounded preparation operation to an existing
+owner — not a restored pipeline or a second translator. This does not block A1 or a CPU-side pilot, but it blocks
+unattended progress through arbitrary shader-dependent Metal paths.
 
-Estimates are provisional ranges, not measured commitments; the implementation
-work order must state the actual per-file budget before coding. Scientific and
-enabling estimates are separate from tests.
+Capability expansion remains demand-driven, bounded by the reached frontier and
+independent regression qualification. It is not a mandate to port the
+92-function inventory or the historical Metal renderer.
 
-| Package | Scientific/enabling | Tests | Total | Notes |
-| --- | ---: | ---: | ---: | --- |
-| A1 | +120…+250 | +40…+80 | +160…+330 | Admission set, immutable snapshot, provenance; offset by launch-prologue consolidation |
-| A2a | +80…+160 | +30…+60 | +110…+220 | CPU-side replacement only |
-| A3a | +40…+100 | +30…+60 | +70…+160 | Reuse LLDB trace/schema if feasible |
-| First O/G/M proof | capability work | capability tests | per capability | No new infrastructure assumed |
-| A2b | +250…+500 | +80…+150 | +330…+650 | Rendering-affecting GL seam; new execution model |
-| A3b | +200…+400 | +80…+150 | +280…+550 | Correspondence admission dominates |
-| **A1–A3 cumulative** | **+690…+1,410** | **+260…+500** | **+950…+1,910** | Before A4 capability work |
+## Provisional budget
 
-The cumulative range exceeds the 500-line total and 200-line enabling
-thresholds, and A2b/A3b add a new maintained execution model and a new
-correspondence obligation. Prior operator approval is therefore required for
-the envelope as a whole, not merely for individual threshold crossings. The
-estimates are explicitly omitted where the work is capability-specific.
+Provisional, not approved. The implementation work order states the actual
+per-file budget.
 
-The E.3a budget exception remains **outstanding and unapproved**.
+| Package | Scientific/enabling | Tests | Total |
+| --- | ---: | ---: | ---: |
+| A1 | +120…+250 | +40…+80 | +160…+330 |
+| A2a | +80…+160 | +30…+60 | +110…+220 |
+| A3a | +40…+100 | +30…+60 | +70…+160 |
+| **First minimal slice (A1+A2a+A3a)** | **+240…+510** | **+100…+200** | **+340…+710** |
+| A2b + A3b (joint, only when required) | +450…+900 | +160…+300 | +610…+1,200 |
+| **Full provisional envelope** | **+690…+1,410** | **+260…+500** | **+950…+1,910** |
+
+Approve the **340…+710** first slice before implementation; approve A2b/A3b
+only for the concrete capability that requires them. The full envelope exceeds
+the 500-total and 200-enabling thresholds and adds a new execution model and
+correspondence obligation. The E.3a exception remains outstanding.
 
 ## Non-goals
 
-- No second renderer, second replay engine or universal differential framework.
-- No serialization of live engine state to reuse offline replay, and no fake
-  process for offline replay.
-- No parallel agent runtime, scheduler or goal controller; DSH owns model
-  continuation.
+- No second renderer, replay engine, comparison framework or artifact manager.
+- No live serialization to reuse offline replay; no fake process for replay.
+- No parallel agent runtime; DSH owns continuation.
 - No OpenGL/Metal interoperability; M remains exclusive.
-- No historical subsystem restoration. The recovery dispositions are
-  capability-level only.
+- No historical subsystem restoration.

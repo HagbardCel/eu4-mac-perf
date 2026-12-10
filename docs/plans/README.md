@@ -2,7 +2,7 @@
 
 **Status:** Reconciled technical plans ready for roadmap merge (revised per PR #341 reviews R01–R34, S01–S27, T01–T18, U01–U15, and final consistency closure V01–V07); merging accepts the architectural roadmap only and is not an implementation authorization, budget approval, live-session authorization, or validator-revision approval. **A0 (2026-12-09):** development is now ordered by the OpenGL-first autonomous reconstruction loop in [autonomous-reconstruction-handover.md](autonomous-reconstruction-handover.md); the E.3b/E.3c/E.4/Phase F documents remain the functional and scientific milestones they describe, with unchanged acceptance requirements.
 **Base revision:** `origin/redevelopment` at `eeafd46e` (PR `#353` E.3b merge). The prior base was `dd523c37` (PR `#340` acquisition merge, `9c64b577`; prior PR `#339` consolidation base `e1970860`).
-**Maintained census at base:** `46,624` LOC (E.3b approved implementation `46,584` plus `40` acknowledged verification-only lines; [docs/budget.md](../budget.md#a0-baseline-and-reuse--retirement-audit); historical architectural complexity target remains `29,500` LOC as complexity visibility alongside operator-approved scientific expansion exceptions).
+**Maintained census at base:** `46,624` LOC (E.3b approved implementation `46,584` plus `40` recorded verification-only lines whose acknowledgment remains outstanding; [docs/budget.md](../budget.md#a0-baseline-and-reuse--retirement-audit); historical architectural complexity target remains `29,500` LOC as complexity visibility alongside operator-approved scientific expansion exceptions).
 
 ## Governing Policies (By Reference)
 
@@ -51,28 +51,16 @@ flowchart LR
 
 ## A0 development ordering (2026-12-09)
 
-The permanent loop is original investigation → live reconstructed OpenGL →
-live reconstructed Metal → live differential → regression qualification.
-A1–A5 change the **development ownership and dependency order**; they do not
-remove or weaken the milestones below.
-
-| Package | Purpose | Depends on |
-| --- | --- | --- |
-| **A1** Autonomous live execution | Per-run candidate admission, multiple authorized live configurations, DSH dispatch, process-owner reuse, native tracing access | E.3b baseline; existing `tools/original_process.py`, `dsh/` |
-| **A2a** Minimal live GL replacement | CPU-side `_Gfx*` replacement through the existing patch and engine semantics; no GL resource registry | A1 |
-| **A3a** Minimal live function differential | Observe the installed replacement and compare its effects; reuse the LLDB trace/schema where feasible | A2a |
-| **First O/G/M proof** | One capability with original, live reconstructed-GL and live Metal evidence | A2a, A3a |
-| **A2b** Rendering-affecting GL seam | Authentic context, resource identity ownership, state restoration, direct typed incremental submission | First proof; reached rendering boundary |
-| **A3b** Live rendering differential | Trusted correspondence admission plus existing output comparison | A2b; Phase F correspondence requirements |
-| **A4** Autonomous pilot | Complete one existing capability's full O/G/M cycle, then one newly selected capability from the frontier | A1–A3 |
-| **A5** Autonomous reconstruction | Demand-driven expansion of live-qualified functionality | A4 |
-
-Individual capability selection and validation inside a recorded reconstruction
-envelope do not require separate operator approval; trusted-infrastructure
-changes, budget increases, session extension and promotion do
-([AGENTS.md](../../AGENTS.md#authorization-envelope)). Details, owners, gaps and
-verification are in
-[autonomous-reconstruction-handover.md](autonomous-reconstruction-handover.md).
+Development follows the OpenGL-first loop in
+[autonomous-reconstruction-handover.md](autonomous-reconstruction-handover.md):
+**A1** autonomous live execution → **A2a+A3a** minimal function replacement and
+observation → first complete autonomous O/G/M cycle (counts as A4's first
+cycle) → **A2b+A3b** only when a reached capability requires rendering
+correspondence → **A4** a new capability → **A5** permanent expansion.
+Individual capabilities inside a recorded envelope are autonomous; trusted
+infrastructure, budget, session extension and promotion require approval
+([AGENTS.md](../../AGENTS.md#authorization-envelope)). The plan owns the
+dependency description and provisional budget; this index does not repeat them.
 
 ## Stage Plan Documents
 

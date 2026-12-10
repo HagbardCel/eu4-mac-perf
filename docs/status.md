@@ -41,7 +41,7 @@ instruction, not as evidence of approval; the acknowledgment remains
 Metal inside authentic EU4) reached exclusive initialization and the
 engine-originated loading-screen clear, with structural prepared-shader
 admission, texture/GL/layout admission and the retained checkpoint witness. It
-is **not** an original-live observation of the original Metal implementation.
+is **not** an original-live observation: EU4's original relevant renderer is OpenGL, and this run executes reconstructed Metal.
 It does **not** establish causal draw correctness, translated-shader semantic
 equivalence, full mip-chain sampling, authentic draw execution or E.3c
 presentation.
@@ -82,7 +82,7 @@ on the validator revision, not on the candidate's repository total.
 | Configuration | State | Evidence |
 | --- | --- | --- |
 | **O** — original EU4 with original OpenGL | Implemented | `tools/capture/` interposer; `offscreen-isolated-capture` and retained original collections |
-| **G** — authentic EU4 with reconstructed OpenGL functions | **Not implemented** | `renderer/gl/backend.c` is reached only through the offline `eu4-gl-host`; `tools/capture.py`/`dsh/run.py` admit `gl` (original capture) and `metal-live`, not a reconstructed-GL deployment |
+| **G** — authentic EU4 with reconstructed OpenGL functions | **Not implemented** | `renderer/gl/backend.c` has offline execution and native test consumers, but there is no live reconstructed-GL deployment; `tools/capture.py`/`dsh/run.py` admit `gl` (original capture) and `metal-live` |
 | **M** — authentic EU4 with exclusive reconstructed Metal | Metal-live candidate to the integration clear | E.3b record; no draw, resolve or presentation |
 
 **Confirmed autonomy blockers** (verified against source, not assumed):
@@ -99,6 +99,15 @@ on the validator revision, not on the candidate's repository total.
    it carries no `input_sha256`, operation or target correspondence, so the
    existing ordered comparator cannot join an original observation to it.
 4. E.3c presentation and frame continuity are absent; no draw is reached.
+
+**Additional autonomy limitation:** the runtime consumes a digest-bound prepared
+shader association, but there is no maintained association builder; the
+historical `build_association.py` and observation producer were retired with the
+specialized pipeline. The translator, closure verifier
+(`tools/capture.py:_verify_association_closure`) and native admission remain.
+This blocks unattended advancement through arbitrary shader-dependent Metal
+paths, not A1 or a CPU-side pilot. The documented preparation procedure is in
+[E.0b](knowledge/renderer/e0b-shader-discovery.md#research-work-order-loading-screen-shader-association).
 
 ### A0 handover
 
