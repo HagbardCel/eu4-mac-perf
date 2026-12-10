@@ -891,9 +891,6 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         self.assertEqual(effective["prepared_programs"]["association_sha256"], association_sha)
         self.assertEqual(admission["prepared_programs"], {
             "directory": str(retained), "association_sha256": association_sha, "reused": False})
-        problems: list[str] = []
-        capture._verify_request(effective, problems, current=False)
-        self.assertFalse(problems)
         reused_root = evidence / "research/association-reused"
         shutil.copytree(association_root, reused_root)
         reused_request = scratch / "req-reused"
@@ -930,6 +927,9 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         with self.assertRaises(capture.CaptureError):
             capture._verify_association_closure(association_root, association_sha)
         capture._verify_association_closure(retained, association_sha)
+        problems = []
+        capture._verify_request(effective, problems, current=False)
+        self.assertFalse(problems)
 
         external = scratch / "external-association"
         shutil.copytree(association_root, external)
