@@ -93,9 +93,6 @@ on the validator revision, not on the candidate's repository total.
    it carries no `input_sha256`, operation or target correspondence, so the
    existing ordered comparator cannot join an original observation to it.
 3. E.3c presentation and frame continuity are absent; no draw is reached.
-4. A1 candidate admission is implemented (below), but no authentic autonomous
-   original → candidate A → candidate B session has yet been demonstrated. The
-   implementation is offline-verified only.
 
 **Additional autonomy limitation:** the runtime consumes a digest-bound prepared
 shader association, but there is no maintained association builder; the
@@ -139,17 +136,37 @@ config, report, launch receipt, request/config identity chain and cold verifier
 consume the effective request. A later build therefore cannot mutate or
 invalidate an earlier retained acquisition. Metal verification reports
 `evidence_class: candidate`; candidate evidence remains excluded from protected
-original staging, and the fixed-library mode remains supported. Prepared shader
-associations keep the existing closure admission and are not copied by this
-change; a candidate checkpoint still references the verified association.
+original staging, and the fixed-library mode remains supported. The bounded
+session guard admits `eu4_capture` as a foreground scientific tool. Prepared
+shader associations keep the existing closure admission and are not copied by
+this change; a candidate checkpoint still references the verified association.
 
 Implementation: 46,833 maintained LOC (+209; +73 enabling, +136 tests). Offline
 verification executed 153 Python tests (149 passed, 4 skipped) and 10 native
-DSH tests (all passed) on macOS build `26A434`. **Authentic autonomous
-acceptance is outstanding**: no bounded DSH session was launched for this
-change, so the required original → candidate A → candidate B cycle, distinct
-admitted identities, retained-A cold verification and settlement have not been
-demonstrated. A1 is not complete until that session succeeds.
+DSH tests (all passed) on macOS build `26A434`.
+
+**Authentic acceptance (2026-12-10).** One bounded native DSH session
+(90-minute deadline, 120-second launch limit) ran with the A1 plugin and tool
+checkout in a disposable linked candidate worktree at baseline `9624726c`, with
+the approved validator `951c4e45`. The agent created and completed a native
+goal; no continuation round was required.
+
+| Step | Evidence |
+| --- | --- |
+| Original GL | `research/dsh-capture-ess4z5ey/acquisition`; request `da5d00c129574658c70de274e75143a136031a2d238fa1263cee03ac412795f9`, observation `9194937125554a6b89beebb693e97bc0d96b9546d4d51f2704c4ac756f3bd1b9`; verify `ok`, `evidence_class=original`, `status=complete` |
+| Candidate A | `research/dsh-metal-c1oif1iq/metal-live`; submitted `1dd0e39ecf4036d3f4fa9b40f5ba154a2d63dc837cdfc3322ca130893a603a2a`, effective `9d3bbc395022b47901c092453506006d5a1528e21014c31ffdeacaf7312c7348`, snapshot `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8`; `accepted_continuation`, cold verify `ok` |
+| Candidate B | `research/dsh-metal-ly0kgthj/metal-live`; submitted `bd785657b3193ea40e875fdab69427d66d88d137bbdfe1bbedee238bc5c82244`, effective `e8a306af7486e21623bafd70bda23414a9892a76b400ac2c3d598b981be79c44`, snapshot `acb561685f140c4f715d4437f3f95ead2ee1d09831b2608a079900020d9c0ec9`; `accepted_continuation`, cold verify `ok` |
+| Diagnostic change | `renderer/live/eu4_metal_live.mm` +7 lines, checkpoint `48a2e9891a5e0e61ebf0258041fc03f7f24c5e60`; `metal_diagnostic = "device=Apple M5 Max pixel_format=80 framebuffer_only=0"` present only in B |
+| Settlement | both launch receipts terminated/reaped, settings and display restored, no owned EU4 process; A still cold-verifies after B's build |
+
+The session used the native headless DSH app (`dsh --profile headless`) with the
+EU4 plugin mounted and the launcher's unchanged admission; the goal was created
+through the native `create_goal` tool rather than the interactive `/goal` slash
+command. That is a transport difference from the documented web session, not a
+different tool or execution path. The retained session log, goal, overlay,
+candidate patch and verification results are in
+`$EU4_EVIDENCE_ROOT/research/a1-native-acceptance-20261210T1208Z/`. A2a/A3a and
+the shader-association builder limitation above remain open.
 
 ## Stage E.3b first engine-driven boundary checkpoint
 
