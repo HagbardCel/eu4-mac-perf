@@ -201,8 +201,9 @@ existing layout and the pinned original observer.
 For a checkpoint acquisition with prepared programs, the worker first admits
 the association root (under the candidate workspace or retained `research/`)
 and its observation report. One validated traversal reads each required file
-once, checks every relative path before use, and deduplicates shared MSL
-references; when the association is candidate-mutable it retains the validated
+once, checks every relative path before use, and retains each shared MSL file
+once (shared references may still be read repeatedly); when the association is
+candidate-mutable it retains the validated
 association, program documents and MSL files under
 `artifacts/prepared-programs/`, preserving their relative paths and document
 digests. A closure already under retained `research/` is reused. The effective

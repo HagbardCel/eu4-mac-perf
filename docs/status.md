@@ -132,9 +132,10 @@ For each candidate acquisition, `_acquire` parses and validates the request
 structure once, establishes the authorized mode and pinned identities, resolves
 the retained research root before following any prepared-association reference,
 and then admits and retains the executable inputs. The prepared-association
-verifier is the single validated traversal: it reads each required file once,
-validates relative paths before use, deduplicates shared MSL references, rejects
+verifier is the single validated traversal: it reads each required file,
+validates relative paths before use, retains each shared MSL file once, rejects
 conflicting identities, and—when retaining—writes exactly the validated bytes.
+Repeated references to the same shared file may still read it more than once.
 The effective request names the retained closure (or reuses a closure already
 under retained research). The candidate dylib is snapshotted and only
 system/framework Mach-O dependencies are admitted. The admission record retains
@@ -179,9 +180,21 @@ Offline verification executed 160 Python tests (156 passed, 4 skipped) and 10
 native DSH tests (all passed) on macOS build `26A434`. The T corrections change
 rejection and destination-ordering behaviour only; the previously accepted
 valid inputs and the retained O/A/B/prepared-checkpoint evidence still cold-
-verify, and a short native headless session was re-run on the final route. The earlier accepted
-E.3b acquisition `dsh-metal-jf2potu8` remains cold-verifiable; the final accepted
-artifact `dsh-metal-08_85t3f` also cold-verifies at `accepted_checkpoint`.
+verify. The earlier accepted E.3b acquisition `dsh-metal-jf2potu8` remains
+cold-verifiable; the final accepted artifact `dsh-metal-08_85t3f` also
+cold-verifies at `accepted_checkpoint`.
+
+**Final closure verification.** The valid candidate Mach-O artifact
+`research/dsh-metal-cx8lb8rf/artifacts/libeu4-metal-live.dylib` passes the final
+`_verify_dependencies` using the actual `/usr/bin/otool -arch x86_64` tools. A
+short native headless session after T01–T06 (`session-f7d81f5e-9bad-44bb-82c5-
+1a323c80517b`, task `Say OK only.`) verified the maintained profile and
+admission route only; it performed no live acquisition and produced no GPU
+evidence. Its exact command, overlay, session log and scope are retained in
+`$EU4_EVIDENCE_ROOT/research/a1-final-closure-20261210T1600Z/`. No production
+source changed after `cdbe06cc`; the only later changes are `docs/budget.md` and
+`docs/status.md`. The full O/A/B/prepared-checkpoint acceptance remains the
+`b24ebb74` session and its cold-verification results.
 
 **Pre-consolidation authentic acceptance (implementation `fcd65a9e`).** The
 final O/A/B session recorded below used the maintained `--headless` route before
