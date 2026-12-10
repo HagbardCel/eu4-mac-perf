@@ -123,10 +123,11 @@ them. They are not an adoption interface for engine-owned objects.
 **A2a — minimal CPU-side replacement.** Reuse `renderer/live/live_patch.*` and
 the engine-semantics implementation. No GL context, prepared workload, resource
 registry or rendering path is introduced. Verify the replacement installs at
-the reached callsite, preserves the original six-position call interface
-(`gfx_set_constant_buffer_abi` already provides it), produces the same
-register/memory effects, and does not call the original for the claimed
-behaviour.
+the reached callsite, preserves the **selected function's verified ABI**
+(`_GfxSetConstantBuffer` specifically has the six-position interface provided
+by `gfx_set_constant_buffer_abi`; other functions require their own verified
+ABI), produces the same register/memory effects, and does not call the original
+for the claimed behaviour.
 
 **A2b — rendering-affecting replacement, joined with A3b.** Only for a reached
 capability, and only the needed part: authentic active GL context (no competing
@@ -242,11 +243,20 @@ Metal on another does not count.
 1. Select a reached capability by authentic evidence, not by an unimplemented
    function inventory.
 2. Observe the original and establish its consequential effects.
-3. Implement the minimum GL replacement/internal seam; compare live O/G.
+3. Implement the minimum GL replacement/internal seam; compare live O/G. The G
+   run must demonstrably execute the reconstructed implementation.
 4. Reuse or extend Metal; compare live O/M and G/M within the A3 admission
-   scope.
+   scope. The M run must also demonstrably execute the reconstructed
+   implementation: observing the unchanged original function inside a
+   Metal-enabled EU4 process is **not** migration evidence. Backend-independent
+   CPU-side semantics use the same reconstructed implementation in both G and
+   M; do not write separate Metal code just to satisfy the gate.
 5. Retain evidence, detect a deliberate defect, keep a regression control, and
    record the scoped result.
+6. At settled candidate checkpoints, run the applicable regression controls and
+   independent `eu4_qualify` qualification. Do not require full qualification
+   after every intermediate edit or failed experiment; an unsupported trusted
+   qualification scope remains an explicit limitation, not an automatic pass.
 
 The first cycle under A1–A3 is the first A4 cycle. After it, select a **new**
 capability from the authentic frontier; new evidence of the next reached

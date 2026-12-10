@@ -939,6 +939,10 @@ qualified OpenGL reference is a retirement candidate.
 | Duplicated capture/Metal-live launch prologue | `tools/original_process.py` `run_capture` vs `run_metal_live` | Naturally resolved while changing A1 binding | −10…−15 (provisional) | A1 | Process-owner lifecycle, settings/display restoration and cancellation controls |
 | Stale U09 status sentence | `docs/status.md` U09 | Documentation correction | 0 | A0 (done) | Documentation review |
 
+The total identified contraction is **24–33 LOC of potential saving, of which
+only the six-line dead accessor is directly measured**; the state-offset and
+launch-prologue figures are provisional. None has been implemented during A0.
+
 **Not savings:** the JS `OPERATIONS` list in `dsh/plugin/tools.js` and the
 Python CLI choices in `tools/research.py` are separate interfaces in different
 languages; two declarative lines are preferable to schema generation or a
@@ -972,5 +976,5 @@ implementations across a trust boundary, not duplication.
   presentation until a reached authentic boundary demands them.
 
 The provisional A1–A3 ranges and their scientific/enabling/test split are in
-[the handover plan](plans/autonomous-reconstruction-handover.md#provisional-budget-r13);
+[the handover plan](plans/autonomous-reconstruction-handover.md#provisional-budget);
 they are not approved by A0. The E.3a exception remains outstanding.

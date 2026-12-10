@@ -16,7 +16,11 @@ Every load-bearing function or capability in these plans is classified into one 
 - **Proposed:** Complete signature retained only when owner, inputs, outputs, failure semantics, callers, and lifetimes are fully defined without delegating unresolved work to an unowned callback.
 - **Evidence-dependent:** Unresolved original binary ABI or runtime fact; exact missing evidence and decision gate named without inventing speculative structs.
 
-## Revised Stage Dependency Graph
+## Functional milestone graph (historical stage plan)
+
+This graph records the **functional milestone dependencies**, not the current
+A0 development order. Current sequencing is in
+[the handover](autonomous-reconstruction-handover.md#execution-order).
 
 Discovery tracks block **only** the specific milestone that consumes their results. E.2, E.3, and E.4 form a demand-driven integration loop rather than rigid capability buckets.
 
