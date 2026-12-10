@@ -184,9 +184,31 @@ profile-composition code, so it does not establish the consolidated route.
 | Settlement | both launch receipts terminated/reaped, settings and display restored, no owned EU4 process; A's snapshot is unchanged after B's build and A still cold-verifies |
 
 The pre-consolidation acceptance record is in
-`$EU4_EVIDENCE_ROOT/research/a1-native-acceptance-20261210T1308Z/`. The final
-consolidated-route session is recorded in the next subsection after it is run.
-A2a/A3a and the shader-association builder limitation above remain open.
+`$EU4_EVIDENCE_ROOT/research/a1-native-acceptance-20261210T1308Z/`.
+
+**Final consolidated-route authentic acceptance (implementation `b24ebb74`).**
+One bounded native DSH session (60-minute deadline, 120-second launch limit)
+started with `dsh/run.py --headless` on the consolidated code, using a fresh
+disposable linked candidate at `9624726c` and the approved validator
+`951c4e45`. The agent performed the original acquisition, candidates A and B,
+and a prepared-shader checkpoint from the retained E.3b association in one
+turn; the session checkpointed the diagnostic change. No continuation round was
+required.
+
+| Step | Evidence |
+| --- | --- |
+| Original GL | `research/dsh-capture-464bn285/acquisition`; request `da5d00c129574658c70de274e75143a136031a2d238fa1263cee03ac412795f9`, observation `eacaca6a360d193482960b33dce88afc0490681e24c36edd9bcce9f78f759507`; cold verify `ok`, `evidence_class=original`, `status=complete` |
+| Candidate A | `research/dsh-metal-hv7a1euu/metal-live`; submitted `c3a5dcf5dc9b49bce44f2a0f07353e2c5aed86b285682fa77d32e80e4ab22894`, effective `53a99bb59a2b6435e6f1120ae52580fdf8d18774f0db15d916c15f445990f7aa`, snapshot `31fbbc9bd643de8aab2546f0508ddb4a042d4e4046af4d0a9eedcfb9605604c8`; `accepted_continuation`, cold verify `ok`; source clean |
+| Candidate B | `research/dsh-metal-mt9fbnyc/metal-live`; submitted `0b8ab9cf504e8e59567d8bf6bead7b799c77791db92cfbc1d98896885565d406`, effective `ff759814e160c6323681e07bc540c73e4e42ee8c17e1caf755de6dad4681cf83`, snapshot `ae85e279c92df0b70d7bd1ebd364c03eae4a234f553f36ae4e2cfb5fca34bec9`; `accepted_continuation`, cold verify `ok`; source dirty; stderr `eu4_metal_live: initialization complete (diagnostic-b)` |
+| Prepared checkpoint | `research/dsh-metal-cx8lb8rf/metal-live`; submitted `f75ec321f0b26906e15bb29146dcb556125afc88f310ce75304fecbfe48de2a3`, effective `583eefa82c70adb7abe2f9ead4d2a4402e9621f45af0b9baf32ea4a422e775c1`, snapshot `ae85e279…`, retained association `d3e347143812540e4436569faecc25859d86dbd443c34d6199d9ad5a8e4bef34` (`reused:false`); `accepted_checkpoint` at `_GfxClear`, checkpoint image `f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e`, witness `085ae3a174699ecf9e7bc70a89f37e7bc9af3924ea0676b0e0858f9a01fe104b`; cold `verify --current` still succeeds after the workspace association copy was deleted |
+| Diagnostic change | `renderer/live/eu4_metal_live.mm` +1 line, checkpoint `2b4eba0ede8b78b3293350195b0c85ca28e1f539`; B and checkpoint stderr contain the diagnostic, A's is empty |
+| Settlement | all receipts terminated/reaped, settings and display restored, no owned EU4 process; A still cold-verifies after B and the checkpoint |
+
+The final record (session log, goal, common-policy overlay, launch command,
+candidate patch, checkpoint and verification results, including the final
+accepted E.3b `dsh-metal-08_85t3f`) is in
+`$EU4_EVIDENCE_ROOT/research/a1-native-acceptance-20261210T1430Z/`. A2a/A3a and
+the shader-association builder limitation above remain open.
 
 ## Stage E.3b first engine-driven boundary checkpoint
 
