@@ -687,29 +687,33 @@ class LiveDepthStateDifferentialTests(unittest.TestCase):
         result = fc.compare_depth_state(_live_state(candidate=False), unlabelled)
         self.assertEqual(result["disposition"], "unsupported", result)
 
-    def test_candidate_reference_is_never_accepted(self):
-        result = fc.compare_depth_state(_live_state(), _live_state())
-        self.assertEqual(result["disposition"], "unsupported", result)
-
     def test_g10_reconstructed_gl_reference_is_admitted_against_metal(self):
         result = fc.compare_depth_state(_live_state(mode="gl-live"),
                                         _live_state(mode="metal-live"))
         self.assertEqual(result["disposition"], "exact", result)
 
-    def test_g11_original_reference_is_admitted_against_metal(self):
-        result = fc.compare_depth_state(_live_state(candidate=False),
-                                        _live_state(mode="metal-live"))
-        self.assertEqual(result["disposition"], "exact", result)
+    def test_g12_supported_comparison_pairs_are_explicit(self):
+        allowed = (("gl", "gl-live"), ("gl", "metal-live"), ("gl-live", "metal-live"))
+        refused = (("gl", "gl"), ("gl-live", "gl"), ("metal-live", "gl"),
+                   ("metal-live", "gl-live"), ("gl-live", "gl-live"),
+                   ("metal-live", "metal-live"))
+        for pair in allowed + refused:
+            with self.subTest(pair=pair):
+                def state(mode):
+                    return (_live_state(candidate=False) if mode == "gl"
+                            else _live_state(mode=mode))
+                result = fc.compare_depth_state(state(pair[0]), state(pair[1]))
+                self.assertEqual(
+                    result["disposition"],
+                    "exact" if pair in allowed else "unsupported", result)
 
-    def test_g12_metal_reference_is_not_an_admitted_role(self):
-        result = fc.compare_depth_state(_live_state(mode="metal-live"),
-                                        _live_state(mode="gl-live"))
-        self.assertEqual(result["disposition"], "unsupported", result)
-
-    def test_g13_the_same_acquisition_is_not_a_comparison(self):
-        state = _live_state(candidate=False)
-        result = fc.compare_depth_state(state, dict(state))
-        self.assertEqual(result["disposition"], "unsupported", result)
+    def test_g13_mode_and_evidence_tier_must_agree(self):
+        candidate = _live_state(mode="metal-live")
+        for reference in (_live_state(mode="gl-live", tier="authentic-original"),
+                          _live_state(candidate=False, tier="authentic-candidate")):
+            with self.subTest(reference=reference["record"]["mode"]):
+                result = fc.compare_depth_state(reference, candidate)
+                self.assertEqual(result["disposition"], "unsupported", result)
 
     def test_a_different_semantic_entry_is_unsupported(self):
         result = fc.compare_depth_state(_live_state(candidate=False),

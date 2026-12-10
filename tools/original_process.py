@@ -529,6 +529,25 @@ def _metal_live_config(report_path: Path, prepared: dict, directory: Path) -> di
     return config
 
 
+def metal_report_identity(report, pid: int | None, prepared: dict,
+                          config_sha256: str) -> str | None:
+    """Why a parsed native report is not the identity-bound report, or None."""
+    if not isinstance(report, dict):
+        return "the native report is not an object"
+    expected = (
+        ("schema", "eu4-metal-live-report/v1"),
+        ("request_sha256", config_sha256),
+        ("executable_sha256", prepared["executable"]["sha256"]),
+        ("library_sha256", prepared["library"]["sha256"]),
+    )
+    for key, value in expected:
+        if report.get(key) != value:
+            return f"the native report {key} differs"
+    if pid is not None and report.get("pid") != pid:
+        return "the native report does not name the acquired process"
+    return None
+
+
 def read_metal_report(report_path: Path, pid: int | None, prepared: dict,
                       config_sha256: str) -> dict | None:
     if not report_path.is_file():
@@ -537,15 +556,7 @@ def read_metal_report(report_path: Path, pid: int | None, prepared: dict,
         native = json.loads(report_path.read_bytes())
     except ValueError:
         return None
-    if not isinstance(native, dict):
-        return None
-    if native.get("schema") != "eu4-metal-live-report/v1":
-        return None
-    if pid is not None and native.get("pid") != pid:
-        return None
-    if native.get("request_sha256") != config_sha256 or \
-            native.get("executable_sha256") != prepared["executable"]["sha256"] or \
-            native.get("library_sha256") != prepared["library"]["sha256"]:
+    if metal_report_identity(native, pid, prepared, config_sha256) is not None:
         return None
     return native
 

@@ -567,14 +567,17 @@ def _disposition(findings: list[str], kind: str) -> dict:
 
 def _execution_mode(state: dict) -> str | None:
     record = state.get("record")
-    if isinstance(record, dict) and record.get("mode") in ("gl", "gl-live", "metal-live"):
-        return record["mode"]
-    tier = (state.get("observation") or {}).get("evidence_tier")
-    return "gl" if tier == "authentic-original" else "gl-live"
+    mode = record.get("mode") if isinstance(record, dict) else None
+    return mode if mode in ("gl", "gl-live", "metal-live") else None
+
+
+# Only these pairs are scientific comparisons. The reversed directions and
+# same-configuration pairs are not required and are refused.
+ALLOWED_PAIRS = (("gl", "gl-live"), ("gl", "metal-live"), ("gl-live", "metal-live"))
 
 
 def compare_depth_state(reference: dict, candidate: dict) -> dict:
-    """Compare one original or reconstructed-GL reference with one reconstructed run.
+    """Compare one admitted reference with one admitted reconstructed run.
 
     Both observations must already be admitted acquisitions. Correspondence
     precedes effects: the same executable, semantic entry, invocation, calling
@@ -591,31 +594,22 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
             "unsupported")
     reference_mode = _execution_mode(reference)
     candidate_mode = _execution_mode(candidate)
-    if reference_mode not in ("gl", "gl-live") or \
-            candidate_mode not in ("gl-live", "metal-live"):
+    if (reference_mode, candidate_mode) not in ALLOWED_PAIRS:
         return _disposition(
             ["the execution configurations are not an admitted comparison pair"],
             "unsupported")
-    if reference.get("path") == candidate.get("path"):
-        return _disposition(
-            ["the same acquisition is not a scientific comparison"], "unsupported")
-    reference_record = reference["record"] if isinstance(reference.get("record"), dict) else {}
-    candidate_record = candidate["record"] if isinstance(candidate.get("record"), dict) else {}
-    if reference_record and candidate_record and \
-            reference_record.get("request_sha256") == candidate_record.get("request_sha256") and \
-            reference_record.get("observation_sha256") == candidate_record.get("observation_sha256"):
-        return _disposition(
-            ["the two acquisitions retain the same observation identity"], "unsupported")
     try:
         original = native_depth_state(reference["observation"], reference["request"])
         replacement = native_depth_state(candidate["observation"], candidate["request"])
     except ObservationError as error:
         return _disposition([str(error)], "incomplete")
-    if original["candidate"] is not None or original["tier"] == "authentic-candidate":
-        if reference_mode != "gl-live" or candidate_mode != "metal-live":
+    if reference_mode == "gl":
+        if original["candidate"] is not None or original["tier"] != "authentic-original":
             return _disposition(
-                ["a reconstructed reference is admitted only against exclusive Metal"],
-                "unsupported")
+                ["the original reference has candidate provenance"], "unsupported")
+    elif original["candidate"] is None or original["tier"] != "authentic-candidate":
+        return _disposition(
+            ["the reconstructed reference has no candidate provenance"], "unsupported")
     if replacement["candidate"] is None or replacement["tier"] != "authentic-candidate":
         return _disposition(["the candidate observation has no candidate provenance"],
                             "unsupported")

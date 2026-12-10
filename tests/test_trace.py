@@ -554,7 +554,9 @@ def simulated_observation(spec: dict, *, effect_offset: int | None = None,
 def produce(testcase, *, mode: str, effect_offset: int | None = None,
             entry_padding: int = 0x90, evidence=None, null_return: bool = False,
             omit_object: bool = False, patch=None, operator_patch=None,
-            write_pid: bool = True, role: str | None = None):
+            write_pid: bool = True, role: str | None = None,
+            function: str = "_GfxCreateDepthStencilState",
+            rva: str = "0x15e9d61", replacement: str | None = None):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -586,7 +588,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
     candidate = {"path": str(fixture), "root": str(build),
                  "workspace": str(workspace),
                  "role": role or ("metal" if mode == "metal-live" else "gl"),
-                 "symbol": (METAL_REPLACEMENT if mode == "metal-live" else REPLACEMENT)}
+                 "symbol": (replacement or (METAL_REPLACEMENT if mode == "metal-live"
+                                            else REPLACEMENT))}
 
     def spawn(command, **options):
         if Path(command[0]).name != "lldb":
@@ -624,7 +627,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
           mock.patch.object(trace, "evidence_root", return_value=evidence),
           patch or contextlib.nullcontext()):
         return trace.observe(
-            operator, "_GfxCreateDepthStencilState", "0x15e9d61",
+            operator, function, rva,
             registers=["rdi", "rsi", "rax"],
             memory=[{"name": "description", "source": "rsi", "offset": 0,
                      "size": 0x28, "indirection": False, "phase": "both"},
@@ -660,36 +663,6 @@ class ProducerVerifierTests(unittest.TestCase):
                                    base=support.REPO_ROOT / ".build").resolve()
         return (evidence, produce(self, mode="gl", evidence=evidence),
                 produce(self, mode="gl-live", evidence=evidence, **candidate))
-
-    def test_metal_produced_acquisitions_compose(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
-        original = produce(self, mode="gl", evidence=evidence)
-        gl = produce(self, mode="gl-live", evidence=evidence)
-        metal = produce(self, mode="metal-live", evidence=evidence)
-        self.assertEqual(metal["status"], "observed")
-        self.assertEqual(metal["evidence_tier"], "authentic-candidate")
-        for reference in (original, gl):
-            result = compare_acquisitions(reference, metal, evidence)
-            self.assertEqual(result["disposition"], "exact", result)
-        root = Path(metal["acquisition"])
-        record = json.loads((root / "acquisition.json").read_text())
-        self.assertEqual(record["mode"], "metal-live")
-        for name in ("metal-live-config.json", "metal-report.json"):
-            self.assertTrue((root / name).is_file(), name)
-        effective = json.loads((root / "native/request.json").read_text())
-        self.assertEqual(effective["environment"]["EU4_METAL_LIVE_CONFIG"],
-                         effective["metal"]["config_path"])
-        self.assertEqual(effective["metal"]["config_sha256"],
-                         trace.sha256_file(root / "metal-live-config.json"))
-        self.assertEqual(effective["metal"]["report_path"],
-                         str(root / "metal-report.json"))
-        self.assertNotIn("EU4_GL_LIVE_EXECUTABLE_SHA256", effective["environment"])
-        self.assertEqual(record["metal_report_sha256"],
-                         trace.sha256_file(root / "metal-report.json"))
-        insert = effective["environment"]["DYLD_INSERT_LIBRARIES"].split(":")
-        self.assertEqual(insert[-1], effective["library"]["path"])
-        self.assertEqual(len(insert), 3)
 
     def test_metal_configuration_and_report_controls(self):
         cases = {
@@ -739,6 +712,48 @@ class ProducerVerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(trace.TraceError, "gl candidate"):
             produce(self, mode="gl-live", evidence=evidence, role="metal")
 
+    def test_metal_observation_scope_is_enforced_before_launch(self):
+        cases = (
+            ({"function": "_GfxCreateBlendState"}, "Metal observation scope is limited"),
+            ({"rva": "0x15e9d11"}, "Metal observation scope is limited"),
+            ({"replacement": REPLACEMENT}, "Metal observation scope is limited"),
+        )
+        for selector, fragment in cases:
+            with self.subTest(selector=selector):
+                evidence = support.scratch(self, prefix="trace-evidence-",
+                                           base=support.REPO_ROOT / ".build").resolve()
+                with self.assertRaisesRegex(trace.TraceError, fragment):
+                    produce(self, mode="metal-live", evidence=evidence, **selector)
+
+    def test_metal_cold_admission_enforces_scope_and_request_shape(self):
+        cases = {
+            "wrong function": lambda request: request.update(
+                function="_GfxCreateBlendState"),
+            "wrong replacement": lambda request: request["replacement"].update(
+                symbol=REPLACEMENT),
+            "malformed configuration": lambda request: request.update(
+                metal="not-an-object"),
+            "null configuration": lambda request: request.update(metal=None),
+            "missing report path": lambda request: request["metal"].pop("report_path"),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(case=name):
+                evidence = support.scratch(self, prefix="trace-evidence-",
+                                           base=support.REPO_ROOT / ".build").resolve()
+                produced = produce(self, mode="metal-live", evidence=evidence)
+                root = Path(produced["acquisition"])
+                request_path = root / "native/request.json"
+                request = json.loads(request_path.read_text())
+                mutate(request)
+                request_path.write_text(json.dumps(request))
+                record = json.loads((root / "acquisition.json").read_text())
+                record["request_sha256"] = trace.sha256_bytes(request_path.read_bytes())
+                (root / "acquisition.json").write_text(json.dumps(record))
+                original = produce(self, mode="gl", evidence=evidence)
+                result = compare_acquisitions(original, produced, evidence)
+                self.assertEqual(result["disposition"], "incomplete", result)
+                self.assertIn("Metal", " ".join(result["findings"]))
+
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
         self.assertEqual(original["status"], "observed")
@@ -766,6 +781,21 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(effective["environment"]["EU4_GL_LIVE_EXECUTABLE_SHA256"],
                          effective["executable_sha256"])
         self.assertNotEqual(effective["library"]["path"], submitted["library"]["path"])
+
+        metal = produce(self, mode="metal-live", evidence=evidence)
+        self.assertEqual(metal["evidence_tier"], "authentic-candidate")
+        for reference in (original, candidate):
+            self.assertEqual(compare_acquisitions(reference, metal, evidence)
+                             ["disposition"], "exact")
+        root = Path(metal["acquisition"])
+        effective = json.loads((root / "native/request.json").read_text())
+        record = json.loads((root / "acquisition.json").read_text())
+        self.assertEqual(record["mode"], "metal-live")
+        self.assertEqual(effective["environment"]["EU4_METAL_LIVE_CONFIG"],
+                         effective["metal"]["config_path"])
+        self.assertNotIn("EU4_GL_LIVE_EXECUTABLE_SHA256", effective["environment"])
+        self.assertEqual(effective["environment"]["DYLD_INSERT_LIBRARIES"].split(":")[-1],
+                         effective["library"]["path"])
 
     def test_effect_dispositions(self):
         cases = (
