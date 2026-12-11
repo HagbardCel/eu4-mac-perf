@@ -466,11 +466,36 @@ def _verify_admission(directory: Path, request: dict, retained: str,
         problems.append("the admission prepared association presence disagrees")
 
 
+def _metal_config_problems(request: dict, config: dict, directory: Path) -> list[str]:
+    """The one cold-verification binding of a configuration to its request."""
+    kind = original_process.metal_selection_kind(request.get("selection"))
+    if kind is None:
+        return ["metal-live-config.json has no admitted selection"]
+    if kind == "initialization":
+        if any(key in config for key in (
+                "checkpoint", "checkpoint_out_dir", "continue_after_clear",
+                "prepared_programs_dir", "prepared_association_sha256")):
+            return ["initialization config carries checkpoint or continuation fields"]
+        return []
+    problems: list[str] = []
+    if config.get("checkpoint") is not True or config.get("checkpoint_out_dir") != str(directory):
+        problems.append("metal-live-config.json checkpoint binding differs from the request")
+    if kind == "continuation":
+        if config.get("continue_after_clear") is not True:
+            problems.append("metal-live-config.json continuation binding differs from the request")
+    elif "continue_after_clear" in config:
+        problems.append("an ordinary checkpoint config carries a continuation binding")
+    prepared = request.get("prepared_programs")
+    if prepared is not None and (
+            config.get("prepared_programs_dir") != prepared["directory"] or
+            config.get("prepared_association_sha256") != prepared["association_sha256"]):
+        problems.append("metal-live-config.json prepared program binding differs from the request")
+    return problems
+
+
 def _verify_metal(directory: Path, request: dict, retained: str,
                   problems: list[str]) -> dict:
     """Offline cold verification for one metal-live launch directory."""
-    from tools import original_process
-
     tier = "original-eu4" if (request.get("executable") or {}).get("sha256") == target()["sha256"] else "synthetic"
     _verify_admission(directory, request, retained, problems)
     launch = None
@@ -486,20 +511,8 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                 config.get("library_sha256") != request["library"]["sha256"] or \
                 not isinstance(config.get("report_path"), str) or not config["report_path"]:
             problems.append("metal-live-config.json is malformed or unbound to the request")
-        elif original_process.metal_selection_kind(request.get("selection")) in (
-                "checkpoint", "continuation"):
-            kind = original_process.metal_selection_kind(request.get("selection"))
-            if config.get("checkpoint") is not True or \
-                    config.get("checkpoint_out_dir") != str(directory):
-                problems.append("metal-live-config.json checkpoint binding differs from the request")
-            if (config.get("continue_after_clear") is True) != (kind == "continuation"):
-                problems.append("metal-live-config.json continuation binding differs from the request")
-            prepared = request.get("prepared_programs")
-            if prepared is not None and (
-                    config.get("prepared_programs_dir") != prepared["directory"] or
-                    config.get("prepared_association_sha256") !=
-                    prepared["association_sha256"]):
-                problems.append("metal-live-config.json prepared program binding differs from the request")
+        else:
+            problems.extend(_metal_config_problems(request, config, directory))
         launch = json.loads(admitted_output_file(directory / "launch-receipt.json", directory).read_bytes())
         if not isinstance(launch, dict):
             raise ValueError("launch-receipt.json is not an object")
@@ -553,16 +566,6 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             "problems": problems}
 
 
-def _selection_problems(selection, problems: list[str]) -> str | None:
-    """One shared interpretation; the admission itself lives in original_process."""
-    kind = original_process.metal_selection_kind(selection)
-    if kind is None:
-        problems.append(
-            "metal-live request selection is not an admitted initialization, "
-            "checkpoint or continuation selection")
-    return kind
-
-
 def _verify_request(request: dict, problems: list[str], current: bool, *,
                     verify_prepared: bool = True) -> None:
     if request.get("format") != 1 or not _integer(request.get("format")):
@@ -587,7 +590,11 @@ def _verify_request(request: dict, problems: list[str], current: bool, *,
         if request.get("mode") != "metal-live":
             problems.append("the request mode is not supported")
         else:
-            kind = _selection_problems(request.get("selection"), problems)
+            kind = original_process.metal_selection_kind(request.get("selection"))
+            if kind is None:
+                problems.append(
+                    "metal-live request selection is not an admitted initialization, "
+                    "checkpoint or continuation selection")
         prepared = request.get("prepared_programs")
         if prepared is not None and kind not in ("checkpoint", "continuation"):
             problems.append("prepared programs require the checkpoint selection")

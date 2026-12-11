@@ -555,9 +555,8 @@ def _metal_live_config(report_path: Path, prepared: dict, directory: Path) -> di
         "executable_sha256": prepared["executable"]["sha256"],
         "library_sha256": prepared["library"]["sha256"],
     }
-    selection = prepared.get("selection")
-    kind = metal_selection_kind(selection)
-    if selection is not None and kind is None:
+    kind = metal_selection_kind(prepared.get("selection"))
+    if kind is None:
         raise ValueError("the metal-live request selection is not admitted")
     if kind in ("checkpoint", "continuation"):
         config["checkpoint"] = True
@@ -611,53 +610,51 @@ def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
             isinstance(e, dict) and isinstance(e.get("kind"), str) for e in events):
         return False
     kinds = [e["kind"] for e in events]
-    req = ("shim_installed", "window_created", "handoff_ok", "init_success")
     cursor = -1
-    for step in req:
+    for step in ("shim_installed", "window_created", "handoff_ok", "init_success"):
         pos = next((i for i, k in enumerate(kinds) if i > cursor and k == step), None)
         if pos is None:
             return False
         cursor = pos
     tail = events[cursor + 1:]
     tail_kinds = [e["kind"] for e in tail]
+    committed = next((i for i, e in enumerate(tail)
+                      if e.get("kind") == "checkpoint_committed" and
+                      e.get("symbol") == "_GfxClear" and e.get("rva") == 0x15ea552), None)
+    terminal = [(i, e) for i, e in enumerate(tail)
+                if e.get("kind") in ("expected_unsupported_engine_boundary",
+                                     "planned_checkpoint")]
+    if "shutdown_entered" in tail_kinds or "shutdown_completed" in tail_kinds:
+        if expect_status != "shutdown":
+            return False
     if expect_status == "stopped" and report.get("boundary_kind") == "planned_checkpoint":
-        if "shutdown_entered" in tail_kinds or "shutdown_completed" in tail_kinds:
+        if len(terminal) != 1:
             return False
-        committed = next((i for i, e in enumerate(tail)
-                          if e.get("kind") == "checkpoint_committed" and
-                          e.get("symbol") == "_GfxClear" and e.get("rva") == 0x15ea552), None)
-        stopped = next((i for i, e in enumerate(tail)
-                        if e.get("kind") == "planned_checkpoint" and
-                        e.get("symbol") == "_GfxClear" and e.get("rva") == 0x15ea552), None)
-        return committed is not None and stopped is not None and committed < stopped
+        pos, event = terminal[0]
+        return (event.get("kind") == "planned_checkpoint" and
+                event.get("symbol") == "_GfxClear" and
+                event.get("rva") == 0x15ea552 and
+                committed is not None and committed < pos)
     if expect_status == "stopped":
-        if "shutdown_entered" in tail_kinds or "shutdown_completed" in tail_kinds:
-            return False
         try:
             rva_int = int(boundary_rva, 16) if isinstance(boundary_rva, str) else None
         except ValueError:
             rva_int = None
-        boundary_pos = next((i for i, e in enumerate(tail)
-                             if e["kind"] == "expected_unsupported_engine_boundary" and
-                             e.get("symbol") == boundary and
-                             isinstance(e.get("rva"), int) and
-                             not isinstance(e.get("rva"), bool) and
-                             e["rva"] == rva_int), None)
-        if boundary_pos is None:
+        if len(terminal) != 1 or rva_int is None:
             return False
-        if not continuation_checkpoint:
-            return True
-        committed = next((i for i, e in enumerate(tail)
-                          if e.get("kind") == "checkpoint_committed" and
-                          e.get("symbol") == "_GfxClear" and
-                          e.get("rva") == 0x15ea552), None)
-        return committed is not None and committed < boundary_pos
+        pos, event = terminal[0]
+        if event.get("kind") != "expected_unsupported_engine_boundary" or \
+                event.get("symbol") != boundary or event.get("rva") != rva_int:
+            return False
+        if continuation_checkpoint:
+            return committed is not None and committed < pos
+        return True
     if expect_status == "shutdown":
         s_in = next((i for i, k in enumerate(tail_kinds) if k == "shutdown_entered"), None)
         s_out = next((i for i, k in enumerate(tail_kinds) if k == "shutdown_completed"), None)
         return s_in is not None and s_out is not None and s_in < s_out
-    return "shutdown_entered" not in tail_kinds and "shutdown_completed" not in tail_kinds and \
-        "expected_unsupported_engine_boundary" not in tail_kinds
+    return not terminal and "shutdown_entered" not in tail_kinds and \
+        "shutdown_completed" not in tail_kinds
 
 
 # Independently read pinned GetDefault* descriptors and retained CPU conversions.
@@ -854,9 +851,8 @@ def evaluate_metal_acceptance(prepared: dict, launch: dict,
 
     active = flags["context_active"] and not flags["shutdown_entered"] and not flags["shutdown_completed"]
     actual_rva = b_rva.lower() if isinstance(b_rva, str) else None
-    selection = prepared.get("selection")
-    kind = metal_selection_kind(selection)
-    if selection is not None and kind is None:
+    kind = metal_selection_kind(prepared.get("selection"))
+    if kind is None:
         return False, "invalid_selection", ["metal-live request selection is not admitted"]
 
     if kind == "checkpoint":

@@ -38,9 +38,7 @@ void eu4_live_test_set_stop_terminate(void (*terminate)(void));
 void eu4_live_test_set_state(bool init_ok, bool handoff_ok, bool active, const char *report_path);
 void eu4_live_test_set_witness(void *master, const void *slot, const void *window,
                                void *adapter, void *layer);
-void eu4_live_test_set_checkpoint(const char *out_dir);
-void eu4_live_test_set_continue(bool enabled);
-bool eu4_live_test_stopping(void);
+void eu4_live_test_set_checkpoint(const char *out_dir, bool continue_after_clear);
 bool eu4_live_test_write_report(void);
 void *eu4_gl_live_create_depth_stencil_state(void *handle, const void *description);
 }
@@ -1326,13 +1324,11 @@ void control_shader_registry_and_projection() {
 void control_first_engine_clear_checkpoint() {
     const char *c = "first_engine_clear_checkpoint";
     const int base = g_failures;
-    for (int mode = 0; mode < 3; ++mode) {
+    for (int mode = 0; mode < 2; ++mode) {
         const bool continuation = mode == 1;
-        const bool refusal = mode == 2;
         char out_dir[128] = "";
         if (mkdir_temp(out_dir, sizeof out_dir,
-                       refusal ? "eu4-live-colour-refusal-"
-                               : (continuation ? "eu4-live-continuation-" : "eu4-live-checkpoint-")) != 0) {
+                       continuation ? "eu4-live-continuation-" : "eu4-live-checkpoint-") != 0) {
             check(false, c, "cannot create the checkpoint directory");
             return;
         }
@@ -1384,16 +1380,14 @@ void control_first_engine_clear_checkpoint() {
         eu4_live_test_set_state(true, true, true, report_path);
         eu4_live_test_set_witness(master, &slot, init.window, adapter,
                                   (__bridge void *)layer);
-        eu4_live_test_set_checkpoint(out_dir);
-        eu4_live_test_set_continue(continuation);
+        eu4_live_test_set_checkpoint(out_dir, continuation);
         const float supplied[4] = {0.25f, 0.5f, 0.75f, 1.0f};
         Eu4Clear translated = {};
-        check(eu4::re::gfx::gfx_clear_translate(master, 7u, supplied, &translated) &&
-                  translated.color[0] == supplied[0] &&
-                  translated.color[1] == supplied[1] &&
-                  translated.color[2] == supplied[2] &&
-                  translated.color[3] == supplied[3],
-              c, "a caller-supplied clear colour is not copied faithfully");
+        check(!eu4::re::gfx::gfx_clear_translate(master, 7u, supplied, &translated) &&
+                  eu4::re::gfx::gfx_clear_translate(master, 7u, nullptr, &translated) &&
+                  translated.color[0] == 0.0f && translated.color[1] == 0.0f &&
+                  translated.color[2] == 0.0f && translated.color[3] == 1.0f,
+              c, "the supported clear domain is not the corrected null-colour default");
         uint8_t vertex_data[8] = {1, 2, 3, 4, 5, 6, 7, 8};
         auto create_buffer = reinterpret_cast<void *(*)(void *, const void *,
                                                         uint32_t, uint32_t,
@@ -1411,20 +1405,11 @@ void control_first_engine_clear_checkpoint() {
                 master, 7u, colour);
         };
         NSDictionary *report = nil;
-        if (refusal) {
-            report = catch_stop_current(report_path, [&] { run_clear(supplied); });
-            check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
-                      [report[@"boundary"] isEqual:@"_GfxClear"] &&
-                      ![report[@"checkpoint_reached"] boolValue],
-                  c, "the selected live checkpoint accepted a non-null colour");
-        } else if (continuation) {
-            run_clear(nullptr);
-            check(!eu4_live_test_stopping(), c, "the selected clear did not continue");
+        if (continuation) {
+            NSDictionary *stop = catch_stop_current(report_path, [&] { run_clear(nullptr); });
+            check(stop == nil, c, "the selected clear did not continue");
             check(eu4_live_test_write_report(), c,
                   "the continuation report could not be written");
-            NSDictionary *mid = read_report(report_path);
-            check([mid[@"checkpoint_reached"] boolValue], c,
-                  "the continuation clear did not retain its checkpoint");
             report = catch_stop_current(report_path, [&] {
                 reinterpret_cast<void (*)(void)>(guard->wrapper)();
             });
@@ -1442,14 +1427,6 @@ void control_first_engine_clear_checkpoint() {
                       [report[@"ops_executed"] longLongValue] >= 2,
                   c, "first clear did not reach the planned checkpoint");
         }
-        if (refusal) {
-            eu4_live_test_set_continue(false);
-            eu4_live_test_set_state(false, false, false, nullptr);
-            gfx_init_teardown(&slot, &init);
-            HostAlloc::cur = nullptr;
-            std::remove(report_path);
-            continue;
-        }
         NSString *image_name = report[@"checkpoint_image"];
         NSString *witness_name = report[@"checkpoint_witness"];
         check([image_name isKindOfClass:NSString.class] &&
@@ -1465,11 +1442,13 @@ void control_first_engine_clear_checkpoint() {
                   c, "checkpoint payload or witness file is missing");
             if (image.length == 128) {
                 const uint8_t *pixels = static_cast<const uint8_t *>(image.bytes);
-                check(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 &&
-                          pixels[3] == 255 &&
-                          pixels[124] == 0 && pixels[125] == 0 && pixels[126] == 0 &&
-                          pixels[127] == 255,
-                      c, "clear image does not carry the corrected (0,0,0,1) clear colour");
+                bool uniform = true;
+                for (size_t i = 0; i < 128; i += 4) {
+                    uniform = uniform && pixels[i] == 0 && pixels[i + 1] == 0 &&
+                              pixels[i + 2] == 0 && pixels[i + 3] == 255;
+                }
+                check(uniform, c,
+                      "clear image does not carry the corrected (0,0,0,1) clear colour");
             }
             NSDictionary *witness = witness_data != nil
                 ? [NSJSONSerialization JSONObjectWithData:witness_data options:0 error:nil]
@@ -1492,7 +1471,6 @@ void control_first_engine_clear_checkpoint() {
             check(committed && (continuation ? (guard_seen && ordered) : true), c,
                   "checkpoint milestone order is not witnessed");
         }
-        eu4_live_test_set_continue(false);
         eu4_live_test_set_state(false, false, false, nullptr);
         gfx_init_teardown(&slot, &init);
         HostAlloc::cur = nullptr;

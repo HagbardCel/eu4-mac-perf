@@ -12,7 +12,7 @@ namespace eu4::re::gfx {
 
 // Translate one `_GfxClear(master, flags, color)` call. `color` may be null,
 // in which case the pinned default clear colour (0, 0, 0, 1) is used. A
-// non-null colour is copied unchanged. The target index is left
+// non-null colour is refused by the supported domain. The target index is left
 // EU4_NO_TARGET for the caller to resolve.
 bool gfx_clear_translate(const void *master, uint32_t flags, const float *color,
                          Eu4Clear *out) noexcept;

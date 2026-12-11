@@ -1679,10 +1679,6 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
     void *master = require_active_master(handle, false, rva, "_GfxClear", ra);
     Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
         require_active_adapter(rva, "_GfxClear", ra));
-    if (color != nullptr) {
-        stop_ex(StopKind::Boundary, rva, "_GfxClear",
-                "the selected checkpoint clear requires the observed null-colour invocation", ra);
-    }
     const bool selected = eu4_live_metal_checkpoint_selected(adapter);
     if (!selected) {
         stop_ex(StopKind::Boundary, rva, "_GfxClear",
@@ -1984,7 +1980,7 @@ bool load_request(const char *path) {
             bool enabled = false;
             if (![dict[@"continue_after_clear"] isKindOfClass:NSNumber.class] ||
                 !eu4_io_decode(dict[@"continue_after_clear"], &enabled) ||
-                !g_request.config.checkpoint_enabled) {
+                !enabled || !g_request.config.checkpoint_enabled) {
                 return false;
             }
             g_request.continue_after_clear = enabled;
@@ -2139,20 +2135,15 @@ void eu4_live_test_set_witness(void *master, const void *slot, const void *windo
     pthread_mutex_unlock(&g_report_lock);
 }
 
-void eu4_live_test_set_checkpoint(const char *out_dir) {
+void eu4_live_test_set_checkpoint(const char *out_dir, bool continue_after_clear) {
     pthread_mutex_lock(&g_report_lock);
     std::snprintf(g_request.checkpoint_out_dir,
                   sizeof g_request.checkpoint_out_dir, "%s",
                   out_dir != nullptr ? out_dir : "");
     g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
+    g_request.continue_after_clear = continue_after_clear;
     pthread_mutex_unlock(&g_report_lock);
 }
-void eu4_live_test_set_continue(bool enabled) {
-    pthread_mutex_lock(&g_report_lock);
-    g_request.continue_after_clear = enabled;
-    pthread_mutex_unlock(&g_report_lock);
-}
-bool eu4_live_test_stopping(void) { return g_stopping.load(); }
 bool eu4_live_test_write_report(void) {
     pthread_mutex_lock(&g_report_lock);
     bool ok = write_report_locked();

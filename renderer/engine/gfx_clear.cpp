@@ -3,7 +3,8 @@
 // Field order on the master is fixed by the original selection: the clear
 // scissor is (x at +0xbc, y at +0xc0, width at +0xb0, height at +0xac), and the
 // default clear colour is (0, 0, 0, 1) when the caller passes no colour. The
-// caller-supplied colour is copied unchanged when present.
+// currently supported domain rejects a caller-supplied colour; the original
+// supports one, but no maintained consumer requires it yet.
 // Depth and stencil are the engine's effective GL clear values (the supported
 // domain is the initial 1.0 and 0); the body never calls glClearDepth or
 // glClearStencil, so it does not establish them.
@@ -40,7 +41,7 @@ int32_t load_i32(const void *base, std::size_t offset) noexcept {
 bool gfx_clear_translate(const void *master, uint32_t flags, const float *color,
                          Eu4Clear *out) noexcept {
     // Admitted domain: the first full default-target clear only.
-    if (master == nullptr || out == nullptr || flags != 7u) {
+    if (master == nullptr || out == nullptr || flags != 7u || color != nullptr) {
         return false;
     }
     const int32_t x = load_i32(master, kScissorXOffset);
@@ -60,14 +61,7 @@ bool gfx_clear_translate(const void *master, uint32_t flags, const float *color,
     if ((flags & 1u) != 0) clear.mask |= EU4_CLEAR_COLOR;
     if ((flags & 2u) != 0) clear.mask |= EU4_CLEAR_DEPTH;
     if ((flags & 4u) != 0) clear.mask |= EU4_CLEAR_STENCIL;
-    if (color != nullptr) {
-        std::memcpy(clear.color, color, sizeof clear.color);
-    } else {
-        clear.color[0] = 0.0f;
-        clear.color[1] = 0.0f;
-        clear.color[2] = 0.0f;
-        clear.color[3] = 1.0f;
-    }
+    clear.color[3] = 1.0f;  // R, G and B stay zero from the value-initialized clear.
     clear.depth = 1.0;
     clear.stencil = 0;
     clear.state.gl_captured = true;

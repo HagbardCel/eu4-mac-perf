@@ -90,7 +90,8 @@ def _metal_config(submitted: dict, admission: dict) -> dict:
     return original_process._metal_live_config(
         report_path,
         {"executable": {"sha256": submitted["executable_sha256"]},
-         "library": {"sha256": admission["library"]["sha256"]}},
+         "library": {"sha256": admission["library"]["sha256"]},
+         "selection": {"initialization_only": True}},
         report_path.parent)
 
 
