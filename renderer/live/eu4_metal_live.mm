@@ -81,6 +81,7 @@ struct Eu4LiveRequest {
     char checkpoint_out_dir[1024];
     char prepared_programs_dir[1024];
     char prepared_association_sha256[65];
+    bool continue_after_clear;
     Eu4LiveMetalConfig config = {};
     bool valid;
 };
@@ -1718,6 +1719,7 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
     @autoreleasepool {
         record_event("checkpoint_committed", rva, "_GfxClear", "payload_verified");
     }
+    if (g_request.continue_after_clear) return;
     stop_ex(StopKind::PlannedCheckpoint, rva, "_GfxClear", "checkpoint committed", ra);
 }
 
@@ -1923,6 +1925,7 @@ namespace {
 
 bool parse_checkpoint(id value) {
     g_request.config.checkpoint_enabled = false;
+    g_request.continue_after_clear = false;
     g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
     if (value == nil) return true;
     if (![value isKindOfClass:NSNumber.class]) return false;
@@ -1941,7 +1944,7 @@ bool load_request(const char *path) {
         id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary *dict = [obj isKindOfClass:NSDictionary.class] ? obj : nil;
         char schema[32] = "";
-        if (dict == nil || dict.count < 4 || dict.count > 8 ||
+        if (dict == nil || dict.count < 4 || dict.count > 9 ||
             !eu4_io_name(dict, @"schema", schema, sizeof schema) ||
             std::strcmp(schema, "eu4-metal-live/v1") != 0 ||
             !eu4_io_name(dict, @"report_path", g_request.report_path, sizeof g_request.report_path) ||
@@ -1973,8 +1976,18 @@ bool load_request(const char *path) {
         if (g_request.config.checkpoint_enabled && g_request.checkpoint_out_dir[0] == '\0') {
             return false;
         }
+        if (dict[@"continue_after_clear"] != nil) {
+            bool enabled = false;
+            if (![dict[@"continue_after_clear"] isKindOfClass:NSNumber.class] ||
+                !eu4_io_decode(dict[@"continue_after_clear"], &enabled) ||
+                !enabled || !g_request.config.checkpoint_enabled) {
+                return false;
+            }
+            g_request.continue_after_clear = enabled;
+        }
         const size_t expected = 4 + (dict[@"checkpoint_out_dir"] != nil ? 1 : 0) +
                                 (dict[@"checkpoint"] != nil ? 1 : 0) +
+                                (dict[@"continue_after_clear"] != nil ? 1 : 0) +
                                 (dict[@"prepared_programs_dir"] != nil ? 2 : 0);
         if (dict.count != expected) return false;
         g_request.valid = true;
@@ -2122,12 +2135,13 @@ void eu4_live_test_set_witness(void *master, const void *slot, const void *windo
     pthread_mutex_unlock(&g_report_lock);
 }
 
-void eu4_live_test_set_checkpoint(const char *out_dir) {
+void eu4_live_test_set_checkpoint(const char *out_dir, bool continue_after_clear) {
     pthread_mutex_lock(&g_report_lock);
     std::snprintf(g_request.checkpoint_out_dir,
                   sizeof g_request.checkpoint_out_dir, "%s",
                   out_dir != nullptr ? out_dir : "");
     g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
+    g_request.continue_after_clear = continue_after_clear;
     pthread_mutex_unlock(&g_report_lock);
 }
 bool eu4_live_test_write_report(void) {

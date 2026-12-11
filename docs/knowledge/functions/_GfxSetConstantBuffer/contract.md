@@ -228,3 +228,12 @@ contract tests. Replace it only if authentic evidence establishes a concrete
 incompatibility with the reconstructed context, a required behaviour change, or
 a block on a subsequent rendering capability. `_GfxUpdateConstantBuffer` is
 retained on the same basis.
+
+**Continuation result (2026-12-11).** In the authentic exclusive-Metal
+continuation `dsh-metal-bk73ccxq`, the original `_GfxUpdateConstantBuffer` and
+`_GfxSetConstantBuffer` executed without a guard, GL trap or invariant failure
+after the corrected clear, and execution reached `_GfxSetVertexBuffers`
+(`0x15ebf41`, caller `0xedfc83`). This establishes **non-blocking
+execution-path compatibility**, not semantic equivalence: the setters' exact
+Metal master state is not independently observed, and downstream slot-0 draw
+consumption remains unverified because the draw is still guarded.

@@ -84,10 +84,22 @@ def _restoration_doc(ok: bool = True, *, primary: bool = True, alternate: bool =
 
 def _checkpoint_fixture(directory: Path, *, pid: int, request_sha256: str,
                         executable_sha256: str, library_sha256: str,
-                        ops_executed: int = 2, corrupt: bool = False) -> dict:
-    """Write one integration-checkpoint image/witness and return report fields."""
+                        ops_executed: int = 2, corrupt: bool = False,
+                        color: str = "corrected") -> dict:
+    """Write one integration-checkpoint image/witness and return report fields.
+
+    ``color`` selects the declared/image combination: corrected black, a
+    historical blue, or a corrected declaration with a mismatched blue image.
+    """
     image_name = "checkpoint-clear.bgra"
-    image = bytes([255, 0, 0, 0] * 32)
+    blue = bytes([255, 0, 0, 0] * 32)
+    black = bytes([0, 0, 0, 255] * 32)
+    if color == "blue":
+        image, declared = blue, [0, 0, 1, 0]
+    elif color == "mismatch":
+        image, declared = blue, [0, 0, 0, 1]
+    else:
+        image, declared = black, [0, 0, 0, 1]
     (directory / image_name).write_bytes(image)
     image_digest = sha256_file(directory / image_name)
     witness = {
@@ -99,7 +111,7 @@ def _checkpoint_fixture(directory: Path, *, pid: int, request_sha256: str,
                      "op_kind": "clear",
                      "target_role": "default_backbuffer",
                      "kind": "integration"},
-        "operation": {"mask": 0x4500, "color": [0, 0, 1, 0], "depth": 1,
+        "operation": {"mask": 0x4500, "color": declared, "depth": 1,
                       "stencil": 0, "scissor": [0, 0, 8, 4]},
         "target": {"engine_ptr": None, "width": 8, "height": 4,
                    "internal_format": "0x8058", "samples": 1,
@@ -279,7 +291,8 @@ class LiveMetalTests(unittest.TestCase):
         lib.write_bytes(b"lib")
         self.assertEqual(
             original_process._metal_live_config(Path("/tmp/r.json"), {
-                "executable": {"sha256": "e"}, "library": {"sha256": "l"}}, Path("/tmp/out")),
+                "executable": {"sha256": "e"}, "library": {"sha256": "l"},
+                "selection": {"initialization_only": True}}, Path("/tmp/out")),
             {"schema": "eu4-metal-live/v1", "report_path": "/tmp/r.json",
              "executable_sha256": "e", "library_sha256": "l"})
         req_dir = scratch / "req"
@@ -296,6 +309,21 @@ class LiveMetalTests(unittest.TestCase):
         cp_problems: list[str] = []
         capture._verify_request(cp_req, cp_problems, False)
         self.assertFalse([p for p in cp_problems if "selection" in p])
+        cont_dir = scratch / "cont"
+        cont_req = capture.prepare(cont_dir, executable=exe, library=lib, metal=True,
+                                   checkpoint=True, continue_after_clear=True)
+        self.assertEqual(cont_req["selection"], {"checkpoint": True, "continue": True})
+        cont_config = original_process._metal_live_config(
+            cont_dir / "milestone-report.json", cont_req, cont_dir)
+        self.assertIs(cont_config["checkpoint"], True)
+        self.assertIs(cont_config["continue_after_clear"], True)
+        cont_problems: list[str] = []
+        capture._verify_request(cont_req, cont_problems, False)
+        self.assertFalse([p for p in cont_problems
+                          if "selection" in p or "continuation" in p])
+        with self.assertRaisesRegex(capture.CaptureError, "continuation requires"):
+            capture.prepare(scratch / "bad-cont", executable=exe, library=lib, metal=True,
+                            continue_after_clear=True)
         with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
             capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
         with self.assertRaisesRegex(capture.CaptureError, "not runtime_environment"):
@@ -337,22 +365,175 @@ class LiveMetalTests(unittest.TestCase):
             corrupt, scratch, problems))
         self.assertIn("digest", " ".join(problems))
 
+    def test_checkpoint_corrected_semantics(self):
+        scratch = support.scratch(self, prefix="metal-clear-color-").resolve()
+        base = dict(pid=51515, request_sha256="r" * 64,
+                    executable_sha256="e" * 64, library_sha256="l" * 64)
+        problems: list[str] = []
+        self.assertTrue(original_process._checkpoint_evidence(
+            _checkpoint_fixture(scratch, **base), scratch, problems), problems)
+        for color, fragment in (("blue", "corrected full clear"),
+                                ("mismatch", "uniform clear colour")):
+            problems = []
+            self.assertFalse(original_process._checkpoint_evidence(
+                _checkpoint_fixture(scratch, **base, color=color), scratch, problems))
+            self.assertIn(fragment, " ".join(problems))
+
+    def test_historical_exception_is_checkpoint_only(self):
+        scratch = support.scratch(self, prefix="metal-historical-").resolve()
+        report = _checkpoint_fixture(
+            scratch, pid=51515, request_sha256="r" * 64,
+            executable_sha256="e" * 64, library_sha256="l" * 64, color="blue")
+        with mock.patch.object(original_process, "HISTORICAL_CHECKPOINT_WITNESSES",
+                               {report["checkpoint_witness_sha256"]}):
+            problems: list[str] = []
+            self.assertTrue(original_process._checkpoint_evidence(
+                report, scratch, problems, allow_historical=True), problems)
+            problems = []
+            self.assertFalse(original_process._checkpoint_evidence(
+                report, scratch, problems, allow_historical=False))
+            self.assertIn("corrected full clear", " ".join(problems))
+
+    def test_metal_selection_is_strict(self):
+        good = {
+            "initialization": {"initialization_only": True},
+            "checkpoint": {"checkpoint": True},
+            "continuation": {"checkpoint": True, "continue": True},
+        }
+        for expected, selection in good.items():
+            self.assertEqual(original_process.metal_selection_kind(selection), expected)
+        for bad in (
+                {"checkpoint": True, "continue": None},
+                {"checkpoint": True, "continue": 1},
+                {"checkpoint": 1},
+                {"checkpoint": True, "continue": False},
+                {"checkpoint": True, "continue": True, "extra": True},
+                {"initialization_only": 1},
+                {"checkpoint": True, "extra": True},
+                {}, None, ["checkpoint"]):
+            self.assertIsNone(original_process.metal_selection_kind(bad), bad)
+
+    def test_metal_continuation_settlement(self):
+        out, _exe, receipt, prepared = self._run_metal_mock(
+            "continuation-valid", None, continue_after_clear=True, exit_after_polls=2)
+        self.assertEqual((receipt["ok"], receipt["protocol_outcome"]),
+                         (True, "accepted_continuation"))
+        report = json.loads((out / "milestone-report.json").read_text())
+        events = report["events"]
+        committed = next(e for e in events if e["kind"] == "checkpoint_committed")
+        guard = next(e for e in events if e["kind"] == "expected_unsupported_engine_boundary")
+        earlier = {"kind": "expected_unsupported_engine_boundary",
+                   "symbol": "_GfxSetPrimitiveType", "rva": 0x15ea76f}
+        planned = {"kind": "planned_checkpoint", "symbol": "_GfxClear",
+                   "rva": 0x15ea552}
+
+        def check(name, *, events=None, **fields):
+            mutated = {**report, **fields}
+            if events is not None:
+                mutated["events"] = events
+            accepted, outcome, problems = original_process.evaluate_metal_acceptance(
+                prepared, receipt, mutated, checkpoint_dir=out)
+            self.assertFalse(accepted, (name, outcome, problems))
+            self.assertEqual(outcome, "rejected_continuation", (name, problems))
+
+        for name, changes in (
+                ("missing_commit", {"events": [e for e in events if e is not committed]}),
+                ("commit_after_guard", {"events": [
+                    e for e in events if e is not committed and e is not guard] + [guard, committed]}),
+                ("earlier_guard", {"events": [
+                    e for e in events if e is not committed and e is not guard] +
+                    [earlier, committed, guard]}),
+                ("planned_stop", {"events": [
+                    e for e in events if e is not committed and e is not guard] +
+                    [planned, committed, guard]}),
+                ("wrong_rva", {"boundary_rva": "0x15ebf40",
+                               "events": [e for e in events
+                                          if e is not committed and e is not guard] +
+                               [committed, dict(guard, rva=0x15ebf40)]}),
+                ("unknown_guard", {"boundary": "_GfxNotAdmitted", "boundary_rva": "0xdead",
+                                   "events": [e for e in events
+                                              if e is not committed and e is not guard] +
+                                   [committed, dict(guard, symbol="_GfxNotAdmitted",
+                                                    rva=0xdead)]}),
+                ("report_event_disagreement", {"events": [
+                    e for e in events if e is not committed and e is not guard] +
+                    [committed, dict(guard, symbol="_GfxSetPrimitiveType", rva=0x15ea76f)]}),
+        ):
+            with self.subTest(case=name):
+                check(name, **changes)
+
+        shutdown = _clean_report(
+            status="shutdown", context_active=False, shutdown_entered=True,
+            shutdown_completed=True, boundary_kind=None,
+            boundary_disposition=None, boundary=None, boundary_rva=None)
+        bounded = _clean_report(
+            status="initialized", boundary_kind=None,
+            boundary_disposition=None, boundary=None, boundary_rva=None)
+        for name, doc, cleanup in (
+                ("shutdown", shutdown, receipt["cleanup"]),
+                ("bounded_init", bounded,
+                 {**receipt["cleanup"], "terminated_by_owner": True,
+                  "exit_code": -signal.SIGTERM, "signal": signal.SIGTERM})):
+            with self.subTest(case=name):
+                mutated = {**doc, "pid": receipt["pid"],
+                           "request_sha256": receipt["config_sha256"],
+                           "executable_sha256": receipt["executable"]["sha256"],
+                           "library_sha256": receipt["library"]["sha256"]}
+                accepted, outcome, problems = original_process.evaluate_metal_acceptance(
+                    prepared, {**receipt, "cleanup": cleanup}, mutated, checkpoint_dir=out)
+                self.assertFalse(accepted, (name, outcome, problems))
+                self.assertEqual(outcome, "continuation_not_reached", (name, problems))
+
+        contradictory = {**shutdown, "events": shutdown["events"] + [guard]}
+        self.assertFalse(original_process._metal_events_ok(
+            contradictory, "shutdown", None, None))
+        _out, _exe, corrupt, _prepared = self._run_metal_mock(
+            "continuation-corrupt", None, continue_after_clear=True,
+            corrupt_checkpoint=True, exit_after_polls=2)
+        self.assertEqual((corrupt["ok"], corrupt["protocol_outcome"]),
+                         (False, "checkpoint_evidence_failed"))
+
+    def test_metal_config_mismatch(self):
+        directory = Path("/tmp/a41b-config")
+        req = {"selection": {"checkpoint": True, "continue": True},
+               "executable": {"sha256": "e" * 64}, "library": {"sha256": "l" * 64},
+               "prepared_programs": {"directory": "/a", "association_sha256": "a" * 64}}
+        base = {"schema": "eu4-metal-live/v1", "report_path": "/tmp/r.json",
+                "executable_sha256": "e" * 64, "library_sha256": "l" * 64,
+                "checkpoint": True, "checkpoint_out_dir": str(directory),
+                "continue_after_clear": True, "prepared_programs_dir": "/a",
+                "prepared_association_sha256": "a" * 64}
+        self.assertEqual(capture._metal_config_problems(req, base, directory), [])
+        for field, value in (("continue_after_clear", None),
+                             ("continue_after_clear", 1), ("checkpoint", 1),
+                             ("prepared_programs_dir", "/x")):
+            self.assertTrue(capture._metal_config_problems(
+                req, {**base, field: value}, directory))
+        init_req = {**req, "selection": {"initialization_only": True}}
+        init_req.pop("prepared_programs")
+        for request_variant in ({**req, "selection": {"checkpoint": True}}, init_req):
+            self.assertTrue(capture._metal_config_problems(
+                request_variant, base, directory))
+
     def _run_metal_mock(self, name: str, payload: dict | None, *, placed: bool = True,
                         loaded: bool = True, cancelled: bool = False,
                         exit_on_start: int | None = None, exit_after_polls: int | None = None,
                         exit_code: int = 0, expire_deadline: bool = False,
                         second_probe_drop: bool | None = None, retry_init: bool = False,
-                        checkpoint: bool = False, corrupt_checkpoint: bool = False):
+                        checkpoint: bool = False, corrupt_checkpoint: bool = False,
+                        continue_after_clear: bool = False):
         scratch = support.scratch(self, prefix=f"metal-mock-{name}-").resolve()
         exe, lib, place, iso, target, out, _settings, prepared, request = (
             support.mock_process_fixture(scratch, library_name="lib.dylib"))
-        prepared.update({
-            "format": 1, "mode": "metal-live",
-            "selection": {"checkpoint": True} if checkpoint else {"initialization_only": True}})
+        selection = ({"checkpoint": True, "continue": True} if continue_after_clear
+                     else {"checkpoint": True} if checkpoint
+                     else {"initialization_only": True})
+        prepared.update({"format": 1, "mode": "metal-live", "selection": selection})
+        checkpointed = checkpoint or continue_after_clear
         exe_sha, lib_sha = prepared["executable"]["sha256"], prepared["library"]["sha256"]
         clock = [0.0]
         if exit_on_start is None and exit_after_polls is None and not expire_deadline and \
-                second_probe_drop is None and (checkpoint or (
+                second_probe_drop is None and (checkpointed or (
                     payload is not None and payload.get("status") in ("stopped", "shutdown"))):
             exit_after_polls = 2
         base_run = support.fake_process_run(lib, place, iso, placed=placed, loaded=loaded)
@@ -366,21 +547,35 @@ class LiveMetalTests(unittest.TestCase):
                 corrupt=corrupt_checkpoint)
             doc = dict(doc)
             doc.update(report)
+            base = [e for e in doc["events"]
+                    if e["kind"] != "expected_unsupported_engine_boundary"]
+            if not continue_after_clear:
+                doc.update({"status": "stopped", "phase": "after_init",
+                            "context_active": True,
+                            "boundary_kind": "planned_checkpoint",
+                            "boundary_disposition": "planned_checkpoint",
+                            "boundary": "_GfxClear", "boundary_rva": "0x15ea552"})
+                doc["events"] = base + [
+                    {"kind": "checkpoint_committed", "symbol": "_GfxClear", "rva": 0x15ea552},
+                    {"kind": "planned_checkpoint", "symbol": "_GfxClear", "rva": 0x15ea552},
+                ]
+                return doc
+            committed = {"kind": "checkpoint_committed", "symbol": "_GfxClear",
+                         "rva": 0x15ea552}
+            guard = {"kind": "expected_unsupported_engine_boundary",
+                     "symbol": "_GfxSetVertexBuffers", "rva": 0x15ebf41}
             doc.update({"status": "stopped", "phase": "after_init",
                         "context_active": True,
-                        "boundary_kind": "planned_checkpoint",
-                        "boundary_disposition": "planned_checkpoint",
-                        "boundary": "_GfxClear", "boundary_rva": "0x15ea552"})
-            doc["events"] = [e for e in doc["events"]
-                             if e["kind"] != "expected_unsupported_engine_boundary"] + [
-                {"kind": "checkpoint_committed", "symbol": "_GfxClear", "rva": 0x15ea552},
-                {"kind": "planned_checkpoint", "symbol": "_GfxClear", "rva": 0x15ea552},
-            ]
+                        "boundary_kind": "expected_unsupported_engine_boundary",
+                        "boundary_disposition": "expected_unsupported_engine_boundary",
+                        "boundary": "_GfxSetVertexBuffers",
+                        "boundary_rva": "0x15ebf41"})
+            doc["events"] = base + [committed, guard]
             return doc
 
         def publish(doc):
             doc = dict(doc)
-            if checkpoint and payload is None and doc.get("status") == "stopped":
+            if checkpointed and payload is None and doc.get("status") == "stopped":
                 doc = checkpoint_payload(doc)
             doc.setdefault("request_sha256", sha256_file(out / "metal-live-config.json"))
             doc.setdefault("executable_sha256", exe_sha)
@@ -391,7 +586,7 @@ class LiveMetalTests(unittest.TestCase):
             if retry_init:
                 publish(dict(payload, status="failed", boundary_kind=None, init_succeeded=False,
                              context_active=False, events=payload["events"][:2] + [{"kind": "init_failed"}]))
-            elif checkpoint and payload is None and second_probe_drop is None:
+            elif checkpointed and payload is None and second_probe_drop is None:
                 publish(_clean_report())
             elif payload is not None and second_probe_drop is None:
                 publish(payload)
@@ -594,7 +789,9 @@ class LiveMetalTests(unittest.TestCase):
             support.operator_fixture(scratch, req["executable"], req["library"]))
         with self.assertRaisesRegex(original_process.LaunchError, "executable identity changed"):
             original_process.run_metal_live(
-                {"executable": {"path": str(exe), "sha256": "w"}, "library": {"path": str(lib), "sha256": "w"}},
+                {"executable": {"path": str(exe), "sha256": "w"},
+                 "library": {"path": str(lib), "sha256": "w"},
+                 "selection": {"initialization_only": True}},
                 {"executable_sha256": "w", "display": {}, "environment": {}, "settings_path": str(scratch / "s.txt")},
                 support.scratch(self, prefix="metal-bad-id-"), executable=exe,
                 library=lib, duration=30, lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"})

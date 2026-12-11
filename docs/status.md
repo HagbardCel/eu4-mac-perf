@@ -36,11 +36,10 @@ semantics and defect are owned by
 is a guarded Metal entry, and their writes target the same engine master
 offsets the reconstructed Metal draw seam consumes. Structural compatibility is
 established from the verified offsets; the original setter executing in an
-exclusive-Metal process and downstream slot-0 consumption are **not yet
-established**. The currently admitted draw seam covers a slot-1 ordinary
-uniform path, while the new loading-screen observation is slot 0, so retention
-remains the preferred disposition subject to authentic continuation. The
-retention record is in
+exclusive-Metal process is established only as non-blocking execution-path
+compatibility, and downstream slot-0 consumption remains **not established**.
+The currently admitted draw seam covers a slot-1 ordinary uniform path, while
+the new loading-screen observation is slot 0. The retention record is in
 [knowledge/functions/_GfxSetConstantBuffer/contract.md](knowledge/functions/_GfxSetConstantBuffer/contract.md#live-disposition-2026-12-11).
 
 The immediate package is: (1) confirm and correct the canonical clear
@@ -55,6 +54,112 @@ exception bound to their exact retained identities, reusing the existing
 historical-report precedent, and the corrected checkpoint must also verify the
 uniform output colour. Trusted verifier/continuation changes require explicit
 operator approval. No rendering equivalence is claimed.
+
+## A4.1b corrected clear and bounded Metal continuation (2026-12-11)
+
+Implementation `faa2cb22` on the merged `redevelopment` baseline `334d8213`;
+census **50,583** (+353 net: +15 scientific, +97 enabling, +241 tests and
+controls). The corrective pass resolves the R01–R09, S01–S05, T01–T06 and
+U01–U04 review findings. The
+accepted research is
+[A4.1a](#a41a-authentic-frontier-research-2026-12-11).
+
+**Authorization record:** the operator's B1–B7 authorization and the limits of
+the corrective work order are recorded in
+[knowledge/a4.1b-implementation-authorization.md](knowledge/a4.1b-implementation-authorization.md).
+
+**Budget status.** The measured growth is **+253** over the preferred +100,
+**+223** over the target maximum +130 and **+153** over the +200 ceiling. The
+S01–S06 consolidation removed **41** lines and required controls added **69**;
+the T01–T06 pass removed **31**; the U01–U04 pass added **8**; the final pass
+removed **16** (duplicate selection fixture and repeated config assertions).
+The result is **12 under the reviewer's proposed one-time ceiling of +365**.
+Explicit operator approval for the +365 exception is requested; the PR is not
+ready to merge until it is recorded.
+
+**Correction.** `gfx_clear_translate()` now uses the pinned null-colour
+default `(0,0,0,1)`; the supported domain continues to refuse a non-null
+colour (the original supports one, but no maintained consumer requires it yet).
+The
+checkpoint witness admits the corrected operation and verifies that the
+retained BGRA8 image is uniform and equals the declared colour. Historical
+blue checkpoints remain admissible only through an exception bound to their
+exact retained witness digests; they stay valid for their own artifacts and are
+not original-equivalence evidence. New acquisitions cannot declare the
+historical blue value. The exception applies only to the stop-at-checkpoint
+outcome; an after-clear continuation must satisfy the corrected contract.
+
+**Continuation.** One new Metal selection executes and retains the corrected
+clear, then continues to the next existing guard. The native clear returns
+after committing the witness; the guard inventory, prohibited-GL traps, process
+ownership and display isolation are unchanged. Trusted admission requires the
+clear to have committed before the guard.
+
+**Campaign** (operator-authorized; start `2026-12-11T10:23:04Z`, deadline
+`11:53:04Z`, 120-second launch limit; two launches):
+
+| Acquisition | Outcome |
+| --- | --- |
+| `dsh-metal-lomln42l` | `accepted_checkpoint`; operation `[0,0,0,1]`, image uniform BGRA `00 00 00 ff`, SHA-256 `137637b6…`; cold verify `accepted_checkpoint` |
+| `dsh-metal-bk73ccxq` | `accepted_continuation`; clear committed, then `_GfxSetVertexBuffers` `0x15ebf41` (caller `0xedfc83`); same corrected image; cold verify `accepted_continuation` |
+
+The actual next Metal execution blocker is **`_GfxSetVertexBuffers`**.
+`_GfxUpdateConstantBuffer` and `_GfxSetConstantBuffer` executed as the original
+CPU-only implementations without a guard, GL trap or invariant failure;
+retention is supported by **non-blocking execution-path compatibility** for
+this path. This does not establish semantic equivalence of the setter state or
+slot-0 draw consumption; the draw remains guarded.
+
+**Historical preservation.** Four historical checkpoints cold-verify
+`accepted_checkpoint` under the identity-bound, checkpoint-only exception:
+`dsh-metal-08_85t3f` (`ec9e1802…`), `dsh-metal-cx8lb8rf` (`085ae3a1…`),
+`dsh-metal-jf2potu8` (`6c16c3b3…`) and `dsh-metal-ok2jck14` (`7b223e2b…`).
+`dsh-metal-4rue2oby` (`0c162047…`) and `dsh-metal-oukpk6dn` (`f73083b9…`) are
+retained but not applicable: their pre-corrective prepared-index bindings fail
+independently before the colour check, so their digests are not excepted.
+
+**T01–T06 corrections.** The shadowed duplicate historical-exception test was
+deleted; terminal events before initialization are rejected; RVA comparisons
+require strict integers; `_metal_config_problems()` derives the expected
+configuration through `_metal_live_config()` instead of duplicating its rules;
+the redundant native report publication and duplicated outcome assertions were
+removed; the census arithmetic is corrected.
+
+**U01–U04 corrections.** Configuration comparison now requires exact key sets
+and type-strict values, so numeric `1`/`1.0` cannot satisfy a Boolean field.
+Successful shutdown requires no terminal unsupported-boundary event. The
+configuration controls mutate the valid request fixture and cover numeric
+Booleans and a contradictory shutdown terminal. The native control uses one
+stop-harness invocation for the clear and the conditional guard, with shared
+status/checkpoint/`ops_executed` assertions.
+
+**Controls.** Native x86-64 264 checks / 0 failures and arm64 260 / 0,
+including the corrected checkpoint, the clear-then-guard continuation, the
+pre-clear resource lifecycle, the bounded null-colour default and the
+non-null-colour refusal. The full Python suite ran 206 tests with 24 skips and
+0 failures, including table-driven continuation settlement, strict-selection,
+configuration-binding and checkpoint-only historical-exception controls.
+
+**Independent qualification.** The approved validator `951c4e45` at candidate
+`2220cf12` (source `faa2cb22`) returned `pass`, `independent: true`,
+`focused: false`, all 14 mandatory cases `exact`. Receipt:
+`$EU4_EVIDENCE_ROOT/qualification/a4.1b-2220cf12/qualification.json`
+(SHA-256 `72734f59…`). The receipt covers the existing approved regression
+corpus; it does not independently qualify the new live continuation mechanism.
+
+**Next frontier.** The next load-bearing capability is `_GfxSetVertexBuffers`
+(`0x15ebf41`), reached authentically after the corrected clear. It is a real
+Metal execution blocker and a direct draw-preparation dependency; the existing
+draw ABI knowledge and buffer ownership path should be reviewed before any
+implementation. No `_GfxSetVertexBuffers` reconstruction is included in this
+package.
+
+**Limitations.** This is a frontier-discovery and integration experiment, not
+O/G/M rendering equivalence or A3b. The clear comparison is colour-only; depth
+and stencil are not read back, and their effective values remain supported only
+by the engine's initialization. The continuation stops at the next guard; no
+draw, presentation, slot-0 draw consumption or general clear-state support is
+claimed.
 
 ## A0 baseline and autonomous reconstruction preparation (2026-12-09)
 
