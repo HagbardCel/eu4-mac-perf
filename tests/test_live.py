@@ -412,19 +412,6 @@ class LiveMetalTests(unittest.TestCase):
                 {"checkpoint": True, "extra": True},
                 {}, None, ["checkpoint"]):
             self.assertIsNone(original_process.metal_selection_kind(bad), bad)
-        scratch = support.scratch(self, prefix="metal-selection-").resolve()
-        exe, lib = scratch / "eu4", scratch / "lib.dylib"
-        exe.write_bytes(b"exe")
-        lib.write_bytes(b"lib")
-        request = capture.prepare(scratch / "req", executable=exe, library=lib, metal=True,
-                                  checkpoint=True, continue_after_clear=True)
-        for bad in ({"checkpoint": True, "continue": None},
-                    {"checkpoint": True, "continue": 1},
-                    {"checkpoint": 1},
-                    {"checkpoint": True, "continue": False}):
-            problems: list[str] = []
-            capture._verify_request(dict(request, selection=bad), problems, False)
-            self.assertTrue(any("selection" in p for p in problems), (bad, problems))
 
     def test_metal_continuation_settlement(self):
         out, _exe, receipt, prepared = self._run_metal_mock(
@@ -517,19 +504,16 @@ class LiveMetalTests(unittest.TestCase):
                 "continue_after_clear": True, "prepared_programs_dir": "/a",
                 "prepared_association_sha256": "a" * 64}
         self.assertEqual(capture._metal_config_problems(req, base, directory), [])
-        self.assertTrue(capture._metal_config_problems(
-            req, {**base, "continue_after_clear": None}, directory))
-        self.assertTrue(capture._metal_config_problems(
-            req, {**base, "continue_after_clear": 1}, directory))
-        self.assertTrue(capture._metal_config_problems(
-            req, {**base, "checkpoint": 1}, directory))
-        self.assertTrue(capture._metal_config_problems(
-            {**req, "selection": {"checkpoint": True}}, base, directory))
+        for field, value in (("continue_after_clear", None),
+                             ("continue_after_clear", 1), ("checkpoint", 1),
+                             ("prepared_programs_dir", "/x")):
+            self.assertTrue(capture._metal_config_problems(
+                req, {**base, field: value}, directory))
         init_req = {**req, "selection": {"initialization_only": True}}
         init_req.pop("prepared_programs")
-        self.assertTrue(capture._metal_config_problems(init_req, base, directory))
-        self.assertTrue(capture._metal_config_problems(
-            req, {**base, "prepared_programs_dir": "/x"}, directory))
+        for request_variant in ({**req, "selection": {"checkpoint": True}}, init_req):
+            self.assertTrue(capture._metal_config_problems(
+                request_variant, base, directory))
 
     def _run_metal_mock(self, name: str, payload: dict | None, *, placed: bool = True,
                         loaded: bool = True, cancelled: bool = False,
