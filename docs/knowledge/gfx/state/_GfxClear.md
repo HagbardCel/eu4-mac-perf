@@ -56,7 +56,9 @@ non-null. This is static-verified from the retained instruction bytes.
 retained checkpoint witness used `(0,0,1,0)`. That was the reconstruction's
 declared operation, not an original observation; it disagreed with the pinned
 default and the authentic input. `renderer/engine/gfx_clear.cpp` now uses the
-pinned `(0,0,0,1)` default and copies a caller-supplied colour unchanged. The
+pinned `(0,0,0,1)` default; the supported domain still refuses a non-null
+caller colour, and the original's colour-copy semantics remain documented but
+not implemented. The
 checkpoint admission requires the corrected operation and verifies that the
 retained BGRA8 image is uniform and equals the declared colour. Historical blue
 checkpoints remain admissible only through a checkpoint-only exception bound to

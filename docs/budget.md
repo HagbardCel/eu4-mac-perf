@@ -1158,39 +1158,44 @@ and the trusted verifier/continuation changes await explicit operator approval.
 
 ## A4.1b corrected clear and continuation census (2026-12-11)
 
-Baseline **50,230**; measured after the R01–R09 corrective pass **50,594**
-(**+364** net). The work order authorized a preferred **+100**, a target
+Baseline **50,230**; measured after the S01–S05 consolidation **50,622**
+(**+392** net). The work order authorized a preferred **+100**, a target
 maximum **+130** and a ceiling of **+200** including tests.
 
 | Threshold | Difference |
 | --- | ---: |
-| Preferred +100 | **+264 over** |
-| Target maximum +130 | **+234 over** |
-| Ceiling +200 | **+164 over** |
+| Preferred +100 | **+292 over** |
+| Target maximum +130 | **+262 over** |
+| Ceiling +200 | **+192 over** |
 
 The +200 ceiling is exceeded. Explicit operator approval for the excess is
-**outstanding**; the corrective pass is not complete until it is recorded. The
-excess is the required negative-control matrix, not new capability: table-driven
-continuation settlement, strict-selection admission, checkpoint-only historical
-compatibility, the restored native resource lifecycle, the caller-colour
-translation control and the non-null-colour refusal.
+**outstanding**; the corrective pass is not complete until it is recorded.
+
+The previous corrective candidate measured +364. This pass consolidated the
+implementation by **41** lines and added **77** lines of required controls,
+for a net **+28**. The consolidation removed explicit-colour copying and its
+controls, the duplicated after-clear acceptance branch, the adapter
+configuration field, the native refusal mode and the endpoint pixel checks.
+The required controls cover strict selection, terminal-event ordering,
+configuration binding, corrected/historical checkpoint fixtures and the
+full-path continuation. The earlier +178 implementation left only 22 lines of
+headroom, so the controls cannot fit under +200 without removing coverage.
 
 | Responsibility | File | Net |
 | --- | --- | ---: |
-| Scientific — clear semantics | `renderer/engine/gfx_clear.cpp` | +6 |
+| Scientific — clear semantics | `renderer/engine/gfx_clear.cpp` | +1 |
 | Scientific — clear header | `renderer/engine/gfx_clear.hpp` | +1 |
-| Scientific — Metal selection | `renderer/live/eu4_metal_live.mm` | +23 |
+| Scientific — Metal selection | `renderer/live/eu4_metal_live.mm` | +14 |
 | Scientific — adapter config | `renderer/live/metal_live_adapter.h` | 0 |
-| Enabling — capture selection and admission | `tools/capture.py` | +17 |
-| Enabling — checkpoint and continuation admission | `tools/original_process.py` | +84 |
-| Tests — corrected clear, continuation and selection controls | `tests/test_live.py` | +163 |
-| Tests — native clear/continuation/refusal controls | `validation/live_host.mm` | +70 |
-| **Total** | | **+364** |
+| Enabling — capture selection and admission | `tools/capture.py` | +24 |
+| Enabling — checkpoint, event and continuation admission | `tools/original_process.py` | +80 |
+| Enabling — trace initialization selection | `tools/trace.py` | +1 |
+| Tests — corrected clear, continuation and selection controls | `tests/test_live.py` | +224 |
+| Tests — native clear/continuation/colour controls | `validation/live_host.mm` | +48 |
+| **Total** | | **+392** |
 
-Split: **+30 scientific**, **+101 enabling**, **+233 tests and controls**.
-The corrective pass removed the duplicated after-clear acceptance branch and
-the adapter configuration field, and uses one strict selection interpretation.
-It added the controls the review required. No constant-buffer replacement,
-comparator, observer, capture route, process owner or continuation framework
-was added. The historical blue checkpoints remain verifiable only through the
-explicit witness-digest, checkpoint-only exception.
+Split: **+15 scientific**, **+105 enabling**, **+272 tests and controls**.
+No constant-buffer replacement, comparator, observer, capture route, process
+owner or continuation framework was added. The historical blue checkpoints
+remain verifiable only through the explicit witness-digest, checkpoint-only
+exception.
