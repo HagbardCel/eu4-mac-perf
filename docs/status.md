@@ -34,9 +34,13 @@ semantics and defect are owned by
 **Revised disposition (after review).** `_GfxUpdateConstantBuffer` and
 `_GfxSetConstantBuffer` are **retained original**: both are CPU-only, neither
 is a guarded Metal entry, and their writes target the same engine master
-offsets the reconstructed Metal draw seam consumes. They are not reconstruction
-targets and do not justify a new trusted differential; the retention record is
-in
+offsets the reconstructed Metal draw seam consumes. Structural compatibility is
+established from the verified offsets; the original setter executing in an
+exclusive-Metal process and downstream slot-0 consumption are **not yet
+established**. The currently admitted draw seam covers a slot-1 ordinary
+uniform path, while the new loading-screen observation is slot 0, so retention
+remains the preferred disposition subject to authentic continuation. The
+retention record is in
 [knowledge/functions/_GfxSetConstantBuffer/contract.md](knowledge/functions/_GfxSetConstantBuffer/contract.md#live-disposition-2026-12-11).
 
 The immediate package is: (1) confirm and correct the canonical clear
@@ -45,8 +49,12 @@ existing `eu4_capture`/Metal live route, which already admits the retained
 prepared-program association; (3) discover the actual next boundary. The
 **expected** next Metal guard is `_GfxSetVertexBuffers` (`0x15ebf41`); this is a
 prediction from the original caller sequence, not yet an observed Metal
-continuation. Trusted verifier/continuation changes require explicit operator
-approval. No rendering equivalence is claimed.
+continuation. New corrected acquisitions must enforce the corrected clear
+contract; historical checkpoints remain admissible only through a narrow
+exception bound to their exact retained identities, reusing the existing
+historical-report precedent, and the corrected checkpoint must also verify the
+uniform output colour. Trusted verifier/continuation changes require explicit
+operator approval. No rendering equivalence is claimed.
 
 ## A0 baseline and autonomous reconstruction preparation (2026-12-09)
 
@@ -671,7 +679,10 @@ E.3a initialization to the **first engine-originated clear through the Metal
 backend**. The pre-corrective artifact (x86-64 dylib SHA-256
 `cd463d6290d5d2800e30ee86c828277833175455acff93b82c38bbd1a9cba193`) passed
 **accepted checkpoint** at `_GfxClear` (RVA `0x15ea552`, caller `0xedfbef` in
-`CEU3Graphics::LoadLoadingScreens`). The observation is retained at
+`CEU3Graphics::ShowBasicLoadText` through tail-called
+`CGraphics::ClearScene`; the earlier `LoadLoadingScreens` attribution was
+superseded on 2026-12-11 by authentic trace `dsh-trace-4zbqx12u`). The
+observation is retained at
 `$EU4_EVIDENCE_ROOT/research/dsh-metal-4rue2oby/metal-live`:
 
 | Record | SHA-256 |
@@ -762,7 +773,7 @@ The reached frontier remains:
 | `_GfxAddVertexShader` | `0x15eafae` | `CreateEffectFromFileNew` (`0x1511eba`) |
 | `_GfxAddPixelShader` | `0x15eb425` | `CreateEffectFromFileNew` (`0x1511f18`) |
 | `_GfxLinkShader` | `0x15eb884` | `CreateEffectFromFileNew` (`0x1511f76`) |
-| `_GfxClear` | `0x15ea552` | `CEU3Graphics::LoadLoadingScreens` (`0xedfbef`) |
+| `_GfxClear` | `0x15ea552` | `CEU3Graphics::ShowBasicLoadText` via `CGraphics::ClearScene` (`0xedfbef`) |
 
 The retained runtime prepared-association path binds the exact program document,
 stage identities, checked engine-interface identity and storage bound. It has no

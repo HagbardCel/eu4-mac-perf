@@ -1150,6 +1150,8 @@ the static evidence are retained under
 `$EU4_EVIDENCE_ROOT/research/a4.1a-frontier-20261211/`. The immediate
 clear-correction/continuation package is projected at **40–130** net lines
 (engine 0–5, checkpoint verification 5–20, bounded continuation 15–55, tests
-20–50). The `_GfxSetConstantBuffer` differential is **not** planned: the
-original CPU-only setters are retained. Implementation and the trusted
-verifier/continuation changes await explicit operator approval.
+20–50). Proposed management envelope: preferred **+100**, target maximum
+**+130**; growth above **+200** requires reassessment and approval. These are
+proposals, not an authorized budget. The `_GfxSetConstantBuffer` differential
+is **not** planned: the original CPU-only setters are retained. Implementation
+and the trusted verifier/continuation changes await explicit operator approval.
