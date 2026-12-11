@@ -8,10 +8,11 @@ section.
 
 The operator authorized all required live sessions on 2026-12-11. One bounded
 O session (start 07:36:27Z, deadline 08:06:27Z, `gl` mode only, 120-second
-launch limit, `EU4 Test` background display) retained four authentic original
-function observations. No maintained source changed; the census remains
-**50,230** (tests 13,478). All four acquisitions settled with the window
-isolated on the virtual display (`frontmost_is_target: false`), the settings
+launch limit, `EU4 Test` background display) retained four **separate**
+authentic original function observations. They are not one continuous
+acquisition; their expected ordering comes from the pinned caller sequence. No
+maintained source changed; the census remains **50,230** (tests 13,478). All
+four settled with the window isolated (`frontmost_is_target: false`), settings
 restored and the owned process terminated.
 
 | Observation | Acquisition | Caller / return RVA | Effective inputs |
@@ -21,26 +22,31 @@ restored and the owned process terminated.
 | `_GfxSetConstantBuffer` `0x15ec36a` | `dsh-trace-m1u3ff6q` | `ShowBasicLoadText` / `0xedfc67` | slot 0, selector -1 |
 | `_GfxSetVertexBuffers` `0x15ebf41` | `dsh-trace-jdhry6u6` | `ShowBasicLoadText` / `0xedfc83` | count 1 |
 
-The authentic clear is called from `ShowBasicLoadText` through the
-tail-called `CGraphics::ClearScene`, not from `LoadLoadingScreens`. Its
-effective null-colour default is `(0,0,0,1)`, not the reconstructed
-`(0,0,1,0)`; the retained checkpoint witness records the reconstruction's own
-operation and is therefore not an original-equivalence anchor. The first
-operation after the clear is `_GfxUpdateConstantBuffer`, followed by
-`_GfxSetConstantBuffer`; the first Metal guard after the clear is
-`_GfxSetVertexBuffers`.
+The authentic clear is called from `ShowBasicLoadText` through the tail-called
+`CGraphics::ClearScene`, not from `LoadLoadingScreens`. The entry observation
+selects the null-colour branch; the pinned body's default is `(0,0,0,1)`, not
+the reconstructed `(0,0,1,0)`. The retained checkpoint witness records the
+reconstruction's own operation and is not original-equivalence evidence; the
+historical checkpoint remains valid only for its own artifact. The clear
+semantics and defect are owned by
+[knowledge/gfx/state/_GfxClear.md](knowledge/gfx/state/_GfxClear.md#verified-live-contract-and-authentic-input-2026-12-11).
 
-**Selected next capability: `_GfxSetConstantBuffer`**, reusing the verified
-contract and `renderer/engine/gfx_set_constant_buffer.cpp`. The clear was not
-selected: the trusted observer refuses the `0x4500` clear mask, the clear
-overwrites undefined storage (no defined-pre-state omission control), a G
-rendering capture route does not exist, and the reconstructed colour is wrong.
-Implementation and the O/G/M acceptance are blocked on trusted extensions that
-require explicit operator approval: the `metal-live` trace scope for the new
-function and a live differential contract in `validation/function_compare.py`.
-No acceptance claim is made. The selection record, static evidence and exact
-acquisition identities are retained under
-`$EU4_EVIDENCE_ROOT/research/a4.1a-frontier-20261211/`.
+**Revised disposition (after review).** `_GfxUpdateConstantBuffer` and
+`_GfxSetConstantBuffer` are **retained original**: both are CPU-only, neither
+is a guarded Metal entry, and their writes target the same engine master
+offsets the reconstructed Metal draw seam consumes. They are not reconstruction
+targets and do not justify a new trusted differential; the retention record is
+in
+[knowledge/functions/_GfxSetConstantBuffer/contract.md](knowledge/functions/_GfxSetConstantBuffer/contract.md#live-disposition-2026-12-11).
+
+The immediate package is: (1) confirm and correct the canonical clear
+semantics; (2) a bounded Metal continuation past the corrected clear using the
+existing `eu4_capture`/Metal live route, which already admits the retained
+prepared-program association; (3) discover the actual next boundary. The
+**expected** next Metal guard is `_GfxSetVertexBuffers` (`0x15ebf41`); this is a
+prediction from the original caller sequence, not yet an observed Metal
+continuation. Trusted verifier/continuation changes require explicit operator
+approval. No rendering equivalence is claimed.
 
 ## A0 baseline and autonomous reconstruction preparation (2026-12-09)
 

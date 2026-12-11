@@ -44,16 +44,22 @@ so `0xedfbef` is the `ClearScene` callsite return address in
 `CEU3Graphics::LoadLoadingScreens` is corrected.
 
 Observed inputs: `ESI = 7` (colour, depth and stencil) and `RDX = 0` (no colour
-pointer). The pinned body's null-colour default is `(0,0,0,1)` — `R`, `G` and
-`B` are zeroed locals and `A = 0x3f800000`; the argument pointer is used only
-when non-null.
+pointer). The entry observation establishes the selected branch; it does not
+observe the effective `glClearColor` arguments. Those arguments follow from the
+pinned body below rather than from the trace.
+
+The pinned body's null-colour default is `(0,0,0,1)` — `R`, `G` and `B` are
+zeroed locals and `A = 0x3f800000`; the argument pointer is used only when
+non-null. This is static-verified from the retained instruction bytes.
 
 **Correction.** The reconstructed translator (`renderer/engine/gfx_clear.cpp`)
 and the retained checkpoint witness use `(0,0,1,0)`. That is the
 reconstruction's declared operation, not an original observation; it disagrees
 with the pinned default and the authentic input. The retained checkpoint image
-is therefore not an original-equivalence anchor, and the witness/admission pin
-in `tools/original_process.py` is a pending bounded corrective change.
+is therefore not an original-equivalence anchor. The witness/admission pin in
+`tools/original_process.py` is a pending bounded corrective change; historical
+checkpoint verification remains valid for its own artifact and is not
+original-equivalence evidence.
 
 Verified body effects, in order: flags bit 1/2/4 map to GL `0x4000`/`0x100`/
 `0x400`; the scissor is read from master `+0xbc/+0xc0/+0xb0/+0xac`; the scissor
@@ -62,5 +68,9 @@ test is enabled iff `master+0x60 == 0`; the colour mask is forced to
 the `(0,0,0,1)` default; `glClear`; the scissor test is disabled iff
 `master+0x60 == 0`; the depth mask is forced to 1 iff `master+0x31 == 0` and then
 back to 0; the stencil mask is forced to `0xffffff` iff `master+0x40 == 0` and
-then back to 0. Depth and stencil clear values are the GL defaults (1.0 / 0);
-the original never calls `glClearDepth`/`glClearStencil`.
+then back to 0. The body does not call `glClearDepth`/`glClearStencil`; it
+therefore uses the currently effective GL clear values. The initial values are
+depth `1.0` and stencil `0`, but this body does not establish that no earlier
+operation changed them. The supported `1.0 / 0` domain requires prior
+initialization or effective-state evidence; the stencil write mask likewise
+does not establish the attachment's actual bit width.
