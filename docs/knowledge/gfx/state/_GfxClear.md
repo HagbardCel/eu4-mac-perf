@@ -59,9 +59,11 @@ default and the authentic input. `renderer/engine/gfx_clear.cpp` now uses the
 pinned `(0,0,0,1)` default and copies a caller-supplied colour unchanged. The
 checkpoint admission requires the corrected operation and verifies that the
 retained BGRA8 image is uniform and equals the declared colour. Historical blue
-checkpoints remain admissible only through an exception bound to their exact
-retained witness digests; they stay valid for their own artifacts and are not
-original-equivalence evidence. Corrected checkpoint `dsh-metal-lomln42l`
+checkpoints remain admissible only through a checkpoint-only exception bound to
+their exact retained witness digests; they stay valid for their own artifacts
+and are not original-equivalence evidence. An after-clear continuation must
+satisfy the corrected contract without that exception. Corrected checkpoint
+`dsh-metal-lomln42l`
 retains a uniform black image (`137637b6…`); the continuation
 `dsh-metal-bk73ccxq` reaches `_GfxSetVertexBuffers` with the same image.
 

@@ -1158,28 +1158,39 @@ and the trusted verifier/continuation changes await explicit operator approval.
 
 ## A4.1b corrected clear and continuation census (2026-12-11)
 
-Baseline **50,230**; measured **50,408** (**+178** net). The work order
-authorized a preferred **+100**, a target maximum **+130** and a ceiling of
-**+200** including tests. The measured growth is under the ceiling and **+48**
-over the preferred target.
+Baseline **50,230**; measured after the R01–R09 corrective pass **50,594**
+(**+364** net). The work order authorized a preferred **+100**, a target
+maximum **+130** and a ceiling of **+200** including tests.
+
+| Threshold | Difference |
+| --- | ---: |
+| Preferred +100 | **+264 over** |
+| Target maximum +130 | **+234 over** |
+| Ceiling +200 | **+164 over** |
+
+The +200 ceiling is exceeded. Explicit operator approval for the excess is
+**outstanding**; the corrective pass is not complete until it is recorded. The
+excess is the required negative-control matrix, not new capability: table-driven
+continuation settlement, strict-selection admission, checkpoint-only historical
+compatibility, the restored native resource lifecycle, the caller-colour
+translation control and the non-null-colour refusal.
 
 | Responsibility | File | Net |
 | --- | --- | ---: |
 | Scientific — clear semantics | `renderer/engine/gfx_clear.cpp` | +6 |
 | Scientific — clear header | `renderer/engine/gfx_clear.hpp` | +1 |
-| Scientific — Metal selection | `renderer/live/eu4_metal_live.mm` | +18 |
-| Scientific — adapter config | `renderer/live/metal_live_adapter.h` | +1 |
+| Scientific — Metal selection | `renderer/live/eu4_metal_live.mm` | +23 |
+| Scientific — adapter config | `renderer/live/metal_live_adapter.h` | 0 |
 | Enabling — capture selection and admission | `tools/capture.py` | +17 |
-| Enabling — checkpoint and continuation admission | `tools/original_process.py` | +56 |
-| Tests — corrected clear and continuation controls | `tests/test_live.py` | +47 |
-| Tests — native clear/continuation controls | `validation/live_host.mm` | +32 |
-| **Total** | | **+178** |
+| Enabling — checkpoint and continuation admission | `tools/original_process.py` | +84 |
+| Tests — corrected clear, continuation and selection controls | `tests/test_live.py` | +163 |
+| Tests — native clear/continuation/refusal controls | `validation/live_host.mm` | +70 |
+| **Total** | | **+364** |
 
-Split: **+26 scientific**, **+73 enabling**, **+79 tests and controls**.
-Tests-only growth is +47; the native control file is classified as a test
-control. The +48 over the preferred target is the identity-bound historical
-witness exception, the corrected uniform-output admission, and the native
-clear-then-guard regression control. No constant-buffer replacement,
+Split: **+30 scientific**, **+101 enabling**, **+233 tests and controls**.
+The corrective pass removed the duplicated after-clear acceptance branch and
+the adapter configuration field, and uses one strict selection interpretation.
+It added the controls the review required. No constant-buffer replacement,
 comparator, observer, capture route, process owner or continuation framework
 was added. The historical blue checkpoints remain verifiable only through the
-explicit witness-digest exception.
+explicit witness-digest, checkpoint-only exception.

@@ -233,6 +233,7 @@ retained on the same basis.
 continuation `dsh-metal-bk73ccxq`, the original `_GfxUpdateConstantBuffer` and
 `_GfxSetConstantBuffer` executed without a guard, GL trap or invariant failure
 after the corrected clear, and execution reached `_GfxSetVertexBuffers`
-(`0x15ebf41`, caller `0xedfc83`). Retention is confirmed for this path. The
-downstream slot-0 draw consumption remains unverified because the draw is still
-guarded.
+(`0x15ebf41`, caller `0xedfc83`). This establishes **non-blocking
+execution-path compatibility**, not semantic equivalence: the setters' exact
+Metal master state is not independently observed, and downstream slot-0 draw
+consumption remains unverified because the draw is still guarded.
