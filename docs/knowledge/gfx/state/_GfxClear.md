@@ -52,14 +52,18 @@ The pinned body's null-colour default is `(0,0,0,1)` — `R`, `G` and `B` are
 zeroed locals and `A = 0x3f800000`; the argument pointer is used only when
 non-null. This is static-verified from the retained instruction bytes.
 
-**Correction.** The reconstructed translator (`renderer/engine/gfx_clear.cpp`)
-and the retained checkpoint witness use `(0,0,1,0)`. That is the
-reconstruction's declared operation, not an original observation; it disagrees
-with the pinned default and the authentic input. The retained checkpoint image
-is therefore not an original-equivalence anchor. The witness/admission pin in
-`tools/original_process.py` is a pending bounded corrective change; historical
-checkpoint verification remains valid for its own artifact and is not
-original-equivalence evidence.
+**Correction (applied 2026-12-11).** The reconstructed translator and the
+retained checkpoint witness used `(0,0,1,0)`. That was the reconstruction's
+declared operation, not an original observation; it disagreed with the pinned
+default and the authentic input. `renderer/engine/gfx_clear.cpp` now uses the
+pinned `(0,0,0,1)` default and copies a caller-supplied colour unchanged. The
+checkpoint admission requires the corrected operation and verifies that the
+retained BGRA8 image is uniform and equals the declared colour. Historical blue
+checkpoints remain admissible only through an exception bound to their exact
+retained witness digests; they stay valid for their own artifacts and are not
+original-equivalence evidence. Corrected checkpoint `dsh-metal-lomln42l`
+retains a uniform black image (`137637b6…`); the continuation
+`dsh-metal-bk73ccxq` reaches `_GfxSetVertexBuffers` with the same image.
 
 Verified body effects, in order: flags bit 1/2/4 map to GL `0x4000`/`0x100`/
 `0x400`; the scissor is read from master `+0xbc/+0xc0/+0xb0/+0xac`; the scissor

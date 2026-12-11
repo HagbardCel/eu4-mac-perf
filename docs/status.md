@@ -56,6 +56,69 @@ historical-report precedent, and the corrected checkpoint must also verify the
 uniform output colour. Trusted verifier/continuation changes require explicit
 operator approval. No rendering equivalence is claimed.
 
+## A4.1b corrected clear and bounded Metal continuation (2026-12-11)
+
+Implementation `157aa474` on the integrated `c0704849` baseline; census
+**50,408** (+178 net: +26 scientific, +73 enabling, +79 tests and controls).
+The accepted research is
+[A4.1a](#a41a-authentic-frontier-research-2026-12-11).
+
+**Correction.** `gfx_clear_translate()` now uses the pinned null-colour
+default `(0,0,0,1)` and copies a caller-supplied colour unchanged. The
+checkpoint witness admits the corrected operation and verifies that the
+retained BGRA8 image is uniform and equals the declared colour. Historical
+blue checkpoints remain admissible only through an exception bound to their
+exact retained witness digests; they stay valid for their own artifacts and are
+not original-equivalence evidence. New acquisitions cannot declare the
+historical blue value.
+
+**Continuation.** One new Metal selection executes and retains the corrected
+clear, then continues to the next existing guard. The native clear returns
+after committing the witness; the guard inventory, prohibited-GL traps, process
+ownership and display isolation are unchanged. Trusted admission requires the
+clear to have committed before the guard.
+
+**Campaign** (operator-authorized; start `2026-12-11T10:23:04Z`, deadline
+`11:53:04Z`, 120-second launch limit; two launches):
+
+| Acquisition | Outcome |
+| --- | --- |
+| `dsh-metal-lomln42l` | `accepted_checkpoint`; operation `[0,0,0,1]`, image uniform BGRA `00 00 00 ff`, SHA-256 `137637b6…`; cold verify `accepted_checkpoint` |
+| `dsh-metal-bk73ccxq` | `accepted_continuation`; clear committed, then `_GfxSetVertexBuffers` `0x15ebf41` (caller `0xedfc83`); same corrected image; cold verify `accepted_continuation` |
+
+The actual next Metal execution blocker is **`_GfxSetVertexBuffers`**.
+`_GfxUpdateConstantBuffer` and `_GfxSetConstantBuffer` executed as the original
+CPU-only implementations and did not block; retention is confirmed for this
+path. The predicted frontier was correct, and it is now an authentic Metal
+continuation observation.
+
+**Historical preservation.** `dsh-metal-08_85t3f` and `dsh-metal-cx8lb8rf`
+cold-verify `accepted_checkpoint` under the identity-bound exception.
+
+**Controls.** Native x86-64 260 checks / 0 failures and arm64 256 / 0,
+including the corrected checkpoint and the clear-then-guard continuation. The
+full Python suite ran 202 tests with 24 skips and 0 failures.
+
+**Independent qualification.** The approved validator `951c4e45` at candidate
+`157aa474` returned `pass`, `independent: true`, `focused: false`, all 14
+mandatory cases `exact`. Receipt:
+`$EU4_EVIDENCE_ROOT/qualification/a4.1b-157aa474/qualification.json`
+(SHA-256 `62ea1365…`).
+
+**Next frontier.** The next load-bearing capability is `_GfxSetVertexBuffers`
+(`0x15ebf41`), reached authentically after the corrected clear. It is a real
+Metal execution blocker and a direct draw-preparation dependency; the existing
+draw ABI knowledge and buffer ownership path should be reviewed before any
+implementation. No `_GfxSetVertexBuffers` reconstruction is included in this
+package.
+
+**Limitations.** This is a frontier-discovery and integration experiment, not
+O/G/M rendering equivalence or A3b. The clear comparison is colour-only; depth
+and stencil are not read back, and their effective values remain supported only
+by the engine's initialization. The continuation stops at the next guard; no
+draw, presentation, slot-0 draw consumption or general clear-state support is
+claimed.
+
 ## A0 baseline and autonomous reconstruction preparation (2026-12-09)
 
 A0 is a documentation, recovery and handover stage. It did not modify renderer
