@@ -163,7 +163,7 @@ claimed.
 
 ## A4.2 `_GfxSetVertexBuffers` reconstruction (2026-12-11)
 
-Corrected implementation `5643cba9955bf48e1267813cc7645865ea1a37ae` on the integrated
+Focused implementation `459b66f5eee95e2d26ff8bcbe59d1c35d36d22d7` on the integrated
 baseline `cc6e240c2a0bcc567dda3be07910b45dafce45f9`. The retained research is
 [A4.1a](#a41a-authentic-frontier-research-2026-12-11) and the dossier
 [knowledge/gfx/buffers/_GfxSetVertexBuffers.md](knowledge/gfx/buffers/_GfxSetVertexBuffers.md).
@@ -261,11 +261,11 @@ The retained native buffer is destroyed through the existing
 `_GfxDestroyVertexBuffer` wrapper before test-runtime teardown.
 
 **Independent qualification.** Approved clean validator
-`951c4e458d215de36d9179bde7f1209246809abc` at corrected candidate `5643cba9`
+`951c4e458d215de36d9179bde7f1209246809abc` at focused candidate `459b66f5`
 returned `pass`, `independent: true`, `focused: false`, all 14 mandatory cases
 `exact`. Receipt:
-`$EU4_EVIDENCE_ROOT/qualification/a4.2-5643cba/qualification.json`
-(SHA-256 `ddc7d604…bd289`). The receipt covers the existing approved
+`$EU4_EVIDENCE_ROOT/qualification/a4.2-459b66f/qualification.json`
+(SHA-256 `9110e3fb…c29ff`). The receipt covers the existing approved
 regression corpus; it does not independently qualify the new setter, which is
 not in the validator's source closure or case list.
 
