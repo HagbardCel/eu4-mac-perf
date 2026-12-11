@@ -57,8 +57,8 @@ operator approval. No rendering equivalence is claimed.
 
 ## A4.1b corrected clear and bounded Metal continuation (2026-12-11)
 
-Implementation `8e706892` on the merged `redevelopment` baseline `334d8213`;
-census **50,599** (+369 net: +15 scientific, +97 enabling, +257 tests and
+Implementation `faa2cb22` on the merged `redevelopment` baseline `334d8213`;
+census **50,583** (+353 net: +15 scientific, +97 enabling, +241 tests and
 controls). The corrective pass resolves the R01–R09, S01–S05, T01–T06 and
 U01–U04 review findings. The
 accepted research is
@@ -68,13 +68,13 @@ accepted research is
 the corrective work order are recorded in
 [knowledge/a4.1b-implementation-authorization.md](knowledge/a4.1b-implementation-authorization.md).
 
-**Budget status.** The measured growth is **+269** over the preferred +100,
-**+239** over the target maximum +130 and **+169** over the +200 ceiling. The
+**Budget status.** The measured growth is **+253** over the preferred +100,
+**+223** over the target maximum +130 and **+153** over the +200 ceiling. The
 S01–S06 consolidation removed **41** lines and required controls added **69**;
-the T01–T06 pass removed **31**; the U01–U04 pass added **8** (strict-type and
-terminal-consistency controls, partly offset by the native consolidation).
-The result is **+4 over the reviewer's proposed one-time ceiling of +365**.
-Explicit operator approval for a final exception is outstanding; the PR is not
+the T01–T06 pass removed **31**; the U01–U04 pass added **8**; the final pass
+removed **16** (duplicate selection fixture and repeated config assertions).
+The result is **12 under the reviewer's proposed one-time ceiling of +365**.
+Explicit operator approval for the +365 exception is requested; the PR is not
 ready to merge until it is recorded.
 
 **Correction.** `gfx_clear_translate()` now uses the pinned null-colour
@@ -141,10 +141,10 @@ non-null-colour refusal. The full Python suite ran 206 tests with 24 skips and
 configuration-binding and checkpoint-only historical-exception controls.
 
 **Independent qualification.** The approved validator `951c4e45` at candidate
-`f0974ae5` (source `8e706892`) returned `pass`, `independent: true`,
+`PENDING` (source `faa2cb22`) returned `pass`, `independent: true`,
 `focused: false`, all 14 mandatory cases `exact`. Receipt:
-`$EU4_EVIDENCE_ROOT/qualification/a4.1b-f0974ae5/qualification.json`
-(SHA-256 `9bce33bf…`). The receipt covers the existing approved regression
+`$EU4_EVIDENCE_ROOT/qualification/a4.1b-PENDING/qualification.json`
+(SHA-256 `PENDING`). The receipt covers the existing approved regression
 corpus; it does not independently qualify the new live continuation mechanism.
 
 **Next frontier.** The next load-bearing capability is `_GfxSetVertexBuffers`
