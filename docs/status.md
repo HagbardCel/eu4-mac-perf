@@ -141,10 +141,10 @@ non-null-colour refusal. The full Python suite ran 206 tests with 24 skips and
 configuration-binding and checkpoint-only historical-exception controls.
 
 **Independent qualification.** The approved validator `951c4e45` at candidate
-`8e706892` (source; the documentation head follows) returned `pass`,
-`independent: true`, `focused: false`, all 14 mandatory cases `exact`.
-Receipt: `$EU4_EVIDENCE_ROOT/qualification/a4.1b-8e706892/qualification.json`
-(SHA-256 `PENDING`). The receipt covers the existing approved regression
+`f0974ae5` (source `8e706892`) returned `pass`, `independent: true`,
+`focused: false`, all 14 mandatory cases `exact`. Receipt:
+`$EU4_EVIDENCE_ROOT/qualification/a4.1b-f0974ae5/qualification.json`
+(SHA-256 `9bce33bf…`). The receipt covers the existing approved regression
 corpus; it does not independently qualify the new live continuation mechanism.
 
 **Next frontier.** The next load-bearing capability is `_GfxSetVertexBuffers`
