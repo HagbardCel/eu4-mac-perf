@@ -24,11 +24,11 @@ recorded **50,583**.
 | Other responsibilities | 24,951 | 24,951 | 0 |
 | **Total** | **50,583** | **51,003** | **+420** |
 
-Added / removed: **+444 / −24** raw lines. The additions are the new
+Added / removed: **+455 / −35** raw lines. The removals are the superseded Metal
+guard row and the previous continuation-guard invocation. The additions are the new
 semantic module (header and implementation), the Metal and GL live
 replacements, the native setter and continuation controls, and the build
-wiring; the removals are the superseded Metal guard row and the previous
-continuation-guard invocation. The candidate's core growth is **+420**,
+wiring. The candidate's core growth is **+420**,
 outside the work order's core envelope (80–195 preferred, 250 review
 threshold) and above the +200 net enabling threshold. The cause is the
 required two-backend integration and the distinct controls, not new
