@@ -201,3 +201,30 @@ claim) travel with it.
 Remaining for this function: a faithful C++ reconstruction (RE1) checked against this contract
 and against the pilot's recorded outcomes, then the RE2 differential comparison. Neither is
 authorized by the pilot alone.
+
+## Live disposition (2026-12-11)
+
+The C++ reconstruction exists in `renderer/engine/gfx_set_constant_buffer.cpp`
+and is exercised by the native fixtures and offline corpus. Authentic original
+trace `dsh-trace-m1u3ff6q` confirms the live invocation from
+`CEU3Graphics::ShowBasicLoadText` (return `0xedfc67`) with `slot = 0`,
+`selector = -1` and a buffer pointer; the engine's source-level third argument
+(`RDX = 2`) is dead, matching the ABI section.
+
+**Disposition: retain the original implementation in exclusive-Metal
+execution.** The function is CPU-only, is not a guarded Metal entry, and writes
+only the engine master's slot count, buffer pointer and dirty byte. Structural
+compatibility with the reconstructed Metal master and draw seam is established
+from the verified offsets. **Live compatibility is not yet established:** the
+original setter has not been observed executing in an exclusive-Metal process,
+and downstream slot-0 consumption has not been demonstrated. The currently
+admitted draw seam (`renderer/engine/gfx_draw.cpp`) is restricted to a slot-1
+ordinary uniform path, while the authentic loading-screen observation is slot
+0. Retention remains the preferred disposition subject to authentic
+continuation; replacing it would add a CPU-side G/M replacement and a new
+trusted differential without removing a Metal execution blocker. The
+reconstruction remains available for reconstructed-GL experiments and offline
+contract tests. Replace it only if authentic evidence establishes a concrete
+incompatibility with the reconstructed context, a required behaviour change, or
+a block on a subsequent rendering capability. `_GfxUpdateConstantBuffer` is
+retained on the same basis.

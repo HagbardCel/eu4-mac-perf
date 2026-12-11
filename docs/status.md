@@ -4,6 +4,58 @@ Functional status of the current repository. Evidence tiers, qualification
 scope and limitations are stated once here; other documents link to this
 section.
 
+## A4.1a authentic frontier research (2026-12-11)
+
+The operator authorized all required live sessions on 2026-12-11. One bounded
+O session (start 07:36:27Z, deadline 08:06:27Z, `gl` mode only, 120-second
+launch limit, `EU4 Test` background display) retained four **separate**
+authentic original function observations. They are not one continuous
+acquisition; their expected ordering comes from the pinned caller sequence. No
+maintained source changed; the census remains **50,230** (tests 13,478). All
+four settled with the window isolated (`frontmost_is_target: false`), settings
+restored and the owned process terminated.
+
+| Observation | Acquisition | Caller / return RVA | Effective inputs |
+| --- | --- | --- | --- |
+| `_GfxClear` `0x15ea552` | `dsh-trace-4zbqx12u` | `ShowBasicLoadText` / `0xedfbef` | flags 7, colour pointer null |
+| `_GfxUpdateConstantBuffer` `0x15ec3b5` | `dsh-trace-iotf_24h` | `ShowBasicLoadText` / `0xedfc48` | buffer, payload, count -1 |
+| `_GfxSetConstantBuffer` `0x15ec36a` | `dsh-trace-m1u3ff6q` | `ShowBasicLoadText` / `0xedfc67` | slot 0, selector -1 |
+| `_GfxSetVertexBuffers` `0x15ebf41` | `dsh-trace-jdhry6u6` | `ShowBasicLoadText` / `0xedfc83` | count 1 |
+
+The authentic clear is called from `ShowBasicLoadText` through the tail-called
+`CGraphics::ClearScene`, not from `LoadLoadingScreens`. The entry observation
+selects the null-colour branch; the pinned body's default is `(0,0,0,1)`, not
+the reconstructed `(0,0,1,0)`. The retained checkpoint witness records the
+reconstruction's own operation and is not original-equivalence evidence; the
+historical checkpoint remains valid only for its own artifact. The clear
+semantics and defect are owned by
+[knowledge/gfx/state/_GfxClear.md](knowledge/gfx/state/_GfxClear.md#verified-live-contract-and-authentic-input-2026-12-11).
+
+**Revised disposition (after review).** `_GfxUpdateConstantBuffer` and
+`_GfxSetConstantBuffer` are **retained original**: both are CPU-only, neither
+is a guarded Metal entry, and their writes target the same engine master
+offsets the reconstructed Metal draw seam consumes. Structural compatibility is
+established from the verified offsets; the original setter executing in an
+exclusive-Metal process and downstream slot-0 consumption are **not yet
+established**. The currently admitted draw seam covers a slot-1 ordinary
+uniform path, while the new loading-screen observation is slot 0, so retention
+remains the preferred disposition subject to authentic continuation. The
+retention record is in
+[knowledge/functions/_GfxSetConstantBuffer/contract.md](knowledge/functions/_GfxSetConstantBuffer/contract.md#live-disposition-2026-12-11).
+
+The immediate package is: (1) confirm and correct the canonical clear
+semantics; (2) a bounded Metal continuation past the corrected clear using the
+existing `eu4_capture`/Metal live route, which already admits the retained
+prepared-program association; (3) discover the actual next boundary. The
+**expected** next Metal guard is `_GfxSetVertexBuffers` (`0x15ebf41`); this is a
+prediction from the original caller sequence, not yet an observed Metal
+continuation. New corrected acquisitions must enforce the corrected clear
+contract; historical checkpoints remain admissible only through a narrow
+exception bound to their exact retained identities, reusing the existing
+historical-report precedent, and the corrected checkpoint must also verify the
+uniform output colour. Trusted verifier/continuation changes require explicit
+operator approval. No rendering equivalence is claimed.
+
 ## A0 baseline and autonomous reconstruction preparation (2026-12-09)
 
 A0 is a documentation, recovery and handover stage. It did not modify renderer
@@ -627,7 +679,10 @@ E.3a initialization to the **first engine-originated clear through the Metal
 backend**. The pre-corrective artifact (x86-64 dylib SHA-256
 `cd463d6290d5d2800e30ee86c828277833175455acff93b82c38bbd1a9cba193`) passed
 **accepted checkpoint** at `_GfxClear` (RVA `0x15ea552`, caller `0xedfbef` in
-`CEU3Graphics::LoadLoadingScreens`). The observation is retained at
+`CEU3Graphics::ShowBasicLoadText` through tail-called
+`CGraphics::ClearScene`; the earlier `LoadLoadingScreens` attribution was
+superseded on 2026-12-11 by authentic trace `dsh-trace-4zbqx12u`). The
+observation is retained at
 `$EU4_EVIDENCE_ROOT/research/dsh-metal-4rue2oby/metal-live`:
 
 | Record | SHA-256 |
@@ -718,7 +773,7 @@ The reached frontier remains:
 | `_GfxAddVertexShader` | `0x15eafae` | `CreateEffectFromFileNew` (`0x1511eba`) |
 | `_GfxAddPixelShader` | `0x15eb425` | `CreateEffectFromFileNew` (`0x1511f18`) |
 | `_GfxLinkShader` | `0x15eb884` | `CreateEffectFromFileNew` (`0x1511f76`) |
-| `_GfxClear` | `0x15ea552` | `CEU3Graphics::LoadLoadingScreens` (`0xedfbef`) |
+| `_GfxClear` | `0x15ea552` | `CEU3Graphics::ShowBasicLoadText` via `CGraphics::ClearScene` (`0xedfbef`) |
 
 The retained runtime prepared-association path binds the exact program document,
 stage identities, checked engine-interface identity and storage bound. It has no

@@ -336,6 +336,13 @@ capability from the authentic frontier; new evidence of the next reached
 `_Gfx*` boundary is required. `_GfxBuildAndAddVertexShader` is not automatically
 next: PR #353 already established scoped structural shader admission.
 
+**Status (2026-12-11).** A4.1a authentic research is recorded in
+[status.md](../status.md#a41a-authentic-frontier-research-2026-12-11). The
+original `_GfxUpdateConstantBuffer` and `_GfxSetConstantBuffer` are retained
+(CPU-only, not Metal guards); the immediate package is the clear-semantics
+correction plus a bounded Metal continuation to the actual next guard. A4.1a
+added no maintained source (census 50,230).
+
 ## A5 — Shader-dependent preparation and expansion
 
 The runtime consumes a digest-bound prepared shader association; the specialized

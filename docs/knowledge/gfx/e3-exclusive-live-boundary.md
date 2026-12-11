@@ -353,7 +353,7 @@ stopping on the next guarded entry:
 | `_GfxAddVertexShader` | `0x15eafae` | `0x1511eba` `CreateEffectFromFileNew` | `dsh-metal-28jo5l6w` |
 | `_GfxAddPixelShader` | `0x15eb425` | `0x1511f18` `CreateEffectFromFileNew` | `dsh-metal-28jo5l6w` |
 | `_GfxLinkShader` | `0x15eb884` | `0x1511f76` `CreateEffectFromFileNew` | `dsh-metal-28jo5l6w` |
-| `_GfxClear` | `0x15ea552` | `0xedfbef` `CEU3Graphics::LoadLoadingScreens` | `dsh-metal-4rue2oby` |
+| `_GfxClear` | `0x15ea552` | `0xedfbef` `CEU3Graphics::ShowBasicLoadText` | `dsh-metal-4rue2oby` |
 
 The accepted continuation observation is
 `$EU4_EVIDENCE_ROOT/research/dsh-metal-jvs7bxgt/metal-live`: native report
@@ -394,8 +394,9 @@ SHA-256 is
 `259a6e62ece71e15a0acd6b6c4d95fd12c166019f57a625e3bf151560eb7df14`. The live
 run at `$EU4_EVIDENCE_ROOT/research/dsh-metal-4rue2oby/metal-live` reached and
 retained the first full default-target clear in
-`CEU3Graphics::LoadLoadingScreens` (`_GfxClear` `0x15ea552`, caller
-`0xedfbef`). The native report SHA-256 is
+`CEU3Graphics::ShowBasicLoadText` (`_GfxClear` `0x15ea552`, caller
+`0xedfbef`, tail-called through `CGraphics::ClearScene`; corrected 2026-12-11
+after authentic O trace `dsh-trace-4zbqx12u`). The native report SHA-256 is
 `21266fa0baf8faa278210c346db08513abf42af2543494a011e6e50f0716b1fd`, the
 `1728x1117` BGRA8 image SHA-256 is
 `f76f6c897c6e9d8412dabe16f1c24f41f96220b67360d1831b8fff119ff6712e`, and the
