@@ -336,6 +336,20 @@ capability from the authentic frontier; new evidence of the next reached
 `_Gfx*` boundary is required. `_GfxBuildAndAddVertexShader` is not automatically
 next: PR #353 already established scoped structural shader admission.
 
+**Status (2026-12-11).** A4.1a authentic research selected
+`_GfxSetConstantBuffer` as the next reached draw-state dependency
+(acquisition `dsh-trace-m1u3ff6q`; caller `ShowBasicLoadText`, return
+`0xedfc67`; slot 0, selector -1). The first clear's authentic caller is
+`ShowBasicLoadText` through tail-called `CGraphics::ClearScene`, and its
+effective null-colour default is `(0,0,0,1)`; the reconstructed `(0,0,1,0)`
+and the retained checkpoint witness are not original evidence. The clear is
+not the selected capability: the trusted observer refuses the `0x4500` mask,
+undefined pre-state blocks a causal omission, and no G rendering capture route
+exists. A4.1b/c require the approved `metal-live` trace scope for the new
+function and a live differential contract in `validation/function_compare.py`;
+both are trusted changes awaiting operator approval. A4.1a added no maintained
+source (census 50,230).
+
 ## A5 — Shader-dependent preparation and expansion
 
 The runtime consumes a digest-bound prepared shader association; the specialized

@@ -1141,3 +1141,14 @@ the existing five unwritten-byte exclusions remain.
 
 The source is at `c08800d9` (*feat/metal-function-observation*); later heads are
 documentation-only and add no maintained source.
+
+## A4.1a research (2026-12-11)
+
+A4.1a added **0** maintained lines. The census remains **50,230** (tests
+13,478). The four authentic original observations, the selection record and
+the static evidence are retained under
+`$EU4_EVIDENCE_ROOT/research/a4.1a-frontier-20261211/`. The planned
+`_GfxSetConstantBuffer` implementation is projected at **180–325** lines
+(enabling ~100–165) and is **not started**; it awaits the trusted
+`metal-live` trace scope and live differential contract, both requiring
+operator approval.
