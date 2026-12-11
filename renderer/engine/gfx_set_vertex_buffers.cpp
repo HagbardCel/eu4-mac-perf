@@ -41,8 +41,7 @@ Eu4Status gfx_set_vertex_buffers(void *const *handle, const void *const *buffers
     if (count != 0 && buffers == nullptr) {
         return fail(reason, reason_size, EU4_INVALID_INPUT, "null vertex-buffer array");
     }
-    if (count != 0 &&
-        static_cast<std::uint64_t>(first_slot) + count > kGfxVertexSlotCount) {
+    if (!gfx_vertex_binding_admitted(count, first_slot)) {
         return fail(reason, reason_size, EU4_UNSUPPORTED,
                     "vertex slot range outside the four-slot master");
     }

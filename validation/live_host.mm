@@ -1402,11 +1402,6 @@ void control_first_engine_clear_checkpoint() {
         check(buffer == nullptr ||
                   read_u32(buffer, kGfxVertexBufferIdentityOffset) == 0u,
               c, "the first registered vertex buffer must carry canonical index 0");
-        void *retired = create_buffer(master, vertex_data, 2, 4, 1, "retired");
-        check(retired != nullptr, c, "retired vertex buffer creation failed");
-        if (retired != nullptr) {
-            reinterpret_cast<void (*)(void *)>(destroy_vb->wrapper)(retired);
-        }
         auto bind_vertex_buffer = [&](void **list) {
             reinterpret_cast<void (*)(void *, int32_t, void *const *, uint32_t,
                                       const uint32_t *, const uint32_t *)>(
@@ -1456,8 +1451,8 @@ void control_first_engine_clear_checkpoint() {
         });
         check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
                   [report[@"checkpoint_reached"] boolValue] &&
-                  [report[@"ops_executed"] longLongValue] >= 2,
-              c, "the clear did not retain its checkpoint");
+                  [report[@"ops_executed"] longLongValue] == 1,
+              c, "the clear did not retain its single-operation checkpoint");
         if (continuation) {
             check([report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
                       [report[@"boundary"] isEqual:@"_GfxSetPrimitiveType"],
@@ -1510,6 +1505,9 @@ void control_first_engine_clear_checkpoint() {
             }
             check(committed && (continuation ? (guard_seen && ordered) : true), c,
                   "checkpoint milestone order is not witnessed");
+        }
+        if (buffer != nullptr) {
+            reinterpret_cast<void (*)(void *)>(destroy_vb->wrapper)(buffer);
         }
         eu4_live_test_set_state(false, false, false, nullptr);
         gfx_init_teardown(&slot, &init);

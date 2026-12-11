@@ -35,6 +35,7 @@
 #include "adapter_metal_common.h"
 #include "eu4_metal_live.h"
 #include "live/live_patch.h"
+#include "live/readable_range.h"
 #include "live/metal_live_adapter.h"
 #include "metal/backend.h"
 #include "metal/internal.h"
@@ -174,33 +175,6 @@ struct EngineAttributeLayout {
 #ifdef EU4_LIVE_TESTING
 void (*g_stop_terminate)(void) = nullptr;
 #endif
-
-bool range_readable(const void *ptr, size_t size) {
-    if (ptr == nullptr || size == 0) return false;
-    uintptr_t current = reinterpret_cast<uintptr_t>(ptr);
-    const uintptr_t end = current + size;
-    if (end < current) return false;
-    while (current < end) {
-        mach_vm_address_t address = current;
-        mach_vm_size_t region = 0;
-        vm_region_basic_info_data_64_t info = {};
-        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
-        mach_port_t object = MACH_PORT_NULL;
-        const kern_return_t status = mach_vm_region(
-            mach_task_self(), &address, &region, VM_REGION_BASIC_INFO_64,
-            reinterpret_cast<vm_region_info_t>(&info), &count, &object);
-        if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
-        if (status != KERN_SUCCESS || address > current || region == 0 ||
-            (info.protection & VM_PROT_READ) == 0 ||
-            region > UINTPTR_MAX - static_cast<uintptr_t>(address)) {
-            return false;
-        }
-        const uintptr_t region_end = static_cast<uintptr_t>(address + region);
-        if (region_end <= current) return false;
-        current = region_end < end ? region_end : end;
-    }
-    return true;
-}
 
 NSString *ptr_hex(const void *p) {
     return [NSString stringWithFormat:@"0x%llx",
@@ -740,7 +714,7 @@ void *create_engine_state(void *handle, const void *description,
                           size_t description_size, uint64_t rva,
                           const char *symbol, const void *ra, Create create) {
     require_active_master(handle, false, rva, symbol, ra);
-    if (!range_readable(description, description_size)) {
+    if (!eu4_live_range_readable(description, description_size)) {
         stop_ex(StopKind::Boundary, rva, symbol,
                 "the state descriptor range is unreadable", ra);
     }
@@ -806,7 +780,7 @@ void *wrapper_create_vertex_buffer(void *handle, const void *data, uint32_t size
      * resource contained zeros; a consumer must not read it before an update. */
     uint8_t *staging = nullptr;
     const uint8_t *payload = static_cast<const uint8_t *>(data);
-    if (payload != nullptr && !range_readable(payload, static_cast<size_t>(bytes))) {
+    if (payload != nullptr && !eu4_live_range_readable(payload, static_cast<size_t>(bytes))) {
         ::operator delete(header);
         stop_ex(StopKind::Boundary, rva, "_GfxCreateVertexBuffer",
                 "the vertex payload range is unreadable", ra);
@@ -1046,7 +1020,7 @@ bool source_extent(const char *source, size_t limit, size_t *length,
         const uintptr_t address = reinterpret_cast<uintptr_t>(source + current);
         const size_t page = 4096u - (address & 0xfffu);
         const size_t chunk = page < limit - current ? page : limit - current;
-        if (!range_readable(source + current, chunk)) {
+        if (!eu4_live_range_readable(source + current, chunk)) {
             std::snprintf(reason, reason_size, "the shader source range is unreadable");
             return false;
         }
@@ -1069,7 +1043,7 @@ bool copy_engine_name(const void *pointer, char *out, size_t capacity) {
     if (pointer == nullptr || out == nullptr || capacity < 2) return false;
     size_t length = 0;
     while (length + 1 < capacity) {
-        if (!range_readable(static_cast<const uint8_t *>(pointer) + length, 1)) return false;
+        if (!eu4_live_range_readable(static_cast<const uint8_t *>(pointer) + length, 1)) return false;
         const char value = static_cast<const char *>(pointer)[length];
         if (value == '\0') {
             out[length] = '\0';
@@ -1093,7 +1067,7 @@ bool decode_attribute_layout(const void *shader, EngineAttributeLayout *out,
     std::memcpy(&pointer, header + 0x10, sizeof pointer);
     std::memcpy(&count, header + 0x18, sizeof count);
     if (count > kEngineAttributeCap ||
-        (count != 0 && !range_readable(pointer, static_cast<size_t>(count) * 0x28u))) {
+        (count != 0 && !eu4_live_range_readable(pointer, static_cast<size_t>(count) * 0x28u))) {
         std::snprintf(reason, reason_size,
                       "the engine attribute layout is unreadable or oversized");
         return false;
@@ -1232,7 +1206,7 @@ void wrapper_add_vertex_layout(void *handle, void *shader, const void *elements)
     require_active_master(handle, false, rva, "_GfxAddVertexLayout", ra);
     Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
         require_active_adapter(rva, "_GfxAddVertexLayout", ra));
-    if (!range_readable(shader, 0x78)) {
+    if (!eu4_live_range_readable(shader, 0x78)) {
         stop_ex(StopKind::Boundary, rva, "_GfxAddVertexLayout",
                 "the shader header is unreadable", ra);
     }
@@ -1264,7 +1238,7 @@ void wrapper_add_vertex_layout(void *handle, void *shader, const void *elements)
     for (uint32_t i = 0; i < 64u; i++) {
         const auto *element = static_cast<const uint8_t *>(elements) +
                               static_cast<size_t>(i) * 0x20u;
-        if (!range_readable(element, 0x20)) break;
+        if (!eu4_live_range_readable(element, 0x20)) break;
         if (load_u32_at(element, 8) == 7u) {
             terminated = true;
             break;
@@ -1299,7 +1273,7 @@ void *wrapper_create_sampler(void *handle, const void *info) {
     constexpr uint64_t rva = 0x15ecf12;
     const void *ra = __builtin_return_address(0);
     void *master = require_active_master(handle, false, rva, "_GfxCreateSampler", ra);
-    if (!range_readable(info, 0x28)) {
+    if (!eu4_live_range_readable(info, 0x28)) {
         stop_ex(StopKind::Boundary, rva, "_GfxCreateSampler",
                 "the sampler descriptor range is unreadable", ra);
     }
@@ -1364,7 +1338,7 @@ int wrapper_link_shader(void *handle, void *shader) {
         stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
                 "link reached without admitted stages or after link", ra);
     }
-    if (!range_readable(shader, 0x78) ||
+    if (!eu4_live_range_readable(shader, 0x78) ||
         !decode_attribute_layout(shader, &layout, reason, sizeof reason)) {
         stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
                 reason[0] ? reason : "the shader header is unreadable", ra);
@@ -1464,7 +1438,7 @@ void wrapper_initialize_texture(void *handle, void *header,
                     "texture initialization is outside the verified _GfxCreateTexture callsite", ra);
         }
     }
-    if (header == nullptr || !range_readable(header, 0x44)) {
+    if (header == nullptr || !eu4_live_range_readable(header, 0x44)) {
         stop_ex(StopKind::Invariant, rva, "_GfxInitializeTexture",
                 "no readable engine texture header was supplied", ra);
     }
@@ -1472,8 +1446,8 @@ void wrapper_initialize_texture(void *handle, void *header,
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                 "texture reinitialization is outside the admitted creation path", ra);
     }
-    if (!range_readable(description, 0x14) || count == 0 || count > 32u ||
-        !range_readable(images, static_cast<size_t>(count) * 0x20u)) {
+    if (!eu4_live_range_readable(description, 0x14) || count == 0 || count > 32u ||
+        !eu4_live_range_readable(images, static_cast<size_t>(count) * 0x20u)) {
         stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                 "the texture descriptor or image records are unreadable", ra);
     }
@@ -1549,7 +1523,7 @@ void wrapper_initialize_texture(void *handle, void *header,
         if (level_pixels > UINT32_MAX / bytes_per_pixel ||
             level_payload != level_pixels * bytes_per_pixel ||
             level_payload > SIZE_MAX / 4u || payload == nullptr ||
-            !range_readable(payload, static_cast<size_t>(level_payload))) {
+            !eu4_live_range_readable(payload, static_cast<size_t>(level_payload))) {
             stop_ex(StopKind::Boundary, rva, "_GfxInitializeTexture",
                     "a texture level payload is outside the admitted format", ra);
         }
@@ -1634,6 +1608,10 @@ void wrapper_set_vertex_buffers(void *handle, int32_t count, void *const *buffer
                                 const uint32_t *strides) {
     constexpr uint64_t rva = 0x15ebf41;
     const void *ra = __builtin_return_address(0);
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                "the engine handle is unreadable", ra);
+    }
     require_active_master(handle, true, rva, "_GfxSetVertexBuffers", ra);
     Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
         require_active_adapter(rva, "_GfxSetVertexBuffers", ra));
@@ -1643,31 +1621,20 @@ void wrapper_set_vertex_buffers(void *handle, int32_t count, void *const *buffer
                 "the vertex-buffer count is negative", ra);
     }
     const uint32_t n = static_cast<uint32_t>(count);
-    if (n != 0 &&
-        static_cast<uint64_t>(first_slot) + n > kGfxVertexSlotCount) {
+    if (!gfx_vertex_binding_admitted(n, first_slot)) {
         stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
                 "vertex slot range outside the four-slot master", ra);
     }
-    if (n != 0) {
-        if (!range_readable(buffers, n * sizeof(void *))) {
+    if (!eu4_live_binding_inputs_readable(n, buffers, offsets, strides,
+                                          kGfxVertexBufferHeaderSize)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                "the vertex binding inputs are unreadable", ra);
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        if (buffers[i] != nullptr &&
+            eu4_live_metal_lookup_buffer(adapter, buffers[i]) == EU4_NO_BUFFER) {
             stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
-                    "the vertex-buffer array is unreadable", ra);
-        }
-        if ((offsets != nullptr && !range_readable(offsets, n * sizeof(uint32_t))) ||
-            (strides != nullptr && !range_readable(strides, n * sizeof(uint32_t)))) {
-            stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
-                    "an optional offset or stride array is unreadable", ra);
-        }
-        for (uint32_t i = 0; i < n; i++) {
-            if (buffers[i] == nullptr) continue;
-            if (!range_readable(buffers[i], kGfxVertexBufferHeaderSize)) {
-                stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
-                        "a vertex-buffer header is unreadable", ra);
-            }
-            if (eu4_live_metal_lookup_buffer(adapter, buffers[i]) == EU4_NO_BUFFER) {
-                stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
-                        "the vertex buffer is not a registered Metal resource", ra);
-            }
+                    "the vertex buffer is not a registered Metal resource", ra);
         }
     }
     char reason[192] = "";
@@ -1685,7 +1652,7 @@ void wrapper_set_viewport(void *handle, const void *rectangle) {
     constexpr uint64_t rva = 0x15ea4f8;
     const void *ra = __builtin_return_address(0);
     void *master = require_active_master(handle, false, rva, "_GfxSetViewPort", ra);
-    if (!range_readable(rectangle, eu4::re::gfx::kGfxInitViewportSize)) {
+    if (!eu4_live_range_readable(rectangle, eu4::re::gfx::kGfxInitViewportSize)) {
         stop_ex(StopKind::Boundary, rva, "_GfxSetViewPort",
                 "the viewport rectangle range is unreadable", ra);
     }

@@ -6,7 +6,7 @@ instruction_count: 125
 source_batch: `gfx-batch-00044.zip`
 static_status: `success`
 decomp_status: `success`
-semantic_status: `verified-selected-domain`
+semantic_status: `partial`
 migration_role: `replace-metal`
 
 ## ABI
@@ -26,8 +26,10 @@ function reads all six.
 
 The authentic loading-screen invocation (`dsh-trace-jdhry6u6`, caller
 `CEU3Graphics::ShowBasicLoadText`, return `0x0edfc83`) records
-`rsi = 1`, `rdx = buffer-array pointer`, `rcx = 0`, `r8 = 0`, `r9 = 0`.
-Offset and stride therefore come from the buffer header; the start slot is 0.
+`rsi = 1`, a non-null `rdx` pointer-array address, `rcx = 0`, `r8 = 0`,
+`r9 = 0`. The register-only observation does **not** capture the array element
+at `[rdx]`, so the bound buffer header is not an authentic input. Null optional
+arrays imply offset 0 and the header-derived stride; the start slot is 0.
 
 Return register: the body leaves incidental values in `RAX` (`[master+0x70]`,
 the last header count or stride) and restores the callee-saved registers. No
@@ -75,8 +77,10 @@ Consequences established by the instruction listing:
 - A null or zero-name input still consumes its slot.
 - The body performs no bounds check on `first_slot + count`; the master layout
   has four slots (`0x130`/`0x150`/`0x160` arrays of 4 × 8/4/4 bytes ending at
-  `0x170`). The reconstruction admits `first_slot + count <= 4` and refuses
-  outside it before any write.
+  `0x170`). The reconstruction admits a zero count with any start slot (the
+  original then only sets `+0x170`) and otherwise requires
+  `first_slot + count <= 4`; both live adapters and the shared owner use the
+  same predicate and refuse outside it before any write.
 
 ## Buffer header
 
@@ -102,11 +106,14 @@ records. The body binds no GL buffer, uploads no data and submits no draw.
 `_GfxSetVertexBuffers` does not make GL array-buffer binding current; the draw
 helper (`0x15ea970`) performs `glBindBuffer`/`glVertexAttribPointer` later.
 
-The reconstructed G replacement preserves the walk exactly. Whether a shader
-is bound at `master + 0x70` during the authentic loading-screen invocation is
-not observed by `dsh-trace-jdhry6u6` (only `rdi`–`r9` and the caller frame were
+The reconstructed G replacement performs the walk before the shared state
+mutation, matching the original order, and uses `glDisableVertexAttribArrayARB`
+(the entry name the original GLEW pointer resolves). Whether a shader is bound
+at `master + 0x70` during the authentic loading-screen invocation is not
+observed by `dsh-trace-jdhry6u6` (only `rdi`–`r9` and the caller frame were
 captured); the implementation is faithful for both null and non-null shader
-state and does not assume either.
+state and does not assume either. The GL effect is statically verified only and
+is not independently qualified until the authorized G observation.
 
 The reconstructed Metal replacement performs no GL work: the Metal binding
 model has no per-attribute array state, and the shared dirty byte `+0x170` is
@@ -114,7 +121,8 @@ the state the reconstructed draw seam consumes.
 
 ## Observed selected input domain
 
-- count `1`, start slot `0`, buffer non-null, both optional arrays null.
+- count `1`, start slot `0`, non-null buffer-array address, both optional
+  arrays null. The array element (the buffer header) is not captured.
 - The earlier fullscreen-draw record (`0xed7b8b`, count 1, start slot 0, both
   arrays null) has the same shape but a different buffer; argument equality is
   not assumed across callers.
@@ -123,10 +131,10 @@ the state the reconstructed draw seam consumes.
 
 | Responsibility | Owner |
 | --- | --- |
-| ABI and master-state semantics | `renderer/engine/gfx_draw.{hpp,cpp}` (`gfx_set_vertex_buffers`) |
+| ABI and master-state semantics | `renderer/engine/gfx_set_vertex_buffers.{hpp,cpp}` (`gfx_set_vertex_buffers`) |
 | G live replacement, GL array disable | `renderer/live/eu4_gl_live.cpp` |
 | M live replacement, registry validation | `renderer/live/eu4_metal_live.mm` |
-| Master layout constants | `renderer/engine/gfx_draw.hpp` |
+| Existing master layout constants | `renderer/engine/gfx_draw.hpp` (reused unchanged) |
 | Downstream consumption | existing `gfx_draw_prepare()` / `gfx_draw_commit_state()` |
 
 The supported domain is the four-slot master, `first_slot + count <= 4`,
@@ -145,3 +153,9 @@ buffer created from a null payload does not establish its contents.
 - The trusted Metal trace admission still names only
   `_GfxCreateDepthStencilState`; observing this replacement after the clear
   needs an approved minimal extension of the existing after-clear route.
+- The reconstructed GL library installs only the previously qualified
+  depth-state replacement. This setter entry is retained as candidate
+  functionality but is not installed until the approved trace extension
+  selects it explicitly.
+- The existing 14-case qualification corpus does not include this setter; a
+  passing corpus is not independent qualification of it.
