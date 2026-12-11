@@ -475,15 +475,16 @@ class LiveMetalTests(unittest.TestCase):
             with self.subTest(case=name):
                 check(name, **changes)
 
+        shutdown = _clean_report(
+            status="shutdown", context_active=False, shutdown_entered=True,
+            shutdown_completed=True, boundary_kind=None,
+            boundary_disposition=None, boundary=None, boundary_rva=None)
+        bounded = _clean_report(
+            status="initialized", boundary_kind=None,
+            boundary_disposition=None, boundary=None, boundary_rva=None)
         for name, doc, cleanup in (
-                ("shutdown", _clean_report(
-                    status="shutdown", context_active=False, shutdown_entered=True,
-                    shutdown_completed=True, boundary_kind=None,
-                    boundary_disposition=None, boundary=None, boundary_rva=None),
-                 receipt["cleanup"]),
-                ("bounded_init", _clean_report(
-                    status="initialized", boundary_kind=None,
-                    boundary_disposition=None, boundary=None, boundary_rva=None),
+                ("shutdown", shutdown, receipt["cleanup"]),
+                ("bounded_init", bounded,
                  {**receipt["cleanup"], "terminated_by_owner": True,
                   "exit_code": -signal.SIGTERM, "signal": signal.SIGTERM})):
             with self.subTest(case=name):
@@ -496,6 +497,9 @@ class LiveMetalTests(unittest.TestCase):
                 self.assertFalse(accepted, (name, outcome, problems))
                 self.assertEqual(outcome, "continuation_not_reached", (name, problems))
 
+        contradictory = {**shutdown, "events": shutdown["events"] + [guard]}
+        self.assertFalse(original_process._metal_events_ok(
+            contradictory, "shutdown", None, None))
         _out, _exe, corrupt, _prepared = self._run_metal_mock(
             "continuation-corrupt", None, continue_after_clear=True,
             corrupt_checkpoint=True, exit_after_polls=2)
@@ -516,9 +520,14 @@ class LiveMetalTests(unittest.TestCase):
         self.assertTrue(capture._metal_config_problems(
             req, {**base, "continue_after_clear": None}, directory))
         self.assertTrue(capture._metal_config_problems(
-            {"selection": {"checkpoint": True}}, base, directory))
+            req, {**base, "continue_after_clear": 1}, directory))
         self.assertTrue(capture._metal_config_problems(
-            {"selection": {"initialization_only": True}}, base, directory))
+            req, {**base, "checkpoint": 1}, directory))
+        self.assertTrue(capture._metal_config_problems(
+            {**req, "selection": {"checkpoint": True}}, base, directory))
+        init_req = {**req, "selection": {"initialization_only": True}}
+        init_req.pop("prepared_programs")
+        self.assertTrue(capture._metal_config_problems(init_req, base, directory))
         self.assertTrue(capture._metal_config_problems(
             req, {**base, "prepared_programs_dir": "/x"}, directory))
 

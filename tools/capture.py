@@ -473,7 +473,9 @@ def _metal_config_problems(request: dict, config: dict, directory: Path) -> list
             config.get("report_path"), request, directory)
     except (ValueError, KeyError, TypeError):
         return ["metal-live-config.json has no admitted selection"]
-    if config != expected:
+    if config.keys() != expected.keys() or any(
+            type(config[key]) is not type(value) or config[key] != value
+            for key, value in expected.items()):
         return ["metal-live-config.json differs from the derived configuration"]
     return []
 
