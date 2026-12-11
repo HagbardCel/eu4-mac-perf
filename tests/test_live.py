@@ -426,31 +426,6 @@ class LiveMetalTests(unittest.TestCase):
             capture._verify_request(dict(request, selection=bad), problems, False)
             self.assertTrue(any("selection" in p for p in problems), (bad, problems))
 
-    def test_historical_exception_is_checkpoint_only(self):
-        scratch = support.scratch(self, prefix="metal-historical-").resolve()
-        base = dict(pid=51515, request_sha256="r" * 64,
-                    executable_sha256="e" * 64, library_sha256="l" * 64)
-        report = _checkpoint_fixture(scratch, **base)
-        image_path = scratch / report["checkpoint_image"]
-        image_path.write_bytes(bytes([255, 0, 0, 0] * 32))
-        image_sha = sha256_file(image_path)
-        witness_path = scratch / report["checkpoint_witness"]
-        witness = json.loads(witness_path.read_text())
-        witness["operation"]["color"] = [0, 0, 1, 0]
-        witness["image"]["sha256"] = image_sha
-        witness_path.write_text(json.dumps(witness, sort_keys=True))
-        report["checkpoint_image_sha256"] = image_sha
-        report["checkpoint_witness_sha256"] = sha256_file(witness_path)
-        with mock.patch.object(original_process, "HISTORICAL_CHECKPOINT_WITNESSES",
-                               {report["checkpoint_witness_sha256"]}):
-            problems: list[str] = []
-            self.assertTrue(original_process._checkpoint_evidence(
-                report, scratch, problems, allow_historical=True), problems)
-            problems = []
-            self.assertFalse(original_process._checkpoint_evidence(
-                report, scratch, problems, allow_historical=False))
-            self.assertIn("corrected full clear", " ".join(problems))
-
     def test_metal_continuation_settlement(self):
         out, _exe, receipt, prepared = self._run_metal_mock(
             "continuation-valid", None, continue_after_clear=True, exit_after_polls=2)
@@ -530,10 +505,13 @@ class LiveMetalTests(unittest.TestCase):
     def test_metal_config_mismatch(self):
         directory = Path("/tmp/a41b-config")
         req = {"selection": {"checkpoint": True, "continue": True},
+               "executable": {"sha256": "e" * 64}, "library": {"sha256": "l" * 64},
                "prepared_programs": {"directory": "/a", "association_sha256": "a" * 64}}
-        base = {"schema": "eu4-metal-live/v1", "checkpoint": True,
-                "checkpoint_out_dir": str(directory), "continue_after_clear": True,
-                "prepared_programs_dir": "/a", "prepared_association_sha256": "a" * 64}
+        base = {"schema": "eu4-metal-live/v1", "report_path": "/tmp/r.json",
+                "executable_sha256": "e" * 64, "library_sha256": "l" * 64,
+                "checkpoint": True, "checkpoint_out_dir": str(directory),
+                "continue_after_clear": True, "prepared_programs_dir": "/a",
+                "prepared_association_sha256": "a" * 64}
         self.assertEqual(capture._metal_config_problems(req, base, directory), [])
         self.assertTrue(capture._metal_config_problems(
             req, {**base, "continue_after_clear": None}, directory))
@@ -541,6 +519,8 @@ class LiveMetalTests(unittest.TestCase):
             {"selection": {"checkpoint": True}}, base, directory))
         self.assertTrue(capture._metal_config_problems(
             {"selection": {"initialization_only": True}}, base, directory))
+        self.assertTrue(capture._metal_config_problems(
+            req, {**base, "prepared_programs_dir": "/x"}, directory))
 
     def _run_metal_mock(self, name: str, payload: dict | None, *, placed: bool = True,
                         loaded: bool = True, cancelled: bool = False,

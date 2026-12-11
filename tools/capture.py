@@ -467,30 +467,15 @@ def _verify_admission(directory: Path, request: dict, retained: str,
 
 
 def _metal_config_problems(request: dict, config: dict, directory: Path) -> list[str]:
-    """The one cold-verification binding of a configuration to its request."""
-    kind = original_process.metal_selection_kind(request.get("selection"))
-    if kind is None:
+    """Reuse the one configuration derivation as the cold-verification contract."""
+    try:
+        expected = original_process._metal_live_config(
+            config.get("report_path"), request, directory)
+    except (ValueError, KeyError, TypeError):
         return ["metal-live-config.json has no admitted selection"]
-    if kind == "initialization":
-        if any(key in config for key in (
-                "checkpoint", "checkpoint_out_dir", "continue_after_clear",
-                "prepared_programs_dir", "prepared_association_sha256")):
-            return ["initialization config carries checkpoint or continuation fields"]
-        return []
-    problems: list[str] = []
-    if config.get("checkpoint") is not True or config.get("checkpoint_out_dir") != str(directory):
-        problems.append("metal-live-config.json checkpoint binding differs from the request")
-    if kind == "continuation":
-        if config.get("continue_after_clear") is not True:
-            problems.append("metal-live-config.json continuation binding differs from the request")
-    elif "continue_after_clear" in config:
-        problems.append("an ordinary checkpoint config carries a continuation binding")
-    prepared = request.get("prepared_programs")
-    if prepared is not None and (
-            config.get("prepared_programs_dir") != prepared["directory"] or
-            config.get("prepared_association_sha256") != prepared["association_sha256"]):
-        problems.append("metal-live-config.json prepared program binding differs from the request")
-    return problems
+    if config != expected:
+        return ["metal-live-config.json differs from the derived configuration"]
+    return []
 
 
 def _verify_metal(directory: Path, request: dict, retained: str,

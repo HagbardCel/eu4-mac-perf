@@ -616,14 +616,17 @@ def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
         if pos is None:
             return False
         cursor = pos
+    terminal_kinds = ("expected_unsupported_engine_boundary", "planned_checkpoint")
+    if any(e.get("kind") in terminal_kinds for e in events[:cursor + 1]):
+        return False
     tail = events[cursor + 1:]
     tail_kinds = [e["kind"] for e in tail]
     committed = next((i for i, e in enumerate(tail)
                       if e.get("kind") == "checkpoint_committed" and
-                      e.get("symbol") == "_GfxClear" and e.get("rva") == 0x15ea552), None)
+                      e.get("symbol") == "_GfxClear" and
+                      type(e.get("rva")) is int and e["rva"] == 0x15ea552), None)
     terminal = [(i, e) for i, e in enumerate(tail)
-                if e.get("kind") in ("expected_unsupported_engine_boundary",
-                                     "planned_checkpoint")]
+                if e.get("kind") in terminal_kinds]
     if "shutdown_entered" in tail_kinds or "shutdown_completed" in tail_kinds:
         if expect_status != "shutdown":
             return False
@@ -633,7 +636,7 @@ def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
         pos, event = terminal[0]
         return (event.get("kind") == "planned_checkpoint" and
                 event.get("symbol") == "_GfxClear" and
-                event.get("rva") == 0x15ea552 and
+                type(event.get("rva")) is int and event["rva"] == 0x15ea552 and
                 committed is not None and committed < pos)
     if expect_status == "stopped":
         try:
@@ -644,7 +647,8 @@ def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
             return False
         pos, event = terminal[0]
         if event.get("kind") != "expected_unsupported_engine_boundary" or \
-                event.get("symbol") != boundary or event.get("rva") != rva_int:
+                event.get("symbol") != boundary or \
+                type(event.get("rva")) is not int or event["rva"] != rva_int:
             return False
         if continuation_checkpoint:
             return committed is not None and committed < pos

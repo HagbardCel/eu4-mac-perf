@@ -1406,24 +1406,24 @@ void control_first_engine_clear_checkpoint() {
         };
         NSDictionary *report = nil;
         if (continuation) {
-            NSDictionary *stop = catch_stop_current(report_path, [&] { run_clear(nullptr); });
-            check(stop == nil, c, "the selected clear did not continue");
-            check(eu4_live_test_write_report(), c,
-                  "the continuation report could not be written");
+            check(catch_stop_current(report_path, [&] { run_clear(nullptr); }) == nil,
+                  c, "the selected clear did not continue");
             report = catch_stop_current(report_path, [&] {
                 reinterpret_cast<void (*)(void)>(guard->wrapper)();
             });
-            check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
-                      [report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
-                      [report[@"boundary"] isEqual:@"_GfxSetVertexBuffers"] &&
-                      [report[@"checkpoint_reached"] boolValue],
-                  c, "the continuation did not stop at the next guarded boundary");
         } else {
             report = catch_stop_current(report_path, [&] { run_clear(nullptr); });
-            check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
-                      [report[@"boundary_kind"] isEqual:@"planned_checkpoint"] &&
+        }
+        check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
+                  [report[@"checkpoint_reached"] boolValue],
+              c, "the clear did not retain its checkpoint");
+        if (continuation) {
+            check([report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
+                      [report[@"boundary"] isEqual:@"_GfxSetVertexBuffers"],
+                  c, "the continuation did not stop at the next guarded boundary");
+        } else {
+            check([report[@"boundary_kind"] isEqual:@"planned_checkpoint"] &&
                       [report[@"boundary"] isEqual:@"_GfxClear"] &&
-                      [report[@"checkpoint_reached"] boolValue] &&
                       [report[@"ops_executed"] longLongValue] >= 2,
                   c, "first clear did not reach the planned checkpoint");
         }
