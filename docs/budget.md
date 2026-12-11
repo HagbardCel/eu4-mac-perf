@@ -1158,25 +1158,28 @@ and the trusted verifier/continuation changes await explicit operator approval.
 
 ## A4.1b corrected clear and continuation census (2026-12-11)
 
-Baseline **50,230**; measured after the T01–T06 consolidation **50,591**
-(**+361** net). The work order authorized a preferred **+100**, a target
-maximum **+130** and a ceiling of **+200** including tests.
+Baseline **50,230**; measured after the U01–U04 corrections **50,599**
+(**+369** net). The work order authorized a preferred **+100**, a target
+maximum **+130** and a ceiling of **+200** including tests. The reviewer
+proposed a one-time final ceiling of **+365**, which is **4 below** the
+measured result.
 
 | Threshold | Difference |
 | --- | ---: |
-| Preferred +100 | **+261 over** |
-| Target maximum +130 | **+231 over** |
-| Ceiling +200 | **+161 over** |
+| Preferred +100 | **+269 over** |
+| Target maximum +130 | **+239 over** |
+| Ceiling +200 | **+169 over** |
+| Reviewer-proposed +365 | **+4 over** |
 
-The +200 ceiling is exceeded. Explicit operator approval for the excess is
-**outstanding**; the corrective pass is not complete until it is recorded.
+The result is essentially at the proposed final ceiling. Explicit operator
+approval for a final exception is **outstanding**; the PR is not ready to merge
+until it is recorded.
 
 The first corrective candidate measured +364 and the S01–S06 pass +392. The
-T01–T06 pass removed **31** lines (net): the shadowed duplicate test (−25),
-the duplicated configuration rules (−15), admission (+4) and the native
-assertion consolidation (0). The remaining growth is the required control
-matrix and its supporting admission, not renderer capability: the earlier
-+178 implementation left only 22 lines of headroom.
+T01–T06 pass removed **31**; the U01–U04 pass added **8** (strict-type and
+terminal-consistency controls, native consolidation −4). The remaining growth
+is the required control matrix and its supporting admission, not renderer
+capability.
 
 | Responsibility | File | Net |
 | --- | --- | ---: |
@@ -1184,14 +1187,14 @@ matrix and its supporting admission, not renderer capability: the earlier
 | Scientific — clear header | `renderer/engine/gfx_clear.hpp` | +1 |
 | Scientific — Metal selection | `renderer/live/eu4_metal_live.mm` | +14 |
 | Scientific — adapter config | `renderer/live/metal_live_adapter.h` | 0 |
-| Enabling — capture selection and admission | `tools/capture.py` | +9 |
-| Enabling — checkpoint, event and continuation admission | `tools/original_process.py` | +84 |
+| Enabling — capture selection and admission | `tools/capture.py` | +11 |
+| Enabling — checkpoint, event and continuation admission | `tools/original_process.py` | +85 |
 | Enabling — trace initialization selection | `tools/trace.py` | +1 |
-| Tests — corrected clear, continuation and selection controls | `tests/test_live.py` | +204 |
-| Tests — native clear/continuation controls | `validation/live_host.mm` | +48 |
-| **Total** | | **+361** |
+| Tests — corrected clear, continuation and selection controls | `tests/test_live.py` | +213 |
+| Tests — native clear/continuation controls | `validation/live_host.mm` | +44 |
+| **Total** | | **+369** |
 
-Split: **+15 scientific**, **+94 enabling**, **+252 tests and controls**.
+Split: **+15 scientific**, **+97 enabling**, **+257 tests and controls**.
 No constant-buffer replacement, comparator, observer, capture route, process
 owner or continuation framework was added. The historical blue checkpoints
 remain verifiable only through the explicit witness-digest, checkpoint-only
