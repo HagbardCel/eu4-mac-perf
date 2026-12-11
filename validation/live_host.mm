@@ -25,6 +25,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "engine/gfx_clear.hpp"
 #include "engine/gfx_init_metal.hpp"
 #include "live/eu4_metal_live.h"
 #include "live/live_patch.h"
@@ -1325,18 +1326,19 @@ void control_shader_registry_and_projection() {
 void control_first_engine_clear_checkpoint() {
     const char *c = "first_engine_clear_checkpoint";
     const int base = g_failures;
-    for (int mode = 0; mode < 2; ++mode) {
+    for (int mode = 0; mode < 3; ++mode) {
         const bool continuation = mode == 1;
+        const bool refusal = mode == 2;
         char out_dir[128] = "";
         if (mkdir_temp(out_dir, sizeof out_dir,
-                       continuation ? "eu4-live-continuation-" : "eu4-live-checkpoint-") != 0) {
+                       refusal ? "eu4-live-colour-refusal-"
+                               : (continuation ? "eu4-live-continuation-" : "eu4-live-checkpoint-")) != 0) {
             check(false, c, "cannot create the checkpoint directory");
             return;
         }
         Eu4LiveMetalConfig config = {};
         config.checkpoint_out_dir = out_dir;
         config.checkpoint_enabled = true;
-        config.continue_after_clear = continuation;
         CAMetalLayer *layer = make_layer();
         Eu4LiveMetalAdapter *adapter = nullptr;
         char reason[256] = "";
@@ -1365,9 +1367,13 @@ void control_first_engine_clear_checkpoint() {
         const Eu4LiveSite *begin = find_site(sites, count, "_GfxBeginScene");
         const Eu4LiveSite *clear = find_site(sites, count, "_GfxClear");
         const Eu4LiveSite *guard = find_site(sites, count, "_GfxSetVertexBuffers");
-        check(begin != nullptr && clear != nullptr && guard != nullptr, c,
+        const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
+        const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
+        check(begin != nullptr && clear != nullptr && guard != nullptr &&
+                  create_vb != nullptr && destroy_vb != nullptr, c,
               "clear sites are missing");
-        if (begin == nullptr || clear == nullptr || guard == nullptr) {
+        if (begin == nullptr || clear == nullptr || guard == nullptr ||
+            create_vb == nullptr || destroy_vb == nullptr) {
             HostAlloc::cur = nullptr;
             return;
         }
@@ -1380,15 +1386,39 @@ void control_first_engine_clear_checkpoint() {
                                   (__bridge void *)layer);
         eu4_live_test_set_checkpoint(out_dir);
         eu4_live_test_set_continue(continuation);
-        auto run_clear = [&] {
+        const float supplied[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+        Eu4Clear translated = {};
+        check(eu4::re::gfx::gfx_clear_translate(master, 7u, supplied, &translated) &&
+                  translated.color[0] == supplied[0] &&
+                  translated.color[1] == supplied[1] &&
+                  translated.color[2] == supplied[2] &&
+                  translated.color[3] == supplied[3],
+              c, "a caller-supplied clear colour is not copied faithfully");
+        uint8_t vertex_data[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+        auto create_buffer = reinterpret_cast<void *(*)(void *, const void *,
+                                                        uint32_t, uint32_t,
+                                                        uint32_t, const char *)>(
+            create_vb->wrapper);
+        void *buffer = create_buffer(master, vertex_data, 2, 4, 1, "pre-clear");
+        check(buffer != nullptr, c, "pre-clear vertex buffer creation failed");
+        if (buffer != nullptr) {
+            reinterpret_cast<void (*)(void *)>(destroy_vb->wrapper)(buffer);
+        }
+        auto run_clear = [&](const float *colour) {
             auto begin_scene = reinterpret_cast<int (*)(void *)>(begin->wrapper);
             check(begin_scene(master) == 1, c, "default blend apply failed");
             reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
-                master, 7u, nullptr);
+                master, 7u, colour);
         };
         NSDictionary *report = nil;
-        if (continuation) {
-            run_clear();
+        if (refusal) {
+            report = catch_stop_current(report_path, [&] { run_clear(supplied); });
+            check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
+                      [report[@"boundary"] isEqual:@"_GfxClear"] &&
+                      ![report[@"checkpoint_reached"] boolValue],
+                  c, "the selected live checkpoint accepted a non-null colour");
+        } else if (continuation) {
+            run_clear(nullptr);
             check(!eu4_live_test_stopping(), c, "the selected clear did not continue");
             check(eu4_live_test_write_report(), c,
                   "the continuation report could not be written");
@@ -1404,13 +1434,21 @@ void control_first_engine_clear_checkpoint() {
                       [report[@"checkpoint_reached"] boolValue],
                   c, "the continuation did not stop at the next guarded boundary");
         } else {
-            report = catch_stop_current(report_path, run_clear);
+            report = catch_stop_current(report_path, [&] { run_clear(nullptr); });
             check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
                       [report[@"boundary_kind"] isEqual:@"planned_checkpoint"] &&
                       [report[@"boundary"] isEqual:@"_GfxClear"] &&
                       [report[@"checkpoint_reached"] boolValue] &&
-                      [report[@"ops_executed"] longLongValue] >= 1,
+                      [report[@"ops_executed"] longLongValue] >= 2,
                   c, "first clear did not reach the planned checkpoint");
+        }
+        if (refusal) {
+            eu4_live_test_set_continue(false);
+            eu4_live_test_set_state(false, false, false, nullptr);
+            gfx_init_teardown(&slot, &init);
+            HostAlloc::cur = nullptr;
+            std::remove(report_path);
+            continue;
         }
         NSString *image_name = report[@"checkpoint_image"];
         NSString *witness_name = report[@"checkpoint_witness"];

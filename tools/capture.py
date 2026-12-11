@@ -21,7 +21,7 @@ from tempfile import TemporaryDirectory
 from tools.evidence import (EvidenceError, admit_output, admitted_output_file, legacy_gl_context, sha256_bytes,
                             sha256_file, verified_file)
 from tools import candidate as artifacts
-from tools import live_session
+from tools import live_session, original_process
 from tools.replay import executable as replay_executable, replay
 from tools.workload_view import view, _relations
 
@@ -69,6 +69,8 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
             continue_after_clear: bool = False,
             prepared_programs: Path | str | None = None,
             **selectors: int | None) -> dict:
+    if continue_after_clear and (not metal or not checkpoint):
+        raise CaptureError("continuation requires the metal checkpoint selection")
     destination = admit_output(out)
     pinned = target()
     binary = Path(executable or pinned["default_executable"]).expanduser().resolve()
@@ -89,8 +91,6 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
             selection = {"checkpoint": True}
             if continue_after_clear:
                 selection["continue"] = True
-        elif continue_after_clear:
-            raise CaptureError("continuation requires the checkpoint selection")
         destination.mkdir(parents=True, exist_ok=True)
         request = {
             "format": 1,
@@ -486,12 +486,13 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                 config.get("library_sha256") != request["library"]["sha256"] or \
                 not isinstance(config.get("report_path"), str) or not config["report_path"]:
             problems.append("metal-live-config.json is malformed or unbound to the request")
-        elif _checkpoint_selection(request.get("selection")):
+        elif original_process.metal_selection_kind(request.get("selection")) in (
+                "checkpoint", "continuation"):
+            kind = original_process.metal_selection_kind(request.get("selection"))
             if config.get("checkpoint") is not True or \
                     config.get("checkpoint_out_dir") != str(directory):
                 problems.append("metal-live-config.json checkpoint binding differs from the request")
-            continuation = request["selection"].get("continue") is True
-            if (config.get("continue_after_clear") is True) != continuation:
+            if (config.get("continue_after_clear") is True) != (kind == "continuation"):
                 problems.append("metal-live-config.json continuation binding differs from the request")
             prepared = request.get("prepared_programs")
             if prepared is not None and (
@@ -552,16 +553,14 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             "problems": problems}
 
 
-def _checkpoint_selection(selection) -> bool:
-    return isinstance(selection, dict) and selection.get("checkpoint") is True
-
-
-def _metal_selection_ok(selection) -> bool:
-    if selection == {"initialization_only": True}:
-        return True
-    return (isinstance(selection, dict) and selection.get("checkpoint") is True and
-            set(selection) <= {"checkpoint", "continue"} and
-            selection.get("continue") in (None, True))
+def _selection_problems(selection, problems: list[str]) -> str | None:
+    """One shared interpretation; the admission itself lives in original_process."""
+    kind = original_process.metal_selection_kind(selection)
+    if kind is None:
+        problems.append(
+            "metal-live request selection is not an admitted initialization, "
+            "checkpoint or continuation selection")
+    return kind
 
 
 def _verify_request(request: dict, problems: list[str], current: bool, *,
@@ -584,12 +583,13 @@ def _verify_request(request: dict, problems: list[str], current: bool, *,
                 problems.append(
                     f"the installed {role} does not match its retained digest")
     if "mode" in request:
+        kind = None
         if request.get("mode") != "metal-live":
             problems.append("the request mode is not supported")
-        elif not _metal_selection_ok(request.get("selection")):
-            problems.append("metal-live request selection is not an admitted initialization or checkpoint selection")
+        else:
+            kind = _selection_problems(request.get("selection"), problems)
         prepared = request.get("prepared_programs")
-        if prepared is not None and not _checkpoint_selection(request.get("selection")):
+        if prepared is not None and kind not in ("checkpoint", "continuation"):
             problems.append("prepared programs require the checkpoint selection")
         if prepared is not None:
             if not isinstance(prepared, dict) or set(prepared) != {

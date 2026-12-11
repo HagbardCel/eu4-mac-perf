@@ -264,14 +264,37 @@ ADMITTED_METAL_BOUNDARIES = {
 CORRECTED_CLEAR_COLOR = [0, 0, 0, 1]
 # Retained blue-clear checkpoints keep their own declared contract. The
 # exception is bound to the exact witness digests, never to the colour value.
+# Historical blue-clear checkpoints that still cold-verify under the current
+# contract: dsh-metal-08_85t3f, dsh-metal-cx8lb8rf, dsh-metal-jf2potu8 and
+# dsh-metal-ok2jck14. dsh-metal-4rue2oby and dsh-metal-oukpk6dn are retained
+# but are not applicable: their pre-corrective prepared-index bindings fail
+# independently before the colour check, so their digests are not excepted.
 HISTORICAL_CHECKPOINT_WITNESSES = frozenset({
     "ec9e18023a0154be337c0852e7ebfcce332453749db485c03be271949b026dbd",
     "085ae3a174699ecf9e7bc70a89f37e7bc9af3924ea0676b0e0858f9a01fe104b",
-    "0c162047adea87d33d0ba3958361af2ad4414bf52b05031c2f87478ea483103d",
     "6c16c3b30440408767248343eaecd29a52304bdcc918e092c065aaf2b2e11411",
     "7b223e2bdb6e841d3485d3d726bf8cab65c0fc61c1cc7f0190760157451e8969",
-    "f73083b988cd3fca39c75504e4543ea1d5d039810f6c498739ac84c0ff066f78",
 })
+
+
+def metal_selection_kind(selection) -> str | None:
+    """The one interpretation of a metal-live request selection.
+
+    Only three strict Boolean shapes are admitted. Equality or membership
+    tests would also accept integers or explicit nulls through Python truth
+    semantics, so every value is checked with ``is True``.
+    """
+    if not isinstance(selection, dict):
+        return None
+    keys = set(selection)
+    if keys == {"initialization_only"}:
+        return "initialization" if selection["initialization_only"] is True else None
+    if keys == {"checkpoint"}:
+        return "checkpoint" if selection["checkpoint"] is True else None
+    if keys == {"checkpoint", "continue"}:
+        return ("continuation" if selection["checkpoint"] is True and
+                selection["continue"] is True else None)
+    return None
 
 
 def _pos_int(value) -> int | None:
@@ -532,11 +555,14 @@ def _metal_live_config(report_path: Path, prepared: dict, directory: Path) -> di
         "executable_sha256": prepared["executable"]["sha256"],
         "library_sha256": prepared["library"]["sha256"],
     }
-    selection = prepared.get("selection") or {}
-    if selection.get("checkpoint") is True:
+    selection = prepared.get("selection")
+    kind = metal_selection_kind(selection)
+    if selection is not None and kind is None:
+        raise ValueError("the metal-live request selection is not admitted")
+    if kind in ("checkpoint", "continuation"):
         config["checkpoint"] = True
         config["checkpoint_out_dir"] = str(directory)
-        if selection.get("continue") is True:
+        if kind == "continuation":
             config["continue_after_clear"] = True
         binding = prepared.get("prepared_programs")
         if isinstance(binding, dict):
@@ -674,7 +700,7 @@ def _init_witness_ok(witness) -> bool:
 
 
 def _checkpoint_evidence(report: dict, directory: Path | None,
-                         problems: list[str]) -> bool:
+                         problems: list[str], *, allow_historical: bool = True) -> bool:
     """Verify the retained integration checkpoint against the native report."""
     if directory is None:
         problems.append("no checkpoint output directory was supplied")
@@ -742,7 +768,8 @@ def _checkpoint_evidence(report: dict, directory: Path | None,
             operation.get("scissor") != [0, 0, width, height]:
         problems.append("the checkpoint operation is not the admitted full clear")
         return False
-    historical = report.get("checkpoint_witness_sha256") in HISTORICAL_CHECKPOINT_WITNESSES
+    historical = (allow_historical and
+                  report.get("checkpoint_witness_sha256") in HISTORICAL_CHECKPOINT_WITNESSES)
     color = operation.get("color")
     if historical:
         if color != [0, 0, 1, 0]:
@@ -827,24 +854,12 @@ def evaluate_metal_acceptance(prepared: dict, launch: dict,
 
     active = flags["context_active"] and not flags["shutdown_entered"] and not flags["shutdown_completed"]
     actual_rva = b_rva.lower() if isinstance(b_rva, str) else None
-    selection = prepared.get("selection") or {}
-    if selection.get("checkpoint") is True and selection.get("continue") is True:
-        if not (status == "stopped" and active and natural and phase == "after_init" and
-                b_kind == "expected_unsupported_engine_boundary" and b_disp == b_kind):
-            problems.append(
-                f"the continuation request did not reach an unsupported boundary "
-                f"(status={status!r}, boundary={b_name!r})")
-            return False, "continuation_not_reached", problems
-        expected_rva = ADMITTED_METAL_BOUNDARIES.get(b_name) if isinstance(b_name, str) else None
-        if expected_rva is None or actual_rva != expected_rva:
-            problems.append(f"unadmitted continuation boundary {b_name!r} ({b_rva!r}, {b_disp!r})")
-        if not _checkpoint_evidence(report, checkpoint_dir, problems):
-            return False, "checkpoint_evidence_failed", problems
-        if not _metal_events_ok(report, status, b_name, actual_rva,
-                                continuation_checkpoint=True):
-            problems.append("native milestone event order does not witness the clear before the boundary")
-        return not problems, f"{'rejected' if problems else 'accepted'}_continuation", problems
-    if selection == {"checkpoint": True}:
+    selection = prepared.get("selection")
+    kind = metal_selection_kind(selection)
+    if selection is not None and kind is None:
+        return False, "invalid_selection", ["metal-live request selection is not admitted"]
+
+    if kind == "checkpoint":
         if not (status == "stopped" and active and natural and phase == "after_init" and
                 b_kind == "planned_checkpoint" and b_disp == b_kind and
                 b_name == "_GfxClear" and actual_rva == "0x15ea552"):
@@ -857,6 +872,7 @@ def evaluate_metal_acceptance(prepared: dict, launch: dict,
         if not _metal_events_ok(report, status, b_name, actual_rva):
             problems.append("native milestone event order does not witness the checkpoint")
         return not problems, f"{'rejected' if problems else 'accepted'}_checkpoint", problems
+
     if status == "stopped" and active and natural and phase == "after_init" and \
             b_kind == "expected_unsupported_engine_boundary":
         outcome = "continuation"
@@ -871,7 +887,19 @@ def evaluate_metal_acceptance(prepared: dict, launch: dict,
     else:
         problems.append(f"unadmitted Metal initialization outcome (status={status!r}, boundary_kind={b_kind!r})")
         return False, "init_or_guard_failed", problems
-    if not _metal_events_ok(report, status, b_name, actual_rva):
+
+    if kind == "continuation":
+        if outcome != "continuation":
+            problems.append(
+                "the after-clear request did not reach a subsequent admitted guard")
+            return False, "continuation_not_reached", problems
+        if not _checkpoint_evidence(report, checkpoint_dir, problems, allow_historical=False):
+            return False, "checkpoint_evidence_failed", problems
+        if not _metal_events_ok(report, status, b_name, actual_rva,
+                                continuation_checkpoint=True):
+            problems.append(
+                "native milestone event order does not witness the clear before the boundary")
+    elif not _metal_events_ok(report, status, b_name, actual_rva):
         problems.append(f"native milestone event order does not witness {outcome}")
     return not problems, f"{'rejected' if problems else 'accepted'}_{outcome}", problems
 

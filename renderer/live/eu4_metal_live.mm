@@ -81,6 +81,7 @@ struct Eu4LiveRequest {
     char checkpoint_out_dir[1024];
     char prepared_programs_dir[1024];
     char prepared_association_sha256[65];
+    bool continue_after_clear;
     Eu4LiveMetalConfig config = {};
     bool valid;
 };
@@ -1678,6 +1679,10 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
     void *master = require_active_master(handle, false, rva, "_GfxClear", ra);
     Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
         require_active_adapter(rva, "_GfxClear", ra));
+    if (color != nullptr) {
+        stop_ex(StopKind::Boundary, rva, "_GfxClear",
+                "the selected checkpoint clear requires the observed null-colour invocation", ra);
+    }
     const bool selected = eu4_live_metal_checkpoint_selected(adapter);
     if (!selected) {
         stop_ex(StopKind::Boundary, rva, "_GfxClear",
@@ -1718,7 +1723,7 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
     @autoreleasepool {
         record_event("checkpoint_committed", rva, "_GfxClear", "payload_verified");
     }
-    if (g_request.config.continue_after_clear) return;
+    if (g_request.continue_after_clear) return;
     stop_ex(StopKind::PlannedCheckpoint, rva, "_GfxClear", "checkpoint committed", ra);
 }
 
@@ -1924,7 +1929,7 @@ namespace {
 
 bool parse_checkpoint(id value) {
     g_request.config.checkpoint_enabled = false;
-    g_request.config.continue_after_clear = false;
+    g_request.continue_after_clear = false;
     g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
     if (value == nil) return true;
     if (![value isKindOfClass:NSNumber.class]) return false;
@@ -1982,7 +1987,7 @@ bool load_request(const char *path) {
                 !g_request.config.checkpoint_enabled) {
                 return false;
             }
-            g_request.config.continue_after_clear = enabled;
+            g_request.continue_after_clear = enabled;
         }
         const size_t expected = 4 + (dict[@"checkpoint_out_dir"] != nil ? 1 : 0) +
                                 (dict[@"checkpoint"] != nil ? 1 : 0) +
@@ -2144,7 +2149,7 @@ void eu4_live_test_set_checkpoint(const char *out_dir) {
 }
 void eu4_live_test_set_continue(bool enabled) {
     pthread_mutex_lock(&g_report_lock);
-    g_request.config.continue_after_clear = enabled;
+    g_request.continue_after_clear = enabled;
     pthread_mutex_unlock(&g_report_lock);
 }
 bool eu4_live_test_stopping(void) { return g_stopping.load(); }
