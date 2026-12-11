@@ -8,6 +8,32 @@ The [continuous acquisition draft census](#continuous-acquisition-draft-census)
 records this branch. The [PR #339 census](#pr-339-current-source-census) records
 the integrated baseline.
 
+## A4.2 `_GfxSetVertexBuffers` census
+
+Candidate `df6552c493c531e0e813b3e08633c4e073acb31a` against the integrated
+baseline `cc6e240c2a0bcc567dda3be07910b45dafce45f9`, reproduced with the
+[census script](#reproducing-the-census). The baseline column reproduces the
+recorded **50,583**.
+
+| Responsibility | Baseline `cc6e240c` | Candidate `df6552c4` | Net |
+| --- | ---: | ---: | ---: |
+| Shared engine semantics and ABI (engine) | 1,662 | 1,790 | +128 |
+| G/M live adapters and patch integration (live) | 3,696 | 3,832 | +136 |
+| Incremental native/Python controls (qualification + tests) | 20,038 | 20,190 | +152 |
+| Build and configuration | 236 | 240 | +4 |
+| Other responsibilities | 24,951 | 24,951 | 0 |
+| **Total** | **50,583** | **51,003** | **+420** |
+
+Added / removed: **+444 / −24** raw lines. The additions are the new
+semantic module (header and implementation), the Metal and GL live
+replacements, the native setter and continuation controls, and the build
+wiring; the removals are the superseded Metal guard row and the previous
+continuation-guard invocation. The candidate's core growth is **+420**,
+outside the work order's core envelope (80–195 preferred, 250 review
+threshold) and above the +200 net enabling threshold. The cause is the
+required two-backend integration and the distinct controls, not new
+infrastructure. A bounded operator decision is required before merge.
+
 ### Historical Phase B boundary
 
 The Phase B frontier measured **31,248** against the 30,896-line foundation.
