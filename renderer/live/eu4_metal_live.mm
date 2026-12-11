@@ -30,6 +30,7 @@
 
 #include "engine/gfx_clear.hpp"
 #include "engine/gfx_init_metal.hpp"
+#include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_state.hpp"
 #include "adapter_metal_common.h"
 #include "eu4_metal_live.h"
@@ -791,14 +792,15 @@ void *wrapper_create_vertex_buffer(void *handle, const void *data, uint32_t size
         stop_ex(StopKind::Invariant, rva, "_GfxCreateVertexBuffer",
                 "vertex buffer byte count overflows the admitted extent", ra);
     }
-    auto *header = static_cast<uint8_t *>(::operator new(12, std::nothrow));
+    auto *header = static_cast<uint8_t *>(
+        ::operator new(eu4::re::gfx::kGfxVertexBufferHeaderSize, std::nothrow));
     if (header == nullptr) {
         stop_ex(StopKind::Invariant, rva, "_GfxCreateVertexBuffer",
                 "vertex buffer header allocation failed", ra);
     }
-    std::memset(header, 0, 12);
-    store_u32_at(header, 0, stride);
-    store_u32_at(header, 4, size);
+    std::memset(header, 0, eu4::re::gfx::kGfxVertexBufferHeaderSize);
+    store_u32_at(header, eu4::re::gfx::kGfxVertexBufferStrideOffset, stride);
+    store_u32_at(header, eu4::re::gfx::kGfxVertexBufferCountOffset, size);
     /* A null source is an allocation without established contents. The
      * zero-filled backing is live storage, not a claim that the original
      * resource contained zeros; a consumer must not read it before an update. */
@@ -829,7 +831,7 @@ void *wrapper_create_vertex_buffer(void *handle, const void *data, uint32_t size
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxCreateVertexBuffer",
                 reason[0] ? reason : "vertex buffer creation failed", ra);
     }
-    store_u32_at(header, 8, index);
+    store_u32_at(header, eu4::re::gfx::kGfxVertexBufferIdentityOffset, index);
     adjust_vb_count(1);
     return header;
 }
@@ -1627,6 +1629,58 @@ void wrapper_initialize_texture(void *handle, void *header,
     store_u32_at(header, 4, index);
 }
 
+void wrapper_set_vertex_buffers(void *handle, int32_t count, void *const *buffers,
+                                uint32_t first_slot, const uint32_t *offsets,
+                                const uint32_t *strides) {
+    constexpr uint64_t rva = 0x15ebf41;
+    const void *ra = __builtin_return_address(0);
+    require_active_master(handle, true, rva, "_GfxSetVertexBuffers", ra);
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxSetVertexBuffers", ra));
+    using namespace eu4::re::gfx;
+    if (count < 0) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                "the vertex-buffer count is negative", ra);
+    }
+    const uint32_t n = static_cast<uint32_t>(count);
+    if (n != 0 &&
+        static_cast<uint64_t>(first_slot) + n > kGfxVertexSlotCount) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                "vertex slot range outside the four-slot master", ra);
+    }
+    if (n != 0) {
+        if (!range_readable(buffers, n * sizeof(void *))) {
+            stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                    "the vertex-buffer array is unreadable", ra);
+        }
+        if ((offsets != nullptr && !range_readable(offsets, n * sizeof(uint32_t))) ||
+            (strides != nullptr && !range_readable(strides, n * sizeof(uint32_t)))) {
+            stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                    "an optional offset or stride array is unreadable", ra);
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            if (buffers[i] == nullptr) continue;
+            if (!range_readable(buffers[i], kGfxVertexBufferHeaderSize)) {
+                stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                        "a vertex-buffer header is unreadable", ra);
+            }
+            if (eu4_live_metal_lookup_buffer(adapter, buffers[i]) == EU4_NO_BUFFER) {
+                stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                        "the vertex buffer is not a registered Metal resource", ra);
+            }
+        }
+    }
+    char reason[192] = "";
+    const Eu4Status status = gfx_set_vertex_buffers(
+        static_cast<void *const *>(handle), buffers, n, first_slot, offsets, strides,
+        reason, sizeof reason);
+    if (status != EU4_OK) {
+        stop_ex(status == EU4_UNSUPPORTED ? StopKind::Boundary : StopKind::Invariant,
+                rva, "_GfxSetVertexBuffers",
+                reason[0] ? reason : "vertex binding refused", ra);
+    }
+}
+
 void wrapper_set_viewport(void *handle, const void *rectangle) {
     constexpr uint64_t rva = 0x15ea4f8;
     const void *ra = __builtin_return_address(0);
@@ -1791,7 +1845,6 @@ __attribute__((used)) static const struct {
     X(guard_set_shader, 0x15ebbb0, "_GfxSetShader", 6, kPrologue6, StopKind::Boundary)               \
     X(guard_update_vb, 0x15ebd81, "_GfxUpdateVertexBuffer", 6, kPrologue6, StopKind::Boundary)       \
     X(guard_update_vb_multi, 0x15ebe5f, "_GfxUpdateVertexBufferMultiple", 6, kPrologue6, StopKind::Boundary) \
-    X(guard_set_vbs, 0x15ebf41, "_GfxSetVertexBuffers", 6, kPrologue6, StopKind::Boundary)           \
     X(guard_create_ib, 0x15ec154, "_GfxCreateIndexBuffer", 6, kPrologue6, StopKind::Boundary)        \
     X(guard_destroy_ib, 0x15ec1e6, "_GfxDestroyIndexBuffer", 5, kDestroyIB5, StopKind::Boundary)     \
     X(guard_update_ib, 0x15ec23c, "_GfxUpdateIndexBuffer", 6, kPrologue6R14, StopKind::Boundary)     \
@@ -1898,6 +1951,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ecf12, "_GfxCreateSampler", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_sampler)},
         {0x15ebcb3, "_GfxCreateVertexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_vertex_buffer)},
         {0x15ebd4c, "_GfxDestroyVertexBuffer", 5, kDestroyVB5, 0, "replacement", "replacement", FN_PTR(wrapper_destroy_vertex_buffer)},
+        {0x15ebf41, "_GfxSetVertexBuffers", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_vertex_buffers)},
         {0x15ed004, "_GfxSetRenderTarget", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_render_target)},
         {0x15ea42c, "_GfxShutdown", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_shutdown)},
         {0x15ea46b, "_GfxReset", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_reset)},

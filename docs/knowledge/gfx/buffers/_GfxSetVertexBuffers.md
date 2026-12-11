@@ -6,37 +6,142 @@ instruction_count: 125
 source_batch: `gfx-batch-00044.zip`
 static_status: `success`
 decomp_status: `success`
-semantic_status: `partial`
+semantic_status: `verified-selected-domain`
 migration_role: `replace-metal`
 
 ## ABI
 
-The sealed decompilation offers a C signature. That signature is `inferred`. This dossier does not re-prove System V register assignment, except where a linked contract already did.
+Recovered from the pinned image bytes (SHA-256 `b3d38876…141d`), not from the
+inferred decompiler signature. System V x86-64, six argument positions; the
+function reads all six.
 
-## Fields
+| Register | Width | Role |
+| --- | --- | --- |
+| `RDI` | 64 | handle: `master = *RDI`. The engine passes the master object, whose first field is its self-pointer, so `RDI == master == *RDI` in the authentic path. |
+| `ESI` | 32, signed | number of buffers. Stored as a dword at entry (`0x15ebf64`) and compared against zero (`0x15ebfae`); a nonzero negative value is not caught and produces a huge loop extent. |
+| `RDX` | 64 | pointer to the buffer-pointer array (`void *buffers[]`), indexed `[RDX + 8*i]`. |
+| `ECX` | 32 | starting vertex slot, zero-extended (`0x15ebf5d`), incremented per input. |
+| `R8` | 64 | optional per-input byte-offset array (`uint32_t[]`), indexed `[R8 + 4*i]`; null means zero. |
+| `R9` | 64 | optional per-input stride array (`uint32_t[]`), indexed `[R9 + 4*i]`; null means the buffer header's first dword. |
 
-Offsets named in Behavior are displacements on the object that function uses. A matching displacement in another function is not an alias. Decompiler field names are `inferred`.
+The authentic loading-screen invocation (`dsh-trace-jdhry6u6`, caller
+`CEU3Graphics::ShowBasicLoadText`, return `0x0edfc83`) records
+`rsi = 1`, `rdx = buffer-array pointer`, `rcx = 0`, `r8 = 0`, `r9 = 0`.
+Offset and stride therefore come from the buffer header; the start slot is 0.
 
-## Dependencies
+Return register: the body leaves incidental values in `RAX` (`[master+0x70]`,
+the last header count or stride) and restores the callee-saved registers. No
+audited caller consumes it; it is a recorded outcome, not a declared return.
 
-Non-logging calls, in first-seen order: `indirect`.
-Indirect call instructions in the body: 2. An indirect site is not a resolved callee.
+## Behavior, from the instructions
 
-## Uncertainties
+Entry (`0x15ebf41`–`0x15ebfac`) — current-shader attribute-array disable:
 
-- Replacing this function also means replacing the GL or SDL-GL effect it performs. A CPU-side store that feeds that effect is not optional.
-- Runtime execution of every branch is `unknown` unless a record is named below.
+1. `r14 = [master + 0x70]` (current shader header). If null, skip.
+2. `n = [r14 + 0x18]` (attribute-record count). If `n <= 0`, skip.
+3. `records = [r14 + 0x10]`; for record index `i = n-1 … 0`, call
+   `glewDisableVertexAttribArrayARB([records + 0x0c + 0x28*i])` through the
+   GLEW pointer at `0x102253678`. The walk is backwards, record stride `0x28`,
+   location field at `+0x0c`.
 
-## Behavior
+Binding loop (`0x15ebfae`–`0x15ec103`), one iteration per input:
 
-- `static-verified`: 125 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First call in the body is `indirect` at instruction `0x00000000015ebf9d`. Non-logging calls, in first-seen order: `indirect`.
-- `static-verified`: For each supplied buffer with a nonzero GL name, the stores
-  at `0x15ec0c7`, `0x15ec0d3` and `0x15ec0dc` write the slot pointer at
-  master `+0x130`, bound byte offset at `+0x150` and stride at `+0x160`.
-  The offset comes from the optional `r8` array or zero. The stride comes
-  from the optional `r9` array or the buffer header's first dword. Slot 0
-  also writes the header's count to `+0x64` and the selected stride to
-  `+0x6c`. The setter disables the current shader's arrays and sets the
-  attribute dirty byte at `+0x170`. A null buffer logs once. The draw helper
-  consumes the fields as detailed in the [first-draw ABI](../e0a-draw-abi.md#vertex-layout-and-effective-buffer).
-- `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
+1. `buffer = buffers[i]`.
+2. If `buffer == nullptr`: log once (static `bOutputError`), store nothing, and
+   **still advance the slot**. This is the only log in the body.
+3. `offset = offsets != nullptr ? offsets[i] : 0`.
+4. If `[buffer + 0x08] == 0` (an unallocated GL buffer name): store nothing and
+   advance the slot. This is a GL identity rule, not a general "invalid
+   resource" rule.
+5. `stride = strides != nullptr ? strides[i] : [buffer + 0x00]`.
+6. Store, in this order:
+   - `[master + 0x130 + 8*slot] = buffer`
+   - `[master + 0x150 + 4*slot] = offset`
+   - `[master + 0x160 + 4*slot] = stride`
+7. If `slot == 0`: `[master + 0x64] = [buffer + 0x04]` (vertex count) and
+   `[master + 0x6c] = stride` (selected stride).
+
+Exit (`0x15ec103`): `[master + 0x170] = 1` **unconditionally**, including a
+zero-count call and every refusal-free path, then return.
+
+Consequences established by the instruction listing:
+
+- The offset and stride arrays are indexed by **input position**, not by master
+  slot.
+- Unchanged slots are untouched; only the four-slot master arrays are written.
+- The slot-0 count and selected-stride writes happen only when `slot == 0`, and
+  only when that input actually stores a binding. A null or zero-name input at
+  position 0 leaves `+0x64`/`+0x6c` unchanged.
+- A null or zero-name input still consumes its slot.
+- The body performs no bounds check on `first_slot + count`; the master layout
+  has four slots (`0x130`/`0x150`/`0x160` arrays of 4 × 8/4/4 bytes ending at
+  `0x170`). The reconstruction admits `first_slot + count <= 4` and refuses
+  outside it before any write.
+
+## Buffer header
+
+Both backends use the engine's 12-byte vertex-buffer header:
+
+| Offset | Width | Meaning |
+| --- | --- | --- |
+| `+0x00` | 32 | stride |
+| `+0x04` | 32 | vertex count |
+| `+0x08` | 32 | backend-specific identity |
+
+Original: `+0x08` is the GL buffer name and zero is not an allocated buffer.
+Exclusive Metal: `+0x08` is the canonical `MTLBuffer` table index and **index
+zero is valid**. The reconstruction therefore never applies the original GL
+zero-name skip on Metal; the Metal adapter's buffer registry
+(`eu4_live_metal_lookup_buffer`) is the identity authority.
+
+## GL effects
+
+The only original GL calls are the backwards
+`glDisableVertexAttribArrayARB` walk over the current shader's attribute
+records. The body binds no GL buffer, uploads no data and submits no draw.
+`_GfxSetVertexBuffers` does not make GL array-buffer binding current; the draw
+helper (`0x15ea970`) performs `glBindBuffer`/`glVertexAttribPointer` later.
+
+The reconstructed G replacement preserves the walk exactly. Whether a shader
+is bound at `master + 0x70` during the authentic loading-screen invocation is
+not observed by `dsh-trace-jdhry6u6` (only `rdi`–`r9` and the caller frame were
+captured); the implementation is faithful for both null and non-null shader
+state and does not assume either.
+
+The reconstructed Metal replacement performs no GL work: the Metal binding
+model has no per-attribute array state, and the shared dirty byte `+0x170` is
+the state the reconstructed draw seam consumes.
+
+## Observed selected input domain
+
+- count `1`, start slot `0`, buffer non-null, both optional arrays null.
+- The earlier fullscreen-draw record (`0xed7b8b`, count 1, start slot 0, both
+  arrays null) has the same shape but a different buffer; argument equality is
+  not assumed across callers.
+
+## Reconstruction ownership
+
+| Responsibility | Owner |
+| --- | --- |
+| ABI and master-state semantics | `renderer/engine/gfx_draw.{hpp,cpp}` (`gfx_set_vertex_buffers`) |
+| G live replacement, GL array disable | `renderer/live/eu4_gl_live.cpp` |
+| M live replacement, registry validation | `renderer/live/eu4_metal_live.mm` |
+| Master layout constants | `renderer/engine/gfx_draw.hpp` |
+| Downstream consumption | existing `gfx_draw_prepare()` / `gfx_draw_commit_state()` |
+
+The supported domain is the four-slot master, `first_slot + count <= 4`,
+`count >= 0`, readable buffer headers and optional arrays, and (Metal) buffers
+registered by the reconstructed creation path. Negative counts, out-of-range
+slots, unreadable inputs and unregistered Metal identities are refused, not
+silently accepted. Undefined buffer contents remain undefined: binding a
+buffer created from a null payload does not establish its contents.
+
+## Remaining uncertainties
+
+- The authentic `master + 0x70` shader state during the loading-screen call is
+  unobserved (the register-only trace cannot show it).
+- The authentic Metal continuation past this setter is unrun; the expected
+  next guard is `_GfxSetPrimitiveType` (`0x15ea76f`), not assumed.
+- The trusted Metal trace admission still names only
+  `_GfxCreateDepthStencilState`; observing this replacement after the clear
+  needs an approved minimal extension of the existing after-clear route.

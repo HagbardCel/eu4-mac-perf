@@ -30,6 +30,7 @@ extern "C" void eu4_observed_draw_arrays(GLenum mode, GLint first,
 #include "metal/backend.h"
 #include "workload.h"
 #include "engine/gfx_draw.hpp"
+#include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_set_constant_buffer.hpp"
 #include "../validation/lifecycle_fixture.h"
 
@@ -1524,6 +1525,113 @@ static int run_engine_draw_unit(NSString *output) {
                guarded.tail[1] == 0x5A5A5A5A5A5A5A5AULL;
     };
     const void *mh = f.master_handle;
+
+    /* `_GfxSetVertexBuffers`: the shared setter produces the slot-0 master state the
+       draw seam consumes. The pinned lifecycle fixture keeps its own literal state. */
+    struct VbHeader { uint32_t stride, count, identity; };
+    static_assert(sizeof(VbHeader) == kGfxVertexBufferHeaderSize);
+    auto master_value = [&](const void *base, size_t off) {
+        const void *value = nullptr;
+        memcpy(&value, static_cast<const uint8_t *>(base) + off, sizeof value);
+        return value;
+    };
+    auto master_u32 = [&](const void *base, size_t off) {
+        uint32_t value = 0;
+        memcpy(&value, static_cast<const uint8_t *>(base) + off, sizeof value);
+        return value;
+    };
+    {
+        Eu4EngineFixture::Master m = f.master;
+        const uint32_t sentinel = 0xA5A5A5A5u;
+        memcpy(reinterpret_cast<uint8_t *>(&m) + kGfxDrawCountOffset, &sentinel, 4);
+        memcpy(reinterpret_cast<uint8_t *>(&m) + kGfxVertexSelectedStrideOffset, &sentinel, 4);
+        VbHeader header = {32u, 4u, 5u};
+        const void *buffers[1] = {&header};
+        const uint32_t offset = 16u;
+        void *handle = &m;
+        check(gfx_set_vertex_buffers(&handle, buffers, 1u, 0u, &offset, nullptr, reason,
+                                     sizeof reason) == EU4_OK &&
+                  master_value(&m, kGfxDrawVertexBuffer0Offset) == &header &&
+                  master_u32(&m, kGfxDrawVertexOffset0Offset) == 16u &&
+                  master_u32(&m, kGfxDrawVertexStride0Offset) == 32u &&
+                  master_u32(&m, kGfxDrawCountOffset) == 4u &&
+                  master_u32(&m, kGfxVertexSelectedStrideOffset) == 32u &&
+                  reinterpret_cast<const uint8_t *>(&m)[kGfxDrawVertexDirtyOffset] == 1u,
+              "the setter did not store the slot-0 master binding");
+
+        GfxDrawInputs in = f.inputs;
+        in.master = &m;
+        in.vertex_buffer = &header;
+        in.vertex_buffer_index = 0u;
+        check(gfx_draw_prepare(&handle, 0, 0, &in, &f.retained, &guarded.scratch,
+                               &f.prepared, reason, sizeof reason) == EU4_OK &&
+                  f.prepared.has_operation &&
+                  f.prepared.operation.value.draw.attributes[0].stride == 32 &&
+                  f.prepared.operation.value.draw.attributes[0].offset == 20 &&
+                  f.prepared.operation.value.draw.attributes[0].buffer_index == 0u,
+              "draw preparation did not consume setter-produced state");
+    }
+
+    /* Input-position indexing, header-stride fallback and slot-0 isolation. */
+    {
+        VbHeader h1 = {16u, 3u, 7u}, h2 = {24u, 5u, 8u};
+        uint8_t copy[sizeof(f.master)];
+        memcpy(copy, &f.master, sizeof copy);
+        const void *buffers[2] = {&h1, &h2};
+        const uint32_t offsets[2] = {4u, 8u};
+        void *handle = copy;
+        check(gfx_set_vertex_buffers(&handle, buffers, 2u, 1u, offsets, nullptr, reason,
+                                     sizeof reason) == EU4_OK &&
+                  master_value(copy, kGfxDrawVertexBuffer0Offset + 8u) == &h1 &&
+                  master_u32(copy, kGfxDrawVertexOffset0Offset + 4u) == 4u &&
+                  master_u32(copy, kGfxDrawVertexStride0Offset + 4u) == 16u &&
+                  master_value(copy, kGfxDrawVertexBuffer0Offset + 16u) == &h2 &&
+                  master_u32(copy, kGfxDrawVertexOffset0Offset + 8u) == 8u &&
+                  master_u32(copy, kGfxDrawVertexStride0Offset + 8u) == 24u &&
+                  master_u32(copy, kGfxDrawCountOffset) == 4u &&
+                  master_u32(copy, kGfxVertexSelectedStrideOffset) ==
+                      master_u32(&f.master, kGfxVertexSelectedStrideOffset) &&
+                  reinterpret_cast<const uint8_t *>(copy)[kGfxDrawVertexDirtyOffset] == 1u,
+              "nonzero start slot changed slot-0 state or indexed by slot");
+    }
+
+    /* A null binding advances the slot without storing; the explicit stride array wins. */
+    {
+        VbHeader h1 = {16u, 3u, 7u};
+        uint8_t copy[sizeof(f.master)];
+        memcpy(copy, &f.master, sizeof copy);
+        const void *buffers[2] = {nullptr, &h1};
+        const uint32_t offsets[2] = {1u, 2u}, strides[2] = {9u, 10u};
+        void *handle = copy;
+        check(gfx_set_vertex_buffers(&handle, buffers, 2u, 0u, offsets, strides, reason,
+                                     sizeof reason) == EU4_OK &&
+                  master_u32(copy, kGfxDrawCountOffset) == 4u &&
+                  master_u32(copy, kGfxVertexSelectedStrideOffset) ==
+                      master_u32(&f.master, kGfxVertexSelectedStrideOffset) &&
+                  master_value(copy, kGfxDrawVertexBuffer0Offset + 8u) == &h1 &&
+                  master_u32(copy, kGfxDrawVertexOffset0Offset + 4u) == 2u &&
+                  master_u32(copy, kGfxDrawVertexStride0Offset + 4u) == 10u,
+              "null binding advanced incorrectly or stride array was ignored");
+    }
+
+    /* Refusal happens before any write; a zero-count call only sets the dirty byte. */
+    {
+        uint8_t copy[sizeof(f.master)];
+        memcpy(copy, &f.master, sizeof copy);
+        const void *buffers[2] = {&copy, &copy};
+        void *handle = copy;
+        check(gfx_set_vertex_buffers(&handle, buffers, 2u, 3u, nullptr, nullptr, reason,
+                                     sizeof reason) == EU4_UNSUPPORTED &&
+                  memcmp(copy, &f.master, sizeof copy) == 0,
+              "out-of-range slot range mutated the master before refusal");
+
+        reinterpret_cast<uint8_t *>(copy)[kGfxDrawVertexDirtyOffset] = 0u;
+        check(gfx_set_vertex_buffers(&handle, nullptr, 0u, 9u, nullptr, nullptr, reason,
+                                     sizeof reason) == EU4_OK &&
+                  reinterpret_cast<const uint8_t *>(copy)[kGfxDrawVertexDirtyOffset] == 1u &&
+                  memcmp(copy, &f.master, kGfxDrawVertexDirtyOffset) == 0,
+              "zero-count setter changed state other than the dirty byte");
+    }
     auto prep = [&](const void *const *h, int32_t c, int32_t first,
                     const GfxDrawInputs *in, const GfxRetainedUniforms *ret) {
         return gfx_draw_prepare(h, c, first, in, ret, &guarded.scratch,
