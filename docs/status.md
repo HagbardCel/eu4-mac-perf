@@ -57,10 +57,10 @@ operator approval. No rendering equivalence is claimed.
 
 ## A4.1b corrected clear and bounded Metal continuation (2026-12-11)
 
-Implementation `2764d127` on the merged `redevelopment` baseline `334d8213`;
-census **50,622** (+392 net: +15 scientific, +105 enabling, +272 tests and
-controls). The corrective pass resolves the R01–R09 and S01–S05 review
-findings. The
+Implementation `dae0b08f` on the merged `redevelopment` baseline `334d8213`;
+census **50,591** (+361 net: +15 scientific, +94 enabling, +252 tests and
+controls). The corrective pass resolves the R01–R09, S01–S05 and T01–T06
+review findings. The
 accepted research is
 [A4.1a](#a41a-authentic-frontier-research-2026-12-11).
 
@@ -68,15 +68,16 @@ accepted research is
 the corrective work order are recorded in
 [knowledge/a4.1b-implementation-authorization.md](knowledge/a4.1b-implementation-authorization.md).
 
-**Budget status.** The measured growth is **+292** over the preferred +100,
-**+262** over the target maximum +130 and **+192** over the +200 ceiling. The
-corrective implementation consolidation removed **41** lines (explicit-colour
-copying deferred, duplicate acceptance branch, adapter field, native refusal
-mode, endpoint pixel checks); the required negative-control matrix added
-**77**. The earlier +178 implementation left only 22 lines of headroom, so the
-required controls cannot fit under +200 without removing coverage. Explicit
-operator approval for the excess, or a bounded decision to descope controls,
-is outstanding; the PR is not ready to merge until it is recorded.
+**Budget status.** The measured growth is **+261** over the preferred +100,
+**+231** over the target maximum +130 and **+161** over the +200 ceiling. The
+S01–S06 consolidation removed **41** lines; the required controls added **69**,
+for **+28** over the +364 candidate. The T01–T06 pass then removed **31** more
+(the shadowed duplicate test, the duplicated configuration rules, and the
+redundant native report publication/assertions). The earlier +178
+implementation left only 22 lines of headroom, so the required control matrix
+still cannot fit under +200 without removing coverage. Explicit operator
+approval for the excess, or a bounded decision to descope controls, is
+outstanding; the PR is not ready to merge until it is recorded.
 
 **Correction.** `gfx_clear_translate()` now uses the pinned null-colour
 default `(0,0,0,1)`; the supported domain continues to refuse a non-null
@@ -119,7 +120,14 @@ slot-0 draw consumption; the draw remains guarded.
 retained but not applicable: their pre-corrective prepared-index bindings fail
 independently before the colour check, so their digests are not excepted.
 
-**Controls.** Native x86-64 263 checks / 0 failures and arm64 259 / 0,
+**T01–T06 corrections.** The shadowed duplicate historical-exception test was
+deleted; terminal events before initialization are rejected; RVA comparisons
+require strict integers; `_metal_config_problems()` derives the expected
+configuration through `_metal_live_config()` instead of duplicating its rules;
+the redundant native report publication and duplicated outcome assertions were
+removed; the census arithmetic is corrected.
+
+**Controls.** Native x86-64 264 checks / 0 failures and arm64 260 / 0,
 including the corrected checkpoint, the clear-then-guard continuation, the
 pre-clear resource lifecycle, the bounded null-colour default and the
 non-null-colour refusal. The full Python suite ran 206 tests with 24 skips and
@@ -127,10 +135,10 @@ non-null-colour refusal. The full Python suite ran 206 tests with 24 skips and
 configuration-binding and checkpoint-only historical-exception controls.
 
 **Independent qualification.** The approved validator `951c4e45` at candidate
-`2764d127` returned `pass`, `independent: true`, `focused: false`, all 14
+`dae0b08f` returned `pass`, `independent: true`, `focused: false`, all 14
 mandatory cases `exact`. Receipt:
-`$EU4_EVIDENCE_ROOT/qualification/a4.1b-2764d127/qualification.json`
-(SHA-256 `a0b641e0…`). The receipt covers the existing approved regression
+`$EU4_EVIDENCE_ROOT/qualification/a4.1b-dae0b08f/qualification.json`
+(SHA-256 `PENDING`). The receipt covers the existing approved regression
 corpus; it does not independently qualify the new live continuation mechanism.
 
 **Next frontier.** The next load-bearing capability is `_GfxSetVertexBuffers`
