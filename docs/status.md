@@ -223,11 +223,12 @@ share one count/slot predicate and one readable-range/binding-input probe;
 unreadable handles, masters, arrays, headers and shader records are refused
 before any effect. The GL library again installs only the qualified depth-state
 replacement, so the setter remains candidate functionality behind the future
-approved trace extension. The retained native test buffer is destroyed through
-the existing destroy wrapper, and the clear control now requires exactly one
-canonical operation (the setter adds none; the buffer destroy happens after
-the report). The dossier keeps `partial` status, corrects the implementation
-owner and no longer claims the buffer-array element was observed.
+approved trace extension. The V-pass clear control temporarily required exactly
+one canonical operation; the W-pass below restores the earlier ordinary-
+checkpoint lifecycle (create/destroy/clear) and keeps the one-operation
+assertion only for the continuation. The dossier keeps `partial` status,
+corrects the implementation owner and no longer claims the buffer-array element
+was observed.
 
 **Focused pass (W01–W05).** The ordinary checkpoint control again creates
 and destroys a vertex buffer before the clear (two canonical operations); the
@@ -238,9 +239,11 @@ semantic case now checks the dirty byte and the zero-count case compares the
 complete master state. The shader-layout literals in
 `decode_attribute_layout()` now use the setter module's constants. Zero-count
 effects, the omitted null-buffer log and the enabling-budget classification
-are corrected. The next authentic observation configuration and its two
-missing observer capabilities are specified in the
-[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#next-authentic-observation-proposed-not-run).
+are corrected. The next authentic observation configuration is specified in the
+[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#next-authentic-observation-proposed-not-run);
+it uses the observer's existing retained-entry-address behavior and needs no
+trusted change. Nested shader/GL-call observation remains conditional on the
+result.
 
 **Controls.** Native semantic controls cover slot-0 stores with pre-state
 sentinels, input-position indexing, header-stride fallback, null-binding slot

@@ -168,7 +168,7 @@ struct EngineAttribute {
 struct EngineAttributeLayout {
     EngineAttribute records[kEngineAttributeCap] = {};
     size_t count = 0;
-    uint8_t raw[kEngineAttributeCap * 0x28] = {};
+    uint8_t raw[kEngineAttributeCap * eu4::re::gfx::kGfxShaderAttributeStride] = {};
     char canonical_sha256[65] = "";
 };
 
