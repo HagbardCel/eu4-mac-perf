@@ -1402,6 +1402,10 @@ void control_first_engine_clear_checkpoint() {
         check(buffer == nullptr ||
                   read_u32(buffer, kGfxVertexBufferIdentityOffset) == 0u,
               c, "the first registered vertex buffer must carry canonical index 0");
+        if (!continuation && buffer != nullptr) {
+            reinterpret_cast<void (*)(void *)>(destroy_vb->wrapper)(buffer);
+            buffer = nullptr;
+        }
         auto bind_vertex_buffer = [&](void **list) {
             reinterpret_cast<void (*)(void *, int32_t, void *const *, uint32_t,
                                       const uint32_t *, const uint32_t *)>(
@@ -1420,6 +1424,18 @@ void control_first_engine_clear_checkpoint() {
                       [refused[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
                       [refused[@"boundary"] isEqual:@"_GfxSetVertexBuffers"],
                   c, "an unregistered Metal vertex buffer was not refused");
+            NSDictionary *unreadable = catch_stop(true, true, true, report_path, [&] {
+                eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                          (__bridge void *)layer);
+                reinterpret_cast<void (*)(void *, int32_t, void *const *, uint32_t,
+                                          const uint32_t *, const uint32_t *)>(
+                    setter->wrapper)(reinterpret_cast<void *>(0x100), 1, nullptr, 0,
+                                     nullptr, nullptr);
+            });
+            check(unreadable != nil &&
+                      [unreadable[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
+                      [unreadable[@"boundary"] isEqual:@"_GfxSetVertexBuffers"],
+                  c, "an unreadable engine handle was not refused");
         }
         auto run_clear = [&](const float *colour) {
             auto begin_scene = reinterpret_cast<int (*)(void *)>(begin->wrapper);
@@ -1451,8 +1467,10 @@ void control_first_engine_clear_checkpoint() {
         });
         check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
                   [report[@"checkpoint_reached"] boolValue] &&
-                  [report[@"ops_executed"] longLongValue] == 1,
-              c, "the clear did not retain its single-operation checkpoint");
+                  [report[@"ops_executed"] longLongValue] == (continuation ? 1 : 2),
+              c, continuation
+                     ? "the setter added a canonical operation after the clear"
+                     : "the clear did not retain its ordered pre-clear operation");
         if (continuation) {
             check([report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
                       [report[@"boundary"] isEqual:@"_GfxSetPrimitiveType"],

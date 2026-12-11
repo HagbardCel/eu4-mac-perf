@@ -15,25 +15,30 @@ baseline `cc6e240c2a0bcc567dda3be07910b45dafce45f9`, reproduced with the
 [census script](#reproducing-the-census). The baseline column reproduces the
 recorded **50,583**.
 
-| Responsibility | Baseline `cc6e240c` | Corrected candidate | Net |
+| Responsibility | Baseline `cc6e240c` | Focused candidate | Net |
 | --- | ---: | ---: | ---: |
-| Shared engine semantics and ABI (engine) | 1,662 | 1,780 | +118 |
-| G/M live adapters and patch integration (live) | 3,696 | 3,858 | +162 |
-| Incremental native/Python controls (qualification + tests) | 20,038 | 20,184 | +146 |
+| Shared engine semantics and ABI (engine) | 1,662 | 1,785 | +123 |
+| G/M live adapters and patch integration (live) | 3,696 | 3,867 | +171 |
+| Incremental native/Python controls (qualification + tests) | 20,038 | 20,204 | +166 |
 | Build and configuration | 236 | 240 | +4 |
 | Other responsibilities | 24,951 | 24,951 | 0 |
-| **Total** | **50,583** | **51,013** | **+430** |
+| **Total** | **50,583** | **51,047** | **+464** |
 
-Added / removed: **+507 / −77** raw lines. The removals are the superseded Metal
+Added / removed: **+545 / −81** raw lines. The removals are the superseded Metal
 guard row, the previous continuation-guard invocation and the moved readable-range
 implementation. The additions are the new semantic module, the shared
 readable-range/binding-input probe, the Metal and GL live replacements, the
 native setter and continuation controls, and the build wiring. The correction
-pass added pre-effect validation and shader-record checking, and removed the
-standalone GL activation; net versus the reviewed head is +10, not the
-requested reduction. The core growth remains outside the work order's envelope
-(80–195 preferred, 250 review threshold) and above the +200 net enabling
-threshold. A bounded operator decision is required before merge.
+pass added pre-effect validation and shader-record checking and removed the
+standalone GL activation; the focused pass restored the ordered pre-clear
+resource control, added an unreadable-handle refusal and deduplicated the
+shader-layout literals, so the candidate is +34 over the reviewed head. No
+requested reduction was achieved. The core growth remains outside the work order's envelope
+(80–195 preferred, 250 review threshold) and increases the approved domain
+budget. On the stated classification, live adapters plus build wiring are
++175, so the change does not exceed the separate +200 net enabling threshold;
+engine semantics and controls are scientific/test code. A bounded operator
+decision is required before merge.
 
 ### Historical Phase B boundary
 

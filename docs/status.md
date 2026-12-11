@@ -209,9 +209,12 @@ qualification provenance.
 4`, unreadable handles/masters/arrays/headers/shader records, and Metal
 buffers not registered by the reconstructed creation path are refused before
 any write (Metal: guarded boundary; GL: deterministic `_Exit(3)` refusal).
-A zero-count call is admitted with any start slot and only sets the dirty byte,
-matching the original. Uninitialized buffer contents remain unestablished;
-binding does not create them.
+A zero-count call is admitted with any start slot: it performs no slot stores
+and sets the dirty byte, while the G replacement still performs the applicable
+current-shader attribute-disable walk (the original examines the count after
+that walk). The original's one-shot null-buffer log is intentionally not
+reproduced; no consequential effect is established. Uninitialized buffer
+contents remain unestablished; binding does not create them.
 
 **Correction pass (review V01–V07).** The GL replacement now validates and
 performs the attribute-disable walk *before* the shared state store, using
@@ -226,19 +229,33 @@ canonical operation (the setter adds none; the buffer destroy happens after
 the report). The dossier keeps `partial` status, corrects the implementation
 owner and no longer claims the buffer-array element was observed.
 
+**Focused pass (W01–W05).** The ordinary checkpoint control again creates
+and destroys a vertex buffer before the clear (two canonical operations); the
+continuation keeps the registered buffer for the setter and destroys it after
+the report, with one canonical clear operation proving the setter adds none.
+One unreadable-handle refusal exercises the new admission path; every admitted
+semantic case now checks the dirty byte and the zero-count case compares the
+complete master state. The shader-layout literals in
+`decode_attribute_layout()` now use the setter module's constants. Zero-count
+effects, the omitted null-buffer log and the enabling-budget classification
+are corrected. The next authentic observation configuration and its two
+missing observer capabilities are specified in the
+[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#next-authentic-observation-proposed-not-run).
+
 **Controls.** Native semantic controls cover slot-0 stores with pre-state
 sentinels, input-position indexing, header-stride fallback, null-binding slot
-advance, refusal before mutation, the dirty-only zero-count call, and
+advance, refusal before mutation, the zero-count call (dirty only, no slot
+stores), and
 `gfx_draw_prepare()` consuming setter-produced state. The Metal live control
 covers a registered buffer with canonical index 0, the stored master binding,
 unregistered-resource refusal and continuation to the next guard. ARM64
-`eu4-live-host` 263 checks / 0 failures; x86-64 267 / 0. The full maintained
+`eu4-live-host` 264 checks / 0 failures; x86-64 268 / 0. The full maintained
 Python suite ran 206 tests with 4 skips and 0 failures. Cold verification of
 the retained A4.1b acquisitions still reports `accepted_continuation`
 (`dsh-metal-bk73ccxq`) and `accepted_checkpoint` (`dsh-metal-lomln42l`).
 A deliberate defect that omitted the slot-0 vertex-count store was detected
 by the native development control (exit 4), not by an authentic O/G/M
-comparator; restoring the clean source reproduced SHA-256 `bb6b1b99…1df66`
+comparator; restoring the clean source reproduced SHA-256 `0c4e3a96…becb0`
 byte-for-byte and the control passed again. No defective source was committed.
 The retained native buffer is destroyed through the existing
 `_GfxDestroyVertexBuffer` wrapper before test-runtime teardown.
@@ -259,17 +276,18 @@ observation: the trusted `metal-live` trace admission still names only
 `_GfxCreateDepthStencilState`, and no after-clear continuation was authorized.
 The authentic next guard remains unobserved.
 
-**Budget.** Census **51,013** maintained LOC, **+430** over the baseline:
-shared engine semantics and ABI +118, G/M live integration +162, native and
-Python controls +146, build wiring +4 (raw +507/−77). The correction pass
-added the pre-effect input validation, the shared readable-range probe and the
-shader-record checks, and removed the standalone GL activation and redundant
-control scaffolding; net versus the reviewed head is +10, not the requested
-reduction. This still exceeds the core envelope (80–195 preferred, 250 review
-threshold) and the +200 net enabling threshold. The growth is the semantic
-module, both live adapters and the required controls; no speculative
-infrastructure was added. A bounded operator decision on the overrun is
-required before merge.
+**Budget.** Census **51,047** maintained LOC, **+464** over the baseline:
+shared engine semantics and ABI +123, G/M live integration +171, native and
+Python controls +166, build wiring +4 (raw +545/−81). The focused pass
+restored the pre-clear ordered-resource control, added one unreadable-handle
+refusal and deduplicated the shader-layout literals; these added 34 lines
+while the reviewed head was +430. No requested reduction was achieved. This exceeds the core envelope (80–195 preferred, 250 review threshold) and
+increases the approved domain budget. On the stated classification the live
+adapters plus build wiring are +175, so the change does **not** exceed the
+separate +200 net enabling threshold; the engine semantics and controls are
+scientific/test code. The growth is the semantic module, both live adapters
+and the required controls; no speculative infrastructure was added. A bounded
+operator decision on the overrun is required before merge.
 
 **Limitations.** The authentic `master + 0x70` shader state during the
 loading-screen call is unobserved (the retained trace captured registers

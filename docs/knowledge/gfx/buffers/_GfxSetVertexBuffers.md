@@ -50,7 +50,9 @@ Binding loop (`0x15ebfae`–`0x15ec103`), one iteration per input:
 
 1. `buffer = buffers[i]`.
 2. If `buffer == nullptr`: log once (static `bOutputError`), store nothing, and
-   **still advance the slot**. This is the only log in the body.
+   **still advance the slot**. This is the only log in the body; the
+   reconstruction intentionally omits it because no consequential effect is
+   established.
 3. `offset = offsets != nullptr ? offsets[i] : 0`.
 4. If `[buffer + 0x08] == 0` (an unallocated GL buffer name): store nothing and
    advance the slot. This is a GL identity rule, not a general "invalid
@@ -75,6 +77,10 @@ Consequences established by the instruction listing:
   only when that input actually stores a binding. A null or zero-name input at
   position 0 leaves `+0x64`/`+0x6c` unchanged.
 - A null or zero-name input still consumes its slot.
+- A zero-count call performs no vertex-slot stores and sets `+0x170`; it does
+  **not** suppress the current-shader attribute-disable walk, which the
+  original performs before the count is examined and the G replacement
+  reproduces.
 - The body performs no bounds check on `first_slot + count`; the master layout
   has four slots (`0x130`/`0x150`/`0x160` arrays of 4 × 8/4/4 bytes ending at
   `0x170`). The reconstruction admits a zero count with any start slot (the
@@ -159,3 +165,75 @@ buffer created from a null payload does not establish its contents.
   selects it explicitly.
 - The existing 14-case qualification corpus does not include this setter; a
   passing corpus is not independent qualification of it.
+
+## Next authentic observation (proposed, not run)
+
+The retained `dsh-trace-jdhry6u6` record captured only `rdi`–`r9` and the
+caller frame. It does not show the buffer-array element, the buffer header, the
+master pre/post state, the current shader or the GL effect. The proposed
+original-only experiment reuses the existing `tools.trace` route; it needs no
+maintained observer change for the buffer header, but does for the master
+post-state.
+
+### Existing selector semantics (verified in `tools/trace/function_trace.py`)
+
+- Form: `NAME=SOURCE:OFFSET:SIZE[:indirect]`, optional `@exit` phase, size
+  `1..0x100000`. `SOURCE` is a register name.
+- `indirect` dereferences the register value once, then adds `OFFSET`; the
+  region is read at that address. One dereference level only.
+- Addresses are resolved separately at entry and exit. A `both` selector whose
+  source register changes between phases is rejected as an identity change;
+  there is no entry-only phase and no address retention.
+
+### Original (`gl`) observation configuration
+
+Registers: `rdi rsi rdx rcx r8 r9`.
+
+| Selector | Form | Establishes |
+| --- | --- | --- |
+| buffer element + header | `buffer=rdx:0:12:indirect` | the engine buffer pointer (`[rdx]`) and its 12-byte header (stride, count, identity) |
+| master | `master=rdi:0x64:0x110:indirect` | slot-0 count, selected stride, shader pointer (`+0x70`), target, the four slot/offset/stride arrays and the dirty byte |
+| caller frame | `caller_rbp=rbp:0:8` | caller/return correspondence |
+
+`0x110` covers `+0x64` through `+0x173`, including `+0x170`.
+
+### What the existing route cannot establish
+
+1. **Master post-state.** `rdi` is clobbered by the body (it becomes the loop
+   bound and call arguments), so re-resolving `master=rdi:...:indirect` at exit
+   addresses the wrong object and the `both` identity check rejects it. No
+   register holds the master at the return site, and the exit frame is the
+   caller frame. The smallest missing capability is an entry-resolved,
+   address-retained selector (`:fixed`) that resolves once at entry and reads
+   the same address at exit (~10–20 lines in the trace tooling; trusted change,
+   approval required). Without it, only the master **pre-state** is observable;
+   the post-state can be inferred from a second run only if the master address
+   were stable across runs, which it is not.
+2. **Shader attribute records.** The shader pointer is visible in the master
+   dump. Its header (`+0x10` record pointer, `+0x18` count) needs a second
+   dereference of `*(master+0x70)`; the existing selector applies at most one
+   dereference to the register value. The smallest addition is one chained
+   dereference level (`:indirect:indirect`, ~5–10 lines) or a second breakpoint
+   site inside the function.
+3. **Actual GL calls.** With a non-null shader and count `> 0`, the walk is
+   unconditional (the count is examined after the walk); observing the
+   individual `glDisableVertexAttribArrayARB` calls would need an interior
+   breakpoint at `0x15ebf9d` or observation of the GLEW target. For the CPU
+   contract, the shader count and the statically verified record layout
+   determine the calls.
+
+### Decision the observation settles
+
+- If `[master+0x70] == 0` during the selected invocation, no attribute-disable
+  walk occurs, and the GL-specific implementation is not required for the
+  loading-screen domain. A narrower admitted domain would then be consistent
+  with the authentic evidence.
+- If non-null with records, the walk executes and the G implementation is
+  required; the observation then also fixes the applicable record set.
+- In either case, the buffer header and master post-state settle the shared
+  CPU contract and allow the O/G/M comparison to be specified.
+
+No launch is authorized by this proposal. The observation itself adds no
+maintained LOC; the two observer changes are separately classed as trusted
+research infrastructure (approximately 15–30 LOC) and require explicit
+approval.

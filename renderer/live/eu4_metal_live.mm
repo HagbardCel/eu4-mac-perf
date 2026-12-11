@@ -1059,21 +1059,27 @@ bool copy_engine_name(const void *pointer, char *out, size_t capacity) {
  * prepared association use this exact representation. */
 bool decode_attribute_layout(const void *shader, EngineAttributeLayout *out,
                              char *reason, size_t reason_size) {
+    using namespace eu4::re::gfx;
     if (shader == nullptr || out == nullptr) return false;
     *out = EngineAttributeLayout{};
     const auto *header = static_cast<const uint8_t *>(shader);
     const void *pointer = nullptr;
     uint32_t count = 0;
-    std::memcpy(&pointer, header + 0x10, sizeof pointer);
-    std::memcpy(&count, header + 0x18, sizeof count);
+    std::memcpy(&pointer, header + kGfxShaderAttributeBaseOffset,
+                sizeof pointer);
+    std::memcpy(&count, header + kGfxShaderAttributeCountOffset,
+                sizeof count);
     if (count > kEngineAttributeCap ||
-        (count != 0 && !eu4_live_range_readable(pointer, static_cast<size_t>(count) * 0x28u))) {
+        (count != 0 && !eu4_live_range_readable(
+                               pointer, static_cast<size_t>(count) *
+                                            kGfxShaderAttributeStride))) {
         std::snprintf(reason, reason_size,
                       "the engine attribute layout is unreadable or oversized");
         return false;
     }
     out->count = count;
-    const size_t raw_size = static_cast<size_t>(count) * 0x28u;
+    const size_t raw_size =
+        static_cast<size_t>(count) * kGfxShaderAttributeStride;
     if (raw_size != 0) std::memcpy(out->raw, pointer, raw_size);
     std::string canonical;
     for (uint32_t i = 0; i < count; i++) {
@@ -1082,7 +1088,8 @@ bool decode_attribute_layout(const void *shader, EngineAttributeLayout *out,
          * checked E.0a layout record. The byte at +0x20 is the ordinary
          * divisor flag and +0x21 is normalization; the overlapping 32-bit
          * read is not an independent divisor. */
-        const auto *record = out->raw + static_cast<size_t>(i) * 0x28u;
+        const auto *record =
+            out->raw + static_cast<size_t>(i) * kGfxShaderAttributeStride;
         EngineAttribute &attribute = out->records[i];
         void *name_pointer = nullptr;
         std::memcpy(&name_pointer, record, sizeof name_pointer);
@@ -1093,7 +1100,9 @@ bool decode_attribute_layout(const void *shader, EngineAttributeLayout *out,
             return false;
         }
         std::memcpy(&attribute.index, record + 0x08, sizeof attribute.index);
-        std::memcpy(&attribute.location, record + 0x0c, sizeof attribute.location);
+        std::memcpy(&attribute.location,
+                    record + kGfxShaderAttributeLocationOffset,
+                    sizeof attribute.location);
         std::memcpy(&attribute.components, record + 0x10, sizeof attribute.components);
         std::memcpy(&attribute.gl_type, record + 0x14, sizeof attribute.gl_type);
         std::memcpy(&attribute.element_offset, record + 0x18,

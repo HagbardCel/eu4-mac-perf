@@ -34,6 +34,11 @@ inline constexpr std::size_t kGfxShaderAttributeLocationOffset = 0x0c;
 // Store each admitted binding, refresh slot 0's count/selected stride, then set the dirty
 // byte. A null buffer stores nothing but still advances the slot; optional arrays index by
 // input position. Refuses bad inputs before writing.
+//
+// Preconditions: `*handle` is a live, writable engine master with at least the dirty-byte
+// extent, and every buffer header/optional array is readable engine-owned memory. The live
+// adapters add readable-range fault guards and backend ownership checks; neither is proof of
+// object ownership or comprehensive memory safety.
 Eu4Status gfx_set_vertex_buffers(void *const *handle, const void *const *buffers,
                                  std::uint32_t count, std::uint32_t first_slot,
                                  const std::uint32_t *offsets, const std::uint32_t *strides,

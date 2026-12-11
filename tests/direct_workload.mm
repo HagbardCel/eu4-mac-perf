@@ -1594,7 +1594,8 @@ static int run_engine_draw_unit(NSString *output) {
                   ptr_at(copy, kGfxDrawVertexBuffer0Offset) ==
                       ptr_at(&f.master, kGfxDrawVertexBuffer0Offset) &&
                   u32_at(copy, kGfxDrawCountOffset) == sentinel &&
-                  u32_at(copy, kGfxVertexSelectedStrideOffset) == sentinel,
+                  u32_at(copy, kGfxVertexSelectedStrideOffset) == sentinel &&
+                  copy[kGfxDrawVertexDirtyOffset] == 1u,
               "nonzero start slot indexed by slot or changed slot 0");
     }
     {
@@ -1610,7 +1611,8 @@ static int run_engine_draw_unit(NSString *output) {
                   u32_at(copy, kGfxVertexSelectedStrideOffset) == sentinel &&
                   ptr_at(copy, kGfxDrawVertexBuffer0Offset + 8u) == &h1 &&
                   u32_at(copy, kGfxDrawVertexOffset0Offset + 4u) == 8u &&
-                  u32_at(copy, kGfxDrawVertexStride0Offset + 4u) == 10u,
+                  u32_at(copy, kGfxDrawVertexStride0Offset + 4u) == 10u &&
+                  copy[kGfxDrawVertexDirtyOffset] == 1u,
               "null binding advanced the slot or the explicit stride was ignored");
     }
     {
@@ -1623,9 +1625,9 @@ static int run_engine_draw_unit(NSString *output) {
               "out-of-range slot range mutated the master before refusal");
         binding_copy(copy);
         memcpy(before, copy, sizeof copy);
-        check(bind(copy, nullptr, 0u, 9u, nullptr, nullptr) == EU4_OK &&
-                  copy[kGfxDrawVertexDirtyOffset] == 1u &&
-                  memcmp(copy, before, kGfxDrawVertexDirtyOffset) == 0,
+        const Eu4Status zero_status = bind(copy, nullptr, 0u, 9u, nullptr, nullptr);
+        before[kGfxDrawVertexDirtyOffset] = 1u;
+        check(zero_status == EU4_OK && memcmp(copy, before, sizeof copy) == 0,
               "zero-count setter changed state other than the dirty byte");
     }
     auto prep = [&](const void *const *h, int32_t c, int32_t first,
