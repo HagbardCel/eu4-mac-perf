@@ -31,6 +31,7 @@ typedef struct Eu4MetalResources Eu4MetalResources;
 typedef struct {
     const char *checkpoint_out_dir;  /* required when the checkpoint is enabled */
     bool checkpoint_enabled;         /* first full clear of the default target */
+    bool continue_after_clear;       /* execute the selected clear, then continue */
 } Eu4LiveMetalConfig;
 
 typedef struct {

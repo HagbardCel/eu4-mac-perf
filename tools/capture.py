@@ -66,6 +66,7 @@ def _bounded(name: str, value: int, low: int, high: int) -> int:
 def prepare(out: Path | str, *, executable: Path | str | None = None,
             library: Path | str | None = None, require_target: bool = False,
             metal: bool = False, checkpoint: bool = False,
+            continue_after_clear: bool = False,
             prepared_programs: Path | str | None = None,
             **selectors: int | None) -> dict:
     destination = admit_output(out)
@@ -86,6 +87,10 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
         selection = {"initialization_only": True}
         if checkpoint:
             selection = {"checkpoint": True}
+            if continue_after_clear:
+                selection["continue"] = True
+        elif continue_after_clear:
+            raise CaptureError("continuation requires the checkpoint selection")
         destination.mkdir(parents=True, exist_ok=True)
         request = {
             "format": 1,
@@ -481,10 +486,13 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                 config.get("library_sha256") != request["library"]["sha256"] or \
                 not isinstance(config.get("report_path"), str) or not config["report_path"]:
             problems.append("metal-live-config.json is malformed or unbound to the request")
-        elif request.get("selection") == {"checkpoint": True}:
+        elif _checkpoint_selection(request.get("selection")):
             if config.get("checkpoint") is not True or \
                     config.get("checkpoint_out_dir") != str(directory):
                 problems.append("metal-live-config.json checkpoint binding differs from the request")
+            continuation = request["selection"].get("continue") is True
+            if (config.get("continue_after_clear") is True) != continuation:
+                problems.append("metal-live-config.json continuation binding differs from the request")
             prepared = request.get("prepared_programs")
             if prepared is not None and (
                     config.get("prepared_programs_dir") != prepared["directory"] or
@@ -544,10 +552,16 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             "problems": problems}
 
 
+def _checkpoint_selection(selection) -> bool:
+    return isinstance(selection, dict) and selection.get("checkpoint") is True
+
+
 def _metal_selection_ok(selection) -> bool:
     if selection == {"initialization_only": True}:
         return True
-    return selection == {"checkpoint": True}
+    return (isinstance(selection, dict) and selection.get("checkpoint") is True and
+            set(selection) <= {"checkpoint", "continue"} and
+            selection.get("continue") in (None, True))
 
 
 def _verify_request(request: dict, problems: list[str], current: bool, *,
@@ -575,7 +589,7 @@ def _verify_request(request: dict, problems: list[str], current: bool, *,
         elif not _metal_selection_ok(request.get("selection")):
             problems.append("metal-live request selection is not an admitted initialization or checkpoint selection")
         prepared = request.get("prepared_programs")
-        if prepared is not None and request.get("selection") != {"checkpoint": True}:
+        if prepared is not None and not _checkpoint_selection(request.get("selection")):
             problems.append("prepared programs require the checkpoint selection")
         if prepared is not None:
             if not isinstance(prepared, dict) or set(prepared) != {
@@ -1336,6 +1350,8 @@ def main(argv: list[str] | None = None) -> int:
                                 help="prepare a bounded exclusive-Metal launch request")
     prepare_parser.add_argument("--checkpoint", choices=("clear",),
                                 help="reach the first full default-target clear and retain its checkpoint")
+    prepare_parser.add_argument("--continue-after-clear", action="store_true",
+                                help="execute the retained clear, then continue to the next guard")
     prepare_parser.add_argument("--prepared-programs", type=Path,
                                 help="bind a prepared program index to the Metal checkpoint")
     acquire_parser = commands.add_parser("acquire", help="run a prepared request with operator bindings")
@@ -1358,6 +1374,7 @@ def main(argv: list[str] | None = None) -> int:
                              library=arguments.library, require_target=arguments.require_target,
                              metal=arguments.metal,
                              checkpoint=arguments.checkpoint is not None,
+                             continue_after_clear=arguments.continue_after_clear,
                              prepared_programs=arguments.prepared_programs,
                              **{key: getattr(arguments, key) for key in SELECTORS})
             accepted = True

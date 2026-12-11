@@ -87,7 +87,7 @@ def _checkpoint_fixture(directory: Path, *, pid: int, request_sha256: str,
                         ops_executed: int = 2, corrupt: bool = False) -> dict:
     """Write one integration-checkpoint image/witness and return report fields."""
     image_name = "checkpoint-clear.bgra"
-    image = bytes([255, 0, 0, 0] * 32)
+    image = bytes([0, 0, 0, 255] * 32)
     (directory / image_name).write_bytes(image)
     image_digest = sha256_file(directory / image_name)
     witness = {
@@ -99,7 +99,7 @@ def _checkpoint_fixture(directory: Path, *, pid: int, request_sha256: str,
                      "op_kind": "clear",
                      "target_role": "default_backbuffer",
                      "kind": "integration"},
-        "operation": {"mask": 0x4500, "color": [0, 0, 1, 0], "depth": 1,
+        "operation": {"mask": 0x4500, "color": [0, 0, 0, 1], "depth": 1,
                       "stencil": 0, "scissor": [0, 0, 8, 4]},
         "target": {"engine_ptr": None, "width": 8, "height": 4,
                    "internal_format": "0x8058", "samples": 1,
@@ -296,6 +296,21 @@ class LiveMetalTests(unittest.TestCase):
         cp_problems: list[str] = []
         capture._verify_request(cp_req, cp_problems, False)
         self.assertFalse([p for p in cp_problems if "selection" in p])
+        cont_dir = scratch / "cont"
+        cont_req = capture.prepare(cont_dir, executable=exe, library=lib, metal=True,
+                                   checkpoint=True, continue_after_clear=True)
+        self.assertEqual(cont_req["selection"], {"checkpoint": True, "continue": True})
+        cont_config = original_process._metal_live_config(
+            cont_dir / "milestone-report.json", cont_req, cont_dir)
+        self.assertIs(cont_config["checkpoint"], True)
+        self.assertIs(cont_config["continue_after_clear"], True)
+        cont_problems: list[str] = []
+        capture._verify_request(cont_req, cont_problems, False)
+        self.assertFalse([p for p in cont_problems
+                          if "selection" in p or "continuation" in p])
+        with self.assertRaisesRegex(capture.CaptureError, "continuation requires"):
+            capture.prepare(scratch / "bad-cont", executable=exe, library=lib, metal=True,
+                            continue_after_clear=True)
         with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
             capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
         with self.assertRaisesRegex(capture.CaptureError, "not runtime_environment"):
@@ -336,6 +351,38 @@ class LiveMetalTests(unittest.TestCase):
         self.assertFalse(original_process._checkpoint_evidence(
             corrupt, scratch, problems))
         self.assertIn("digest", " ".join(problems))
+
+    def test_checkpoint_corrected_semantics(self):
+        scratch = support.scratch(self, prefix="metal-clear-color-").resolve()
+        base = dict(pid=51515, request_sha256="r" * 64,
+                    executable_sha256="e" * 64, library_sha256="l" * 64)
+        report = _checkpoint_fixture(scratch, **base)
+        problems: list[str] = []
+        self.assertTrue(original_process._checkpoint_evidence(report, scratch, problems),
+                        problems)
+        # A new acquisition declaring the historical blue value is refused.
+        witness_path = scratch / report["checkpoint_witness"]
+        witness = json.loads(witness_path.read_text())
+        witness["operation"]["color"] = [0, 0, 1, 0]
+        witness_path.write_text(json.dumps(witness, sort_keys=True))
+        report["checkpoint_witness_sha256"] = sha256_file(witness_path)
+        problems = []
+        self.assertFalse(original_process._checkpoint_evidence(report, scratch, problems))
+        self.assertIn("corrected full clear", " ".join(problems))
+        # A corrected declaration with a mismatched image payload is refused.
+        report = _checkpoint_fixture(scratch, **base)
+        image_path = scratch / report["checkpoint_image"]
+        image_path.write_bytes(bytes([255, 0, 0, 0] * 32))
+        image_sha = sha256_file(image_path)
+        witness_path = scratch / report["checkpoint_witness"]
+        witness = json.loads(witness_path.read_text())
+        witness["image"]["sha256"] = image_sha
+        witness_path.write_text(json.dumps(witness, sort_keys=True))
+        report["checkpoint_image_sha256"] = image_sha
+        report["checkpoint_witness_sha256"] = sha256_file(witness_path)
+        problems = []
+        self.assertFalse(original_process._checkpoint_evidence(report, scratch, problems))
+        self.assertIn("uniform clear colour", " ".join(problems))
 
     def _run_metal_mock(self, name: str, payload: dict | None, *, placed: bool = True,
                         loaded: bool = True, cancelled: bool = False,

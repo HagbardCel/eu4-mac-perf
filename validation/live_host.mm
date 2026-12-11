@@ -38,6 +38,8 @@ void eu4_live_test_set_state(bool init_ok, bool handoff_ok, bool active, const c
 void eu4_live_test_set_witness(void *master, const void *slot, const void *window,
                                void *adapter, void *layer);
 void eu4_live_test_set_checkpoint(const char *out_dir);
+void eu4_live_test_set_continue(bool enabled);
+bool eu4_live_test_stopping(void);
 bool eu4_live_test_write_report(void);
 void *eu4_gl_live_create_depth_stencil_state(void *handle, const void *description);
 }
@@ -1323,111 +1325,141 @@ void control_shader_registry_and_projection() {
 void control_first_engine_clear_checkpoint() {
     const char *c = "first_engine_clear_checkpoint";
     const int base = g_failures;
-    char out_dir[128] = "";
-    if (mkdir_temp(out_dir, sizeof out_dir, "eu4-live-checkpoint-") != 0) {
-        check(false, c, "cannot create the checkpoint directory");
-        return;
-    }
-    Eu4LiveMetalConfig config = {};
-    config.checkpoint_out_dir = out_dir;
-    config.checkpoint_enabled = true;
-    CAMetalLayer *layer = make_layer();
-    Eu4LiveMetalAdapter *adapter = nullptr;
-    char reason[256] = "";
-    check(eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) == EU4_OK &&
-              adapter != nullptr,
-          c, "adoption with a checkpoint selector failed");
-    if (adapter == nullptr) return;
-    HostAlloc st;
-    HostAlloc::cur = &st;
-    uint8_t handle[0x20] = {};
-    store_u32(handle, 0, 1);
-    GfxInitMetalState init = make_state(adapter, 8, 4);
-    void *master = gfx_init_begin(&init);
-    if (master == nullptr || gfx_init_fill(handle, &init, reason, sizeof reason) != 0) {
-        check(false, c, "engine initialization failed");
-        HostAlloc::cur = nullptr;
-        return;
-    }
-    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
-    store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset, 4);
-    store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 4, 8);
-    store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 0x10, 0);
-    store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 0x14, 0);
-    int count = 0;
-    const Eu4LiveSite *sites = eu4_live_sites(&count);
-    const Eu4LiveSite *begin = find_site(sites, count, "_GfxBeginScene");
-    const Eu4LiveSite *clear = find_site(sites, count, "_GfxClear");
-    const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
-    const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
-    char report_path[] = "/tmp/eu4-live-clear-report-XXXXXX";
-    int fd = mkstemp(report_path);
-    if (fd >= 0) close(fd);
-    void *slot = master;
-    NSDictionary *report = catch_stop(true, true, true, report_path, [&] {
-        eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
+    for (int mode = 0; mode < 2; ++mode) {
+        const bool continuation = mode == 1;
+        char out_dir[128] = "";
+        if (mkdir_temp(out_dir, sizeof out_dir,
+                       continuation ? "eu4-live-continuation-" : "eu4-live-checkpoint-") != 0) {
+            check(false, c, "cannot create the checkpoint directory");
+            return;
+        }
+        Eu4LiveMetalConfig config = {};
+        config.checkpoint_out_dir = out_dir;
+        config.checkpoint_enabled = true;
+        config.continue_after_clear = continuation;
+        CAMetalLayer *layer = make_layer();
+        Eu4LiveMetalAdapter *adapter = nullptr;
+        char reason[256] = "";
+        check(eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) == EU4_OK &&
+                  adapter != nullptr,
+              c, "adoption with the clear selector failed");
+        if (adapter == nullptr) return;
+        HostAlloc st;
+        HostAlloc::cur = &st;
+        uint8_t handle[0x20] = {};
+        store_u32(handle, 0, 1);
+        GfxInitMetalState init = make_state(adapter, 8, 4);
+        void *master = gfx_init_begin(&init);
+        if (master == nullptr || gfx_init_fill(handle, &init, reason, sizeof reason) != 0) {
+            check(false, c, "engine initialization failed");
+            HostAlloc::cur = nullptr;
+            return;
+        }
+        eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+        store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset, 4);
+        store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 4, 8);
+        store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 0x10, 0);
+        store_u32(static_cast<uint8_t *>(master), kGfxInitViewportOffset + 0x14, 0);
+        int count = 0;
+        const Eu4LiveSite *sites = eu4_live_sites(&count);
+        const Eu4LiveSite *begin = find_site(sites, count, "_GfxBeginScene");
+        const Eu4LiveSite *clear = find_site(sites, count, "_GfxClear");
+        const Eu4LiveSite *guard = find_site(sites, count, "_GfxSetVertexBuffers");
+        check(begin != nullptr && clear != nullptr && guard != nullptr, c,
+              "clear sites are missing");
+        if (begin == nullptr || clear == nullptr || guard == nullptr) {
+            HostAlloc::cur = nullptr;
+            return;
+        }
+        char report_path[] = "/tmp/eu4-live-clear-report-XXXXXX";
+        int fd = mkstemp(report_path);
+        if (fd >= 0) close(fd);
+        void *slot = master;
+        eu4_live_test_set_state(true, true, true, report_path);
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
         eu4_live_test_set_checkpoint(out_dir);
-        uint8_t vertex_data[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-        auto create_buffer = reinterpret_cast<void *(*)(void *, const void *,
-                                                        uint32_t, uint32_t,
-                                                        uint32_t, const char *)>(
-            create_vb->wrapper);
-        void *buffer = create_buffer(master, vertex_data, 2, 4, 1, "pre-clear");
-        check(buffer != nullptr, c, "pre-clear vertex buffer creation failed");
-        if (buffer != nullptr) {
-            reinterpret_cast<void (*)(void *)>(destroy_vb->wrapper)(buffer);
+        eu4_live_test_set_continue(continuation);
+        auto run_clear = [&] {
+            auto begin_scene = reinterpret_cast<int (*)(void *)>(begin->wrapper);
+            check(begin_scene(master) == 1, c, "default blend apply failed");
+            reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
+                master, 7u, nullptr);
+        };
+        NSDictionary *report = nil;
+        if (continuation) {
+            run_clear();
+            check(!eu4_live_test_stopping(), c, "the selected clear did not continue");
+            check(eu4_live_test_write_report(), c,
+                  "the continuation report could not be written");
+            NSDictionary *mid = read_report(report_path);
+            check([mid[@"checkpoint_reached"] boolValue], c,
+                  "the continuation clear did not retain its checkpoint");
+            report = catch_stop_current(report_path, [&] {
+                reinterpret_cast<void (*)(void)>(guard->wrapper)();
+            });
+            check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
+                      [report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
+                      [report[@"boundary"] isEqual:@"_GfxSetVertexBuffers"] &&
+                      [report[@"checkpoint_reached"] boolValue],
+                  c, "the continuation did not stop at the next guarded boundary");
+        } else {
+            report = catch_stop_current(report_path, run_clear);
+            check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
+                      [report[@"boundary_kind"] isEqual:@"planned_checkpoint"] &&
+                      [report[@"boundary"] isEqual:@"_GfxClear"] &&
+                      [report[@"checkpoint_reached"] boolValue] &&
+                      [report[@"ops_executed"] longLongValue] >= 1,
+                  c, "first clear did not reach the planned checkpoint");
         }
-        auto begin_scene = reinterpret_cast<int (*)(void *)>(begin->wrapper);
-        check(begin_scene(master) == 1, c, "default blend apply failed");
-        reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
-            master, 7u, nullptr);
-    });
-    check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
-              [report[@"boundary_kind"] isEqual:@"planned_checkpoint"] &&
-              [report[@"boundary"] isEqual:@"_GfxClear"] &&
-              [report[@"checkpoint_reached"] boolValue] &&
-              [report[@"ops_executed"] longLongValue] >= 2,
-          c, "first clear did not reach the planned checkpoint");
-    NSString *image_name = report[@"checkpoint_image"];
-    NSString *witness_name = report[@"checkpoint_witness"];
-    check([image_name isKindOfClass:NSString.class] &&
-              [witness_name isKindOfClass:NSString.class],
-          c, "checkpoint image or witness was not retained");
-    if ([image_name isKindOfClass:NSString.class] &&
-        [witness_name isKindOfClass:NSString.class]) {
-        NSString *image_path = [@(out_dir) stringByAppendingPathComponent:image_name];
-        NSString *witness_path = [@(out_dir) stringByAppendingPathComponent:witness_name];
-        NSData *image = [NSData dataWithContentsOfFile:image_path];
-        NSData *witness_data = [NSData dataWithContentsOfFile:witness_path];
-        check(image.length == 8u * 4u * 4u && witness_data != nil,
-              c, "checkpoint payload or witness file is missing");
-        if (image.length == 128) {
-            const uint8_t *pixels = static_cast<const uint8_t *>(image.bytes);
-            check(pixels[0] == 255 && pixels[1] == 0 && pixels[2] == 0 &&
-                      pixels[3] == 0 &&
-                      pixels[124] == 255 && pixels[125] == 0 && pixels[126] == 0,
-                  c, "clear image does not carry the pinned (0,0,1,0) clear colour");
+        NSString *image_name = report[@"checkpoint_image"];
+        NSString *witness_name = report[@"checkpoint_witness"];
+        check([image_name isKindOfClass:NSString.class] &&
+                  [witness_name isKindOfClass:NSString.class],
+              c, "checkpoint image or witness was not retained");
+        if ([image_name isKindOfClass:NSString.class] &&
+            [witness_name isKindOfClass:NSString.class]) {
+            NSString *image_path = [@(out_dir) stringByAppendingPathComponent:image_name];
+            NSString *witness_path = [@(out_dir) stringByAppendingPathComponent:witness_name];
+            NSData *image = [NSData dataWithContentsOfFile:image_path];
+            NSData *witness_data = [NSData dataWithContentsOfFile:witness_path];
+            check(image.length == 8u * 4u * 4u && witness_data != nil,
+                  c, "checkpoint payload or witness file is missing");
+            if (image.length == 128) {
+                const uint8_t *pixels = static_cast<const uint8_t *>(image.bytes);
+                check(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 &&
+                          pixels[3] == 255 &&
+                          pixels[124] == 0 && pixels[125] == 0 && pixels[126] == 0 &&
+                          pixels[127] == 255,
+                      c, "clear image does not carry the corrected (0,0,0,1) clear colour");
+            }
+            NSDictionary *witness = witness_data != nil
+                ? [NSJSONSerialization JSONObjectWithData:witness_data options:0 error:nil]
+                : nil;
+            check([witness[@"schema"] isEqual:@"eu4-metal-live-checkpoint/v1"] &&
+                      [witness[@"image"][@"sha256"] isEqual:report[@"checkpoint_image_sha256"]] &&
+                      [witness[@"target"][@"width"] isEqual:@8] &&
+                      [witness[@"target"][@"height"] isEqual:@4] &&
+                      [witness[@"operation"][@"mask"] isEqual:@(EU4_CLEAR_COLOR | EU4_CLEAR_DEPTH | EU4_CLEAR_STENCIL)] &&
+                      [witness[@"operation"][@"color"] isEqual:@[@0, @0, @0, @1]],
+                  c, "checkpoint witness payload binding differs");
+            bool committed = false, guard_seen = false, ordered = true;
+            for (NSDictionary *event in report[@"events"]) {
+                if ([event[@"kind"] isEqual:@"checkpoint_committed"]) committed = true;
+                if ([event[@"kind"] isEqual:@"expected_unsupported_engine_boundary"]) {
+                    guard_seen = true;
+                    ordered = committed;
+                }
+            }
+            check(committed && (continuation ? (guard_seen && ordered) : true), c,
+                  "checkpoint milestone order is not witnessed");
         }
-        NSDictionary *witness = witness_data != nil
-            ? [NSJSONSerialization JSONObjectWithData:witness_data options:0 error:nil]
-            : nil;
-        check([witness[@"schema"] isEqual:@"eu4-metal-live-checkpoint/v1"] &&
-                  [witness[@"image"][@"sha256"] isEqual:report[@"checkpoint_image_sha256"]] &&
-                  [witness[@"target"][@"width"] isEqual:@8] &&
-                  [witness[@"target"][@"height"] isEqual:@4] &&
-                  [witness[@"operation"][@"mask"] isEqual:@(EU4_CLEAR_COLOR | EU4_CLEAR_DEPTH | EU4_CLEAR_STENCIL)],
-              c, "checkpoint witness payload binding differs");
-        NSArray *events = report[@"events"];
-        bool committed = false;
-        for (NSDictionary *event in events) {
-            if ([event[@"kind"] isEqual:@"checkpoint_committed"]) committed = true;
-        }
-        check(committed, c, "checkpoint commitment event is missing");
+        eu4_live_test_set_continue(false);
+        eu4_live_test_set_state(false, false, false, nullptr);
+        gfx_init_teardown(&slot, &init);
+        HostAlloc::cur = nullptr;
+        std::remove(report_path);
     }
-    eu4_live_test_set_state(false, false, false, nullptr);
-    gfx_init_teardown(&slot, &init);
-    HostAlloc::cur = nullptr;
-    std::remove(report_path);
     if (g_failures == base) pass(c);
 }
 

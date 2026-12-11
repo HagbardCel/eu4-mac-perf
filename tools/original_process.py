@@ -260,6 +260,19 @@ ADMITTED_METAL_BOUNDARIES = {
     "_GfxDestroyRasterizerState": "0x15ec42a",
 }
 
+# The corrected original default for a null-colour full-target clear.
+CORRECTED_CLEAR_COLOR = [0, 0, 0, 1]
+# Retained blue-clear checkpoints keep their own declared contract. The
+# exception is bound to the exact witness digests, never to the colour value.
+HISTORICAL_CHECKPOINT_WITNESSES = frozenset({
+    "ec9e18023a0154be337c0852e7ebfcce332453749db485c03be271949b026dbd",
+    "085ae3a174699ecf9e7bc70a89f37e7bc9af3924ea0676b0e0858f9a01fe104b",
+    "0c162047adea87d33d0ba3958361af2ad4414bf52b05031c2f87478ea483103d",
+    "6c16c3b30440408767248343eaecd29a52304bdcc918e092c065aaf2b2e11411",
+    "7b223e2bdb6e841d3485d3d726bf8cab65c0fc61c1cc7f0190760157451e8969",
+    "f73083b988cd3fca39c75504e4543ea1d5d039810f6c498739ac84c0ff066f78",
+})
+
 
 def _pos_int(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
@@ -519,9 +532,12 @@ def _metal_live_config(report_path: Path, prepared: dict, directory: Path) -> di
         "executable_sha256": prepared["executable"]["sha256"],
         "library_sha256": prepared["library"]["sha256"],
     }
-    if (prepared.get("selection") or {}) == {"checkpoint": True}:
+    selection = prepared.get("selection") or {}
+    if selection.get("checkpoint") is True:
         config["checkpoint"] = True
         config["checkpoint_out_dir"] = str(directory)
+        if selection.get("continue") is True:
+            config["continue_after_clear"] = True
         binding = prepared.get("prepared_programs")
         if isinstance(binding, dict):
             config["prepared_programs_dir"] = binding["directory"]
@@ -562,7 +578,8 @@ def read_metal_report(report_path: Path, pid: int | None, prepared: dict,
 
 
 def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
-                     boundary_rva: str | None) -> bool:
+                     boundary_rva: str | None, *,
+                     continuation_checkpoint: bool = False) -> bool:
     events = report.get("events")
     if not isinstance(events, list) or not events or not all(
             isinstance(e, dict) and isinstance(e.get("kind"), str) for e in events):
@@ -594,12 +611,21 @@ def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
             rva_int = int(boundary_rva, 16) if isinstance(boundary_rva, str) else None
         except ValueError:
             rva_int = None
-        return rva_int is not None and any(
-            e["kind"] == "expected_unsupported_engine_boundary" and
-            e.get("symbol") == boundary and
-            isinstance(e.get("rva"), int) and not isinstance(e.get("rva"), bool) and
-            e["rva"] == rva_int
-            for e in tail)
+        boundary_pos = next((i for i, e in enumerate(tail)
+                             if e["kind"] == "expected_unsupported_engine_boundary" and
+                             e.get("symbol") == boundary and
+                             isinstance(e.get("rva"), int) and
+                             not isinstance(e.get("rva"), bool) and
+                             e["rva"] == rva_int), None)
+        if boundary_pos is None:
+            return False
+        if not continuation_checkpoint:
+            return True
+        committed = next((i for i, e in enumerate(tail)
+                          if e.get("kind") == "checkpoint_committed" and
+                          e.get("symbol") == "_GfxClear" and
+                          e.get("rva") == 0x15ea552), None)
+        return committed is not None and committed < boundary_pos
     if expect_status == "shutdown":
         s_in = next((i for i, k in enumerate(tail_kinds) if k == "shutdown_entered"), None)
         s_out = next((i for i, k in enumerate(tail_kinds) if k == "shutdown_completed"), None)
@@ -712,10 +738,24 @@ def _checkpoint_evidence(report: dict, directory: Path | None,
         return False
     operation = witness.get("operation")
     if not isinstance(operation, dict) or operation.get("mask") != 0x4500 or \
-            operation.get("color") != [0, 0, 1, 0] or operation.get("depth") != 1 or \
-            operation.get("stencil") != 0 or \
+            operation.get("depth") != 1 or operation.get("stencil") != 0 or \
             operation.get("scissor") != [0, 0, width, height]:
         problems.append("the checkpoint operation is not the admitted full clear")
+        return False
+    historical = report.get("checkpoint_witness_sha256") in HISTORICAL_CHECKPOINT_WITNESSES
+    color = operation.get("color")
+    if historical:
+        if color != [0, 0, 1, 0]:
+            problems.append("the historical checkpoint operation is not its declared blue clear")
+            return False
+        expected_pixel = bytes((255, 0, 0, 0))
+    else:
+        if color != CORRECTED_CLEAR_COLOR:
+            problems.append("the checkpoint operation is not the corrected full clear")
+            return False
+        expected_pixel = bytes((0, 0, 0, 255))
+    if body != expected_pixel * (width * height):
+        problems.append("the checkpoint image does not match the declared uniform clear colour")
         return False
     counters = witness.get("counters")
     ops = counters.get("ops_executed") if isinstance(counters, dict) else None
@@ -788,6 +828,22 @@ def evaluate_metal_acceptance(prepared: dict, launch: dict,
     active = flags["context_active"] and not flags["shutdown_entered"] and not flags["shutdown_completed"]
     actual_rva = b_rva.lower() if isinstance(b_rva, str) else None
     selection = prepared.get("selection") or {}
+    if selection.get("checkpoint") is True and selection.get("continue") is True:
+        if not (status == "stopped" and active and natural and phase == "after_init" and
+                b_kind == "expected_unsupported_engine_boundary" and b_disp == b_kind):
+            problems.append(
+                f"the continuation request did not reach an unsupported boundary "
+                f"(status={status!r}, boundary={b_name!r})")
+            return False, "continuation_not_reached", problems
+        expected_rva = ADMITTED_METAL_BOUNDARIES.get(b_name) if isinstance(b_name, str) else None
+        if expected_rva is None or actual_rva != expected_rva:
+            problems.append(f"unadmitted continuation boundary {b_name!r} ({b_rva!r}, {b_disp!r})")
+        if not _checkpoint_evidence(report, checkpoint_dir, problems):
+            return False, "checkpoint_evidence_failed", problems
+        if not _metal_events_ok(report, status, b_name, actual_rva,
+                                continuation_checkpoint=True):
+            problems.append("native milestone event order does not witness the clear before the boundary")
+        return not problems, f"{'rejected' if problems else 'accepted'}_continuation", problems
     if selection == {"checkpoint": True}:
         if not (status == "stopped" and active and natural and phase == "after_init" and
                 b_kind == "planned_checkpoint" and b_disp == b_kind and
