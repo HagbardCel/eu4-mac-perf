@@ -161,146 +161,71 @@ by the engine's initialization. The continuation stops at the next guard; no
 draw, presentation, slot-0 draw consumption or general clear-state support is
 claimed.
 
-## A4.2 `_GfxSetVertexBuffers` reconstruction (2026-12-11)
+## A4.2 `_GfxSetVertexBuffers` reconstruction (2026-12-11/12)
 
-Narrowed implementation `fd12bd57fd80293347e671fd68efa930af77a176` on the integrated
-baseline `cc6e240c2a0bcc567dda3be07910b45dafce45f9`. The retained research is
-[A4.1a](#a41a-authentic-frontier-research-2026-12-11) and the dossier
-[knowledge/gfx/buffers/_GfxSetVertexBuffers.md](knowledge/gfx/buffers/_GfxSetVertexBuffers.md).
+Narrowed implementation `fd12bd57fd80293347e671fd68efa930af77a176` on the
+integrated baseline `cc6e240c`. The function dossier
+([knowledge/gfx/buffers/_GfxSetVertexBuffers.md](knowledge/gfx/buffers/_GfxSetVertexBuffers.md))
+owns the current contract, observation, supported domain and the proposed
+trusted extension; this section is the status summary.
 
-**Authorization state.** One bounded original `gl` session was authorized and
-completed (2026-12-12). No trusted observer/comparator extension and no G/M
-live execution were authorized. The O/G/M differential is therefore **not
-run**; this section reports a reconstructed candidate plus one authentic
-original CPU-state observation, not function equivalence.
-
-**Verified contract.** The ABI and effects were recovered from the pinned
-image bytes, not from the inferred decompiler signature:
-`master = *RDI`, `ESI = count`, `RDX = buffer-pointer array`, `ECX = first
-slot`, `R8`/`R9 = optional per-input offset/stride arrays`. The authentic
-`dsh-trace-jdhry6u6` invocation records `rsi = 1`, `rcx = 0`, `r8 = 0`,
-`r9 = 0` (count 1, slot 0, header-derived stride, offset 0). The body stores
-`[+0x130+8*slot]`, `[+0x150+4*slot]`, `[+0x160+4*slot]`; for slot 0 also
-`[+0x64]` (header count) and `[+0x6c]` (effective stride); then sets
-`[+0x170] = 1` unconditionally. The optional arrays are indexed by input
-position. A null buffer or a zero GL-name header stores nothing but still
-advances the slot. Before the loop the original walks the current shader's
-attribute records (`+0x10`, count `+0x18`, stride `0x28`, location `+0x0c`)
-backwards and calls `glDisableVertexAttribArrayARB` for each.
+**Contract.** `master = *RDI`, `ESI = count`, `RDX = buffer-pointer array`,
+`ECX = first slot`, `R8`/`R9` = optional per-input offset/stride arrays. Stores
+`[+0x130+8*slot]`, `[+0x150+4*slot]`, `[+0x160+4*slot]`; slot 0 also `[+0x64]`
+(header count) and `[+0x6c]` (effective stride); `[+0x170] = 1` unconditionally.
+The authentic loading-screen invocation has count 1, slot 0, null optional
+arrays, header stride 24 / count 4 / GL name 3 and a **null current shader**.
 
 **Implementation.** One shared engine owner
 (`renderer/engine/gfx_set_vertex_buffers.{hpp,cpp}`) reuses the trusted
-`gfx_draw.hpp` master offsets and performs admission before mutation. The
-Metal live wrapper (`renderer/live/eu4_metal_live.mm`) validates the active
-master, adapter, array/header readability and the existing
-`eu4_live_metal_lookup_buffer` registry identity, then calls the shared
-owner; it never applies the original GL zero-name rule, because canonical
-Metal index 0 is valid. The GL live wrapper
-(`renderer/live/eu4_gl_live.cpp`) applies the original zero-GL-name skip,
-calls the shared owner and reproduces the attribute-disable walk through the
-verified OpenGL entry point. The Metal patch inventory replaces the former
-`guard_set_vbs` entry with the reconstruction; the site count is unchanged
-(`112` rows, `25` replacements, `37` guards). `_GfxSetVertexBuffers` remains
-in `tools/original_process.py`'s unsupported-boundary inventory, because
-other invocations may still legitimately stop there. The trusted draw header
-and `validation/lifecycle_fixture.h` are untouched, preserving the pinned
-qualification provenance.
+`gfx_draw.hpp` offsets and performs admission before mutation. The Metal live
+wrapper validates the active master/adapter, readable arrays and headers, and
+the existing `eu4_live_metal_lookup_buffer` identity; canonical Metal index 0
+is valid and the GL zero-name rule is not applied. The narrowed GL wrapper
+validates inputs, applies the original zero-GL-name skip, requires a null
+current shader, refuses a non-null shader before mutation, and calls the shared
+owner; it performs no GL work and the GL library installs only the qualified
+depth-state replacement. The Metal patch inventory replaces the former
+`guard_set_vbs` entry (112 rows, 25 replacements, 37 guards).
+`_GfxSetVertexBuffers` remains in the unsupported-boundary inventory. The
+trusted draw header and `validation/lifecycle_fixture.h` are untouched.
 
 **Refused domain.** Negative counts, a nonzero count with `first_slot + count >
-4`, unreadable handles/masters/arrays/headers, a non-null current shader on the G
-replacement, and Metal buffers not registered by the reconstructed creation
-path are refused before any write (Metal: guarded boundary; GL: deterministic
-`_Exit(3)` refusal).
-A zero-count call is admitted with any start slot: it performs no slot stores
-and sets the dirty byte, while the G replacement still performs the applicable
-current-shader attribute-disable walk (the original examines the count after
-that walk). The original's one-shot null-buffer log is intentionally not
-reproduced; no consequential effect is established. Uninitialized buffer
-contents remain unestablished; binding does not create them.
+4`, unreadable handles/masters/arrays/headers, a non-null current shader on the
+G replacement, and Metal buffers not registered by the reconstructed creation
+path are refused before any write. A zero-count call is admitted with any start
+slot (no slot stores, dirty byte only). The original's one-shot null-buffer log
+is intentionally not reproduced. Uninitialized buffer contents remain
+unestablished.
 
-**Correction pass (review V01–V07).** The GL replacement validated and
-performed the attribute-disable walk before the shared state store; after the
-2026-12-12 observation the active walk was removed and the G domain narrowed to
-a null current shader (the walk remains in the dossier and Git history). Both live adapters
-share one count/slot predicate and one readable-range/binding-input probe;
-unreadable handles, masters, arrays, headers and shader records are refused
-before any effect. The GL library again installs only the qualified depth-state
-replacement, so the setter remains candidate functionality behind the future
-approved trace extension. The V-pass clear control temporarily required exactly
-one canonical operation; the W-pass below restores the earlier ordinary-
-checkpoint lifecycle (create/destroy/clear) and keeps the one-operation
-assertion only for the continuation. The dossier keeps `partial` status,
-corrects the implementation owner and no longer claims the buffer-array element
-was observed.
+**Controls.** Native semantic controls cover slot-0 stores, input-position
+indexing, header-stride fallback, null-binding slot advance, refusal before
+mutation, the zero-count full-state comparison and draw-seam consumption. The
+Metal live control covers canonical index 0, the stored binding, unregistered
+and unreadable-input refusal, and continuation to the predicted next guard.
+ARM64 264/0, x86-64 268/0; full Python suite 206 tests, 4 skips, 0 failures;
+the slot-0 count defect control is detected and the clean source restores
+byte-identically (`0c4e3a96…becb0`).
 
-**Focused pass (W01–W05).** The ordinary checkpoint control again creates
-and destroys a vertex buffer before the clear (two canonical operations); the
-continuation keeps the registered buffer for the setter and destroys it after
-the report, with one canonical clear operation proving the setter adds none.
-One unreadable-handle refusal exercises the new admission path; every admitted
-semantic case now checks the dirty byte and the zero-count case compares the
-complete master state. The shader-layout literals in
-`decode_attribute_layout()` now use the setter module's constants. Zero-count
-effects, the omitted null-buffer log and the enabling-budget classification
-are corrected. The next authentic observation configuration is specified in the
-[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#next-authentic-observation-proposed-not-run);
-it uses the observer's existing retained-entry-address behavior and needs no
-trusted change. Nested shader/GL-call observation remains conditional on the
-result.
-
-**Controls.** Native semantic controls cover slot-0 stores with pre-state
-sentinels, input-position indexing, header-stride fallback, null-binding slot
-advance, refusal before mutation, the zero-count call (dirty only, no slot
-stores), and
-`gfx_draw_prepare()` consuming setter-produced state. The Metal live control
-covers a registered buffer with canonical index 0, the stored master binding,
-unregistered-resource refusal and continuation to the next guard. ARM64
-`eu4-live-host` 264 checks / 0 failures; x86-64 268 / 0. The full maintained
-Python suite ran 206 tests with 4 skips and 0 failures. Cold verification of
-the retained A4.1b acquisitions still reports `accepted_continuation`
-(`dsh-metal-bk73ccxq`) and `accepted_checkpoint` (`dsh-metal-lomln42l`).
-A deliberate defect that omitted the slot-0 vertex-count store was detected
-by the native development control (exit 4), not by an authentic O/G/M
-comparator; restoring the clean source reproduced SHA-256 `0c4e3a96…becb0`
-byte-for-byte and the control passed again. No defective source was committed.
-The retained native buffer is destroyed through the existing
-`_GfxDestroyVertexBuffer` wrapper before test-runtime teardown.
-
-**Independent qualification.** Approved clean validator
-`951c4e458d215de36d9179bde7f1209246809abc` at narrowed candidate `fd12bd57`
-returned `pass`, `independent: true`, `focused: false`, all 14 mandatory cases
-`exact`. Receipt:
+**Qualification.** Approved validator `951c4e45` at candidate `fd12bd57`:
+`pass`, `independent: true`, `focused: false`, 14/14 `exact`. Receipt
 `$EU4_EVIDENCE_ROOT/qualification/a4.2-fd12bd5/qualification.json`
-(SHA-256 `3f68204b…3eb7`). The receipt covers the existing approved
-regression corpus; it does not independently qualify the new setter, which is
-not in the validator's source closure or case list.
-
-**Next execution blocker.** The control-level continuation after the
-reconstructed setter stops at `_GfxSetPrimitiveType` (`0x15ea76f`), the next
-entry in the original caller sequence. This is **not** an authentic Metal
-observation: the trusted `metal-live` trace admission still names only
-`_GfxCreateDepthStencilState`, and no after-clear continuation was authorized.
-The authentic next guard remains unobserved.
+(SHA-256 `3f68204b…3eb7`). This covers the existing regression corpus, not the
+setter.
 
 **Budget.** Census **51,020** maintained LOC, **+437** over the baseline:
-shared engine semantics and ABI +123, G/M live integration +145, native and
-Python controls +166, build wiring +3 (raw +519/−82). Removing the unexercised
-GL attribute-disable walk, its OpenGL dependency and the shader-record checks
-saved 27 lines versus the +464 reviewed head; no unexercised capability
-remains in the active candidate. This exceeds the core envelope (80–195 preferred, 250 review threshold) and
-increases the approved domain budget. On the stated classification the live
-adapters plus build wiring are +148, so the change does **not** exceed the
-separate +200 net enabling threshold; the engine semantics and controls are
-scientific/test code. The growth is the semantic module, both live adapters
-and the required controls; no speculative infrastructure was added. A bounded
-operator decision on the overrun is required before merge.
+engine +123, live +145, controls +166, build +3 (raw +519/−82). This exceeds
+the core envelope (80–195 preferred, 250 review threshold) and increases the
+approved domain budget; live+build (+148) is below the separate +200 enabling
+threshold. The proposed trusted extension is a further ~250–285 LOC
+(cumulative ~687–722), separately classified and not approved.
 
-**Limitations.** The GL attribute-disable effect is statically verified; the
-2026-12-12 observation below shows it is not exercised by the selected
-loading-screen invocation. The Metal buffer registry does not distinguish
-vertex from index buffers; only vertex buffers are registered in the reached
-domain. No O/G/M comparison, draw, presentation or slot-0 draw consumption is
-claimed.
+**Limitations.** The active candidate has no unexercised GL effect, but broader
+statically justified setter cases (multi-slot, optional arrays, null bindings,
+a bound shader) remain unexercised. The next guard is predicted, not
+authentically observed. No O/G/M comparison, draw, presentation or slot-0 draw
+consumption is claimed. The exact trusted extension is specified in the
+[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#required-trusted-extension-proposed-not-implemented).
 
 ## A4.2 authentic original observation (2026-12-12)
 
@@ -336,10 +261,11 @@ verified containment, display, foreground, geometry and one-window checks on
 display 6, window `[1755,27,1728,1117]`, `frontmost_is_target: false`; the
 owned process terminated and settings/display restoration settled.
 
-The unexercised GL walk was then removed and the G replacement narrowed to the
-null-shader domain (source candidate changes below). This is one authentic
-CPU-state observation, not O/G/M equivalence. The next capability step is the
-bounded trusted extension and the G/M differential described in the
+The observation itself added no maintained source. The subsequent evidence-driven
+narrowing removed the unexercised GL walk and made the G replacement admit only
+the null-shader domain; the narrowed source is `fd12bd57`, census **51,020
+(+437)**. This is one authentic CPU-state observation, not O/G/M equivalence.
+The next step is the bounded trusted extension and the G/M differential in the
 [dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#required-trusted-extension-proposed-not-implemented).
 
 ## A0 baseline and autonomous reconstruction preparation (2026-12-09)
