@@ -34,10 +34,6 @@ dispositions are in
 | A4 | Permanent continuous autonomous Metal migration (operating model) |
 | A2b, A3b, A5 | Outstanding demand-driven infrastructure gaps (not sequential phases) |
 
-A2b, A3b and A5 are capability gaps addressed when encountered scientific
-requirements justify them, not completed historical steps or mandatory future
-phases.
-
 ## Tooling (verified)
 
 Native tools are DSH definitions in `dsh/plugin/tools.js` over existing Python
@@ -209,9 +205,9 @@ maintained lines (**+1,115** enabling, **+1,093** tests and controls) against
 Metal observation is implemented and exercised for the same function (A3a).
 A2b is unchanged and remains deferred.
 
-**Budget.** A2a +80…+160 enabling, +30…+60 tests. A2b +250…+500 enabling,
-+80…+150 tests; it is a new execution configuration and is approved only with
-the concrete capability that requires it.
+**Budget.** A2a +80…+160 enabling, +30…+60 tests. The historical A2b estimate was
++250…+500 enabling and +80…+150 test LOC; as a new execution configuration, any
+extension requires approval for the concrete capability under the growth-approval policy.
 
 ## A3 — Correspondence admission and differential (A3a / A3b)
 
@@ -311,8 +307,9 @@ The separate Metal-extension work order proposed +95…+185 enabling and
 +65…+120 tests (target +220, upper +305). The pre-correction implementation
 measured +177/+150 (+327); the W01–W06 and X01–X04 corrective passes
 measured +215/+185 (+400 total). The measured allocation and the deviation are in
-[budget.md](../budget.md#a3a-metal-function-observation-census). A3b +200…+400
-enabling, +80…+150 tests, approved jointly with A2b.
+[budget.md](../budget.md#a3a-metal-function-observation-census). The historical A3b
+estimate was +200…+400 enabling and +80…+150 test LOC; any extension requires
+approval jointly with the corresponding A2b work under the current growth-approval policy.
 
 ## Historical bootstrap, permanent model and gaps
 
