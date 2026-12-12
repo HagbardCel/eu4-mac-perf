@@ -124,6 +124,28 @@ allocations and create replacement identities.
   available readback storage before comparison, and shares its test-local
   completion/readback mechanics with the incremental observation.
 
+## Live ownership and submission at `e251536e`
+
+These are source observations about the candidate implementation.
+
+- In the [live Metal shim](../../../renderer/live/eu4_metal_live.mm),
+  `kCreatedStateCap` bounds 32 simultaneously tracked headers. Destruction
+  releases a slot and rejects foreign and master-owned default headers.
+  The [startup ownership record](../gfx/e3-exclusive-live-boundary.md#stage-e3b-implementation-and-open-live-acceptance)
+  distinguishes these allocations. Original creation and destruction would
+  have to agree on allocation, layout, conversion, consumers and shutdown.
+  The [sampler](../gfx/textures/_GfxCreateSampler.md) also has an atomic ID
+  and conversion helpers whose initialization under Metal is unproven.
+- `capture_init_witness` reads `eu4_live_metal_depth_state`, checks its
+  device and records the pointer. This use establishes an initialization
+  dependency. It supplies no evidence of a subsequent draw binding.
+- In the [backend](../../../renderer/metal/backend.mm), `execute_draw`
+  opens and ends an encoder. `execute_clear_op` separates depth/stencil and
+  color work. Draw preparation creates sampler and depth-stencil objects
+  and searches pipeline entries. The [live adapter](../../../renderer/live/metal_live_adapter.mm)
+  also searches resource vectors. Frequency and cost in authentic multi-frame
+  rendering are unknown. No speedup follows from these observations alone.
+
 ## Not established
 
 - Authentic live `_GfxDraw` interception, general engine layout/shader

@@ -6,18 +6,16 @@ The [change options](decision-options.md) distinguish those decisions from the r
 
 ## 1. Executive verdict
 
-**Resume at the latest observed Metal stop in the next authorized session.**
-The strongest reason to change course is the cost of extending trusted tools for narrow observations while the first live Metal draw remains out of reach.
-A second implementation of every original GL service would increase that cost. Use the original engine wherever compatibility is demonstrated, validate necessary replacements in reconstructed OpenGL (G) and compare exclusive Metal (M) directly with both G and original EU4 (O).
+**Adopt [selective engine-level migration](decision-options.md#where-should-the-migration-boundary-sit).**
+The agent owns the investigation and the intervention boundary. Judge each choice by the fidelity and total complexity of the resulting native Metal renderer. A small change that forces permanent GL emulation can cost more than replacing a coherent capability. Rebuilding compatible scene management expands the behavior that must be qualified.
 
-| Question | Established at the baseline | Consequence |
-| --- | --- | --- |
-| How far did exclusive Metal run? | [Continuation after the corrected clear](../knowledge/gfx/buffers/_GfxSetVertexBuffers.md#next-metal-guard) stopped at `_GfxSetPrimitiveType` (`0x15ea76f`). No live Metal draw or presentation was demonstrated. | Investigate the original primitive conversion and its consumer before deciding whether to replace it. |
-| What agreed with the original? | [Three-way observations](../status.md#a42-_gfxsetvertexbuffers-reconstruction-2026-12-1112) cover a particular vertex binding. Omitting the count store changed 4 to 0 and was detected before any draw. | Keep that diagnostic power as rendering comparisons expand. Neither buffer contents nor later draw consumption follows from the binding result. |
-| Can the agent advance? | Candidate libraries can change within a bounded session. Continuation accepts several guards. Trusted replacement traces admit only two functions. Live shader linkage still needs a matching prepared program. | Reuse the current routes until an actual missing observation, interface or admission rule blocks the next experiment. |
-| How much GL is needed? | The [inventory](../knowledge/gfx/inventory.md) classifies 92 entries (37 retain, 51 replace, 4 undetermined). Live G selects one of two CPU substitutions. | Treat classifications as hypotheses. Rendering substitutions require the maintained GL backend on EU4's active context. |
-| What has independent qualification established? | The [recorded result](../status.md#a42-_gfxsetvertexbuffers-reconstruction-2026-12-1112) covers 14 regression cases. None executes a live injected replacement in EU4. | Keep the regression gate. Add trusted live coverage as corresponding original observations become available. |
-| Where is complexity concentrated? | Maintained source exceeds the 29,500-line architectural target by 21,990 lines (74.5%). The last setter change added 907 lines, including 228 in qualification and 247 in tests. | Target recurring duplication and unnecessary replacements. Preserving compatible original code can keep the engine layer small. |
+| Baseline finding | Implication for the [permanent mission](realignment-roadmap.md#1-permanent-mission) |
+| --- | --- |
+| [Exclusive Metal continuation](../knowledge/gfx/buffers/_GfxSetVertexBuffers.md#next-metal-guard) reached a guarded entry after the clear. No live Metal draw or presentation was demonstrated. | A stop is evidence about reachability. [The function dossier](../knowledge/gfx/buffers/_GfxSetPrimitiveType.md) leaves the design choice open. |
+| [Vertex binding observations](../status.md#a42-_gfxsetvertexbuffers-reconstruction-2026-12-1112) detected a missing store before any draw. The independent regression corpus covers 14 cases and no live injected replacement. | Keep direct observations of consequential effects. Distinguish an agent's diagnostic finding from an independent verdict. |
+| Candidate libraries can change within a session. The [checkpoint and trace restrictions](architecture-and-scope-gaps.md#3-where-autonomy-actually-needs-trusted-changes) constrain development of the instruments themselves. | Let the agent develop and checkpoint diagnostics within budget while the validator controls acceptance. |
+| The [inventory](../knowledge/gfx/inventory.md) classifies 92 entries. Live reconstructed GL selects one of two CPU substitutions. | Treat classifications as hypotheses. Establish faithful GL behavior for each replacement while allowing Metal to own its GPU architecture. |
+| Source exceeds the 29,500-line target by 21,990 lines (74.5%). A narrow setter change added 907 lines. | Evaluate whole responsibilities for retirement. Fund migration through consolidation under the [zero net growth ceiling](realignment-roadmap.md#aggregate-source-allowance). |
 
 ## 2. Source census
 
@@ -49,8 +47,8 @@ That grouping includes scientific semantics, evidence acquisition and safety con
 ## 3. Reading the assessment
 
 - [Technical findings](architecture-and-scope-gaps.md) trace the limits of each claim to the implementation and retained evidence.
-- [Component audit](component-audit-and-consolidation.md) identifies current consumers, retirement conditions and the assumptions behind the size target.
-- [Proposed roadmap](realignment-roadmap.md) ties the next changes to observed behavior and specifies the evidence needed to advance.
+- [Component audit](component-audit-and-consolidation.md) evaluates entire dependency chains against current scientific needs.
+- [Proposed mission](realignment-roadmap.md) defines native architecture, agent discretion, evidence requirements and the budget decision.
 - [Decision options](decision-options.md) compare alternatives, address R01–R11 and flag decisions that remain with the operator.
 
 The [project instructions](../../AGENTS.md), [architecture](../architecture.md) and [budget](../budget.md) remain controlling. This assessment grants no session, growth exception, validator change or workspace cleanup.

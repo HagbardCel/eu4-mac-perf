@@ -23,7 +23,7 @@ E.2a fit its estimate. E.3a cost 4,061 against 610–870. A4.2 exceeded the revi
 Of the [907 lines](../budget.md#a42-_gfxsetvertexbuffers-census), 279 went to engine and live code, 381 to other responsibilities and 247 to tests.
 Adding 907 lines 35 or 40 more times gives 83,235 or 87,770 total. These are sensitivity examples. They assume no consolidation, identical effort and a replacement count that authentic execution has yet to establish.
 
-## 2. Live coverage and the next decision
+## 2. Live coverage and its limits
 
 [O, G and M](../architecture.md#reconstruction-methodology) mean original EU4 with original GL, authentic EU4 with selected reconstructed GL functions, and authentic EU4 with exclusive Metal.
 
@@ -34,18 +34,14 @@ Adding 907 lines 35 or 40 more times gives 83,235 or 87,770 total. These are sen
 | Live M | [`eu4_live_sites`](../../renderer/live/eu4_metal_live.mm) has 24 direct `_Gfx*` replacement entries and one `_GfxAddVertexLayout` **callsite** intervention. The three state destruction guards are separate. | Only two direct entries have live G substitutions. Counting all 25 interventions as whole-function reconstructions would overstate coverage. |
 | Draw | CMake includes `gfx_draw.cpp` in the Metal host and direct workload tests. Live M guards `_GfxDraw` and `_GfxPresent`. | The [offscreen seam](../knowledge/gfx/e0a-draw-abi.md) uses slot 1. [Loading-screen observations](../status.md#a41a-authentic-frontier-research-2026-12-11) select slot 0. Transfer of the original engine's inputs into the first live draw remains open. |
 
-**The current guard may be removable without replacing the setter.**
-The [setter dossier](../knowledge/gfx/buffers/_GfxSetPrimitiveType.md) identifies a 12-instruction entry and a call to `GetOpenGLPrimitiveType`.
-[Static analysis of the callee](../knowledge/functions/_GfxForceWireframe/contract.md) identifies a table at `0x1a79600` and a store to master `+0x8`.
-Verify how the table becomes valid, the actual selector, the stored value, any consequential return and the draw's interpretation. A GL mode token alone does not imply a GL call. The selector from the offscreen caller cannot fill a missing loading-screen observation.
-
-**Retention requires an ownership proof.**
-The [Metal shim](../../renderer/live/eu4_metal_live.mm) registers created state headers and removes an entry on destruction. The cap is 32 **simultaneously tracked** headers.
-The destruction hooks release slots and reject foreign and master-owned default headers. Removing only those hooks would lose both protections. Check creation, conversion tables, original allocator and matching release, downstream layout and shutdown together. The [sampler dossier](../knowledge/gfx/textures/_GfxCreateSampler.md) also identifies an atomic ID operation and conversion helpers. A static call list cannot establish their initialized values under M.
+The [primitive setter dossier](../knowledge/gfx/buffers/_GfxSetPrimitiveType.md)
+separates static conversion evidence, observed guard entry and possible migration boundaries.
+The [live ownership findings](../knowledge/renderer/incremental_execution.md#live-ownership-and-submission-at-e251536e)
+show how a creation change can affect destruction, initialization and lifetime checks elsewhere.
 
 ## 3. Where autonomy actually needs trusted changes
 
-1. [DSH checkpoint policy](../../dsh/plugin/session.js) admits `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt`, `requirements.txt` and `tools/shader_translate.py`. The [tool bindings](../../dsh/plugin/tools.js) run capture, trace and live comparison from trusted infrastructure. Checkpoint eligibility and trusted execution are separate.
+1. [DSH checkpoint policy](../../dsh/plugin/session.js) admits `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt`, `requirements.txt` and `tools/shader_translate.py`. The [tool bindings](../../dsh/plugin/tools.js) run capture, trace and live comparison from trusted infrastructure. `eu4_function_compare` runs from the candidate workspace, `eu4_live_compare` from the infrastructure checkout and `eu4_qualify` from the approved validator checkout. A diagnostic edit to `tools/function_differential.py` falls outside the checkpoint list even though that tool runs in the candidate. A wider checkpoint list alone would still leave the trusted comparison unchanged.
 2. [`evaluate_metal_acceptance`](../../tools/original_process.py) checks more than process success. It verifies initialization descriptors, expected name/RVA pairs, committed-event order, witness and image digests, and the admitted clear. Several later guards are already listed. A continued run can reach a different listed stop without adding a comparator. New GPU work can still invalidate the current checkpoint's operation-count assumption.
 3. [`tools/trace.py`](../../tools/trace.py) already accepts register and memory selectors, but `GL_SCOPES` and `METAL_SCOPES` admit only two replacement triples each. [`compare_set_vertex_buffers`](../../validation/function_compare.py) checks caller, invocation, domain, pointer role and preserved inputs. Raw byte comparison alone would lose those checks. A GL name must be nonzero here while canonical Metal buffer index zero is valid.
 4. [`observe_present` and `capture_submission`](../../tools/capture/gl_interpose.mm) already observe original GL before swap and around selected submissions. Diagnostic regions can be smaller than a replayable drawable. The DSH `eu4_capture` route covers O and M. G is available through function tracing. A matched live G rendering observation still needs demonstration.
@@ -53,12 +49,11 @@ The destruction hooks release slots and reject foreign and master-owned default 
 
 ## 4. Native translation has three distinct proof obligations
 
-**Source and linkage.** [`wrapper_link_shader`](../../renderer/live/eu4_metal_live.mm) currently requires a prepared match for stage identities and the decoded layout. Without one it stops. [The handover](../plans/autonomous-reconstruction-handover.md#a5--shader-dependent-preparation-and-expansion) records the missing builder.
-The wrapper initializes location fields to −1 and marks selected uniforms and fragment samplers with zero. These markers cannot establish original numeric locations. The [link contract](../knowledge/renderer/e0b-shader-discovery.md#original-link-postconditions) shows which readers skip negative values, how `vertextex0` maps to unit 15 and why link failure is observable. Preserve the observed attribute locations and widths even where engine format names differ from source names.
+**Source and linkage.** [The handover](../plans/autonomous-reconstruction-handover.md#a5--shader-dependent-preparation-and-expansion) records the missing association builder. [Prepared linkage](../knowledge/renderer/e0b-shader-discovery.md#limits-of-prepared-linkage-at-e251536e) marks active fields but cannot prove GL location semantics. Native compilation still depends on the observable interface, including engine readers, attribute layout, stage linkage and failure behavior.
 
-**Executable bounds.** The [retained menu inventory](../knowledge/renderer/e0b-shader-discovery.md#retained-source-and-interface-inventory) reports 15 translated programs and 310 draws. Programs 262 and 346 account for seven refusals. Their declared 23-element array has only 19 captured elements and reachable accesses were insufficiently bounded. A compiler change supplies no missing values. Preserve refusal until the required extent is established.
+**Executable bounds.** The [retained menu inventory](../knowledge/renderer/e0b-shader-discovery.md#retained-source-and-interface-inventory) reports 15 translated programs and 310 draws. Two programs account for seven refusals. Their declared 23-element array has only 19 captured elements and reachable accesses were insufficiently bounded. A compiler change supplies no missing values.
 
-**Orientation.** [`_rewrite_sampling`](../../tools/shader_translate.py) propagates sampler orientation through helper parameters. [Metal admission](../../renderer/metal/backend.mm) checks a fixed per-program `flip_v` against the sampled texture's owner. Each retained stage pair had one observed orientation vector. A per-draw mask would change both the translator and this check. Switching one linked program between uploaded and target-backed resources remains a test to perform.
+**Orientation.** The retained pairs do not exercise orientation changes within a linked program. The proposed mask is a design option. Its presence cannot establish correct helper sampling, mixed bindings or earlier in-flight reads. The [existing translator](../../tools/shader_translate.py) also handles GLSL 1.20 compatibility, clip depth and derivative direction.
 
 ## 5. What the independent gate proves
 
@@ -73,6 +68,9 @@ The [root acceptance list](../../README.md#qualify) still describes ten cases. U
 
 ## 6. Performance questions for later measurement
 
-[`renderer/metal/backend.mm`](../../renderer/metal/backend.mm) starts and ends a render encoder for a draw, separates depth/stencil and color in `execute_clear_op`, creates sampler and depth-stencil objects on draw preparation paths, and scans pipeline entries. [The live adapter](../../renderer/live/metal_live_adapter.mm) also searches resource vectors.
-These are candidate costs. Neither live draw frequency nor time saved by caching or combining passes follows from static inspection.
-The [roadmap](realignment-roadmap.md#measure-before-optimizing) specifies the comparison needed before changing scheduling.
+The [submission paths](../knowledge/renderer/incremental_execution.md#live-ownership-and-submission-at-e251536e)
+suggest possible encoder, allocation and lookup costs. Representative authentic
+workloads can distinguish them through CPU submission time, GPU time,
+allocation and pass counts, compilation cost and throughput. A performance
+claim needs a repeatable comparison against the faithful baseline with
+equivalent attachment effects, resource continuity and exact observations.
