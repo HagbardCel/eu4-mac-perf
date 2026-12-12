@@ -24,12 +24,13 @@ function reads all six.
 | `R8` | 64 | optional per-input byte-offset array (`uint32_t[]`), indexed `[R8 + 4*i]`; null means zero. |
 | `R9` | 64 | optional per-input stride array (`uint32_t[]`), indexed `[R9 + 4*i]`; null means the buffer header's first dword. |
 
-The authentic loading-screen invocation (`dsh-trace-jdhry6u6`, caller
-`CEU3Graphics::ShowBasicLoadText`, return `0x0edfc83`) records
-`rsi = 1`, a non-null `rdx` pointer-array address, `rcx = 0`, `r8 = 0`,
-`r9 = 0`. The register-only observation does **not** capture the array element
-at `[rdx]`, so the bound buffer header is not an authentic input. Null optional
-arrays imply offset 0 and the header-derived stride; the start slot is 0.
+The earlier register-only acquisition (`dsh-trace-jdhry6u6`, caller
+`CEU3Graphics::ShowBasicLoadText`, return `0x0edfc83`) records `rsi = 1`, a
+non-null `rdx` pointer-array address, `rcx = 0`, `r8 = 0`, `r9 = 0` but does
+not capture the array element. The 2026-12-12 acquisition
+(`dsh-trace-ri1bvjn5`) does: the element is non-null, the header stride is
+`24`, the vertex count is `4` and the GL name is `3`. Null optional arrays
+imply offset 0 and the header-derived stride; the start slot is 0.
 
 Return register: the body leaves incidental values in `RAX` (`[master+0x70]`,
 the last header count or stride) and restores the callee-saved registers. No
@@ -113,14 +114,14 @@ records. The body binds no GL buffer, uploads no data and submits no draw.
 `_GfxSetVertexBuffers` does not make GL array-buffer binding current; the draw
 helper (`0x15ea970`) performs `glBindBuffer`/`glVertexAttribPointer` later.
 
-The reconstructed G replacement performs the walk before the shared state
-mutation, matching the original order, and uses `glDisableVertexAttribArrayARB`
-(the entry name the original GLEW pointer resolves). Whether a shader is bound
-at `master + 0x70` during the authentic loading-screen invocation is not
-observed by `dsh-trace-jdhry6u6` (only `rdi`–`r9` and the caller frame were
-captured); the implementation is faithful for both null and non-null shader
-state and does not assume either. The GL effect is statically verified only and
-is not independently qualified until the authorized G observation.
+The 2026-12-12 observation shows that the authentic loading-screen invocation
+has a **null current shader** at `master + 0x70` before and after the call, so
+the original does not execute the walk there. The narrowed G replacement
+therefore admits only that null-shader domain and refuses a non-null shader
+before any state mutation; the statically recovered walk (original order,
+`glDisableVertexAttribArrayARB`) remains documented here and in Git history,
+to be restored if a later authentic invocation requires it. Other invocations,
+including the fullscreen-draw caller, remain unobserved for shader state.
 
 The reconstructed Metal replacement performs no GL work: the Metal binding
 model has no per-attribute array state, and the shared dirty byte `+0x170` is
@@ -155,7 +156,8 @@ was used.
 Only the expected master bytes changed: `+0x64`, `+0x6c`, the slot-0 pointer
 at `+0x130`, the slot-0 stride at `+0x160` and the dirty byte at `+0x170`.
 The slot-0 offset store wrote zero to an already-zero field. The shared
-reconstruction matches this invocation exactly.
+reconstruction is consistent with this authentic observation; reconstructed
+G and M execution of the same invocation has not yet been observed.
 
 **Consequential finding.** The current shader pointer at `master + 0x70` is
 **null** before and after the call, so the original did **not** execute the
@@ -186,14 +188,16 @@ shader state; equality is not assumed across callers.
 | Responsibility | Owner |
 | --- | --- |
 | ABI and master-state semantics | `renderer/engine/gfx_set_vertex_buffers.{hpp,cpp}` (`gfx_set_vertex_buffers`) |
-| G live replacement, GL array disable | `renderer/live/eu4_gl_live.cpp` |
+| G live replacement (null-shader domain) | `renderer/live/eu4_gl_live.cpp` |
 | M live replacement, registry validation | `renderer/live/eu4_metal_live.mm` |
 | Existing master layout constants | `renderer/engine/gfx_draw.hpp` (reused unchanged) |
 | Downstream consumption | existing `gfx_draw_prepare()` / `gfx_draw_commit_state()` |
 
-The supported domain is the four-slot master, `first_slot + count <= 4`,
-`count >= 0`, readable buffer headers and optional arrays, and (Metal) buffers
-registered by the reconstructed creation path. Negative counts, out-of-range
+The supported domain is the four-slot master: a zero count is admitted with
+any start slot (no slot stores, dirty byte only), otherwise
+`first_slot + count <= 4`; readable buffer headers and optional arrays; a null
+current shader for the G replacement; and (Metal) buffers registered by the
+reconstructed creation path. Negative counts, out-of-range
 slots, unreadable inputs and unregistered Metal identities are refused, not
 silently accepted. Undefined buffer contents remain undefined: binding a
 buffer created from a null payload does not establish its contents.
@@ -215,13 +219,22 @@ buffer created from a null payload does not establish its contents.
 - The existing 14-case qualification corpus does not include this setter; a
   passing corpus is not independent qualification of it.
 
-## Next authentic observation (proposed, not run)
+## Follow-up authentic observation (conditional, not run)
 
-The retained `dsh-trace-jdhry6u6` record captured only `rdi`–`r9` and the
-caller frame. It does not show the buffer-array element, the buffer header, the
-master pre/post-state, the current shader or the GL effect. The proposed
-original-only experiment uses the existing `tools.trace` route with **no
-maintained observer change**.
+The selected loading-screen invocation is now observed: header, master
+pre/post-state and the null current shader are established, and the narrowed G
+domain follows. The remaining questions concern **other** invocations and
+reconstructed execution:
+
+- whether any other reached invocation has a non-null current shader (and would
+  require the retained attribute-disable walk);
+- authentic G and M execution of the selected invocation for the O/G/M
+  differential;
+- the actual next Metal guard after the reconstructed setter.
+
+The earlier register-only acquisition (`dsh-trace-jdhry6u6`) captured only
+`rdi`–`r9` and the caller frame; the completed observation above used the
+existing `tools.trace` route with no maintained observer change.
 
 ### Existing selector semantics (verified in `tools/trace/function_trace.py`)
 
@@ -296,3 +309,55 @@ additional mechanism with a concrete justification and estimated cost.
   shared CPU contract and allow the O/G/M comparison to be specified.
 
 No launch is authorized by this proposal, and it adds no maintained LOC.
+
+## Required trusted extension (proposed, not implemented)
+
+The remaining O/G/M differential needs one bounded extension, not a new
+framework. It is separately estimated and requires explicit approval.
+
+### G activation (~10 candidate + ~10 trusted LOC)
+
+Reuse the existing `libeu4-gl-live.dylib`, its transactional patcher and the
+operator-bound candidate identity. Add one allowlisted environment selection
+(for example `EU4_GL_LIVE_ADDITIONAL_SITE=vertex_buffers`) that appends the
+narrowed setter site; the depth-state site remains installed exactly as before,
+and an unknown value is refused. `tools/trace.py:_derive_effective` sets the
+selection only for the admitted candidate symbol, function and RVA. No second
+library, installer or patch-selection framework.
+
+### M observation (~65–85 trusted LOC)
+
+- Candidate: export a stable `eu4_metal_live_set_vertex_buffers` entry (~5 LOC),
+  mirroring the depth-state identity so the observer can verify
+  entry-to-replacement dispatch.
+- `_metal_admission_problems`: replace the single-scope check with an
+  allowlist of the two admitted `(function, rva, symbol)` triples (~15 LOC).
+- `_metal_config`: for the setter, derive the after-clear continuation
+  configuration through the existing `original_process._metal_live_config()`
+  instead of `initialization_only` (~20 LOC).
+- `_metal_report_problems`: admit a committed clear followed by the selected
+  invocation and the next guarded boundary, while preserving the executable/
+  library/config digests, initialization witness, zero prohibited-GL and
+  invariant counters, and process/display settlement (~25 LOC).
+- Tests for the new admission/configuration/terminal shape (~20 LOC).
+
+The extension must keep function-return observation distinct from
+after-clear continuation settlement, and must not weaken the existing
+depth-state observation contract.
+
+### Function comparison (~80–100 + ~20 test LOC)
+
+Extend `validation/function_compare.py:compare_retained` to dispatch on the
+admitted function and add one `compare_set_vertex_buffers`. Reuse the existing
+acquisition admission, identities and exact/divergent/incomplete/unsupported
+dispositions. Compare: caller/return and invocation correspondence; count,
+start slot and optional-array presence; buffer element/header by role; null
+current shader for the selected domain; slot-0 buffer, offset, stride, count,
+selected stride and dirty byte; preservation of the rest of the captured master
+region. Normalize only established pointer roles: the GL name `3` is not
+equated to a Metal canonical index, and equal stride/count alone does not
+establish the same resource.
+
+Estimated total: **~175–235 LOC**, separately classified as trusted research
+infrastructure and controls. No comparator framework or generic nested-pointer
+observer.

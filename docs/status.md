@@ -168,10 +168,11 @@ baseline `cc6e240c2a0bcc567dda3be07910b45dafce45f9`. The retained research is
 [A4.1a](#a41a-authentic-frontier-research-2026-12-11) and the dossier
 [knowledge/gfx/buffers/_GfxSetVertexBuffers.md](knowledge/gfx/buffers/_GfxSetVertexBuffers.md).
 
-**Authorization state.** No live session, trusted observer extension or
-trusted comparator change was authorized for this capability. The O/G/M
-differential was therefore **not run**; this section reports a reconstructed
-candidate with native and regression controls, not function equivalence.
+**Authorization state.** One bounded original `gl` session was authorized and
+completed (2026-12-12). No trusted observer/comparator extension and no G/M
+live execution were authorized. The O/G/M differential is therefore **not
+run**; this section reports a reconstructed candidate plus one authentic
+original CPU-state observation, not function equivalence.
 
 **Verified contract.** The ABI and effects were recovered from the pinned
 image bytes, not from the inferred decompiler signature:
@@ -206,9 +207,10 @@ and `validation/lifecycle_fixture.h` are untouched, preserving the pinned
 qualification provenance.
 
 **Refused domain.** Negative counts, a nonzero count with `first_slot + count >
-4`, unreadable handles/masters/arrays/headers/shader records, and Metal
-buffers not registered by the reconstructed creation path are refused before
-any write (Metal: guarded boundary; GL: deterministic `_Exit(3)` refusal).
+4`, unreadable handles/masters/arrays/headers, a non-null current shader on the G
+replacement, and Metal buffers not registered by the reconstructed creation
+path are refused before any write (Metal: guarded boundary; GL: deterministic
+`_Exit(3)` refusal).
 A zero-count call is admitted with any start slot: it performs no slot stores
 and sets the dirty byte, while the G replacement still performs the applicable
 current-shader attribute-disable walk (the original examines the count after
@@ -216,9 +218,10 @@ that walk). The original's one-shot null-buffer log is intentionally not
 reproduced; no consequential effect is established. Uninitialized buffer
 contents remain unestablished; binding does not create them.
 
-**Correction pass (review V01–V07).** The GL replacement now validates and
-performs the attribute-disable walk *before* the shared state store, using
-`glDisableVertexAttribArrayARB` (the GLEW-resolved entry). Both live adapters
+**Correction pass (review V01–V07).** The GL replacement validated and
+performed the attribute-disable walk before the shared state store; after the
+2026-12-12 observation the active walk was removed and the G domain narrowed to
+a null current shader (the walk remains in the dossier and Git history). Both live adapters
 share one count/slot predicate and one readable-range/binding-input probe;
 unreadable handles, masters, arrays, headers and shader records are refused
 before any effect. The GL library again installs only the qualified depth-state
@@ -279,14 +282,14 @@ observation: the trusted `metal-live` trace admission still names only
 `_GfxCreateDepthStencilState`, and no after-clear continuation was authorized.
 The authentic next guard remains unobserved.
 
-**Budget.** Census **51,047** maintained LOC, **+464** over the baseline:
-shared engine semantics and ABI +123, G/M live integration +171, native and
-Python controls +166, build wiring +4 (raw +545/−81). The focused pass
-restored the pre-clear ordered-resource control, added one unreadable-handle
-refusal and deduplicated the shader-layout literals; these added 34 lines
-while the reviewed head was +430. No requested reduction was achieved. This exceeds the core envelope (80–195 preferred, 250 review threshold) and
+**Budget.** Census **51,020** maintained LOC, **+437** over the baseline:
+shared engine semantics and ABI +123, G/M live integration +145, native and
+Python controls +166, build wiring +3 (raw +519/−82). Removing the unexercised
+GL attribute-disable walk, its OpenGL dependency and the shader-record checks
+saved 27 lines versus the +464 reviewed head; no unexercised capability
+remains in the active candidate. This exceeds the core envelope (80–195 preferred, 250 review threshold) and
 increases the approved domain budget. On the stated classification the live
-adapters plus build wiring are +175, so the change does **not** exceed the
+adapters plus build wiring are +148, so the change does **not** exceed the
 separate +200 net enabling threshold; the engine semantics and controls are
 scientific/test code. The growth is the semantic module, both live adapters
 and the required controls; no speculative infrastructure was added. A bounded
@@ -312,8 +315,11 @@ The authentic values are: `rdi` = handle = master = `*master` (self-pointer),
 the header address); header stride `24`, count `4`, GL name `3`. Master
 `+0x64` went `0 → 4`, `+0x6c` `0 → 24`, slot-0 pointer/offset/stride became
 `buffer / 0 / 24`, the dirty byte `+0x170` went `0 → 1`, and no other master
-byte changed. This matches the shared reconstruction exactly for this
-invocation.
+byte changed. The shared reconstruction is consistent with this authentic
+observation; reconstructed G and M execution of the same invocation has not
+been observed. The acquisition cold-admits through
+`tools.trace.admit_acquisition` (request `7c52b0ad…`, observation
+`c036359a…`).
 
 **The current shader pointer at `master + 0x70` is null before and after the
 call.** The original therefore did not execute its attribute-disable walk for
@@ -330,11 +336,11 @@ verified containment, display, foreground, geometry and one-window checks on
 display 6, window `[1755,27,1728,1117]`, `frontmost_is_target: false`; the
 owned process terminated and settings/display restoration settled.
 
-No maintained source changed; the census remains **51,047** and the candidate
-remains `52b4ca2a`. This is one authentic CPU-state observation, not O/G/M
-equivalence. The next capability step is the authorized Metal observation of
-the same setter (trusted trace extension still required) or a decision to
-narrow the unexercised GL effect.
+The unexercised GL walk was then removed and the G replacement narrowed to the
+null-shader domain (source candidate changes below). This is one authentic
+CPU-state observation, not O/G/M equivalence. The next capability step is the
+bounded trusted extension and the G/M differential described in the
+[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#required-trusted-extension-proposed-not-implemented).
 
 ## A0 baseline and autonomous reconstruction preparation (2026-12-09)
 

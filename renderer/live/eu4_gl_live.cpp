@@ -11,13 +11,10 @@
 //
 // Verified original contracts (pinned 1.37.5): `_GfxCreateDepthStencilState`
 // (`0x15e9d61`) fills a 0x4c-byte header and returns it; `_GfxSetVertexBuffers`
-// (`0x15ebf41`) stores the master bindings after a backwards
-// `glDisableVertexAttribArrayARB` walk over the current shader's attribute records.
-
-#define GL_SILENCE_DEPRECATION
-#include <OpenGL/OpenGL.h>
-#include <OpenGL/gl.h>
-#include <OpenGL/glext.h>
+// (`0x15ebf41`) stores the master bindings. The authentic loading-screen invocation has
+// a null current shader, so its attribute-disable walk does not execute; the narrowed
+// replacement admits only that null-shader domain and refuses other shader states. The
+// statically recovered walk remains in the dossier and in Git history.
 
 #include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_state.hpp"
@@ -59,31 +56,6 @@ constexpr uint8_t kDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
     return value;
 }
 
-/* The original entry disables every attribute array of the current shader before it
- * stores the bindings (0x15ebf77-0x15ebfac). */
-void disable_current_shader_arrays(const void *master) {
-    using namespace eu4::re::gfx;
-    const void *shader = load_pointer(master, kGfxDrawShaderOffset);
-    if (shader == nullptr) return;
-    if (!eu4_live_range_readable(shader, kGfxShaderAttributeCountOffset + sizeof(uint32_t))) {
-        refuse("the current shader header is unreadable");
-    }
-    const auto attributes =
-        static_cast<std::int32_t>(load_u32(shader, kGfxShaderAttributeCountOffset));
-    if (attributes <= 0) return;
-    const void *records = load_pointer(shader, kGfxShaderAttributeBaseOffset);
-    if (!eu4_live_range_readable(records,
-                                 kGfxShaderAttributeStride * static_cast<std::size_t>(attributes))) {
-        refuse("the current shader attribute records are unreadable");
-    }
-    if (CGLGetCurrentContext() == nullptr) refuse("no current OpenGL context");
-    for (std::int32_t i = attributes - 1; i >= 0; i--) {
-        const std::size_t offset = kGfxShaderAttributeLocationOffset +
-                                   kGfxShaderAttributeStride * static_cast<std::size_t>(i);
-        glDisableVertexAttribArrayARB(load_u32(records, offset));
-    }
-}
-
 }  // namespace
 
 extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_buffers(
@@ -102,6 +74,9 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_bu
         refuse("vertex binding outside the four-slot supported domain");
     }
     const auto n = static_cast<std::uint32_t>(count);
+    if (load_pointer(master, kGfxDrawShaderOffset) != nullptr) {
+        refuse("current shader outside the admitted null-shader domain");
+    }
     // The original skips a binding whose header identity (the GL buffer name) is zero.
     // Collapse that case to the shared null-binding path; the slot still advances.
     const void *admitted[kGfxVertexSlotCount] = {};
@@ -115,7 +90,6 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_bu
             admitted[i] = buffers[i];
         }
     }
-    disable_current_shader_arrays(master);
     char reason[192] = "";
     if (gfx_set_vertex_buffers(static_cast<void *const *>(handle), admitted, n, first_slot,
                                offsets, strides, reason, sizeof reason) != EU4_OK) {

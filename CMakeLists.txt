@@ -137,7 +137,6 @@ add_library(eu4-gl-live SHARED
 set_target_properties(eu4-gl-live PROPERTIES OSX_ARCHITECTURES x86_64)
 target_include_directories(eu4-gl-live PRIVATE renderer tools)
 target_compile_options(eu4-gl-live PRIVATE -Wall)
-target_link_libraries(eu4-gl-live PRIVATE "-framework OpenGL")
 target_link_options(eu4-gl-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-gl-live.map)
 
