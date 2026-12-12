@@ -91,6 +91,51 @@ credentials remain native DSH responsibilities; `EU4_DSH_PROVIDER` and
 Start a fresh session in the selected workspace and submit a native `/goal`.
 Model rounds are DSH rounds; nothing in this directory drives continuation.
 
+## Normal operating mode
+
+Continuous autonomous migration is the intended normal development model. The
+existing `--minutes` option supplies the session deadline; the native `--headless`
+task supplies the instruction. A user-facing request needs no more than
+"Drive this forward for one hour."
+
+### Canonical live-enabled session
+
+```sh
+python3.14 dsh/run.py \
+    --workspace <linked-candidate-worktree> \
+    --validator <clean-trusted-validator-checkout> \
+    --validator-commit <approved-full-sha> \
+    --minutes 60 \
+    --live-exe "<pinned-eu4-executable>" \
+    --live-placement-lib <approved-placement.dylib> \
+    --live-isolate-lib <approved-isolation.dylib> \
+    --live-window-probe <approved-window-probe> \
+    --live-capture-lib <pinned-original-gl-observer.dylib> \
+    --live-display-procedure <pinned-display-procedure-checkout> \
+    --live-candidate-gl .build/x86_64/libeu4-gl-live.dylib \
+    --live-candidate-metal .build/x86_64/libeu4-metal-live.dylib \
+    --live-timeout 60 \
+    --headless "Drive the continuous autonomous Metal migration defined in AGENTS.md for the authorized session duration. Resume from the current repository state. Execute authentic EU4 using the admitted configurations whenever scientifically appropriate. Investigate and correct encountered OpenGL dependencies, unsupported operations and consequential divergences. Continue autonomously until the session budget is exhausted or a genuine blocker prevents further meaningful authorized progress."
+```
+
+`--live-exe` also requires `--live-placement-lib`, `--live-isolate-lib` and
+`--live-window-probe`. Rendering acquisition additionally requires
+`--live-capture-lib`, `--live-display-procedure` and a 15–120 second
+`--live-timeout`. Both candidate outputs are admitted at launch and may be
+rebuilt during the session; `--live-candidate-metal` must not be combined with
+`--live-capture-mode metal-live`.
+
+These are technical session-provisioning requirements, not individual experiment
+approvals. Routine live executions and candidate iterations are authorized within
+the session envelope ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)).
+
+## Native continuation
+
+The permanent migration task is not complete merely because one scientific result
+or rendering checkpoint has been established. Existing native DSH continuation and
+checkpoint semantics apply. Sustained uninterrupted continuation across many
+capabilities has not yet been demonstrated and is not claimed.
+
 ## Scientific tools
 
 | Tool | Implementation | Execution root |
@@ -190,10 +235,13 @@ request names `_GfxCreateDepthStencilState`, RVA `0x15e9d61` and
 establishes reconstructed CPU-side behavior in an exclusive-Metal execution, not
 Metal rendering output or GPU application of the state.
 
-Rendering acquisition is opt-in. The operator adds `--live-capture-lib`,
+Rendering acquisition is configured when the session is launched, not authorized
+per acquisition. The operator adds `--live-capture-lib`,
 `--live-display-procedure`, and optionally `--live-capture-mode` (`gl` default,
 or `metal-live` when binding a fixed `libeu4-metal-live.dylib`) to the existing
-live bindings. `--live-capture-lib` is always the immutable original observer
+live bindings. Provisioning is part of ordinary session setup unless the operator
+deliberately requests an offline-only session; it is a launcher configuration,
+not a per-acquisition permission. `--live-capture-lib` is always the immutable original observer
 for `gl`; the legacy fixed Metal mode pairs it with the one approved Metal
 library. A G function experiment additionally binds
 `--live-candidate-gl .build/x86_64/libeu4-gl-live.dylib` (candidate-relative and
@@ -220,7 +268,8 @@ to stay strictly inside `.build`; it may not exist before the first build. The
 binding authorizes both `gl` (always the pinned observer) and `metal-live`
 (only the authorized output), and cannot be combined with the fixed Metal mode.
 The operator authorizes the output path once; each acquisition admits different
-bytes.
+bytes. The pinned original observer and immutable original artifacts remain
+distinct from evolving candidate artifacts.
 
 Prepare the request with `tools.capture prepare` (adding `--metal` for
 `metal-live`) and the operator-bound executable and capture library. Call
@@ -306,11 +355,13 @@ Reconnecting to an existing session is not a new authorisation window.
 ## Honest limits
 
 - Live original and candidate acquisitions run only within an
-  operator-authorized bounded session. The candidate snapshot and retained
-  closure give a reproducible per-run identity and cooperative containment;
-  they do not prove that the artifact was built from a recorded commit.
-  Profiling, agent delegation and automatic promotion remain outside this
-  integration.
+  operator-authorized bounded session. Within that session, routine live
+  execution is pre-authorized by the standing mission
+  ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)); the candidate
+  snapshot and retained closure give a reproducible per-run identity and
+  cooperative containment, and do not prove that the artifact was built from a
+  recorded commit. Profiling, agent delegation and automatic promotion remain
+  outside this integration.
 - Workers deliberately detached beyond DSH's process-group observation, or
   killed by an unconditional `SIGKILL`, are outside the cancellation guarantee.
 - `workspace-write` restricts writes; it is not a filesystem-read boundary.

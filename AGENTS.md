@@ -6,7 +6,13 @@ The permanent architecture is defined in `docs/architecture.md`, the source budg
 
 ## 1. Objective
 
-Understand the original EU4 executable, faithfully reconstruct its relevant behavior, establish independently qualified OpenGL semantics, migrate those semantics to Metal, and optimize measured performance without weakening correctness.
+Remove the original Europa Universalis IV executable's dependency on OpenGL through faithful, exclusive Metal execution on macOS, while preserving the original engine and graphics stack wherever compatible with Metal.
+
+Metal is the production objective. Reverse engineering, faithful OpenGL reconstruction, scientific observation, differential comparison and independent qualification are instruments for achieving this objective, not independent reconstruction programmes.
+
+Continuously advance authentic EU4 execution using the current Metal implementation. Investigate encountered unsupported operations, incompatible OpenGL dependencies, execution failures and consequential divergences from the original. Implement the smallest scientifically justified correction, validate it and continue execution.
+
+Performance optimization must preserve established correctness.
 
 ### Authority hierarchy
 
@@ -20,17 +26,34 @@ Reconstructed OpenGL is authoritative only within its independently qualified sc
 
 Production Metal must not depend on OpenGL/Metal interoperability.
 
-### Reconstruction loop
+### Continuous migration loop
 
-The permanent order of work is:
+1. Execute authentic EU4 using the current exclusive Metal implementation and obtain corresponding original observations as required.
+2. Identify the earliest relevant unsupported operation, incompatible OpenGL dependency, execution failure or consequential divergence.
+3. Investigate its cause and determine the smallest necessary intervention. Prefer retaining compatible original behavior.
+4. For every original function that requires replacement, apply the mandatory reconstruction and differential procedure below.
+5. Correct the implementation, retain scoped evidence and protect established behavior through applicable regression controls and independent qualification.
+6. Resume execution and advance autonomously within the authorized resource budget.
 
-1. Investigate the original EU4 behaviour.
-2. Reconstruct the function or capability in OpenGL.
-3. Establish functional equivalence in an authentic live EU4 run using reconstructed OpenGL.
-4. Implement or reuse the corresponding Metal capability.
-5. Establish correctness in an authentic live EU4 run using exclusive Metal.
-6. Retain differential evidence and protect existing capabilities through independent regression qualification.
-7. Advance autonomously to the next load-bearing capability.
+The reached execution path and observed discrepancies determine the next development task. A function inventory, historical milestone or predetermined implementation sequence does not.
+
+### Mandatory reconstruction and differential procedure
+
+For every original function requiring replacement:
+
+1. Reverse-engineer the original implementation, including its applicable ABI, consequential effects, OpenGL behavior and state or resource interactions.
+2. Establish a faithful reconstructed OpenGL implementation and validate its behavior against authentic original execution (O/G).
+3. Implement or reuse the corresponding Metal behavior.
+4. Establish applicable authentic O/M and G/M equivalence, including evidence that the reconstructed implementation actually executed.
+5. Record the verified semantics, evidence, limitations and applicable regression controls.
+
+OpenGL reconstruction is mandatory because it separates errors in understanding and reconstructing original behavior from errors in Metal migration.
+
+The absence of an immediate OpenGL reconstruction requirement for retained original functionality does not waive the obligation to establish its compatibility where consequential to Metal correctness.
+
+Related functions may be investigated and validated as one coherent capability where the evidence establishes the relevant behavior of each replacement. Do not impose a separate work order, session or PR for every function.
+
+Do not pursue comprehensive OpenGL reconstruction beyond what is necessary to support faithful Metal migration. The agent must not interpret the execution-driven approach as permission to skip OpenGL reconstruction when a function requires replacement.
 
 The three execution configurations are O (original EU4 and original OpenGL),
 G (authentic EU4 with selected reconstructed OpenGL functions) and M (authentic
@@ -38,8 +61,30 @@ EU4 with exclusive reconstructed Metal). Live reconstructed OpenGL may use
 narrowly scoped hybrid substitution, but a replaced function must not delegate
 the behaviour it claims to have reconstructed to the original implementation,
 and compatible ownership must be demonstrated. The detailed architecture and
-handover order are in [docs/architecture.md](docs/architecture.md) and
+outstanding infrastructure gaps are in [docs/architecture.md](docs/architecture.md) and
 [docs/plans/autonomous-reconstruction-handover.md](docs/plans/autonomous-reconstruction-handover.md).
+
+### Scientific interpretation
+
+| Differential | Purpose |
+| --- | --- |
+| O/G | Identify reverse-engineering and original-semantics reconstruction errors. |
+| G/M | Identify backend translation and Metal implementation errors. |
+| O/M | Establish ultimate equivalence against the original executable. |
+
+An incomparable observation is not an exact result. A synthetic pass is not authentic equivalence.
+
+### Execution and correctness frontiers
+
+The execution frontier is the furthest authentically reached point in exclusive Metal execution. The established correctness frontier is the scope for which faithful behavior has been demonstrated through corresponding observations and applicable qualification.
+
+Experimental execution may advance beyond established correctness to discover new problems. Successful continuation alone does not establish equivalence.
+
+Compare corresponding frame outputs exactly wherever available. Use function effects, state, resource contents and ordered rendering observations to investigate discrepancies and establish consequential correctness where frame comparison is insufficient or unavailable.
+
+Matching frames alone do not establish all consequential renderer state. Never claim equivalence beyond the observed and admitted correspondence scope. Report exploratory execution separately from established scientific results.
+
+These are conceptual distinctions. Do not create a new frontier representation, schema or tracking subsystem.
 
 The purpose of this repository is scientific progress and a maintainable renderer, not the development of infrastructure for its own sake.
 
@@ -99,6 +144,8 @@ The target is the implementation that would have been written had all currently 
 
 Organize code and tests exclusively by permanent functionality.
 
+Function inventories, historical milestones and implementation phases are not autonomous development backlogs; authentic execution and observed discrepancies determine the next work. The project does not require one function per PR, one capability per session, one authorization per function or a manually prescribed A4.x implementation sequence; existing restrictions on historical milestone-specific production implementations remain binding.
+
 Historical milestones, campaigns, refactoring phases, experiments, PRs and investigation identifiers must not determine production module names, types, execution modes, schemas, environment variables, directory structures or test architecture.
 
 Historical identifiers are legitimate in documentation, evidence provenance and regression-case identities.
@@ -127,6 +174,16 @@ Maintain one canonical owner per responsibility.
 - Comparison code evaluates observations.
 - Independent qualification owns reference selection, trusted execution and qualification decisions.
 - Scientific knowledge records established findings and uncertainty.
+
+### Preservation of the original engine
+
+The original EU4 graphics engine remains the owner of its compatible existing behavior. Maintained engine reconstruction owns only the recovered semantics necessary for replacement, scientific observation or integration with the maintained backends.
+
+The `_Gfx*` boundary is a preferred intervention boundary, not a mandatory replacement inventory. Direct or indirect OpenGL dependencies and demonstrated Metal incompatibilities determine the necessary replacement scope.
+
+Preserve original backend-independent computation, state management, engine objects, allocation and lifetime behavior, resource orchestration and rendering orchestration wherever possible. For functions containing both backend-independent and OpenGL-dependent behavior, prefer the smallest intervention that preserves faithful behavior and removes the incompatible dependency. The burden of justification lies with replacing original functionality, not retaining it.
+
+Do not introduce a parallel graphics stack or duplicate original engine responsibilities without demonstrated technical necessity. Do not weaken the existing canonical ownership, live/offline reuse, resource continuity or rendering-semantic invariants.
 
 The canonical typed and serialized workload contracts own rendering inputs.
 There is one native workload representation: resource tables and an ordered
@@ -239,6 +296,8 @@ Obtain prior operator approval for:
 - More than 500 net total LOC in a change.
 - An increase to an approved domain or repository budget.
 - Cumulative growth that would exceed these thresholds even if individual changes remain below them.
+
+Within an existing operator-approved aggregate source-budget envelope, a standing migration mission authorizes ordinary scientifically justified implementation decisions; per-function implementation authorization is not required. Autonomy is not unlimited maintained source growth: do not use multiple checkpoints or small changes to circumvent the cumulative thresholds, and trusted-infrastructure changes still require the approval above. This policy grants no new source-budget exception.
 
 Before such work begins, document the following:
 
@@ -364,39 +423,70 @@ Tests and candidate executions never write into protected evidence directories; 
 
 ## 12. Agent integration and autonomy
 
-Routine scientific development prioritises authentic observations of the running original EU4 executable. Retained evidence remains available, while static reverse engineering and Ghidra emulation are supplementary.
+DSH owns model interaction, autonomous development, continuation, sessions and tool invocation. The repository supplies scientific operations and minimal integration.
 
-When native DSH integration is introduced, DSH owns model interaction, continuation, sessions and tool invocation.
+The permanent autonomous migration mission is defined in §1. Routine migration sessions do not require a function-specific, capability-specific or experiment-specific objective. The operator authorizes a bounded resource window; for example, "Drive the Metal migration forward for one hour" instructs the agent to execute the permanent mission for that duration under the standing scientific, architectural, source-budget and operational constraints.
 
-The repository supplies scientific operations and minimal integration.
+The agent independently selects experiments, investigates original behavior, determines necessary replacements, implements corrections, performs differential validation, records scientific knowledge and continues execution. Continue until the authorized resource budget is exhausted or a genuine blocker prevents further meaningful authorized progress. Completing one function, passing one regression test, reaching one checkpoint or completing one experimental investigation does not complete the permanent mission.
 
-Do not build a parallel agent framework, scheduler, supervisor, goal controller or general orchestration system.
+Use existing tools and native DSH continuation. Do not build a parallel agent framework, scheduler, supervisor, goal controller or general orchestration system. Expose the same Python operations through the CLI and native DSH tool definitions; do not maintain separate implementations.
 
-Expose the same Python operations through the CLI and native DSH tool definitions. Do not maintain separate implementations.
+Use Git for meaningful checkpoints and recovery. Preserve the distinction between an ordinary candidate checkpoint and an independently qualified checkpoint. Preserve cancellation and practical worker cleanup; do not claim lifecycle guarantees that have not been demonstrated.
 
-Use Git for meaningful checkpoints and recovery.
+### Standing authorization for live EU4 execution
 
-Preserve the established bounded-session requirement, with a default of two hours when autonomous development is restored.
+Authentic live EU4 execution is an ordinary and expected scientific development operation. Authorization of a bounded autonomous migration session includes authorization for routine live EU4 launches, observations, captures and differential experiments using the admitted original OpenGL (O), reconstructed OpenGL (G) and exclusive Metal (M) configurations.
 
-Preserve cancellation and practical worker cleanup. Do not claim lifecycle guarantees that have not been demonstrated.
+Unless the operator explicitly restricts the session, the agent must independently decide when these executions are scientifically useful. Do not request separate operator approval for individual live runs, repeated experiments, candidate rebuilds, changed scientific selectors, progression to another encountered capability or successive admitted candidate artifacts within the authorized envelope.
 
-Autonomous live acquisition is an intended permanent workbench capability. Live EU4 launch or capture requires an operator-authorized bounded session, but within that session the agent conducts the permitted experiments without requesting individual launch authorization. This policy does not itself authorize starting a session.
+This standing policy does not authorize starting an unrequested development session, bypassing executable admission, extending an expired session, changing trusted observation boundaries or weakening operational safeguards.
 
-Operational contract: provision with `dsh/provision.sh` and start one bounded window with `python3.14 dsh/run.py --workspace <linked-worktree> --validator <clean-checkout> --validator-commit <approved-sha>`. The native tools invoke the existing CLIs; `eu4_replay` is development execution, not qualification. Deadline, checkpoint, cancellation and containment limits are in [dsh/README.md](dsh/README.md).
+All live executions must use the existing admitted execution path, process ownership, display isolation, settings preservation, artifact admission, deadline and cleanup mechanisms. If the current infrastructure cannot perform an otherwise authorized live experiment, treat that as a concrete operational or scientific infrastructure limitation. Do not reinterpret it as a general requirement for the operator to authorize every live execution.
+
+This subsection supersedes conflicting active instructions elsewhere in the documentation. Historical authorization records and scientific results remain unchanged.
+
+### Scientific and economical use of live execution
+
+Use live execution consciously, purposefully and proportionately.
+
+Before a live experiment, identify the scientific question, relevant execution configuration, intended observation and a reasonable stopping condition. This is an ordinary agent decision, not an operator approval request or a mandatory planning document.
+
+Prefer the existing cheapest scientifically adequate operation. Reuse retained observations, static analysis, emulation, offline replay and focused tests where they answer the question without another live launch. Use authentic live execution whenever the question depends on original runtime behavior, actual replacement dispatch, resource lifetime, ordered execution, exclusive Metal continuation or consequential output equivalence. Do not substitute offline or synthetic results for required authentic observations merely to reduce execution time.
+
+Where practical, acquire related observations during one execution, reuse established setup and avoid redundant restarts. Do not force unrelated observations into one run when doing so would weaken scientific correspondence or complicate interpretation. Avoid repeating a failed experiment unchanged unless repetition is necessary to investigate nondeterminism, reproducibility or an operational failure.
+
+Use appropriately bounded selectors, durations and retained evidence. Terminate an execution when its scientific purpose has been achieved, an established stopping condition is reached or meaningful continuation is no longer possible. Retain enough information through existing session logs and evidence mechanisms to explain what each material live experiment established.
+
+No new approval workflow, experiment-planning subsystem, launch counter, quota mechanism or logging framework is required by this policy.
+
+The intended principle is scientifically economical live execution, not minimizing launches at the expense of correctness.
+
+### Permissions versus admission
+
+Autonomous decisions include when to launch EU4, which admitted configuration to execute, scientific selectors and observations, candidate rebuilds and corrections, whether another run is warranted, and which blocker to investigate next. Protected boundaries include pinned executable and observer identities, trusted validator and admission logic, artifact and resource confinement, display isolation and process ownership, session deadline and source budget, and scientific acceptance requirements.
+
+Automatic per-run technical admission remains necessary. Manual per-run operator authorization does not. Do not conflate the two.
 
 ### Authorization envelope
 
-One recorded operator authorization covers a bounded reconstruction envelope: the approved scientific scope, permitted execution configurations, session deadline and aggregate source budget. Within that envelope the agent selects, investigates, implements, runs permitted experiments, compares observations and records scoped results for individual capabilities without requesting per-capability or per-launch approval.
+One operator authorization establishes a bounded autonomous development session under the permanent migration mission, the approved execution configurations, the session deadline, standing architectural and scientific constraints, and the applicable aggregate source budget. Within that envelope, the agent independently selects, investigates, implements, executes and validates the necessary work. Ordinary scientific development decisions, including individual live launches, are not authorization events.
 
 Explicit operator approval remains required to:
 
-- change trusted infrastructure (validator revision, admission boundaries, process owner, launch or sandbox policy);
-- exceed the approved aggregate source budget, or introduce a new maintained execution model or enabling subsystem;
+- change trusted infrastructure (validator revision or identity, admission or observation boundaries, process ownership, launch or sandbox policy);
+- exceed the approved aggregate source budget or introduce a new maintained enabling subsystem, execution model or other change requiring approval under §8;
 - relax a scientific acceptance criterion or introduce nonzero tolerance;
 - extend the authorized session beyond its recorded deadline;
+- perform actions outside the authorized migration mission;
 - promote or merge an accepted candidate under the existing integration policy.
 
-Selecting the next load-bearing capability and recording a scoped result are autonomous decisions, not approval events. A candidate declaring its own goal complete is still not a qualification decision.
+A session authorization does not override technical admission requirements. If an admitted configuration or required trusted capability is unavailable, report the exact limitation and continue other meaningful authorized work where possible.
+
+Do not seek operator approval simply because the next function, experiment, scientific selector, implementation decision or candidate artifact was not individually specified.
+
+A candidate declaring its own goal complete is not a scientific qualification decision.
+
+Operational contract: provision with `dsh/provision.sh` and start one bounded window with `python3.14 dsh/run.py --workspace <linked-worktree> --validator <clean-checkout> --validator-commit <approved-sha>`. The native tools invoke the existing CLIs; `eu4_replay` is development execution, not qualification. Deadline, checkpoint, cancellation and containment limits are in [dsh/README.md](dsh/README.md).
 
 ## 13. Knowledge and documentation
 
@@ -420,7 +510,7 @@ Do not allow documentation growth to become a substitute for scientific progress
 
 ## 14. Execution discipline
 
-Implement the approved functional objective and nothing unrelated.
+Pursue the permanent migration mission or explicitly authorized infrastructure work, and nothing unrelated. Within autonomous migration sessions, authentic execution and observed discrepancies determine the next scientific and implementation task.
 
 Use the designated worktree. Do not modify the primary checkout, unrelated branches, original evidence or protected qualification state.
 
@@ -440,15 +530,23 @@ Keep native dependencies explicit and builds reproducible.
 
 Keep generated outputs, temporary files, downloaded dependencies, compiled binaries and private evidence out of the maintained source tree.
 
+### Genuine blockers
+
+Ordinary implementation uncertainty is not an operator blocker. The agent is expected to investigate and resolve problems independently. A failed test, unsuccessful experiment or previously unencountered function is ordinarily part of autonomous scientific development.
+
+Escalation is appropriate only where meaningful progress genuinely requires an operator decision, protected infrastructure change, missing external prerequisite or budget exception.
+
 ### Background isolation for original EU4 execution
 
-Any authorized live EU4 launch must use the established BetterDisplay background-display procedure. Reuse the qualified `EU4 Test` virtual display (1920×1200, HiDPI disabled, 1728×1117 windowed, 27 px margin), preserve the physical display as primary, place the game window entirely on the virtual display, and prevent unexpected foreground activation.
+All routine live launches within the authorized session remain subject to the established BetterDisplay background-display procedure. Reuse the qualified `EU4 Test` virtual display (1920×1200, HiDPI disabled, 1728×1117 windowed, 27 px margin), preserve the physical display as primary, place the game window entirely on the virtual display, and prevent unexpected foreground activation.
 
 Use the existing host-wide launch lease and owned-process cleanup. Preserve and restore game settings. Retain the display-placement, process-ownership and cleanup observations with the acquisition.
 
 The historical background plan must explicitly enable the focus guard. Injected-library presence and BetterDisplay availability are not evidence of successful isolation; retain actual window-placement and foreground-activation observations.
 
 If BetterDisplay isolation cannot be established or maintained, refuse or terminate the live acquisition. Never fall back to foreground execution, activate EU4, send global input events or move unrelated windows.
+
+These requirements are automatic operational constraints on every live experiment. They are not reasons to request individual operator approval when a launch satisfies the established session contract.
 
 Live capture runs inside an operator-authorized bounded session: the operator-bound configuration supplies the pinned executable, approved libraries, display procedure, permitted scope, per-experiment duration, remaining session deadline and admitted output location; the agent supplies scientific selectors. The pinned external procedure is `automation/gfx_display.py` at historical revision `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`; it is an operator-side dependency (or extracted minimal maintained behaviour), not part of the maintained build.
 
@@ -474,6 +572,26 @@ The final implementation report must state:
 5. Added and removed source LOC by responsibility.
 6. Any remaining duplicated implementation or temporary dependency.
 7. Any decision requiring operator approval.
+
+### Autonomous session completion
+
+Establishing a scoped scientific result is a checkpoint, not completion of the permanent migration mission. Continue execution-driven development within the authorized resource budget unless a genuine blocker prevents further meaningful authorized progress.
+
+At session termination, preserve the latest established scientific result and the current candidate state through the existing checkpoint and recovery mechanisms. Distinguish qualified results, exploratory progress and incomplete work.
+
+The session report must state:
+
+- initial and final authentic execution frontier;
+- initial and final established correctness scope;
+- material investigations and their results;
+- original functionality retained and replacements introduced;
+- actual differential evidence and independent qualification results;
+- unresolved discrepancies and infrastructure limitations;
+- added, removed and net maintained source LOC by responsibility;
+- any decision requiring operator approval;
+- the reason the session terminated.
+
+Use the existing session logs, evidence records and implementation-report structure. Do not create a separate reporting subsystem. Do not require the agent to manufacture a completed capability at the end of every session; a scientifically useful investigation that establishes why further progress is blocked is a legitimate session result when described accurately.
 
 Do not claim completion based on a plan, successful compilation, documentation or unverified intent.
 

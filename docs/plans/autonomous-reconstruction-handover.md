@@ -1,12 +1,21 @@
 # Autonomous reconstruction handover (A0 → A5)
 
-**Status:** Handover plan; authorizes no implementation, live session, budget
-increase or validator revision. Within a recorded reconstruction envelope
-(scope, permitted configurations, deadline and aggregate budget) individual
-capabilities are selected and validated autonomously. Trusted-infrastructure
-changes, budget increases, acceptance-policy changes, session extension and
-promotion require explicit approval
-([AGENTS.md](../../AGENTS.md#authorization-envelope)).
+**Status:** Historical handover record and inventory of outstanding
+infrastructure gaps. It authorizes no implementation, live session, budget
+increase or validator revision. Permanent operating policy — mission, autonomy,
+standing live-execution authorization, scientific procedure and approval
+boundaries — is owned by
+[AGENTS.md](../../AGENTS.md#12-agent-integration-and-autonomy), not by this
+document.
+
+This document records the bootstrap sequence and the gaps it revealed; it no
+longer prescribes future migration order or a function-by-function roadmap.
+Remaining capability gaps are addressed when authentic execution and
+investigation demonstrate their necessity.
+
+The first authentic O/G/M cycle established a scoped proof of concept. It did not
+establish general-purpose autonomous reconstruction or universal trusted
+observation support. That limitation remains.
 
 **Baseline:** `origin/redevelopment` at `7327d712` (PR #356), census **49,830**. The
 preserved Metal-live acceptance and its limits are in
@@ -15,6 +24,15 @@ The permanent loop and O/G/M definitions are in
 [architecture.md](../architecture.md#reconstruction-methodology); recovery
 dispositions are in
 [knowledge/historical_coverage.md](../knowledge/historical_coverage.md#a0-historical-capability-recovery-inventory-2026-12-09).
+
+## Phase disposition
+
+| Package | Revised interpretation |
+| --- | --- |
+| A0 | Historical handover and baseline preservation (completed bootstrap) |
+| A1, A2a, A3a | Historical bootstrap and scoped authentic O/G/M proof of concept (completed) |
+| A4 | Permanent continuous autonomous Metal migration (operating model) |
+| A2b, A3b, A5 | Outstanding demand-driven infrastructure gaps (not sequential phases) |
 
 ## Tooling (verified)
 
@@ -43,6 +61,8 @@ and the Metal extension reuses the same observer and
 added.
 
 ## A1 — Autonomous live execution
+
+**Historical bootstrap.** Initial autonomous live execution infrastructure.
 
 **Gap.** `dsh/run.py` binds one `--live-capture-lib` and one
 `--live-capture-mode` at launch; `dsh/plugin/tools.js` forwards that binding;
@@ -119,7 +139,7 @@ deliberate boundaries.
 
 | Situation | Behaviour |
 | --- | --- |
-| Capability fits the existing contract and approved qualification closure | Continue autonomously |
+| Capability fits the existing contract and approved qualification closure | Continue autonomously within the authorized session |
 | Capability requires extending the trusted workload contract, observer, validator or acceptance criteria | Retain evidence and request a bounded infrastructure approval; do not silently change or weaken the validator |
 
 A missing trusted extension is a blocker for the affected qualification claim,
@@ -185,9 +205,9 @@ maintained lines (**+1,115** enabling, **+1,093** tests and controls) against
 Metal observation is implemented and exercised for the same function (A3a).
 A2b is unchanged and remains deferred.
 
-**Budget.** A2a +80…+160 enabling, +30…+60 tests. A2b +250…+500 enabling,
-+80…+150 tests; it is a new execution configuration and is approved only with
-the concrete capability that requires it.
+**Budget.** A2a +80…+160 enabling, +30…+60 tests. The historical A2b estimate was
++250…+500 enabling and +80…+150 test LOC; as a new execution configuration, any
+extension requires approval for the concrete capability under the growth-approval policy.
 
 ## A3 — Correspondence admission and differential (A3a / A3b)
 
@@ -287,54 +307,42 @@ The separate Metal-extension work order proposed +95…+185 enabling and
 +65…+120 tests (target +220, upper +305). The pre-correction implementation
 measured +177/+150 (+327); the W01–W06 and X01–X04 corrective passes
 measured +215/+185 (+400 total). The measured allocation and the deviation are in
-[budget.md](../budget.md#a3a-metal-function-observation-census). A3b +200…+400
-enabling, +80…+150 tests, approved jointly with A2b.
+[budget.md](../budget.md#a3a-metal-function-observation-census). The historical A3b
+estimate was +200…+400 enabling and +80…+150 test LOC; any extension requires
+approval jointly with the corresponding A2b work under the current growth-approval policy.
 
-## Execution order
+## Historical bootstrap, permanent model and gaps
 
-```
-A1  autonomous live execution
-  → A2a + A3a  minimal function replacement and observation
-  → first complete autonomous O/G/M cycle   (counts as A4's first cycle)
-  → A2b + A3b  only the part the reached capability requires
-  → A4  a new capability, reconstructed autonomously
-  → A5  permanent autonomous reconstruction
-```
+Completed historical bootstrap: A0 baseline preservation → A1 initial autonomous
+live execution → A2a + A3a initial function replacement, observation and the
+scoped authentic O/G/M proof of concept.
 
-The first complete autonomous O/G/M proof is not repeated: it satisfies A4's
-first-cycle requirement. If the selected capability requires rendering state or
-resources, pull forward only the required A2b/A3b part. Do not complete a
-general resource-adoption or rendering-correspondence system before the first
-concrete experiment needs it.
+Permanent model: A4 continuous resource-budgeted autonomous migration.
 
-## A4 — Autonomous reconstruction cycle
+Outstanding demand-driven gaps: A2b + A3b rendering-related infrastructure and
+A5 shader-dependent preparation. These are not completed historical steps and
+not a prescribed future sequence; if a reached capability requires rendering
+state or resources, pull forward only the required A2b/A3b part. The first O/G/M
+proof is not repeated.
 
-Each completed capability has its own original, live reconstructed-GL and live
-Metal differential evidence for the same capability; OpenGL on one function and
-Metal on another does not count.
+## A4 — Permanent continuous autonomous Metal migration
 
-1. Select a reached capability by authentic evidence, not by an unimplemented
-   function inventory.
-2. Observe the original and establish its consequential effects.
-3. Implement the minimum GL replacement/internal seam; compare live O/G. The G
-   run must demonstrably execute the reconstructed implementation.
-4. Reuse or extend Metal; compare live O/M and G/M within the A3 admission
-   scope. The M run must also demonstrably execute the reconstructed
-   implementation: observing the unchanged original function inside a
-   Metal-enabled EU4 process is **not** migration evidence. Backend-independent
-   CPU-side semantics use the same reconstructed implementation in both G and
-   M; do not write separate Metal code just to satisfy the gate.
-5. Retain evidence, detect a deliberate defect, keep a regression control, and
-   record the scoped result.
-6. At settled candidate checkpoints, run the applicable regression controls and
-   independent `eu4_qualify` qualification. Do not require full qualification
-   after every intermediate edit or failed experiment; an unsupported trusted
-   qualification scope remains an explicit limitation, not an automatic pass.
+A4 is the permanent operating model, not a package of function migrations.
+Within an authorized resource window the agent executes the loop in
+[AGENTS.md](../../AGENTS.md#1-objective): advance authentic exclusive-Metal
+execution, investigate the earliest blocker, apply the mandatory reconstruction
+and differential procedure to every replaced function, establish correctness and
+continue until the budget is exhausted or a genuine blocker prevents meaningful
+progress.
 
-The first cycle under A1–A3 is the first A4 cycle. After it, select a **new**
-capability from the authentic frontier; new evidence of the next reached
-`_Gfx*` boundary is required. `_GfxBuildAndAddVertexShader` is not automatically
-next: PR #353 already established scoped structural shader admission.
+The bootstrap evidence rules remain: authentic execution selects the next
+capability; the original is observed and its effects established; G and M runs
+must demonstrably execute the reconstructed implementation; M is compared against
+O and G within the admitted correspondence scope; deliberate-defect and regression
+controls are retained; settled checkpoints use the applicable independent
+qualification, without requiring full qualification after every edit or failed
+experiment. `_GfxBuildAndAddVertexShader` is not automatically next: PR #353
+already established scoped structural shader admission.
 
 **Status (2026-12-11).** A4.1a authentic research is recorded in
 [status.md](../status.md#a41a-authentic-frontier-research-2026-12-11). The
@@ -364,17 +372,22 @@ research-owned (the historical work order used temporary Add/Link
 instrumentation). The association is ordinary digested data and the closure
 verifier is maintained, so a documented one-off research step may suffice. If
 the operation recurs, add one bounded preparation operation to an existing
-owner — not a restored pipeline or a second translator. This does not block A1 or a CPU-side pilot, but it blocks
-unattended progress through arbitrary shader-dependent Metal paths.
+owner — not a restored pipeline or a second translator. This does not block a
+CPU-side pilot, but it blocks unattended progress through arbitrary
+shader-dependent Metal paths.
+
+Resolution is demand-driven: the gap is addressed when a reached capability
+requires it, not as a scheduled A5 package.
 
 Capability expansion remains demand-driven, bounded by the reached frontier and
 independent regression qualification. It is not a mandate to port the
 92-function inventory or the historical Metal renderer.
 
-## Provisional budget
+## Historical budget estimates
 
-Provisional, not approved. The implementation work order states the actual
-per-file budget.
+These estimates are historical records, not standing authorization. The
+implementation work order stated the actual per-file budget, and later operator
+decisions record the approved limits and deviations.
 
 | Package | Scientific/enabling | Tests | Total |
 | --- | ---: | ---: | ---: |
@@ -385,10 +398,14 @@ per-file budget.
 | A2b + A3b (joint, only when required) | +450…+900 | +160…+300 | +610…+1,200 |
 | **Full provisional envelope** | **+690…+1,410** | **+260…+500** | **+950…+1,910** |
 
-Approve the **340…+710** first slice before implementation; approve A2b/A3b
-only for the concrete capability that requires them. The full envelope exceeds
-the 500-total and 200-enabling thresholds and adds a new execution model and
-correspondence obligation. The E.3a exception remains outstanding.
+The **340…+710** first slice is historical: A1, A2a and A3a were implemented
+and accepted under recorded operator decisions, so the earlier imperative to
+approve it is superseded. The A2b/A3b and full-envelope figures are prospective
+estimates only and grant no approval. Current authorization for further work is
+governed by [AGENTS.md](../../AGENTS.md#8-growth-approval),
+[budget.md](../budget.md) and the applicable recorded operator decisions (for
+example, [A2a/A3a authorization](../knowledge/a2a-integration-authorization.md)).
+The historical E.3a exception remains outstanding and is not resolved here.
 
 ## Non-goals
 
@@ -397,3 +414,5 @@ correspondence obligation. The E.3a exception remains outstanding.
 - No parallel agent runtime; DSH owns continuation.
 - No OpenGL/Metal interoperability; M remains exclusive.
 - No historical subsystem restoration.
+- No full graphics-stack reconstruction: the original engine retains compatible behavior.
+- No comprehensive OpenGL reconstruction beyond what faithful Metal migration requires.

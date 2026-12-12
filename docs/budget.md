@@ -1059,7 +1059,7 @@ implementations across a trust boundary, not duplication.
   presentation until a reached authentic boundary demands them.
 
 The provisional A1–A3 ranges and their scientific/enabling/test split are in
-[the handover plan](plans/autonomous-reconstruction-handover.md#provisional-budget);
+[the handover plan](plans/autonomous-reconstruction-handover.md#historical-budget-estimates);
 they are not approved by A0. The E.3a exception remains outstanding.
 
 ## A2a live reconstructed OpenGL census
