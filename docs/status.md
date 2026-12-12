@@ -161,6 +161,154 @@ by the engine's initialization. The continuation stops at the next guard; no
 draw, presentation, slot-0 draw consumption or general clear-state support is
 claimed.
 
+## A4.2 `_GfxSetVertexBuffers` reconstruction (2026-12-11/12)
+
+Final implementation `09fbad89fa66754e6719ba9f99b3c1a24cfd6580` on the
+integrated baseline `cc6e240c`. The function dossier
+([knowledge/gfx/buffers/_GfxSetVertexBuffers.md](knowledge/gfx/buffers/_GfxSetVertexBuffers.md))
+owns the current contract, observation, supported domain and the proposed
+trusted extension; this section is the status summary.
+
+**Contract.** `master = *RDI`, `ESI = count`, `RDX = buffer-pointer array`,
+`ECX = first slot`, `R8`/`R9` = optional per-input offset/stride arrays. Stores
+`[+0x130+8*slot]`, `[+0x150+4*slot]`, `[+0x160+4*slot]`; slot 0 also `[+0x64]`
+(header count) and `[+0x6c]` (effective stride); `[+0x170] = 1` unconditionally.
+The authentic loading-screen invocation has count 1, slot 0, null optional
+arrays, header stride 24 / count 4 / GL name 3 and a **null current shader**.
+
+**Implementation.** One shared engine owner
+(`renderer/engine/gfx_set_vertex_buffers.{hpp,cpp}`) reuses the trusted
+`gfx_draw.hpp` offsets and performs admission before mutation. The Metal live
+wrapper validates the active master/adapter, readable arrays and headers, and
+the existing `eu4_live_metal_lookup_buffer` identity; canonical Metal index 0
+is valid and the GL zero-name rule is not applied. The narrowed GL wrapper
+validates inputs, applies the original zero-GL-name skip, requires a null
+current shader, refuses a non-null shader before mutation, and calls the shared
+owner; it performs no GL work. The GL library installs exactly the explicitly
+selected site (`depth_state` default or `vertex_buffers`, unknown refused), and
+the Metal setter exports a stable `eu4_metal_live_set_vertex_buffers` identity.
+The Metal patch inventory replaces the former `guard_set_vbs` entry (112 rows,
+25 replacements, 37 guards).
+`_GfxSetVertexBuffers` remains in the unsupported-boundary inventory. The
+trusted draw header and `validation/lifecycle_fixture.h` are untouched.
+
+**Refused domain.** Negative counts, a nonzero count with `first_slot + count >
+4`, unreadable handles/masters/arrays/headers, a non-null current shader on the
+G replacement, and Metal buffers not registered by the reconstructed creation
+path are refused before any write. A zero-count call is admitted with any start
+slot (no slot stores, dirty byte only). The original's one-shot null-buffer log
+is intentionally not reproduced. Uninitialized buffer contents remain
+unestablished.
+
+**Controls.** Native semantic controls cover slot-0 stores, input-position
+indexing, header-stride fallback, null-binding slot advance, refusal before
+mutation, the zero-count full-state comparison and draw-seam consumption. The
+Metal live control covers canonical index 0, the stored binding, unregistered
+and unreadable-input refusal, and continuation to the predicted next guard.
+ARM64 264/0, x86-64 268/0; full Python suite 210 tests, 4 skips, 0 failures;
+the slot-0 count defect control is detected and the clean source restores
+byte-identically (`0c4e3a96…becb0`).
+
+**Differential.** The bounded extension was implemented and executed:
+O `dsh-trace-ri1bvjn5`, G `dsh-trace-bqucqv3_`, M `dsh-trace-ellpnh9l`.
+O/G, O/M and G/M all returned `exact`; a temporary defect omitting the slot-0
+count store (`dsh-trace-1f3tb2qz`) returned `divergent`
+(`post_count differs (4 vs 0)`). The clean source was restored
+(`0c4e3a96…becb0`) and the clean rerun returned `exact`. The existing
+continuation capture `dsh-metal-0rrns4rn` settled `accepted_continuation` at
+the actual next guard **`_GfxSetPrimitiveType`** (`0x15ea76f`, caller
+`0xedfc90`, one canonical clear operation, zero counters). Details:
+[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#authentic-ogm-differential-2026-12-12).
+
+**Trusted corrections (R01–R08).** Historical reconstructed-GL requests keep
+their exact transformation (no `EU4_GL_LIVE_SITE` for depth-state; the variable
+is added only for the vertex-buffer intervention), and the previously accepted
+depth-state G acquisitions cold-admit again. The setter comparator now requires
+the observed single-buffer slot-0 null-array null-shader domain, a nonzero GL
+identity for O/G, and entry/exit preservation of the handle, array element and
+header. The Metal setter admission requires the corrected clear
+(`allow_historical=False`) with a committed event after initialization. The
+native DSH `eu4_trace` tool exposes the prepared association, and new compact
+controls cover the historical request, domain, preservation, wrong-count,
+wrong-slot, changed-header and bound-shader cases (Python suite 210 tests).
+The corrective pass added +185 over the approved envelope; cumulative +907,
+reported for explicit approval. Milestone interpretation now uses the existing
+`_metal_events_ok(..., continuation_checkpoint=True)` predicate, and the
+regression controls cover the historical request, domain, preservation,
+committed-clear ordering and missing association.
+
+**Final acceptance status (review).** The final review at head
+`547d6481` accepts the technical, scientific and architectural result and
+recommends a one-time **+907 LOC** exception (+185 over the approved envelope)
+and acceptance of the trusted revision `09fbad89`. The process deviation is
+recorded above. Merge into `redevelopment` awaits explicit operator
+authorization; the reviewed head is `547d6481`, the qualified source is
+`09fbad89`, and the validator/receipt remain `951c4e45` /
+`a4.2-09fbad8`. The exception does not increase budgets for subsequent
+capabilities.
+
+**Qualification.** Approved validator `951c4e45` at final candidate
+`09fbad89`: `pass`, `independent: true`, `focused: false`, 14/14 `exact`.
+Receipt `$EU4_EVIDENCE_ROOT/qualification/a4.2-09fbad8/qualification.json`
+(SHA-256 `d4bd5044…32d6`). This covers the existing regression corpus, not the
+setter; the setter's evidence is the authentic differential above.
+
+**Budget.** Census **51,490** maintained LOC, **+907** over the baseline:
+engine +123, live +156, acquisition +16, shared +4, research +125,
+qualification +228, tests +247, agent +5, build +3 (raw +1011/−104). The
+approved differential envelope was ~687–722; the final growth is +185 above it.
+The corrective pass was implemented before the required increase was approved;
+that sequencing is recorded as a deviation from `AGENTS.md`. Consolidation
+reduced the census from 51,494 to 51,490 without weakening controls. Explicit
+operator acceptance of the final +907 budget is required before merge.
+
+**Limitations.** The differential establishes the vertex-binding contract for
+the selected invocation, not cross-backend buffer-content equivalence, draw
+submission or presentation. Other invocations, including the fullscreen-draw
+caller, remain unobserved for shader state; the narrowed G replacement refuses
+a non-null shader. Broader statically justified setter cases (multi-slot,
+optional arrays, null bindings) remain unexercised. See the
+[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#authentic-ogm-differential-2026-12-12).
+
+## A4.2 authentic original observation (2026-12-12)
+
+One operator-authorized bounded original `gl` session observed invocation 1 of
+`_GfxSetVertexBuffers` from `CEU3Graphics::ShowBasicLoadText` (return
+`0xedfc83`). Acquisition `dsh-trace-ri1bvjn5`; observation SHA-256
+`c036359a…64e7b`, request `7c52b0ad…6484`, lifecycle `0c973001…24e0`,
+restoration `985f7ddc…826c`. The existing observer was used unchanged.
+
+The authentic values are: `rdi` = handle = master = `*master` (self-pointer),
+`rsi = 1`, `rcx = 0`, `r8 = r9 = 0`; buffer element `0x60000367ccf0` (equal to
+the header address); header stride `24`, count `4`, GL name `3`. Master
+`+0x64` went `0 → 4`, `+0x6c` `0 → 24`, slot-0 pointer/offset/stride became
+`buffer / 0 / 24`, the dirty byte `+0x170` went `0 → 1`, and no other master
+byte changed. The shared reconstruction is consistent with this authentic
+observation; reconstructed G and M execution of the same invocation has not
+been observed. The acquisition cold-admits through
+`tools.trace.admit_acquisition` (request `7c52b0ad…`, observation
+`c036359a…`).
+
+**The current shader pointer at `master + 0x70` is null before and after the
+call.** The original therefore did not execute its attribute-disable walk for
+the loading-screen invocation, and the G-specific GL effect is unexercised
+here. The GL name is nonzero, so the binding was not skipped. The fullscreen
+draw caller's shader state remains unobserved.
+
+**Operational note.** `settings.txt` was absent. A trashed copy was staged for
+the qualified procedure; it was not rewritten (the file uses the
+`graphics=` newline-brace form the procedure does not match), the game used
+its GOG user directory (the procedure created and removed that file), and the
+staged file was removed to restore the pre-session absence. The window probe
+verified containment, display, foreground, geometry and one-window checks on
+display 6, window `[1755,27,1728,1117]`, `frontmost_is_target: false`; the
+owned process terminated and settings/display restoration settled.
+
+The observation itself added no maintained source. The subsequent evidence-driven
+narrowing removed the unexercised GL walk; the later approved extension then
+produced the G and M executions and the O/G/M differential recorded above. This
+observation is the O reference, not equivalence by itself.
+
 ## A0 baseline and autonomous reconstruction preparation (2026-12-09)
 
 A0 is a documentation, recovery and handover stage. It did not modify renderer

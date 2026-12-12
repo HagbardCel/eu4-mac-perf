@@ -560,9 +560,10 @@ def native_depth_state(observation: dict, request: dict) -> dict:
     }
 
 
-def _disposition(findings: list[str], kind: str) -> dict:
+def _disposition(findings: list[str], kind: str,
+                 excluded: tuple[int, ...] = DEPTH_STATE_UNWRITTEN) -> dict:
     return {"disposition": kind, "findings": findings,
-            "excluded_offsets": [hex(offset) for offset in DEPTH_STATE_UNWRITTEN]}
+            "excluded_offsets": [hex(offset) for offset in excluded]}
 
 
 def _execution_mode(state: dict) -> str | None:
@@ -574,6 +575,170 @@ def _execution_mode(state: dict) -> str | None:
 # Only these pairs are scientific comparisons. The reversed directions and
 # same-configuration pairs are not required and are refused.
 ALLOWED_PAIRS = (("gl", "gl-live"), ("gl", "metal-live"), ("gl-live", "metal-live"))
+
+
+SETTER_ENTRY = "0x15ebf41"
+SETTER_FUNCTION = "_GfxSetVertexBuffers"
+SETTER_REGION_SIZE = 0x10D
+SETTER_MASTER_BASE = 0x64
+# Region-relative fields the setter may change; the rest must be preserved.
+SETTER_CHANGED = ((0x00, 4), (0x08, 4), (0xCC, 8), (0xEC, 4), (0xFC, 4), (0x10C, 1))
+SETTER_COMPARE = ("header_stride", "header_count", "pre_count", "pre_stride",
+                  "post_count", "post_stride", "slot0_offset", "slot0_stride",
+                  "dirty")
+
+
+def _setter_u32(region: bytes, relative: int) -> int:
+    return int.from_bytes(region[relative:relative + 4], "little")
+
+def _setter_u64(region: bytes, relative: int) -> int:
+    return int.from_bytes(region[relative:relative + 8], "little")
+
+
+def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxSetVertexBuffers` observation.
+
+    Only the vertex-binding contract is normalized: ABI arguments, the supplied
+    buffer/header by role, master pre/post mutations, input preservation and the
+    preservation of the rest of the captured region. Backend resource identity is
+    never compared numerically across configurations.
+    """
+    if not isinstance(observation, dict) or observation.get("status") != "observed":
+        raise ObservationError("the observation is not a complete admitted invocation")
+    if (observation.get("admission") or {}).get("complete") is not True:
+        raise ObservationError("the retained invocations are incomplete")
+    entry = ((observation.get("registers") or {}).get("entry") or {})
+    image_base = observation.get("image_base")
+    return_address = observation.get("return_address")
+    if not isinstance(image_base, int) or not isinstance(return_address, int):
+        raise ObservationError("the observation has no image base or return boundary")
+    for name in ("rdi", "rsi", "rdx", "rcx", "r8", "r9"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    regions = {}
+    for name, size in (("handle", 8), ("buffer_element", 8), ("buffer_header", 12)):
+        regions[name] = (_native_region(observation, "entry", name, size),
+                         _native_region(observation, "exit", name, size))
+    (handle_address, handle), (handle_exit_address, handle_exit) = regions["handle"]
+    (element_address, element), (element_exit_address, element_exit) = regions["buffer_element"]
+    (header_address, header), (header_exit_address, header_exit) = regions["buffer_header"]
+    master_address, master_entry = _native_region(
+        observation, "entry", "master", SETTER_REGION_SIZE)
+    exit_address, master_exit = _native_region(
+        observation, "exit", "master", SETTER_REGION_SIZE)
+    if handle_address != entry["rdi"] or _setter_u64(handle, 0) != handle_address:
+        raise ObservationError("the handle is not the RDI master self-pointer")
+    if master_address != _setter_u64(handle, 0) + SETTER_MASTER_BASE or \
+            exit_address != master_address:
+        raise ObservationError("the master region identity is not the handle's master")
+    if element_address != entry["rdx"] or _setter_u64(element, 0) != header_address:
+        raise ObservationError("the header is not the supplied buffer element")
+    allowed = {offset for start, size in SETTER_CHANGED
+               for offset in range(start, start + size)}
+    unexpected = [offset for offset, (before, after)
+                  in enumerate(zip(master_entry, master_exit))
+                  if before != after and offset not in allowed]
+    preserved = (handle == handle_exit and handle_exit_address == handle_address and
+                 element == element_exit and element_exit_address == element_address and
+                 header == header_exit and header_exit_address == header_address)
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        # The ABI reads the count and first slot as 32-bit values.
+        "count": entry["rsi"] & 0xFFFFFFFF,
+        "first_slot": entry["rcx"] & 0xFFFFFFFF,
+        "offsets_present": entry["r8"] != 0,
+        "strides_present": entry["r9"] != 0,
+        "element_nonzero": _setter_u64(element, 0) != 0,
+        "shader_null": (_setter_u64(master_entry, 0x0C) == 0 and
+                        _setter_u64(master_exit, 0x0C) == 0),
+        "header_stride": _setter_u32(header, 0),
+        "header_count": _setter_u32(header, 4),
+        "header_identity_nonzero": _setter_u32(header, 8) != 0,
+        "pre_count": _setter_u32(master_entry, 0x00),
+        "pre_stride": _setter_u32(master_entry, 0x08),
+        "post_count": _setter_u32(master_exit, 0x00),
+        "post_stride": _setter_u32(master_exit, 0x08),
+        "slot0_offset": _setter_u32(master_exit, 0xEC),
+        "slot0_stride": _setter_u32(master_exit, 0xFC),
+        "slot0_pointer_role": (_setter_u64(master_entry, 0xCC) == 0 and
+                               _setter_u64(master_exit, 0xCC) ==
+                               _setter_u64(element, 0)),
+        "dirty": master_exit[0x10C],
+        "preserved": not unexpected,
+        "inputs_preserved": preserved,
+        "unexpected_changes": unexpected,
+    }
+
+
+def _setter_state(state: dict) -> dict:
+    mode = _execution_mode(state)
+    normalized = native_set_vertex_buffers(state["observation"], state["request"])
+    candidate = normalized["candidate"]
+    if mode == "gl":
+        valid = normalized["tier"] == "authentic-original" and candidate is None
+    else:
+        valid = (mode in ("gl-live", "metal-live")
+                 and normalized["tier"] == "authentic-candidate"
+                 and isinstance(candidate, dict))
+    if not valid:
+        raise ObservationError("the acquisition provenance is not the admitted one")
+    return {**normalized, "mode": mode}
+
+
+def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped vertex-binding contract of two admitted acquisitions."""
+    if any(state["request"].get("function") != SETTER_FUNCTION or
+           state["request"].get("rva") != SETTER_ENTRY
+           for state in (reference, candidate)):
+        return _disposition(["the observations are not of the vertex-buffer setter"],
+                            "unsupported", ())
+    if (_execution_mode(reference), _execution_mode(candidate)) not in ALLOWED_PAIRS:
+        return _disposition(["the execution configurations are not an admitted pair"],
+                            "unsupported", ())
+    try:
+        original = _setter_state(reference)
+        replacement = _setter_state(candidate)
+    except ObservationError as error:
+        return _disposition([str(error)], "incomplete", ())
+    if original["executable_sha256"] != replacement["executable_sha256"]:
+        return _disposition(["the two executions are not the same game build"],
+                            "unsupported", ())
+    incomparable = [message for message, holds in (
+        (f"the invocation differs ({original['invocation']} vs {replacement['invocation']})",
+         original["invocation"] == replacement["invocation"]),
+        (f"the caller differs ({original['caller_rva']:#x} vs {replacement['caller_rva']:#x})",
+         original["caller_rva"] == replacement["caller_rva"]),
+    ) if not holds]
+    if incomparable:
+        return _disposition(incomparable, "incomparable", ())
+    domain = (1, 0, False, False, True, True)
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        observed = (state["count"], state["first_slot"], state["offsets_present"],
+                    state["strides_present"], state["shader_null"],
+                    state["element_nonzero"])
+        if observed != domain:
+            return _disposition(
+                [f"the {label} observation is outside the admitted single-buffer "
+                 "slot-0 null-shader domain"], "unsupported", ())
+        if state["mode"] in ("gl", "gl-live") and not state["header_identity_nonzero"]:
+            return _disposition(
+                [f"the {label} observation has no allocated GL buffer identity"],
+                "unsupported", ())
+    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+                for field in SETTER_COMPARE if original[field] != replacement[field]]
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if not state["slot0_pointer_role"]:
+            findings.append(f"the {label} slot-0 pointer is not the supplied resource")
+        if not state["preserved"]:
+            findings.append(f"the {label} changed unexpected master offsets "
+                            f"{[hex(o) for o in state['unexpected_changes']]}")
+        if not state["inputs_preserved"]:
+            findings.append(f"the {label} modified the supplied handle/element/header")
+    return _disposition(findings, "exact" if not findings else "divergent", ())
 
 
 def compare_depth_state(reference: dict, candidate: dict) -> dict:
@@ -688,8 +853,11 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     for name, document in (("reference", first), ("candidate", second)):
         if "refused" in document:
             return _disposition([f"the {name} acquisition is not admitted: "
-                                 f"{document['refused']}"], "incomplete")
-    result = compare_depth_state(first, second)
+                                 f"{document['refused']}"], "incomplete", ())
+    if first["request"].get("function") == SETTER_FUNCTION:
+        result = compare_set_vertex_buffers(first, second)
+    else:
+        result = compare_depth_state(first, second)
     result["identity"] = {
         "format": 1,
         "comparator": "validation/function_compare.py",

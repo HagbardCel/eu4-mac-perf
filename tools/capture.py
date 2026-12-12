@@ -255,6 +255,22 @@ def _association_closure(root: Path, association_sha256: str, *,
     return {"association_sha256": association_sha256, "programs": programs}
 
 
+def prepared_association(root: Path | str, *, destination: Path | None = None,
+                         report_root: Path | None = None) -> dict:
+    """Validate and optionally retain one prepared association closure.
+
+    ``_association_closure`` remains the one admission owner; this wrapper only
+    resolves the identity and forwards the retention destination.
+    """
+    root = Path(root).expanduser().resolve()
+    association = root / "association.json"
+    if not root.is_dir() or not association.is_file():
+        raise CaptureError(f"prepared program root {root} has no association.json")
+    digest = sha256_file(association)
+    return _association_closure(root, digest, report_root=report_root,
+                                destination=destination)
+
+
 def load_request(directory: Path | str) -> dict:
     return json.loads((Path(directory) / "request.json").read_text())
 

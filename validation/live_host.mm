@@ -26,6 +26,8 @@
 #include <unistd.h>
 
 #include "engine/gfx_clear.hpp"
+#include "engine/gfx_draw.hpp"
+#include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_init_metal.hpp"
 #include "live/eu4_metal_live.h"
 #include "live/live_patch.h"
@@ -488,7 +490,7 @@ void control_site_table_guards_and_hardening() {
     };
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 112 && repl == 24 && dest == 3 && call == 3 && guard == 38 && trap == 44 && all_present,
+    check(count == 112 && repl == 25 && dest == 3 && call == 3 && guard == 37 && trap == 44 && all_present,
           c, "112-row site table counts or required R1 entries mismatch");
     check(eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f00u) &&
               !eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f02u) &&
@@ -1362,14 +1364,16 @@ void control_first_engine_clear_checkpoint() {
         const Eu4LiveSite *sites = eu4_live_sites(&count);
         const Eu4LiveSite *begin = find_site(sites, count, "_GfxBeginScene");
         const Eu4LiveSite *clear = find_site(sites, count, "_GfxClear");
-        const Eu4LiveSite *guard = find_site(sites, count, "_GfxSetVertexBuffers");
+        const Eu4LiveSite *setter = find_site(sites, count, "_GfxSetVertexBuffers");
+        const Eu4LiveSite *next_guard = find_site(sites, count, "_GfxSetPrimitiveType");
         const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
         const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
-        check(begin != nullptr && clear != nullptr && guard != nullptr &&
-                  create_vb != nullptr && destroy_vb != nullptr, c,
+        check(begin != nullptr && clear != nullptr && setter != nullptr &&
+                  next_guard != nullptr && create_vb != nullptr && destroy_vb != nullptr &&
+                  std::strcmp(setter->kind, "replacement") == 0, c,
               "clear sites are missing");
-        if (begin == nullptr || clear == nullptr || guard == nullptr ||
-            create_vb == nullptr || destroy_vb == nullptr) {
+        if (begin == nullptr || clear == nullptr || setter == nullptr ||
+            next_guard == nullptr || create_vb == nullptr || destroy_vb == nullptr) {
             HostAlloc::cur = nullptr;
             return;
         }
@@ -1395,8 +1399,43 @@ void control_first_engine_clear_checkpoint() {
             create_vb->wrapper);
         void *buffer = create_buffer(master, vertex_data, 2, 4, 1, "pre-clear");
         check(buffer != nullptr, c, "pre-clear vertex buffer creation failed");
-        if (buffer != nullptr) {
+        check(buffer == nullptr ||
+                  read_u32(buffer, kGfxVertexBufferIdentityOffset) == 0u,
+              c, "the first registered vertex buffer must carry canonical index 0");
+        if (!continuation && buffer != nullptr) {
             reinterpret_cast<void (*)(void *)>(destroy_vb->wrapper)(buffer);
+            buffer = nullptr;
+        }
+        auto bind_vertex_buffer = [&](void **list) {
+            reinterpret_cast<void (*)(void *, int32_t, void *const *, uint32_t,
+                                      const uint32_t *, const uint32_t *)>(
+                setter->wrapper)(master, 1, list, 0, nullptr, nullptr);
+        };
+        if (continuation && buffer != nullptr) {
+            uint8_t foreign[eu4::re::gfx::kGfxVertexBufferHeaderSize] = {};
+            void *foreign_list[1] = {foreign};
+            NSDictionary *refused = catch_stop(true, true, true, report_path, [&] {
+                // catch_stop resets the runtime; restore the active master witness first.
+                eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                          (__bridge void *)layer);
+                bind_vertex_buffer(foreign_list);
+            });
+            check(refused != nil &&
+                      [refused[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
+                      [refused[@"boundary"] isEqual:@"_GfxSetVertexBuffers"],
+                  c, "an unregistered Metal vertex buffer was not refused");
+            NSDictionary *unreadable = catch_stop(true, true, true, report_path, [&] {
+                eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                          (__bridge void *)layer);
+                reinterpret_cast<void (*)(void *, int32_t, void *const *, uint32_t,
+                                          const uint32_t *, const uint32_t *)>(
+                    setter->wrapper)(reinterpret_cast<void *>(0x100), 1, nullptr, 0,
+                                     nullptr, nullptr);
+            });
+            check(unreadable != nil &&
+                      [unreadable[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
+                      [unreadable[@"boundary"] isEqual:@"_GfxSetVertexBuffers"],
+                  c, "an unreadable engine handle was not refused");
         }
         auto run_clear = [&](const float *colour) {
             auto begin_scene = reinterpret_cast<int (*)(void *)>(begin->wrapper);
@@ -1404,19 +1443,37 @@ void control_first_engine_clear_checkpoint() {
             reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
                 master, 7u, colour);
         };
+        // The refusal control above published a stop; reset the runtime (and its
+        // one-shot stop latch) before the main clear/continuation observation.
+        eu4_live_test_set_state(true, true, true, report_path);
+        eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                  (__bridge void *)layer);
         NSDictionary *report = catch_stop_current(report_path, [&] {
             run_clear(nullptr);
-            if (continuation) {
-                reinterpret_cast<void (*)(void)>(guard->wrapper)();
+            if (continuation && buffer != nullptr) {
+                void *list[1] = {buffer};
+                bind_vertex_buffer(list);
+                check(read_ptr(master, kGfxDrawVertexBuffer0Offset) == buffer &&
+                          read_u32(master, kGfxDrawVertexOffset0Offset) == 0u &&
+                          read_u32(master, kGfxDrawVertexStride0Offset) == 4u &&
+                          read_u32(master, kGfxDrawCountOffset) == 2u &&
+                          read_u32(master, kGfxVertexSelectedStrideOffset) == 4u &&
+                          static_cast<const uint8_t *>(master)[kGfxDrawVertexDirtyOffset] == 1u,
+                      c, "the setter did not store the slot-0 master binding");
+                check(eu4_live_metal_lookup_buffer(adapter, buffer) == 0u,
+                      c, "canonical Metal buffer index 0 was not admitted");
+                reinterpret_cast<void (*)(void)>(next_guard->wrapper)();
             }
         });
         check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
                   [report[@"checkpoint_reached"] boolValue] &&
-                  [report[@"ops_executed"] longLongValue] >= 2,
-              c, "the clear did not retain its checkpoint");
+                  [report[@"ops_executed"] longLongValue] == (continuation ? 1 : 2),
+              c, continuation
+                     ? "the setter added a canonical operation after the clear"
+                     : "the clear did not retain its ordered pre-clear operation");
         if (continuation) {
             check([report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
-                      [report[@"boundary"] isEqual:@"_GfxSetVertexBuffers"],
+                      [report[@"boundary"] isEqual:@"_GfxSetPrimitiveType"],
                   c, "the continuation did not stop at the next guarded boundary");
         } else {
             check([report[@"boundary_kind"] isEqual:@"planned_checkpoint"] &&
@@ -1466,6 +1523,9 @@ void control_first_engine_clear_checkpoint() {
             }
             check(committed && (continuation ? (guard_seen && ordered) : true), c,
                   "checkpoint milestone order is not witnessed");
+        }
+        if (buffer != nullptr) {
+            reinterpret_cast<void (*)(void *)>(destroy_vb->wrapper)(buffer);
         }
         eu4_live_test_set_state(false, false, false, nullptr);
         gfx_init_teardown(&slot, &init);

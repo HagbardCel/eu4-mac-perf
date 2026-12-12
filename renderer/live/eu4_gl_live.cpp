@@ -1,25 +1,26 @@
-// Minimal live reconstructed-OpenGL seam.
+// Minimal live reconstructed-OpenGL seam. This dylib installs exactly one explicitly
+// selected replacement through the shared transactional patcher: the qualified
+// `_GfxCreateDepthStencilState` by default, or the narrowed `_GfxSetVertexBuffers`
+// when `EU4_GL_LIVE_SITE=vertex_buffers` is set. Unknown selections are refused.
 //
-// Authentic EU4 keeps its original OpenGL renderer; this dylib installs one
-// reconstructed engine entry (`_GfxCreateDepthStencilState`) through the shared
-// transactional patcher. It links no GPU backend, context or Metal runtime.
+// Activation is the pinned digest in `EU4_GL_LIVE_EXECUTABLE_SHA256`; without it the
+// library is inert, and a failed precondition terminates rather than running the original.
 //
-// Activation is the operator-pinned executable digest in
-// `EU4_GL_LIVE_EXECUTABLE_SHA256`. Without it the library is inert, so the same
-// source can be linked by the native control host. With it, every failed
-// precondition terminates the process instead of leaving the original entry
-// running as apparently successful reconstructed execution.
-//
-// Verified original contract (`0x15e9d61`, pinned 1.37.5): the body overwrites
-// rdi with the 0x4c-byte allocation size without reading it, copies the 0x28-byte
-// descriptor from rsi to header +0x24, calls `SOpenGLDepthStencilState::Init`
-// and returns the header. `_GfxDestroyDepthStencilState` tail-jumps to the same
-// libc++ `operator delete`, so the reconstructed header's lifetime is compatible.
+// Verified original contracts (pinned 1.37.5): `_GfxCreateDepthStencilState`
+// (`0x15e9d61`) fills a 0x4c-byte header and returns it; `_GfxSetVertexBuffers`
+// (`0x15ebf41`) stores the master bindings. The authentic loading-screen invocation has
+// a null current shader, so its attribute-disable walk does not execute; the narrowed
+// replacement admits only that null-shader domain and refuses other shader states. The
+// statically recovered walk remains in the dossier and in Git history.
 
+#include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_state.hpp"
-#include "live_patch.h"
+#include "live/live_patch.h"
+#include "live/readable_range.h"
 #include "process_identity.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,13 +35,66 @@ namespace {
 
 constexpr uint32_t kDepthStateRva = 0x15e9d61;
 constexpr uint8_t kDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
+constexpr uint32_t kSetVertexBuffersRva = 0x15ebf41;
+constexpr uint8_t kSetVertexBuffersPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 
 [[noreturn]] void refuse(const char *reason) {
     std::fprintf(stderr, "eu4_gl_live: %s\n", reason);
     std::_Exit(3);
 }
 
+[[nodiscard]] uint32_t load_u32(const void *base, std::size_t offset) {
+    uint32_t value = 0;
+    std::memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof value);
+    return value;
+}
+
+[[nodiscard]] const void *load_pointer(const void *base, std::size_t offset) {
+    const void *value = nullptr;
+    std::memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof value);
+    return value;
+}
+
 }  // namespace
+
+extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_buffers(
+    void **handle, std::int32_t count, void *const *buffers, std::uint32_t first_slot,
+    const std::uint32_t *offsets, const std::uint32_t *strides) {
+    using namespace eu4::re::gfx;
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the engine handle is unreadable");
+    }
+    void *master = *handle;
+    if (master == nullptr || !eu4_live_range_readable(master, kGfxDrawVertexDirtyOffset + 1)) {
+        refuse("the engine master is null or unreadable");
+    }
+    if (count < 0 || !gfx_vertex_binding_admitted(static_cast<std::uint32_t>(count),
+                                                  first_slot)) {
+        refuse("vertex binding outside the four-slot supported domain");
+    }
+    const auto n = static_cast<std::uint32_t>(count);
+    if (load_pointer(master, kGfxDrawShaderOffset) != nullptr) {
+        refuse("current shader outside the admitted null-shader domain");
+    }
+    // The original skips a binding whose header identity (the GL buffer name) is zero.
+    // Collapse that case to the shared null-binding path; the slot still advances.
+    const void *admitted[kGfxVertexSlotCount] = {};
+    if (!eu4_live_binding_inputs_readable(n, buffers, offsets, strides,
+                                          kGfxVertexBufferHeaderSize)) {
+        refuse("the vertex binding inputs are unreadable");
+    }
+    for (std::uint32_t i = 0; i < n; i++) {
+        if (buffers[i] != nullptr &&
+            load_u32(buffers[i], kGfxVertexBufferIdentityOffset) != 0) {
+            admitted[i] = buffers[i];
+        }
+    }
+    char reason[192] = "";
+    if (gfx_set_vertex_buffers(static_cast<void *const *>(handle), admitted, n, first_slot,
+                               offsets, strides, reason, sizeof reason) != EU4_OK) {
+        refuse(reason[0] ? reason : "vertex binding refused");
+    }
+}
 
 __attribute__((constructor)) static void eu4_gl_live_install(void) {
     const char *pinned = std::getenv("EU4_GL_LIVE_EXECUTABLE_SHA256");
@@ -60,11 +114,22 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     if (!eu4_text_range(identity.image_base, &text_lo, &text_hi, nullptr)) {
         refuse("the admitted executable has no patchable __text extent");
     }
-    const Eu4LiveSite site = {
+    // One explicit intervention per session. Unknown selections are refused;
+    // the previously qualified depth-state replacement remains the default.
+    const char *selection = std::getenv("EU4_GL_LIVE_SITE");
+    Eu4LiveSite site = {
         kDepthStateRva, "_GfxCreateDepthStencilState",
         static_cast<uint8_t>(sizeof kDepthStatePrologue), kDepthStatePrologue, 0,
         "replacement", "replacement",
         reinterpret_cast<void (*)(void)>(eu4_gl_live_create_depth_stencil_state)};
+    if (selection != nullptr && std::strcmp(selection, "vertex_buffers") == 0) {
+        site = {kSetVertexBuffersRva, "_GfxSetVertexBuffers",
+                static_cast<uint8_t>(sizeof kSetVertexBuffersPrologue),
+                kSetVertexBuffersPrologue, 0, "replacement", "replacement",
+                reinterpret_cast<void (*)(void)>(eu4_gl_live_set_vertex_buffers)};
+    } else if (selection != nullptr && std::strcmp(selection, "depth_state") != 0) {
+        refuse("unknown EU4_GL_LIVE_SITE selection");
+    }
     static Eu4PatchTx tx;
     int failed = -1;
     if (!eu4_patch_install(&tx,

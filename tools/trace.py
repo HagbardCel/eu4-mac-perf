@@ -35,6 +35,21 @@ CANDIDATE_ROLES = {"gl-live": "gl", "metal-live": "metal"}
 METAL_FUNCTION = "_GfxCreateDepthStencilState"
 METAL_RVA = "0x15e9d61"
 METAL_REPLACEMENT = "eu4_metal_live_create_depth_stencil_state"
+SETTER_FUNCTION = "_GfxSetVertexBuffers"
+SETTER_RVA = "0x15ebf41"
+SETTER_REPLACEMENT = "eu4_metal_live_set_vertex_buffers"
+# The one admitted (function, rva, replacement) triple set for Metal observation.
+METAL_SCOPES = {
+    (METAL_FUNCTION, 0x15E9D61, METAL_REPLACEMENT): "initialization",
+    (SETTER_FUNCTION, 0x15EBF41, SETTER_REPLACEMENT): "continuation",
+}
+# Admitted reconstructed-GL triples and their installer selection.
+GL_SCOPES = {
+    (METAL_FUNCTION, METAL_RVA, "eu4_gl_live_create_depth_stencil_state"):
+        "depth_state",
+    (SETTER_FUNCTION, SETTER_RVA, "eu4_gl_live_set_vertex_buffers"):
+        "vertex_buffers",
+}
 
 
 class TraceError(RuntimeError):
@@ -87,12 +102,23 @@ def _metal_config(submitted: dict, admission: dict) -> dict:
     if not isinstance(metal, dict):
         raise TraceError("a Metal request has no configuration binding")
     report_path = Path(metal["report_path"])
-    return original_process._metal_live_config(
-        report_path,
-        {"executable": {"sha256": submitted["executable_sha256"]},
-         "library": {"sha256": admission["library"]["sha256"]},
-         "selection": {"initialization_only": True}},
-        report_path.parent)
+    try:
+        rva = int(submitted.get("rva"), 16)
+    except (TypeError, ValueError):
+        rva = None
+    scope = METAL_SCOPES.get((submitted.get("function"), rva,
+                              (submitted.get("replacement") or {}).get("symbol")))
+    continuation = scope == "continuation"
+    prepared = {
+        "executable": {"sha256": submitted["executable_sha256"]},
+        "library": {"sha256": admission["library"]["sha256"]},
+        "selection": ({"checkpoint": True, "continue": True} if continuation
+                      else {"initialization_only": True}),
+    }
+    if continuation and isinstance(submitted.get("prepared_programs"), dict):
+        prepared["prepared_programs"] = submitted["prepared_programs"]
+    return original_process._metal_live_config(report_path, prepared,
+                                               report_path.parent)
 
 
 def _derive_effective(submitted: dict, admission: dict,
@@ -116,24 +142,48 @@ def _derive_effective(submitted: dict, admission: dict,
                 "config_sha256": sha256_bytes(metal_config_bytes),
                 "report_path": submitted["metal"]["report_path"]}
         else:
-            # The reconstructed GL library activates only for the admitted executable.
+            # The reconstructed GL library activates only for the admitted executable
+            # and installs exactly the selected admitted replacement.
             environment["EU4_GL_LIVE_EXECUTABLE_SHA256"] = submitted["executable_sha256"]
+            symbol = (submitted.get("replacement") or {}).get("symbol")
+            site = GL_SCOPES.get(
+                (submitted.get("function"), submitted.get("rva"), symbol))
+            # Historical depth-state requests carry no site variable; the installer
+            # defaults to depth_state. Only the new intervention is explicit.
+            if site == "vertex_buffers":
+                environment["EU4_GL_LIVE_SITE"] = site
         effective["environment"] = environment
     return effective
 
 
-def _metal_admission_problems(request: dict) -> list[str]:
-    """The one admitted Metal wrapper and the effective M request shape."""
+def _metal_scope_problems(request: dict) -> list[str]:
+    """The admitted Metal replacement triple and its required association."""
     replacement = request.get("replacement")
     try:
         rva = int(request.get("rva"), 16)
     except (TypeError, ValueError):
         rva = None
     symbol = replacement.get("symbol") if isinstance(replacement, dict) else None
-    if (request.get("function"), rva, symbol) != (
-            METAL_FUNCTION, 0x15E9D61, METAL_REPLACEMENT):
-        return ["the Metal observation scope is limited to "
-                f"{METAL_FUNCTION} at {METAL_RVA} through {METAL_REPLACEMENT}"]
+    scope = METAL_SCOPES.get((request.get("function"), rva, symbol))
+    if scope is None:
+        return ["the Metal observation scope is limited to the admitted "
+                "depth-state and vertex-buffer replacements"]
+    if scope == "continuation" and "metal" in request:
+        prepared = request.get("prepared_programs")
+        if not isinstance(prepared, dict) or \
+                not isinstance(prepared.get("directory"), str) or \
+                not prepared["directory"] or \
+                not isinstance(prepared.get("association_sha256"), str) or \
+                not re.fullmatch(r"[0-9a-f]{64}", prepared["association_sha256"]):
+            return ["the vertex-buffer Metal observation requires an admitted "
+                    "prepared program association"]
+    return []
+
+def _metal_admission_problems(request: dict) -> list[str]:
+    """The admitted Metal replacements and the effective M request shape."""
+    problems = _metal_scope_problems(request)
+    if problems:
+        return problems
     if "metal" not in request:
         return []
     metal = request["metal"]
@@ -152,6 +202,17 @@ def _metal_admission_problems(request: dict) -> list[str]:
     return []
 
 
+def _gl_admission_problems(request: dict) -> list[str]:
+    """The admitted reconstructed-GL replacements and their entry scopes."""
+    replacement = request.get("replacement")
+    symbol = replacement.get("symbol") if isinstance(replacement, dict) else None
+    key = (request.get("function"), request.get("rva"), symbol)
+    if key not in GL_SCOPES:
+        return ["the reconstructed GL observation is limited to the admitted "
+                "depth-state and vertex-buffer replacements"]
+    return []
+
+
 def candidate_binding(request: dict) -> dict | None:
     """The reconstructed-execution identity of one request, or None for O."""
     replacement = request.get("replacement")
@@ -164,7 +225,8 @@ def candidate_binding(request: dict) -> dict | None:
 
 def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             memory: list[dict], mode: str = "gl", candidate: dict | None = None,
-            invocation: int = 1, count: int = 1, out: Path | None = None) -> dict:
+            invocation: int = 1, count: int = 1, out: Path | None = None,
+            prepared_association: Path | None = None) -> dict:
     """Run one operator-enveloped authentic launch and retain one observation."""
     exe = Path(binding["files"]["exe"][0])
     workspace = binding.get("workspace")
@@ -172,6 +234,10 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         raise TraceError("the operator envelope names no candidate workspace boundary")
     if mode not in MODES:
         raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
+    if prepared_association is not None and not (
+            mode == "metal-live" and function == SETTER_FUNCTION):
+        raise TraceError("--prepared-association is only admitted for the "
+                         "vertex-buffer Metal setter observation")
     if mode == "gl":
         if candidate is not None:
             raise TraceError("an original observation carries no candidate binding")
@@ -181,6 +247,10 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         if candidate.get("role") != CANDIDATE_ROLES[mode]:
             raise TraceError(f"{mode} requires the operator-bound {CANDIDATE_ROLES[mode]} candidate")
         if mode == "metal-live" and (problems := _metal_admission_problems({
+                "function": function, "rva": rva,
+                "replacement": {"symbol": candidate["symbol"]}})):
+            raise TraceError(", ".join(problems))
+        if mode == "gl-live" and (problems := _gl_admission_problems({
                 "function": function, "rva": rva,
                 "replacement": {"symbol": candidate["symbol"]}})):
             raise TraceError(", ".join(problems))
@@ -223,6 +293,22 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                     submitted["metal"] = {
                         "config_path": str(root / "metal-live-config.json"),
                         "report_path": str(root / "metal-report.json")}
+                    if prepared_association is not None:
+                        from tools import capture
+                        info = capture.prepared_association(
+                            prepared_association, destination=root / "prepared",
+                            report_root=evidence_root() / "research")
+                        submitted["prepared_programs"] = {
+                            "directory": str(root / "prepared"),
+                            "association_sha256": info["association_sha256"]}
+                    elif function == SETTER_FUNCTION:
+                        raise TraceError(
+                            "the vertex-buffer Metal observation requires "
+                            "--prepared-association")
+                    if problems := _metal_scope_problems(submitted):
+                        raise TraceError(", ".join(problems))
+                elif mode == "gl-live" and (problems := _gl_admission_problems(submitted)):
+                    raise TraceError(", ".join(problems))
                 submitted_bytes = _request_bytes(submitted)
                 _, admission = artifacts.snapshot(
                     candidate, submitted, submitted_bytes, root, mode=mode)
@@ -355,10 +441,29 @@ def _metal_report_problems(report: dict | None, request: dict, pid: int) -> list
                 "premature_stop_count"):
         if type(report.get(key)) is not int or report[key] != 0:
             problems.append(f"native Metal {key} is not zero")
-    if not original_process._metal_events_ok(report, "initialized", None, None):
+    try:
+        rva = int(request.get("rva"), 16)
+    except (TypeError, ValueError):
+        rva = None
+    scope = METAL_SCOPES.get(
+        (request.get("function"), rva,
+         (request.get("replacement") or {}).get("symbol")))
+    if not original_process._metal_events_ok(
+            report, "initialized", None, None,
+            continuation_checkpoint=(scope == "continuation")):
         problems.append("native Metal milestone order does not witness initialization")
     if not original_process._init_witness_ok(report.get("init_witness")):
         problems.append("the native Metal initialization witness is missing or invalid")
+    if scope == "continuation":
+        # The function observer kills the process after the selected return, so
+        # the report is the committed-clear state, not a terminal guard. Verify
+        # the integration clear with the existing evidence predicate.
+        if report.get("checkpoint_reached") is not True:
+            problems.append("the Metal setter observation has no committed clear")
+        else:
+            original_process._checkpoint_evidence(
+                report, Path(request["metal"]["config_path"]).parent, problems,
+                allow_historical=False)
     return problems
 
 
@@ -468,6 +573,19 @@ def _admit_metal(directory: Path, request: dict, record: dict, lifecycle: dict,
     if config != _metal_config(request, {"library": request["library"]}) or \
             request["environment"].get("EU4_METAL_LIVE_CONFIG") != str(config_path):
         problems.append("the retained Metal configuration is not the executed one")
+    prepared = request.get("prepared_programs")
+    if prepared is not None:
+        from tools import capture
+        try:
+            prepared_dir = Path(prepared["directory"]).resolve(strict=True)
+            if directory not in prepared_dir.parents:
+                problems.append("the prepared association snapshot is outside the acquisition")
+            elif (info := capture.prepared_association(
+                    prepared_dir, report_root=evidence_root() / "research")
+                  )["association_sha256"] != prepared["association_sha256"]:
+                problems.append("the prepared association snapshot identity differs")
+        except (capture.CaptureError, KeyError, OSError, EvidenceError) as error:
+            problems.append(f"the prepared association snapshot is inadmissible: {error}")
     report = _parse(report_bytes, "Metal report")
     problems.extend(_metal_report_problems(report, request, pid))
 
@@ -520,6 +638,10 @@ def admit_acquisition(directory: Path | str) -> dict:
     problems: list[str] = []
     if mode == "metal-live":
         scope = _metal_admission_problems(request)
+        if scope:
+            raise TraceError(", ".join(scope))
+    elif mode == "gl-live":
+        scope = _gl_admission_problems(request)
         if scope:
             raise TraceError(", ".join(scope))
     if mode in ("gl-live", "metal-live"):
@@ -849,6 +971,8 @@ def _parser() -> argparse.ArgumentParser:
                         default=[], metavar="NAME[@exit]=SOURCE:OFFSET:SIZE[:indirect]")
     parser.add_argument("--replacement-symbol",
                         help="replacement symbol in the operator-bound candidate")
+    parser.add_argument("--prepared-association", type=Path,
+                        help="admitted prepared program association for the Metal setter")
     parser.add_argument("--invocation", type=int, default=1,
                         help="1-based matching invocation to capture")
     parser.add_argument("--count", type=int, default=1,
@@ -892,7 +1016,8 @@ def main(argv: list[str] | None = None) -> int:
             registers=arguments.registers or list(DEFAULT_REGISTERS),
             memory=arguments.observe_memory, mode=arguments.mode,
             candidate=candidate, invocation=arguments.invocation,
-            count=arguments.count, out=arguments.out)
+            count=arguments.count, out=arguments.out,
+            prepared_association=arguments.prepared_association)
     except (TraceError, EvidenceError, OSError, ValueError) as error:
         print(f"trace: {error}", file=sys.stderr)
         return 2
