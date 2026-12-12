@@ -12,10 +12,6 @@ Metal is the production objective. Reverse engineering, faithful OpenGL reconstr
 
 Continuously advance authentic EU4 execution using the current Metal implementation. Investigate encountered unsupported operations, incompatible OpenGL dependencies, execution failures and consequential divergences from the original. Implement the smallest scientifically justified correction, validate it and continue execution.
 
-Preserve original backend-independent behavior, engine objects, state management, object lifetime, resource orchestration and rendering orchestration wherever compatible with Metal.
-
-Do not replace original functionality merely because it belongs to the graphics subsystem. The scope is replacing the OpenGL dependency, not replacing the graphics stack.
-
 Performance optimization must preserve established correctness.
 
 ### Authority hierarchy
@@ -148,9 +144,7 @@ The target is the implementation that would have been written had all currently 
 
 Organize code and tests exclusively by permanent functionality.
 
-Function inventories, historical milestones and implementation phases are not autonomous development backlogs. The agent determines its next work from authentic execution and observed discrepancies.
-
-The project does not require one function per PR, one capability per session, one authorization per function or a manually prescribed A4.x implementation sequence. Existing restrictions on historical milestone-specific production implementations remain binding.
+Function inventories, historical milestones and implementation phases are not autonomous development backlogs; authentic execution and observed discrepancies determine the next work. The project does not require one function per PR, one capability per session, one authorization per function or a manually prescribed A4.x implementation sequence; existing restrictions on historical milestone-specific production implementations remain binding.
 
 Historical milestones, campaigns, refactoring phases, experiments, PRs and investigation identifiers must not determine production module names, types, execution modes, schemas, environment variables, directory structures or test architecture.
 
@@ -190,8 +184,6 @@ The `_Gfx*` boundary is a preferred intervention boundary, not a mandatory repla
 Preserve original backend-independent computation, state management, engine objects, allocation and lifetime behavior, resource orchestration and rendering orchestration wherever possible. For functions containing both backend-independent and OpenGL-dependent behavior, prefer the smallest intervention that preserves faithful behavior and removes the incompatible dependency. The burden of justification lies with replacing original functionality, not retaining it.
 
 Do not introduce a parallel graphics stack or duplicate original engine responsibilities without demonstrated technical necessity. Do not weaken the existing canonical ownership, live/offline reuse, resource continuity or rendering-semantic invariants.
-
-The desired scope, from outside in: the original EU4 application and graphics engine retain compatible objects, state, resources and orchestration; the smallest necessary replacement boundary covers only incompatible OpenGL-dependent behavior; reconstructed GL is the scientific instrument; Metal is the production objective.
 
 The canonical typed and serialized workload contracts own rendering inputs.
 There is one native workload representation: resource tables and an ordered
@@ -435,25 +427,17 @@ DSH owns model interaction, autonomous development, continuation, sessions and t
 
 The permanent autonomous migration mission is defined in §1. Routine migration sessions do not require a function-specific, capability-specific or experiment-specific objective. The operator authorizes a bounded resource window; for example, "Drive the Metal migration forward for one hour" instructs the agent to execute the permanent mission for that duration under the standing scientific, architectural, source-budget and operational constraints.
 
-The agent independently selects experiments, investigates original behavior, determines necessary replacements, implements corrections, performs differential validation, records scientific knowledge and continues execution. Continue until the authorized resource budget is exhausted or a genuine blocker prevents further meaningful authorized progress.
-
-Completing one function, passing one regression test, reaching one checkpoint or completing one experimental investigation does not complete the permanent mission.
+The agent independently selects experiments, investigates original behavior, determines necessary replacements, implements corrections, performs differential validation, records scientific knowledge and continues execution. Continue until the authorized resource budget is exhausted or a genuine blocker prevents further meaningful authorized progress. Completing one function, passing one regression test, reaching one checkpoint or completing one experimental investigation does not complete the permanent mission.
 
 Use existing tools and native DSH continuation. Do not build a parallel agent framework, scheduler, supervisor, goal controller or general orchestration system. Expose the same Python operations through the CLI and native DSH tool definitions; do not maintain separate implementations.
 
 Use Git for meaningful checkpoints and recovery. Preserve the distinction between an ordinary candidate checkpoint and an independently qualified checkpoint. Preserve cancellation and practical worker cleanup; do not claim lifecycle guarantees that have not been demonstrated.
 
-The bounded-session requirement remains: one operator authorization fixes the deadline (default two hours; the launcher permits 1–120 minutes), the permitted execution configurations, the aggregate source budget and the applicable scientific and architectural constraints.
-
 ### Standing authorization for live EU4 execution
 
 Authentic live EU4 execution is an ordinary and expected scientific development operation. Authorization of a bounded autonomous migration session includes authorization for routine live EU4 launches, observations, captures and differential experiments using the admitted original OpenGL (O), reconstructed OpenGL (G) and exclusive Metal (M) configurations.
 
-Unless the operator explicitly restricts the session, the agent must independently decide when these executions are scientifically useful. Do not request separate operator approval for individual live runs, repeated experiments, candidate rebuilds, changed scientific selectors or progression to another encountered capability within the authorized envelope. The default is autonomous live execution within the authorized session, not asking permission.
-
-A newly built candidate does not require individual operator approval when its output path, artifact admission and execution configuration are already authorized through the existing session mechanism.
-
-Live execution is not an exceptional operation requiring permission merely because it starts the original EU4 executable, uses the GPU, captures an observation or executes a modified candidate.
+Unless the operator explicitly restricts the session, the agent must independently decide when these executions are scientifically useful. Do not request separate operator approval for individual live runs, repeated experiments, candidate rebuilds, changed scientific selectors, progression to another encountered capability or successive admitted candidate artifacts within the authorized envelope.
 
 This standing policy does not authorize starting an unrequested development session, bypassing executable admission, extending an expired session, changing trusted observation boundaries or weakening operational safeguards.
 
@@ -475,24 +459,11 @@ Use appropriately bounded selectors, durations and retained evidence. Terminate 
 
 No new approval workflow, experiment-planning subsystem, launch counter, quota mechanism or logging framework is required by this policy.
 
-| Situation | Expected agent behavior |
-| --- | --- |
-| Original behavior is already established by applicable evidence | Reuse that evidence. |
-| Original behavior is uncertain | Acquire a targeted authentic observation. |
-| A candidate fails a focused unit test | Diagnose locally before launching EU4 unnecessarily. |
-| A candidate passes offline tests but live behavior remains unknown | Perform the required authentic experiment. |
-| Metal reaches a previously unsupported operation | Investigate and continue autonomously. |
-| A live experiment fails because correspondence was incorrect | Correct the experimental setup and retry as appropriate. |
-| A successful live experiment answers several questions | Reuse its observations. |
-| A new trusted observation capability is required | Identify the exact limitation and request bounded approval if necessary. |
-
 The intended principle is scientifically economical live execution, not minimizing launches at the expense of correctness.
 
 ### Permissions versus admission
 
-Autonomous decisions include when to launch EU4, which admitted configuration to execute, scientific selectors and observations, candidate rebuilds and corrections, whether another run is warranted, and which blocker to investigate next.
-
-Protected boundaries include pinned executable and observer identities, trusted validator and admission logic, artifact and resource confinement, display isolation and process ownership, session deadline and source budget, and scientific acceptance requirements.
+Autonomous decisions include when to launch EU4, which admitted configuration to execute, scientific selectors and observations, candidate rebuilds and corrections, whether another run is warranted, and which blocker to investigate next. Protected boundaries include pinned executable and observer identities, trusted validator and admission logic, artifact and resource confinement, display isolation and process ownership, session deadline and source budget, and scientific acceptance requirements.
 
 Automatic per-run technical admission remains necessary. Manual per-run operator authorization does not. Do not conflate the two.
 

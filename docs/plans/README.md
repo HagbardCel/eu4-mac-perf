@@ -21,7 +21,7 @@ Every load-bearing function or capability in these plans is classified into one 
 This graph records the **functional milestone dependencies**, not the current
 development order. Authentic execution determines the next task
 ([AGENTS.md](../../AGENTS.md#1-objective)); the bootstrap history is in
-[the handover](autonomous-reconstruction-handover.md#historical-bootstrap-sequence).
+[the handover](autonomous-reconstruction-handover.md#historical-bootstrap-permanent-model-and-gaps).
 
 Discovery tracks block **only** the specific milestone that consumes their results. E.2, E.3, and E.4 form a demand-driven integration loop rather than rigid capability buckets.
 
@@ -56,13 +56,13 @@ flowchart LR
 
 ## A0 historical bootstrap (2026-12-09)
 
-The handover records how the initial autonomous infrastructure was established:
-**A1** live execution → **A2a+A3a** initial function replacement and observation
-→ first complete autonomous O/G/M cycle → **A2b+A3b** when a reached capability
-requires rendering correspondence → **A4** continuous migration → **A5** the
-outstanding shader-dependent gap. This is provenance, not a prescribed future
-sequence. Individual capabilities inside a recorded envelope are autonomous;
-trusted infrastructure, budget, session extension and promotion require approval
+Completed bootstrap: **A1** initial live execution → **A2a+A3a** initial function
+replacement, observation and the scoped authentic O/G/M proof of concept.
+Permanent model: **A4** continuous resource-budgeted migration. Outstanding
+demand-driven gaps: **A2b+A3b** rendering-related infrastructure and **A5**
+shader-dependent preparation; these are not sequential phases. Individual
+capabilities inside a recorded envelope are autonomous; trusted infrastructure,
+budget, session extension and promotion require approval
 ([AGENTS.md](../../AGENTS.md#authorization-envelope)). The plan owns the
 dependency description and historical budget; this index does not repeat them.
 

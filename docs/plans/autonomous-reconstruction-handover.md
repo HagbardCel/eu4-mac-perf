@@ -29,16 +29,14 @@ dispositions are in
 
 | Package | Revised interpretation |
 | --- | --- |
-| A0 | Historical handover and baseline preservation |
-| A1 | Initial autonomous live execution infrastructure |
-| A2a | Initial live reconstructed OpenGL capability |
-| A3a | Initial authentic O/G/M proof of concept |
-| A2b/A3b | Outstanding rendering-related infrastructure gaps |
-| A4 | Permanent continuous autonomous Metal migration |
-| A5 | Outstanding shader-dependent preparation gap |
+| A0 | Historical handover and baseline preservation (completed bootstrap) |
+| A1, A2a, A3a | Historical bootstrap and scoped authentic O/G/M proof of concept (completed) |
+| A4 | Permanent continuous autonomous Metal migration (operating model) |
+| A2b, A3b, A5 | Outstanding demand-driven infrastructure gaps (not sequential phases) |
 
-A2b, A3b and A5 are not mandatory sequential implementation packages. They are
-capability gaps addressed when encountered scientific requirements justify them.
+A2b, A3b and A5 are capability gaps addressed when encountered scientific
+requirements justify them, not completed historical steps or mandatory future
+phases.
 
 ## Tooling (verified)
 
@@ -316,22 +314,19 @@ measured +215/+185 (+400 total). The measured allocation and the deviation are i
 [budget.md](../budget.md#a3a-metal-function-observation-census). A3b +200…+400
 enabling, +80…+150 tests, approved jointly with A2b.
 
-## Historical bootstrap sequence
+## Historical bootstrap, permanent model and gaps
 
-```
-A1  initial autonomous live execution
-  → A2a + A3a  initial function replacement and observation
-  → first complete autonomous O/G/M cycle
-  → A2b + A3b  only the part the reached capability required
-  → A4  permanent continuous autonomous migration
-```
+Completed historical bootstrap: A0 baseline preservation → A1 initial autonomous
+live execution → A2a + A3a initial function replacement, observation and the
+scoped authentic O/G/M proof of concept.
 
-This records how the initial infrastructure was established. It is not a
-prescribed future order: A2b, A3b and A5 are demand-driven gaps (see Phase
-disposition), and authentic execution determines the next task. If a reached
-capability requires rendering state or resources, pull forward only the required
-A2b/A3b part. The first complete autonomous O/G/M proof is not repeated; it
-satisfied the initial proof-of-concept requirement.
+Permanent model: A4 continuous resource-budgeted autonomous migration.
+
+Outstanding demand-driven gaps: A2b + A3b rendering-related infrastructure and
+A5 shader-dependent preparation. These are not completed historical steps and
+not a prescribed future sequence; if a reached capability requires rendering
+state or resources, pull forward only the required A2b/A3b part. The first O/G/M
+proof is not repeated.
 
 ## A4 — Permanent continuous autonomous Metal migration
 
@@ -343,17 +338,14 @@ and differential procedure to every replaced function, establish correctness and
 continue until the budget is exhausted or a genuine blocker prevents meaningful
 progress.
 
-The initial bootstrap retained these applicable requirements:
-
-1. Evidence from authentic execution, not a function inventory, selects the next capability.
-2. The original is observed and its consequential effects are established.
-3. The G run must demonstrably execute the reconstructed implementation and is compared live against O.
-4. The M run must also demonstrably execute the reconstructed implementation and is compared against O and G within the admitted correspondence scope. Observing the unchanged original function inside a Metal-enabled EU4 process is not migration evidence.
-5. Evidence, a deliberate-defect control and regression coverage are retained. At settled checkpoints run the applicable controls and independent `eu4_qualify` qualification; do not require full qualification after every intermediate edit or failed experiment. An unsupported trusted qualification scope remains an explicit limitation, not an automatic pass.
-6. Backend-independent CPU-side semantics use the same reconstructed implementation in both G and M; do not write separate Metal code just to satisfy the gate.
-
-`_GfxBuildAndAddVertexShader` is not automatically next: PR #353 already
-established scoped structural shader admission.
+The bootstrap evidence rules remain: authentic execution selects the next
+capability; the original is observed and its effects established; G and M runs
+must demonstrably execute the reconstructed implementation; M is compared against
+O and G within the admitted correspondence scope; deliberate-defect and regression
+controls are retained; settled checkpoints use the applicable independent
+qualification, without requiring full qualification after every edit or failed
+experiment. `_GfxBuildAndAddVertexShader` is not automatically next: PR #353
+already established scoped structural shader admission.
 
 **Status (2026-12-11).** A4.1a authentic research is recorded in
 [status.md](../status.md#a41a-authentic-frontier-research-2026-12-11). The
@@ -409,10 +401,14 @@ decisions record the approved limits and deviations.
 | A2b + A3b (joint, only when required) | +450…+900 | +160…+300 | +610…+1,200 |
 | **Full provisional envelope** | **+690…+1,410** | **+260…+500** | **+950…+1,910** |
 
-Approve the **340…+710** first slice before implementation; approve A2b/A3b
-only for the concrete capability that requires them. The full envelope exceeds
-the 500-total and 200-enabling thresholds and adds a new execution model and
-correspondence obligation. The E.3a exception remains outstanding.
+The **340…+710** first slice is historical: A1, A2a and A3a were implemented
+and accepted under recorded operator decisions, so the earlier imperative to
+approve it is superseded. The A2b/A3b and full-envelope figures are prospective
+estimates only and grant no approval. Current authorization for further work is
+governed by [AGENTS.md](../../AGENTS.md#8-growth-approval),
+[budget.md](../budget.md) and the applicable recorded operator decisions (for
+example, [A2a/A3a authorization](../knowledge/a2a-integration-authorization.md)).
+The historical E.3a exception remains outstanding and is not resolved here.
 
 ## Non-goals
 

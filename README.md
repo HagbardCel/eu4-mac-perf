@@ -185,7 +185,13 @@ Exploratory queries need no artifact. Provenance and limitations are in
 
 Continuous autonomous Metal migration runs through native DSH: provision once
 with `./dsh/provision.sh`, then start one bounded session over a clean linked
-worktree and an approved validator checkout:
+worktree and an approved validator checkout. The canonical live-enabled
+invocation, including the pinned executable, observer, display procedure and
+evolving candidate bindings, is in
+[dsh/README.md](dsh/README.md#canonical-live-enabled-session).
+
+The minimal invocation below is **offline-only** because it provides no live
+bindings:
 
 ```
 python3.14 dsh/run.py --workspace <linked-worktree> \

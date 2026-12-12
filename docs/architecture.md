@@ -364,17 +364,15 @@ not their acceptance requirements.
 
 ## Native agent integration
 
-DSH owns the continuous autonomous migration loop. Within an authorized bounded
-session, routine live execution is an agent-selected scientific operation subject
-to the existing technical admission and operational constraints. Authorization
-policy is in [AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy).
-
-DSH owns model interaction, goal continuation, session persistence and the
-standard tools. `dsh/` owns only the bounded session and the scientific
-tool definitions; those definitions map arguments to the existing Python CLIs
-instead of reimplementing them. Scientific operations remain usable without
-DSH. The integration is not a second agent runtime, scheduler, campaign
-framework or tool dispatcher.
+DSH owns model interaction, the continuous autonomous migration loop, goal
+continuation, session persistence and the standard tools. Within an authorized
+bounded session, routine live execution is an agent-selected scientific operation
+subject to the existing technical admission and operational constraints
+([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)). `dsh/` owns only
+the bounded session and the scientific tool definitions; those definitions map
+arguments to the existing Python CLIs instead of reimplementing them. Scientific
+operations remain usable without DSH. The integration is not a second agent
+runtime, scheduler, campaign framework or tool dispatcher.
 
 One linked candidate worktree, one approved validator revision, the trusted
 integration checkout, the Python interpreter and the evidence root are bound at

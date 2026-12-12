@@ -94,31 +94,47 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 ## Normal operating mode
 
 Continuous autonomous migration is the intended normal development model. The
-existing `--minutes` option supplies the session deadline; the existing native
-goal or `--headless` task submission supplies the instruction. One sufficient
-task:
+existing `--minutes` option supplies the session deadline; the native `--headless`
+task supplies the instruction. A user-facing request needs no more than
+"Drive this forward for one hour."
 
-> Drive the continuous autonomous Metal migration defined in AGENTS.md for the
-> authorized session duration. Resume from the current repository state. Execute
-> authentic EU4 using the admitted configurations whenever scientifically
-> appropriate. Investigate and correct encountered OpenGL dependencies,
-> unsupported operations and consequential divergences. Continue autonomously
-> until the session budget is exhausted or a genuine blocker prevents further
-> meaningful authorized progress.
+### Canonical live-enabled session
 
-A user-facing instruction needs no more than "Drive this forward for one hour."
-Routine live executions and candidate iterations are authorized within that
-session envelope; do not request individual launch or function-specific approval.
-The standing constraints and the actual launcher deadline remain binding
-([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)).
+```sh
+python3.14 dsh/run.py \
+    --workspace <linked-candidate-worktree> \
+    --validator <clean-trusted-validator-checkout> \
+    --validator-commit <approved-full-sha> \
+    --minutes 60 \
+    --live-exe "<pinned-eu4-executable>" \
+    --live-placement-lib <approved-placement.dylib> \
+    --live-isolate-lib <approved-isolation.dylib> \
+    --live-window-probe <approved-window-probe> \
+    --live-capture-lib <pinned-original-gl-observer.dylib> \
+    --live-display-procedure <pinned-display-procedure-checkout> \
+    --live-candidate-gl .build/x86_64/libeu4-gl-live.dylib \
+    --live-candidate-metal .build/x86_64/libeu4-metal-live.dylib \
+    --live-timeout 60 \
+    --headless "Drive the continuous autonomous Metal migration defined in AGENTS.md for the authorized session duration. Resume from the current repository state. Execute authentic EU4 using the admitted configurations whenever scientifically appropriate. Investigate and correct encountered OpenGL dependencies, unsupported operations and consequential divergences. Continue autonomously until the session budget is exhausted or a genuine blocker prevents further meaningful authorized progress."
+```
+
+`--live-exe` also requires `--live-placement-lib`, `--live-isolate-lib` and
+`--live-window-probe`. Rendering acquisition additionally requires
+`--live-capture-lib`, `--live-display-procedure` and a 15–120 second
+`--live-timeout`. Both candidate outputs are admitted at launch and may be
+rebuilt during the session; `--live-candidate-metal` must not be combined with
+`--live-capture-mode metal-live`.
+
+These are technical session-provisioning requirements, not individual experiment
+approvals. Routine live executions and candidate iterations are authorized within
+the session envelope ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)).
 
 ## Native continuation
 
 The permanent migration task is not complete merely because one scientific result
 or rendering checkpoint has been established. Existing native DSH continuation and
-checkpoint semantics apply; this directory does not drive continuation. Sustained
-uninterrupted autonomous continuation across many capabilities has not yet been
-demonstrated, and this documentation does not claim it.
+checkpoint semantics apply. Sustained uninterrupted continuation across many
+capabilities has not yet been demonstrated and is not claimed.
 
 ## Scientific tools
 
@@ -223,10 +239,9 @@ Rendering acquisition is configured when the session is launched, not authorized
 per acquisition. The operator adds `--live-capture-lib`,
 `--live-display-procedure`, and optionally `--live-capture-mode` (`gl` default,
 or `metal-live` when binding a fixed `libeu4-metal-live.dylib`) to the existing
-live bindings. For an ordinary authorized migration session this provisioning is
-part of session setup unless the operator deliberately requests an offline-only
-session; it is a launcher configuration requirement, not a requirement for the
-agent to ask permission before each acquisition. `--live-capture-lib` is always the immutable original observer
+live bindings. Provisioning is part of ordinary session setup unless the operator
+deliberately requests an offline-only session; it is a launcher configuration,
+not a per-acquisition permission. `--live-capture-lib` is always the immutable original observer
 for `gl`; the legacy fixed Metal mode pairs it with the one approved Metal
 library. A G function experiment additionally binds
 `--live-candidate-gl .build/x86_64/libeu4-gl-live.dylib` (candidate-relative and
@@ -253,16 +268,8 @@ to stay strictly inside `.build`; it may not exist before the first build. The
 binding authorizes both `gl` (always the pinned observer) and `metal-live`
 (only the authorized output), and cannot be combined with the fixed Metal mode.
 The operator authorizes the output path once; each acquisition admits different
-bytes.
-
-These launcher bindings — `--live-capture-lib`, `--live-candidate-gl`,
-`--live-candidate-metal`, `--live-display-procedure`, `--live-timeout`,
-`--minutes` and `--validator-commit` — are technical configuration of the
-authorized session, not separate authorizations for each experiment. Where an
-evolving candidate output is bound, the agent rebuilds and executes successive
-admitted artifacts without requesting approval for each artifact. The pinned
-original observer and immutable original artifacts remain distinct from evolving
-candidate artifacts.
+bytes. The pinned original observer and immutable original artifacts remain
+distinct from evolving candidate artifacts.
 
 Prepare the request with `tools.capture prepare` (adding `--metal` for
 `metal-live`) and the operator-bound executable and capture library. Call
