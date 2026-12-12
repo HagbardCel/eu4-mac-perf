@@ -163,7 +163,7 @@ claimed.
 
 ## A4.2 `_GfxSetVertexBuffers` reconstruction (2026-12-11/12)
 
-Narrowed implementation `fd12bd57fd80293347e671fd68efa930af77a176` on the
+Settled implementation `10b3f7e4e00e57f4c77d0db1564031058f62ca67` on the
 integrated baseline `cc6e240c`. The function dossier
 ([knowledge/gfx/buffers/_GfxSetVertexBuffers.md](knowledge/gfx/buffers/_GfxSetVertexBuffers.md))
 owns the current contract, observation, supported domain and the proposed
@@ -184,9 +184,11 @@ the existing `eu4_live_metal_lookup_buffer` identity; canonical Metal index 0
 is valid and the GL zero-name rule is not applied. The narrowed GL wrapper
 validates inputs, applies the original zero-GL-name skip, requires a null
 current shader, refuses a non-null shader before mutation, and calls the shared
-owner; it performs no GL work and the GL library installs only the qualified
-depth-state replacement. The Metal patch inventory replaces the former
-`guard_set_vbs` entry (112 rows, 25 replacements, 37 guards).
+owner; it performs no GL work. The GL library installs exactly the explicitly
+selected site (`depth_state` default or `vertex_buffers`, unknown refused), and
+the Metal setter exports a stable `eu4_metal_live_set_vertex_buffers` identity.
+The Metal patch inventory replaces the former `guard_set_vbs` entry (112 rows,
+25 replacements, 37 guards).
 `_GfxSetVertexBuffers` remains in the unsupported-boundary inventory. The
 trusted draw header and `validation/lifecycle_fixture.h` are untouched.
 
@@ -207,25 +209,38 @@ ARM64 264/0, x86-64 268/0; full Python suite 206 tests, 4 skips, 0 failures;
 the slot-0 count defect control is detected and the clean source restores
 byte-identically (`0c4e3a96…becb0`).
 
-**Qualification.** Approved validator `951c4e45` at candidate `fd12bd57`:
-`pass`, `independent: true`, `focused: false`, 14/14 `exact`. Receipt
-`$EU4_EVIDENCE_ROOT/qualification/a4.2-fd12bd5/qualification.json`
-(SHA-256 `3f68204b…3eb7`). This covers the existing regression corpus, not the
-setter.
+**Differential.** The bounded extension was implemented and executed:
+O `dsh-trace-ri1bvjn5`, G `dsh-trace-bqucqv3_`, M `dsh-trace-ellpnh9l`.
+O/G, O/M and G/M all returned `exact`; a temporary defect omitting the slot-0
+count store (`dsh-trace-1f3tb2qz`) returned `divergent`
+(`post_count differs (4 vs 0)`). The clean source was restored
+(`0c4e3a96…becb0`) and the clean rerun returned `exact`. The existing
+continuation capture `dsh-metal-0rrns4rn` settled `accepted_continuation` at
+the actual next guard **`_GfxSetPrimitiveType`** (`0x15ea76f`, caller
+`0xedfc90`, one canonical clear operation, zero counters). Details:
+[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#authentic-ogm-differential-2026-12-12).
 
-**Budget.** Census **51,020** maintained LOC, **+437** over the baseline:
-engine +123, live +145, controls +166, build +3 (raw +519/−82). This exceeds
-the core envelope (80–195 preferred, 250 review threshold) and increases the
-approved domain budget; live+build (+148) is below the separate +200 enabling
-threshold. The proposed trusted extension is a further ~250–285 LOC
-(cumulative ~687–722), separately classified and not approved.
+**Qualification.** Approved validator `951c4e45` at settled candidate
+`10b3f7e4`: `pass`, `independent: true`, `focused: false`, 14/14 `exact`.
+Receipt `$EU4_EVIDENCE_ROOT/qualification/a4.2-10b3f7e/qualification.json`
+(SHA-256 `e93101ca…50ae`). This covers the existing regression corpus, not the
+setter; the setter's evidence is the authentic differential above.
 
-**Limitations.** The active candidate has no unexercised GL effect, but broader
-statically justified setter cases (multi-slot, optional arrays, null bindings,
-a bound shader) remain unexercised. The next guard is predicted, not
-authentically observed. No O/G/M comparison, draw, presentation or slot-0 draw
-consumption is claimed. The exact trusted extension is specified in the
-[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#required-trusted-extension-proposed-not-implemented).
+**Budget.** Census **51,304** maintained LOC, **+721** over the baseline:
+engine +123, live +157, acquisition +16, research +114, qualification +202,
+tests +106, build +3 (raw +823/−102). This is within the approved ~687–722
+cumulative envelope, above the +250 core review threshold, and increases the
+approved domain budget. The extension added the trusted trace admission,
+prepared-association reuse, committed-clear verification and the scoped
+comparator; no new observer, library or comparison framework.
+
+**Limitations.** The differential establishes the vertex-binding contract for
+the selected invocation, not cross-backend buffer-content equivalence, draw
+submission or presentation. Other invocations, including the fullscreen-draw
+caller, remain unobserved for shader state; the narrowed G replacement refuses
+a non-null shader. Broader statically justified setter cases (multi-slot,
+optional arrays, null bindings) remain unexercised. See the
+[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#authentic-ogm-differential-2026-12-12).
 
 ## A4.2 authentic original observation (2026-12-12)
 
@@ -262,11 +277,9 @@ display 6, window `[1755,27,1728,1117]`, `frontmost_is_target: false`; the
 owned process terminated and settings/display restoration settled.
 
 The observation itself added no maintained source. The subsequent evidence-driven
-narrowing removed the unexercised GL walk and made the G replacement admit only
-the null-shader domain; the narrowed source is `fd12bd57`, census **51,020
-(+437)**. This is one authentic CPU-state observation, not O/G/M equivalence.
-The next step is the bounded trusted extension and the G/M differential in the
-[dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#required-trusted-extension-proposed-not-implemented).
+narrowing removed the unexercised GL walk; the later approved extension then
+produced the G and M executions and the O/G/M differential recorded above. This
+observation is the O reference, not equivalence by itself.
 
 ## A0 baseline and autonomous reconstruction preparation (2026-12-09)
 

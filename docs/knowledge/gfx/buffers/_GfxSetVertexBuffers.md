@@ -209,8 +209,8 @@ buffer created from a null payload does not establish its contents.
 - The loading-screen invocation has a null current shader (observed); other
   invocations, including the fullscreen-draw caller, remain unobserved for
   shader state.
-- The authentic Metal continuation past this setter is unrun; the expected
-  next guard is `_GfxSetPrimitiveType` (`0x15ea76f`), not assumed.
+- The authentic Metal continuation past this setter is observed: the next guard
+  is `_GfxSetPrimitiveType` (`0x15ea76f`).
 - The trusted Metal trace admission still names only
   `_GfxCreateDepthStencilState`; observing this replacement after the clear
   needs an approved minimal extension of the existing after-clear route.
@@ -221,7 +221,7 @@ buffer created from a null payload does not establish its contents.
 - The existing 14-case qualification corpus does not include this setter; a
   passing corpus is not independent qualification of it.
 
-## Follow-up authentic observation (conditional, not run)
+## Remaining conditional observation (not run)
 
 The selected loading-screen invocation is now observed: header, master
 pre/post-state and the null current shader are established, and the narrowed G
@@ -312,101 +312,65 @@ additional mechanism with a concrete justification and estimated cost.
 
 No launch is authorized by this proposal, and it adds no maintained LOC.
 
-## Required trusted extension (proposed, not implemented)
+## Authentic O/G/M differential (2026-12-12)
 
-One bounded extension, not a new framework. It is separately estimated and
-requires explicit operator approval. The design below incorporates the review
-corrections: the observer lifecycle is unchanged, prepared-program association
-and checkpoint evidence are reused rather than reimplemented, and comparison is
-scoped to vertex-binding semantics.
+The bounded trusted extension was implemented and the differential executed
+under the approved two-hour envelope.
 
-### G activation (~20–25 LOC)
+### Implemented extension
 
-Reuse the existing `libeu4-gl-live.dylib`, its transactional patcher and the
-operator-bound candidate identity. Prefer an **exclusive** site selection in the
-existing installer: `depth_state` (the current default) or `vertex_buffers`
-(the narrowed setter), with an unknown value refused. The depth-state
-replacement is not installed during the setter experiment unless a concrete
-need is demonstrated; if concurrent installation is required, the exact patch
-set must be bound into the admitted request. `tools/trace.py:_derive_effective`
-sets the selection only for the admitted candidate symbol, function and RVA.
-No second library, installer or patch-selection API.
+- Candidate: stable `eu4_metal_live_set_vertex_buffers` export and an explicit
+  exclusive GL site selection (`depth_state` default or `vertex_buffers`,
+  unknown refused).
+- `tools/trace.py`: admitted the setter Metal triple, after-clear continuation
+  configuration, prepared-association snapshot/binding through the existing
+  `tools/capture.py` closure, committed-clear verification through
+  `original_process._checkpoint_evidence()`, and the vertex-buffer GL scope.
+- `validation/function_compare.py`: scoped setter normalizer/comparison,
+  role-based pointer checks, function dispatch and parameterized disposition
+  exclusions. Depth-state behaviour is unchanged.
 
-### M observation (~130–145 trusted LOC)
+### Acquisitions and dispositions
 
-The function observer stops at the selected replacement, captures entry and
-normal return, then kills the owned process; it does **not** continue to the
-next guard. The M admission must therefore require:
+| Configuration | Acquisition | Disposition |
+| --- | --- | --- |
+| O original | `dsh-trace-ri1bvjn5` | reference |
+| G narrowed replacement | `dsh-trace-bqucqv3_` | O/G `exact` |
+| M exclusive replacement | `dsh-trace-ellpnh9l` | O/M `exact`; G/M `exact` |
+| Temporary defect (omitted slot-0 count store) | `dsh-trace-1f3tb2qz` | O/defect `divergent`: `post_count differs (4 vs 0)` |
 
-- successful exclusive-Metal initialization and its witness;
-- an authentic committed clear checkpoint verified through
-  `original_process._checkpoint_evidence()` (image, witness, identities,
-  target, corrected clear operation, counters);
-- verified entry-to-replacement dispatch;
-- a normal return from the selected replacement;
-- zero applicable GL/prohibited-GL/invariant-failure counters;
-- clean owned-process settlement.
+The clean G rerun followed a first attempt (`dsh-trace-42t2iwyl`) that exceeded
+the LLDB trace budget; it is retained as a failed diagnostic, not evidence. The
+restored clean source reproduced SHA-256 `0c4e3a96…becb0` and the clean rerun
+returned `exact`.
 
-It must **not** require a terminal next-guard event. The next actual guard is
-discovered separately through the existing Metal continuation capture.
+Common normalized values: count 1, slot 0, null optional arrays, header stride
+24, header count 4, pre count/stride 0, post count/stride 4/24, slot-0 offset 0,
+slot-0 stride 24, dirty 1, slot-0 pointer equals the supplied element, captured
+master region otherwise preserved, caller `0xedfc83`.
 
-Prepared-program association: the loading-screen path needs the same prepared
-association used by the accepted A4.1b continuation to reach the setter under
-exclusive Metal. Reuse `tools/capture.py`'s existing association closure and
-snapshot responsibilities (a minimal public wrapper around
-`_association_closure`, plus trace-side snapshot and submitted/effective
-binding). Do not copy the closure verifier or invent a second snapshot format.
+### Next Metal guard
 
-Components:
+The existing continuation capture `dsh-metal-0rrns4rn` (candidate library,
+after-clear continuation) settled `accepted_continuation` at
+**`_GfxSetPrimitiveType`** (`0x15ea76f`, caller `0xedfc90`), with one canonical
+operation (the clear), zero prohibited-GL/invariant/premature counters and a
+committed checkpoint. The predicted next guard is now authentically observed.
 
-| Item | Estimate |
-| --- | --- |
-| stable candidate symbol `eu4_metal_live_set_vertex_buffers` | ~5 |
-| `_metal_admission_problems` allowlist for the two admitted triples | ~15 |
-| `_metal_config` after-clear continuation selection | ~15 |
-| association closure reuse + snapshot/binding | ~45–55 |
-| report admission reusing `_checkpoint_evidence` + dispatch/return/counters | ~25–30 |
-| focused admission/configuration controls | ~20 |
+### Scope and limitations
 
-Preserve the existing depth-state initialization-only admission and its
-historical compatibility.
+The comparison establishes the vertex-binding contract: the supplied resource
+is bound with the correct offset, stride and count, and the captured master
+state matches. It does **not** establish cross-backend buffer-content
+equivalence, draw submission or presentation; those need separate
+creation/payload and rendering evidence. Other invocations (including the
+fullscreen-draw caller) remain unobserved for shader state; the narrowed G
+replacement refuses a non-null shader. The settings workaround (staged trashed
+file, GOG path created/removed by the procedure, staged file removed) remains an
+operational note; display isolation checks passed in each session.
 
-### Function comparison (~100–120 + ~20 test LOC)
+### Final census
 
-Extend `validation/function_compare.py:compare_retained` to dispatch on the
-admitted function and add `compare_set_vertex_buffers`. Parameterize the
-existing `_disposition()` with the applicable excluded-offset set (the
-depth-state default is preserved; the setter passes none). Reuse
-`_native_region()`, `_execution_mode()` and `ALLOWED_PAIRS`.
-
-Scope: **vertex-binding semantics**, not buffer-content or draw equivalence.
-Compare caller/return and invocation correspondence; register arguments; the
-handle/master and buffer-array/header address relationships; header stride and
-count; null current shader; slot-0 pointer/offset/stride; vertex count,
-selected stride and dirty byte; preservation of the captured master region.
-Verify the resulting slot pointer refers to the supplied input resource within
-each acquisition, using the observed ABI relationships before normalizing any
-address. Do not equate the GL name to a Metal index, and do not infer
-cross-backend payload identity from equal headers. Cross-run content
-equivalence would require separate creation/payload evidence.
-
-### Estimated total and cumulative budget
-
-**~250–285 LOC** for the extension (G ~20–25, M ~130–145, comparison
-~100–120, controls included). Cumulative with the current +437: **~687–722
-LOC**, which reaches or exceeds the proposed +700 ceiling. The association
-reuse is reusable enabling infrastructure for later after-clear function
-observations; the function-specific normalization and controls are not. The
-operator must approve the cumulative envelope before implementation.
-
-### Execution after approval
-
-1. Implement the approved extension.
-2. Observe the narrowed G replacement and the exclusive-Metal replacement.
-3. Compare O/G, O/M and G/M with the scoped comparator.
-4. Detect one consequential temporary defect through the authentic comparison;
-   restore and verify the clean artifact.
-5. Run the existing Metal continuation capture to discover the next actual
-   guard.
-6. Run applicable native/Python controls and independent qualification at the
-   settled candidate.
+Maintained source **51,304** (+721 over baseline `cc6e240c`): engine +123,
+live +157, acquisition +16, research +114, qualification +202, tests +106,
+build +3. Within the approved ~687–722 envelope.
