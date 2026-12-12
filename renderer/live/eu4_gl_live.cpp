@@ -4,10 +4,8 @@
 // intentionally not installed: broadening the active intervention scope needs the
 // approved trace extension, not an incidental deployment change.
 //
-// Activation is the operator-pinned executable digest in
-// `EU4_GL_LIVE_EXECUTABLE_SHA256`; without it the library is inert. With it, a failed
-// precondition terminates the process instead of leaving the original entry running as
-// apparently successful reconstructed execution.
+// Activation is the pinned digest in `EU4_GL_LIVE_EXECUTABLE_SHA256`; without it the
+// library is inert, and a failed precondition terminates rather than running the original.
 //
 // Verified original contracts (pinned 1.37.5): `_GfxCreateDepthStencilState`
 // (`0x15e9d61`) fills a 0x4c-byte header and returns it; `_GfxSetVertexBuffers`
@@ -38,6 +36,8 @@ namespace {
 
 constexpr uint32_t kDepthStateRva = 0x15e9d61;
 constexpr uint8_t kDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
+constexpr uint32_t kSetVertexBuffersRva = 0x15ebf41;
+constexpr uint8_t kSetVertexBuffersPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 
 [[noreturn]] void refuse(const char *reason) {
     std::fprintf(stderr, "eu4_gl_live: %s\n", reason);
@@ -115,11 +115,22 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     if (!eu4_text_range(identity.image_base, &text_lo, &text_hi, nullptr)) {
         refuse("the admitted executable has no patchable __text extent");
     }
-    const Eu4LiveSite site = {
+    // One explicit intervention per session. Unknown selections are refused;
+    // the previously qualified depth-state replacement remains the default.
+    const char *selection = std::getenv("EU4_GL_LIVE_SITE");
+    Eu4LiveSite site = {
         kDepthStateRva, "_GfxCreateDepthStencilState",
         static_cast<uint8_t>(sizeof kDepthStatePrologue), kDepthStatePrologue, 0,
         "replacement", "replacement",
         reinterpret_cast<void (*)(void)>(eu4_gl_live_create_depth_stencil_state)};
+    if (selection != nullptr && std::strcmp(selection, "vertex_buffers") == 0) {
+        site = {kSetVertexBuffersRva, "_GfxSetVertexBuffers",
+                static_cast<uint8_t>(sizeof kSetVertexBuffersPrologue),
+                kSetVertexBuffersPrologue, 0, "replacement", "replacement",
+                reinterpret_cast<void (*)(void)>(eu4_gl_live_set_vertex_buffers)};
+    } else if (selection != nullptr && std::strcmp(selection, "depth_state") != 0) {
+        refuse("unknown EU4_GL_LIVE_SITE selection");
+    }
     static Eu4PatchTx tx;
     int failed = -1;
     if (!eu4_patch_install(&tx,

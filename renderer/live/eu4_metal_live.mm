@@ -1612,51 +1612,6 @@ void wrapper_initialize_texture(void *handle, void *header,
     store_u32_at(header, 4, index);
 }
 
-void wrapper_set_vertex_buffers(void *handle, int32_t count, void *const *buffers,
-                                uint32_t first_slot, const uint32_t *offsets,
-                                const uint32_t *strides) {
-    constexpr uint64_t rva = 0x15ebf41;
-    const void *ra = __builtin_return_address(0);
-    if (!eu4_live_range_readable(handle, sizeof(void *))) {
-        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
-                "the engine handle is unreadable", ra);
-    }
-    require_active_master(handle, true, rva, "_GfxSetVertexBuffers", ra);
-    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
-        require_active_adapter(rva, "_GfxSetVertexBuffers", ra));
-    using namespace eu4::re::gfx;
-    if (count < 0) {
-        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
-                "the vertex-buffer count is negative", ra);
-    }
-    const uint32_t n = static_cast<uint32_t>(count);
-    if (!gfx_vertex_binding_admitted(n, first_slot)) {
-        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
-                "vertex slot range outside the four-slot master", ra);
-    }
-    if (!eu4_live_binding_inputs_readable(n, buffers, offsets, strides,
-                                          kGfxVertexBufferHeaderSize)) {
-        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
-                "the vertex binding inputs are unreadable", ra);
-    }
-    for (uint32_t i = 0; i < n; i++) {
-        if (buffers[i] != nullptr &&
-            eu4_live_metal_lookup_buffer(adapter, buffers[i]) == EU4_NO_BUFFER) {
-            stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
-                    "the vertex buffer is not a registered Metal resource", ra);
-        }
-    }
-    char reason[192] = "";
-    const Eu4Status status = gfx_set_vertex_buffers(
-        static_cast<void *const *>(handle), buffers, n, first_slot, offsets, strides,
-        reason, sizeof reason);
-    if (status != EU4_OK) {
-        stop_ex(status == EU4_UNSUPPORTED ? StopKind::Boundary : StopKind::Invariant,
-                rva, "_GfxSetVertexBuffers",
-                reason[0] ? reason : "vertex binding refused", ra);
-    }
-}
-
 void wrapper_set_viewport(void *handle, const void *rectangle) {
     constexpr uint64_t rva = 0x15ea4f8;
     const void *ra = __builtin_return_address(0);
@@ -1896,6 +1851,52 @@ void *eu4_metal_live_create_depth_stencil_state(void *handle,
                                eu4::re::gfx::gfx_create_depth_state);
 }
 
+extern "C" __attribute__((visibility("default")))
+void eu4_metal_live_set_vertex_buffers(void *handle, int32_t count, void *const *buffers,
+                                uint32_t first_slot, const uint32_t *offsets,
+                                const uint32_t *strides) {
+    constexpr uint64_t rva = 0x15ebf41;
+    const void *ra = __builtin_return_address(0);
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                "the engine handle is unreadable", ra);
+    }
+    require_active_master(handle, true, rva, "_GfxSetVertexBuffers", ra);
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxSetVertexBuffers", ra));
+    using namespace eu4::re::gfx;
+    if (count < 0) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                "the vertex-buffer count is negative", ra);
+    }
+    const uint32_t n = static_cast<uint32_t>(count);
+    if (!gfx_vertex_binding_admitted(n, first_slot)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                "vertex slot range outside the four-slot master", ra);
+    }
+    if (!eu4_live_binding_inputs_readable(n, buffers, offsets, strides,
+                                          kGfxVertexBufferHeaderSize)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                "the vertex binding inputs are unreadable", ra);
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        if (buffers[i] != nullptr &&
+            eu4_live_metal_lookup_buffer(adapter, buffers[i]) == EU4_NO_BUFFER) {
+            stop_ex(StopKind::Boundary, rva, "_GfxSetVertexBuffers",
+                    "the vertex buffer is not a registered Metal resource", ra);
+        }
+    }
+    char reason[192] = "";
+    const Eu4Status status = gfx_set_vertex_buffers(
+        static_cast<void *const *>(handle), buffers, n, first_slot, offsets, strides,
+        reason, sizeof reason);
+    if (status != EU4_OK) {
+        stop_ex(status == EU4_UNSUPPORTED ? StopKind::Boundary : StopKind::Invariant,
+                rva, "_GfxSetVertexBuffers",
+                reason[0] ? reason : "vertex binding refused", ra);
+    }
+}
+
 const Eu4LiveSite *eu4_live_sites(int *count) {
     // The attributed constructor can run before C++ global initializers.
     // Materialize the inventory here before any constructor reads it.
@@ -1927,7 +1928,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ecf12, "_GfxCreateSampler", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_sampler)},
         {0x15ebcb3, "_GfxCreateVertexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_vertex_buffer)},
         {0x15ebd4c, "_GfxDestroyVertexBuffer", 5, kDestroyVB5, 0, "replacement", "replacement", FN_PTR(wrapper_destroy_vertex_buffer)},
-        {0x15ebf41, "_GfxSetVertexBuffers", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_vertex_buffers)},
+        {0x15ebf41, "_GfxSetVertexBuffers", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_set_vertex_buffers)},
         {0x15ed004, "_GfxSetRenderTarget", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_render_target)},
         {0x15ea42c, "_GfxShutdown", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_shutdown)},
         {0x15ea46b, "_GfxReset", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_reset)},
