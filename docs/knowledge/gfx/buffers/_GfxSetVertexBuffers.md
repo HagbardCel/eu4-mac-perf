@@ -126,13 +126,60 @@ The reconstructed Metal replacement performs no GL work: the Metal binding
 model has no per-attribute array state, and the shared dirty byte `+0x170` is
 the state the reconstructed draw seam consumes.
 
-## Observed selected input domain
+## Authentic original observation (2026-12-12)
 
-- count `1`, start slot `0`, non-null buffer-array address, both optional
-  arrays null. The array element (the buffer header) is not captured.
-- The earlier fullscreen-draw record (`0xed7b8b`, count 1, start slot 0, both
-  arrays null) has the same shape but a different buffer; argument equality is
-  not assumed across callers.
+Acquisition `dsh-trace-ri1bvjn5`, invocation 1 of `_GfxSetVertexBuffers`,
+caller/return `CEU3Graphics::ShowBasicLoadText` / `0xedfc83`, image base
+`0x100000000`, executable `b3d38876…141d`. Retained identities:
+`native/observation.json` SHA-256 `c036359a…64e7b`, request `7c52b0ad…6484`,
+lifecycle `0c973001…24e0`, restoration `985f7ddc…826c`.
+
+Selectors: `handle=rdi:0:8`, `master=rdi:0x64:0x10d:indirect`,
+`buffer_element=rdx:0:8`, `buffer_header=rdx:0:12:indirect`. The observer
+resolved the entry addresses and retained them at return; no observer change
+was used.
+
+| Observation | Value |
+| --- | --- |
+| `rdi` / handle / `*handle` | `0x7fc8d943efa0` (self-pointer) |
+| `rsi`, `rcx`, `r8`, `r9` | `1`, `0`, `0`, `0` |
+| buffer element `[rdx]` | `0x60000367ccf0` (equal to the header address) |
+| header stride / count / GL name | `24` / `4` / `3` |
+| master `+0x64` pre → post | `0` → `4` |
+| master `+0x6c` pre → post | `0` → `24` |
+| master `+0x70` pre/post | `0` (no current shader) |
+| slot 0 pointer / offset / stride | `0x60000367ccf0` / `0` / `24` |
+| other slots | unchanged (all zero) |
+| master `+0x170` pre → post | `0` → `1` |
+
+Only the expected master bytes changed: `+0x64`, `+0x6c`, the slot-0 pointer
+at `+0x130`, the slot-0 stride at `+0x160` and the dirty byte at `+0x170`.
+The slot-0 offset store wrote zero to an already-zero field. The shared
+reconstruction matches this invocation exactly.
+
+**Consequential finding.** The current shader pointer at `master + 0x70` is
+**null** before and after the call, so the original did **not** execute the
+attribute-disable walk for this loading-screen invocation. The G-specific GL
+effect is not exercised by the selected domain, and nested shader-record
+observation is not needed to explain this call. The GL name at header `+0x08`
+is `3` (nonzero), so the binding was not skipped. The G replacement remains a
+statically faithful implementation for a bound shader but is unexercised here;
+it is not installed by the GL library. Metal's canonical-index-zero rule is a
+backend identity rule and is not compared to this GL name.
+
+**Operational note.** `settings.txt` was absent before the session. A trashed
+copy (`SHA-256 95eebb64…162e5`) was staged so the qualified procedure could
+find it; the procedure did not rewrite it because the file uses the
+`graphics=` newline-brace form, the game used its GOG user directory (the
+procedure created and removed that file), and the staged file was removed
+afterward to restore the pre-session absence. Window isolation was verified by
+the probe: containment, display, foreground, geometry and one-window checks all
+true, window at `[1755,27,1728,1117]` on display 6, `frontmost_is_target:
+false`.
+
+The earlier fullscreen-draw record (`0xed7b8b`, count 1, start slot 0, both
+arrays null) has the same argument shape but a different buffer and unknown
+shader state; equality is not assumed across callers.
 
 ## Reconstruction ownership
 
@@ -153,8 +200,9 @@ buffer created from a null payload does not establish its contents.
 
 ## Remaining uncertainties
 
-- The authentic `master + 0x70` shader state during the loading-screen call is
-  unobserved (the register-only trace cannot show it).
+- The loading-screen invocation has a null current shader (observed); other
+  invocations, including the fullscreen-draw caller, remain unobserved for
+  shader state.
 - The authentic Metal continuation past this setter is unrun; the expected
   next guard is `_GfxSetPrimitiveType` (`0x15ea76f`), not assumed.
 - The trusted Metal trace admission still names only

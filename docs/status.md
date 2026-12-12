@@ -292,13 +292,49 @@ scientific/test code. The growth is the semantic module, both live adapters
 and the required controls; no speculative infrastructure was added. A bounded
 operator decision on the overrun is required before merge.
 
-**Limitations.** The authentic `master + 0x70` shader state during the
-loading-screen call is unobserved (the retained trace captured registers
-only); the GL attribute-disable effect is statically verified and exercised
-only through the shared-state path, since no GL live observation was
-authorized. The Metal buffer registry does not distinguish vertex from index
-buffers; only vertex buffers are registered in the reached domain. No O/G/M
-comparison, draw, presentation or slot-0 draw consumption is claimed.
+**Limitations.** The GL attribute-disable effect is statically verified; the
+2026-12-12 observation below shows it is not exercised by the selected
+loading-screen invocation. The Metal buffer registry does not distinguish
+vertex from index buffers; only vertex buffers are registered in the reached
+domain. No O/G/M comparison, draw, presentation or slot-0 draw consumption is
+claimed.
+
+## A4.2 authentic original observation (2026-12-12)
+
+One operator-authorized bounded original `gl` session observed invocation 1 of
+`_GfxSetVertexBuffers` from `CEU3Graphics::ShowBasicLoadText` (return
+`0xedfc83`). Acquisition `dsh-trace-ri1bvjn5`; observation SHA-256
+`c036359a…64e7b`, request `7c52b0ad…6484`, lifecycle `0c973001…24e0`,
+restoration `985f7ddc…826c`. The existing observer was used unchanged.
+
+The authentic values are: `rdi` = handle = master = `*master` (self-pointer),
+`rsi = 1`, `rcx = 0`, `r8 = r9 = 0`; buffer element `0x60000367ccf0` (equal to
+the header address); header stride `24`, count `4`, GL name `3`. Master
+`+0x64` went `0 → 4`, `+0x6c` `0 → 24`, slot-0 pointer/offset/stride became
+`buffer / 0 / 24`, the dirty byte `+0x170` went `0 → 1`, and no other master
+byte changed. This matches the shared reconstruction exactly for this
+invocation.
+
+**The current shader pointer at `master + 0x70` is null before and after the
+call.** The original therefore did not execute its attribute-disable walk for
+the loading-screen invocation, and the G-specific GL effect is unexercised
+here. The GL name is nonzero, so the binding was not skipped. The fullscreen
+draw caller's shader state remains unobserved.
+
+**Operational note.** `settings.txt` was absent. A trashed copy was staged for
+the qualified procedure; it was not rewritten (the file uses the
+`graphics=` newline-brace form the procedure does not match), the game used
+its GOG user directory (the procedure created and removed that file), and the
+staged file was removed to restore the pre-session absence. The window probe
+verified containment, display, foreground, geometry and one-window checks on
+display 6, window `[1755,27,1728,1117]`, `frontmost_is_target: false`; the
+owned process terminated and settings/display restoration settled.
+
+No maintained source changed; the census remains **51,047** and the candidate
+remains `52b4ca2a`. This is one authentic CPU-state observation, not O/G/M
+equivalence. The next capability step is the authorized Metal observation of
+the same setter (trusted trace extension still required) or a decision to
+narrow the unexercised GL effect.
 
 ## A0 baseline and autonomous reconstruction preparation (2026-12-09)
 
