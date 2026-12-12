@@ -205,7 +205,7 @@ indexing, header-stride fallback, null-binding slot advance, refusal before
 mutation, the zero-count full-state comparison and draw-seam consumption. The
 Metal live control covers canonical index 0, the stored binding, unregistered
 and unreadable-input refusal, and continuation to the predicted next guard.
-ARM64 264/0, x86-64 268/0; full Python suite 206 tests, 4 skips, 0 failures;
+ARM64 264/0, x86-64 268/0; full Python suite 210 tests, 4 skips, 0 failures;
 the slot-0 count defect control is detected and the clean source restores
 byte-identically (`0c4e3a96…becb0`).
 
@@ -230,12 +230,22 @@ header. The Metal setter admission requires the corrected clear
 (`allow_historical=False`) with a committed event after initialization. The
 native DSH `eu4_trace` tool exposes the prepared association, and new compact
 controls cover the historical request, domain, preservation, wrong-count,
-wrong-slot, changed-header and bound-shader cases (Python suite 208 tests).
+wrong-slot, changed-header and bound-shader cases (Python suite 210 tests).
 The corrective pass added +185 over the approved envelope; cumulative +907,
 reported for explicit approval. Milestone interpretation now uses the existing
 `_metal_events_ok(..., continuation_checkpoint=True)` predicate, and the
 regression controls cover the historical request, domain, preservation,
 committed-clear ordering and missing association.
+
+**Final acceptance status (review).** The final review at head
+`547d6481` accepts the technical, scientific and architectural result and
+recommends a one-time **+907 LOC** exception (+185 over the approved envelope)
+and acceptance of the trusted revision `09fbad89`. The process deviation is
+recorded above. Merge into `redevelopment` awaits explicit operator
+authorization; the reviewed head is `547d6481`, the qualified source is
+`09fbad89`, and the validator/receipt remain `951c4e45` /
+`a4.2-09fbad8`. The exception does not increase budgets for subsequent
+capabilities.
 
 **Qualification.** Approved validator `951c4e45` at final candidate
 `09fbad89`: `pass`, `independent: true`, `focused: false`, 14/14 `exact`.

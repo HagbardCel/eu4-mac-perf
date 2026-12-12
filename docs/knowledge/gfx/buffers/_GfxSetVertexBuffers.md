@@ -366,8 +366,10 @@ committed checkpoint. The predicted next guard is now authentically observed.
 ### Scope and limitations
 
 The comparison establishes the vertex-binding contract: the supplied resource
-is bound with the correct offset, stride and count, and the captured master
-state matches. It does **not** establish cross-backend buffer-content
+is bound with the correct offset, stride and count; the consequential master
+fields agree across O/G/M; and all other captured master bytes are preserved
+within each individual execution. It does **not** establish cross-backend
+buffer-content
 equivalence, draw submission or presentation; those need separate
 creation/payload and rendering evidence. Other invocations (including the
 fullscreen-draw caller) remain unobserved for shader state; the narrowed G
