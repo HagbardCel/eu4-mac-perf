@@ -1232,3 +1232,120 @@ class NativeObserverTests(unittest.TestCase):
         self.assertEqual(admitted["function"]["symbol_name"], "eu4_trace_fixture_entry")
         self.assertEqual(admitted["function"]["frame_pc"] - admitted["image_base"],
                          int(request["rva"], 16))
+
+
+class SetterTrustedPathTests(unittest.TestCase):
+    """Selected-domain and preservation controls for the setter comparator."""
+
+    HANDLE = 0x1000
+    ELEMENT = 0x2000
+    HEADER = 0x3000
+
+    @staticmethod
+    def _master(exit: bool) -> bytes:
+        import struct
+        region = bytearray(0x10D)
+        if exit:
+            struct.pack_into("<I", region, 0x00, 4)
+            struct.pack_into("<I", region, 0x08, 24)
+            struct.pack_into("<Q", region, 0xCC, SetterTrustedPathTests.HEADER)
+            struct.pack_into("<I", region, 0xFC, 24)
+            region[0x10C] = 1
+        return bytes(region)
+
+    @classmethod
+    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
+        import struct
+        import copy
+        header = struct.pack("<III", 24, 4, 0 if mode == "metal-live" else 3)
+        observation = {
+            "status": "observed", "evidence_tier": "authentic-original" if mode == "gl"
+            else "authentic-candidate", "image_base": 0x100000000,
+            "return_address": 0x100000000 + 0xEDFC83, "invocation": 1,
+            "admission": {"complete": True},
+            "registers": {"entry": {"rdi": cls.HANDLE, "rsi": 1, "rdx": cls.ELEMENT,
+                                    "rcx": 0, "r8": 0, "r9": 0}},
+            "memory": {
+                "entry": {
+                    "handle": {"address": cls.HANDLE,
+                               "bytes": struct.pack("<Q", cls.HANDLE).hex()},
+                    "buffer_element": {"address": cls.ELEMENT,
+                                       "bytes": struct.pack("<Q", cls.HEADER).hex()},
+                    "buffer_header": {"address": cls.HEADER, "bytes": header.hex()},
+                    "master": {"address": cls.HANDLE + 0x64,
+                               "bytes": cls._master(False).hex()}},
+                "exit": {
+                    "handle": {"address": cls.HANDLE,
+                               "bytes": struct.pack("<Q", cls.HANDLE).hex()},
+                    "buffer_element": {"address": cls.ELEMENT,
+                                       "bytes": struct.pack("<Q", cls.HEADER).hex()},
+                    "buffer_header": {"address": cls.HEADER, "bytes": header.hex()},
+                    "master": {"address": cls.HANDLE + 0x64,
+                               "bytes": cls._master(True).hex()}}}}
+        if mutate:
+            mutate(observation)
+        request = {"function": "_GfxSetVertexBuffers", "rva": "0x15ebf41",
+                   "executable_sha256": "a" * 64,
+                   "replacement": {"symbol": "eu4_metal_live_set_vertex_buffers"}
+                   if candidate else None}
+        return {"request": request, "observation": observation,
+                "record": {"mode": mode}}
+
+    def compare(self, original, candidate):
+        from validation import function_compare as fc
+        return fc.compare_set_vertex_buffers(original, candidate)
+
+    def test_historical_depth_state_transformation_is_unchanged(self):
+        base = {"function": "_GfxCreateDepthStencilState", "rva": "0x15e9d61",
+                "replacement": {"symbol": "eu4_gl_live_create_depth_stencil_state"},
+                "environment": {"DYLD_INSERT_LIBRARIES": "x"},
+                "executable_sha256": "a" * 64,
+                "library": {"path": "p", "sha256": "b" * 64}}
+        effective = trace._derive_effective(
+            base, {"library": {"snapshot_path": "s", "sha256": "b" * 64}})
+        self.assertNotIn("EU4_GL_LIVE_SITE", effective["environment"])
+        setter = dict(base, function="_GfxSetVertexBuffers", rva="0x15ebf41",
+                      replacement={"symbol": "eu4_gl_live_set_vertex_buffers"})
+        effective = trace._derive_effective(
+            setter, {"library": {"snapshot_path": "s", "sha256": "b" * 64}})
+        self.assertEqual(effective["environment"]["EU4_GL_LIVE_SITE"],
+                         "vertex_buffers")
+
+    def test_selected_domain_and_preservation(self):
+        original = self._state("gl", candidate=False)
+        self.assertEqual(self.compare(original, self._state("gl-live", candidate=True))
+                         ["disposition"], "exact")
+        self.assertEqual(self.compare(original, self._state("metal-live", candidate=True))
+                         ["disposition"], "exact")
+
+        def wrong_count(observation):
+            import struct
+            region = bytearray(bytes.fromhex(observation["memory"]["exit"]["master"]["bytes"]))
+            struct.pack_into("<I", region, 0x00, 0)
+            observation["memory"]["exit"]["master"]["bytes"] = bytes(region).hex()
+
+        def wrong_slot(observation):
+            import struct
+            region = bytearray(bytes.fromhex(observation["memory"]["exit"]["master"]["bytes"]))
+            struct.pack_into("<Q", region, 0xCC, 0x9999)
+            observation["memory"]["exit"]["master"]["bytes"] = bytes(region).hex()
+
+        def changed_header(observation):
+            observation["memory"]["exit"]["buffer_header"]["bytes"] = "180000000500000003000000"
+
+        def unsupported_count(observation):
+            observation["registers"]["entry"]["rsi"] = 2
+
+        def bound_shader(observation):
+            import struct
+            for phase in ("entry", "exit"):
+                region = bytearray(bytes.fromhex(observation["memory"][phase]["master"]["bytes"]))
+                struct.pack_into("<Q", region, 0x0C, 0x5000)
+                observation["memory"][phase]["master"]["bytes"] = bytes(region).hex()
+
+        for mutate, kind in ((wrong_count, "divergent"), (wrong_slot, "divergent"),
+                             (changed_header, "divergent"), (unsupported_count, "unsupported"),
+                             (bound_shader, "unsupported")):
+            with self.subTest(kind=kind):
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                self.assertEqual(self.compare(original, candidate)["disposition"], kind)

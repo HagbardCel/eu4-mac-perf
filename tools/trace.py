@@ -43,10 +43,12 @@ METAL_SCOPES = {
     (METAL_FUNCTION, 0x15E9D61, METAL_REPLACEMENT): "initialization",
     (SETTER_FUNCTION, 0x15EBF41, SETTER_REPLACEMENT): "continuation",
 }
-# Admitted reconstructed-GL symbols and their installer selection.
+# Admitted reconstructed-GL triples and their installer selection.
 GL_SCOPES = {
-    "eu4_gl_live_create_depth_stencil_state": "depth_state",
-    "eu4_gl_live_set_vertex_buffers": "vertex_buffers",
+    (METAL_FUNCTION, METAL_RVA, "eu4_gl_live_create_depth_stencil_state"):
+        "depth_state",
+    (SETTER_FUNCTION, SETTER_RVA, "eu4_gl_live_set_vertex_buffers"):
+        "vertex_buffers",
 }
 
 
@@ -104,8 +106,9 @@ def _metal_config(submitted: dict, admission: dict) -> dict:
         rva = int(submitted.get("rva"), 16)
     except (TypeError, ValueError):
         rva = None
-    continuation = (submitted.get("function") == SETTER_FUNCTION
-                    and rva == 0x15EBF41)
+    scope = METAL_SCOPES.get((submitted.get("function"), rva,
+                              (submitted.get("replacement") or {}).get("symbol")))
+    continuation = scope == "continuation"
     prepared = {
         "executable": {"sha256": submitted["executable_sha256"]},
         "library": {"sha256": admission["library"]["sha256"]},
@@ -143,7 +146,12 @@ def _derive_effective(submitted: dict, admission: dict,
             # and installs exactly the selected admitted replacement.
             environment["EU4_GL_LIVE_EXECUTABLE_SHA256"] = submitted["executable_sha256"]
             symbol = (submitted.get("replacement") or {}).get("symbol")
-            environment["EU4_GL_LIVE_SITE"] = GL_SCOPES.get(symbol, "depth_state")
+            site = GL_SCOPES.get(
+                (submitted.get("function"), submitted.get("rva"), symbol))
+            # Historical depth-state requests carry no site variable; the installer
+            # defaults to depth_state. Only the new intervention is explicit.
+            if site == "vertex_buffers":
+                environment["EU4_GL_LIVE_SITE"] = site
         effective["environment"] = environment
     return effective
 
@@ -198,14 +206,10 @@ def _gl_admission_problems(request: dict) -> list[str]:
     """The admitted reconstructed-GL replacements and their entry scopes."""
     replacement = request.get("replacement")
     symbol = replacement.get("symbol") if isinstance(replacement, dict) else None
-    site = GL_SCOPES.get(symbol)
-    if site is None:
+    key = (request.get("function"), request.get("rva"), symbol)
+    if key not in GL_SCOPES:
         return ["the reconstructed GL observation is limited to the admitted "
                 "depth-state and vertex-buffer replacements"]
-    expected = ((SETTER_FUNCTION, SETTER_RVA) if site == "vertex_buffers"
-                else (METAL_FUNCTION, METAL_RVA))
-    if (request.get("function"), request.get("rva")) != expected:
-        return [f"the {site} GL replacement is bound to {expected[0]} at {expected[1]}"]
     return []
 
 
@@ -230,6 +234,10 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         raise TraceError("the operator envelope names no candidate workspace boundary")
     if mode not in MODES:
         raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
+    if prepared_association is not None and not (
+            mode == "metal-live" and function == SETTER_FUNCTION):
+        raise TraceError("--prepared-association is only admitted for the "
+                         "vertex-buffer Metal setter observation")
     if mode == "gl":
         if candidate is not None:
             raise TraceError("an original observation carries no candidate binding")
@@ -452,7 +460,19 @@ def _metal_report_problems(report: dict | None, request: dict, pid: int) -> list
             problems.append("the Metal setter observation has no committed clear")
         else:
             original_process._checkpoint_evidence(
-                report, Path(request["metal"]["config_path"]).parent, problems)
+                report, Path(request["metal"]["config_path"]).parent, problems,
+                allow_historical=False)
+        events = report.get("events") or []
+        kinds = [event.get("kind") for event in events if isinstance(event, dict)]
+        init = next((i for i, kind in enumerate(kinds) if kind == "init_success"), None)
+        committed = next((i for i, event in enumerate(events)
+                          if isinstance(event, dict) and init is not None and i > init
+                          and event.get("kind") == "checkpoint_committed"
+                          and event.get("symbol") == "_GfxClear"
+                          and event.get("rva") == 0x15EA552), None)
+        if committed is None:
+            problems.append("the Metal setter observation has no committed clear "
+                            "after initialization")
     return problems
 
 

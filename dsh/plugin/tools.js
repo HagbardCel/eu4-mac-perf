@@ -283,6 +283,7 @@ const DEFINITIONS = [
       replacement: { type: 'string' },
       registers: { type: 'array', items: { type: 'string' } },
       memory: { type: 'array', items: { type: 'string' } },
+      prepared_association: { type: 'string' },
       invocation: { type: 'integer' },
       count: { type: 'integer' },
     },
@@ -327,6 +328,10 @@ const DEFINITIONS = [
       for (const memory of args.memory === undefined
         ? [] : strings(args.memory, 'memory')) {
         argv.push('--observe-memory', memory)
+      }
+      if (args.prepared_association !== undefined) {
+        argv.push('--prepared-association',
+          source(args.prepared_association, 'prepared_association', config, 'directory'))
       }
       if (args.invocation !== undefined) argv.push('--invocation', String(args.invocation))
       if (args.count !== undefined) argv.push('--count', String(args.count))

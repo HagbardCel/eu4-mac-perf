@@ -10,33 +10,40 @@ the integrated baseline.
 
 ## A4.2 `_GfxSetVertexBuffers` census
 
-Settled candidate `10b3f7e4e00e57f4c77d0db1564031058f62ca67` against the
-integrated baseline `cc6e240c2a0bcc567dda3be07910b45dafce45f9`, reproduced with
-the [census script](#reproducing-the-census). The baseline column reproduces the
+Corrected candidate against the integrated baseline
+`cc6e240c2a0bcc567dda3be07910b45dafce45f9`, reproduced with the
+[census script](#reproducing-the-census). The baseline column reproduces the
 recorded **50,583**.
 
-| Responsibility | Baseline `cc6e240c` | Settled candidate | Net |
+| Responsibility | Baseline `cc6e240c` | Corrected candidate | Net |
 | --- | ---: | ---: | ---: |
 | Shared engine semantics and ABI (engine) | 1,662 | 1,785 | +123 |
-| G/M live adapters and patch integration (live) | 3,696 | 3,853 | +157 |
+| G/M live adapters and patch integration (live) | 3,696 | 3,852 | +156 |
 | Acquisition adapters (capture association reuse) | 6,448 | 6,464 | +16 |
-| Static research (trace admission/configuration) | 3,254 | 3,368 | +114 |
-| Independent qualification (scoped comparator) | 6,363 | 6,565 | +202 |
-| Tests | 13,675 | 13,781 | +106 |
+| Static research (trace admission/configuration) | 3,254 | 3,388 | +134 |
+| Independent qualification (scoped comparator) | 6,363 | 6,593 | +230 |
+| Tests | 13,675 | 13,919 | +244 |
 | Build and configuration | 236 | 239 | +3 |
 | Other responsibilities | 15,249 | 15,249 | 0 |
-| **Total** | **50,583** | **51,304** | **+721** |
+| **Total** | **50,583** | **51,494** | **+911** |
 
-Added / removed: **+823 / −102** raw lines. The removals are the superseded
+Added / removed: **+1014 / −103** raw lines. The removals are the superseded
 Metal guard row, the previous continuation-guard invocation, the moved
 readable-range implementation and the unexercised GL attribute-disable walk.
-The additions are the semantic module, the shared readable-range probe, the
-narrowed live adapters, the explicit GL site selection, the stable Metal setter
-identity, the trusted trace admission/association/checkpoint reuse, the scoped
-comparator and the existing controls. The cumulative +721 is within the
-operator-approved ~687–722 envelope, above the +250 core review threshold, and
-increases the approved domain budget. No new observer, library, registry or
-comparison framework was added.
+The additions are the semantic module, the narrowed live adapters, the explicit
+GL site selection, the stable Metal setter identity, the trusted trace
+admission/association/checkpoint reuse, the scoped comparator, the trusted-path
+regression controls and the DSH prepared-association parameter.
+
+**Budget status.** The approved cumulative envelope for the differential
+extension was **~687–722**. The final corrective pass (historical GL request
+compatibility, selected-domain enforcement, input-preservation checks,
+corrected-clear-only admission, DSH wiring and their controls) added **+189**
+beyond that ceiling. The smallest credible incremental request is **+190**
+(controls ~+140, comparator enforcement ~+30, trace/DSH ~+20), giving a
+cumulative **+911**. This is reported for explicit operator approval; no merge
+is performed without it. No meaningful control was weakened to meet the prior
+ceiling.
 
 ### Historical Phase B boundary
 

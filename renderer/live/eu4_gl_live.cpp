@@ -1,8 +1,7 @@
-// Minimal live reconstructed-OpenGL seam. This dylib installs only the qualified
-// `_GfxCreateDepthStencilState` replacement through the shared transactional patcher.
-// The reconstructed `_GfxSetVertexBuffers` entry below is candidate functionality and is
-// intentionally not installed: broadening the active intervention scope needs the
-// approved trace extension, not an incidental deployment change.
+// Minimal live reconstructed-OpenGL seam. This dylib installs exactly one explicitly
+// selected replacement through the shared transactional patcher: the qualified
+// `_GfxCreateDepthStencilState` by default, or the narrowed `_GfxSetVertexBuffers`
+// when `EU4_GL_LIVE_SITE=vertex_buffers` is set. Unknown selections are refused.
 //
 // Activation is the pinned digest in `EU4_GL_LIVE_EXECUTABLE_SHA256`; without it the
 // library is inert, and a failed precondition terminates rather than running the original.

@@ -220,19 +220,34 @@ the actual next guard **`_GfxSetPrimitiveType`** (`0x15ea76f`, caller
 `0xedfc90`, one canonical clear operation, zero counters). Details:
 [dossier](knowledge/gfx/buffers/_GfxSetVertexBuffers.md#authentic-ogm-differential-2026-12-12).
 
+**Trusted corrections (R01–R08).** Historical reconstructed-GL requests keep
+their exact transformation (no `EU4_GL_LIVE_SITE` for depth-state; the variable
+is added only for the vertex-buffer intervention), and the previously accepted
+depth-state G acquisitions cold-admit again. The setter comparator now requires
+the observed single-buffer slot-0 null-array null-shader domain, a nonzero GL
+identity for O/G, and entry/exit preservation of the handle, array element and
+header. The Metal setter admission requires the corrected clear
+(`allow_historical=False`) with a committed event after initialization. The
+native DSH `eu4_trace` tool exposes the prepared association, and new compact
+controls cover the historical request, domain, preservation, wrong-count,
+wrong-slot, changed-header and bound-shader cases (Python suite 208 tests).
+The corrective pass added +189 over the approved envelope; cumulative +911,
+reported for explicit approval.
+
 **Qualification.** Approved validator `951c4e45` at settled candidate
 `10b3f7e4`: `pass`, `independent: true`, `focused: false`, 14/14 `exact`.
 Receipt `$EU4_EVIDENCE_ROOT/qualification/a4.2-10b3f7e/qualification.json`
 (SHA-256 `e93101ca…50ae`). This covers the existing regression corpus, not the
 setter; the setter's evidence is the authentic differential above.
 
-**Budget.** Census **51,304** maintained LOC, **+721** over the baseline:
-engine +123, live +157, acquisition +16, research +114, qualification +202,
-tests +106, build +3 (raw +823/−102). This is within the approved ~687–722
-cumulative envelope, above the +250 core review threshold, and increases the
-approved domain budget. The extension added the trusted trace admission,
-prepared-association reuse, committed-clear verification and the scoped
-comparator; no new observer, library or comparison framework.
+**Budget.** Census **51,494** maintained LOC, **+911** over the baseline:
+engine +123, live +156, acquisition +16, research +134, qualification +230,
+tests +244, build +3 (raw +1014/−103). The approved differential envelope was
+~687–722; the corrective pass added +189, so the cumulative +911 exceeds it.
+The smallest credible incremental request is +190 (controls ~140, comparator
+enforcement ~30, trace/DSH ~20), reported for explicit operator approval. No
+merge occurs without it. No meaningful control was weakened to fit the prior
+ceiling.
 
 **Limitations.** The differential establishes the vertex-binding contract for
 the selected invocation, not cross-backend buffer-content equivalence, draw

@@ -557,3 +557,24 @@ test('deadline and operator cancellation close admission through one settlement'
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
   }
 })
+
+test('eu4_trace exposes the prepared association for the Metal setter', async t => {
+  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
+    workspace: '/candidate',
+    files: { exe: ['/original', 'exe-sha'], placement: ['/p', 'p'],
+      isolate: ['/i', 'i'], window_probe: ['/w', 'w'] },
+    candidate: { path: '/candidate/.build/metal.dylib', root: '/candidate/.build',
+      workspace: '/candidate' } }
+  const routing = toolHarness(t, { live: { capture } })
+  const association = path.join(routing.evidence, 'research', 'association')
+  fs.mkdirSync(association, { recursive: true })
+  await routing.execute('eu4_trace', {
+    function: '_GfxSetVertexBuffers', rva: '0x15ebf41', mode: 'metal-live',
+    replacement: 'eu4_metal_live_set_vertex_buffers',
+    prepared_association: 'evidence:association',
+    memory: ['handle=rdi:0:8'] })
+  const argv = routing.spawned.at(-1).argv
+  const index = argv.indexOf('--prepared-association')
+  assert.ok(index > 0)
+  assert.equal(argv[index + 1], association)
+})

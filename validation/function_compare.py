@@ -600,8 +600,9 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
     """Normalize one admitted `_GfxSetVertexBuffers` observation.
 
     Only the vertex-binding contract is normalized: ABI arguments, the supplied
-    buffer/header by role, master pre/post mutations and preservation of the rest
-    of the captured region. Backend resource identity is not compared numerically.
+    buffer/header by role, master pre/post mutations, input preservation and the
+    preservation of the rest of the captured region. Backend resource identity is
+    never compared numerically across configurations.
     """
     if not isinstance(observation, dict) or observation.get("status") != "observed":
         raise ObservationError("the observation is not a complete admitted invocation")
@@ -615,9 +616,13 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
     for name in ("rdi", "rsi", "rdx", "rcx", "r8", "r9"):
         if not isinstance(entry.get(name), int):
             raise ObservationError(f"the {name} entry register was not observed")
-    handle_address, handle = _native_region(observation, "entry", "handle", 8)
-    element_address, element = _native_region(observation, "entry", "buffer_element", 8)
-    header_address, header = _native_region(observation, "entry", "buffer_header", 12)
+    regions = {}
+    for name, size in (("handle", 8), ("buffer_element", 8), ("buffer_header", 12)):
+        regions[name] = (_native_region(observation, "entry", name, size),
+                         _native_region(observation, "exit", name, size))
+    (handle_address, handle), (handle_exit_address, handle_exit) = regions["handle"]
+    (element_address, element), (element_exit_address, element_exit) = regions["buffer_element"]
+    (header_address, header), (header_exit_address, header_exit) = regions["buffer_header"]
     master_address, master_entry = _native_region(
         observation, "entry", "master", SETTER_REGION_SIZE)
     exit_address, master_exit = _native_region(
@@ -629,25 +634,32 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
         raise ObservationError("the master region identity is not the handle's master")
     if element_address != entry["rdx"] or _setter_u64(element, 0) != header_address:
         raise ObservationError("the header is not the supplied buffer element")
-    if _setter_u64(master_entry, 0x0C) != 0 or _setter_u64(master_exit, 0x0C) != 0:
-        raise ObservationError("the selected invocation has a non-null current shader")
     allowed = {offset for start, size in SETTER_CHANGED
                for offset in range(start, start + size)}
     unexpected = [offset for offset, (before, after)
                   in enumerate(zip(master_entry, master_exit))
                   if before != after and offset not in allowed]
+    preserved = (handle == handle_exit and handle_exit_address == handle_address and
+                 element == element_exit and element_exit_address == element_address and
+                 header == header_exit and header_exit_address == header_address)
     return {
         "tier": observation.get("evidence_tier"),
         "candidate": request.get("replacement"),
         "executable_sha256": request.get("executable_sha256"),
         "invocation": observation.get("invocation"),
         "caller_rva": return_address - image_base,
-        "count": entry["rsi"],
-        "first_slot": entry["rcx"],
+        # The ABI reads the count and first slot as 32-bit values.
+        "count": entry["rsi"] & 0xFFFFFFFF,
+        "first_slot": entry["rcx"] & 0xFFFFFFFF,
         "offsets_present": entry["r8"] != 0,
         "strides_present": entry["r9"] != 0,
+        "element_nonzero": _setter_u64(element, 0) != 0,
+        "shader_null": (_setter_u64(master_entry, 0x0C) == 0 and
+                        _setter_u64(master_exit, 0x0C) == 0),
         "header_stride": _setter_u32(header, 0),
         "header_count": _setter_u32(header, 4),
+        "header_identity": _setter_u32(header, 8),
+        "header_identity_nonzero": _setter_u32(header, 8) != 0,
         "pre_count": _setter_u32(master_entry, 0x00),
         "pre_stride": _setter_u32(master_entry, 0x08),
         "post_count": _setter_u32(master_exit, 0x00),
@@ -659,6 +671,7 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
                                _setter_u64(element, 0)),
         "dirty": master_exit[0x10C],
         "preserved": not unexpected,
+        "inputs_preserved": preserved,
         "unexpected_changes": unexpected,
     }
 
@@ -675,7 +688,7 @@ def _setter_state(state: dict) -> dict:
                  and isinstance(candidate, dict))
     if not valid:
         raise ObservationError("the acquisition provenance is not the admitted one")
-    return normalized
+    return {**normalized, "mode": mode}
 
 
 def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
@@ -704,6 +717,19 @@ def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
     ) if not holds]
     if incomparable:
         return _disposition(incomparable, "incomparable", ())
+    domain = (1, 0, False, False, True, True)
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        observed = (state["count"], state["first_slot"], state["offsets_present"],
+                    state["strides_present"], state["shader_null"],
+                    state["element_nonzero"])
+        if observed != domain:
+            return _disposition(
+                [f"the {label} observation is outside the admitted single-buffer "
+                 "slot-0 null-shader domain"], "unsupported", ())
+        if state["mode"] in ("gl", "gl-live") and not state["header_identity_nonzero"]:
+            return _disposition(
+                [f"the {label} observation has no allocated GL buffer identity"],
+                "unsupported", ())
     findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
                 for field in SETTER_COMPARE if original[field] != replacement[field]]
     for label, state in (("original", original), ("reconstructed", replacement)):
@@ -712,6 +738,8 @@ def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
         if not state["preserved"]:
             findings.append(f"the {label} changed unexpected master offsets "
                             f"{[hex(o) for o in state['unexpected_changes']]}")
+        if not state["inputs_preserved"]:
+            findings.append(f"the {label} modified the supplied handle/element/header")
     return _disposition(findings, "exact" if not findings else "divergent", ())
 
 
@@ -827,7 +855,7 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     for name, document in (("reference", first), ("candidate", second)):
         if "refused" in document:
             return _disposition([f"the {name} acquisition is not admitted: "
-                                 f"{document['refused']}"], "incomplete")
+                                 f"{document['refused']}"], "incomplete", ())
     if first["request"].get("function") == SETTER_FUNCTION:
         result = compare_set_vertex_buffers(first, second)
     else:

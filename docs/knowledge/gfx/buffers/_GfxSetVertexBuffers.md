@@ -211,15 +211,12 @@ buffer created from a null payload does not establish its contents.
   shader state.
 - The authentic Metal continuation past this setter is observed: the next guard
   is `_GfxSetPrimitiveType` (`0x15ea76f`).
-- The trusted Metal trace admission still names only
-  `_GfxCreateDepthStencilState`; observing this replacement after the clear
-  needs an approved minimal extension of the existing after-clear route.
-- The reconstructed GL library installs only the previously qualified
-  depth-state replacement. This setter entry is retained as candidate
-  functionality but is not installed until the approved trace extension
-  selects it explicitly.
-- The existing 14-case qualification corpus does not include this setter; a
-  passing corpus is not independent qualification of it.
+- The trusted Metal trace admission now admits both the depth-state and the
+  vertex-buffer triples; the reconstructed GL library installs exactly the
+  explicitly selected site.
+- The existing 14-case qualification corpus does not include this setter or its
+  trusted comparator; a passing corpus is not independent qualification of
+  either.
 
 ## Remaining conditional observation (not run)
 
@@ -230,9 +227,8 @@ reconstructed execution:
 
 - whether any other reached invocation has a non-null current shader (and would
   require the retained attribute-disable walk);
-- authentic G and M execution of the selected invocation for the O/G/M
-  differential;
-- the actual next Metal guard after the reconstructed setter.
+- cross-backend buffer-content equivalence, draw submission and presentation,
+  which need separate creation/payload and rendering evidence.
 
 The earlier register-only acquisition (`dsh-trace-jdhry6u6`) captured only
 `rdi`–`r9` and the caller frame; the completed observation above used the
@@ -315,7 +311,10 @@ No launch is authorized by this proposal, and it adds no maintained LOC.
 ## Authentic O/G/M differential (2026-12-12)
 
 The bounded trusted extension was implemented and the differential executed
-under the approved two-hour envelope.
+under the approved two-hour envelope. A subsequent corrective pass (R01–R08)
+restored historical request compatibility, enforced the selected comparator
+domain and input preservation, required the corrected clear, exposed the DSH
+prepared-association parameter and added trusted-path controls.
 
 ### Implemented extension
 
@@ -371,6 +370,9 @@ operational note; display isolation checks passed in each session.
 
 ### Final census
 
-Maintained source **51,304** (+721 over baseline `cc6e240c`): engine +123,
-live +157, acquisition +16, research +114, qualification +202, tests +106,
-build +3. Within the approved ~687–722 envelope.
+Maintained source **51,494** (+911 over baseline `cc6e240c`): engine +123,
+live +156, acquisition +16, research +134, qualification +230, tests +244,
+build +3. The approved differential envelope was ~687–722; the corrective pass
+(historical request compatibility, selected-domain enforcement, input
+preservation, corrected-clear admission, DSH wiring and controls) added +189,
+so the cumulative +911 requires explicit approval.
