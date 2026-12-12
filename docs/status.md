@@ -163,7 +163,7 @@ claimed.
 
 ## A4.2 `_GfxSetVertexBuffers` reconstruction (2026-12-11/12)
 
-Settled implementation `10b3f7e4e00e57f4c77d0db1564031058f62ca67` on the
+Corrected implementation `e640bc52c05f8e8b223de83392364b0cca67841a` on the
 integrated baseline `cc6e240c`. The function dossier
 ([knowledge/gfx/buffers/_GfxSetVertexBuffers.md](knowledge/gfx/buffers/_GfxSetVertexBuffers.md))
 owns the current contract, observation, supported domain and the proposed
@@ -234,10 +234,10 @@ wrong-slot, changed-header and bound-shader cases (Python suite 208 tests).
 The corrective pass added +189 over the approved envelope; cumulative +911,
 reported for explicit approval.
 
-**Qualification.** Approved validator `951c4e45` at settled candidate
-`10b3f7e4`: `pass`, `independent: true`, `focused: false`, 14/14 `exact`.
-Receipt `$EU4_EVIDENCE_ROOT/qualification/a4.2-10b3f7e/qualification.json`
-(SHA-256 `e93101ca…50ae`). This covers the existing regression corpus, not the
+**Qualification.** Approved validator `951c4e45` at corrected candidate
+`e640bc52`: `pass`, `independent: true`, `focused: false`, 14/14 `exact`.
+Receipt `$EU4_EVIDENCE_ROOT/qualification/a4.2-e640bc5/qualification.json`
+(SHA-256 `06d357a4…b6d4`). This covers the existing regression corpus, not the
 setter; the setter's evidence is the authentic differential above.
 
 **Budget.** Census **51,494** maintained LOC, **+911** over the baseline:

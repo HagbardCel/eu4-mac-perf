@@ -338,6 +338,13 @@ prepared-association parameter and added trusted-path controls.
 | M exclusive replacement | `dsh-trace-ellpnh9l` | O/M `exact`; G/M `exact` |
 | Temporary defect (omitted slot-0 count store) | `dsh-trace-1f3tb2qz` | O/defect `divergent`: `post_count differs (4 vs 0)` |
 
+Retained identities: O request `7c52b0ad…`, observation `c036359a…`; G
+`02b3f0b8…` / `82776e68…`; M `dda67b81…` / `b05069c8…`; defect `71669dd9…` /
+`40ec38f9…`. The comparator revision is the corrected source
+`e640bc52c05f8e8b223de83392364b0cca67841a`; independent regression receipt
+`qualification/a4.2-e640bc5` (SHA-256 `06d357a4…b6d4`), which covers the
+existing corpus only.
+
 The clean G rerun followed a first attempt (`dsh-trace-42t2iwyl`) that exceeded
 the LLDB trace budget; it is retained as a failed diagnostic, not evidence. The
 restored clean source reproduced SHA-256 `0c4e3a96…becb0` and the clean rerun
