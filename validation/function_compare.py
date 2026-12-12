@@ -663,13 +663,12 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
     }
 
 
-def _setter_state(state: dict, *, original: bool) -> dict:
+def _setter_state(state: dict) -> dict:
     mode = _execution_mode(state)
     normalized = native_set_vertex_buffers(state["observation"], state["request"])
     candidate = normalized["candidate"]
-    if original:
-        valid = (mode == "gl" and normalized["tier"] == "authentic-original"
-                 and candidate is None)
+    if mode == "gl":
+        valid = normalized["tier"] == "authentic-original" and candidate is None
     else:
         valid = (mode in ("gl-live", "metal-live")
                  and normalized["tier"] == "authentic-candidate"
@@ -690,8 +689,8 @@ def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
         return _disposition(["the execution configurations are not an admitted pair"],
                             "unsupported", ())
     try:
-        original = _setter_state(reference, original=True)
-        replacement = _setter_state(candidate, original=False)
+        original = _setter_state(reference)
+        replacement = _setter_state(candidate)
     except ObservationError as error:
         return _disposition([str(error)], "incomplete", ())
     if original["executable_sha256"] != replacement["executable_sha256"]:
