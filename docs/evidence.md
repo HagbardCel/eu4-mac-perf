@@ -135,8 +135,9 @@ exposed through the autonomous DSH tools.
 
 The tool requires the explicit executable path, LLDB function symbol, entry
 RVA, display isolation libraries, SDL window position and observation
-selectors. Live launches remain operator-authorized and must follow the
-background-display procedure in [AGENTS.md](../AGENTS.md). A captured
+selectors. Live launches are pre-authorized within an operator-authorized bound
+session and must follow the background-display procedure in
+[AGENTS.md](../AGENTS.md#14-execution-discipline). A captured
 observation does not by itself establish window placement or focus isolation;
 those remain separate operator-side checks.
 

@@ -13,18 +13,18 @@ engine-semantics implementation**, executed in three configurations:
 | **G** | Authentic EU4 with selected reconstructed OpenGL graphics functions. |
 | **M** | Authentic EU4 with exclusive reconstructed Metal execution. No OpenGL fallback or interoperation. |
 
-For every load-bearing capability the permanent loop is:
+The permanent mission and its execution-driven loop are in
+[AGENTS.md](../AGENTS.md#1-objective). For every replaced function, the O/G/M
+procedure is mandatory: reverse-engineer the original, establish a faithful
+reconstructed OpenGL implementation validated against O, implement or reuse the
+corresponding Metal behavior, and establish applicable O/M and G/M equivalence.
+The differentials isolate causes: O/G identifies reverse-engineering and
+original-semantics errors, G/M identifies backend translation and Metal
+implementation errors, and O/M establishes ultimate equivalence against the
+original executable.
 
-1. Investigate the original EU4 behaviour.
-2. Reconstruct the function or capability in OpenGL.
-3. Establish functional equivalence in an authentic live EU4 run using
-   reconstructed OpenGL (O against G).
-4. Implement or reuse the corresponding Metal capability.
-5. Establish correctness in an authentic live EU4 run using exclusive Metal
-   (O against M, and G against M where applicable).
-6. Retain differential evidence and protect existing capabilities through
-   independent regression qualification.
-7. Advance autonomously to the next load-bearing capability.
+An incomparable observation is not an exact result. A synthetic pass is not
+authentic equivalence.
 
 Authentic observations of the running original executable remain the primary
 authority. Offline replay, emulation and static analysis support investigation
@@ -93,6 +93,12 @@ live equivalence.
 | Evidence and offline execution       | `tools/`             |
 | Static reverse engineering           | `tools/research.py`, `tools/ghidra/` |
 | Independent qualification            | `validation/`        |
+
+The original engine remains the owner of compatible original functionality;
+`renderer/engine/` owns only the recovered semantics necessary for scientific
+reconstruction and replacement. The production architectural objective is a
+minimal, faithful replacement of the OpenGL dependency, not a replacement
+graphics engine.
 
 ## Layers
 
@@ -335,29 +341,33 @@ incremental entry refuses an ordered context.
 
 ## Capability contract
 
-The permanent objectives are: static and dynamic reverse engineering of the
-original executable, faithful reconstruction of the renderer's state and
-submission semantics, independent OpenGL qualification, a native Metal
-migration of the qualified behaviour, multi-operation and multi-frame replay
-with localisation of the earliest divergence, capture that produces new
-authentic evidence, and measured performance optimization that preserves the
-qualified behaviour.
+The single production objective is faithful, exclusive Metal execution. Static
+and dynamic reverse engineering, faithful OpenGL reconstruction and
+qualification, live differential observation, multi-operation and multi-frame
+replay, authentic capture and measured optimization are supporting scientific
+and engineering mechanisms for that objective.
 
-The current implementation covers a strict subset of that contract, recorded in
+The current implementation covers a strict subset of that scope, recorded in
 [docs/status.md](status.md). A capability is only claimed when it is implemented
 and independently qualified; everything else is listed as unimplemented rather
 than approximated. New functionality is introduced because a demonstrated
 requirement needs it, not because the contract lists it.
 
-Missing capabilities are developed in the order in
-[the autonomous reconstruction handover](plans/autonomous-reconstruction-handover.md):
-execution infrastructure (A1), live reconstructed OpenGL (A2), live O/G/M
-differential (A3), an autonomous pilot (A4) and systematic expansion (A5).
-E.3b, E.3c, E.4 and Phase F remain the functional and scientific milestones they
-describe; A1–A5 change their development ownership and ordering, not their
-acceptance requirements.
+The [autonomous reconstruction handover](plans/autonomous-reconstruction-handover.md)
+established the initial infrastructure and scientific proof of concept.
+Remaining capability gaps are addressed when authentic execution and
+investigation demonstrate their necessity. Historical functional milestones
+describe capabilities and acceptance requirements, not a prescribed migration
+sequence. E.3b, E.3c, E.4 and Phase F remain the functional and scientific
+milestones they describe; A1–A5 change their development ownership and ordering,
+not their acceptance requirements.
 
 ## Native agent integration
+
+DSH owns the continuous autonomous migration loop. Within an authorized bounded
+session, routine live execution is an agent-selected scientific operation subject
+to the existing technical admission and operational constraints. Authorization
+policy is in [AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy).
 
 DSH owns model interaction, goal continuation, session persistence and the
 standard tools. `dsh/` owns only the bounded session and the scientific

@@ -1,6 +1,6 @@
 # EU4 scientific workbench
 
-Faithful reconstruction, OpenGL qualification and Metal migration of the Europa Universalis IV renderer on macOS. Both backends execute ordered workloads over persistent resources; a single draw is the one-operation case.
+A compact scientific workbench for faithfully replacing Europa Universalis IV's OpenGL dependency with Metal on macOS while preserving the original graphics engine wherever possible. Authentic reverse engineering, reconstructed OpenGL execution and differential qualification support continuous autonomous Metal migration. Both backends execute ordered workloads over persistent resources; a single draw is the one-operation case.
 
 - Architecture and ownership: [docs/architecture.md](docs/architecture.md)
 - Source budget: [docs/budget.md](docs/budget.md)
@@ -90,9 +90,10 @@ execution. `stage` requires verified original provenance and writes separate
 candidate input, validator references and an import record marked
 `verified: false`.
 
-An authentic launch requires explicit operator authorization and the qualified
-BetterDisplay background procedure. [Evidence and staging](docs/evidence.md#raw-acquisition-artifacts)
-and [demonstrated acquisition scope](docs/status.md#continuous-rendering-acquisition-draft).
+An authentic launch uses the authorized session configuration and the qualified
+BetterDisplay background procedure; routine launches within that session are
+pre-authorized ([AGENTS.md](AGENTS.md#12-agent-integration-and-autonomy)). [Evidence and staging](docs/evidence.md#raw-acquisition-artifacts)
+and [demonstrated acquisition scope](docs/status.md#continuous-rendering-acquisition).
 
 ## Translate a shader program
 
@@ -182,8 +183,8 @@ Exploratory queries need no artifact. Provenance and limitations are in
 
 ## Native DSH session
 
-Autonomous offline development runs through native DSH: provision once with
-`./dsh/provision.sh`, then start one bounded session over a clean linked
+Continuous autonomous Metal migration runs through native DSH: provision once
+with `./dsh/provision.sh`, then start one bounded session over a clean linked
 worktree and an approved validator checkout:
 
 ```
@@ -192,9 +193,12 @@ python3.14 dsh/run.py --workspace <linked-worktree> \
   --minutes 120 --port 0
 ```
 
-DSH owns the model and `/goal` continuation; the plugin exposes the scientific
-tools and checkpoints changed rounds. Operational details, deadline and limits
-are in [dsh/README.md](dsh/README.md).
+The session authorizes the permanent migration mission for its duration,
+including routine live EU4 execution and candidate iterations; the operator
+supplies a resource budget rather than individual work orders. DSH owns the model
+and `/goal` continuation; the plugin exposes the scientific tools and checkpoints
+changed rounds. Policy is in [AGENTS.md](AGENTS.md#12-agent-integration-and-autonomy);
+operational details, deadline and limits are in [dsh/README.md](dsh/README.md).
 
 ## Acceptance workflow
 

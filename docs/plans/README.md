@@ -1,12 +1,12 @@
 # Next-Stage Architecture and Implementation Plans
 
-**Status:** Reconciled technical plans ready for roadmap merge (revised per PR #341 reviews R01–R34, S01–S27, T01–T18, U01–U15, and final consistency closure V01–V07); merging accepts the architectural roadmap only and is not an implementation authorization, budget approval, live-session authorization, or validator-revision approval. **A0 (2026-12-09):** development is now ordered by the OpenGL-first autonomous reconstruction loop in [autonomous-reconstruction-handover.md](autonomous-reconstruction-handover.md); the E.3b/E.3c/E.4/Phase F documents remain the functional and scientific milestones they describe, with unchanged acceptance requirements.
+**Status:** Reconciled technical plans ready for roadmap merge (revised per PR #341 reviews R01–R34, S01–S27, T01–T18, U01–U15, and final consistency closure V01–V07); merging accepts the architectural roadmap only and is not an implementation authorization, budget approval, live-session authorization, or validator-revision approval. **A0 (2026-12-09):** the [handover](autonomous-reconstruction-handover.md) established the initial infrastructure and is now a historical record; the permanent mission, autonomy and standing live-execution authorization are owned by [AGENTS.md](../../AGENTS.md#12-agent-integration-and-autonomy). The E.3b/E.3c/E.4/Phase F documents remain the functional and scientific milestones they describe, with unchanged acceptance requirements.
 **Base revision:** `origin/redevelopment` at `eeafd46e` (PR `#353` E.3b merge). The prior base was `dd523c37` (PR `#340` acquisition merge, `9c64b577`; prior PR `#339` consolidation base `e1970860`).
 **Maintained census at base:** `46,624` LOC (E.3b approved implementation `46,584` plus `40` recorded verification-only lines whose acknowledgment remains outstanding; [docs/budget.md](../budget.md#a0-baseline-and-reuse--retirement-audit); historical architectural complexity target remains `29,500` LOC as complexity visibility alongside operator-approved scientific expansion exceptions).
 
 ## Governing Policies (By Reference)
 
-Permanent ownership boundaries, simplicity/zero-debt rules, independent qualification, bounded live-session authorization, and `AGENTS.md` §8 growth-approval rules live in [AGENTS.md](../../AGENTS.md), [docs/architecture.md](../architecture.md), [docs/evidence.md](../evidence.md), and [docs/budget.md](../budget.md).
+Permanent ownership boundaries, simplicity/zero-debt rules, independent qualification, standing session-level live-execution authorization, and `AGENTS.md` §8 growth-approval rules live in [AGENTS.md](../../AGENTS.md), [docs/architecture.md](../architecture.md), [docs/evidence.md](../evidence.md), and [docs/budget.md](../budget.md).
 
 ### Function-Header Completeness Standard (Agreed R34 Standard)
 
@@ -19,8 +19,9 @@ Every load-bearing function or capability in these plans is classified into one 
 ## Functional milestone graph (historical stage plan)
 
 This graph records the **functional milestone dependencies**, not the current
-A0 development order. Current sequencing is in
-[the handover](autonomous-reconstruction-handover.md#execution-order).
+development order. Authentic execution determines the next task
+([AGENTS.md](../../AGENTS.md#1-objective)); the bootstrap history is in
+[the handover](autonomous-reconstruction-handover.md#historical-bootstrap-sequence).
 
 Discovery tracks block **only** the specific milestone that consumes their results. E.2, E.3, and E.4 form a demand-driven integration loop rather than rigid capability buckets.
 
@@ -53,18 +54,17 @@ flowchart LR
   e4f -.->|"any cap needed for E.3b/E.3c\npulled forward on demand"| e3b
 ```
 
-## A0 development ordering (2026-12-09)
+## A0 historical bootstrap (2026-12-09)
 
-Development follows the OpenGL-first loop in
-[autonomous-reconstruction-handover.md](autonomous-reconstruction-handover.md):
-**A1** autonomous live execution → **A2a+A3a** minimal function replacement and
-observation → first complete autonomous O/G/M cycle (counts as A4's first
-cycle) → **A2b+A3b** only when a reached capability requires rendering
-correspondence → **A4** a new capability → **A5** permanent expansion.
-Individual capabilities inside a recorded envelope are autonomous; trusted
-infrastructure, budget, session extension and promotion require approval
+The handover records how the initial autonomous infrastructure was established:
+**A1** live execution → **A2a+A3a** initial function replacement and observation
+→ first complete autonomous O/G/M cycle → **A2b+A3b** when a reached capability
+requires rendering correspondence → **A4** continuous migration → **A5** the
+outstanding shader-dependent gap. This is provenance, not a prescribed future
+sequence. Individual capabilities inside a recorded envelope are autonomous;
+trusted infrastructure, budget, session extension and promotion require approval
 ([AGENTS.md](../../AGENTS.md#authorization-envelope)). The plan owns the
-dependency description and provisional budget; this index does not repeat them.
+dependency description and historical budget; this index does not repeat them.
 
 ## Stage Plan Documents
 
@@ -76,5 +76,5 @@ dependency description and provisional budget; this index does not repeat them.
 | **E.3** | [stage-e3-exclusive-live-metal-integration.md](stage-e3-exclusive-live-metal-integration.md) | Scoped **E.3a** (init, fallback texture, GL guards, generalized `original_process.py` launch), **E.3b** (shader/artifact extraction, unified texture/target registry, lazy default target, reserve-before-allocate, checkpoint + witness), and **E.3c** (`Eu4PresentRecord` safe async lifetime + `metal_incremental_complete` multi-frame). |
 | **E.4 / F** | [stage-e4-representative-scope-expansion-and-phase-f.md](stage-e4-representative-scope-expansion-and-phase-f.md) | Capability gap register, payload-level input equivalence (including prior depth/stencil), integration vs. causal omission distinction, canonical operation-sequence comparison, 3-way verdicts, and 8-row coverage matrix. |
 | **Step 2** | [stage-step2-measurement-driven-metal-optimization.md](stage-step2-measurement-driven-metal-optimization.md) | Measurement-driven Loop B optimization with split provenance (`verdict: "pass"` + all cases `"exact"`), receipt-derived A/A calibration, explicit tail-regression policy, GPU span vs. sum distinction, and conditional instrumentation. |
-| **A0–A5** | [autonomous-reconstruction-handover.md](autonomous-reconstruction-handover.md) | A0 frozen baseline, historical recovery inventory, confirmed autonomy blockers and the prioritized A1–A5 handover backlog. |
+| **A0–A5** | [autonomous-reconstruction-handover.md](autonomous-reconstruction-handover.md) | Historical handover record, bootstrap sequence, confirmed autonomy blockers and outstanding A2b/A3b/A5 infrastructure gaps. |
 | **Review** | [review-reconciliation-pr341.md](review-reconciliation-pr341.md) | Complete reconciliation tables for Reviews 1–5 (`R01–R34`, `S01–S27`, `T01–T18`, `U01–U15`, `V01–V07`) and verified aggregate LOC arithmetic. |
