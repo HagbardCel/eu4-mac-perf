@@ -441,10 +441,6 @@ def _metal_report_problems(report: dict | None, request: dict, pid: int) -> list
                 "premature_stop_count"):
         if type(report.get(key)) is not int or report[key] != 0:
             problems.append(f"native Metal {key} is not zero")
-    if not original_process._metal_events_ok(report, "initialized", None, None):
-        problems.append("native Metal milestone order does not witness initialization")
-    if not original_process._init_witness_ok(report.get("init_witness")):
-        problems.append("the native Metal initialization witness is missing or invalid")
     try:
         rva = int(request.get("rva"), 16)
     except (TypeError, ValueError):
@@ -452,6 +448,12 @@ def _metal_report_problems(report: dict | None, request: dict, pid: int) -> list
     scope = METAL_SCOPES.get(
         (request.get("function"), rva,
          (request.get("replacement") or {}).get("symbol")))
+    if not original_process._metal_events_ok(
+            report, "initialized", None, None,
+            continuation_checkpoint=(scope == "continuation")):
+        problems.append("native Metal milestone order does not witness initialization")
+    if not original_process._init_witness_ok(report.get("init_witness")):
+        problems.append("the native Metal initialization witness is missing or invalid")
     if scope == "continuation":
         # The function observer kills the process after the selected return, so
         # the report is the committed-clear state, not a terminal guard. Verify
@@ -462,17 +464,6 @@ def _metal_report_problems(report: dict | None, request: dict, pid: int) -> list
             original_process._checkpoint_evidence(
                 report, Path(request["metal"]["config_path"]).parent, problems,
                 allow_historical=False)
-        events = report.get("events") or []
-        kinds = [event.get("kind") for event in events if isinstance(event, dict)]
-        init = next((i for i, kind in enumerate(kinds) if kind == "init_success"), None)
-        committed = next((i for i, event in enumerate(events)
-                          if isinstance(event, dict) and init is not None and i > init
-                          and event.get("kind") == "checkpoint_committed"
-                          and event.get("symbol") == "_GfxClear"
-                          and event.get("rva") == 0x15EA552), None)
-        if committed is None:
-            problems.append("the Metal setter observation has no committed clear "
-                            "after initialization")
     return problems
 
 

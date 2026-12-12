@@ -658,6 +658,10 @@ def _metal_events_ok(report: dict, expect_status: str, boundary: str | None,
         s_out = next((i for i, k in enumerate(tail_kinds) if k == "shutdown_completed"), None)
         return (not terminal and s_in is not None and s_out is not None and
                 s_in < s_out)
+    if continuation_checkpoint:
+        return (committed is not None and not terminal and
+                "shutdown_entered" not in tail_kinds and
+                "shutdown_completed" not in tail_kinds)
     return not terminal and "shutdown_entered" not in tail_kinds and \
         "shutdown_completed" not in tail_kinds
 

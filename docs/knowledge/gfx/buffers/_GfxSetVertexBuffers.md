@@ -377,9 +377,10 @@ operational note; display isolation checks passed in each session.
 
 ### Final census
 
-Maintained source **51,494** (+911 over baseline `cc6e240c`): engine +123,
-live +156, acquisition +16, research +134, qualification +230, tests +244,
-build +3. The approved differential envelope was ~687–722; the corrective pass
-(historical request compatibility, selected-domain enforcement, input
-preservation, corrected-clear admission, DSH wiring and controls) added +189,
-so the cumulative +911 requires explicit approval.
+Maintained source **51,490** (+907 over baseline `cc6e240c`): engine +123,
+live +156, acquisition +16, shared +4, research +125, qualification +228,
+tests +247, agent +5, build +3. The approved differential envelope was
+~687–722; the final +907 is +185 above it. The corrective pass was implemented
+before the increase was approved, which is recorded as a process deviation; the
+consolidation pass reduced the census from 51,494 to 51,490. Explicit approval
+of the final budget is required.

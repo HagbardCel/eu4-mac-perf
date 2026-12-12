@@ -1235,61 +1235,59 @@ class NativeObserverTests(unittest.TestCase):
 
 
 class SetterTrustedPathTests(unittest.TestCase):
-    """Selected-domain and preservation controls for the setter comparator."""
+    """Selected-domain, preservation and continuation-admission controls."""
 
-    HANDLE = 0x1000
-    ELEMENT = 0x2000
-    HEADER = 0x3000
+    HANDLE, ELEMENT, HEADER = 0x1000, 0x2000, 0x3000
 
-    @staticmethod
-    def _master(exit: bool) -> bytes:
+    @classmethod
+    def _regions(cls, exit_phase: bool, identity: int = 3) -> dict:
         import struct
-        region = bytearray(0x10D)
-        if exit:
-            struct.pack_into("<I", region, 0x00, 4)
-            struct.pack_into("<I", region, 0x08, 24)
-            struct.pack_into("<Q", region, 0xCC, SetterTrustedPathTests.HEADER)
-            struct.pack_into("<I", region, 0xFC, 24)
-            region[0x10C] = 1
-        return bytes(region)
+        master = bytearray(0x10D)
+        if exit_phase:
+            struct.pack_into("<I", master, 0x00, 4)
+            struct.pack_into("<I", master, 0x08, 24)
+            struct.pack_into("<Q", master, 0xCC, cls.HEADER)
+            struct.pack_into("<I", master, 0xFC, 24)
+            master[0x10C] = 1
+        return {
+            "handle": {"address": cls.HANDLE,
+                       "bytes": struct.pack("<Q", cls.HANDLE).hex()},
+            "buffer_element": {"address": cls.ELEMENT,
+                               "bytes": struct.pack("<Q", cls.HEADER).hex()},
+            "buffer_header": {"address": cls.HEADER,
+                              "bytes": struct.pack("<III", 24, 4, identity).hex()},
+            "master": {"address": cls.HANDLE + 0x64, "bytes": bytes(master).hex()},
+        }
 
     @classmethod
     def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
-        import struct
-        import copy
-        header = struct.pack("<III", 24, 4, 0 if mode == "metal-live" else 3)
+        identity = 0 if mode == "metal-live" else 3
         observation = {
-            "status": "observed", "evidence_tier": "authentic-original" if mode == "gl"
-            else "authentic-candidate", "image_base": 0x100000000,
-            "return_address": 0x100000000 + 0xEDFC83, "invocation": 1,
-            "admission": {"complete": True},
+            "status": "observed",
+            "evidence_tier": ("authentic-original" if mode == "gl"
+                              else "authentic-candidate"),
+            "image_base": 0x100000000, "return_address": 0x100000000 + 0xEDFC83,
+            "invocation": 1, "admission": {"complete": True},
             "registers": {"entry": {"rdi": cls.HANDLE, "rsi": 1, "rdx": cls.ELEMENT,
                                     "rcx": 0, "r8": 0, "r9": 0}},
-            "memory": {
-                "entry": {
-                    "handle": {"address": cls.HANDLE,
-                               "bytes": struct.pack("<Q", cls.HANDLE).hex()},
-                    "buffer_element": {"address": cls.ELEMENT,
-                                       "bytes": struct.pack("<Q", cls.HEADER).hex()},
-                    "buffer_header": {"address": cls.HEADER, "bytes": header.hex()},
-                    "master": {"address": cls.HANDLE + 0x64,
-                               "bytes": cls._master(False).hex()}},
-                "exit": {
-                    "handle": {"address": cls.HANDLE,
-                               "bytes": struct.pack("<Q", cls.HANDLE).hex()},
-                    "buffer_element": {"address": cls.ELEMENT,
-                                       "bytes": struct.pack("<Q", cls.HEADER).hex()},
-                    "buffer_header": {"address": cls.HEADER, "bytes": header.hex()},
-                    "master": {"address": cls.HANDLE + 0x64,
-                               "bytes": cls._master(True).hex()}}}}
+            "memory": {"entry": cls._regions(False, identity),
+                       "exit": cls._regions(True, identity)}}
         if mutate:
             mutate(observation)
-        request = {"function": "_GfxSetVertexBuffers", "rva": "0x15ebf41",
-                   "executable_sha256": "a" * 64,
-                   "replacement": {"symbol": "eu4_metal_live_set_vertex_buffers"}
-                   if candidate else None}
-        return {"request": request, "observation": observation,
-                "record": {"mode": mode}}
+        symbol = ("eu4_gl_live_set_vertex_buffers" if mode == "gl-live"
+                  else "eu4_metal_live_set_vertex_buffers")
+        return {"request": {"function": "_GfxSetVertexBuffers", "rva": "0x15ebf41",
+                            "executable_sha256": "a" * 64,
+                            "replacement": ({"symbol": symbol} if candidate else None)},
+                "observation": observation, "record": {"mode": mode}}
+
+    @staticmethod
+    def _patch(observation, region: str, offset: int, value: int, size: int = 4):
+        import struct
+        data = bytearray(bytes.fromhex(
+            observation["memory"]["exit"][region]["bytes"]))
+        data[offset:offset + size] = value.to_bytes(size, "little")
+        observation["memory"]["exit"][region]["bytes"] = bytes(data).hex()
 
     def compare(self, original, candidate):
         from validation import function_compare as fc
@@ -1317,35 +1315,40 @@ class SetterTrustedPathTests(unittest.TestCase):
                          ["disposition"], "exact")
         self.assertEqual(self.compare(original, self._state("metal-live", candidate=True))
                          ["disposition"], "exact")
-
-        def wrong_count(observation):
-            import struct
-            region = bytearray(bytes.fromhex(observation["memory"]["exit"]["master"]["bytes"]))
-            struct.pack_into("<I", region, 0x00, 0)
-            observation["memory"]["exit"]["master"]["bytes"] = bytes(region).hex()
-
-        def wrong_slot(observation):
-            import struct
-            region = bytearray(bytes.fromhex(observation["memory"]["exit"]["master"]["bytes"]))
-            struct.pack_into("<Q", region, 0xCC, 0x9999)
-            observation["memory"]["exit"]["master"]["bytes"] = bytes(region).hex()
-
-        def changed_header(observation):
-            observation["memory"]["exit"]["buffer_header"]["bytes"] = "180000000500000003000000"
-
-        def unsupported_count(observation):
-            observation["registers"]["entry"]["rsi"] = 2
-
-        def bound_shader(observation):
-            import struct
-            for phase in ("entry", "exit"):
-                region = bytearray(bytes.fromhex(observation["memory"][phase]["master"]["bytes"]))
-                struct.pack_into("<Q", region, 0x0C, 0x5000)
-                observation["memory"][phase]["master"]["bytes"] = bytes(region).hex()
-
-        for mutate, kind in ((wrong_count, "divergent"), (wrong_slot, "divergent"),
-                             (changed_header, "divergent"), (unsupported_count, "unsupported"),
-                             (bound_shader, "unsupported")):
+        cases = (
+            (lambda o: self._patch(o, "master", 0x00, 0), "divergent"),
+            (lambda o: self._patch(o, "master", 0xCC, 0x9999, 8), "divergent"),
+            (lambda o: self._patch(o, "buffer_header", 0x04, 5), "divergent"),
+            (lambda o: o["registers"]["entry"].update(rsi=2), "unsupported"),
+            (lambda o: [self._patch(o, "master", 0x0C, 0x5000, 8) for _ in (0, 1)],
+             "unsupported"))
+        for mutate, kind in cases:
             with self.subTest(kind=kind):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
                 self.assertEqual(self.compare(original, candidate)["disposition"], kind)
+
+    def test_continuation_events_require_committed_clear_after_init(self):
+        base = [{"kind": kind} for kind in
+                ("shim_installed", "window_created", "handoff_ok", "init_success")]
+        report = {"status": "initialized", "boundary_kind": None, "events": base}
+        self.assertFalse(trace.original_process._metal_events_ok(
+            report, "initialized", None, None, continuation_checkpoint=True))
+        self.assertTrue(trace.original_process._metal_events_ok(
+            report, "initialized", None, None))
+        committed = {"kind": "checkpoint_committed", "symbol": "_GfxClear",
+                     "rva": 0x15EA552}
+        report["events"] = base + [committed]
+        self.assertTrue(trace.original_process._metal_events_ok(
+            report, "initialized", None, None, continuation_checkpoint=True))
+        report["events"] = [committed] + base
+        self.assertFalse(trace.original_process._metal_events_ok(
+            report, "initialized", None, None, continuation_checkpoint=True))
+
+    def test_metal_setter_requires_prepared_association(self):
+        request = {"function": "_GfxSetVertexBuffers", "rva": "0x15ebf41",
+                   "metal": {}, "replacement":
+                   {"symbol": "eu4_metal_live_set_vertex_buffers"}}
+        self.assertTrue(trace._metal_scope_problems(request))
+        request["prepared_programs"] = {"directory": "/d",
+                                        "association_sha256": "a" * 64}
+        self.assertEqual(trace._metal_scope_problems(request), [])

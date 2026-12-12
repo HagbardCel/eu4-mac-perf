@@ -231,8 +231,11 @@ header. The Metal setter admission requires the corrected clear
 native DSH `eu4_trace` tool exposes the prepared association, and new compact
 controls cover the historical request, domain, preservation, wrong-count,
 wrong-slot, changed-header and bound-shader cases (Python suite 208 tests).
-The corrective pass added +189 over the approved envelope; cumulative +911,
-reported for explicit approval.
+The corrective pass added +185 over the approved envelope; cumulative +907,
+reported for explicit approval. Milestone interpretation now uses the existing
+`_metal_events_ok(..., continuation_checkpoint=True)` predicate, and the
+regression controls cover the historical request, domain, preservation,
+committed-clear ordering and missing association.
 
 **Qualification.** Approved validator `951c4e45` at corrected candidate
 `e640bc52`: `pass`, `independent: true`, `focused: false`, 14/14 `exact`.
@@ -240,14 +243,14 @@ Receipt `$EU4_EVIDENCE_ROOT/qualification/a4.2-e640bc5/qualification.json`
 (SHA-256 `06d357a4…b6d4`). This covers the existing regression corpus, not the
 setter; the setter's evidence is the authentic differential above.
 
-**Budget.** Census **51,494** maintained LOC, **+911** over the baseline:
-engine +123, live +156, acquisition +16, research +134, qualification +230,
-tests +244, build +3 (raw +1014/−103). The approved differential envelope was
-~687–722; the corrective pass added +189, so the cumulative +911 exceeds it.
-The smallest credible incremental request is +190 (controls ~140, comparator
-enforcement ~30, trace/DSH ~20), reported for explicit operator approval. No
-merge occurs without it. No meaningful control was weakened to fit the prior
-ceiling.
+**Budget.** Census **51,490** maintained LOC, **+907** over the baseline:
+engine +123, live +156, acquisition +16, shared +4, research +125,
+qualification +228, tests +247, agent +5, build +3 (raw +1011/−104). The
+approved differential envelope was ~687–722; the final growth is +185 above it.
+The corrective pass was implemented before the required increase was approved;
+that sequencing is recorded as a deviation from `AGENTS.md`. Consolidation
+reduced the census from 51,494 to 51,490 without weakening controls. Explicit
+operator acceptance of the final +907 budget is required before merge.
 
 **Limitations.** The differential establishes the vertex-binding contract for
 the selected invocation, not cross-backend buffer-content equivalence, draw

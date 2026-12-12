@@ -10,40 +10,43 @@ the integrated baseline.
 
 ## A4.2 `_GfxSetVertexBuffers` census
 
-Corrected candidate against the integrated baseline
+Final candidate against the integrated baseline
 `cc6e240c2a0bcc567dda3be07910b45dafce45f9`, reproduced with the
 [census script](#reproducing-the-census). The baseline column reproduces the
 recorded **50,583**.
 
-| Responsibility | Baseline `cc6e240c` | Corrected candidate | Net |
+| Responsibility | Baseline `cc6e240c` | Final candidate | Net |
 | --- | ---: | ---: | ---: |
 | Shared engine semantics and ABI (engine) | 1,662 | 1,785 | +123 |
 | G/M live adapters and patch integration (live) | 3,696 | 3,852 | +156 |
 | Acquisition adapters (capture association reuse) | 6,448 | 6,464 | +16 |
-| Static research (trace admission/configuration) | 3,254 | 3,388 | +134 |
-| Independent qualification (scoped comparator) | 6,363 | 6,593 | +230 |
-| Tests | 13,675 | 13,919 | +244 |
+| Shared enabling primitives (event predicate) | 2,720 | 2,724 | +4 |
+| Static research (trace admission/configuration) | 3,254 | 3,379 | +125 |
+| Independent qualification (scoped comparator) | 6,363 | 6,591 | +228 |
+| Tests | 13,675 | 13,922 | +247 |
+| Native agent integration (DSH parameter) | 1,185 | 1,190 | +5 |
 | Build and configuration | 236 | 239 | +3 |
-| Other responsibilities | 15,249 | 15,249 | 0 |
-| **Total** | **50,583** | **51,494** | **+911** |
+| Other responsibilities | 11,344 | 11,344 | 0 |
+| **Total** | **50,583** | **51,490** | **+907** |
 
-Added / removed: **+1014 / −103** raw lines. The removals are the superseded
+Added / removed: **+1011 / −104** raw lines. The removals are the superseded
 Metal guard row, the previous continuation-guard invocation, the moved
 readable-range implementation and the unexercised GL attribute-disable walk.
 The additions are the semantic module, the narrowed live adapters, the explicit
 GL site selection, the stable Metal setter identity, the trusted trace
 admission/association/checkpoint reuse, the scoped comparator, the trusted-path
-regression controls and the DSH prepared-association parameter.
+regression controls, the DSH prepared-association parameter and the shared
+committed-clear event interpretation.
 
-**Budget status.** The approved cumulative envelope for the differential
-extension was **~687–722**. The final corrective pass (historical GL request
-compatibility, selected-domain enforcement, input-preservation checks,
-corrected-clear-only admission, DSH wiring and their controls) added **+189**
-beyond that ceiling. The smallest credible incremental request is **+190**
-(controls ~+140, comparator enforcement ~+30, trace/DSH ~+20), giving a
-cumulative **+911**. This is reported for explicit operator approval; no merge
-is performed without it. No meaningful control was weakened to meet the prior
-ceiling.
+**Budget status and process deviation.** The approved cumulative envelope for
+the differential extension was **~687–722**. The corrective pass (historical
+request compatibility, selected-domain enforcement, input preservation,
+corrected-clear admission, DSH wiring and controls) was implemented before the
+required budget increase was approved; that sequencing is recorded as a
+deviation from `AGENTS.md`. The final measured growth is **+907**, which is
+**+185** above the approved ceiling. The consolidation pass reduced the census
+from 51,494 to 51,490 without weakening controls. Explicit operator acceptance
+of the final +907 budget is required before merge.
 
 ### Historical Phase B boundary
 

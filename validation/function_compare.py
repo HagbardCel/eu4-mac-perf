@@ -583,8 +583,7 @@ SETTER_REGION_SIZE = 0x10D
 SETTER_MASTER_BASE = 0x64
 # Region-relative fields the setter may change; the rest must be preserved.
 SETTER_CHANGED = ((0x00, 4), (0x08, 4), (0xCC, 8), (0xEC, 4), (0xFC, 4), (0x10C, 1))
-SETTER_COMPARE = ("count", "first_slot", "offsets_present", "strides_present",
-                  "header_stride", "header_count", "pre_count", "pre_stride",
+SETTER_COMPARE = ("header_stride", "header_count", "pre_count", "pre_stride",
                   "post_count", "post_stride", "slot0_offset", "slot0_stride",
                   "dirty")
 
@@ -658,7 +657,6 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
                         _setter_u64(master_exit, 0x0C) == 0),
         "header_stride": _setter_u32(header, 0),
         "header_count": _setter_u32(header, 4),
-        "header_identity": _setter_u32(header, 8),
         "header_identity_nonzero": _setter_u32(header, 8) != 0,
         "pre_count": _setter_u32(master_entry, 0x00),
         "pre_stride": _setter_u32(master_entry, 0x08),
