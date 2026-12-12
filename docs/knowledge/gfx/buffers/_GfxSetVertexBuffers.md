@@ -340,9 +340,9 @@ prepared-association parameter and added trusted-path controls.
 
 Retained identities: O request `7c52b0ad…`, observation `c036359a…`; G
 `02b3f0b8…` / `82776e68…`; M `dda67b81…` / `b05069c8…`; defect `71669dd9…` /
-`40ec38f9…`. The comparator revision is the corrected source
-`e640bc52c05f8e8b223de83392364b0cca67841a`; independent regression receipt
-`qualification/a4.2-e640bc5` (SHA-256 `06d357a4…b6d4`), which covers the
+`40ec38f9…`. The comparator revision is the final source
+`09fbad89fa66754e6719ba9f99b3c1a24cfd6580`; independent regression receipt
+`qualification/a4.2-09fbad8` (SHA-256 `d4bd5044…32d6`), which covers the
 existing corpus only.
 
 The clean G rerun followed a first attempt (`dsh-trace-42t2iwyl`) that exceeded

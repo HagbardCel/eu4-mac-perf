@@ -163,7 +163,7 @@ claimed.
 
 ## A4.2 `_GfxSetVertexBuffers` reconstruction (2026-12-11/12)
 
-Corrected implementation `e640bc52c05f8e8b223de83392364b0cca67841a` on the
+Final implementation `09fbad89fa66754e6719ba9f99b3c1a24cfd6580` on the
 integrated baseline `cc6e240c`. The function dossier
 ([knowledge/gfx/buffers/_GfxSetVertexBuffers.md](knowledge/gfx/buffers/_GfxSetVertexBuffers.md))
 owns the current contract, observation, supported domain and the proposed
@@ -237,10 +237,10 @@ reported for explicit approval. Milestone interpretation now uses the existing
 regression controls cover the historical request, domain, preservation,
 committed-clear ordering and missing association.
 
-**Qualification.** Approved validator `951c4e45` at corrected candidate
-`e640bc52`: `pass`, `independent: true`, `focused: false`, 14/14 `exact`.
-Receipt `$EU4_EVIDENCE_ROOT/qualification/a4.2-e640bc5/qualification.json`
-(SHA-256 `06d357a4…b6d4`). This covers the existing regression corpus, not the
+**Qualification.** Approved validator `951c4e45` at final candidate
+`09fbad89`: `pass`, `independent: true`, `focused: false`, 14/14 `exact`.
+Receipt `$EU4_EVIDENCE_ROOT/qualification/a4.2-09fbad8/qualification.json`
+(SHA-256 `d4bd5044…32d6`). This covers the existing regression corpus, not the
 setter; the setter's evidence is the authentic differential above.
 
 **Budget.** Census **51,490** maintained LOC, **+907** over the baseline:
