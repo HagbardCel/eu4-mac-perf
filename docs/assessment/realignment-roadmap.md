@@ -1,60 +1,65 @@
 # Permanent mission and realignment decisions
 
-**Proposed policy.** The [decision options](decision-options.md) explain the changes to the [original approvals](#3-approved-operator-decisions-2026-12-12). The [current rules](../../AGENTS.md) continue to apply alongside the operator's [zero-growth constraint](#aggregate-source-allowance).
+**Operator-approved direction for adoption.** The [decision record](decision-options.md) distinguishes these amendments from the [2026-12-12 approvals](#3-approved-operator-decisions-2026-12-12). The existing instructions and running tools still need the [adoption changes](decision-options.md#minimum-adoption-requirements). This assessment starts no session.
 
 ## 1. Permanent mission
 
-Migrate authentic EU4 execution autonomously to a faithful, efficient, **native Metal renderer**. Preserve compatible engine behavior. Choose the engine boundary that makes the complete implementation simplest to maintain. Exclude both a general OpenGL compatibility layer on Metal and a comprehensive rewrite of the graphics engine.
+Fully autonomously migrate authentic EU4 execution to a faithful, efficient, **native Metal renderer**, preserving compatible original engine functionality while minimizing the total complexity of the resulting implementation.
 
-Authentic original execution is the empirical authority. Faithful OpenGL reverse engineering and reconstruction are mandatory scientific instruments for every replaced function or capability. They establish the behavior Metal must reproduce while leaving its internal design open.
+Each authorized session pursues this mission through one bounded native DSH `/goal`. The operator supplies the resource and operational envelope. The agent chooses investigations, interventions, observations, implementation, consolidation and performance work from actual execution and scientific evidence. Retain the native session history for process improvement. Continue across guards, reconstructions, rendering milestones, tooling fixes and completed consolidations.
 
-Within an authorized resource and operational envelope, the agent runs EU4, identifies consequential failures and discrepancies, investigates their causes, chooses what to retain or replace, implements and validates changes, simplifies the renderer and its scientific tools, and continues. The agent chooses the investigations and their order from evidence. Continue until the envelope is exhausted or a genuine blocker prevents further meaningful authorized work.
+### Selective engine-level migration
 
-## 2. Conditions for autonomous work
+Preserve compatible scene management, higher-level orchestration, computation and engine-facing ABI behavior where beneficial. When choosing between retention, partial substitution and complete replacement, weigh initialization, ownership, downstream consumers and validation across the affected capability. Neither an untouched-function count nor patch size measures permanent complexity. Replacing a larger unit can eliminate duplicate state or an entire compatibility layer.
 
-### Native architecture
+Reject general GL emulation on Metal and wholesale reconstruction of compatible graphics-engine behavior. Metal owns GPU resources and lifetimes, shader compilation, pipelines, submission, synchronization and render passes. A GL token at an engine interface is acceptable when local conversion is simplest. It must not impose a GL object model or state machine.
 
-Preserve scene management, higher-level orchestration, backend-independent computation and the engine-facing ABI wherever compatible. Compare retention, partial substitution and complete replacement over the affected dependency chain. Include initialization, ownership, downstream readers, translation, validation and the code each option eliminates. A smaller patch can impose more permanent machinery.
-
-Metal owns its GPU resources and their native lifetimes, shader compilation and linkage, pipelines, command submission, synchronization and render passes. An engine-facing token can survive if a local conversion suffices. Avoid a shadow GL state machine or object registry introduced solely to preserve an original entry. Production rendering uses Metal exclusively, without GL fallback or interoperability.
-
-Give each recovered engine behavior one owner. Share genuinely common logic and the canonical typed input contract. Each backend can represent state, manage native storage, compile programs and schedule work differently. Preserve observable resource identity, effective contents, lifetime, update order and prior in-flight reads. Live execution and replay use the same backend implementation wherever both apply.
+During migration, [GL linkage and instrumentation](architecture-and-scope-gaps.md#2-live-coverage-and-its-limits) may serve observation, interception or detection of prohibited execution. Exclusive Metal must never rely on original GL rendering, fallback or interoperability. **Final production Metal must operate without OpenGL**, including startup and shutdown. The agent decides how and when to remove temporary dependencies. Separate diagnostic and reconstructed GL artifacts may retain them.
 
 ### Scientific standard
 
-Apply the [reconstruction method](../architecture.md#reconstruction-methodology) to every replacement, including the replaced portion of a mixed function. O is the original executable with original GL. G uses selected faithful substitutions in authentic EU4. M runs authentic EU4 with exclusive Metal.
+Authentic original EU4 execution is the primary empirical authority. Faithful GL reverse engineering and reconstruction are mandatory for every replaced function or capability, including replaced portions of mixed functions. Apply the [three comparisons](../architecture.md#reconstruction-methodology) to corresponding authentic executions.
 
-- **O/G** tests the reconstruction against the original before relying on it for Metal. Demonstrate actual dispatch, no delegation of the claimed effect, and compatible ownership. Rendering substitutions use the maintained GL backend on the active engine context. CPU effects need no artificial rendering work.
-- **G/M** helps isolate translation errors within the established G scope. G has independent authority only where qualified.
-- **O/M** checks the production result directly against the original. Verify exclusive Metal initialization and actual execution of the intended path. Shared reconstruction errors can survive a G/M comparison.
+- **O/G** compares original EU4 with faithful reconstructed GL to detect errors in understanding or reproducing original behavior. Hybrid G may retain compatible original services. Prove compatible ownership and actual dispatch without delegating the claimed effect. Use the maintained GL backend on the active context for rendering effects. CPU effects need no artificial draw.
+- **G/M** compares established G semantics with exclusive Metal to isolate translation errors. G has independent authority only where qualified.
+- **O/M** checks Metal directly against the original. Verify exclusive initialization and actual execution. Shared reconstruction errors can survive a G/M comparison.
 
-The agent chooses observations that establish correspondence and consequential effects. Compare corresponding frames exactly and include applicable ABI, state, resource, restoration and submission effects. A matching image can conceal a wrong intermediate value. Keep incomparable observations, unsupported behavior, exploratory execution and independently qualified results distinct. Optimize measured bottlenecks on representative faithful workloads while preserving those effects.
+Share recovered engine semantics, genuinely reusable code and the applicable typed contract. Each backend can represent state, own native storage, compile programs and schedule work differently. Live and replay share each backend's implementation. Preserve observable identity, lifetime, effective contents, update order and prior in-flight reads.
 
-### Who decides
+The agent selects observations that establish correspondence and consequential effects. Compare corresponding state, ABI, resource, restoration, submission, rendering and presentation effects exactly where applicable. A final image can hide a missing update. One coherent experiment can establish several replacements if it covers each consequential effect. Report exploratory reach, diagnostic findings, unavailable observations and independent qualification separately. Optimize measured bottlenecks on representative faithful workloads.
 
-| Autonomous within an approved envelope | Requires an explicit operator decision |
-| --- | --- |
-| Select static and dynamic investigations, admitted live experiments, observations, rebuilds and stopping points for individual runs. | Expand session scope or duration, change pinned identities, launch or admission policy, protected observation boundaries or operational safeguards. |
-| Develop, run, checkpoint and simplify diagnostic observers, comparisons and tests. Label their outputs as diagnostic. | Adopt a tool as an independent authority, change validator identity, mandatory cases, references, comparison rules, tolerance or verdict meaning. |
-| Choose the intervention boundary and internal Metal design. Implement, refactor and retire obsolete responsibilities and redundant tests. | Exceed the approved budget, add substantial dependencies or enabling subsystems, change the shared contract or execution model, or promote or merge a candidate. |
+## 2. Conditions for autonomous work
 
-**Tool authorship and verdict authority are separate.** Let the agent develop and checkpoint diagnostic observers and comparators across the workspace, including in `tools/` and `validation/`. Prefer established tools, existing operations and ordinary data. A workspace edit can change an exploratory comparison. Only approved versions can control privileged acquisition or independent acceptance. A new measurement within the admitted scope is an ordinary scientific decision. The [current DSH restrictions](architecture-and-scope-gaps.md#3-where-autonomy-actually-needs-trusted-changes) do not yet implement this proposal.
+### One native DSH goal
 
-Protect the host, original executable, user settings and evidence on every run. Preserve [bounded background operation](../../AGENTS.md#background-isolation-for-original-eu4-execution), candidate artifact admission, process ownership and cleanup. Maintain [independent scientific acceptance](component-audit-and-consolidation.md#3-qualification-boundaries) without making its case list a limit on research. Additional controls aimed at deliberate manipulation need an observed failure mechanism.
+Use this instruction with the permanent rules once adopted.
+
+> Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md within the authorized session envelope. Resume from the current repository state. Independently execute, investigate, reverse engineer, reconstruct, migrate, validate and consolidate. Minimize total maintained complexity. Respect cumulative zero net growth and operational safeguards. Continue across capabilities until the envelope is exhausted, the operator cancels, a genuine blocker prevents all meaningful authorized progress or the mission is achieved.
+
+DSH owns goal state, model turns, continuation and session history. The integration supplies scientific operations, technical admission, bounded execution and Git checkpoints. Use the [existing launcher](../../dsh/README.md#launch-one-bounded-session) for both entry routes. Add no external continuation loop, scheduler, supervisor or second goal engine.
+
+- **Interactive.** In a fresh bound workspace session, issue `/goal <mission>`. Inspect the goal with `/goal`.
+- **Headless.** Use `--headless` with an explicit request to create a native goal for the same mission using `create_goal`. Verify the objective and ID with `get_goal` and check for `phase=active` and `activation=armed`. The [first user message alone](architecture-and-scope-gaps.md#native-goal-entry-and-continuation) establishes none of these.
+
+If one experiment stalls, pursue other useful authorized work. Treat an unexpected exit, failed checkpoint or lost continuation as an interruption and record the reason. Never renew the window through a retry, reconnect, new goal or repeated invocation. Respect the original deadline and all resource limits even if a goal still appears active. Disarm continuation when the window closes. Retain [session traces](architecture-and-scope-gaps.md#retained-session-traces) across completion, expiry and cancellation.
+
+### Authority within the envelope
+
+**The agent owns scientific instruments.** Develop, modify, run, checkpoint and simplify diagnostic and acquisition tools throughout the candidate workspace, including `tools/`, `validation/`, renderer instrumentation and tests. Extend observation, selection, transformation and comparison without per-tool approval. Prefer existing operations, ordinary data and established tools. Identify candidate diagnostics and their provenance. Editing a tool confers no independent authority.
+
+**Protect operations and scientific claims.** Preserve host, executable, user data and evidence integrity, artifact admission, [background display and focus isolation](../../AGENTS.md#background-isolation-for-original-eu4-execution), lease, owned-process cleanup, settings restoration and cancellation. Changing those constraints, the authorized window or independent verdict meaning requires explicit approval. Promotion and merge remain separate operator decisions. Apply [proportionate checks](component-audit-and-consolidation.md#proportionate-verification) to what changed.
 
 ### Aggregate source allowance
 
-**Operator direction for this realignment — zero net growth.** The [baseline at `e251536e`](README.md#2-source-census) is **51,490 maintained lines** including tests. That is the aggregate ceiling. The architectural target remains 29,500. New work must fit within measured reductions. Net reductions are welcome.
+**Zero net growth.** The [baseline at `e251536e`](README.md#2-source-census) sets a maximum of **51,490 maintained LOC including tests** across every checkpoint, session and PR in the realignment. The architectural target remains 29,500. Only measured removals fund additions. Count them once against the same baseline. No reset or credit for planned retirements.
 
-Apply the ceiling cumulatively across the mission, including all sessions and PRs. Compare the whole tree with the same baseline. The agent can trade deletions in one area for justified additions elsewhere without seeking approval per function. Credit each actual deletion once. Planned retirements create no allowance. If a change would exceed the ceiling, consolidate within scope or obtain an explicit budget decision first.
+Redistribute justified savings across scientific implementation, enabling infrastructure and tests. Prefer eliminating unnecessary enabling code. Use Git and the [existing census](../budget.md#reproducing-the-census) to report gross additions, gross removals and net change separately for each. The 200 net enabling and 500 net total LOC thresholds trigger reporting and justification for ordinary work within the ceiling. They grant no extra capacity and require no repeated authorization. Obtain prior approval for exceeding the ceiling, substantial new dependencies, new enabling subsystems or significant execution-model changes.
 
-Use the [existing census](../budget.md#reproducing-the-census) and Git checkpoints. Reconcile additions, removals and net change for scientific code, enabling infrastructure and tests separately. Deleting tests cannot offset enabling growth for the purpose of [§8](../../AGENTS.md#8-growth-approval). No separate enabling exception was granted. Prior approval still applies above 200 cumulative net enabling lines and for the other changes specified there. The ordinary 500-line threshold grants no positive total growth under this ceiling.
-
-At session close, report execution progress, established correctness, evidence, remaining limitations and budget use. An aggregate budget changes neither operational safeguards nor scientific acceptance.
+Count maintained work regardless of file type or location. Do not hide it in generated files or external scripts, reclassify it, compress formatting, delete useful comments or weaken coverage to meet the ceiling.
 
 ## 3. Approved Operator Decisions (2026-12-12)
 
-[The original decision record at `d1c30b4f`](https://github.com/HagbardCel/eu4-mac-perf/blob/d1c30b4f5e47bce4dcd4d15505bda51f794408e8/docs/assessment/realignment-roadmap.md#3-approved-operator-decisions-2026-12-12) reports operator approval of D1–D6 against `e251536e`. This table summarizes what was approved there. The later source constraint is recorded separately above. The architectural and authorization amendments remain proposals.
+[Original decision record at `d1c30b4f`](https://github.com/HagbardCel/eu4-mac-perf/blob/d1c30b4f5e47bce4dcd4d15505bda51f794408e8/docs/assessment/realignment-roadmap.md#3-approved-operator-decisions-2026-12-12). This historical summary describes the approvals against `e251536e`. The [amended decisions](decision-options.md#final-operator-decisions) supersede conflicting prescriptions for adoption.
 
 | ID | Recorded direction and scope |
 | --- | --- |
@@ -64,5 +69,3 @@ At session close, report execution progress, established correctness, evidence, 
 | D4 | Phase out P-code emulation, the per-function LLDB and CPU differential stack, offline GL scraper, static inspector and v1 shims after replacement coverage. |
 | D5 | Simplify qualification around live milestones, CMake and one or two hosts. Retire the existing worker, sibling hashes, fixed environment pins and small synthetic mandatory cases with corresponding policy and approved validator changes. |
 | D6 | Inline minimal display, lease and settings behavior in a proposed `tools/live_run.py` and remove the external checkout dependency. |
-
-[§8](../../AGENTS.md#8-growth-approval) and [§12](../../AGENTS.md#authorization-envelope) still govern growth, trusted changes and session scope. The historical decisions establish neither a new aggregate LOC allowance nor a replacement validator identity.

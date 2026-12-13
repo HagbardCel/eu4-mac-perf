@@ -34,20 +34,51 @@ Adding 907 lines 35 or 40 more times gives 83,235 or 87,770 total. These are sen
 | Live M | [`eu4_live_sites`](../../renderer/live/eu4_metal_live.mm) has 24 direct `_Gfx*` replacement entries and one `_GfxAddVertexLayout` **callsite** intervention. The three state destruction guards are separate. | Only two direct entries have live G substitutions. Counting all 25 interventions as whole-function reconstructions would overstate coverage. |
 | Draw | CMake includes `gfx_draw.cpp` in the Metal host and direct workload tests. Live M guards `_GfxDraw` and `_GfxPresent`. | The [offscreen seam](../knowledge/gfx/e0a-draw-abi.md) uses slot 1. [Loading-screen observations](../status.md#a41a-authentic-frontier-research-2026-12-11) select slot 0. Transfer of the original engine's inputs into the first live draw remains open. |
 
+[CMake](../../CMakeLists.txt) links `eu4-metal-live` against OpenGL. The [live shim](../../renderer/live/eu4_metal_live.mm) interposes GL symbols, traps prohibited calls and supplies a scoped vendor string for one reader. A linked symbol alone establishes neither original GL rendering nor final production independence.
+
 The [primitive setter dossier](../knowledge/gfx/buffers/_GfxSetPrimitiveType.md)
 separates static conversion evidence, observed guard entry and possible migration boundaries.
 The [live ownership findings](../knowledge/renderer/incremental_execution.md#live-ownership-and-submission-at-e251536e)
 show how a creation change can affect destruction, initialization and lifetime checks elsewhere.
 
-## 3. Where autonomy actually needs trusted changes
+## 3. Current limits on scientific tooling
 
-1. [DSH checkpoint policy](../../dsh/plugin/session.js) admits `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt`, `requirements.txt` and `tools/shader_translate.py`. The [tool bindings](../../dsh/plugin/tools.js) run capture, trace and live comparison from trusted infrastructure. `eu4_function_compare` runs from the candidate workspace, `eu4_live_compare` from the infrastructure checkout and `eu4_qualify` from the approved validator checkout. A diagnostic edit to `tools/function_differential.py` falls outside the checkpoint list even though that tool runs in the candidate. A wider checkpoint list alone would still leave the trusted comparison unchanged.
+1. [DSH checkpoint policy](../../dsh/plugin/session.js) admits `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt`, `requirements.txt` and `tools/shader_translate.py`. The [tool bindings](../../dsh/plugin/tools.js) run capture, trace and live comparison from trusted infrastructure. `eu4_function_compare` runs from the candidate workspace, `eu4_live_compare` from the infrastructure checkout and `eu4_qualify` from the approved validator checkout. A diagnostic edit to `tools/function_differential.py` falls outside the checkpoint list even though that tool runs in the candidate. A wider checkpoint list alone would still leave the execution roots unchanged.
 2. [`evaluate_metal_acceptance`](../../tools/original_process.py) checks more than process success. It verifies initialization descriptors, expected name/RVA pairs, committed-event order, witness and image digests, and the admitted clear. Several later guards are already listed. A continued run can reach a different listed stop without adding a comparator. New GPU work can still invalidate the current checkpoint's operation-count assumption.
 3. [`tools/trace.py`](../../tools/trace.py) already accepts register and memory selectors, but `GL_SCOPES` and `METAL_SCOPES` admit only two replacement triples each. [`compare_set_vertex_buffers`](../../validation/function_compare.py) checks caller, invocation, domain, pointer role and preserved inputs. Raw byte comparison alone would lose those checks. A GL name must be nonzero here while canonical Metal buffer index zero is valid.
 4. [`observe_present` and `capture_submission`](../../tools/capture/gl_interpose.mm) already observe original GL before swap and around selected submissions. Diagnostic regions can be smaller than a replayable drawable. The DSH `eu4_capture` route covers O and M. G is available through function tracing. A matched live G rendering observation still needs demonstration.
 5. [`bounded`](../../tools/live_session.py) imports the pinned external display and lease code via `sys.path`, enforced by [`dsh/run.py`](../../dsh/run.py). [§14](../../AGENTS.md#14-execution-discipline) explicitly provides for that operator procedure. Importing it in the runtime creates tension with [§5](../../AGENTS.md#5-legacy-repository-policy). Extraction resolves both requirements. The outer envelope protects standard and alternate GOG settings, while direct and LLDB paths also snapshot the selected file. Preserve both paths' original contents and existence when consolidating.
 
-## 4. Native translation has three distinct proof obligations
+## 4. Native DSH operation
+
+### Native goal entry and continuation
+
+The installed `@deepseek-ai/dsh` matches the [launcher pin](../../dsh/run.py), `0.2.2-rc.5`. Source names below refer to its installed `@deepseek-ai` packages. The [profile overlay](../../dsh/profile/cordis.patch.yml) binds EU4 to the existing profiles. The launcher checks the goal service and round driver. A configuration check cannot prove activation.
+
+- Interactive `/goal <objective>` calls `goals.create` in `dsh-command-goal/src/index.ts`. The web preset supplies the command and goal tools.
+- Headless passes `--json` and task text. `dsh-headless/src/index.ts` queues an ordinary user message, waits for idle, flushes and exits. It never directly creates a goal. [Session admission](../../dsh/plugin/session.js) allows `create_goal`, `get_goal` and `update_goal`. In `dsh-tool-goal/src/index.ts`, creation requires a direct human request and calls the same goal service.
+- `dsh-goal/src/index.ts` persists `goal/change` events. Activation is process-local. A restored active goal can be disarmed. `dsh-goal-round-driver/src/index.ts` continues only active, armed goals, checks persistence and enforces a round cap (default 256). Positive-numbered `user/message` events with `source.kind=goal` identify automatic rounds. Correlate the goal ID, revision and round with tool work after a checkpoint. A round limit can block continuation independently of the launcher deadline.
+
+[One headless experiment](../status.md#a1-autonomous-live-execution) completed several acquisitions in one turn. [Another campaign](../status.md#authentic-campaign) needed a second window after the first ended before continuation was armed. Neither demonstrates sustained execution of the permanent mission. The EU4 plugin calls `goals.disarm` for its owner on stop and attempts worker settlement. Its stop marker proves only admission closure. Verify live disarm separately from persisted phase.
+
+### Retained session traces
+
+Retain the native history of **every** bounded session outside Git. `dsh-base/cordis.patch.yml` selects incremental `dsh-session-persistence-jsonl` storage under `$DSH_HOME/sessions/`. [The launcher](../../dsh/run.py) sets that home from `EU4_DSH_HOME` or `~/.local/share/eu4-dsh`. Locate the session by ID under the encoded workspace directory. Local `<session-id>/session.v4.jsonl.zstd` records include goal creation both with and without subsequent automatic rounds. That metadata alone cannot identify the launch route or certify this configuration. Inspect the event stream locally with Zstandard and a JSON reader, or use web history and `/export` for a session ZIP where enabled. Markdown is a reading aid. The headless `--json` stream is a bounded projection (`dsh-headless/src/json-stream.ts`) that omits goal changes. Neither replaces the native log.
+
+| Question | Existing records to correlate |
+| --- | --- |
+| What was authorized and started? | Session ID, goal, time, workspace, authorization and deadline, DSH version, profile and configuration identities, provider, model, starting commit and validator identity. Use sanitized launch facts alongside the native session. |
+| What did the agent do? | Messages, stated plans, available reasoning summaries exposed by the harness, decisions, conclusions and errors. Match `tool/call` to `tool/result` by call ID and timestamp for arguments, results and elapsed time. Inspect goal creation, continuation, pause, completion, blocking, cancellation and turn endings where recorded. |
+| What was demonstrated? | Associate investigations and O/G/M runs with their retained acquisition IDs, times, artifact digests, receipts and Git checkpoints. Follow [research references](../../dsh/README.md#scientific-tools) under `$EU4_EVIDENCE_ROOT/research/`. Receipts establish scientific scope. An assertion in a trace cannot establish a result or prove a binary came from a commit. |
+| Where did it end? | Compare checkpoint diffs, final HEAD and uncommitted changes. Record elapsed time, available token usage and reported cost, furthest execution, demonstrated correctness, limitations, final budget and termination reason. |
+
+Use incremental writes and native flushes so the trace survives without a final summary. Check recoverability after normal exit, timeout and cancellation. Preserve the recoverable prefix after a crash. Report any missing trace, event, outcome or metric for every exit path. Never infer hidden reasoning or invent costs. `dsh-session-stats` sums matched tool intervals, which can overlap. Use elapsed time for wall-clock comparisons.
+
+Keep payloads in their existing acquisitions. Use credential references and existing redaction. Exclude secrets, authentication headers, environment dumps and unrelated personal data. The web plugin `dsh-client-ui-secret-mask` masks display only. Treat logs and exports as sensitive local files. Keep them out of source control. Add only missing facts to existing records if an actual analysis gap requires them. Do not create a second transcript, event database, tracing service or automatic deletion policy.
+
+Review representative sessions before substantial harness changes. Compare time spent on research, implementation, live runs, verification and infrastructure with evidence-backed execution and correctness gains and source cost. Look for repeated failures, missed knowledge, unnecessary replacements, redundant tools or tests, admission friction and premature stops. Judge changes to instructions, tools or models by credible progress per effort, never isolated counts of calls, functions, commits, deletions or guards.
+
+## 5. Native translation has three distinct proof obligations
 
 **Source and linkage.** [The handover](../plans/autonomous-reconstruction-handover.md#a5--shader-dependent-preparation-and-expansion) records the missing association builder. [Prepared linkage](../knowledge/renderer/e0b-shader-discovery.md#limits-of-prepared-linkage-at-e251536e) marks active fields but cannot prove GL location semantics. Native compilation still depends on the observable interface, including engine readers, attribute layout, stage linkage and failure behavior.
 
@@ -55,7 +86,7 @@ show how a creation change can affect destruction, initialization and lifetime c
 
 **Orientation.** The retained pairs do not exercise orientation changes within a linked program. The proposed mask is a design option. Its presence cannot establish correct helper sampling, mixed bindings or earlier in-flight reads. The [existing translator](../../tools/shader_translate.py) also handles GLSL 1.20 compatibility, clip depth and derivative direction.
 
-## 5. What the independent gate proves
+## 6. What the independent gate proves
 
 [`MANDATORY`](../../validation/qualify.py) selects 14 cases. Seven synthetic cases exercise GL, translation, ordered resource continuity, incremental lifecycle and the draw seam. One emulated-original case covers 414 constant-buffer scenarios. Six use original EU4 evidence.
 
@@ -66,7 +97,7 @@ show how a creation change can affect destruction, initialization and lifetime c
 
 The [root acceptance list](../../README.md#qualify) still describes ten cases. Use the approved validator's actual mandatory set. Its regression verdict cannot certify the live path.
 
-## 6. Performance questions for later measurement
+## 7. Performance questions for later measurement
 
 The [submission paths](../knowledge/renderer/incremental_execution.md#live-ownership-and-submission-at-e251536e)
 suggest possible encoder, allocation and lookup costs. Representative authentic

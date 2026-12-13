@@ -10,7 +10,7 @@
 | A narrower question remains. | Keep the smallest adequate operation. Transfer unique observations and negative controls still needed for that question, then remove the rest of the chain. |
 | A current correctness claim or operating constraint still depends on the capability. | Keep it or demonstrate an equivalent simpler method before removal. A real failure that only this control detects is a reason to preserve coverage. |
 
-Apply this test to the **whole chain**, including the final consumer. If the sole consumer is an obsolete mandatory case, propose retiring the case and its supporting code together. Change the approved gate before removing required inputs. A pending decision constrains that removal only. Continue independent consolidation and migration.
+Apply this test to the **whole chain**, including the final consumer. The agent may consolidate or retire obsolete responsibilities and redundant regressions without permission per case. Show which continuing claims still have coverage. A historical fixture, a dedicated host or a mandatory label alone cannot justify retention. Respect the [active validator](#3-qualification-boundaries) when a change affects its corpus.
 
 ## 2. Applying the test to the baseline
 
@@ -29,11 +29,26 @@ At a smaller scale, [shader helpers](../../tools/shader_translate.py) `_DERIVATI
 
 ## 3. Qualification boundaries
 
-**The agent can develop a scientific instrument without making it an independent authority.** Use diagnostic results to choose experiments and correct code. Preserve their provenance and scope. Independent acceptance uses the approved clean validator, an immutable candidate, reproducible inputs and separately selected observations, references and verdict rules.
+**Separate investigation from acceptance.** The cooperative agent may inspect original observations, expected images and reference values. Preserve independently sourced, unmodified evidence. The candidate must compute the result and actually execute the recovered behavior. Case-specific answers, expected-output substitution and using candidate results to fill missing references remain prohibited.
 
-- **Build and execution.** The validator controls the reviewed source closure, ABI, recipes, toolchain and observers. CMake is suitable only under that control. Candidate compilation, translation and execution must have no access to protected expected outputs. Keep [practical confinement](../../validation/worker.py) until an approved alternative passes [the applicable denial controls](../../tests/test_qualification.py), including an existing protected file and compiler include.
-- **Scientific scope.** Retain exact comparison, reference identity, environment applicability, meaningful negative controls and reproducible receipts. Remove redundant hashes, environment restrictions or historical cases when the underlying claim no longer depends on them and the operator approves any change to the verdict. Missing mandatory evidence prevents an aggregate pass.
-- **Proportionality.** The gate establishes independent execution within its documented limits. It makes no claim of agent-wide secrecy or protection against arbitrary code sharing an observer's address space. Additional adversarial controls require a demonstrated problem. No historical case defines the set of permitted investigations.
+**Review each protection by purpose.** Retain the smallest mechanisms that protect the host, original executable, data, evidence integrity, process cleanup and reproducibility. Reassess [Seatbelt compilation and execution](../../validation/worker.py), expected-output read bans, [denial tests](../../tests/test_qualification.py), redundant hashes, rigid environment pins and trust machinery individually. Retire a property aimed solely at hypothetical cheating, including its dedicated controls, without reproducing it. Separate any real write protection, input identity, platform applicability or cleanup obligation first. New adversarial controls require a demonstrated problem and explicit justification.
+
+**Independent qualification.** Prefer transparent builds and execution under the approved clean validator. From a separate checkout, the validator independently builds the immutable candidate and controls case selection, input verification, references, observations, comparison rules and exact verdict. Preserve reproducible receipts, including toolchain and environment. Show that consequential failures such as omitted work, wrong input, wrong behavior or damaged evidence are detectable. A [missing update](architecture-and-scope-gaps.md#6-what-the-independent-gate-proves) can leave the final image unchanged.
+
+**Authority to retire tests.** The agent can reorganize coverage and remove obsolete cases while substantiating continuing claims. Evaluate small synthetic fixtures by the defects they detect. Material weakening of a continuing claim, changes to exactness or tolerance and substantive redefinition of qualification require explicit review and approval. Group validator changes for adoption. Until an approved successor takes over, the current validator alone defines its mandatory corpus. Keep its required inputs available. Missing mandatory evidence prevents an aggregate pass. A candidate edit cannot silently change that verdict.
+
+### Proportionate verification
+
+| Change | Evidence warranted |
+| --- | --- |
+| Documentation | Check accuracy, consistency, links, source references and diff scope. |
+| Local diagnostic or acquisition logic | Exercise the affected path with focused positive and negative observations. |
+| Renderer implementation | Run applicable authentic differentials and regressions. |
+| Shared execution or resource semantics | Broaden checks across affected backends, ordering, lifetime and intermediate state. |
+| Operational safeguards | Exercise affected admission, cancellation, display isolation, cleanup and restoration controls. |
+| Independent qualification | Verify continuing claims and failure detection. Review material verdict changes explicitly. |
+
+Choose the checks that could reveal a consequential failure. Use full independent qualification at meaningful milestones or when needed for an acceptance claim. Routine exploration and documentation changes do not warrant the complete build matrix and regression corpus by default.
 
 ## 4. How to read the size target
 
@@ -47,4 +62,4 @@ The [original component ranges](https://github.com/HagbardCel/eu4-mac-perf/blob/
 | New capability | Live program linkage, active-context GL operations, trusted observation and tests | Estimate additions independently, including build integration and controls. |
 
 The initial 400–600-line translator sketch excludes uncosted linkage, consumer compatibility, architecture and test work. The proposed 5,500–6,500 test lines assume substantial coverage transfer. Neither figure is a delivery estimate.
-Use the [growth rules](../../AGENTS.md#8-growth-approval) before implementation and [census](../budget.md#reproducing-the-census) afterward. Report gross additions, removals and net change by responsibility, including deviations. No projected retirement offsets an approval threshold.
+Use the [aggregate ceiling and reporting rules](realignment-roadmap.md#aggregate-source-allowance) for adoption. Projected savings do not finance new work.

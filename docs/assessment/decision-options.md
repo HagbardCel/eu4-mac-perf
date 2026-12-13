@@ -1,34 +1,42 @@
-# Choices for native Metal migration
+# Decisions for native Metal migration
 
-[PR #362](https://github.com/HagbardCel/eu4-mac-perf/pull/362) recorded [six approvals](realignment-roadmap.md#3-approved-operator-decisions-2026-12-12). The following amendments are proposed for operator review. The [permanent mission](realignment-roadmap.md#1-permanent-mission) replaces the sequence of preparatory phases and the function-specific starting assignment.
+## Final operator decisions
+
+The operator approved the [permanent mission](realignment-roadmap.md#1-permanent-mission), the amendments below and two additional requirements, **native DSH goal execution** and **retained session traces**. These directions supersede conflicting recommendations in [#362](https://github.com/HagbardCel/eu4-mac-perf/pull/362) and earlier drafts of #363. The [historical D1–D6 record](realignment-roadmap.md#3-approved-operator-decisions-2026-12-12) is preserved. Operational adoption is still required.
+
+| Decision | Approved direction | What changes and why |
+| --- | --- | --- |
+| D1 | Give the agent scientific and diagnostic discretion within one bounded native `/goal`. | Permit acquisition and comparator changes across the workspace. Separate operational protection and verdict authority from authorship. Checkpoint eligibility alone cannot select the executing revision. |
+| D2 | The native `glslang` and `SPIRV-Cross` dependencies remain approved. Let encountered shaders drive the design. | The agent evaluates linkage, translation and orientation, including whether a runtime mask helps. [Observed gaps](architecture-and-scope-gaps.md#5-native-translation-has-three-distinct-proof-obligations) preclude prescribing a universal implementation or compiler project. |
+| D3 | Adopt selective engine-level migration and mandatory live O/G, G/M and O/M for replaced behavior. | Share recovered semantics. Allow hybrid G and native Metal internals. Production Metal must have no operational GL dependency. |
+| D4 | Retire obsolete responsibilities end to end. Preserve evidence and distinct controls for continuing claims. | A historical consumer can itself be obsolete. The agent determines the scope and timing of [retirement](component-audit-and-consolidation.md#1-decide-which-responsibilities-still-matter). |
+| D5 | Preserve independent qualification and authorize proportionate verification, reference inspection and ordinary regression retirement. | Unnecessary adversarial properties may retire outright. Group validator updates. Protect the meaning and strength of continuing claims. |
+| D6 | Remove the historical runtime dependency through minimal consolidation. | Keep safe operation and restoration. No named runner rewrite, preparatory phase or prerequisite for unrelated migration work. |
+
+**Superseded restrictions.** [Zero net growth with redistribution](realignment-roadmap.md#aggregate-source-allowance) replaces routine growth approvals. Retiring an unnecessary secrecy requirement needs no equivalent denial test. Ordinary regression consolidation needs no per-case approval.
 
 ## Where should the migration boundary sit?
 
-| Architecture | What it preserves | Consequence |
-| --- | --- | --- |
-| A. OpenGL compatibility layer on Metal | The GL call interface, implicit state machine and object model | Makes Metal maintain GL abstractions even when the game needs only their effects. Reject as the production architecture. |
-| **B. Selective engine-level migration** | Compatible engine behavior and the interfaces used by retained callers | **Recommended.** Choose the boundary from dependencies and ownership. Metal can use native representations and scheduling without duplicating scene orchestration. |
-| C. Comprehensive graphics-engine reconstruction | Interfaces above the graphics engine | Widens the reconstruction and validation burden to compatible engine behavior. Reject without a demonstrated need. |
+| Architecture | Decision and rationale |
+| --- | --- |
+| A. GL compatibility layer on Metal | Reject. Reproducing implicit state and the GL object model adds permanent machinery. |
+| **B. Selective engine-level migration** | **Approved.** The agent chooses the simplest faithful boundary across retained callers and native resource ownership. |
+| C. Comprehensive graphics-engine reconstruction | Reject. Rebuilding compatible scene orchestration widens implementation and proof obligations without a demonstrated benefit. |
 
-The choice within B belongs to the autonomous agent. A retained function can be inexpensive when one conversion serves all its consumers. Replacing a larger unit can be simpler when retention would require synchronized copies of implicit state. Count the resulting code and obligations on both sides of the boundary. A count of untouched functions misses those maintenance costs.
+## Minimum adoption requirements
 
-## Proposed changes to D1–D6
+Fold these changes into the existing authorities. This assessment is a decision record, with no separate instruction system or implementation sequence.
 
-| Decision | Refined direction | Why change the earlier proposal? |
-| --- | --- | --- |
-| D1 | **Authorize scientific investigation and tool development by default** inside the agreed envelope. Extend checkpoint eligibility to diagnostic work. | Trusted verdicts can run from a pinned checkout while the agent improves its instruments. Requiring a trusted change for each diagnostic would interrupt ordinary investigation. |
-| D2 | **Develop native Metal shader compilation as authentic requirements emerge.** Keep one implementation for applicable live and replay use. | Compiler linkage alone cannot establish engine-visible linkage or sampled-resource behavior. The [recorded shader gaps](architecture-and-scope-gaps.md#4-native-translation-has-three-distinct-proof-obligations) constrain claims without prescribing a program order or a universal solution. |
-| D3 | **Adopt B.** Share recovered engine semantics and the typed contract. Give GL and Metal control of their own internals. | Mandatory O/G, G/M and O/M comparisons test consequential behavior. Identical resource layouts, shader representations and pass schedules would restrict native design without proving equivalence. |
-| D4 | **Retire obsolete responsibilities end to end.** Keep evidence and independently useful controls. | A historical case, host and comparator can justify each other indefinitely. [Evaluate their purpose together](component-audit-and-consolidation.md#1-decide-which-responsibilities-still-matter). |
-| D5 | **Keep scientific independence proportionate.** Remove historical obligations that no longer protect current claims through an approved change to the gate. | Reproducible references and meaningful failures justify controls. A hypothetical adversarial agent alone does not justify expanding them. |
-| D6 | **Remove the legacy runtime dependency through minimal consolidation.** Allow other migration work to proceed concurrently. | Preserving safe launch and restoration matters. A particular module name, line estimate or prerequisite runner rewrite does not. |
+| Current constraint | Minimum change and evidence of adoption |
+| --- | --- |
+| [AGENTS.md §1](../../AGENTS.md#1-objective) and [§4](../../AGENTS.md#preservation-of-the-original-engine) prefer the smallest local intervention. [Architecture](../architecture.md#reconstruction-methodology) already supports hybrid G. | Put the mission in AGENTS.md. Clarify total complexity, coherent evidence, backend freedom and final GL independence in the architecture. Retain the three comparisons. |
+| [§§7–8](../../AGENTS.md#8-growth-approval) and [§12](../../AGENTS.md#authorization-envelope) require advance approval for cumulative growth and new representations. [Budget history](../budget.md) contains prior exceptions. | Record the single baseline and ceiling in the budget. Make thresholds reporting triggers. Let the agent choose internal representations within budget. Retain approval for substantial dependencies, new enabling subsystems, significant execution-model changes and excess growth. |
+| [§10](../../AGENTS.md#10-independent-qualification) bans protected reads during compilation and execution. [Architecture](../architecture.md#qualification) assigns all of `validation/` to the qualifier. [Scientific tools](../../dsh/README.md#scientific-tools) restrict reference paths even though [agent-wide secrecy](../architecture.md#reference-corpus-limitations-accepted) is absent. [§14](../../AGENTS.md#14-execution-discipline) calls for the full gate. | Permit scientific reference inspection and diagnostic editing while protecting evidence writes and independent verdicts. Align §§10–12 and 14–15 with [risk-based verification](component-audit-and-consolidation.md#proportionate-verification). Adopt any necessary validator changes together. |
+| [§12](../../AGENTS.md#permissions-versus-admission) protects observation boundaries. [Checkpoint rules](../../dsh/plugin/session.js) exclude most tools, while [bindings](../../dsh/plugin/tools.js) choose their execution checkout. | Let candidate scientific code select and acquire observations within protected launch, admission and cleanup controls. Demonstrate that candidate acquisition and comparison edits run and checkpoint through the existing tools. Verify diagnostic provenance, intact safeguards and unchanged independent acceptance. |
+| [Headless guidance](../../dsh/README.md#native-continuation) relies on a first message. [Native continuation](architecture-and-scope-gaps.md#native-goal-entry-and-continuation) requires an armed goal. | Align the [launcher](../../dsh/run.py), profile and session only where needed. On both routes demonstrate an active, armed goal and successive automatic rounds across a changed checkpoint. Verify disarm, closed admission and worker settlement at session end, including expiry and cancellation. |
+| [Native history](architecture-and-scope-gaps.md#retained-session-traces) may lack the envelope, commit mapping or reason for disarm. | Confirm local recovery and correlation with receipts and Git for ordinary exit, timeout and cancellation. Record only demonstrated gaps through existing mechanisms. Report crash limits. Document inspection in the operating guide. |
 
-## What adoption changes
-
-- [Engine preservation policy](../../AGENTS.md#preservation-of-the-original-engine) currently favors the smallest local intervention. Apply that preference to total maintained complexity across the affected capability. Require evidence for both compatibility and the chosen replacement scope.
-- [Checkpoint policy](../../dsh/plugin/session.js) currently gates changes by path. A diagnostic comparator using admitted observations should be editable and checkpointable even when it lives alongside trusted code. Its candidate version cannot change which inputs the independent validator admits or what it calls exact.
-- The operator set [zero net growth](realignment-roadmap.md#aggregate-source-allowance) across the realignment. A cumulative ceiling lets the agent choose what to consolidate and where to reinvest the savings. Existing approvals for enabling infrastructure still apply.
-- The [independent gate](component-audit-and-consolidation.md#3-qualification-boundaries) remains binding until the operator approves changes to its scope. The agent can investigate and propose retirements in parallel with ordinary migration work.
+These are conditions for the operating model. Further improvements follow actual execution and representative traces. The agent chooses when to pursue a draw, legacy extraction or shader work within the mission.
 
 ## Disposition of the independent feedback
 
@@ -38,12 +46,12 @@ The choice within B belongs to the autonomous agent. A retained function can be 
 | R02 | Agree in part | Preserve consequential effects. Raw memory equality alone cannot prove pointer roles, preservation or dispatch. |
 | R03 | Agree on capability | Keep targeted dynamic investigation and original GL observation available where needed. Retire dedicated workflows when smaller tools cover the remaining need. |
 | R04 | Agree | [Retained programs](../knowledge/renderer/e0b-shader-discovery.md#retained-source-and-interface-inventory) show a real array-bound refusal and no within-pair orientation switch. |
-| R05 | Amend | A necessary capability needs coverage before its old implementation disappears. An obsolete capability can retire with its dependent chain. |
-| R06 | Agree on independence | Preserve protected compilation, execution and meaningful controls. Reassess the scientific question behind each historical obligation. |
+| R05 | Amend | Test whether the underlying capability is necessary. A continuing claim needs coverage. An obsolete capability can retire with its dependent chain. |
+| R06 | Agree on independence | Keep reproducible builds, independent decisions and meaningful controls. Retire secrecy requirements that serve no continuing purpose. |
 | R07 | Agree | Establish faithful representative rendering before optimizing scheduling. Address actual correctness or capacity failures as encountered. |
 | R08 | Go further | Neither a runner rewrite nor a prescribed first investigation belongs in the standing mission. |
 | R09 | Agree | The [component ranges](component-audit-and-consolidation.md#4-how-to-read-the-size-target) sum correctly. Realizable savings remain unknown. |
-| R10 | Agree | Describe the actual coverage. A [small lifecycle case](architecture-and-scope-gaps.md#5-what-the-independent-gate-proves) detects an error absent from the final image. |
+| R10 | Agree | Describe the actual coverage. A [small lifecycle case](architecture-and-scope-gaps.md#6-what-the-independent-gate-proves) detects an error absent from the final image. |
 | R11 | Strengthen | Exclude primary-checkout cleanup. Merged branches and prunable worktree labels cannot establish whether untracked research is disposable. |
 
 ## Separate maintenance decision
