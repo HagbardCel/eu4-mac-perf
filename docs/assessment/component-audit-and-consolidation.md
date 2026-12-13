@@ -14,7 +14,7 @@ Apply this test to the **whole chain**, including the final consumer. The agent 
 
 ## 2. Applying the test to the baseline
 
-These examples explain the tradeoffs at `e251536e`. They are neither assignments nor estimates of additive savings.
+These examples at `e251536e` illustrate tradeoffs. The agent chooses priorities from observed needs, dependencies and budget pressure.
 
 | Responsibility under review | Case for retirement | What could still justify code? |
 | --- | --- | --- |
@@ -23,6 +23,7 @@ These examples explain the tradeoffs at `e251536e`. They are neither assignments
 | Full GL export, offline inspection, old formats | Retire staging, browsing, conversion and dedicated tests for evidence that no longer needs executable replay. Immutable evidence can outlive a workflow. | Targeted original draw, shader, resource and pre-swap observations remain useful. [GL observation](../../tools/capture/gl_observation.c) and serialization also serve the current validator. [Workload preparation](../../tools/workload_view.py) supports admission. Separate those lasting needs from optional export. |
 | Prepared shader associations and hand-written shader paths | Retire manual preparation, loaders and specialized execution paths as their purpose disappears. Avoid parallel live and replay translators. | Necessary engine-facing linkage, executable bindings and omission checks survive a translator change. A scoped historical culling assumption supplies no general rule. |
 | Replay modes, fixtures and hosts | Remove duplicate setup and whole execution paths maintained solely for obsolete cases. Host count and image size are poor criteria. | A distinct architecture, causal omission, resource continuity or refusal before mutation can detect a failure that a larger final image hides. |
+| Optional headless execution | Evaluate its actual uses and maintenance cost as a whole. Adoption requires neither repair nor removal. | Retain it where it serves a distinct need. Rely on [DSH for goals and history](architecture-and-scope-gaps.md#native-goal-entry-and-continuation) without parallel orchestration or logging. |
 | Live supervision and legacy helpers | Consolidate overlapping settings handling and remove the runtime import of `23e8b99c` without waiting for a general runner rewrite. | Direct and debugger launches need the same lease, manual-game exclusion, display and focus isolation, deadlines, owned cleanup and restoration of both settings locations. Establish those effects with the historical checkout absent. |
 
 At a smaller scale, [shader helpers](../../tools/shader_translate.py) `_DERIVATIVE`, `_read_call`, `_split_arguments` and the [adapter header](../../renderer/adapter_io.h)'s `write_result` have no apparent callers in the reviewed tree. The [workload loader](../../renderer/workload.mm) has a replay caller and is exported by the Metal live and GL capture libraries. Removing an unused helper can cut source. Separating file I/O can reduce a binary's dependencies without saving any maintained lines.
@@ -35,7 +36,9 @@ At a smaller scale, [shader helpers](../../tools/shader_translate.py) `_DERIVATI
 
 **Independent qualification.** Prefer transparent builds and execution under the approved clean validator. From a separate checkout, the validator independently builds the immutable candidate and controls case selection, input verification, references, observations, comparison rules and exact verdict. Preserve reproducible receipts, including toolchain and environment. Show that consequential failures such as omitted work, wrong input, wrong behavior or damaged evidence are detectable. A [missing update](architecture-and-scope-gaps.md#6-what-the-independent-gate-proves) can leave the final image unchanged.
 
-**Authority to retire tests.** The agent can reorganize coverage and remove obsolete cases while substantiating continuing claims. Evaluate small synthetic fixtures by the defects they detect. Material weakening of a continuing claim, changes to exactness or tolerance and substantive redefinition of qualification require explicit review and approval. Group validator changes for adoption. Until an approved successor takes over, the current validator alone defines its mandatory corpus. Keep its required inputs available. Missing mandatory evidence prevents an aggregate pass. A candidate edit cannot silently change that verdict.
+**Authority to retire tests.** The agent may consolidate obsolete obligations without first passing the cases being retired. Preserve coverage of continuing claims and judge synthetic fixtures by the defects they detect. Material weakening of a continuing claim, changes to exactness or tolerance and substantive redefinition of qualification require explicit review and approval.
+
+Group necessary validator updates without blocking unrelated work. Until an approved successor takes over, the current validator remains authoritative for its corpus. Identify the validator revision and corpus behind each result. Missing mandatory evidence prevents an aggregate pass under that revision.
 
 ### Proportionate verification
 

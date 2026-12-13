@@ -6,7 +6,7 @@
 
 Fully autonomously migrate authentic EU4 execution to a faithful, efficient, **native Metal renderer**, preserving compatible original engine functionality while minimizing the total complexity of the resulting implementation.
 
-Each authorized session pursues this mission through one bounded native DSH `/goal`. The operator supplies the resource and operational envelope. The agent chooses investigations, interventions, observations, implementation, consolidation and performance work from actual execution and scientific evidence. Retain the native session history for process improvement. Continue across guards, reconstructions, rendering milestones, tooling fixes and completed consolidations.
+Each authorized session pursues this mission through one [interactive native DSH goal](#one-native-dsh-goal). The operator sets the envelope. Actual execution guides the agent’s choice of static and dynamic investigations, interventions, observations, implementation, consolidation and performance work. Continue across guards, reconstructions, rendering milestones, tooling fixes and completed consolidations.
 
 ### Selective engine-level migration
 
@@ -32,26 +32,29 @@ The agent selects observations that establish correspondence and consequential e
 
 ### One native DSH goal
 
-Use this instruction with the permanent rules once adopted.
+**Canonical entry after adoption.** [Provision the existing web profile](../../dsh/README.md#provision) and use [`dsh/run.py`](../../dsh/run.py) with the authorized workspace, validator and live bindings. It registers the candidate and starts the native DSH web server. The launcher sets the absolute deadline during startup. Time before submission counts against the window.
 
-> Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md within the authorized session envelope. Resume from the current repository state. Independently execute, investigate, reverse engineer, reconstruct, migrate, validate and consolidate. Minimize total maintained complexity. Respect cumulative zero net growth and operational safeguards. Continue across capabilities until the envelope is exhausted, the operator cancels, a genuine blocker prevents all meaningful authorized progress or the mission is achieved.
+Extend the startup summary to show the candidate path and starting commit, validator identity, authorized duration and deadline, 51,490 LOC ceiling, evidence root, dedicated DSH home and session-history directory. Use the actual configured paths. Print browser instructions and the following copyable line. Leave URL reporting to DSH, including with `--port 0`. Do not guess the port, parse DSH output, repeat authenticated URLs or print secrets.
 
-DSH owns goal state, model turns, continuation and session history. The integration supplies scientific operations, technical admission, bounded execution and Git checkpoints. Use the [existing launcher](../../dsh/README.md#launch-one-bounded-session) for both entry routes. Add no external continuation loop, scheduler, supervisor or second goal engine.
+Open the URL reported by DSH. In a fresh session in the configured candidate workspace, submit this command **once**.
 
-- **Interactive.** In a fresh bound workspace session, issue `/goal <mission>`. Inspect the goal with `/goal`.
-- **Headless.** Use `--headless` with an explicit request to create a native goal for the same mission using `create_goal`. Verify the objective and ID with `get_goal` and check for `phase=active` and `activation=armed`. The [first user message alone](architecture-and-scope-gaps.md#native-goal-entry-and-continuation) establishes none of these.
+```text
+/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
+```
 
-If one experiment stalls, pursue other useful authorized work. Treat an unexpected exit, failed checkpoint or lost continuation as an interruption and record the reason. Never renew the window through a retry, reconnect, new goal or repeated invocation. Respect the original deadline and all resource limits even if a goal still appears active. Disarm continuation when the window closes. Retain [session traces](architecture-and-scope-gaps.md#retained-session-traces) across completion, expiry and cancellation.
+DSH owns goal state, model turns, continuation and history. Automatic rounds require an active goal with continuation armed. Routine scientific work needs no further operator input. The project supplies tools, admission, limits and Git checkpoints. Use no browser automation, simulated input, undocumented APIs, custom goal injection, external continuation loop, second goal engine, scheduler or supervisor. [Headless operation](architecture-and-scope-gaps.md#native-goal-entry-and-continuation) is optional.
+
+Continue until the envelope is exhausted, the operator cancels, all meaningful authorized work is blocked or the mission is achieved. If one experiment stalls, pursue other useful work. Report unexpected server exit, checkpoint failure, round-limit exhaustion and lost continuation as distinct interruptions. Submission, retries, reconnects, new goals and repeated invocations must never renew the deadline. On closure disarm continuation, close admission, settle registered workers and report cleanup. Retain [native traces](architecture-and-scope-gaps.md#retained-session-traces) across exit paths.
 
 ### Authority within the envelope
 
-**The agent owns scientific instruments.** Develop, modify, run, checkpoint and simplify diagnostic and acquisition tools throughout the candidate workspace, including `tools/`, `validation/`, renderer instrumentation and tests. Extend observation, selection, transformation and comparison without per-tool approval. Prefer existing operations, ordinary data and established tools. Identify candidate diagnostics and their provenance. Editing a tool confers no independent authority.
+**The agent owns scientific instruments.** Develop, modify, run, checkpoint and simplify diagnostic and acquisition tools throughout the candidate workspace, including `tools/`, `validation/`, renderer instrumentation, diagnostic tests and existing enabling components. Extend observation, selection, transformation and comparison without per-tool approval. Prefer existing operations, ordinary data and established tools. Identify candidate diagnostics and their provenance. Editing a tool confers no independent authority.
 
-**Protect operations and scientific claims.** Preserve host, executable, user data and evidence integrity, artifact admission, [background display and focus isolation](../../AGENTS.md#background-isolation-for-original-eu4-execution), lease, owned-process cleanup, settings restoration and cancellation. Changing those constraints, the authorized window or independent verdict meaning requires explicit approval. Promotion and merge remain separate operator decisions. Apply [proportionate checks](component-audit-and-consolidation.md#proportionate-verification) to what changed.
+**Protect operations and scientific claims.** Preserve host, executable, user data and evidence integrity, candidate artifact admission and provenance, [background display and focus isolation](../../AGENTS.md#background-isolation-for-original-eu4-execution), lease, owned-process cleanup, settings restoration and cancellation. Changing those constraints, the authorized window or independent verdict meaning requires explicit approval. Promotion and merge remain separate operator decisions. Apply [proportionate checks](component-audit-and-consolidation.md#proportionate-verification) to what changed.
 
 ### Aggregate source allowance
 
-**Zero net growth.** The [baseline at `e251536e`](README.md#2-source-census) sets a maximum of **51,490 maintained LOC including tests** across every checkpoint, session and PR in the realignment. The architectural target remains 29,500. Only measured removals fund additions. Count them once against the same baseline. No reset or credit for planned retirements.
+**Zero net growth.** The [baseline at `e251536e`](README.md#2-source-census) sets a maximum of **51,490 maintained LOC including tests** across every checkpoint, session and PR in the realignment. The architectural target remains 29,500. The ceiling covers launcher and trace work during adoption. Only measured removals fund additions. Count them once against the same baseline. No reset or credit for planned retirements.
 
 Redistribute justified savings across scientific implementation, enabling infrastructure and tests. Prefer eliminating unnecessary enabling code. Use Git and the [existing census](../budget.md#reproducing-the-census) to report gross additions, gross removals and net change separately for each. The 200 net enabling and 500 net total LOC thresholds trigger reporting and justification for ordinary work within the ceiling. They grant no extra capacity and require no repeated authorization. Obtain prior approval for exceeding the ceiling, substantial new dependencies, new enabling subsystems or significant execution-model changes.
 
