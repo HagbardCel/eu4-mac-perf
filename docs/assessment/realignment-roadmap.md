@@ -1,6 +1,6 @@
 # Permanent mission and realignment decisions
 
-**Operator-approved direction for adoption.** The [decision record](decision-options.md) distinguishes these amendments from the [2026-12-12 approvals](#3-approved-operator-decisions-2026-12-12). The existing instructions and running tools still need the [adoption changes](decision-options.md#minimum-adoption-requirements). This assessment starts no session.
+**Operator-approved direction for adoption, except the [temporary budget proposal](#aggregate-source-allowance).** The [decision record](decision-options.md) distinguishes these amendments from the [2026-12-12 approvals](#3-approved-operator-decisions-2026-12-12). The existing instructions and running tools still need the [adoption changes](decision-options.md#minimum-adoption-requirements). This assessment starts no session.
 
 ## 1. Permanent mission
 
@@ -26,7 +26,9 @@ Authentic original EU4 execution is the primary empirical authority. Faithful GL
 
 Share recovered engine semantics, genuinely reusable code and the applicable typed contract. Each backend can represent state, own native storage, compile programs and schedule work differently. Live and replay share each backend's implementation. Preserve observable identity, lifetime, effective contents, update order and prior in-flight reads.
 
-The agent selects observations that establish correspondence and consequential effects. Compare corresponding state, ABI, resource, restoration, submission, rendering and presentation effects exactly where applicable. A final image can hide a missing update. One coherent experiment can establish several replacements if it covers each consequential effect. Report exploratory reach, diagnostic findings, unavailable observations and independent qualification separately. Optimize measured bottlenecks on representative faithful workloads.
+[A4.2 added 907 lines](architecture-and-scope-gaps.md#1-cost-of-extending-the-current-approach) for one narrow setter and its supporting work. Recover semantics through static analysis and targeted dynamic investigation with tools such as LLDB. Combine reusable native ABI, state and ownership checks with live O/G/M comparisons across coherent capabilities. Reserve persistent per-function tracing workflows and bespoke Python comparators for consequential effects that simpler observations cannot establish.
+
+The agent selects observations. One experiment can cover multiple replacements if it compares all consequential effects exactly where applicable, including ABI, state, restoration, submission order, intermediate resources, rendering and presentation. Neither native tests nor matching frames alone establish authentic equivalence. Report exploratory reach, diagnostic findings, unavailable observations and independent qualification separately. Optimize measured bottlenecks on representative faithful workloads.
 
 ## 2. Conditions for autonomous work
 
@@ -48,15 +50,25 @@ Continue until the envelope is exhausted, the operator cancels, all meaningful a
 
 ### Authority within the envelope
 
-**The agent owns scientific instruments.** Develop, modify, run, checkpoint and simplify diagnostic and acquisition tools throughout the candidate workspace, including `tools/`, `validation/`, renderer instrumentation, diagnostic tests and existing enabling components. Extend observation, selection, transformation and comparison without per-tool approval. Prefer existing operations, ordinary data and established tools. Identify candidate diagnostics and their provenance. Editing a tool confers no independent authority.
+Separate three responsibilities within existing tools. Reuse one canonical implementation wherever practical. Avoid parallel tools, RPC, a general dispatcher or a mandatory three-layer architecture.
 
-**Protect operations and scientific claims.** Preserve host, executable, user data and evidence integrity, candidate artifact admission and provenance, [background display and focus isolation](../../AGENTS.md#background-isolation-for-original-eu4-execution), lease, owned-process cleanup, settings restoration and cancellation. Changing those constraints, the authorized window or independent verdict meaning requires explicit approval. Promotion and merge remain separate operator decisions. Apply [proportionate checks](component-audit-and-consolidation.md#proportionate-verification) to what changed.
+| Role | Authority after adoption |
+| --- | --- |
+| Candidate scientific development | Develop, modify, run, checkpoint and simplify diagnostics, acquisition logic, observation selectors, instrumentation and comparisons without per-tool approval. This includes `tools/`, `validation/`, renderer code, tests and enabling tools. Normally run nonprivileged tools from the candidate under workspace write confinement. Label diagnostics and record provenance. |
+| Protected operational ownership | Minimal approved code protects the host, user data, original executable and evidence. It controls launch, artifact admission and provenance, lease, [display and focus isolation](../../AGENTS.md#background-isolation-for-original-eu4-execution), settings restoration, deadline, cancellation and owned-process cleanup. Candidate instrumentation may change within those bounds. |
+| Independent qualification | The approved clean validator revision controls independent execution, references, comparison rules and [acceptance](component-audit-and-consolidation.md#3-qualification-boundaries). Tool authorship confers no verdict authority. |
+
+Changing operational safeguards, the authorized window or independent verdict meaning requires explicit approval. Promotion and merge remain separate operator decisions. Apply [proportionate checks](component-audit-and-consolidation.md#proportionate-verification) to what changed.
 
 ### Aggregate source allowance
 
-**Zero net growth.** The [baseline at `e251536e`](README.md#2-source-census) sets a maximum of **51,490 maintained LOC including tests** across every checkpoint, session and PR in the realignment. The architectural target remains 29,500. The ceiling covers launcher and trace work during adoption. Only measured removals fund additions. Count them once against the same baseline. No reset or credit for planned retirements.
+**Zero net growth.** The [baseline at `e251536e`](README.md#2-source-census) sets a cumulative ceiling of **51,490 maintained LOC including tests** across checkpoints, sessions and PRs, including launcher and trace work. Enforce that ceiling at every PR merge. Only measured removals fund additions. Count them once, with no reset or credit for planned retirements. The architectural target remains 29,500 LOC.
 
 Redistribute justified savings across scientific implementation, enabling infrastructure and tests. Prefer eliminating unnecessary enabling code. Use Git and the [existing census](../budget.md#reproducing-the-census) to report gross additions, gross removals and net change separately for each. The 200 net enabling and 500 net total LOC thresholds trigger reporting and justification for ordinary work within the ceiling. They grant no extra capacity and require no repeated authorization. Obtain prior approval for exceeding the ceiling, substantial new dependencies, new enabling subsystems or significant execution-model changes.
+
+**Proposed temporary headroom.** No such allowance is approved. The ceiling applies at every checkpoint until the operator explicitly approves an exception and sets its limit. The exception would permit bounded excess at intermediate candidate checkpoints only when two implementations must coexist for development and verification. This avoids unrelated deletions up front. Identify the replacement, justify the overlap, state the retirement condition and measure peak excess.
+
+Under this proposal, retire the superseded code and reconcile on completion, normally by session close. If time expires first, preserve the incomplete work and report the outstanding excess. Block promotion and merge until reconciled. The proposal adds no permanent allowance.
 
 Count maintained work regardless of file type or location. Do not hide it in generated files or external scripts, reclassify it, compress formatting, delete useful comments or weaken coverage to meet the ceiling.
 

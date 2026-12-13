@@ -2,7 +2,7 @@
 
 **Reviewed baseline** — `redevelopment` at `e251536e` on 2026-12-12, through PR #361.
 [PR #362](https://github.com/HagbardCel/eu4-mac-perf/pull/362) records [six operator decisions](realignment-roadmap.md#3-approved-operator-decisions-2026-12-12).
-**Policy approved.** This documentation records the [final decisions](decision-options.md#final-operator-decisions). Adoption and operational demonstration remain outstanding.
+The operator approved the [migration direction](decision-options.md#final-operator-decisions). [Temporary replacement headroom](realignment-roadmap.md#aggregate-source-allowance) remains a proposal.
 
 ## 1. Executive verdict
 
@@ -47,6 +47,6 @@ That grouping includes scientific semantics, evidence acquisition and safety con
 
 ## 3. What approval establishes
 
-This PR establishes only **policy approval**. **Adoption** requires updating the [binding instructions](../../AGENTS.md), [architecture](../architecture.md), [budget](../budget.md) and conflicting restrictions. **Operational capability** requires observed goal continuation, diagnostic execution, checkpointing, termination and trace recovery. **Migration progress** requires new authentic scientific evidence. Each claim needs its own support.
+This assessment records **policy approval**. **Documentation review and merge** determine what enters the repository. Neither activates the policy. **Adoption** requires updating the [binding instructions](../../AGENTS.md), [architecture](../architecture.md), [budget](../budget.md) and conflicting restrictions. **Operational capability** requires observed goal continuation, diagnostic execution, checkpointing, termination and trace recovery. **Migration progress** requires new authentic scientific evidence. Each claim needs its own support.
 
 See [minimum adoption requirements](decision-options.md#minimum-adoption-requirements), [technical findings and session records](architecture-and-scope-gaps.md) and [consolidation and qualification](component-audit-and-consolidation.md). This revision authorizes no session, merge or workspace cleanup.
