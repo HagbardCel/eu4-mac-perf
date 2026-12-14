@@ -72,6 +72,24 @@ Under this proposal, retire the superseded code and reconcile on completion, nor
 
 Count maintained work regardless of file type or location. Do not hide it in generated files or external scripts, reclassify it, compress formatting, delete useful comments or weaken coverage to meet the ceiling.
 
+## Implementation plans
+
+These seven plans specify how to adopt and verify the [amended decisions](decision-options.md#final-operator-decisions). The numbering follows the transition from policy to operation. Combine related changes and reuse evidence across steps. No separate work order, session or PR is required per step.
+
+| Step | Decision | Evidence of completion |
+| --- | --- | --- |
+| [1. Mission and architecture](implementation/01-mission-and-architecture.md) | D1–D3, D6 | The permanent instructions define one native Metal objective and the scientific standard for choosing an intervention. |
+| [2. Authority and source budget](implementation/02-authority-and-source-budget.md) | D1, D4, D5 | The same change receives consistent authorization, accounting and qualification treatment across the controlling documents. |
+| [3. Scientific tools and checkpoints](implementation/03-scientific-tools-and-checkpoints.md) | D1, D5 | Candidate observations can change, run and persist while approved code retains host and verdict authority. |
+| [4. Interactive launch](implementation/04-interactive-launch.md) | D1 | The existing web launcher displays the actual envelope and copyable command. The operator submits it once. |
+| [5. Native continuation](implementation/05-native-continuation.md) | D1 | DSH automatically reuses useful changed work after a settled checkpoint under the same goal. |
+| [6. Termination and traces](implementation/06-termination-and-traces.md) | D1, D6 | Exit checks distinguish admission, disarm, worker settlement, cleanup and recoverable history. Legacy removal has its own proof. |
+| [7. Autonomous migration](implementation/07-autonomous-migration.md) | D1–D6 | Authentic evidence establishes each claimed advance. The agent continues across individual results. |
+
+Adopt the rules in 1–2 together. Steps 3–4 can proceed together. Use an authorized web session to exercise them in 5–6 and separate windows only for mutually exclusive outcomes. Once these operating conditions hold, continue with 7. Dynamic shaders, legacy removal, measurement and consolidation follow actual need. None gates unrelated scientific work.
+
+The plans describe future changes against `e251536e`. They confer no new authority, source allowance, session or acceptance result. If an implementation cannot meet a required effect, identify the specific gap, preserve the last supported result and continue other authorized work. Propose a policy change explicitly before relaxing a constraint.
+
 ## 3. Approved Operator Decisions (2026-12-12)
 
 [Original decision record at `d1c30b4f`](https://github.com/HagbardCel/eu4-mac-perf/blob/d1c30b4f5e47bce4dcd4d15505bda51f794408e8/docs/assessment/realignment-roadmap.md#3-approved-operator-decisions-2026-12-12). This historical summary describes the approvals against `e251536e`. The [amended decisions](decision-options.md#final-operator-decisions) supersede conflicting prescriptions for adoption.

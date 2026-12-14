@@ -27,7 +27,7 @@ The operator chose **one interactive native DSH `/goal` submission per authorize
 
 ## Minimum adoption requirements
 
-Fold the policy into existing authorities. Resolve conflicting permissions during adoption. Use focused demonstrations of the operating conditions below.
+The [implementation plans](realignment-roadmap.md#implementation-plans) map these conditions to changes in the existing authorities, focused verification and the evidence required before claiming readiness.
 
 | Current constraint | Minimum change and evidence of adoption |
 | --- | --- |
@@ -38,9 +38,7 @@ Fold the policy into existing authorities. Resolve conflicting permissions durin
 | The [current example](../../dsh/README.md#canonical-live-enabled-session) passes a headless task. | Make the web profile canonical in the operating guide. Extend [launcher output](realignment-roadmap.md#one-native-dsh-goal) with the bound session details, resolved locations, browser instructions and copyable command. Direct the operator to DSH’s own URL announcement. |
 | [Native history](architecture-and-scope-gaps.md#retained-session-traces) may lack the envelope, commit mapping or reason for disarm. | Document inspection and verify recovery after completion, expiry, cancellation and recoverable abnormal termination. Correlate with Git and receipts. Report gaps and crash limits. |
 
-**Demonstrate the interactive route.** Verify native and scientific tools in the configured web session. Observe the submitted objective, goal ID, active phase and armed continuation. Make a useful candidate diagnostic or acquisition improvement, execute it and identify its output as diagnostic. Confirm the round settles and Git records the edit in a candidate checkpoint. Use [goal events](architecture-and-scope-gaps.md#native-goal-entry-and-continuation) and tool results to show DSH starts the next round automatically and the agent reuses the change under the same goal, deadline and operational limits.
-
-Exercise cancellation and expiry. Verify disarm, closed admission, registered worker settlement and cleanup outcomes independently. Once these conditions hold, resume authorized migration. Further improvements follow actual execution and representative traces. No subsystem redesign or dedicated trace-analysis tool is required.
+**Demonstrate the interactive route.** Verify the [same goal continues across a changed checkpoint](implementation/05-native-continuation.md) and [cancellation, expiry, cleanup and recovery](implementation/06-termination-and-traces.md) work under the original envelope. Resume [authorized migration](implementation/07-autonomous-migration.md) once these conditions hold. No subsystem redesign or dedicated trace-analysis tool is required.
 
 ## Disposition of the independent feedback
 

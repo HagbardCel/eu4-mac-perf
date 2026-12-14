@@ -1,0 +1,31 @@
+# 2. Resolve authority, qualification and source growth
+
+[Roadmap](../realignment-roadmap.md#implementation-plans) · D1, D4 and D5 · Policy adoption
+
+**Outcome.** A reviewer can determine whether a change is authorized, how it affects the budget and which claims it can support. Adopt these rules alongside [the mission](01-mission-and-architecture.md). Preserve earlier ledger entries and receipts as historical statements.
+
+## Resolve conflicts at their source
+
+| Change | Decision after adoption | Edit together |
+| --- | --- | --- |
+| Scientific selector, candidate instrumentation, diagnostic comparator, internal Metal representation, justified redistribution or redundant regression removal | Autonomous inside the envelope. Editing a candidate file cannot change the approved checkout used for launch or acceptance. | [AGENTS.md §§7–8](../../../AGENTS.md#8-growth-approval), [§12](../../../AGENTS.md#authorization-envelope) and [execution roles](03-scientific-tools-and-checkpoints.md). |
+| Inspect an expected image, input, reference value or original observation | Permit diagnostic reads. Keep original evidence independently sourced and immutable. Never select behavior by case identity or substitute expected values. | [§10](../../../AGENTS.md#10-independent-qualification), [architecture](../../architecture.md#qualification), [evidence access](../../evidence.md#evidence-root-versus-protected-subtrees) and [tool guidance](../../../dsh/README.md#scientific-tools). Separate inspection rights from what the running validator passes to candidate code. |
+| Change host safeguards, admission authority, validator identity, verdict meaning, exactness or tolerance, materially weaken a continuing claim, exceed the budget, add substantial dependencies or enabling subsystems, or significantly change execution | Obtain explicit operator approval before the affected action. Continue independent authorized work. The native shader dependencies already have D2 approval. | Reconcile §§8, 10–12 and 14–15. Session extensions, promotion and merge remain separate decisions. |
+| Choose verification scope | Apply the [risk-based checks](../component-audit-and-consolidation.md#proportionate-verification). Replace unconditional full-gate language. | [§11](../../../AGENTS.md#11-test-philosophy), [§14](../../../AGENTS.md#14-execution-discipline), §15 and [DSH verification](../../../dsh/README.md#verification). |
+
+## Reconcile a checkpoint
+
+1. Put the current rule above the historical entries in [budget.md](../../budget.md). Run its [census](../../budget.md#reproducing-the-census) on the tracked tree at `e251536e` and on the prospective checkpoint. Use the entire proposed tree including new files, deletions and staged or unstaged edits. Check before the agent finishes a changed turn. The existing checkpoint remains the sole automatic Git writer. Verify its settled commit. For a merge, count the resulting integrated tree including intervening work on the base.
+2. Count authored physical source once, including tests, hosts, configuration, comments and blanks. Investigate omitted, new or multiply matched paths before claiming compliance. Group changes by [actual responsibility](../../budget.md#e3a-responsibility-classification). Use `git diff --numstat --no-renames` for committed changes. Report gross additions, gross removals and net separately for scientific implementation, enabling infrastructure and tests. Compare with the previous checkpoint and directly with the baseline. Count moves on both sides. Reconcile the sum of net changes to the census difference. Include uncommitted work separately at interruption.
+3. Enforce **51,490 LOC including tests**. Available room equals 51,490 minus the current census. Count each reduction once. No session reset, prospective savings, hidden scripts, reclassification, formatting compression or sacrificed coverage. Keep the 29,500 target visible. Justify enabling and test growth. Crossing 200 net enabling or 500 net total, individually or cumulatively, requires reporting and explanation within the ceiling.
+4. Use existing Git and census operations. If the proposed tree exceeds the ceiling, preserve the work, report the excess and reconcile within the current turn. If that fails, refuse the over-budget checkpoint and retain the working tree for recovery. Do not silently drop files. No promotion or merge above the ceiling.
+
+**Pending exception.** [Temporary replacement overlap](../realignment-roadmap.md#aggregate-source-allowance) has no approved limit. Only a separate explicit decision could permit intermediate excess. Then bind it to the specified replacement, limit and retirement condition, measure peak excess and reconcile on completion, normally by session close. No automatic renewal or increase to the merge ceiling.
+
+## Verify the decisions
+
+- For example, reducing the baseline by 700 lines in one checkpoint and adding 600 justified lines in the next leaves 51,390 lines. Report and explain the increase. One further addition of 101 lines exceeds the ceiling by one even in a fresh session.
+- A redundant fixture may retire after identifying which surviving control still detects the consequential failure. For example, the [lifecycle control](../architecture-and-scope-gaps.md#6-what-the-independent-gate-proves) must still detect an omitted update when the final image stays red. An obsolete capability needs no replacement. Review confinement by purpose. Retire secrecy-only controls without recreating them. Preserve host and evidence protection.
+- Use the approved clean validator’s [`materialise` and `verdict_for`](../../../validation/qualify.py). It controls the build, inputs, references and comparisons. A focused exact result, self-test or missing mandatory case cannot yield aggregate success. A candidate may retire an obsolete obligation without first passing it. Report any resulting incompatibility with the current corpus. Group changes for successor review and name the actual validator and corpus on each verdict.
+
+Use the existing [verdict and provenance controls](../../../tests/test_qualification.py) for changes to validator behavior. Acceptance requires consistent answers to these examples in all edited authorities and a reproducible census. No new budget service or validator redesign is needed.
