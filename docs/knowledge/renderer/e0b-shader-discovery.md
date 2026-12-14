@@ -287,6 +287,25 @@ default back buffer is undefined before the clear, no draw was reached, and the
 shader/texture admissions are not causally qualified. Exact draw semantics,
 sampler orientation, mip-chain sampling and causal omission remain open.
 
+## Limits of prepared linkage at `e251536e`
+
+The [live link wrapper](../../../renderer/live/eu4_metal_live.mm) matches
+stage identities and decoded layout against a prepared association. It
+initializes location fields to −1 and marks selected uniforms and fragment
+samplers with zero. Those markers establish no original numeric locations.
+Whether a different representation is equivalent depends on the
+[engine readers](#original-link-postconditions), including the unit-15 rule
+for `vertextex0`, absent locations and observable link failures.
+
+[Sampling translation](../../../tools/shader_translate.py) propagates
+orientation through helper parameters. [Metal admission](../../../renderer/metal/backend.mm)
+checks a fixed `flip_v` per program and sampled unit against texture ownership.
+The [retained inventory](#retained-source-and-interface-inventory) supplies
+one orientation vector per observed pair. It leaves switching one linked
+program between uploaded and target-backed resources untested. A runtime
+mask would change both translation and admission. Its correctness depends
+on the sampled resource and preservation of each draw's bindings.
+
 ## Consolidated runtime association and research procedure
 
 The runtime does not know how a shader was discovered. It consumes one

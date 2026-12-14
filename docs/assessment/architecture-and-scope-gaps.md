@@ -1,161 +1,112 @@
-# Deep Technical Assessment: Architecture, Scientific Method, and Autonomy Gaps
+# Where live migration stops
 
-This document presents the empirical code-level evidence behind the structural deviations summarized in [README.md](README.md). Every claim cites verified file paths, line ranges, symbols, and measured line counts on `origin/redevelopment` @ `e251536e` (51,490 maintained source LOC).
+This audit separates the code at `e251536e` from the experiments reported in [status](../status.md). A linked symbol establishes availability. Only execution evidence can establish which path ran and what it did.
 
----
+## 1. Cost of extending the current approach
 
-## 1. Code Distribution vs. Actual Live Execution
+The [budget history](../budget.md) gives several different units of work.
 
-Cross-referencing the verified `origin/redevelopment` LOC census (`51,490` maintained source LOC) against `CMakeLists.txt` and live execution paths exposes a severe structural inversion between **offline/ceremonial harness code** and **live EU4 migration code**:
+| Change | Net maintained lines | Scope established or enabled |
+| --- | ---: | --- |
+| Phase C | +3,189 | Incremental backend operations |
+| E.1 | +2,079 | Synthetic engine-to-draw seam |
+| E.2a | +610 | Dynamic Metal lifecycle and empty seed |
+| E.3a | +4,061 | Exclusive live initialization |
+| E.3b through #350 | +2,025 | Intermediate startup boundary |
+| #351–354 | +1,819 | Completion through the integration clear and associated controls |
+| A1 | +998 | Candidate artifacts within the live session |
+| A2a and A3a | +2,208 and +400 | Reconstructed GL substitution and first authentic three-way function comparison |
+| A4.1b | +353 | Correct clear and continuation, including 241 lines of controls |
+| A4.2 | +907 | Vertex binding in a narrow domain, trusted observation and controls |
 
-| Domain | Maintained LOC | Linked into `libeu4-metal-live.dylib`? | Actually Executed in Live EU4 Today? |
-| --- | ---: | --- | --- |
-| `tests/` + `dsh/plugin/tests/` | 13,922 | No | No (<1% touches authentic EU4 offline) |
-| `validation/` | 6,591 | No | **0% qualified** (`qualify.py` never compiles/tests `E.3`/`A1–A4.2`); `live_host.mm` (1,728) & `trace_*.cpp` (124) are unit controls; `function_compare.py` (905) runs bespoke per-fn trace diffs |
-| `tools/capture*` + `adapter*` + `tools/replay.py` | 6,232 | Only `adapter_metal_common.{h,mm}` (465 LOC) | `capture.py` (1,410) mixes ~250 LOC live Metal/association verify with ~1,160 LOC offline GL scraping; `adapter_metal_common.mm` (403) loads offline shader associations |
-| `renderer/metal/` | 4,432 | Yes (`backend.mm`, `internal.h`, `shaders.metal`) | Only empty seed, buffer/texture/target create, clear, readback reachable (~800–900 LOC); ~3,200+ LOC unreached in live |
-| `renderer/live/` | 3,852 | `eu4_metal_live.mm` (2,185), `metal_live_adapter.mm` (962), `live_patch.*` (301), `readable_range.h` (60) | Startup patching through loading-screen `_GfxClear` and `_GfxSetVertexBuffers`, stopping at `_GfxSetPrimitiveType` (`0` live draws); `eu4_gl_live.cpp` (145) is a separate 1-site CPU-only dylib |
-| `renderer/workload*` + `tools/workload_view.py` | 3,692 | `workload.mm` (2,358), `workload.h` (517), `workload_io.h` (187) | Only `admit_{seed,target,texture,operation}` (~800 LOC); **1,069-LOC JSON file loader + ordered temporal simulator linked as dead code** |
-| `tools/` static RE, emulation, trace, fn-diff | 3,379 | No | Static Ghidra (`~745` LOC) useful on demand; `trace.py` (1,029) + `function_trace.py` (350) + Ghidra emulation (765) + `function_differential.py` (397) bloat |
-| `tools/` shared (`original_process`, `candidate`, `live_session`, `compare`, `evidence`, `process*`, `window_probe`) + `draw_semantics` + `sha256` | 2,956 | `process_identity.h` (194), `draw_semantics.h` (266), `sha256.h` (26) | `original_process.py` (1,121) + `candidate.py` (232) + `live_session.py` (99) + `window_probe.mm` (173) run live EU4; ~400+ LOC of `original_process.py` are hardcoded E.3/A4.1b stage oracles + separate LLDB runner |
-| `renderer/gl/` | 1,917 | **No** (nor linked into `eu4-gl-live`!) | **0%** (offline serialized-workload replay only) |
-| `renderer/engine/` | 1,785 | Only `gfx_init_metal`, `gfx_state`, `gfx_clear`, `gfx_set_vertex_buffers` (**768 LOC**) | **1,015 LOC** (`gfx_draw`, `gfx_set_constant_buffer`, `gfx_force_wireframe`, `function_adapters.*`, `function_experiments.py`) completely unlinked from live |
-| `tools/shader_translate.py` | 1,303 | **No** | **0%** (offline Python regex CLI; unusable live at `BuildGLSL`) |
-| `dsh/` | 1,190 | No | Bounded DSH wrapper; candidate commit allowlist blocks edits to `tools/` and `validation/` |
-| `CMakeLists.txt` + DSH config | 239 | Build definition | **7+ native test/validation binaries**; links `-framework OpenGL` into `eu4-metal-live` solely for 44 trap symbols |
+E.2a fit its estimate. E.3a cost 4,061 against 610–870. A4.2 exceeded the revised 722 ceiling by 185.
+Of the [907 lines](../budget.md#a42-_gfxsetvertexbuffers-census), 279 went to engine and live code, 381 to other responsibilities and 247 to tests.
+Adding 907 lines 35 or 40 more times gives 83,235 or 87,770 total. These are sensitivity examples. They assume no consolidation, identical effort and a replacement count that authentic execution has yet to establish.
 
-### Chronic Budget Overruns & Non-Scaling Per-Function Cost
+## 2. Live coverage and its limits
 
-Every stage from Phase C through A4.2 overran its planned LOC envelope by **3×–6.7×** (`docs/plans/review-reconciliation-pr341.md`, `docs/plans/autonomous-reconstruction-handover.md`, `docs/budget.md`):
+[O, G and M](../architecture.md#reconstruction-methodology) mean original EU4 with original GL, authentic EU4 with selected reconstructed GL functions, and authentic EU4 with exclusive Metal.
 
-| Stage / PR | Planned Net LOC | Actual Net LOC | Overrun Factor | Delivered Live EU4 Advancement |
-| --- | ---: | ---: | ---: | --- |
-| Phase C (Incremental) | +600–900 | +3,189 | **3.5×–5.3×** | Offline synthetic incremental APIs only |
-| Stage E.1 (`_GfxDraw` seam) | +410–575 | +2,079 | **3.6×–5.1×** | Synthetic 4×4 fixture only; **not linked into live** |
-| Stage E.2a (Dynamic Metal) | +445–650 | +610 | 1.0× | Synthetic lifecycle + empty seed |
-| Stage E.3a (Exclusive Init) | +610–870 | +4,061 | **4.7×–6.7×** | Live startup through `_GfxInit` |
-| Stage E.3b (Checkpoint — partial) | +330–480 | +2,025 | **4.2×–6.1×** | Reached `_GfxBuildAndAddVertexShader` (later passed via offline shader association in PR #353) |
-| A1 + A2a + A3a (PRs #355–#357) | +340–710 | **+3,000+** *(A2a +2,208, A3a +400, plus A1)* | **>4×** | Single-function CPU-only LLDB O/G/M differential for `_GfxCreateDepthStencilState` |
-| A4.1b (Clear default fix, PR #359) | +100–200 | **+353** (+15 sci, +97 enab, +241 tests) | **1.8×–3.5×** | Fixed one 4-float clear color `(0,0,1,0)→(0,0,0,1)` + continued to `_GfxSetVertexBuffers` (4 review rounds) |
-| A4.2 (`_GfxSetVertexBuffers`, PR #360) | +687–722 *(revised)* | **+907** (+123 eng, +156 live, +125 trace, +228 qual, +247 tests) | Over even revised cap | Reconstructed **one** 125-insn pointer setter (narrowed to null-shader only); 15 commits, 3 review rounds, 6 qual receipts; reached `_GfxSetPrimitiveType` |
-| **Cumulative E.1 → A4.2** | — | **+15,460** (`36,030 → 51,490`) | — | **Still 0 live draws executed, 0 frames presented** |
-
-**The scaling math is untenable:** Adding ~900 LOC, 15 commits, and bespoke Python byte-offset comparators in `validation/function_compare.py` (+228 LOC for `_GfxSetVertexBuffers` alone!) per `_Gfx*` function would drive the repository past **85,000+ LOC** before EU4 even renders its first playable map frame.
-
----
-
-## 2. Scientific Method Deviation: Live Reconstructed GL vs. Per-Function LLDB Tracing
-
-`AGENTS.md §1` (PR #361) states the intended scientific method clearly:
-- **O/G** (Authentic EU4 vs. Reconstructed OpenGL) isolates reverse-engineering and ABI errors.
-- **G/M** (Reconstructed OpenGL vs. Exclusive Metal) isolates Metal migration errors.
-- *"Do not impose a separate work order, session or PR for every function."*
-
-### What the Code Actually Implements Today
-
-1. **`renderer/gl/backend.c` (1,917 LOC) is still 0% linked into live EU4.**  
-   `CMakeLists.txt` compiles `renderer/gl/backend.c` *only* into offline `eu4-gl-host` and synthetic `eu4-direct-workload`. Its incremental API (`gl/backend.c:1466-1699`, ~234 LOC) refuses empty seeds (`:1691`), refuses `EU4_OP_CLEAR` (`:1631`), and lacks dynamic target/program creation — making it unusable as a live differential twin to `renderer/metal/backend.mm`.
-2. **`renderer/live/eu4_gl_live.cpp` (145 LOC) links no renderer and runs only ONE function at a time.**  
-   `CMakeLists.txt:130` explicitly notes: *"One reconstructed engine entry, the shared patcher and the shared state reconstruction; no renderer is linked."* `eu4_gl_live.cpp:1-14` selects either `_GfxCreateDepthStencilState` (default) or narrowed null-shader `_GfxSetVertexBuffers` (`EU4_GL_LIVE_SITE=vertex_buffers`) — both pure CPU struct writes performing zero OpenGL work.
-3. **23 of 25 Metal-replaced `_Gfx*` functions have NO live reconstructed-GL counterpart:**
-
-| Function Group in `eu4_metal_live.mm` (25 `_Gfx*` + 3 `destroy_guard`) | Live Metal (`eu4_metal_live.mm`) | Live Reconstructed GL (`eu4_gl_live.cpp`) | Differential Evidence |
-| --- | :---: | :---: | --- |
-| `_GfxCreateDepthStencilState` (`0x15e9d61`) | Yes (`engine/gfx_state.cpp`) | Yes (default site) | Authentic LLDB O/G/M (`native_depth_state`) |
-| `_GfxSetVertexBuffers` (`0x15ebf41`) | Yes (`engine/gfx_set_vertex_buffers.cpp`) | Yes (null-shader only, via `EU4_GL_LIVE_SITE`) | Authentic LLDB O/G/M (`native_set_vertex_buffers`) |
-| `_GfxGetGraphicsSettings`, `_GfxInit`, `_GfxShutdown`, `_GfxReset`, `_GfxOnResetMasterContext` | Yes (`engine/gfx_init_metal.cpp` + `metal_live_adapter.mm`) | **None** | Static RE + synthetic `live_host.mm` |
-| `_GfxSet{Blend,DepthStencil,Rasterizer}State` | Yes (default-only `memcmp` stub in `gfx_init_metal.cpp`) | **None** | Static RE + synthetic `live_host.mm` |
-| `_GfxCreate{Blend,Rasterizer}State` | Yes (`engine/gfx_state.cpp`) | **None** | Static RE + synthetic `live_host.mm` |
-| `_GfxDestroy{Blend,DepthStencil,Rasterizer}State` | Patched as `destroy_guard` (original is 8-insn `operator delete`, `retain-original`!) | **None** | Unnecessarily patched; tracks headers in fixed `g_created_states[32]` |
-| `_GfxCreateVertexBuffer`, `_GfxDestroyVertexBuffer`, `_GfxSetViewPort`, `_GfxInitializeTexture` (BGR24-only), `_GfxCreateSampler`, `_GfxCreateShader`, `_GfxAddVertexLayout`, `_GfxAddVertexShader`, `_GfxAddPixelShader`, `_GfxLinkShader`, `_GfxBeginScene`, `_GfxSetRenderTarget` | **All 12 implemented inline in `eu4_metal_live.mm` / `metal_live_adapter.mm`** | **None** | Static RE + synthetic `live_host.mm` (no O/G/M differential) |
-| `_GfxClear` (`0x15ea552`) | Yes (`engine/gfx_clear.cpp`, null-color default `(0,0,0,1)` only) | **None** (`gl/backend.c:1631` refuses incremental clear!) | Integration clear image only; no G/M rendering diff |
-| `_GfxDraw` (`0x15ea789`) | **Guarded** (`engine/gfx_draw.cpp` is NOT linked into live!) | **None** | Synthetic 4×4 `engine-seam-gfx-draw` offline only |
-| `_GfxSetConstantBuffer`, `_GfxForceWireframe` | **Unpatched (`retain-original`)**; `.cpp` NOT linked into live | N/A (`retain-original`) | ~1,984 LOC offline function-diff + Ghidra emulation spent on two functions that never needed replacement |
-
-4. **Per-function Python comparators (`validation/function_compare.py`, 905 LOC) break both leanness and autonomy:**  
-   `function_compare.py` hand-codes `native_depth_state` + `compare_depth_state` (`L516-829`, ~135 LOC) and `native_set_vertex_buffers` + `compare_set_vertex_buffers` (`L598-742`, ~145 LOC) alongside the legacy 414-row `constant-buffer` corpus (`L348-495`). For stateful GPU functions (`_GfxClear`, `_GfxDraw`, `_GfxDrawIndexed`, `_GfxSetTextures`, `_GfxInitializeRenderTargetTexture`, `_GfxResolve`, `_GfxPresent`), LLDB register scraping at function exit cannot even observe GPU side effects — **rendering/checkpoint-level O/G/M image comparison** over one shared `renderer/engine/` layer feeding both `renderer/gl/` and `renderer/metal/` is required.
-5. **Unnecessary replacement of GL-free original code & accidental `OpenGL.framework` load:**  
-   - `_GfxDestroy{Blend,DepthStencil,Rasterizer}State` are 8-instruction `operator delete` wrappers marked `retain-original`, yet `eu4_metal_live.mm` patches them and caps created states at `kCreatedStateCap = 32` (`L135`). Likewise `_GfxCreate*State` and `_GfxCreateSampler` make zero GL calls; verifying whether `InitOpenGLConversionTables` is pure CPU could allow retaining all of them unmodified.
-   - `CMakeLists.txt:144-146` links `-framework OpenGL` into `libeu4-metal-live.dylib` solely to resolve the 44 `__DATA,__interpose` GL trap symbol addresses (`eu4_metal_live.mm:1715-1763`), causing `dyld` to unconditionally load `OpenGL.framework` into EU4 even while `wrapper_sdl_create_window` sets `SDL_VIDEO_EXTERNAL_CONTEXT=1` to stop SDL from loading it.
-
----
-
-## 3. Remaining Autonomy Blockers (`dsh/`, `tools/`, `validation/`)
-
-PRs #355–#357 (`A1`–`A3a`) fixed two early blockers from Stage E.3 (adding `eu4_capture` and `eu4_live_compare` to `FOREGROUND_TOOLS` in `dsh/plugin/session.js:23-27`, and adding `--live-candidate-metal` / `--live-candidate-gl` + `tools/candidate.py` so DSH can snapshot and run candidate-built dylibs). **However, three deeper structural blockers still prevent continuous unattended autonomous migration:**
-
-1. **Per-function / per-stage trusted Python oracles block autonomous progression:**  
-   - `dsh/plugin/session.js:18-20` restricts candidate commits to `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt`, `requirements.txt`, and `tools/shader_translate.py`. The agent **cannot** modify `tools/original_process.py`, `tools/trace.py`, `tools/capture.py`, or `validation/function_compare.py`.
-   - Yet `tools/original_process.py` (`1,121` LOC) hardcodes `ADMITTED_METAL_BOUNDARIES` (`L240`), `_DEFAULT_DESCRIPTORS` (`L675`), `_checkpoint_evidence` (`L708`, including a 4-digest historical blue-clear exception list), and `validation/function_compare.py` (`905` LOC) requires a bespoke Python function parser/comparator per `_Gfx*` function. Every frontier step therefore still forces a manual trusted-tool PR.
-2. **Offline shader associations block unattended shader-dependent progress (`A5`):**  
-   - `docs/plans/autonomous-reconstruction-handover.md:376` explicitly states: *"there is no maintained association builder; the historical `build_association.py` is retired... This does not block a CPU-side pilot, **but it blocks unattended progress through arbitrary shader-dependent Metal paths**."*
-   - PR #353 only pre-baked an offline association for the single loading-screen shader; as soon as EU4 advances into main-menu and map effects (`CreateEffectFromFileNew` → `BuildGLSL`), autonomous execution stops dead.
-3. **Runtime dependency on external legacy checkout `23e8b99c` violates `AGENTS.md §5`:**  
-   - `tools/live_session.py:48` inserts `binding["procedure"]` (enforced by `dsh/run.py:331` to be a clean checkout of historical commit `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`) onto `sys.path` and runs `from automation import gfx_display, launch_lease`.
-   - Furthermore, `tools/live_session.py:72-95` and `tools/original_process.py` still perform nested duplicate `settings.txt` backup/restoration, and `tools/candidate.py:22,85` rejects any non-system dynamic library dependency (`SYSTEM_DEPENDENCIES = ("/System/Library/", "/usr/lib/", "/Library/Apple/")`), which must be accounted for when linking native shader compilers (`D2`: static link `libglslang.a` + `libspirv-cross-*.a` or explicitly admit pinned libraries).
-
----
-
-## 4. The Shader Translation Architectural Dead-End
-
-`tools/shader_translate.py` (**1,303 LOC** + **597 LOC** in `tests/test_shader_translation.py`) cannot solve live EU4 shader creation:
-- **Offline subprocess pipeline:** Shells out 4 times per program (`glslangValidator` validate, `-E` preprocess, `-V` SPIR-V, `spirv-cross --msl`, bypassing `tools.process`) on disk `workload.json` directories.
-- **Wrong information boundary:** Requires both stages simultaneously, post-link GL driver reflection (`glGetActiveUniform` active array lengths, `glGetAttribLocation`), and draw-time render-target provenance (`flipped_samplers`) to statically rewrite `texture2D` calls and thread synthetic `bool <name>_flip` parameters through user helper functions (`L639-730`).
-- **Incompatible with EU4's live `BuildGLSL`:** EU4 compiles shaders stage-by-stage (`_GfxAddVertexShader`, `_GfxAddPixelShader`, `_GfxAddVertexLayout`, `_GfxLinkShader`) across dozens/hundreds of runtime `.fx`/`.fxh` permutations and expects `SShaderOpenGL` uniform/sampler locations (`+0x1c..+0x74`) at link time without OpenGL present.
-- **Brittle even offline:** Regex-based unreachable-function stripping (`L297-318`) still refuses 2 of 17 retained menu-frame programs (`prog-262`, `prog-346`, 7 draws), and `renderer/metal/backend.mm` spends **310 LOC** (`L1145-1454`) auditing SPIRV-Cross padding names (`_m<N>_pad`) to police untrusted offline JSON artifacts. Contains dead code (`_DERIVATIVE` `L79`, `_read_call` `L480-492`, `_split_arguments` `L494-507`, dead `reachable` branch `L333-337`).
-
-**Native C++ replacement (`D2`):** Linking `glslang` + `SPIRV-Cross` directly in-process (~400–600 LOC C++) at `_GfxAdd*Shader`/`_GfxLinkShader` reflects active uniforms, attributes, and samplers directly from SPIR-V to populate `SShaderOpenGL`, and replaces draw-time `flip_v` shader recompilation with a **16-bit runtime `flip_v_mask` uniform** (one bit per sampler unit `0..15`). One native translator then serves both live EU4 and offline replay.
-
----
-
-## 5. Qualification Theater & Native Host Sprawl (`validation/` 6,591 LOC)
-
-`validation/qualify.py` (**2,212 LOC**) was not updated once across PRs #351–#361 and remains disconnected from live EU4 migration:
-
-- **14 mandatory cases (`qualify.py:98-333`):**
-  - **7 of 14 (50%)** are **4×4 (16-pixel) synthetic toys** (`synthetic-gl`, `translated-geometry`, `translated-bindings`, `ordered-gl`, `ordered-metal`, `incremental-metal-lifecycle`, `engine-seam-gfx-draw`).
-  - **1 of 14 (7%)** is an emulated-original test of a 15-instruction `retain-original` CPU setter (`constant-buffer`).
-  - **5 of the 6 `original-eu4` cases** (`offscreen`, `offscreen-isolated-capture`, `offscreen-metal-translated`, `incremental-metal-draw-{x86_64,arm64}`) all execute **the exact same single draw call** (`0xed7ba9`, 864×558).
-  - **The 6th (`sprite`)** uses a handwritten Metal shader (`shaders.metal`) with an unknown original cull mode.
-  - **0 of 14** qualify any live Metal or live reconstructed-GL code (`E.3`/`A1–A4.2`).
-- **Governance & fragility overhead:**
-  - **Seatbelt theater (`288` LOC):** `validation/worker.py` (131 LOC) + `qualify.py:1243-1340` (`otool -L` closure, 98 LOC) + `tests/test_qualification.py:270-328` (59 LOC) maintain deprecated `/usr/bin/sandbox-exec` rules with private Apple IOKit names even though `docs/architecture.md` concedes agent-wide read isolation is not established and trusted/candidate code share an address space.
-  - **Self-referential file hashing & C-source scraping (`qualify.py:65-96, 664-798`):** `TYPED_FIXTURE_SOURCES` hardcodes SHA-256 hashes of sibling files `validation/lifecycle_fixture.h` and `validation/host.mm` inside `qualify.py` (redundant under `--validator-commit`), and `_extract_c_shader` parses C++ literals via `ast.literal_eval`.
-  - **CMake duplication (`qualify.py:381-398, 430-527`, 116 LOC):** Hand-rolls `clang++` commands that drift from `CMakeLists.txt`.
-  - **Host-specific pins (`qualify.py:112-113, 128-130, 145-148`):** Hardcodes `"macos_build": "26A434"` and `"Apple M5 Max"` / `"2.1 Metal - 91.7"`.
-- **7+ native test/validation binaries (`CMakeLists.txt`), violating `AGENTS.md §11`:**
-  1. `validation/host.mm` (988 LOC: **696 LOC = 70.4%** are embedded synthetic 4×4 C++ unit tests duplicating `direct_workload.mm`)
-  2. `validation/live_host.mm` (**1,728 LOC**: misplaced in `validation/`, never called by `qualify.py`)
-  3. `tests/direct_workload.mm` (**2,652 LOC**: includes a 9-fn-ptr `IncrementalAdapter` virtual dispatch violating `docs/architecture.md:195`; 0% authentic EU4)
-  4. `validation/function_host.cpp` (11 LOC + 233 LOC `function_adapters.cpp`)
-  5. `validation/trace_host.cpp` (58 LOC, built twice: release + `-debug`) + `validation/trace_fixture.cpp` (63 LOC, built twice) + `validation/trace_display.cpp` (3 LOC)
-  6. Ad-hoc runtime `clang++` compilation of `live_probe.cpp` inside `tests/test_live.py` on every test run.
-
----
-
-## 6. Latent Live Performance & Scalability Bottlenecks
-
-Even after shaders and remaining `_Gfx*` functions are unblocked, `renderer/metal/backend.mm` (4,097 LOC) and `renderer/live/` carry structural bottlenecks inherited from 1-draw offline replay:
-
-| Location | Current Behavior | Impact on Real EU4 Frames (~300+ draws/frame) |
+| Boundary | Code evidence | Limit |
 | --- | --- | --- |
-| `renderer/live/eu4_metal_live.mm:135` | Fixed `kCreatedStateCap = 32` for created state headers | **Hard fail-stop** as soon as EU4 creates >32 blend/depth/raster states |
-| `renderer/metal/backend.mm:2843-2968` | Creates and ends a **new `MTLRenderCommandEncoder` per single draw** | Severe Apple Silicon TBDR load/store tile churn (~300+ render passes/frame) |
-| `renderer/metal/backend.mm:2982-3038` | Splits combined color + depth/stencil clear into **2 render passes** | Unnecessary extra render pass per clear |
-| `renderer/metal/backend.mm:2010-2039, 2406-2425` | Allocates uncached `MTLSamplerState` and `MTLDepthStencilState` **on every draw** (while `adapter->depth_state` created in `_GfxInit` is never bound!) | Heavy per-draw driver allocation churn |
-| `renderer/metal/backend.mm:2238-2243` | Linear O(N) scan of `std::vector<Eu4MetalPipelineEntry>` comparing nested vectors | Scales poorly across hundreds of PSOs |
-| `renderer/metal/backend.mm:3844-3978` | Constructs a temporary `Eu4Workload synthetic` struct and re-runs full validation + `NSMutableData` alloc on every draw | Heavy per-draw CPU/heap overhead |
-| `renderer/live/metal_live_adapter.mm` | Linear O(N) `std::vector` scans on buffer/texture/shader handle lookups | O(N²) lookup overhead with thousands of EU4 resources |
+| Live G | [CMake targets](../../CMakeLists.txt) and [site installer](../../renderer/live/eu4_gl_live.cpp) select depth-state creation or vertex binding with a null current shader. | These are CPU effects. Neither needs a GL draw. The live target omits `renderer/gl/backend.c`. |
+| GL rendering | [`gl_prepare_incremental` and operation admission](../../renderer/gl/backend.c) require a seeded target and reject incremental clear. | The backend handles replay and direct typed tests. A live rendering substitution still needs active-context resource binding and the specific missing operation. |
+| Live M | [`eu4_live_sites`](../../renderer/live/eu4_metal_live.mm) has 24 direct `_Gfx*` replacement entries and one `_GfxAddVertexLayout` **callsite** intervention. The three state destruction guards are separate. | Only two direct entries have live G substitutions. Counting all 25 interventions as whole-function reconstructions would overstate coverage. |
+| Draw | CMake includes `gfx_draw.cpp` in the Metal host and direct workload tests. Live M guards `_GfxDraw` and `_GfxPresent`. | The [offscreen seam](../knowledge/gfx/e0a-draw-abi.md) uses slot 1. [Loading-screen observations](../status.md#a41a-authentic-frontier-research-2026-12-11) select slot 0. Transfer of the original engine's inputs into the first live draw remains open. |
 
----
+[CMake](../../CMakeLists.txt) links `eu4-metal-live` against OpenGL. The [live shim](../../renderer/live/eu4_metal_live.mm) interposes GL symbols, traps prohibited calls and supplies a scoped vendor string for one reader. A linked symbol alone establishes neither original GL rendering nor final production independence.
 
-## 7. Documentation Drift and Workspace Decay
+The [primitive setter dossier](../knowledge/gfx/buffers/_GfxSetPrimitiveType.md)
+separates static conversion evidence, observed guard entry and possible migration boundaries.
+The [live ownership findings](../knowledge/renderer/incremental_execution.md#live-ownership-and-submission-at-e251536e)
+show how a creation change can affect destruction, initialization and lifetime checks elsewhere.
 
-- **Self-contradicting & stale documentation (15+ verified contradictions on `origin/redevelopment`):**
-  - `docs/status.md` (`2,066` lines) contradicts itself on the same page: `L1879` and `L2048` still claim *"No incremental clear and no general dynamic program or target creation"* despite E.2a/E.3b/A4.1b at the top of the file; `L1970` still names Stage E.1 (`0032129b`) as the authoritative 14-case qualification instead of E.2a (`b7d1ade3`) / `951c4e45`.
-  - `README.md:254` still claims *"the ten cases in `validation/qualify.py`"* instead of 14.
-  - `docs/workload.md:204` claims *"Metal refuses [cube resources]"* (contradicting `architecture.md` and `metal/backend.mm:1753`); `L218-219` (*"RGBA8 scope"*) contradicts `L646-647` (*"RGBA8/BGRA8, RGBA16F or BC3"*); `L367, 377-382` contradict `shader_translate.py`'s actual cube/explicit-LOD/derivative support.
-  - `docs/knowledge/renderer/README.md:21` cites a withdrawn DXT5-bug finding that `compressed_textures.md` explicitly retracted; `docs/knowledge/renderer/metal.md` contradicts itself between `L103-105`/`L257-262` and `L144-166`.
-  - `docs/knowledge/gfx/README.md:11`, `_GfxSetConstantBuffer.md:35`, and `historical_coverage.md:7-8` contain broken relative links.
-- **Tracked legacy payload & template bloat:** `docs/knowledge/functions/_GfxSetConstantBuffer/pilot/observations-2026-10-18.json` (`2,707` lines, 68 KB) is still tracked in Git with zero code/test references, violating `docs/evidence.md:643` (*"never payloads"*). 80 of 92 `_Gfx*` dossiers remain identical 34-line generated scaffolds.
-- **~137 GB of untracked/ignored legacy clutter in the primary checkout:** `.local/` (134 GB, 357,613 files, un-gitignored), `results/` (1.2 GB), `analysis/` (651 MB), `artifacts/`, `fixtures/`, `oracle/`, `campaigns/`, hidden legacy `__pycache__` directories (`benchmark/`, `automation/`, `reverse_engineering/`, `reconstruction_trace/`, `tooling/`, `tests_agent/`), untracked `tests/border_loop_*`, a zero-byte stray file `./-l`, **408 local branches** (326 merged), **339 remote branches**, and **162 registered git worktrees** (76 prunable, 68 under `.local/worktrees/` consuming 11.73 GiB).
+## 3. Current limits on scientific tooling
+
+1. [DSH checkpoint policy](../../dsh/plugin/session.js) admits `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt`, `requirements.txt` and `tools/shader_translate.py`. [Tool bindings](../../dsh/plugin/tools.js) separately select the execution root. `eu4_function_compare` runs candidate `tools/function_differential.py` even though checkpointing excludes that file. `eu4_live_compare` runs from the integration checkout and `eu4_qualify` from the validator.
+   - `eu4_capture` and `eu4_trace` run integration Python modules with `privileged: true`. In `invoke`, only nonprivileged commands pass through the workspace write check and sandbox confinement. Changing just the working directory to the candidate would load candidate modules via `python -m` outside those controls. Widening checkpoints alone leaves the original modules running. Keep [operational ownership](realignment-roadmap.md#authority-within-the-envelope) with approved code while allowing candidate observation logic to change.
+2. [`evaluate_metal_acceptance`](../../tools/original_process.py) checks more than process success. It verifies initialization descriptors, expected name/RVA pairs, committed-event order, witness and image digests, and the admitted clear. `run_metal_live` writes the aggregate result into the launch receipt’s `ok` field. [Capture verification](../../tools/capture.py) repeats the evaluation. Several later guards are already listed. A continued run can reach a different listed stop without adding a comparator. New GPU work can still invalidate the current checkpoint's operation-count assumption.
+3. [`tools/trace.py`](../../tools/trace.py) already accepts register and memory selectors, but `GL_SCOPES` and `METAL_SCOPES` admit only two replacement triples each. They also determine Metal launch settings and [G installer selection](../../renderer/live/eu4_gl_live.cpp). `admit_acquisition` rechecks retained observations. `observe` also binds prepared associations to the vertex setter. `compare_retained` selects the setter comparison or falls through to the depth-state comparison. A selector change alone cannot open a new scope. [`compare_set_vertex_buffers`](../../validation/function_compare.py) checks caller, invocation, domain, pointer role and preserved inputs. Raw byte comparison alone would lose those checks. A GL name must be nonzero here while canonical Metal buffer index zero is valid.
+4. [`observe_present` and `capture_submission`](../../tools/capture/gl_interpose.mm) already observe original GL before swap and around selected submissions. Diagnostic regions can be smaller than a replayable drawable. The DSH `eu4_capture` route covers O and M. G is available through function tracing. A matched live G rendering observation still needs demonstration.
+5. [`bounded`](../../tools/live_session.py) and [`_acquire`](../../tools/capture.py) both import the external display and lease modules via `sys.path`. `_acquire` also catches `campaign_guard.CampaignRefusal`. [`dsh/run.py`](../../dsh/run.py) pins the checkout. [§14](../../AGENTS.md#14-execution-discipline) explicitly provides for that operator procedure. Importing it in the runtime creates tension with [§5](../../AGENTS.md#5-legacy-repository-policy). [D6](implementation/06-termination-and-traces.md#remove-the-legacy-runtime-dependency) must cover both imports and the launcher binding. The outer envelope protects standard and alternate GOG settings, while direct and LLDB paths also snapshot the selected file. Preserve both paths' original contents and existence when consolidating.
+
+## 4. Native DSH operation
+
+### Native goal entry and continuation
+
+**Inspected DSH `0.2.2-rc.5`.** The [launcher](../../dsh/run.py) fixes the deadline before starting DSH, registers the workspace and uses the provisioned web profile with the [EU4 overlay](../../dsh/profile/cordis.patch.yml) by default. It already prints the candidate, validator, evidence location and deadline. The [expanded summary and command](realignment-roadmap.md#one-native-dsh-goal) remain adoption work. Native `dsh-web-app/src/index.ts` can announce an authenticated URL. Keep that URL out of project logs.
+
+**Interactive.** The web preset exposes `/goal`. In `dsh-command-goal/src/index.ts`, a new objective calls `goals.create`. The response shows phase and activation. `dsh-goal/src/index.ts` persists `goal/change` events, while activation is process-local. A restored active goal may be disarmed.
+
+**Continuation.** `dsh-goal-round-driver/src/index.ts` requires an active, armed goal, checks persistence and enforces a separate round limit (default 256). Positive-numbered `user/message` events with `source.kind=goal` identify automatic rounds. Match goal ID, revision and round to subsequent work across a Git checkpoint. Neither creation nor a saved phase demonstrates continuation. The [EU4 plugin](../../dsh/plugin/session.js) calls `goals.disarm` for its owner on stop and attempts worker settlement. Its marker proves only admission closure.
+
+**Terminal events.** In `dsh-goal/src/index.ts`, the persistent `goal/change` and live `goal/changed` carry the operation. `complete`, `block` and `pause` set phases `complete`, `blocked` and `paused` and disarm. `clear` records a tombstone. A standalone disarm can emit `goal/activation-changed` with no durable phase change. The round driver can disarm on `max-tokens` or disposal. The goal tool reports a model block as `model-reported`. None of these source findings proves [first-turn admission](implementation/05-native-continuation.md) or [terminal cleanup](implementation/06-termination-and-traces.md).
+
+**Optional headless path.** `dsh-headless/src/index.ts` queues ordinary user text, waits for idle, flushes and exits. The plugin admits `create_goal`, `get_goal` and `update_goal`, but submitting a task does not itself create or arm a goal. Other programmatic interfaces remain unassessed. [One campaign](../status.md#a1-autonomous-live-execution) needed only one turn. [Another](../status.md#authentic-campaign) ended its first window before continuation was armed. Neither demonstrates the [interactive route](decision-options.md#minimum-adoption-requirements).
+
+### Retained session traces
+
+**Native DSH history is the primary behavioral record.** Retain it outside Git for every session. The launcher resolves `EU4_DSH_HOME` (default `~/.local/share/eu4-dsh`) into `DSH_HOME`. In the inspected version, `dsh-base/cordis.patch.yml` selects incremental JSONL persistence under `$DSH_HOME/sessions/`. Local files followed `<encoded-workspace>/<session-id>/session.v4.jsonl.zstd`. Use the configured location and native reader for the installed version.
+
+Inspect web history or read the compressed event stream locally with Zstandard and a JSON reader. Native `/export` provides a portable session ZIP where enabled. Markdown aids human review. The headless `--json` stream omits goal changes (`dsh-headless/src/json-stream.ts`). Neither replaces native history. Local event metadata showed goals with and without subsequent automatic rounds. It cannot certify the launch route or recovery.
+
+| Question | Existing records to correlate |
+| --- | --- |
+| What was authorized and started? | Session ID, goal, time, workspace, authorization and deadline, DSH version, profile and configuration identities, provider, model, starting commit and validator identity. Use sanitized launch facts alongside the native session. |
+| What did the agent do? | Messages, stated plans, available reasoning summaries exposed by the harness, decisions, conclusions and errors. Match `tool/call` to `tool/result` by call ID and timestamp for arguments, results and elapsed time. Inspect goal creation, continuation, pause, completion, blocking, cancellation and turn endings where recorded. |
+| What was demonstrated? | Associate investigations and O/G/M runs with their retained acquisition IDs, times, artifact digests, receipts and Git checkpoints. Follow [research references](../../dsh/README.md#scientific-tools) under `$EU4_EVIDENCE_ROOT/research/`. Receipts establish scientific scope. Agent assertions cannot establish correctness. A commit alone cannot prove binary provenance. |
+| Where did it end? | Compare checkpoint diffs, final HEAD and uncommitted changes. Record elapsed time, available token usage and reported cost, furthest execution, demonstrated correctness, limitations, final source budget and termination or interruption reason. |
+
+Use native incremental writes and flushes. Preserve recoverable history even without a final summary. Report missing traces, events, metrics and any lost tail after a crash. Never require hidden reasoning or invent costs. Treat raw logs, transcripts and exports as sensitive. Store them outside the repository. UI secret masking affects display only. Use credential references and redaction. Exclude secrets, authentication headers and unrelated environment or personal data.
+
+Reference acquisition payloads in place. Add small missing facts through existing records only after demonstrating a correlation gap. Avoid duplicate transcripts, telemetry, databases, dashboards and new retention schedules.
+
+**Two feedback loops.** Use authentic O/G/M evidence to improve renderer correctness and performance. Before changing the harness substantially, review representative traces. Compare models, tools or instructions by verified progress per unit of wall-clock time and by changes in maintained complexity. Tool intervals summed by `dsh-session-stats` can overlap. Look for repeated investigations, missed knowledge, needless replacements or approvals, tool and admission failures, excess verification, duplicated tooling, disproportionate infrastructure work and premature stops. Counts of calls, commits, replacements, deletions or guards alone cannot measure progress.
+
+## 5. Native translation has three distinct proof obligations
+
+**Source and linkage.** [`wrapper_link_shader`](../../renderer/live/eu4_metal_live.mm) matches the stage pair and attribute layout to a prepared association and stops without configured admission. [The builder is retired](../plans/autonomous-reconstruction-handover.md#a5--shader-dependent-preparation-and-expansion). [Active field markers](../knowledge/renderer/e0b-shader-discovery.md#limits-of-prepared-linkage-at-e251536e) cannot prove GL location semantics. Dynamic translation must preserve what engine readers observe, including layout, stage linkage and failure behavior. Compiler approval alone does not admit new dynamic libraries. [`dependency_closure`](../../tools/candidate.py) rejects non-system dependencies.
+
+**Executable bounds.** The [retained menu inventory](../knowledge/renderer/e0b-shader-discovery.md#retained-source-and-interface-inventory) reports 15 translated programs and 310 draws. Two programs account for seven refusals. Their declared 23-element array has only 19 captured elements and reachable accesses were insufficiently bounded. A compiler change supplies no missing values.
+
+**Orientation.** The retained pairs do not exercise orientation changes within a linked program. The proposed mask is a design option. Its presence cannot establish correct helper sampling, mixed bindings or earlier in-flight reads. The [existing translator](../../tools/shader_translate.py) also handles GLSL 1.20 compatibility, clip depth and derivative direction.
+
+## 6. What the independent gate proves
+
+[`MANDATORY`](../../validation/qualify.py) selects 14 cases. Seven synthetic cases exercise GL, translation, ordered resource continuity, incremental lifecycle and the draw seam. One emulated-original case covers 414 constant-buffer scenarios. Six use original EU4 evidence.
+
+- The [offscreen](../evidence.md#offscreen-authentic-eu4-selected-draw) and [isolated](../evidence.md#offscreen-isolated-capture-authentic-eu4-betterdisplay) acquisitions differ in provenance and RGBA/BGRA layout. Translated Metal and incremental Metal on x86-64 and arm64 reuse the isolated input through different execution paths. Counting five cases as five independent original draws would exaggerate coverage. Collapsing them to one execution would lose checks.
+- Sprite has a scoped culling assumption. Reproducing it leaves the original cull mode unknown.
+- The [lifecycle control](../../validation/qualify.py) expects `result.bgra` to be red in both normal and omitted-update runs. The intermediate `texture-updated.bgra` changes from green to blue. This is a concrete case where final color alone misses a causal error.
+- [`materialise`](../../validation/qualify.py) checks a clean candidate commit, allowlisted sources and trusted ABI equality. [`worker.compile` and `worker.run`](../../validation/worker.py) restrict the compiler and candidate processes. [Denial controls](../../tests/test_qualification.py) exercise a readable file, an out-of-scope include and interpreted execution. These protections are distinct from agent-wide visibility and the limitations of an in-process observer.
+
+The [root acceptance list](../../README.md#qualify) still describes ten cases. Use the approved validator's actual mandatory set. Its regression verdict cannot certify the live path.
+
+## 7. Performance questions for later measurement
+
+The [submission paths](../knowledge/renderer/incremental_execution.md#live-ownership-and-submission-at-e251536e)
+suggest possible encoder, allocation and lookup costs. Representative authentic
+workloads can distinguish them through CPU submission time, GPU time,
+allocation and pass counts, compilation cost and throughput. A performance
+claim needs a repeatable comparison against the faithful baseline with
+equivalent attachment effects, resource continuity and exact observations.
