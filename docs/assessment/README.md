@@ -2,7 +2,7 @@
 
 **Reviewed baseline** — `redevelopment` at `e251536e` on 2026-12-12, through PR #361.
 [PR #362](https://github.com/HagbardCel/eu4-mac-perf/pull/362) records [six operator decisions](realignment-roadmap.md#3-approved-operator-decisions-2026-12-12).
-The operator approved the [migration direction](decision-options.md#final-operator-decisions). [Temporary replacement headroom](realignment-roadmap.md#aggregate-source-allowance) remains a proposal.
+The operator approved the [migration direction](decision-options.md#final-operator-decisions). The [approved temporary overlap](realignment-roadmap.md#aggregate-source-allowance) permits up to 500 LOC during adoption and replacement. The 51,490 LOC promotion and merge ceiling stands.
 
 ## 1. Executive verdict
 

@@ -13,7 +13,7 @@
 | Output | Source and acceptance condition |
 | --- | --- |
 | Candidate and validator | Resolved candidate path, admitted branch and starting full SHA. Distinct validator path and verified full `args.validator_commit`. |
-| Envelope | Authorized minutes and the same absolute deadline rendered in UTC. Give the 51,490 maintained LOC ceiling including tests. Never add the proposed headroom. |
+| Envelope | Authorized minutes and the same absolute deadline rendered in UTC. Identify live-enabled or offline-only operation from the admitted bindings. Show the 51,490 LOC permanent ceiling including tests. Never present [temporary overlap](02-authority-and-source-budget.md#reconcile-a-checkpoint) as available permanent budget. |
 | Locations | Resolved evidence root, dedicated home actually passed as `DSH_HOME` and its native `sessions/` location for the pinned profile. Honor `EU4_DSH_HOME` and `EU4_EVIDENCE_ROOT`. Do not guess a future session ID. |
 | Operator action | Direct the operator to the URL reported by DSH, the named workspace and a fresh session. Print the linked command verbatim on one unprefixed line. No shell quoting, prompt symbol, interpolated task, credentials or bindings dump. |
 
@@ -25,6 +25,6 @@ A launch failure after printing instructions leaves no established session. Repo
 
 ## Acceptance
 
-Extend [`LauncherPathTests`](../../../tests/test_launcher.py) to capture the summary alongside the existing intercepted exec. Compare the printed fields with the actual argument vector and bindings for default and overridden homes, dynamic port zero, a fixed port and a nondefault duration. Check that the command occurs exactly once and a sentinel secret is absent. Simulate a delayed submission and compare its remaining time to the original deadline. Exercise invalid validator identity, missing profile, expired window and invalid capture bindings. Distinguish a refused launch from an expired but still visible web server.
+Extend [`LauncherPathTests`](../../../tests/test_launcher.py) at the intercepted exec. Compare resolved summary values and live or offline authority with the actual bindings. Check one verbatim command, no sentinel secret, and unchanged deadline, profile and server arguments. Reuse existing validation tests for unchanged behavior. Check elapsed time before submission in the web demonstration.
 
 During the [authorized web demonstration](05-native-continuation.md), check the server exposes the goal command and bound tools. Record the actual objective and deadline. Printed text alone establishes only the launcher behavior. Headless activation, repair and removal are outside this acceptance check.

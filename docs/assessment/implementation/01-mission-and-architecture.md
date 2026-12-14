@@ -15,6 +15,8 @@
 
 Apply [authority and budget changes](02-authority-and-source-budget.md) in the same policy adoption. Update [native integration](../../architecture.md#native-agent-integration) and the [operating guide](../../../dsh/README.md#normal-operating-mode) to reference the resulting rules. Keep [earlier milestones](../../plans/README.md#functional-milestone-graph-historical-stage-plan) as evidence and scoped acceptance history. Remove any instruction that makes their sequence a standing work order.
 
+Keep all binding rules self-contained in AGENTS.md, [architecture](../../architecture.md), [budget](../../budget.md) and the DSH operating guide. On adoption mark the assessment and plans adopted or superseded in the [assessment index](../README.md), linking the adopting revision and controlling sections. Leave the historical decisions intact. An agent should never need these plans to resolve conflicting instructions.
+
 ## Decide the intervention boundary
 
 For the encountered behavior, identify the original producer, retained readers, allocation and destruction owners, observable failure modes and actual GL dependencies. Compare retention, partial substitution and coherent replacement across the lifetime of those objects. Choose the simplest path that preserves the required effects. Count translation state, duplicate ownership, compatibility machinery and continuing verification costs. Record the deciding evidence in the existing knowledge entry or change rationale.
@@ -24,6 +26,8 @@ For the encountered behavior, identify the original producer, retained readers, 
 - Temporary GL observation and traps belong to migration. Exclusive M permits no original GL rendering, interoperability or fallback. Final production must start, render and shut down without an operational GL dependency. Separate G and diagnostics may use GL.
 
 ## Acceptance
+
+Permit exploratory M runs before corresponding G qualification. A temporary substitution must stay inside the authorized envelope, identify its limits and retirement condition and remain experimental. It can expose a dependency or advance execution. Require faithful reconstruction and applicable authentic O/G, G/M and direct O/M evidence before claiming migrated correctness. Keep independent qualification separate.
 
 Read the resulting instructions as a fresh candidate would. The rules must allow both evidence-backed retention and coherent replacement, reject delegation of a claimed G effect and reject a frame-only equivalence claim when a consequential update is unobserved. Neither dynamic compilation nor [legacy removal](06-termination-and-traces.md#remove-the-legacy-runtime-dependency) may become a prerequisite for unrelated work.
 

@@ -1,6 +1,6 @@
 # Permanent mission and realignment decisions
 
-**Operator-approved direction for adoption, except the [temporary budget proposal](#aggregate-source-allowance).** The [decision record](decision-options.md) distinguishes these amendments from the [2026-12-12 approvals](#3-approved-operator-decisions-2026-12-12). The existing instructions and running tools still need the [adoption changes](decision-options.md#minimum-adoption-requirements). This assessment starts no session.
+**Operator-approved direction for adoption, including the [temporary overlap limit](#aggregate-source-allowance).** The [decision record](decision-options.md) distinguishes these amendments from the [2026-12-12 approvals](#3-approved-operator-decisions-2026-12-12). The existing instructions and running tools still need the [adoption changes](decision-options.md#minimum-adoption-requirements). This assessment starts no session.
 
 ## 1. Permanent mission
 
@@ -18,7 +18,7 @@ During migration, [GL linkage and instrumentation](architecture-and-scope-gaps.m
 
 ### Scientific standard
 
-Authentic original EU4 execution is the primary empirical authority. Faithful GL reverse engineering and reconstruction are mandatory for every replaced function or capability, including replaced portions of mixed functions. Apply the [three comparisons](../architecture.md#reconstruction-methodology) to corresponding authentic executions.
+Authentic original EU4 execution is the primary empirical authority. Faithful GL reverse engineering and reconstruction are mandatory for every replaced function or capability, including replaced portions of mixed functions. Exploratory M execution may precede G qualification. Before claiming migrated correctness apply the [three comparisons](../architecture.md#reconstruction-methodology) to corresponding authentic executions.
 
 - **O/G** compares original EU4 with faithful reconstructed GL to detect errors in understanding or reproducing original behavior. Hybrid G may retain compatible original services. Prove compatible ownership and actual dispatch without delegating the claimed effect. Use the maintained GL backend on the active context for rendering effects. CPU effects need no artificial draw.
 - **G/M** compares established G semantics with exclusive Metal to isolate translation errors. G has independent authority only where qualified.
@@ -36,7 +36,7 @@ The agent selects observations. One experiment can cover multiple replacements i
 
 **Canonical entry after adoption.** [Provision the existing web profile](../../dsh/README.md#provision) and use [`dsh/run.py`](../../dsh/run.py) with the authorized workspace, validator and live bindings. It registers the candidate and starts the native DSH web server. The launcher sets the absolute deadline during startup. Time before submission counts against the window.
 
-Extend the startup summary to show the candidate path and starting commit, validator identity, authorized duration and deadline, 51,490 LOC ceiling, evidence root, dedicated DSH home and session-history directory. Use the actual configured paths. Print browser instructions and the following copyable line. Leave URL reporting to DSH, including with `--port 0`. Do not guess the port, parse DSH output, repeat authenticated URLs or print secrets.
+Extend the startup summary to show the candidate path and starting commit, validator identity, authorized duration, deadline, live or offline mode, 51,490 LOC permanent ceiling, evidence root, dedicated DSH home and session-history directory. Use the actual configured paths. Print browser instructions and the following copyable line. Leave URL reporting to DSH, including with `--port 0`. Do not guess the port, parse DSH output, repeat authenticated URLs or print secrets.
 
 Open the URL reported by DSH. In a fresh session in the configured candidate workspace, submit this command **once**.
 
@@ -62,15 +62,13 @@ Changing operational safeguards, the authorized window or independent verdict me
 
 ### Aggregate source allowance
 
-**Zero net growth.** The [baseline at `e251536e`](README.md#2-source-census) sets a cumulative ceiling of **51,490 maintained LOC including tests** across checkpoints, sessions and PRs, including launcher and trace work. Enforce that ceiling at every PR merge. Only measured removals fund additions. Count them once, with no reset or credit for planned retirements. The architectural target remains 29,500 LOC.
+**Zero net growth.** The [baseline at `e251536e`](README.md#2-source-census) sets the permanent ceiling at **51,490 maintained LOC including tests**. This applies across all sessions and PRs, including adoption, launcher and trace work. The architectural target remains 29,500 LOC. Only measured savings fund permanent additions. Count them once.
 
-Redistribute justified savings across scientific implementation, enabling infrastructure and tests. Prefer eliminating unnecessary enabling code. Use Git and the [existing census](../budget.md#reproducing-the-census) to report gross additions, gross removals and net change separately for each. The 200 net enabling and 500 net total LOC thresholds trigger reporting and justification for ordinary work within the ceiling. They grant no extra capacity and require no repeated authorization. Obtain prior approval for exceeding the ceiling, substantial new dependencies, new enabling subsystems or significant execution-model changes.
+**Approved temporary overlap.** When adoption or a justified replacement requires old and new implementations to coexist, the operator permits **up to 500 LOC in aggregate above the ceiling** at intermediate checkpoints (**51,990 maximum**). Identify the replacement and retirement test, track peak and outstanding excess and reconcile on retirement, normally by session close. Preserve unfinished work on interruption. Outstanding overlap carries forward without renewal. **No promotion or merge above 51,490.**
 
-**Proposed temporary headroom.** No such allowance is approved. The ceiling applies at every checkpoint until the operator explicitly approves an exception and sets its limit. The exception would permit bounded excess at intermediate candidate checkpoints only when two implementations must coexist for development and verification. This avoids unrelated deletions up front. Identify the replacement, justify the overlap, state the retirement condition and measure peak excess.
+Redistribute justified savings across scientific implementation, enabling infrastructure and tests. Use [Git and the census](implementation/02-authority-and-source-budget.md#reconcile-a-checkpoint) to report gross additions, removals and net by responsibility. The 200 net enabling and 500 net total thresholds trigger justification without repeated approval. Seek approval for exceeding authorized limits, substantial new dependencies, new enabling subsystems or significant execution-model changes.
 
-Under this proposal, retire the superseded code and reconcile on completion, normally by session close. If time expires first, preserve the incomplete work and report the outstanding excess. Block promotion and merge until reconciled. The proposal adds no permanent allowance.
-
-Count maintained work regardless of file type or location. Do not hide it in generated files or external scripts, reclassify it, compress formatting, delete useful comments or weaken coverage to meet the ceiling.
+Count maintained implementation wherever kept. Ordinary documentation, immutable evidence and inert fixtures are outside the census. Never evade it through generated files, external scripts, reclassification, formatting compression, deleting useful comments or weakening coverage.
 
 ## Implementation plans
 
@@ -86,9 +84,9 @@ These seven plans specify how to adopt and verify the [amended decisions](decisi
 | [6. Termination and traces](implementation/06-termination-and-traces.md) | D1, D6 | Exit checks distinguish admission, disarm, worker settlement, cleanup and recoverable history. Legacy removal has its own proof. |
 | [7. Autonomous migration](implementation/07-autonomous-migration.md) | D1–D6 | Authentic evidence establishes each claimed advance. The agent continues across individual results. |
 
-Adopt the rules in 1–2 together. Steps 3–4 can proceed together. Use an authorized web session to exercise them in 5–6 and separate windows only for mutually exclusive outcomes. Once these operating conditions hold, continue with 7. Dynamic shaders, legacy removal, measurement and consolidation follow actual need. None gates unrelated scientific work.
+Adopt **1–2** together as policy. Coordinate **3–4** as the minimum operational changes. Once safeguards and authorization are in place, use the first useful session and existing checks for **5–7**. Reuse the same evidence for each property it demonstrates. Dynamic shaders, legacy extraction, qualification simplification, live G rendering and optimization follow actual need. None gates unrelated work. No trace-analysis system is required.
 
-The plans describe future changes against `e251536e`. They confer no new authority, source allowance, session or acceptance result. If an implementation cannot meet a required effect, identify the specific gap, preserve the last supported result and continue other authorized work. Propose a policy change explicitly before relaxing a constraint.
+The plans describe future changes against `e251536e`. They record approved limits without activating new permissions, launching a session or establishing acceptance. If an implementation cannot meet a required effect, identify the specific gap, preserve the last supported result and continue other authorized work. Propose a policy change explicitly before relaxing a constraint.
 
 ## 3. Approved Operator Decisions (2026-12-12)
 
