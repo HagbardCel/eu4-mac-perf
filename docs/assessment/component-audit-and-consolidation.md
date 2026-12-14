@@ -12,6 +12,14 @@
 
 Apply this test to the **whole chain**, including the final consumer. The agent may consolidate or retire obsolete responsibilities and redundant regressions without permission per case. Show which continuing claims still have coverage. A historical fixture, a dedicated host or a mandatory label alone cannot justify retention. Respect the [active validator](#3-qualification-boundaries) when a change affects its corpus.
 
+### Scientific continuity
+
+**Backwards compatibility is not a project objective.** Replace obsolete interfaces outright. Update continuing consumers together and keep one current representation per responsibility. Apply this to renderer and workload representations, serialization, shader associations, replay, acquisition requests and receipts, diagnostic and qualification interfaces, launchers and agent tools. Retain an adapter only for a named continuing consumer, a necessary effect and an explicit retirement condition.
+
+Preserve useful evidence unchanged with its identity, scientific classification, provenance, conclusions, limitations and relevant producer revision and artifact identities where available. Keeping evidence creates no obligation to read every historical format in current code. Git can supply an earlier implementation for exceptional inspection if the dependencies and environment remain available.
+
+For a continuing claim, reuse the relevant observations directly, convert once into a separate artifact with recorded source and transformation, or reacquire. Retire obligations that no longer serve a claim. Verify current behavior and preserve distinct controls. Do not retain obsolete readers, CLI shapes, execution paths or tests solely for historical acceptance. A one-time conversion supplies no reason to automate future migration.
+
 ## 2. Applying the test to the baseline
 
 These findings at `e251536e` impose no preparatory work. The agent chooses priorities from observed needs, dependencies and budget pressure.
@@ -24,7 +32,7 @@ These findings at `e251536e` impose no preparatory work. The agent chooses prior
 | Prepared shader associations and hand-written shader paths | Retire manual preparation, loaders and specialized execution paths as their purpose disappears. Avoid parallel live and replay translators. | Necessary engine-facing linkage, executable bindings and omission checks survive a translator change. A scoped historical culling assumption supplies no general rule. |
 | Replay modes, fixtures and hosts | Remove duplicate setup and whole execution paths maintained solely for obsolete cases. Host count and image size are poor criteria. | A distinct architecture, causal omission, resource continuity or refusal before mutation can detect a failure that a larger final image hides. |
 | Optional headless execution | Absent a concrete independent development use, retire the [`--headless` branch and overlay](../../dsh/run.py), dedicated configuration and [tests](../../tests/test_launcher.py) together. | Preserve shared web support. Retain headless only for demonstrated utility. [Interactive adoption](architecture-and-scope-gaps.md#native-goal-entry-and-continuation) requires neither repair nor removal. |
-| Live supervision and legacy helpers | Consolidate overlapping settings handling and remove the runtime import of `23e8b99c` without waiting for a general runner rewrite. | Direct and debugger launches need the same lease, manual-game exclusion, display and focus isolation, deadlines, owned cleanup and restoration of both settings locations. Establish those effects with the historical checkout absent. |
+| Live supervision and legacy helpers | Consolidate overlapping settings handling and remove the runtime import of `23e8b99c` without waiting for a general runner rewrite. | Direct and debugger launches need the same lease, manual-game exclusion, display and focus isolation, deadlines, owned cleanup and restoration of both settings locations. Establish those effects with the historical checkout absent. Shared lock identity remains necessary while other launchers can own the installation. |
 
 ### Baseline findings
 
