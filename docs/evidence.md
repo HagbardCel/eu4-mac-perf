@@ -30,11 +30,15 @@ Candidate execution receives only the explicitly allowed `input/` directory and 
 
 `EU4_EVIDENCE_ROOT` names the external evidence root. Within it, `workloads/`,
 `import/` and `original/` are **protected evidence subtrees**: no candidate
-execution and no test output may be written into them, and qualification refuses
-output destinations there (including future descendants). Workload `input/`
-directories are the only evidence that candidate execution may read, and
-`reference/` directories are validator-only. The `qualification/` area beneath
-the root is writable results, not protected evidence.
+execution and no test or diagnostic output may be written into them, and
+qualification refuses output destinations there (including future descendants).
+Workload `input/` directories are the evidence supplied to candidate execution;
+`reference/` outputs and original observations are not supplied to candidate
+execution. The agent may inspect original observations, expected images, inputs
+and reference values diagnostically, preserving independently sourced immutable
+evidence. Inspection does not authorize selecting behavior by case identity,
+substituting expected values or writing protected evidence. The `qualification/`
+area beneath the root is writable results, not protected evidence.
 
 ### Protection scope
 
@@ -118,9 +122,12 @@ The model-facing `eu4_inspect` tool exposes both operations. A model-supplied
 reference input may also use `evidence:<relative path>`, which resolves only
 under `$EU4_EVIDENCE_ROOT/research/`, the agent-readable diagnostic class.
 `workloads/`, `import/`, `original/` and `qualification/` are not reachable
-through that form; protected qualification references remain bound to the
-trusted validator. The diagnostic class is read-only in practice: the tool path
-admits only regular existing files or directories.
+through that form. The agent may inspect protected references diagnostically
+through ordinary read-only filesystem access; extending tool-mediated access
+requires a demonstrated diagnostic need and never grants writes. Protected
+references remain independently sourced and immutable, and they are not supplied
+to candidate execution. The diagnostic class is read-only in practice: the tool
+path admits only regular existing files or directories.
 
 ## Native function observations
 

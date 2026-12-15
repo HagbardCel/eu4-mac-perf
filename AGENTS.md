@@ -6,11 +6,11 @@ The permanent architecture is defined in `docs/architecture.md`, the source budg
 
 ## 1. Objective
 
-Remove the original Europa Universalis IV executable's dependency on OpenGL through faithful, exclusive Metal execution on macOS, while preserving the original engine and graphics stack wherever compatible with Metal.
+Fully autonomously migrate authentic EU4 execution to a faithful, efficient, native Metal renderer, preserving compatible original engine functionality while minimizing the total complexity of the resulting implementation.
+
+Each authorized session pursues this mission through one interactive native DSH goal with retained session history. The operator sets the envelope. Actual execution guides the agent's choice of static and dynamic investigations, interventions, observations, implementation, consolidation and performance work. Continue across guards, reconstructions, rendering milestones, tooling fixes and completed consolidations.
 
 Metal is the production objective. Reverse engineering, faithful OpenGL reconstruction, scientific observation, differential comparison and independent qualification are instruments for achieving this objective, not independent reconstruction programmes.
-
-Continuously advance authentic EU4 execution using the current Metal implementation. Investigate encountered unsupported operations, incompatible OpenGL dependencies, execution failures and consequential divergences from the original. Implement the smallest scientifically justified correction, validate it and continue execution.
 
 Performance optimization must preserve established correctness.
 
@@ -24,22 +24,28 @@ Performance optimization must preserve established correctness.
 
 Reconstructed OpenGL is authoritative only within its independently qualified scope. Metal inherits no authority from reconstructed OpenGL outside that scope. Optimized Metal must preserve the applicable qualified faithful behavior.
 
-Production Metal must not depend on OpenGL/Metal interoperability.
+Final production Metal must start, render and shut down without an operational OpenGL dependency. Exclusive M execution must never rely on original GL rendering, fallback or interoperability. Temporary GL linkage, interception, observation and traps remain permissible migration instruments, and separate reconstructed GL and diagnostic artifacts may retain OpenGL dependencies. Removing temporary dependencies follows demonstrated need and is not a prerequisite for unrelated migration work.
 
 ### Continuous migration loop
 
 1. Execute authentic EU4 using the current exclusive Metal implementation and obtain corresponding original observations as required.
 2. Identify the earliest relevant unsupported operation, incompatible OpenGL dependency, execution failure or consequential divergence.
-3. Investigate its cause and determine the smallest necessary intervention. Prefer retaining compatible original behavior.
-4. For every original function that requires replacement, apply the mandatory reconstruction and differential procedure below.
+3. Investigate its cause and select the intervention boundary. Identify the original producer, retained readers, allocation and destruction owners, observable failure modes and actual GL dependencies. Compare retention, partial substitution and coherent replacement across the lifetime of those objects. Choose the simplest path that preserves the required effects, counting translation state, duplicate ownership, compatibility machinery and continuing verification costs. Record the deciding evidence in the existing knowledge entry or change rationale.
+4. For every original function or replaced portion of a mixed function that requires replacement, apply the mandatory reconstruction and differential procedure below.
 5. Correct the implementation, retain scoped evidence and protect established behavior through applicable regression controls and independent qualification.
 6. Resume execution and advance autonomously within the authorized resource budget.
 
 The reached execution path and observed discrepancies determine the next development task. A function inventory, historical milestone or predetermined implementation sequence does not.
 
+A GL token at an engine interface is acceptable when local conversion is simplest, but it must not impose a GL object model or state machine; a duplicate registry or general GL state machine maintained solely to preserve a setter is grounds to move the boundary. Preserve compatible scene orchestration and CPU work; reject a general GL emulator on Metal and a rewrite of compatible graphics logic. Metal owns native GPU storage and lifetime, shader translation and compilation, pipelines, submission, synchronization and render passes. Authentic execution translates and compiles shaders dynamically from live stage data without offline prepared associations.
+
+The mandatory procedure is a scientific dependency for claiming migrated correctness, not a chronological development order. Exploratory M execution may precede corresponding G qualification. A temporary substitution must stay within the authorized envelope, identify its limits and retirement condition, and remain experimental. It may expose a dependency or advance execution. Require faithful reconstruction and applicable authentic O/G, G/M and direct O/M evidence before claiming migrated correctness. Keep independent qualification separate.
+
+Dynamic shader translation during authentic execution follows its own demonstrated need and is not a prerequisite for unrelated work.
+
 ### Mandatory reconstruction and differential procedure
 
-For every original function requiring replacement:
+For every original function or replaced portion of a mixed function requiring replacement:
 
 1. Reverse-engineer the original implementation, including its applicable ABI, consequential effects, OpenGL behavior and state or resource interactions.
 2. Establish a faithful reconstructed OpenGL implementation and validate its behavior against authentic original execution (O/G).
@@ -58,21 +64,28 @@ Do not pursue comprehensive OpenGL reconstruction beyond what is necessary to su
 The three execution configurations are O (original EU4 and original OpenGL),
 G (authentic EU4 with selected reconstructed OpenGL functions) and M (authentic
 EU4 with exclusive reconstructed Metal). Live reconstructed OpenGL may use
-narrowly scoped hybrid substitution, but a replaced function must not delegate
-the behaviour it claims to have reconstructed to the original implementation,
-and compatible ownership must be demonstrated. The detailed architecture and
-outstanding infrastructure gaps are in [docs/architecture.md](docs/architecture.md) and
+narrowly scoped hybrid substitution: compatible original services may remain,
+but a replaced function or capability must not delegate the behaviour it claims
+to have reconstructed to the original implementation, and compatible ownership
+and actual dispatch must be demonstrated. Rendering effects use the maintained
+GL backend on the active context; CPU effects need no artificial draw. Each
+backend may represent state, own native storage, compile programs and schedule
+work differently while sharing recovered engine semantics and the applicable
+typed contract. Offline replay and live execution share each backend's
+implementation; typed live operations never require a serialized round trip.
+The detailed architecture and outstanding infrastructure gaps are in
+[docs/architecture.md](docs/architecture.md) and
 [docs/plans/autonomous-reconstruction-handover.md](docs/plans/autonomous-reconstruction-handover.md).
 
 ### Scientific interpretation
 
-| Differential | Purpose |
-| --- | --- |
-| O/G | Identify reverse-engineering and original-semantics reconstruction errors. |
-| G/M | Identify backend translation and Metal implementation errors. |
-| O/M | Establish ultimate equivalence against the original executable. |
+| Differential | Purpose | Positive evidence |
+| --- | --- | --- |
+| O/G | Identify reverse-engineering and original-semantics reconstruction errors. | Authentic O and actual reconstructed dispatch in G with compatible ownership and no delegation of the claimed effect. |
+| G/M | Identify backend translation and Metal implementation errors. | Established G effects and corresponding M effects under verified exclusive initialization and dispatch. |
+| O/M | Establish ultimate equivalence against the original executable. | Direct comparison of Metal against O over the same scope. |
 
-An incomparable observation is not an exact result. A synthetic pass is not authentic equivalence.
+An incomparable observation is not an exact result. A synthetic pass is not authentic equivalence. A matching final image does not establish an unobserved consequential update.
 
 ### Execution and correctness frontiers
 
@@ -144,7 +157,7 @@ The target is the implementation that would have been written had all currently 
 
 Organize code and tests exclusively by permanent functionality.
 
-Function inventories, historical milestones and implementation phases are not autonomous development backlogs; authentic execution and observed discrepancies determine the next work. The project does not require one function per PR, one capability per session, one authorization per function or a manually prescribed A4.x implementation sequence; existing restrictions on historical milestone-specific production implementations remain binding.
+Function inventories, historical milestones and implementation phases are evidence and scoped acceptance history, not autonomous development backlogs or a standing work order; authentic execution and observed discrepancies determine the next work. The project does not require one function per PR, one capability per session, one authorization per function or a manually prescribed implementation sequence.
 
 Historical milestones, campaigns, refactoring phases, experiments, PRs and investigation identifiers must not determine production module names, types, execution modes, schemas, environment variables, directory structures or test architecture.
 
@@ -154,10 +167,9 @@ A historical case identity is data, never an execution boundary.
 
 Do not select rendering behavior based on a case identifier, caller RVA, scene, experiment, expected image or historical milestone. Rendering behavior follows verified engine state, shader semantics, resource state and rendering commands.
 
-Do not maintain obsolete compatibility interfaces unless a concrete, approved consumer requires them. Any temporary compatibility mechanism must have an explicit retirement condition.
+Backwards compatibility is not a project objective. Replace obsolete internal interfaces and contracts outright, updating continuing consumers together and keeping one current representation per responsibility. Preserve historical evidence and provenance independently of old readers, formats and invocation paths. Frozen inputs are immutable evidence, not a continuing execution contract; convert them once to a separate artifact with recorded source and transformation where a continuing consumer needs them, then update continuing consumers together.
 
-Immutable evidence can justify a narrow compatibility adapter. Convert at the
-boundary into the canonical representation and share validation and execution.
+Retain a compatibility mechanism only for a named continuing consumer, a necessary functional effect and an explicit retirement condition; immutable evidence alone does not justify an adapter. Removing an obsolete capability requires no replacement. Preserve original calling conventions, object layout, resource identity and observable behavior required by retained engine code. Keep the shared host launch-lease identity while any execution path that can own the installation depends on it.
 
 Remove superseded implementations and their redundant tests when their replacement is established.
 
@@ -168,7 +180,7 @@ Maintain one canonical owner per responsibility.
 - Engine reconstruction owns recovered engine and ABI semantics.
 - The shared workload contract owns typed rendering inputs.
 - The OpenGL backend owns faithful OpenGL rendering.
-- The Metal backend owns Metal rendering.
+- The Metal backend owns Metal rendering, including native GPU storage and lifetime, shader translation and compilation, pipelines, submission, synchronization and render passes.
 - Acquisition adapters observe or translate external state.
 - Replay adapters load retained input and invoke the backends.
 - Comparison code evaluates observations.
@@ -179,9 +191,11 @@ Maintain one canonical owner per responsibility.
 
 The original EU4 graphics engine remains the owner of its compatible existing behavior. Maintained engine reconstruction owns only the recovered semantics necessary for replacement, scientific observation or integration with the maintained backends.
 
-The `_Gfx*` boundary is a preferred intervention boundary, not a mandatory replacement inventory. Direct or indirect OpenGL dependencies and demonstrated Metal incompatibilities determine the necessary replacement scope.
+The `_Gfx*` boundary is a preferred intervention boundary, not a mandatory replacement inventory. Direct or indirect OpenGL dependencies and demonstrated Metal incompatibilities determine the necessary replacement scope, including replaced portions of mixed functions.
 
-Preserve original backend-independent computation, state management, engine objects, allocation and lifetime behavior, resource orchestration and rendering orchestration wherever possible. For functions containing both backend-independent and OpenGL-dependent behavior, prefer the smallest intervention that preserves faithful behavior and removes the incompatible dependency. The burden of justification lies with replacing original functionality, not retaining it.
+Preserve compatible original backend-independent computation, state management, engine objects, allocation and lifetime behavior, resource orchestration and rendering orchestration where beneficial. For each encountered capability compare retention, partial substitution and coherent replacement using total maintained complexity, not patch size or untouched-function count. Choose the simplest path that preserves the required effects; a larger coherent replacement may eliminate duplicate state or an entire compatibility layer. A GL token at an engine interface is acceptable where local conversion is simplest, but it must not impose a GL object model or state machine. Reject general GL emulation on Metal and wholesale reconstruction of compatible graphics logic.
+
+Metal owns native GPU storage and lifetime, shader translation and compilation, pipelines, submission, synchronization and render passes. Authentic execution translates and compiles shaders dynamically from live stage data without production reliance on offline prepared associations.
 
 Do not introduce a parallel graphics stack or duplicate original engine responsibilities without demonstrated technical necessity. Do not weaken the existing canonical ownership, live/offline reuse, resource continuity or rendering-semantic invariants.
 
@@ -207,7 +221,7 @@ reconstruction scope.
 
 Maintain one OpenGL backend and one Metal backend.
 
-Offline replay and eventual live execution must share their rendering semantics and execution implementation. Context creation, presentation, resource acquisition, synchronization and observation may remain adapter-specific.
+Offline replay and live execution share each backend's rendering semantics and execution implementation. Context creation, presentation, resource acquisition, synchronization and observation may remain adapter-specific.
 
 The backend must not depend on the serialized workload format, historical evidence layout, comparison implementation or qualification policy.
 
@@ -215,7 +229,7 @@ Do not introduce a separate live renderer and offline renderer.
 
 Do not make offline replay reconstruct a fake EU4 process solely to invoke rendering logic.
 
-Do not make live execution serialize engine state to disk merely to reuse offline rendering.
+Do not make live execution serialize engine state to disk merely to reuse offline rendering. Typed live operations never require a serialized round trip.
 
 CPU function experiments and GPU rendering experiments may use different typed inputs. They should share appropriate evidence, comparison and qualification primitives rather than being forced into an unnatural universal representation.
 
@@ -265,41 +279,36 @@ The wrapper must remain thin.
 
 ## 7. Source budget
 
-The current-capability architectural target is 29,500 maintained source LOC, including tests. This is a complexity budget, not an immutable lifetime ceiling. Genuine scientific expansion may justify an approved increase after operator review.
+The architectural target is 29,500 maintained source LOC, including tests, as a complexity budget. The permanent operating ceiling is **51,490 maintained LOC including tests**, the baseline at `e251536e`. Zero net growth applies across all sessions and PRs, including adoption, launcher and trace work. Only measured savings fund permanent additions; redistribute justified savings across scientific implementation, enabling infrastructure and tests.
 
-Account separately for:
+The operator permits up to **500 LOC in aggregate temporary overlap** above that ceiling at intermediate checkpoints, for an **interim maximum of 51,990 LOC**. Overlap requires an identified replacement and retirement test, tracked peak and outstanding excess across checkpoints, sessions and PRs, and reconciliation on retirement, normally by session close. Outstanding overlap carries forward without renewal. No promotion or merge may occur above 51,490. Removing replaced code resolves the budget only; the 29,500 architectural target remains.
 
-- Scientific production code.
-- Enabling infrastructure.
-- Tests.
+Ordinary authorized development experiments may verify an intermediate replacement within this overlap; experiments that change protected integration or the validator revision require the applicable separate authorization under §§8, 10 and 12. A discovered breach must be reported and corrected before further source growth. An interrupted or unreconciled checkpoint remains recoverable and available for authorized development verification. Requests for additional overlap identify measured or estimated peak LOC, outstanding overlap, the minimum additional amount needed and its retirement condition; seek specific approval before exceeding the interim maximum and continue other authorized work.
 
-Count authored physical source lines, including comments, blank lines, native headers, executable configuration, scripts, build definitions and test hosts.
+Account separately for scientific production code, enabling infrastructure and tests. Count authored physical source lines once, including comments, blank lines, native headers, executable configuration, scripts, build definitions and test hosts. Exclude ordinary documentation, immutable evidence and inert fixture payloads. Do not hide executable code in documentation, generated files, data files, vendored project-specific code or external maintained scripts. Do not compress formatting, remove useful comments, weaken tests or sacrifice correctness to hit a number. Never evade the census through generated files, external scripts, reclassification or deleting useful comments. Corrections to census extension or responsibility filters reproduce baseline and candidate consistently, explain any difference and grant no additional capacity.
 
-Do not hide executable code in documentation, generated files, data files, vendored project-specific code or external maintained scripts to avoid counting it.
-
-Do not compress formatting, remove useful comments, weaken tests or sacrifice correctness to achieve numerical targets.
-
-Overall repository savings do not justify unnecessary growth in an individual domain.
+The agent accounts for maintained source changes and reports gross additions, removals and net by responsibility against the previous checkpoint and cumulatively against baseline. Apply the reconciliation and census rules in [docs/budget.md](docs/budget.md#approved-source-allowance-and-reconciliation). DSH preserves changed work at checkpoints without enforcing a census hook or rejecting a recovery checkpoint on an uncertain count. No promotion or merge until verified at or below 51,490.
 
 ## 8. Growth approval
 
 Any nontrivial change must identify the existing implementation or capability that it extends, consolidates or replaces.
 
-Any net enabling-infrastructure growth requires explicit justification.
+Within the operator-approved aggregate source allowance and envelope, the agent autonomously chooses scientific selectors, candidate instrumentation, diagnostic comparators, internal Metal representations, justified redistribution and removal of redundant regressions. Editing a candidate file cannot change the approved checkout used for launch or acceptance.
 
-Obtain prior operator approval for:
+Net enabling-infrastructure growth requires explicit justification. Changes over 200 net enabling LOC or 500 net total LOC, individually or cumulatively, trigger written justification within the approved allowance; they do not require repeated approval by themselves and grant no extra capacity.
+
+Obtain explicit operator approval before the affected action for:
 
 - A new maintained enabling subsystem.
 - A substantial new runtime dependency.
-- A new execution model, representation or compatibility obligation.
-- More than 200 net enabling LOC in a change.
-- More than 500 net total LOC in a change.
-- An increase to an approved domain or repository budget.
-- Cumulative growth that would exceed these thresholds even if individual changes remain below them.
+- A new or significantly changed execution model.
+- Exceeding the applicable aggregate source allowance defined in §7, including the authorized temporary overlap, or any other approved budget or envelope limit.
+- Changing host safeguards, admission authority, validator revision or identity, verdict meaning, exactness or tolerance, protected operational authority or protected acquisition or qualification observation boundaries, or materially weakening a continuing claim.
+- Any other change requiring approval under §10–§12 or §14–§15.
 
-Within an existing operator-approved aggregate source-budget envelope, a standing migration mission authorizes ordinary scientifically justified implementation decisions; per-function implementation authorization is not required. Autonomy is not unlimited maintained source growth: do not use multiple checkpoints or small changes to circumvent the cumulative thresholds, and trusted-infrastructure changes still require the approval above. This policy grants no new source-budget exception.
+The native `glslang` and `SPIRV-Cross` linkage with a runtime `flip_v_mask` has standing approval under this section; integrate it only as a demonstrated need permits. Promotion, merge and session extension remain separate operator decisions; continue independent authorized work while approval is pending.
 
-Before such work begins, document the following:
+Before work requiring approval begins, document the following:
 
 1. The concrete requirement and why it is necessary now.
 2. Existing functions or modules that could satisfy it.
@@ -358,38 +367,38 @@ Any nonzero tolerance requires explicit scientific justification, a defined scop
 
 The candidate implementation must not determine its own scientific correctness.
 
-The trusted qualifier owns mandatory case selection, input verification, reference identity, independent build, applicable observations, comparison rules and final verdict.
+The approved clean validator revision owns mandatory case selection, input verification, reference identity, independent build, applicable observations, comparison rules and final verdict.
 
 Compare all applicable captured state against the trusted input. Verify state
 restoration independently of agreement between executions and final pixels.
 
-Candidate execution receives only the required inputs and a bounded output destination.
+Candidate execution receives only the required admitted inputs and a bounded output destination. Protected expected outputs must not be supplied to it.
 
-Protected expected outputs must not be supplied to the candidate.
+The agent may inspect original observations, expected images, inputs and reference values diagnostically. Preserve original evidence independently sourced and immutable; never write protected evidence, select behavior by case identity, or substitute expected values or candidate results for missing references. Inspection rights are separate from what the validator supplies to candidate execution.
 
 Use immutable candidate commits and a reviewed source closure. Record the relevant compiler, SDK, executable, source and environment identities.
 
-Trusted validation must not execute a candidate-provided validation module, case definition or arbitrary build recipe.
-
-Do not weaken the existing practical separation between candidate execution and protected evidence.
+Trusted validation must not execute a candidate-provided validation module, case definition or arbitrary build recipe. Candidate copies of tools, validation and tests are diagnostics and are not part of the approved validator. Changing validator identity, verdict meaning, exactness or tolerance, or materially weakening a continuing claim requires explicit operator approval.
 
 Do not claim stronger isolation than has actually been established. In-process native observers do not establish protection against arbitrary malicious code sharing their address space. The qualification corpus is a regression and independent-execution reference corpus, not a demonstrated blinded holdout: the installed sandbox restricts writes, not reads, and additional agent-wide read isolation is not a completion requirement. If actual agent behaviour demonstrates inappropriate reference use or case specialization, propose a targeted response from the observed mechanism.
 
 Preserve meaningful negative controls, including actual draw omission, incorrect input, incorrect reconstructed behavior and evidence-integrity failure.
 
-Focused qualification is diagnostic. Missing mandatory evidence prevents an aggregate success.
+Focused qualification is diagnostic. Missing mandatory evidence prevents an aggregate success. Never credit an unrun case. Name the approved validator revision and corpus behind each verdict. A candidate may retire an obsolete obligation or interface without preserving its invocation or serialization; report the resulting incompatibility as an intermediate limitation.
 
 Do not implement cryptographic signing, elaborate promotion workflows or additional governance mechanisms merely because the historical repository used them.
 
 ### Validator identity
 
-Independent qualification runs from an approved, clean validator revision in a checkout distinct from the candidate. Candidate compilation and execution preserve the protected reference boundary: neither may read protected evidence. Development self-tests remain available, but they must not be described as independent qualification and must not produce an aggregate pass.
+Independent qualification runs from an approved, clean validator revision in a checkout distinct from the candidate. The approved validator controls the build, inputs, references, observations, comparison and verdict; candidate copies of tools, validation and tests are diagnostics and cannot define acceptance. Development self-tests remain available, but they must not be described as independent qualification and must not produce an aggregate pass.
 
 Do not maintain separate source implementations merely to separate trusted from candidate execution. Where possible, compile the same execution adapter from the trusted revision and link it against the candidate scientific implementation.
 
 ## 11. Test philosophy
 
 Tests protect permanent behavioral invariants, not historical implementations or individual PRs.
+
+Choose verification proportionate to the change: focused checks for local diagnostics and acquisition logic, broader checks across affected backends, ordering and lifetime for shared execution or resource semantics, applicable authentic differentials and regressions for renderer changes, affected admission/cancellation/display/cleanup/restoration controls for operational safeguards, and accuracy, consistency, links, source references and diff scope for documentation. Full independent qualification belongs at meaningful milestones or acceptance claims, not routine exploration or documentation by default. See [proportionate verification](docs/assessment/component-audit-and-consolidation.md#proportionate-verification).
 
 Maintain the smallest test implementation that establishes the required behavior.
 
@@ -406,6 +415,8 @@ Retain distinct scientific observations, negative controls, evidence tiers and m
 Do not preserve duplicate tests solely because they once detected a historical defect.
 
 Conversely, do not remove unique behavioral coverage merely to reduce LOC.
+
+The agent may consolidate or retire obsolete obligations and redundant regressions without per-case approval, preserving coverage of continuing claims. Retire a redundant control only after identifying the surviving control that detects the consequential failure; an obsolete capability needs no replacement. Review each protection by purpose: retire secrecy-only controls without recreating them, and preserve host, data, original-executable and evidence write protection. Material weakening of a continuing claim, changes to exactness or tolerance, and substantive redefinition of qualification require explicit approval. Group necessary validator updates while unrelated authorized work continues.
 
 Any net test LOC growth requires concrete justification.
 
@@ -425,11 +436,11 @@ Tests and candidate executions never write into protected evidence directories; 
 
 DSH owns model interaction, autonomous development, continuation, sessions and tool invocation. The repository supplies scientific operations and minimal integration.
 
-The permanent autonomous migration mission is defined in §1. Routine migration sessions do not require a function-specific, capability-specific or experiment-specific objective. The operator authorizes a bounded resource window; for example, "Drive the Metal migration forward for one hour" instructs the agent to execute the permanent mission for that duration under the standing scientific, architectural, source-budget and operational constraints.
+The normal autonomous model is one interactive native DSH goal per authorized session with retained native history. The operator supplies the bounded envelope and submits the standing goal once in a fresh browser session; retries, reconnects, submissions or new goals never renew the deadline. The browser route is canonical; headless execution is optional and does not replace retained history. The permanent autonomous migration mission is defined in §1. Routine migration sessions do not require a function-specific, capability-specific or experiment-specific objective; for example, "Drive the Metal migration forward for one hour" instructs the agent to execute the permanent mission for that duration under the standing scientific, architectural, source-budget and operational constraints.
 
-The agent independently selects experiments, investigates original behavior, determines necessary replacements, implements corrections, performs differential validation, records scientific knowledge and continues execution. Continue until the authorized resource budget is exhausted or a genuine blocker prevents further meaningful authorized progress. Completing one function, passing one regression test, reaching one checkpoint or completing one experimental investigation does not complete the permanent mission.
+The agent independently selects experiments, investigates original behavior, determines necessary replacements, implements corrections, performs differential validation, records scientific knowledge and continues execution. Continue across individual successes, failed experiments, guards, reconstructions, rendering milestones, tooling fixes and completed consolidations. Only envelope exhaustion, explicit operator cancellation, a genuine mission-wide blocker preventing further meaningful authorized progress, or actual completion of the permanent mission ends work normally. Report unexpected server exit, checkpoint failure, round-limit exhaustion and lost continuation as operational interruptions distinct from scientific results. Completing one function, passing one regression test, reaching one checkpoint or completing one experimental investigation does not complete the permanent mission.
 
-Use existing tools and native DSH continuation. Do not build a parallel agent framework, scheduler, supervisor, goal controller or general orchestration system. Expose the same Python operations through the CLI and native DSH tool definitions; do not maintain separate implementations.
+Use existing tools and native DSH continuation. Do not build a parallel agent framework, scheduler, supervisor, goal controller or general orchestration system. Expose the same Python operations through the CLI and native DSH tool definitions; do not maintain separate implementations. Adopting repository policy does not change running bindings or activate permissions in an existing session; new authority takes effect only through a separately approved launch or tool revision.
 
 Use Git for meaningful checkpoints and recovery. Preserve the distinction between an ordinary candidate checkpoint and an independently qualified checkpoint. Preserve cancellation and practical worker cleanup; do not claim lifecycle guarantees that have not been demonstrated.
 
@@ -439,7 +450,7 @@ Authentic live EU4 execution is an ordinary and expected scientific development 
 
 Unless the operator explicitly restricts the session, the agent must independently decide when these executions are scientifically useful. Do not request separate operator approval for individual live runs, repeated experiments, candidate rebuilds, changed scientific selectors, progression to another encountered capability or successive admitted candidate artifacts within the authorized envelope.
 
-This standing policy does not authorize starting an unrequested development session, bypassing executable admission, extending an expired session, changing trusted observation boundaries or weakening operational safeguards.
+This standing policy does not authorize starting an unrequested development session, bypassing executable admission, extending an expired session, changing protected operational safeguards or protected acquisition or qualification observation boundaries, or weakening independent verdict requirements.
 
 All live executions must use the existing admitted execution path, process ownership, display isolation, settings preservation, artifact admission, deadline and cleanup mechanisms. If the current infrastructure cannot perform an otherwise authorized live experiment, treat that as a concrete operational or scientific infrastructure limitation. Do not reinterpret it as a general requirement for the operator to authorize every live execution.
 
@@ -461,11 +472,15 @@ No new approval workflow, experiment-planning subsystem, launch counter, quota m
 
 The intended principle is scientifically economical live execution, not minimizing launches at the expense of correctness.
 
-### Permissions versus admission
+### Execution roles and authorization
 
-Autonomous decisions include when to launch EU4, which admitted configuration to execute, scientific selectors and observations, candidate rebuilds and corrections, whether another run is warranted, and which blocker to investigate next. Protected boundaries include pinned executable and observer identities, trusted validator and admission logic, artifact and resource confinement, display isolation and process ownership, session deadline and source budget, and scientific acceptance requirements.
+Three responsibilities are distinct; they do not require three software layers or duplicate implementations.
 
-Automatic per-run technical admission remains necessary. Manual per-run operator authorization does not. Do not conflate the two.
+- **Candidate scientific development** is autonomous within the authorized envelope. The agent may develop, modify, execute, consolidate, diagnose and checkpoint scientific tooling, including appropriate code under `tools/` and `validation/`, observation selectors, acquisition logic, instrumentation, comparisons, renderer code, tests and enabling tools. Label candidate diagnostics and retain provenance; candidate edits never change the approved checkout used for launch or acceptance. These changes remain subject to the current technical admission and checkpoint eligibility until the corresponding integration change is adopted.
+- **Protected operational ownership** is the minimal approved code protecting the host, user data, original executable and evidence, and controlling launch, artifact admission and provenance, lease, display and focus isolation, settings restoration, deadline, cancellation and owned-process cleanup. Candidate instrumentation may change within those bounds.
+- **Independent qualification** is controlled by the approved clean validator revision, which owns reference selection, comparison rules, acceptance criteria and verdict. Tool authorship confers no verdict authority.
+
+Autonomous decisions include when to launch EU4, which admitted configuration to execute, scientific selectors and observations, candidate rebuilds and corrections, whether another run is warranted, and which blocker to investigate next. Automatic per-run technical admission remains necessary; manual per-run operator authorization does not. Do not conflate authorization under this policy with technical admission under the currently running integration.
 
 ### Authorization envelope
 
@@ -473,9 +488,9 @@ One operator authorization establishes a bounded autonomous development session 
 
 Explicit operator approval remains required to:
 
-- change trusted infrastructure (validator revision or identity, admission or observation boundaries, process ownership, launch or sandbox policy);
-- exceed the approved aggregate source budget or introduce a new maintained enabling subsystem, execution model or other change requiring approval under §8;
-- relax a scientific acceptance criterion or introduce nonzero tolerance;
+- change host safeguards, admission authority, protected operational authority, protected acquisition or observation boundaries, process ownership, launch or sandbox policy, or evidence provenance or write controls;
+- exceed the applicable aggregate source allowance defined in §7, including the authorized temporary overlap, or any other approved budget or envelope limit, or introduce a new maintained enabling subsystem, substantial runtime dependency, or new or significantly changed execution model;
+- change the approved validator revision or identity, independent qualification observation boundaries, verdict meaning, exactness or tolerance, or materially weaken a continuing claim;
 - extend the authorized session beyond its recorded deadline;
 - perform actions outside the authorized migration mission;
 - promote or merge an accepted candidate under the existing integration policy.
@@ -516,7 +531,7 @@ Use the designated worktree. Do not modify the primary checkout, unrelated branc
 
 Use the pinned historical revision when extracting existing code.
 
-Run focused tests after implementation, then the relevant dependent tests, then the required full gate.
+Apply risk-based verification proportionate to the change. Choose checks that could reveal a consequential failure: documentation changes verify accuracy, consistency, links, source references and diff scope; local diagnostics and acquisition logic exercise affected positive and negative paths; renderer changes run applicable authentic differentials and regressions; shared execution or resource semantics broaden checks across affected backends, ordering, lifetime and intermediate state; operational safeguards exercise admission, cancellation, display isolation, cleanup and restoration; independent qualification verifies continuing claims and failure detection. Full independent qualification belongs at meaningful milestones or acceptance claims, not routine exploration or documentation by default. See [proportionate verification](docs/assessment/component-audit-and-consolidation.md#proportionate-verification).
 
 Do not replace a failed implementation with a weaker test.
 
@@ -556,7 +571,7 @@ A change is complete only when:
 
 - The intended functionality works.
 - Its scientific scope is accurately documented.
-- Relevant negative controls succeed.
+- Relevant verification and negative controls succeed.
 - Required regression coverage is preserved.
 - Unnecessary parallel implementations are absent.
 - The source budget is measured and reconciled.
@@ -575,7 +590,9 @@ The final implementation report must state:
 
 ### Autonomous session completion
 
-Establishing a scoped scientific result is a checkpoint, not completion of the permanent migration mission. Continue execution-driven development within the authorized resource budget unless a genuine blocker prevents further meaningful authorized progress.
+Establishing a scoped scientific result is a checkpoint, not completion of the permanent migration mission. Continue across individual successes, failed experiments, guards, reconstructions, rendering progress, tooling fixes and completed consolidations within the authorized envelope.
+
+Only envelope exhaustion, explicit operator cancellation, a genuine mission-wide blocker preventing further meaningful authorized progress, or actual completion of the permanent mission ends work normally. Report unexpected server exit, checkpoint failure, round-limit exhaustion and lost continuation as operational interruptions distinct from scientific results.
 
 At session termination, preserve the latest established scientific result and the current candidate state through the existing checkpoint and recovery mechanisms. Distinguish qualified results, exploratory progress and incomplete work.
 
