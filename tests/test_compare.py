@@ -336,6 +336,7 @@ class ObservationComparisonTests(unittest.TestCase):
                 actual_origin="lower_left")
 
         self.assertTrue(compare(bgra)["exact"])
+        self.assertNotIn("diagnostic", compare(bgra))
         perturbed = bytearray(bgra)
         perturbed[3] ^= 0x01
         statistics = compare(bytes(perturbed))

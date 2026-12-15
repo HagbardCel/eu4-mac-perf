@@ -43,11 +43,13 @@ class RenderingTests(unittest.TestCase):
     def test_replay_records_candidate_source_and_executed_host(self):
         binary = support.host(self, "gl")
         directory, _document = support.copy("tiny-gl", support.scratch(self))
-        report = replay("gl", directory, support.scratch(self))
+        out = support.scratch(self)
+        report = replay("gl", directory, out)
         self.assertEqual(report["source"]["workspace"], str(support.REPO_ROOT))
         self.assertRegex(report["source"].get("head") or "", r"^[0-9a-f]{40}$")
         self.assertEqual(report["host"], {"path": str(binary.resolve()),
                                           "sha256": sha256_file(binary)})
+        self.assertEqual(json.loads((out / "execution.json").read_text()), report)
 
     def test_native_observation_argument_rejects_malformed(self):
         executable = support.host(self, "gl")

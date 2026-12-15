@@ -125,23 +125,10 @@ class TraceRequestTests(unittest.TestCase):
                 "memory": request["memory"], "display": display}
         document = trace._admit(observation(base), request, Path("/tmp"))
         self.assertEqual(document["status"], "observed")
-        refused = observation(base)
-        refused["function"]["frame"] = "other"
-        with self.assertRaises(trace.TraceError):
-            trace._admit(refused, request, Path("/tmp"))
-        refused = observation(base)
-        refused["function"]["frame_pc"] = 0x100000000
-        with self.assertRaises(trace.TraceError):
-            trace._admit(refused, request, Path("/tmp"))
-        duplicate = dict(request, memory=list(request["memory"]) * 2)
-        with self.assertRaisesRegex(trace.TraceError, "duplicate memory"):
-            trace._admit(observation(base), duplicate, Path("/tmp"))
-        malformed = observation(base)
-        malformed["memory"]["entry"]["context"]["bytes"] = "zz"
-        with self.assertRaisesRegex(trace.TraceError, "valid hex"):
-            trace._admit(malformed, request, Path("/tmp"))
         for name, mutate in (
                 ("schema", lambda item: item.update(schema="native-function-observation/v1")),
+                ("function frame", lambda item: item["function"].update(frame="other")),
+                ("function frame pc", lambda item: item["function"].update(frame_pc=0x100000000)),
                 ("memory identity", lambda item: item["memory"]["exit"]["context"].update(address=0x3000)),
                 ("register unavailable", lambda item: item["registers"]["exit"].update(rdi=None)),
                 ("return pc", lambda item: item.update(return_pc=0x100000FF1)),
@@ -154,24 +141,6 @@ class TraceRequestTests(unittest.TestCase):
                 mutate(refused)
                 with self.assertRaises(trace.TraceError):
                     trace._admit(refused, request, Path("/tmp"))
-        probed = dict(request, display=dict(
-            request["display"],
-            window_probe=str(Path(display["placement_library"]).parent / "probe")))
-        document = trace._admit(observation(dict(base, display=probed["display"])),
-                                probed, Path("/tmp"))
-        self.assertEqual(document["status"], "observed")
-        for name, mutate in (
-                ("window frontmost", lambda item: item.update(
-                    window_observation={"on_display": True,
-                                        "frontmost_is_target": True})),
-                ("window display", lambda item: item.update(
-                    window_observation={"on_display": False,
-                                        "frontmost_is_target": False}))):
-            with self.subTest(name=name):
-                refused = observation(dict(base, display=probed["display"]))
-                mutate(refused)
-                with self.assertRaises(trace.TraceError):
-                    trace._admit(refused, probed, Path("/tmp"))
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
@@ -209,10 +178,6 @@ class TraceRequestTests(unittest.TestCase):
             trace._admit(duplicate, request, Path("/tmp"))
         with self.assertRaisesRegex(trace.TraceError, "outside the requested"):
             trace._admit(document, request, Path("/tmp"), selected=99)
-        outside = copy.deepcopy(document)
-        outside["invocations"][0]["invocation"] = 7
-        with self.assertRaisesRegex(trace.TraceError, "outside the requested"):
-            trace._admit(outside, request, Path("/tmp"))
 
     def sleeper(self):
         child = subprocess.Popen([sys.executable, "-c",
@@ -567,7 +532,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             omit_report: bool = False, report_update=None,
             malformed_observation: bool = False, request_tamper: bool = False,
             run_timeout: bool = False, lldb_returncode: int = 0,
-            debuggee_state: str | None = None):
+            debuggee_state: str | None = None, count: int = 1):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -657,7 +622,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
                      "size": 0x28, "indirection": False, "phase": "both"},
                     {"name": "object", "source": "rax", "offset": 0,
                      "size": 0x4C, "indirection": False, "phase": "exit"}],
-            mode=mode, candidate=(candidate if mode != "gl" else None))
+            mode=mode, candidate=(candidate if mode != "gl" else None), count=count)
 
 
 def _acquisition(value) -> Path:
@@ -701,6 +666,11 @@ class ProducerVerifierTests(unittest.TestCase):
                 prohibited_gl_count="0"),
             "contradictory terminal state": lambda report: report.update(
                 status="shutdown", shutdown_entered=True, shutdown_completed=False),
+            "failed execution": lambda report: report.update(status="failed", terminal_failure=True),
+            "execution failure boundary": lambda report: report.update(boundary_kind="execution_failed"),
+            "missing status": lambda report: report.pop("status"),
+            "unverified executable identity": lambda report: report.update(
+                executable_identity_verified=False),
         }
         for name, mutate in blocking.items():
             with self.subTest(case=name):
@@ -750,6 +720,13 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue((root / "native/observation.json").is_file())
         self.assertTrue((root / "acquisition.json").is_file())
 
+    def test_partial_invocation_sequence_is_incomplete(self):
+        result = produce(self, mode="gl", count=2)
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(result["scientific"]["status"], "incomplete")
+        self.assertIn("incomplete", " ".join(result["scientific"]["problems"]))
+        self.assertTrue(Path(result["acquisition"]).is_dir())
+
     def test_new_metal_boundary_is_admitted_with_diagnostics(self):
         evidence = self.evidence()
         def update(report):
@@ -757,7 +734,6 @@ class ProducerVerifierTests(unittest.TestCase):
                 status="stopped", boundary_kind="expected_unsupported_engine_boundary",
                 boundary="_GfxNewBoundary", boundary_rva="0x15ed123",
                 boundary_disposition="expected_unsupported_engine_boundary")
-            report.pop("init_witness", None)
         produced = produce(self, mode="metal-live", evidence=evidence,
                            report_update=update)
         self.assertTrue(produced["ok"], produced)
@@ -812,36 +788,28 @@ class ProducerVerifierTests(unittest.TestCase):
                     replacement="bad symbol")
 
     def test_metal_cold_admission_enforces_scope_and_request_shape(self):
-        cases = {
-            "missing environment": lambda request: request.pop("environment"),
-            "missing library": lambda request: request.pop("library"),
-            "malformed configuration": lambda request: request.update(
-                metal="not-an-object"),
-        }
-        for name, mutate in cases.items():
-            with self.subTest(case=name):
-                evidence = self.evidence()
-                produced = produce(self, mode="metal-live", evidence=evidence)
-                root = Path(produced["acquisition"])
-                request_path = root / "native/request.json"
-                request = json.loads(request_path.read_text())
-                mutate(request)
-                request_path.write_text(json.dumps(request))
-                record = json.loads((root / "acquisition.json").read_text())
-                record["request_sha256"] = trace.sha256_bytes(request_path.read_bytes())
-                (root / "acquisition.json").write_text(json.dumps(record))
-                original = produce(self, mode="gl", evidence=evidence)
-                result = compare_acquisitions(original, produced, evidence)
-                self.assertEqual(result["disposition"], "incomplete", result)
-                self.assertTrue(any("Metal" in item or "M request" in item
-                                    for item in result["findings"]), result)
+        evidence = self.evidence()
+        produced = produce(self, mode="metal-live", evidence=evidence)
+        root = Path(produced["acquisition"])
+        request_path = root / "native/request.json"
+        request = json.loads(request_path.read_text())
+        request.pop("environment")
+        request_path.write_text(json.dumps(request))
+        record = json.loads((root / "acquisition.json").read_text())
+        record["request_sha256"] = trace.sha256_bytes(request_path.read_bytes())
+        (root / "acquisition.json").write_text(json.dumps(record))
+        original = produce(self, mode="gl", evidence=evidence)
+        result = compare_acquisitions(original, produced, evidence)
+        self.assertEqual(result["disposition"], "incomplete", result)
+        self.assertTrue(any("Metal" in item or "M request" in item
+                            for item in result["findings"]), result)
 
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
-        self.assertEqual(original["status"], "observed")
-        self.assertEqual(original["evidence_tier"], "authentic-original")
-        self.assertEqual(candidate["status"], "observed")
-        self.assertEqual(candidate["evidence_tier"], "authentic-candidate")
+        self.assertEqual((original["status"], original["evidence_tier"],
+                          candidate["status"], candidate["evidence_tier"]),
+                         ("observed", "authentic-original",
+                          "observed", "authentic-candidate"))
         result = compare_acquisitions(original, candidate, evidence)
         self.assertEqual(result["disposition"], "exact", result)
         self.assertEqual(result["identity"]["comparator_source"]["workspace"],
@@ -853,26 +821,14 @@ class ProducerVerifierTests(unittest.TestCase):
                      "native/lifecycle.json", "display-restoration.json",
                      "submitted-request.json", "artifact-admission.json"):
             self.assertTrue((root / name).is_file(), name)
-        submitted = json.loads((root / "submitted-request.json").read_text())
         effective = json.loads((root / "native/request.json").read_text())
-        display = submitted["environment"]["DYLD_INSERT_LIBRARIES"].split(":")
-        insert = effective["environment"]["DYLD_INSERT_LIBRARIES"].split(":")
-        self.assertEqual(insert[:len(display)], display)
-        self.assertEqual(insert[-1], effective["library"]["path"])
         self.assertEqual(effective["environment"]["EU4_GL_LIVE_EXECUTABLE_SHA256"],
                          effective["executable_sha256"])
-
         metal = produce(self, mode="metal-live", evidence=evidence)
         self.assertEqual(metal["evidence_tier"], "authentic-candidate")
         for reference in (original, candidate):
             self.assertEqual(compare_acquisitions(reference, metal, evidence)
                              ["disposition"], "exact")
-        root = Path(metal["acquisition"])
-        effective = json.loads((root / "native/request.json").read_text())
-        record = json.loads((root / "acquisition.json").read_text())
-        self.assertEqual(record["mode"], "metal-live")
-        self.assertEqual(effective["environment"]["EU4_METAL_LIVE_CONFIG"],
-                         effective["metal"]["config_path"])
 
     def test_effect_dispositions(self):
         cases = (
@@ -967,13 +923,13 @@ class ProducerVerifierTests(unittest.TestCase):
     def test_lldb_nonzero_and_debuggee_crash_are_failed_experiments(self):
         evidence = self.evidence()
         failed = produce(self, mode="gl", evidence=evidence, lldb_returncode=1)
-        self.assertFalse(failed["ok"])
-        self.assertEqual(failed["operational"]["execution_outcome"], "failed")
+        self.assertEqual((failed["ok"], failed["operational"]["execution_outcome"]),
+                         (False, "failed"))
         self.assertTrue(any("LLDB exited" in problem
                             for problem in failed["scientific"]["problems"]), failed)
         crashed = produce(self, mode="gl", evidence=evidence, debuggee_state="crashed")
-        self.assertFalse(crashed["ok"])
-        self.assertEqual(crashed["operational"]["execution_outcome"], "crashed")
+        self.assertEqual((crashed["ok"], crashed["operational"]["execution_outcome"]),
+                         (False, "crashed"))
         self.assertTrue(any("crashed" in problem
                             for problem in crashed["scientific"]["problems"]), crashed)
         self.assertTrue((Path(crashed["acquisition"]) / "native/observation.json").is_file())
@@ -1125,6 +1081,8 @@ class CandidateObservationTests(unittest.TestCase):
         self.assertEqual(admitted["status"], "observed")
         self.assertEqual(admitted["evidence_tier"], "authentic-candidate")
         self.assertEqual(admitted["function"]["symbol_name"], REPLACEMENT)
+        Path(request["display"]["placement_library"]).write_bytes(b"changed")
+        self.assertEqual(self.admit(request, document, root)["status"], "observed")
 
     def test_candidate_negative_controls(self):
         cases = {

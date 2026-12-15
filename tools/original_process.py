@@ -259,7 +259,7 @@ def _probe_placement(sample: dict, pid: int | None, placed: bool) -> bool:
 
 def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stopped,
                 loaded_paths: list[str], complete, *,
-                require_placement_for_lsof: bool = True) -> bool:
+                require_placement_for_lsof: bool = True) -> tuple[bool, str]:
     """Shared window-isolation monitoring loop."""
     placed = False
     while not stopped() and game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
@@ -284,11 +284,13 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
             if receipt["loaded"]:
                 receipt["loaded_paths"] = list(loaded_paths)
         if complete(placed):
-            return True
+            return True, "complete"
         time.sleep(0.25)
-    # Never complete after cancellation; allow non-cancelled exits to inspect
-    # the final protocol report under the explicit `placed`/`loaded` state.
-    return False if stopped() else complete(placed)
+    if stopped():
+        return False, "cancelled"
+    if complete(placed):
+        return True, "complete"
+    return False, "exited" if game.poll() is not None else "deadline"
 
 
 def _verify_probe_samples(probes: list, pid: int | None, problems: list[str],
@@ -426,7 +428,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
     settings = Path(request["settings_path"])
     before = settings.read_bytes() if settings.is_file() else None
     receipt = dict(prepared, window_probes=[], settings=None, isolated=False,
-                   loaded=False, **receipt_extra)
+                   loaded=False, stopping_reason="not_started", **receipt_extra)
     complete = lambda placed: complete_fn(receipt, placed)
     stopping = False
 
@@ -447,7 +449,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
                                     stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
                                     pass_fds=lease_fds, start_new_session=True)
         receipt["pid"] = game.pid
-        done = _probe_loop(
+        done, receipt["stopping_reason"] = _probe_loop(
             game, command, receipt, deadline, stopped,
             [str(path) for path in libraries] +
             [display["placement_library"], display["isolation_library"]],
@@ -456,6 +458,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
             on_incomplete(receipt, stopped())
     except (OSError, ValueError, TimeoutError, LaunchError) as error:
         failure = str(error)
+        receipt["stopping_reason"] = "failed"
     finally:
         try:
             _settle(directory, game, settings, before, receipt, stopped, failure,
@@ -582,8 +585,14 @@ def metal_evidence_problems(report: dict) -> tuple[list[str], list[str]]:
             evidence.append(f"native Metal {key} is missing or malformed")
         elif value != 0:
             evidence.append(f"native Metal {key} is nonzero")
+    if report.get("executable_identity_verified") is not True:
+        evidence.append("native Metal executable identity was not verified")
+    if report.get("terminal_failure") is not False:
+        evidence.append("the native Metal report records a terminal failure")
     terminal: list[str] = []
     status, boundary = report.get("status"), report.get("boundary_kind")
+    if status not in ("initialized", "stopped", "shutdown"):
+        evidence.append(f"native Metal report status {status!r} is not an admitted observation state")
     if status == "shutdown" and not (report.get("shutdown_entered") is True and
                                      report.get("shutdown_completed") is True):
         terminal.append("the native Metal shutdown state is incomplete")
@@ -591,8 +600,10 @@ def metal_evidence_problems(report: dict) -> tuple[list[str], list[str]]:
                                     report.get("shutdown_entered") is True or
                                     report.get("shutdown_completed") is True):
         terminal.append("the native Metal report contains a contradictory terminal state")
-    if status == "stopped" and not isinstance(boundary, str):
-        terminal.append("the native Metal stop names no boundary")
+    if status == "stopped" and (
+            boundary != "expected_unsupported_engine_boundary" or
+            not isinstance(report.get("boundary"), str) or not report["boundary"]):
+        terminal.append("the native Metal stop is not the admitted unsupported-engine guard")
     if status in ("initialized", "stopped", "shutdown") and \
             report.get("init_succeeded") is not True:
         terminal.append(
@@ -619,8 +630,6 @@ def metal_report_observation(report: dict | None) -> tuple[dict, list[str]]:
                   if isinstance(report.get("events"), list) else None,
     }
     issues: list[str] = []
-    if report.get("executable_identity_verified") is not True:
-        issues.append("pinned executable identity verification is false")
     if report.get("init_attempted") is not True:
         issues.append("initialization attempt was not recorded")
     if report.get("init_succeeded") is not True:
@@ -688,16 +697,16 @@ def evaluate_metal_observation(prepared: dict, launch: dict,
                 scientific_status = "failed"
             elif terminal:
                 scientific_status = "incomplete"
-            elif status == "shutdown":
-                scientific_status = "shutdown"
-            elif status == "initialized":
-                scientific_status = "initialized"
-            elif boundary is not None:
-                scientific_status = "unsupported"
-            elif status == "stopped":
-                scientific_status = "stopped"
             else:
-                scientific_status = status or "unknown"
+                scientific_status = (
+                    status if status in ("shutdown", "initialized")
+                    else "unsupported" if boundary is not None else status or "unknown")
+    if launch.get("stopping_reason") in ("deadline", "exited"):
+        scientific_issues.append(
+            "the native Metal experiment stopped before completion: "
+            + str(launch["stopping_reason"]))
+        if scientific_status in ("initialized", "stopped", "shutdown", "unsupported"):
+            scientific_status = "incomplete"
     return {
         "operational": {"ok": not integrity, "problems": integrity,
                         "process_outcome": process_outcome},

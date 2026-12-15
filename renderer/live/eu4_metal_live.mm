@@ -1591,13 +1591,17 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "canonical clear admission failed", ra);
     }
+    Eu4LiveMetalReport before = {};
+    eu4_live_metal_get_report(adapter, &before);
     if (eu4_live_metal_checkpoint_readback(adapter, clear.target, "clear", reason,
                                           sizeof reason) != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "checkpoint readback failed", ra);
     }
-    @autoreleasepool {
-        record_event("checkpoint_committed", rva, "_GfxClear", "payload_verified");
+    if (!before.checkpoint_reached) {
+        @autoreleasepool {
+            record_event("checkpoint_committed", rva, "_GfxClear", "payload_verified");
+        }
     }
     (void)ra;
 }

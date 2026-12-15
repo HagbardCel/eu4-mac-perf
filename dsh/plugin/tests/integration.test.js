@@ -554,10 +554,10 @@ test('candidate integration changes persist while proposals leave instructions i
   write(h.workspace, '.build/diagnostics/result.bin', 'disposable')
   write(h.workspace, '.build/experiments/log.txt', 'disposable')
   assert.match(h.guards.at(-1)({ agent, name: 'write',
-    arguments: { file_path: path.join(h.workspace, 'docs/AGENTS.md') } }),
+    arguments: { file_path: path.join(h.workspace, 'docs/agents.md') } }),
   /ordinary documentation/)
   assert.match(h.guards.at(-1)({ agent, name: 'edit',
-    arguments: { file_path: path.join(h.workspace, 'tools/CLAUDE.local.md') } }),
+    arguments: { file_path: path.join(h.workspace, 'tools/claude.local.md') } }),
   /ordinary documentation/)
   assert.equal(h.guards.at(-1)({ agent, name: 'write',
     arguments: { file_path: path.join(h.workspace, 'docs/proposal.md') } }), undefined)
@@ -575,12 +575,12 @@ test('candidate integration changes persist while proposals leave instructions i
 
   const before = git(h.workspace, 'rev-parse', 'HEAD')
   assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'enter')
-  write(h.workspace, 'docs/AGENTS.md', 'proposed policy\n')
+  write(h.workspace, 'docs/agents.md', 'proposed policy\n')
   end(3)
   await assert.rejects(h.handlers.get('session/flush')(agent.session),
     /outside the admitted scope/)
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), before)
-  fs.rmSync(path.join(h.workspace, 'docs/AGENTS.md'))
+  fs.rmSync(path.join(h.workspace, 'docs/agents.md'))
 
   const generated = sessionHarness(t)
   const generatedAgent = agentFor(generated.workspace, generated.cancel)

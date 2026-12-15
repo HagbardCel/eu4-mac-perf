@@ -13,14 +13,14 @@ import json
 import sys
 from pathlib import Path
 
-from tools import evidence, research
+from tools import candidate as artifacts, evidence, research
 
 
 def summary(document: dict, artifact: dict) -> dict:
     """Project the admitted classification, dropping the bulky observations."""
     result = document.get("result")
     bounded = {key: document.get(key) for key in
-               ("operation", "status", "evidence_tier", "detail")}
+               ("operation", "status", "evidence_tier", "detail", "source")}
     bounded["artifact"] = artifact
     bounded["diagnostic"] = True
     if isinstance(result, dict):
@@ -44,7 +44,9 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"emulate: {exc}", file=sys.stderr)
         return 2
-    document = research.emulate(request, timeout=arguments.timeout)
+    document = {**research.emulate(request, timeout=arguments.timeout),
+                "diagnostic": True,
+                "source": artifacts.source(str(research.REPO_ROOT))}
     try:
         destination = evidence.admit_output(arguments.out.expanduser().resolve())
         destination.mkdir(parents=True, exist_ok=True)

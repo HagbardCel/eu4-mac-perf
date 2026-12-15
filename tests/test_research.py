@@ -440,7 +440,9 @@ class ResearchTests(unittest.TestCase):
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             allowed = self.root / "retained"
             self.assertEqual(invoke(allowed), 0)
-            self.assertEqual(json.loads((allowed / "query.json").read_text()), document)
+            retained = json.loads((allowed / "query.json").read_text())
+            self.assertEqual(retained.pop("source")["workspace"], str(support.REPO_ROOT))
+            self.assertEqual(retained, {**document, "diagnostic": True})
             evidence_root = self.root / "evidence"
             (evidence_root / "original").mkdir(parents=True)
             query.reset_mock()

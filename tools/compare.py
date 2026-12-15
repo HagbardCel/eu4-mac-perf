@@ -16,7 +16,10 @@ from pathlib import Path
 
 import numpy as np
 
+from tools import candidate as artifacts
 from tools.evidence import EvidenceError, verified_file
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def canonical_pixels(data: bytes, *, width: int, height: int, layout: str,
@@ -48,7 +51,6 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
                                 layout=actual_layout, origin=actual_origin)
     if np.array_equal(expected, observed):
         return {
-            "diagnostic": True,
             "pixels": int(width * height), "mismatched_pixels": 0,
             "mismatched_channels": 0, "alpha_mismatches": 0,
             "max_channel_error": 0, "mean_absolute_error": 0.0,
@@ -87,7 +89,6 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
         if len(selected_pixels) >= 8:
             break
     return {
-        "diagnostic": True,
         "pixels": int(width * height),
         "mismatched_pixels": mismatch_count,
         "mismatched_channels": int(np.count_nonzero(difference)),
@@ -356,7 +357,6 @@ def compare_observations(reference: dict, candidate: dict, *,
               else "divergent" if first_divergence is not None
               else "exact")
     return {
-        "diagnostic": True,
         "status": status,
         "exact": status == "exact",
         "correspondence": {
@@ -434,6 +434,7 @@ def main(argv: list[str] | None = None) -> int:
                 first_operation=(arguments.first_operation
                                  if arguments.first_operation is not None else 0),
                 operation_count=arguments.operation_count)
+            result.update(diagnostic=True, source=artifacts.source(str(REPO_ROOT)))
             print(json.dumps(result, indent=2, sort_keys=True))
             return {"exact": 0, "divergent": 1}.get(result["status"], 2)
         if arguments.actual is None:
@@ -451,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
             reference_origin=arguments.reference_origin or "lower_left",
             actual_layout=arguments.actual_layout or "BGRA8",
             actual_origin=arguments.actual_origin or "top_left")
+        result.update(diagnostic=True, source=artifacts.source(str(REPO_ROOT)))
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0 if result["exact"] else 1
     except (EvidenceError, OSError, ValueError) as refused:

@@ -18,8 +18,10 @@ const SHA = /^[0-9a-f]{40}$/
 const ADMITTED_TREES = ['renderer/', 'tools/', 'validation/', 'dsh/', 'tests/', 'docs/']
 const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt', '.gitignore',
   'README.md'])
-const INSTRUCTION_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'AGENTS.local.md',
-  'CLAUDE.local.md'])
+const INSTRUCTION_FILES = new Set(['agents.md', 'claude.md', 'agents.local.md',
+  'claude.local.md'])
+const instructionFile = name => typeof name === 'string' &&
+  INSTRUCTION_FILES.has(name.toLowerCase())
 const GENERATED_DIRECTORIES = new Set(['node_modules', '.build'])
 const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 
@@ -123,7 +125,7 @@ async function status(workspace) {
 function admitted(path) {
   if (!path || path.startsWith('/') || path.split('/').includes('..')) return false
   const parts = path.split('/')
-  if (INSTRUCTION_FILES.has(parts.at(-1))) return false
+  if (instructionFile(parts.at(-1))) return false
   if (parts.some(part => GENERATED_DIRECTORIES.has(part))) return false
   return ADMITTED_FILES.has(path) || ADMITTED_TREES.some(item => path.startsWith(item))
 }
@@ -132,7 +134,7 @@ function instructionWrite(exec) {
   if (exec.name !== 'write' && exec.name !== 'edit') return false
   const target = exec.arguments?.file_path
   return typeof target === 'string' &&
-    INSTRUCTION_FILES.has(target.split(/[\\/]/).at(-1))
+    instructionFile(target.split(/[\\/]/).at(-1))
 }
 
 export function confined(policy, workspace) {

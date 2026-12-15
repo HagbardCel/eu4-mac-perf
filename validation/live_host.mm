@@ -1398,6 +1398,29 @@ void control_first_engine_clear_checkpoint() {
                                   const uint32_t *, const uint32_t *)>(
             setter->wrapper)(master, 1, list, 0, nullptr, nullptr);
     };
+    auto refusal = [&](auto call, const char *message) {
+        NSDictionary *result = catch_stop(true, true, true, report_path, [&] {
+            eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                                      (__bridge void *)layer);
+            call();
+        });
+        check(result != nil &&
+                  [result[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
+                  [result[@"boundary"] isEqual:@"_GfxSetVertexBuffers"], c, message);
+    };
+    uint8_t foreign[eu4::re::gfx::kGfxVertexBufferHeaderSize] = {};
+    void *foreign_list[1] = {foreign};
+    refusal([&] { bind_vertex_buffer(foreign_list); },
+            "an unregistered Metal vertex buffer was not refused");
+    refusal([&] {
+        reinterpret_cast<void (*)(void *, int32_t, void *const *, uint32_t,
+                                  const uint32_t *, const uint32_t *)>(
+            setter->wrapper)(reinterpret_cast<void *>(0x100), 1, nullptr, 0,
+                             nullptr, nullptr);
+    }, "an unreadable engine handle was not refused");
+    eu4_live_test_set_state(true, true, true, report_path);
+    eu4_live_test_set_witness(master, &slot, init.window, adapter,
+                              (__bridge void *)layer);
     NSDictionary *report = catch_stop_current(report_path, [&] {
         check(reinterpret_cast<int (*)(void *)>(begin->wrapper)(master) == 1,
               c, "default blend apply failed");
@@ -1420,9 +1443,10 @@ void control_first_engine_clear_checkpoint() {
     });
     check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
               [report[@"checkpoint_reached"] boolValue] &&
+              [report[@"ops_executed"] longLongValue] == 1 &&
               [report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
               [report[@"boundary"] isEqual:@"_GfxSetPrimitiveType"],
-          c, "the clear did not continue to the next guarded boundary");
+          c, "the clear did not continue to the next guarded boundary with ordered ops");
     NSString *image_name = report[@"checkpoint_image"];
     check([image_name isKindOfClass:NSString.class], c,
           "checkpoint image was not retained");
@@ -1432,6 +1456,10 @@ void control_first_engine_clear_checkpoint() {
         check(image.length == 8u * 4u * 4u &&
                   [report[@"checkpoint_image_sha256"] isKindOfClass:NSString.class],
               c, "checkpoint payload is missing");
+        std::string digest = digest_file(std::filesystem::path([image_path UTF8String]));
+        check([report[@"checkpoint_image_sha256"] isEqual:
+                  [NSString stringWithUTF8String:digest.c_str()]],
+              c, "checkpoint image digest does not match the retained payload");
         if (image.length == 128) {
             const uint8_t *pixels = static_cast<const uint8_t *>(image.bytes);
             bool uniform = true;

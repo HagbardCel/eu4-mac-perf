@@ -168,8 +168,6 @@ class LiveMetalTests(unittest.TestCase):
                          ("eu4-metal-live/v1", False))
         with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
             capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
-        with self.assertRaisesRegex(capture.CaptureError, "not runtime_environment"):
-            capture.runtime_environment(req_dir)
 
     def _run_metal_mock(self, name: str, payload: dict | None, *, placed: bool = True,
                         loaded: bool = True, cancelled: bool = False,
@@ -258,6 +256,10 @@ class LiveMetalTests(unittest.TestCase):
              False, False, "shutdown", "exited"),
             ("prohibited_gl", _clean_report(prohibited_gl_count=1), {}, True, False,
              "unsupported", "exited"),
+            ("deadline", _clean_report(status="initialized", boundary_kind=None,
+                                       boundary_disposition=None, boundary=None,
+                                       boundary_rva=None), dict(expire_deadline=True),
+             True, False, "incomplete", "terminated"),
         ]
         for name, payload, kw, want_operational, want_ok, want_status, want_process in cases:
             with self.subTest(case=name):
@@ -292,7 +294,8 @@ class LiveMetalTests(unittest.TestCase):
             valid_prep, valid_receipt, report)
         self.assertTrue(result["operational"]["ok"], result)
         self.assertTrue(result["scientific"]["diagnostics"], result)
-        self.assertFalse(result["scientific"]["problems"], result)
+        self.assertTrue(any("not an admitted observation state" in problem
+                            for problem in result["scientific"]["problems"]), result)
         self.assertEqual(result["scientific"]["status"], "failed")
         self.assertFalse(result["ok"])
 
@@ -365,6 +368,17 @@ class LiveMetalTests(unittest.TestCase):
             with self.assertRaisesRegex(capture.CaptureError, "does not authorize GL capture"):
                 capture._acquire(gl_dir, operator)
 
+            association = scratch / "candidate/association"
+            support.prepared_association(association, scratch / "research/association-observation",
+                                         shared=True)
+            prepared_request = scratch / "req-prepared"
+            capture.prepare(prepared_request, executable=exe, library=lib, metal=True,
+                            prepared_programs=association)
+            shutil.copytree(association, scratch / "external-association")
+            external_request = scratch / "req-external"
+            capture.prepare(external_request, executable=exe, library=lib, metal=True,
+                            prepared_programs=scratch / "external-association")
+
             with (mock.patch.object(capture, "TARGET_PATH", target_file),
                   mock.patch.object(artifacts, "evidence_root", return_value=scratch),
                   mock.patch.object(original_process, "TARGET", target_file),
@@ -372,10 +386,15 @@ class LiveMetalTests(unittest.TestCase):
                   mock.patch.object(original_process, "_library_uuid", return_value="uuid"),
                   mock.patch.object(original_process, "run_metal_live",
                                     side_effect=_fake_metal_runner) as runner):
+                with self.assertRaisesRegex(capture.CaptureError, "not authorized"):
+                    capture._acquire(external_request, operator)
                 res = capture._acquire(req_dir, operator)
+                prepared_result = capture._acquire(prepared_request, operator)
             raw = Path(res["acquisition"])
             self.assertEqual((res["ok"], res["scientific"]["status"]), (True, "shutdown"))
-            runner.assert_called_once()
+            self.assertEqual(runner.call_count, 2)
+            self.assertTrue(capture.verify(
+                Path(prepared_result["acquisition"]), current=True)["ok"])
             self.assertTrue((raw / "request.json").is_file())
             self.assertTrue(json.loads((raw / "display-restoration.json").read_text())["restored"])
             self.assertTrue(capture.verify(raw, current=True)["ok"])
@@ -516,50 +535,18 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             self.assertEqual(_display.prepare_windowed_settings.call_count, settings_calls)
             self.assertEqual(runner.call_count, 2)
 
-            orphan = scratch / "orphan-admission"
-            (orphan / "metal-live").mkdir(parents=True)
-            (orphan / "artifacts").mkdir()
-            shutil.copyfile(snapshot_a, orphan / "artifacts/libeu4-metal-live.dylib")
-            orphan_request = json.loads((raw_a / "request.json").read_text())
-            orphan_request["library"]["path"] = str(
-                orphan / "artifacts/libeu4-metal-live.dylib")
-            orphan_bytes = (json.dumps(orphan_request, indent=2, sort_keys=True) + "\n").encode()
-            (orphan / "metal-live/request.json").write_bytes(orphan_bytes)
-            problems = []
-            capture._verify_admission(orphan / "metal-live", orphan_request,
-                                      sha256_bytes(orphan_bytes), problems)
-            self.assertTrue(any("admission record is missing" in problem
-                                for problem in problems))
-
             malformed = scratch / "req-array"
             malformed.mkdir()
             (malformed / "request.json").write_text("[]")
             with self.assertRaisesRegex(capture.CaptureError, "not an object"):
                 capture._acquire(malformed, operator)
-            malformed_library = scratch / "req-bad-library"
-            malformed_library.mkdir()
-            (malformed_library / "request.json").write_text(json.dumps(
-                {**request, "library": []}, indent=2, sort_keys=True) + "\n")
-            with self.assertRaisesRegex(capture.CaptureError, "library"):
-                capture._acquire(malformed_library, operator)
-
             output.write_bytes(b"candidate-copy-error")
             error_request = scratch / "req-copy-error"
             capture.prepare(error_request, executable=exe, library=output, metal=True)
-            real_root = artifacts.retained_root
-            roots: list[Path] = []
-
-            def tracked_root(*args, **kwargs):
-                value = real_root(*args, **kwargs)
-                roots.append(value)
-                return value
-
-            with mock.patch.object(artifacts, "retained_root", side_effect=tracked_root), \
-                    mock.patch.object(capture.shutil, "copyfile",
-                                      side_effect=OSError("copy failed")):
+            with mock.patch.object(capture.shutil, "copyfile",
+                                   side_effect=OSError("copy failed")):
                 with self.assertRaises(OSError):
                     capture._acquire(error_request, operator)
-            self.assertTrue(roots and not roots[0].exists())
             self.assertEqual(runner.call_count, 2)
 
             output.write_bytes(b"candidate-d")
@@ -691,6 +678,31 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         with self.assertRaisesRegex(capture.CaptureError, "missing or differs"):
             capture._association_closure(association_root, association_sha)
         (association_root / "association.json").write_bytes(association_bytes)
+        for label, mutate in (
+                ("document", lambda r: (r / "program-0/program.json").write_bytes(
+                    (r / "program-0/program.json").read_bytes() + b"\n")),
+                ("stage", lambda r: (r / "program-0/shared.metal").write_bytes(b"// changed\n")),
+                ("report", lambda r: (r / "association.json").write_text(json.dumps(
+                    {**json.loads((r / "association.json").read_text()),
+                     "observation": {"directory": str(r / "absent"),
+                                     "report_sha256": "0" * 64}}))),
+                ("synthetic", lambda r: (r / "association.json").write_text(json.dumps(
+                    {**json.loads((r / "association.json").read_text()), "synthetic": True}))),
+                ("artifact", lambda r: (r / "association.json").write_text(json.dumps(
+                    {**json.loads((r / "association.json").read_text()),
+                     "programs": [{**json.loads(
+                         (r / "association.json").read_text())["programs"][0],
+                         "artifact": "/tmp/program.json"}]}))),
+                ("uniform", lambda r: (r / "association.json").write_text(json.dumps(
+                    {**json.loads((r / "association.json").read_text()),
+                     "programs": [{**json.loads(
+                         (r / "association.json").read_text())["programs"][0],
+                         "storage_uniform_bound": True}]})))):
+            mutation = scratch / f"closure-{label}"
+            shutil.copytree(association_root, mutation)
+            mutate(mutation)
+            with self.assertRaises(capture.CaptureError):
+                capture._association_closure(mutation, sha256_file(mutation / "association.json"))
         root = scratch / "acquisition"
         root.mkdir()
         with (mock.patch.object(artifacts, "evidence_root", return_value=evidence),

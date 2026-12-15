@@ -31,6 +31,7 @@ SCRIPT = Path(__file__).resolve().parent / "trace/function_trace.py"
 DEFAULT_REGISTERS = ("rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "rbp",
                      "rsp", "rip")
 MODES = ("gl", "gl-live", "metal-live")
+FAILED_OUTCOMES = ("failed", "timed_out", "interrupted", "launch_failed", "crashed")
 CANDIDATE_ROLES = {"gl-live": "gl", "metal-live": "metal"}
 MAX_REGISTERS = 32
 MAX_SELECTORS = 32
@@ -81,25 +82,14 @@ def _memory_spec(value: str) -> dict:
         if phase != "exit":
             raise argparse.ArgumentTypeError("memory selector phase must be @exit")
     parts = selector.split(":")
-    if len(parts) not in (3, 4) or not name:
+    if len(parts) not in (3, 4) or not name or (len(parts) == 4 and parts[3] != "indirect"):
         raise argparse.ArgumentTypeError("memory selector must be name=source:offset:size[:indirect]")
-    if not SELECTOR_NAME.fullmatch(name) or not REGISTER_NAME.fullmatch(parts[0]):
-        raise argparse.ArgumentTypeError("memory selector name or source register is invalid")
     try:
-        offset = int(parts[1], 0)
-        size = int(parts[2], 0)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError(f"invalid memory selector: {error}") from error
-    if not -(1 << 31) <= offset < (1 << 31):
-        raise argparse.ArgumentTypeError("memory selector offset is outside the signed 32-bit domain")
-    if not 1 <= size <= 0x100000:
-        raise argparse.ArgumentTypeError("memory selector size is outside 1..0x100000")
-    if len(parts) == 4 and parts[3] != "indirect":
-        raise argparse.ArgumentTypeError("memory selector suffix must be indirect")
-    return _memory_selector({"name": name, "source": parts[0], "offset": offset,
-                             "size": size,
-                             "indirection": len(parts) == 4 and parts[3] == "indirect",
-                             "phase": phase}, set())
+        return _memory_selector({"name": name, "source": parts[0],
+                                 "offset": int(parts[1], 0), "size": int(parts[2], 0),
+                                 "indirection": len(parts) == 4, "phase": phase}, set())
+    except (ValueError, TraceError) as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 
 
 def _hex_rva(value: str) -> str:
@@ -419,9 +409,7 @@ def _public_summary(report: dict, root: Path, mode: str,
     raw = report.get("observation") if isinstance(report.get("observation"), dict) else {}
     observed = admitted or raw
     status = observed.get("status") if observed else "missing"
-    if report["scientific"].get("status") in (
-            "failed", "timed_out", "interrupted", "launch_failed", "crashed",
-            "unestablished"):
+    if report["scientific"].get("status") in FAILED_OUTCOMES + ("unestablished",):
         status = report["scientific"]["status"]
     result = {
         "ok": report["ok"], "mode": report.get("mode", mode), "status": status,
@@ -831,10 +819,15 @@ def acquisition_report(directory: Path | str) -> dict:
             status = observation.get("status")
         else:
             status = "missing"
-        if execution_outcome in ("failed", "timed_out", "interrupted",
-                                 "launch_failed", "crashed") and \
-                status in ("observed", "captured"):
-            status = execution_outcome
+        incomplete = (admitted is not None and
+                      admitted.get("admission", {}).get("complete") is not True)
+        if incomplete:
+            scientific.append("the retained invocation sequence is incomplete")
+        if execution_outcome in FAILED_OUTCOMES:
+            if status in ("observed", "captured"):
+                status = execution_outcome
+        elif incomplete:
+            status = "incomplete"
         result["scientific"]["status"] = status
     except (TraceError, ValueError, TypeError, KeyError, AttributeError,
             IndexError, OSError) as error:
@@ -1043,12 +1036,10 @@ def _admit_display(record: dict, request: dict) -> None:
     loaded = record.get("loaded_libraries")
     if not isinstance(loaded, dict):
         raise TraceError("the trace did not observe the loaded isolation libraries")
-    for role, expected, digest, uuid in (
+    for role, expected, uuid in (
             ("placement", display.get("placement_library"),
-             display.get("placement_library_sha256"),
              display.get("placement_library_uuid")),
             ("isolation", display.get("isolation_library"),
-             display.get("isolation_library_sha256"),
              display.get("isolation_library_uuid"))):
         library = loaded.get(role)
         if (not isinstance(library, dict) or library.get("valid") is not True or
@@ -1058,14 +1049,6 @@ def _admit_display(record: dict, request: dict) -> None:
         if uuid is not None and library["uuid"] != uuid:
             raise TraceError(
                 f"the loaded {role} library UUID does not match the approved library")
-        try:
-            observed_digest = sha256_file(Path(library["path"]))
-        except OSError:
-            raise TraceError(
-                f"the loaded {role} library cannot be re-identified") from None
-        if digest is not None and observed_digest != digest:
-            raise TraceError(
-                f"the loaded {role} library does not match the supplied library")
     if display.get("window_probe") is not None:
         window = record.get("window_observation")
         if not isinstance(window, dict):

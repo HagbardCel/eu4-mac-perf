@@ -907,6 +907,19 @@ Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
                                "the checkpoint target is not the default target");
     }
+    if (adapter->report.checkpoint_reached) {
+        if (adapter->command == nil) return EU4_OK;
+        id<MTLCommandBuffer> pending = adapter->command;
+        adapter->command = nil;
+        [pending commit];
+        [pending waitUntilCompleted];
+        if (pending.status == MTLCommandBufferStatusError) {
+            adapter->report.terminal_failure = true;
+            return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                                   "the Metal command buffer failed");
+        }
+        return EU4_OK;
+    }
     char name[64];
     std::snprintf(name, sizeof name, "checkpoint-%s.bgra", label);
     char digest[65] = {0};

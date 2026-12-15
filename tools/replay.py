@@ -99,6 +99,8 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     report["stderr"] = completed.stderr.strip()
     report["ok"] = completed.returncode == 0 and report.get("execution") == "completed"
     report.update(provenance)
+    if report_path.is_file():
+        report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
 
 

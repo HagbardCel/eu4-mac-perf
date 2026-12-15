@@ -563,7 +563,7 @@ def native_depth_state(observation: dict, request: dict) -> dict:
 
 def _disposition(findings: list[str], kind: str,
                  excluded: tuple[int, ...] = DEPTH_STATE_UNWRITTEN) -> dict:
-    return {"diagnostic": True, "disposition": kind, "findings": findings,
+    return {"disposition": kind, "findings": findings,
             "excluded_offsets": [hex(offset) for offset in excluded]}
 
 
@@ -893,6 +893,8 @@ def main(argv: list[str] | None = None) -> int:
         destination = admit_output(arguments.out)
         destination.mkdir(parents=True, exist_ok=True)
         result = compare_retained(arguments.reference, arguments.candidate)
+        result = {**result, "diagnostic": True,
+                  "source": artifacts.source(str(REPO_ROOT))}
     except (OSError, ValueError, ObservationError) as error:
         print(json.dumps({"disposition": "error", "findings": [str(error)]},
                          indent=2, sort_keys=True))

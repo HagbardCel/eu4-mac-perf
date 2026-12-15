@@ -904,7 +904,8 @@ def translate_program(vertex: bytes, fragment: bytes,
                       output: Path, compilers: dict[str, str] | None = None,
                       uniforms: dict[str, Uniform] | None = None,
                       flipped_samplers: set[str] | None = None,
-                      attribute_components: dict[str, int] | None = None) -> dict:
+                      attribute_components: dict[str, int] | None = None,
+                      source_context: dict | None = None) -> dict:
     """Translate one program; `uniforms` carries captured metadata only."""
     output = admit_output(output)
     stages = (("vertex", "vert", "vertex_main", vertex),
@@ -1051,7 +1052,7 @@ def translate_program(vertex: bytes, fragment: bytes,
         "stages": {},
         "tools": tools,
         "commands": [],
-        "source": artifacts.source(str(REPO_ROOT)),
+        "source": source_context or artifacts.source(str(REPO_ROOT)),
     }
     for stage, suffix, entry_point, source in stages:
         records = vertex_records if stage == "vertex" else fragment_records
@@ -1257,6 +1258,7 @@ def _prepare(arguments: argparse.Namespace) -> dict:
                  "spirv-cross": arguments.spirv_cross}
     destination = admit_output(destination)
     destination.mkdir(parents=True, exist_ok=True)
+    source_context = artifacts.source(str(REPO_ROOT))
     entries = []
     for index, program in enumerate(programs):
         interface = _program_interface(view, by_program[index])
@@ -1271,11 +1273,12 @@ def _prepare(arguments: argparse.Namespace) -> dict:
             {name: location for name, (location, _width) in attributes.items()},
             samplers, artifact, compilers, uniforms, flipped,
             attribute_components={name: width
-                                  for name, (_location, width) in attributes.items()})
+                                  for name, (_location, width) in attributes.items()},
+            source_context=source_context)
         entries.append({"program": index,
                         "artifact": f"program-{index}/program.json"})
     index_document = {"format_version": 1, "programs": entries,
-                      "source": artifacts.source(str(REPO_ROOT))}
+                      "source": source_context}
     (destination / "program.json").write_text(
         json.dumps(index_document, indent=2, sort_keys=True) + "\n")
     return index_document
