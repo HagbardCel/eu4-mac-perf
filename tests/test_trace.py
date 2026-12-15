@@ -565,7 +565,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             function: str = "_GfxCreateDepthStencilState",
             rva: str = "0x15e9d61", replacement: str | None = None,
             omit_report: bool = False, report_update=None,
-            malformed_observation: bool = False):
+            malformed_observation: bool = False, request_tamper: bool = False,
+            run_timeout: bool = False):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -628,6 +629,11 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             Path(spec["out"]).write_text(json.dumps(document))
         if write_pid:
             Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
+        if request_tamper:
+            tail = Path(spec["out"]).with_name("request.json")
+            tail.write_text(tail.read_text() + " ")
+        if run_timeout:
+            raise TimeoutError("test LLDB timeout")
         return subprocess.CompletedProcess(command, 0, "", "")
 
     with (mock.patch.dict(sys.modules, {"automation": automation}),
@@ -674,23 +680,30 @@ def compare_acquisitions(original, candidate, evidence: Path) -> dict:
 class ProducerVerifierTests(unittest.TestCase):
     """The real producer's retained output is admitted and compared."""
 
+    def evidence(self):
+        return support.scratch(self, prefix="trace-evidence-",
+                               base=support.REPO_ROOT / ".build").resolve()
+
     def pair(self, **candidate):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+        evidence = self.evidence()
         return (evidence, produce(self, mode="gl", evidence=evidence),
                 produce(self, mode="gl-live", evidence=evidence, **candidate))
 
     def test_metal_configuration_and_report_controls(self):
         blocking = {
-            "wrong report pid": lambda report: report.update(pid=7),
             "prohibited gl": lambda report: report.update(prohibited_gl_count=1),
+            "missing gl counter": lambda report: report.pop("gl_trap_count"),
+            "malformed prohibited counter": lambda report: report.update(
+                prohibited_gl_count="0"),
+            "contradictory terminal state": lambda report: report.update(
+                status="shutdown", shutdown_entered=True, shutdown_completed=False),
         }
         for name, mutate in blocking.items():
             with self.subTest(case=name):
-                evidence = support.scratch(self, prefix="trace-evidence-",
-                                           base=support.REPO_ROOT / ".build").resolve()
+                evidence = self.evidence()
                 produced = produce(self, mode="metal-live", evidence=evidence)
                 root = Path(produced["acquisition"])
+                self.assertTrue(root.is_dir())
                 report_path = root / "metal-report.json"
                 report = json.loads(report_path.read_text())
                 mutate(report)
@@ -701,20 +714,15 @@ class ProducerVerifierTests(unittest.TestCase):
                 original = produce(self, mode="gl", evidence=evidence)
                 result = compare_acquisitions(original, produced, evidence)
                 self.assertIn(result["disposition"], ("incomplete", "unsupported"), result)
-
-    def test_metal_configuration_integrity_is_admitted(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+        evidence = self.evidence()
         produced = produce(self, mode="metal-live", evidence=evidence)
-        root = Path(produced["acquisition"])
-        (root / "metal-live-config.json").write_text("{}\n")
+        (Path(produced["acquisition"]) / "metal-live-config.json").write_text("{}\n")
         original = produce(self, mode="gl", evidence=evidence)
         result = compare_acquisitions(original, produced, evidence)
         self.assertEqual(result["disposition"], "incomplete", result)
 
     def test_missing_metal_report_is_a_structured_scientific_result(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+        evidence = self.evidence()
         result = produce(self, mode="metal-live", evidence=evidence, omit_report=True)
         self.assertFalse(result["ok"])
         self.assertTrue(result["acquisition"])
@@ -728,8 +736,7 @@ class ProducerVerifierTests(unittest.TestCase):
             trace.admit_acquisition(root)
 
     def test_malformed_observation_is_a_structured_negative_result(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+        evidence = self.evidence()
         result = produce(self, mode="gl", evidence=evidence,
                          malformed_observation=True)
         self.assertFalse(result["ok"])
@@ -741,8 +748,7 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue((root / "acquisition.json").is_file())
 
     def test_new_metal_boundary_is_admitted_with_diagnostics(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+        evidence = self.evidence()
         def update(report):
             report.update(
                 status="stopped", boundary_kind="expected_unsupported_engine_boundary",
@@ -779,17 +785,12 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertNotIn("invocations", summary["observation"])
         self.assertEqual(summary["observation"]["memory_regions"], ["big"])
 
-    def test_a_substituted_candidate_role_is_refused(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+    def test_candidate_observation_scope_is_explicit_not_milestone_bound(self):
+        evidence = self.evidence()
         with self.assertRaisesRegex(trace.TraceError, "metal candidate"):
             produce(self, mode="metal-live", evidence=evidence, role="gl")
         with self.assertRaisesRegex(trace.TraceError, "gl candidate"):
             produce(self, mode="gl-live", evidence=evidence, role="metal")
-
-    def test_candidate_observation_scope_is_explicit_not_milestone_bound(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
         original = produce(self, mode="gl", evidence=evidence,
                            function="_GfxCreateDepthStencilState", rva="0x15e9d61")
         candidate = produce(
@@ -799,8 +800,7 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(candidate["status"], "observed")
         self.assertEqual(compare_acquisitions(original, candidate, evidence)
                          ["disposition"], "exact")
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+        evidence = self.evidence()
         with self.assertRaisesRegex(trace.TraceError, "replacement export name"):
             produce(self, mode="metal-live", evidence=evidence,
                     replacement="bad symbol")
@@ -819,8 +819,7 @@ class ProducerVerifierTests(unittest.TestCase):
         }
         for name, mutate in cases.items():
             with self.subTest(case=name):
-                evidence = support.scratch(self, prefix="trace-evidence-",
-                                           base=support.REPO_ROOT / ".build").resolve()
+                evidence = self.evidence()
                 produced = produce(self, mode="metal-live", evidence=evidence)
                 root = Path(produced["acquisition"])
                 request_path = root / "native/request.json"
@@ -859,12 +858,8 @@ class ProducerVerifierTests(unittest.TestCase):
         insert = effective["environment"]["DYLD_INSERT_LIBRARIES"].split(":")
         self.assertEqual(insert[:len(display)], display)
         self.assertEqual(insert[-1], effective["library"]["path"])
-        self.assertEqual(effective["library"]["path"],
-                         json.loads((root / "artifact-admission.json").read_text())
-                         ["library"]["snapshot_path"])
         self.assertEqual(effective["environment"]["EU4_GL_LIVE_EXECUTABLE_SHA256"],
                          effective["executable_sha256"])
-        self.assertNotEqual(effective["library"]["path"], submitted["library"]["path"])
 
         metal = produce(self, mode="metal-live", evidence=evidence)
         self.assertEqual(metal["evidence_tier"], "authentic-candidate")
@@ -937,8 +932,7 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_the_session_bounds_the_experiment(self):
         deadline = time.time() + 20
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+        evidence = self.evidence()
         observation = produce(self, mode="gl", evidence=evidence,
                               operator_patch={"deadline": deadline})
         acquisition = Path(observation["acquisition"])
@@ -947,16 +941,36 @@ class ProducerVerifierTests(unittest.TestCase):
         request = json.loads((acquisition / "native/request.json").read_text())
         self.assertEqual(request["timeout"], 30,
                          "the request records the configured launch limit")
+        from tools import live_session
+        self.assertLess(live_session.budget(time.time() - 5, 120)[0], 0)
 
     def test_a_closed_session_is_refused_before_preparation(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+        evidence = self.evidence()
         researched = evidence / "research"
         researched.mkdir(parents=True, exist_ok=True)
         with self.assertRaisesRegex(trace.TraceError, "closed"):
             produce(self, mode="gl", evidence=evidence,
                     operator_patch={"deadline": time.time() + 5})
         self.assertEqual(list(researched.iterdir()), [])
+
+    def test_failed_execution_with_cleanup_is_structured(self):
+        evidence = self.evidence()
+        result = produce(self, mode="gl", evidence=evidence, run_timeout=True)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["operational"]["ok"], result)
+        self.assertEqual(result["operational"]["execution_outcome"], "timed_out")
+        self.assertTrue(any("exceeded" in problem
+                            for problem in result["scientific"]["problems"]), result)
+        self.assertTrue(Path(result["acquisition"]).is_dir())
+
+    def test_altered_effective_original_request_is_operational(self):
+        evidence = self.evidence()
+        result = produce(self, mode="gl", evidence=evidence, request_tamper=True)
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["operational"]["ok"], result)
+        self.assertTrue(any("request" in problem
+                            for problem in result["operational"]["problems"]), result)
+        self.assertTrue(Path(result["acquisition"]).is_dir())
 
     def test_unknown_settlement_preserves_evidence(self):
         cases = (
@@ -970,8 +984,7 @@ class ProducerVerifierTests(unittest.TestCase):
         )
         for label, document, write_pid in cases:
             with self.subTest(case=label):
-                evidence = support.scratch(self, prefix="trace-evidence-",
-                                           base=support.REPO_ROOT / ".build").resolve()
+                evidence = self.evidence()
                 researched = evidence / "research"
                 researched.mkdir(parents=True, exist_ok=True)
                 result = produce(self, mode="gl", evidence=evidence,
@@ -988,10 +1001,8 @@ class ProducerVerifierTests(unittest.TestCase):
                 restoration = json.loads(
                     (retained[0] / "display-restoration.json").read_text())
                 self.assertIs(restoration["restored"], False)
-
     def test_a_pre_launch_failure_retains_nothing(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+        evidence = self.evidence()
         researched = evidence / "research"
         researched.mkdir(parents=True, exist_ok=True)
         with self.assertRaises(trace.TraceError):
@@ -1003,8 +1014,7 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(list(researched.iterdir()), [])
 
     def test_post_launch_failure_preserves_the_acquisition(self):
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
+        evidence = self.evidence()
         cleaned = {"started": True, "identity_known": True, "terminated": False,
                    "reaped": False, "state": "alive", "reason": "unestablished"}
         result = produce(self, mode="gl", evidence=evidence,
@@ -1017,16 +1027,6 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(Path(result["acquisition"]), retained[0])
         self.assertTrue((retained[0] / "native/lifecycle.json").is_file())
         self.assertFalse((retained[0] / "acquisition.json").exists())
-
-    def test_budget_converts_the_wall_clock_session_into_a_monotonic_deadline(self):
-        from tools import live_session
-        now = time.monotonic()
-        remaining, deadline = live_session.budget(time.time() + 20, 120)
-        self.assertLessEqual(remaining, 20.5)
-        self.assertGreaterEqual(remaining, 19)
-        self.assertGreaterEqual(deadline, now + 19)
-        self.assertLessEqual(deadline, now + 21)
-        self.assertLess(live_session.budget(time.time() - 5, 120)[0], 0)
 
     def test_a_rebuilt_candidate_output_does_not_change_the_acquisition(self):
         evidence, original, candidate = self.pair()

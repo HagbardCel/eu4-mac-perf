@@ -426,9 +426,12 @@ allowlist admits candidate `renderer/`, `tools/`, `validation/`, `dsh/`,
 `CMakeLists.txt`, `requirements.txt` and `.gitignore`. The DSH instruction
 loader auto-loads `AGENTS.md`, `CLAUDE.md`, `AGENTS.local.md` and
 `CLAUDE.local.md` at project and nested scopes and refreshes them on file-tool
-touches; those names are refused by the checkpoint at every depth and the
-bounded guard refuses `write`/`edit` to them, so policy proposals remain ordinary
-documentation until reviewed and adopted. Generated dependencies are ignored
+touches; those names are refused by the checkpoint at every depth. The bounded
+guard also refuses direct `write`/`edit` calls to them as a convenience for
+accidental edits, but it does not inspect shell commands or patch tools, so
+full same-session write interception is not claimed: the working policy remains
+that instruction proposals stay in ordinary documentation until reviewed and
+adopted. Generated dependencies are ignored
 through Git conventions (`node_modules/` and the existing `.gitignore` patterns);
 staged ignored paths, generated dependency directories and staged binary
 artifacts are refused, while maintained source under directories such as

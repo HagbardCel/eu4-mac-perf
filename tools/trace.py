@@ -383,7 +383,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 "the original process could not be verified as settled",
                 effective, state)
         try:
-            _retain_acquisition(root, mode)
+            _retain_acquisition(root, mode, effective_bytes)
         except OSError as error:
             return _unsettled_result(
                 root, mode, f"the acquisition record could not be retained: {error}",
@@ -408,7 +408,8 @@ def _unsettled_result(root: Path, mode: str, reason: str,
         "ok": False, "mode": mode, "status": "failed",
         "acquisition": str(root),
         "selectors": _selector_summary(request),
-        "operational": {"ok": bool(state.get("settled")), "problems": [reason]},
+        "operational": {"ok": False, "problems": [reason],
+                        "execution_outcome": "unsettled"},
         "scientific": {"status": "unestablished", "problems": [reason], "diagnostics": []},
     }
 
@@ -486,17 +487,18 @@ def _settled(lifecycle: dict | None) -> bool:
             and cleanup.get("terminated") is True)
 
 
-def _retain_acquisition(root: Path, mode: str) -> None:
+def _retain_acquisition(root: Path, mode: str, effective_request: bytes) -> None:
     """Bind the available acquisition documents to one identity.
 
-    Request, lifecycle and restoration are operational records; the observation
-    and Metal report are optional scientific outputs whose absence is reported
-    by acquisition admission rather than by a failed retention.
+    The request digest is the authorized effective request, so admission
+    compares the retained request file against it. Lifecycle and restoration
+    are operational records; the observation and Metal report are optional
+    scientific outputs whose absence is reported by admission.
     """
     native = root / "native"
-    record = {"format": 1, "kind": "native-trace", "mode": mode}
+    record = {"format": 1, "kind": "native-trace", "mode": mode,
+              "request_sha256": sha256_bytes(effective_request)}
     for key, path in (
-            ("request_sha256", native / "request.json"),
             ("lifecycle_sha256", native / "lifecycle.json"),
             ("restoration_sha256", root / "display-restoration.json"),
             ("observation_sha256", native / "observation.json"),
@@ -665,9 +667,9 @@ def _admit_metal(directory: Path, request: dict, record: dict, lifecycle: dict,
         return {}
     summary, issues = original_process.metal_report_observation(report)
     diagnostics.extend(issues)
-    for key in ("gl_trap_count", "prohibited_gl_count"):
-        if type(report.get(key)) is int and report[key] != 0:
-            scientific.append(f"native Metal {key} is nonzero")
+    evidence, terminal = original_process.metal_evidence_problems(report)
+    scientific.extend(evidence)
+    scientific.extend(terminal)
     return summary
 
 
@@ -682,6 +684,7 @@ def acquisition_report(directory: Path | str) -> dict:
     integrity: list[str] = []
     scientific: list[str] = []
     diagnostics: list[str] = []
+    execution_outcome = "unavailable"
     try:
         research = evidence_root() / "research"
         if research.is_symlink() or not research.is_dir():
@@ -777,6 +780,22 @@ def acquisition_report(directory: Path | str) -> dict:
             if metal_summary:
                 result["scientific"]["metal"] = metal_summary
         if isinstance(lifecycle, dict):
+            if lifecycle.get("interrupted") is True:
+                execution_outcome = "interrupted"
+                scientific.append("the original execution was interrupted")
+            elif lifecycle.get("timed_out") is True:
+                execution_outcome = "timed_out"
+                scientific.append("the original execution exceeded the bounded trace budget")
+            elif lifecycle.get("failure"):
+                execution_outcome = "failed"
+                scientific.append(f"the original execution failed: {lifecycle['failure']}")
+            elif lifecycle.get("launch_failed") is True:
+                execution_outcome = "launch_failed"
+                scientific.append("the original launch failed")
+            elif lifecycle.get("launch_possible") is True:
+                execution_outcome = "completed"
+            else:
+                execution_outcome = "not_started"
             if not _settled(lifecycle) or lifecycle.get("launch_possible") is not True \
                     or lifecycle.get("launch_failed") is not False:
                 integrity.append("the acquisition did not establish clean process settlement")
@@ -809,12 +828,16 @@ def acquisition_report(directory: Path | str) -> dict:
             status = observation.get("status")
         else:
             status = "missing"
+        if execution_outcome in ("failed", "timed_out", "interrupted",
+                                 "launch_failed") and status in ("observed", "captured"):
+            status = execution_outcome
         result["scientific"]["status"] = status
     except (TraceError, ValueError, TypeError, KeyError, AttributeError,
             IndexError, OSError) as error:
         integrity.append(str(error))
         status = result["scientific"].get("status", "unavailable")
-    result["operational"] = {"ok": not integrity, "problems": integrity}
+    result["operational"] = {"ok": not integrity, "problems": integrity,
+                             "execution_outcome": execution_outcome}
     result["scientific"] = {
         "status": status, "problems": scientific, "diagnostics": diagnostics,
         **({"metal": result["scientific"]["metal"]}

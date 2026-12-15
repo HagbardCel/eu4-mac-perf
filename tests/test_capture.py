@@ -583,6 +583,12 @@ class CaptureTests(unittest.TestCase):
             with self.assertRaisesRegex(error, fragment) if fragment else \
                     self.assertRaises(error):
                 capture.stage_evidence(directory, target, **arguments)
+        invalid = support.scratch(self) / "inadmissible"
+        shutil.copytree(directory, invalid)
+        (invalid / "observation.json").unlink()
+        with self.assertRaisesRegex(capture.CaptureError, "not admissible"):
+            capture.stage_evidence(invalid, support.scratch(self) / "refused-invalid",
+                                   **arguments)
         empty_root = support.scratch(self)
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(empty_root)}), \
                 mock.patch.object(capture, "_verify",
@@ -740,7 +746,8 @@ class CaptureTests(unittest.TestCase):
     def test_gl_process_owner_lifecycle_controls(self):
         """E3-11: run_capture preserves strict placement + loaded-library gates."""
         for scenario in ("before_placement", "missing_lsof", "early_exit",
-                         "cancelled", "clean_success"):
+                         "cancelled", "clean_success", "report_not_object",
+                         "process_not_object"):
             with self.subTest(scenario=scenario):
                 scratch = support.scratch(self, prefix=f"gl-owner-{scenario}-").resolve()
                 exe, lib, place, iso, target, out, _settings, prepared, request = (
@@ -754,9 +761,14 @@ class CaptureTests(unittest.TestCase):
                         if scenario in ("before_placement", "missing_lsof") and game.polls >= 3:
                             return 0
                         return game.code
-                    return support.FakeGame(42424, on_poll=on_poll, on_init=lambda: (
-                        out / "observation.json").write_text(json.dumps({
-                            "pid": 42424, "process": {"library_sha256": lib_sha}})))
+                    def on_init():
+                        body = {"pid": 42424, "process": {"library_sha256": lib_sha}}
+                        if scenario == "report_not_object":
+                            body = []
+                        elif scenario == "process_not_object":
+                            body = {"pid": 42424, "process": "malformed"}
+                        (out / "observation.json").write_text(json.dumps(body))
+                    return support.FakeGame(42424, on_poll=on_poll, on_init=on_init)
 
                 fake_run = support.fake_process_run(
                     lib, place, iso, placed=(scenario != "before_placement"),

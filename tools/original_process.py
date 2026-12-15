@@ -480,6 +480,8 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         raise LaunchError("capture requires a fresh prepared request directory")
     request_bytes = admitted_output_file(directory / "request.json", directory).read_bytes()
     prepared = json.loads(request_bytes)
+    if not isinstance(prepared, dict):
+        raise LaunchError("capture request is not an object")
     observation = directory / "observation.json"
 
     def complete(receipt: dict, placed: bool) -> bool:
@@ -489,7 +491,11 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
             native = json.loads(observation.read_bytes())
         except ValueError:
             return False
-        identity = native.get("process", {})
+        if not isinstance(native, dict):
+            return False
+        identity = native.get("process")
+        if not isinstance(identity, dict):
+            return False
         if prepared.get("mode") == "gl-live":
             matched = (identity.get("library_sha256") == prepared["observer"]["sha256"] and
                        identity.get("candidate_library_sha256") == prepared["library"]["sha256"] and
@@ -556,9 +562,42 @@ def read_metal_report(report_path: Path, pid: int | None, prepared: dict,
         native = json.loads(report_path.read_bytes())
     except ValueError:
         return None
+    if not isinstance(native, dict):
+        return None
     if metal_report_identity(native, pid, prepared, config_sha256) is not None:
         return None
     return native
+
+
+EXCLUSIVE_METAL_COUNTERS = ("gl_trap_count", "prohibited_gl_count",
+                            "invariant_failure_count", "premature_stop_count")
+
+
+def metal_evidence_problems(report: dict) -> tuple[list[str], list[str]]:
+    """Exclusive-Metal proof and terminal consistency shared by trace and capture."""
+    evidence: list[str] = []
+    for key in EXCLUSIVE_METAL_COUNTERS:
+        value = report.get(key)
+        if type(value) is not int:
+            evidence.append(f"native Metal {key} is missing or malformed")
+        elif value != 0:
+            evidence.append(f"native Metal {key} is nonzero")
+    terminal: list[str] = []
+    status, boundary = report.get("status"), report.get("boundary_kind")
+    if status == "shutdown" and not (report.get("shutdown_entered") is True and
+                                     report.get("shutdown_completed") is True):
+        terminal.append("the native Metal shutdown state is incomplete")
+    if status == "initialized" and (boundary is not None or
+                                    report.get("shutdown_entered") is True or
+                                    report.get("shutdown_completed") is True):
+        terminal.append("the native Metal report contains a contradictory terminal state")
+    if status == "stopped" and not isinstance(boundary, str):
+        terminal.append("the native Metal stop names no boundary")
+    if status in ("initialized", "stopped", "shutdown") and \
+            report.get("init_succeeded") is not True:
+        terminal.append(
+            "the native Metal report claims a terminal state without successful initialization")
+    return evidence, terminal
 
 
 def metal_report_observation(report: dict | None) -> tuple[dict, list[str]]:
@@ -588,23 +627,6 @@ def metal_report_observation(report: dict | None) -> tuple[dict, list[str]]:
         issues.append("initialization did not succeed")
     if report.get("handoff_verified") is not True:
         issues.append("window CAMetalLayer handoff was not verified")
-    status = report.get("status")
-    boundary = report.get("boundary_kind")
-    if status == "initialized" and (boundary is not None or
-                                    report.get("shutdown_entered") is True or
-                                    report.get("shutdown_completed") is True):
-        issues.append("the native Metal report contains a contradictory terminal state")
-    if status == "shutdown" and not (report.get("shutdown_entered") is True and
-                                     report.get("shutdown_completed") is True):
-        issues.append("the native Metal shutdown state is incomplete")
-    if status == "stopped" and not isinstance(boundary, str):
-        issues.append("the native Metal stop names no boundary")
-    for key in ("gl_trap_count", "prohibited_gl_count",
-                "invariant_failure_count", "premature_stop_count"):
-        if type(report.get(key)) is not int:
-            issues.append(f"native Metal {key} is missing")
-        elif report[key] != 0:
-            issues.append(f"native Metal {key} is nonzero")
     return summary, issues
 
 
@@ -658,12 +680,14 @@ def evaluate_metal_observation(prepared: dict, launch: dict,
         else:
             summary, issues = metal_report_observation(report)
             diagnostics.extend(issues)
-            for key in ("gl_trap_count", "prohibited_gl_count"):
-                if type(report.get(key)) is int and report[key] != 0:
-                    scientific_issues.append(f"native Metal {key} is nonzero")
+            evidence, terminal = metal_evidence_problems(report)
+            scientific_issues.extend(evidence)
+            scientific_issues.extend(terminal)
             status, boundary = report.get("status"), report.get("boundary_kind")
             if status in ("failed", "installed") or boundary in ("shim_failed", "patch_failed"):
                 scientific_status = "failed"
+            elif terminal:
+                scientific_status = "incomplete"
             elif status == "shutdown":
                 scientific_status = "shutdown"
             elif status == "initialized":
@@ -872,6 +896,7 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                                    "the settings"}
         lifecycle = {"deadline_s": round(max(0.0, deadline - started), 3),
                      "cleanup_reserve_s": cleanup_reserve,
+                     "failure": failure,
                      "timed_out": timed_out, "interrupted": interrupted is not None,
                      "launch_possible": possible, "launch_failed": launch_failed,
                      "pid": pid, "pid_source": source,

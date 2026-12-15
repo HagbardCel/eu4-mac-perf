@@ -615,6 +615,9 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             admitted_output_file(report_file, directory)
             try:
                 report = json.loads(report_file.read_bytes())
+                if not isinstance(report, dict):
+                    scientific.append("milestone-report.json is not an object")
+                    report = None
             except ValueError:
                 scientific.append("milestone-report.json is not valid JSON")
     except (CaptureError, EvidenceError, OSError, ValueError, KeyError, TypeError) as error:
@@ -1183,8 +1186,10 @@ def stage_evidence(directory: Path | str, out: Path | str, *, name: str,
     if "mode" in request:
         raise CaptureError("candidate acquisitions are excluded from protected workload staging")
     if not summary["ok"]:
-        raise CaptureError("the acquisition is not admissible: " +
-                           "; ".join(summary["problems"]))
+        problems = (summary.get("operational", {}).get("problems", []) +
+                    summary.get("scientific", {}).get("problems", []) +
+                    summary.get("current", {}).get("problems", []))
+        raise CaptureError("the acquisition is not admissible: " + "; ".join(problems))
     if summary["evidence_tier"] != "original-eu4":
         raise CaptureError("only an original-EU4 acquisition can become protected evidence")
     if not request["selection"].keys() & {"caller_rva", "frames"}:

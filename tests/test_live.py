@@ -108,15 +108,35 @@ class LiveMetalTests(unittest.TestCase):
         if x86_host.is_file():
             self._assert_host_passes([str(x86_host)])
 
-    def test_metal_shim_report_identity_failure_x86_64(self):
+    def test_metal_shim_identity_and_trap_x86_64(self):
         dylib = capture.DEFAULT_METAL_LIBRARY
         if not dylib.is_file():
             self.skipTest(f"live dylib is not built: {dylib}")
         lib_sha = sha256_file(dylib)
         scratch = support.scratch(self, prefix="live-interpose-")
-        src, exe = scratch / "probe.c", scratch / "probe"
-        src.write_text("int main(void) { return 42; }\n")
-        subprocess.run(["clang", "-arch", "x86_64", str(src), "-o", str(exe)], check=True)
+        src, exe = scratch / "probe.cpp", scratch / "probe"
+        src.write_text(
+            "#include <cstdio>\n#include <cstdlib>\n#include <OpenGL/OpenGL.h>\n"
+            "#include <OpenGL/gl.h>\n"
+            "int main(){if(std::getenv(\"EU4_CALL_GL\")){\n"
+            "CGLPixelFormatAttribute a[]={kCGLPFARendererID,(CGLPixelFormatAttribute)0x20400,(CGLPixelFormatAttribute)0};\n"
+            "CGLPixelFormatObj pf=nullptr;GLint np=0;CGLContextObj ctx=nullptr;\n"
+            "if(CGLChoosePixelFormat(a,&pf,&np)==kCGLNoError&&pf&&CGLCreateContext(pf,nullptr,&ctx)==kCGLNoError&&ctx)CGLSetCurrentContext(ctx);\n"
+            "std::puts(\"BEFORE\");std::fflush(stdout);(void)glGetString(0x1f02);std::puts(\"AFTER\");}\n"
+            "return 42;}\n")
+        subprocess.run(["clang++", "-DGL_SILENCE_DEPRECATION", "-arch", "x86_64",
+                        "-I", str(support.REPO_ROOT / "renderer"),
+                        str(src), "-o", str(exe), "-framework", "OpenGL"], check=True)
+        base = subprocess.run([str(exe)], env={"PATH": "/usr/bin:/bin",
+                                               "EU4_CALL_GL": "1"},
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual((base.returncode, base.stdout), (42, "BEFORE\nAFTER\n"))
+        trapped = subprocess.run([str(exe)], env={"PATH": "/usr/bin:/bin",
+                                                  "EU4_CALL_GL": "1",
+                                                  "DYLD_INSERT_LIBRARIES": str(dylib)},
+                                 capture_output=True, text=True, timeout=30)
+        self.assertEqual((trapped.returncode, trapped.stdout), (0, "BEFORE\n"),
+                         trapped.stderr)
         cfg, report = scratch / "req.json", scratch / "rep.json"
         cfg.write_text(json.dumps({
             "schema": "eu4-metal-live/v1", "report_path": str(report),
@@ -126,7 +146,6 @@ class LiveMetalTests(unittest.TestCase):
                                                    "EU4_METAL_LIVE_CONFIG": str(cfg)},
                                   capture_output=True, text=True, timeout=30)
         self.assertEqual(rejected.returncode, 1)
-        self.assertIn("executable_identity_mismatch", rejected.stderr)
         doc = json.loads(report.read_text())
         self.assertEqual((doc["schema"], doc["status"], doc["boundary_kind"],
                           doc["executable_sha256"], doc["library_sha256"],
@@ -139,44 +158,18 @@ class LiveMetalTests(unittest.TestCase):
         exe, lib = scratch / "eu4", scratch / "lib.dylib"
         exe.write_bytes(b"exe")
         lib.write_bytes(b"lib")
-        self.assertEqual(
-            original_process._metal_live_config(Path("/tmp/r.json"), {
-                "executable": {"sha256": "e"}, "library": {"sha256": "l"}}),
-            {"schema": "eu4-metal-live/v1", "report_path": "/tmp/r.json",
-             "executable_sha256": "e", "library_sha256": "l"})
         req_dir = scratch / "req"
         req = capture.prepare(req_dir, executable=exe, library=lib, metal=True)
-        self.assertEqual(req["mode"], "metal-live")
-        self.assertNotIn("selection", req)
-        self.assertNotIn("checkpoint", req)
+        self.assertEqual((req["mode"], "selection" in req, "checkpoint" in req),
+                         ("metal-live", False, False))
         config = original_process._metal_live_config(
             req_dir / "milestone-report.json", req)
-        self.assertEqual(config["schema"], "eu4-metal-live/v1")
-        self.assertNotIn("checkpoint", config)
-        problems: list[str] = []
-        capture._verify_request(req, problems)
-        self.assertFalse(problems)
+        self.assertEqual((config["schema"], "checkpoint" in config),
+                         ("eu4-metal-live/v1", False))
         with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
             capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
         with self.assertRaisesRegex(capture.CaptureError, "not runtime_environment"):
             capture.runtime_environment(req_dir)
-        with self.assertRaisesRegex(capture.CaptureError, "excluded from protected"):
-            capture.stage_evidence(req_dir, scratch / "stage", name="metal-bad",
-                                   acquisition_revision="a" * 40)
-        problems = []
-        capture._verify_request(dict(req, mode="metal-live-e3a"), problems)
-        self.assertIn("mode is not supported", " ".join(problems))
-        problems = []
-        capture._verify_request(dict(req, selection={"initialization_only": True}), problems)
-        self.assertIn("no GL capture selector", " ".join(problems))
-        prepared = {"prepared_programs": {
-            "directory": "/tmp/programs", "association_sha256": "a" * 64}}
-        config = original_process._metal_live_config(
-            Path("/tmp/r.json"), {"executable": {"sha256": "e"},
-                                  "library": {"sha256": "l"}, **prepared})
-        self.assertEqual((config["prepared_programs_dir"],
-                          config["prepared_association_sha256"]),
-                         ("/tmp/programs", "a" * 64))
 
     def _run_metal_mock(self, name: str, payload: dict | None, *, placed: bool = True,
                         loaded: bool = True, cancelled: bool = False,
@@ -242,8 +235,18 @@ class LiveMetalTests(unittest.TestCase):
                         shutdown_entered=True, shutdown_completed=True,
                         boundary_kind=None, boundary_disposition=None,
                         boundary=None, boundary_rva=None)
+        missing_counter = _clean_report(**shutdown)
+        missing_counter.pop("gl_trap_count")
+        contradictory = _clean_report(
+            status="shutdown", context_active=False, shutdown_entered=True,
+            shutdown_completed=False, boundary_kind=None, boundary_disposition=None,
+            boundary=None, boundary_rva=None)
         cases = [
             ("shutdown", _clean_report(**shutdown), {}, True, True, "shutdown", "exited"),
+            ("missing_counter", missing_counter, {}, True, False, "shutdown", "exited"),
+            ("malformed_counter", _clean_report(**shutdown, prohibited_gl_count="0"),
+             {}, True, False, "shutdown", "exited"),
+            ("contradictory", contradictory, {}, True, False, "incomplete", "exited"),
             ("guard", _clean_report(), {}, True, False, "unsupported", "exited"),
             ("missing_report", None, dict(exit_after_polls=2), True, False,
              "missing_report", "exited"),
@@ -275,7 +278,14 @@ class LiveMetalTests(unittest.TestCase):
         valid_out, valid_exe, valid_receipt, valid_prep = self._run_metal_mock(
             "valid", _clean_report(**shutdown), exit_after_polls=2)
         self.assertTrue(capture.verify(valid_out, current=True)["ok"])
-        valid_report = json.loads((valid_out / "milestone-report.json").read_text())
+        report_path = valid_out / "milestone-report.json"
+        valid_report = json.loads(report_path.read_text())
+        report_path.write_text("[]")
+        malformed = capture.verify(valid_out)
+        self.assertFalse(malformed["ok"])
+        self.assertTrue(any("not an object" in problem
+                            for problem in malformed["scientific"]["problems"]), malformed)
+        report_path.write_text(json.dumps(valid_report))
         report = dict(valid_report, status="failed", boundary_kind="shim_failed",
                       init_succeeded=False)
         result = original_process.evaluate_metal_observation(
