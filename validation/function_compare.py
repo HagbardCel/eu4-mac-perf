@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from tools import process as bounded_run
+from tools import candidate as artifacts
 from tools.evidence import admit_output, sha256_bytes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -829,18 +829,6 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
     return _disposition(findings, "divergent" if findings else "exact")
 
 
-def _revision() -> str | None:
-    """The checkout revision that produced this disposition, if known."""
-    try:
-        completed = bounded_run.run(
-            ["/usr/bin/git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
-            timeout=5, handle_sigterm=False)
-    except (OSError, TimeoutError):
-        return None
-    value = completed.stdout.strip()
-    return value if completed.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", value) else None
-
-
 def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     """Compare two retained acquisitions through their trusted acquisition admission."""
     from tools import trace
@@ -876,7 +864,7 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     result["identity"] = {
         "format": 1,
         "comparator": "validation/function_compare.py",
-        "comparator_revision": _revision(),
+        "comparator_source": artifacts.source(str(REPO_ROOT)),
         "reference": {"acquisition": first["path"],
                       "request_sha256": first["record"].get("request_sha256"),
                       "observation_sha256": first["record"].get("observation_sha256")},

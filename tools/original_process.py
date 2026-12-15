@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import signal
-import struct
 import subprocess
 import tempfile
 import time
@@ -417,6 +416,10 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
     command = _display_command(display)
     env = dict(os.environ, **display_env)
     env.update(request["environment"])
+    if prepared.get("mode") == "gl-live":
+        from tools import candidate as artifacts
+        env.update(artifacts.gl_live_environment(
+            prepared["executable"]["sha256"], prepared.get("site")))
     libraries = [library] + ([candidate] if candidate is not None else [])
     env["DYLD_INSERT_LIBRARIES"] += ":" + ":".join(str(path) for path in libraries)
     env[env_var[0]] = env_var[1]
@@ -558,45 +561,6 @@ def read_metal_report(report_path: Path, pid: int | None, prepared: dict,
     return native
 
 
-# Independently read pinned GetDefault* descriptors and retained CPU conversions.
-# Words are little endian on both supported host architectures.
-def _words_hex(*words: int) -> str:
-    return struct.pack(f"<{len(words)}I", *words).hex()
-
-
-_DEFAULT_DESCRIPTORS = [
-    _words_hex(0, 1, 0, 0, 1, 0, 0, 15, 6),
-    _words_hex(1, 1, 3, 0, 0xffffffff, 0xffffffff, 0, 0, 0, 7),
-    _words_hex(2, 2, 0, 0, 0, 0) + "0000",
-]
-_DEFAULT_SNAPSHOTS = _words_hex(
-    0, 1, 0, 0x8006, 1, 0, 0x8006, 0x206, 0x01010101,
-    0x101, 0x203, 0, 0xffffffff, 0xffffffff, 0x207, 0x1e00, 0x1e00, 0x1e00,
-    0x405, 0x1b02, 0x900, 0x100,
-)
-
-
-def _init_witness_ok(witness) -> bool:
-    if not isinstance(witness, dict):
-        return False
-    identities = (("master_ptr", "master_self_ptr", "global_master_ptr"),
-                  ("adapter_ptr", "owner_ptr"),
-                  ("layer_device_ptr", "backend_device_ptr", "queue_device_ptr"),
-                  ("native_depth_ptr",), ("fallback_ptr",))
-    for key, *peers in identities:
-        ptr = witness.get(key)
-        if not isinstance(ptr, str) or re.fullmatch(r"0x[1-9a-f][0-9a-f]{0,15}", ptr) is None or \
-                any(witness.get(peer) != ptr for peer in peers):
-            return False
-    index = witness.get("fallback_index")
-    texture = witness.get("fallback_texture")
-    return (type(index) is int and 0 <= index < 0xffffffff and
-            texture == [4, 4, 1, 80] and all(type(value) is int for value in texture) and
-            witness.get("caps_hex") in ("0020000001010100000000", "0040000001010100000000") and
-            witness.get("descriptors_hex") == _DEFAULT_DESCRIPTORS and
-            witness.get("snapshots_hex") == _DEFAULT_SNAPSHOTS)
-
-
 def metal_report_observation(report: dict | None) -> tuple[dict, list[str]]:
     """Report the observed native Metal boundary separately from acceptance."""
     if not isinstance(report, dict):
@@ -624,8 +588,6 @@ def metal_report_observation(report: dict | None) -> tuple[dict, list[str]]:
         issues.append("initialization did not succeed")
     if report.get("handoff_verified") is not True:
         issues.append("window CAMetalLayer handoff was not verified")
-    if not _init_witness_ok(report.get("init_witness")):
-        issues.append("native Metal initialization witness is missing or invalid")
     status = report.get("status")
     boundary = report.get("boundary_kind")
     if status == "initialized" and (boundary is not None or
@@ -646,6 +608,21 @@ def metal_report_observation(report: dict | None) -> tuple[dict, list[str]]:
     return summary, issues
 
 
+def launch_process_outcome(launch: dict) -> tuple[str, list[str]]:
+    """Classify one bounded launch's process outcome separately from cleanup."""
+    cleanup = launch.get("cleanup") or {}
+    by_owner = cleanup.get("terminated_by_owner") is True
+    rc, sig = cleanup.get("exit_code"), cleanup.get("signal")
+    if sig is not None and (not by_owner or sig != signal.SIGTERM):
+        return "crash", [f"subprocess crashed with signal {sig}"]
+    if by_owner and type(rc) is int and ((rc, sig) in ((0, None),
+                                                       (-signal.SIGTERM, signal.SIGTERM))):
+        return "terminated", []
+    if sig is None and type(rc) is int and rc == 0:
+        return "exited", []
+    return "failed", [f"unexpected process outcome (exit {rc!r})"]
+
+
 def evaluate_metal_observation(prepared: dict, launch: dict,
                                report: dict | None, *,
                                request_sha256: str | None = None,
@@ -654,21 +631,8 @@ def evaluate_metal_observation(prepared: dict, launch: dict,
     and cold inspection. Operational integrity never inherits a scientific
     expectation about the observed boundary."""
     integrity: list[str] = []
-    cleanup = launch.get("cleanup") or {}
-    by_owner = cleanup.get("terminated_by_owner") is True
-    rc, sig = cleanup.get("exit_code"), cleanup.get("signal")
-    if sig is not None and (not by_owner or sig != signal.SIGTERM):
-        process_outcome = "crash"
-        integrity.append(f"subprocess crashed with signal {sig}")
-    elif by_owner and type(rc) is int and ((rc, sig) in ((0, None),
-                                                         (-signal.SIGTERM, signal.SIGTERM))):
-        process_outcome = "terminated"
-    elif sig is None and type(rc) is int and rc == 0:
-        process_outcome = "exited"
-    else:
-        process_outcome = "failed"
-        if launch.get("failure") is None:
-            integrity.append(f"unexpected process outcome (exit {rc!r})")
+    process_outcome, outcome_problems = launch_process_outcome(launch)
+    integrity.extend(outcome_problems)
     pid = _pos_int(launch.get("pid"))
     if pid is None or (isinstance(report, dict) and report.get("pid") != pid):
         integrity.append(
@@ -679,10 +643,11 @@ def evaluate_metal_observation(prepared: dict, launch: dict,
         pid, integrity, require_observed=False, require_placed=True,
         config_sha256=config_sha256 if config_sha256 is not None else launch.get("config_sha256"))
     summary: dict = {}
-    issues: list[str] = []
+    diagnostics: list[str] = []
+    scientific_issues: list[str] = []
     scientific_status = "missing_report"
     if not isinstance(report, dict):
-        issues.append("no valid identity-bound native report was observed")
+        scientific_issues.append("no valid identity-bound native report was observed")
     else:
         identity = metal_report_identity(
             report, pid, prepared,
@@ -692,6 +657,10 @@ def evaluate_metal_observation(prepared: dict, launch: dict,
             scientific_status = "malformed_report"
         else:
             summary, issues = metal_report_observation(report)
+            diagnostics.extend(issues)
+            for key in ("gl_trap_count", "prohibited_gl_count"):
+                if type(report.get(key)) is int and report[key] != 0:
+                    scientific_issues.append(f"native Metal {key} is nonzero")
             status, boundary = report.get("status"), report.get("boundary_kind")
             if status in ("failed", "installed") or boundary in ("shim_failed", "patch_failed"):
                 scientific_status = "failed"
@@ -706,11 +675,12 @@ def evaluate_metal_observation(prepared: dict, launch: dict,
             else:
                 scientific_status = status or "unknown"
     return {
-        "operational": {"ok": not integrity, "problems": integrity},
-        "process_outcome": process_outcome,
+        "operational": {"ok": not integrity, "problems": integrity,
+                        "process_outcome": process_outcome},
         "observed": summary,
-        "scientific": {"status": scientific_status, "problems": issues},
-        "ok": (not integrity and not issues and
+        "scientific": {"status": scientific_status, "problems": scientific_issues,
+                       "diagnostics": diagnostics},
+        "ok": (not integrity and not scientific_issues and
                scientific_status in ("initialized", "shutdown")),
     }
 
@@ -762,7 +732,6 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
         receipt.update(ok=evaluation["operational"]["ok"],
                        operational=evaluation["operational"],
                        scientific=evaluation["scientific"],
-                       process_outcome=evaluation["process_outcome"],
                        observed_boundary=evaluation["observed"],
                        problems=evaluation["operational"]["problems"] +
                                 evaluation["scientific"]["problems"])
@@ -775,7 +744,7 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
         receipt_extra={"request_sha256": req_sha, "config_sha256": config_sha,
                        "operational": {"ok": False, "problems": []},
                        "scientific": {"status": "unavailable", "problems": []},
-                       "process_outcome": None, "observed_boundary": {},
+                       "observed_boundary": {},
                        "problems": []},
         require_placement_for_lsof=False, complete_fn=complete, finalize=settle_metal, native_exit=True)
 

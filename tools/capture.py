@@ -325,96 +325,143 @@ def _verify(directory: Path | str, *, current: bool = False
     staging consumes the same record. The source must be quiescent.
     """
     directory = Path(directory).resolve()
-    problems: list[str] = []
     try:
         request_bytes = admitted_output_file(directory / "request.json", directory).read_bytes()
         retained = sha256_bytes(request_bytes)
         request = json.loads(request_bytes)
         if not isinstance(request, dict):
             raise CaptureError("capture evidence request is not an object")
-        if request.get("mode") == "metal-live":
-            _verify_request(request, problems, current)
-            return _verify_metal(directory, request, retained, problems), request, b""
-        observation_bytes = admitted_output_file(
-            directory / "observation.json", directory).read_bytes()
-        observation = json.loads(observation_bytes)
     except (EvidenceError, OSError, ValueError) as error:
         raise CaptureError(f"capture evidence is unreadable: {error}") from error
-    if not isinstance(observation, dict):
-        raise CaptureError("capture evidence is not an object")
-    candidate_mode = request.get("mode") == "gl-live"
-    tier = "candidate" if candidate_mode else "synthetic"
-    projection = observation.get("projection")
-    status = observation.get("status")
-    prefix = projection == "prefix" and status == "unsupported"
     operational: list[str] = []
     scientific: list[str] = []
+    current_problems: list[str] = []
+    mode = request.get("mode")
+    if mode == "metal-live":
+        _verify_request(request, operational)
+        if current:
+            _verify_installed(request, current_problems)
+        result = _verify_metal(directory, request, retained, operational)
+        result["current"] = {"checked": current, "ok": not current_problems,
+                             "problems": current_problems}
+        if current_problems:
+            result["ok"] = False
+        return result, request, b""
+    candidate_mode = mode == "gl-live"
+    tier = "candidate" if candidate_mode else "synthetic"
+    observation = None
+    observation_bytes = b""
+    observation_path = directory / "observation.json"
+    if observation_path.is_file() or observation_path.is_symlink():
+        try:
+            observation_bytes = admitted_output_file(
+                observation_path, directory).read_bytes()
+            parsed = json.loads(observation_bytes)
+            if isinstance(parsed, dict):
+                observation = parsed
+            else:
+                scientific.append("the retained observation is not an object")
+                observation_bytes = b""
+        except (EvidenceError, OSError, ValueError) as error:
+            scientific.append(f"the retained observation is unreadable: {error}")
+            observation_bytes = b""
+    else:
+        scientific.append("the retained observation is missing")
+    status = observation.get("status") if observation is not None else "missing"
+    projection = observation.get("projection") if observation is not None else None
+    prefix = projection == "prefix" and status == "unsupported"
+    process_outcome = None
     try:
-        _verify_request(request, operational, current)
+        _verify_request(request, operational)
+        if current:
+            _verify_installed(request, current_problems)
         if candidate_mode:
             _verify_admission(directory, request, retained, operational)
-        _verify_observation(request, observation, retained, scientific)
-        if sum(len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode()) + 1
-               for field in ("submissions", "lifecycle") for row in observation.get(field, [])) > 16 * 2**20:
-            raise EvidenceError("the retained submission and lifecycle metadata exceeds its limit")
-        if status == "complete" or prefix:
-            if "submissions" in observation and projection != ("prefix" if prefix else "complete"):
-                raise EvidenceError("the acquisition has no canonical projection witness")
-            _verify_workload(directory, request, observation, scientific, prefix=prefix)
-        elif "frames" in request["selection"] or observation.get("artifacts"):
-            _verify_diagnostic(directory, observation, observation.get("artifacts", []),
-                               request["selection"].get("max_bytes", 256 * 2**20))
-        process = _mapping(observation.get("process"), "process", scientific)
+        if observation is not None:
+            _verify_observation(request, observation, retained, operational, scientific)
+            if sum(len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode()) + 1
+                   for field in ("submissions", "lifecycle") for row in observation.get(field, [])) > 16 * 2**20:
+                raise EvidenceError("the retained submission and lifecycle metadata exceeds its limit")
+            if status == "complete" or prefix:
+                if "submissions" in observation and projection != ("prefix" if prefix else "complete"):
+                    raise EvidenceError("the acquisition has no canonical projection witness")
+                _verify_workload(directory, request, observation, scientific, prefix=prefix)
+            elif "frames" in request["selection"] or observation.get("artifacts"):
+                _verify_diagnostic(directory, observation, observation.get("artifacts", []),
+                                   request["selection"].get("max_bytes", 256 * 2**20))
+        process = observation.get("process") if isinstance(observation, dict) and \
+            isinstance(observation.get("process"), dict) else {}
         if candidate_mode or process.get("sha256") == target()["sha256"]:
-            from tools import original_process
-            tier = "candidate" if candidate_mode else "original-eu4"
-            _verify_original_process(process, operational)
-            if "submissions" in observation:
-                launch = json.loads(admitted_output_file(directory / "launch-receipt.json",
-                                                         directory).read_bytes())
-                receipt_problems: list[str] = []
-                original_process.verify_launch_receipt(
-                    launch, request, retained, observation.get("pid"), receipt_problems,
-                    require_observed=True, require_placed="isolated" in launch)
-                probes = launch.get("window_probes") or []
-                if "isolated" not in launch:
-                    original_process._verify_probe_samples(
-                        probes, observation.get("pid"), receipt_problems, placed_required=True)
-                if receipt_problems:
-                    operational.append("the acquisition has no matching verified isolation receipt: " +
-                                       "; ".join(receipt_problems))
-                windows = {p["game_window"]["window_id"] for p in probes if p.get("ok") is True}
-                if any(event["view_region"]["window"] not in windows for event in observation["submissions"]
-                       if "view_region" in event):
-                    scientific.append("the diagnostic drawable was outside the verified window")
-            if candidate_mode:
-                restoration = directory / "display-restoration.json"
+            if observation is not None:
+                tier = "candidate" if candidate_mode else "original-eu4"
+                _verify_original_process(process, operational)
+        require_launch = (candidate_mode or
+                          (isinstance(process, dict) and
+                           process.get("sha256") == target()["sha256"]))
+        launch_path = directory / "launch-receipt.json"
+        if require_launch or launch_path.is_file():
+            if not launch_path.is_file():
+                operational.append("the acquisition launch receipt is missing")
+            else:
                 try:
-                    restored_doc = json.loads(
-                        admitted_output_file(restoration, directory).read_bytes())
-                    if not (restored_doc.get("restored") is True and
-                            (restored_doc.get("primary") or {}).get("restored") is True and
-                            (restored_doc.get("alternate") or {}).get("restored") is True):
-                        operational.append("display or settings restoration was not verified")
-                except (EvidenceError, OSError, ValueError, AttributeError):
-                    operational.append("display-restoration.json is missing or malformed")
+                    launch = json.loads(admitted_output_file(
+                        launch_path, directory).read_bytes())
+                    if not isinstance(launch, dict):
+                        raise ValueError("launch-receipt.json is not an object")
+                except (EvidenceError, OSError, ValueError) as error:
+                    operational.append(f"launch-receipt.json is unreadable: {error}")
+                else:
+                    receipt_problems: list[str] = []
+                    pid = observation.get("pid") if observation is not None else None
+                    original_process.verify_launch_receipt(
+                        launch, request, retained, pid, receipt_problems,
+                        require_observed=observation is not None,
+                        require_placed="isolated" in launch)
+                    probes = launch.get("window_probes") or []
+                    if "isolated" not in launch:
+                        original_process._verify_probe_samples(
+                            probes, pid, receipt_problems, placed_required=True)
+                    if receipt_problems:
+                        operational.append(
+                            "the acquisition has no matching verified isolation receipt: " +
+                            "; ".join(receipt_problems))
+                    process_outcome, outcome_problems = \
+                        original_process.launch_process_outcome(launch)
+                    operational.extend(outcome_problems)
+                    if observation is not None and "submissions" in observation:
+                        windows = {p["game_window"]["window_id"] for p in probes
+                                   if p.get("ok") is True}
+                        if any(event["view_region"]["window"] not in windows
+                               for event in observation["submissions"]
+                               if "view_region" in event):
+                            scientific.append(
+                                "the diagnostic drawable was outside the verified window")
+            restoration_path = directory / "display-restoration.json"
+            if require_launch or restoration_path.is_file():
+                if not _restoration_ok(restoration_path, directory):
+                    operational.append("display or settings restoration was not verified")
     except (CaptureError, EvidenceError, OSError, TimeoutError, KeyError, TypeError, ValueError) as error:
         scientific.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     problems = operational + scientific
     prefix_admitted = prefix and not problems
-    if status != "complete":
+    if observation is not None and status != "complete":
         scientific.append(f"status is {status!r}: {observation.get('reason', '')}")
-        problems = operational + scientific
-    summary = {"ok": not problems, "status": status, "prefix_admitted": prefix_admitted,
-               "mode": request.get("mode"),
-               "evidence_tier": tier,
-               "evidence_class": ("candidate" if candidate_mode else
-                                  "original" if tier == "original-eu4" else "synthetic"),
-               "operational": {"ok": not operational, "problems": operational},
-               "scientific": {"status": status, "problems": scientific},
-               "artifacts": len(observation.get("artifacts", []))
-               if isinstance(observation.get("artifacts"), list) else 0,
-               "problems": problems}
+    summary = {
+        "ok": (not operational and not scientific and status == "complete" and
+               not current_problems),
+        "status": status, "prefix_admitted": prefix_admitted,
+        "mode": mode, "evidence_tier": tier,
+        "evidence_class": ("candidate" if candidate_mode else
+                           "original" if tier == "original-eu4" else "synthetic"),
+        "operational": {"ok": not operational, "problems": operational,
+                        "process_outcome": process_outcome},
+        "scientific": {"status": status, "problems": scientific},
+        "current": {"checked": current, "ok": not current_problems,
+                    "problems": current_problems},
+        "artifacts": len(observation.get("artifacts", []))
+        if isinstance(observation, dict) and
+        isinstance(observation.get("artifacts"), list) else 0,
+    }
     return summary, request, observation_bytes
 
 
@@ -518,33 +565,26 @@ def _verify_admission(directory: Path, request: dict, retained: str,
         problems.append("the admission prepared association presence disagrees")
 
 
-def _metal_config_problems(request: dict, config: dict) -> list[str]:
-    """Reuse the one configuration derivation as the cold-verification contract."""
+def _restoration_ok(path: Path, directory: Path) -> bool:
     try:
-        expected = original_process._metal_live_config(
-            Path(str(config.get("report_path", ""))), request)
-    except (ValueError, KeyError, TypeError):
-        return ["metal-live-config.json is not the derived configuration"]
-    if config.keys() != expected.keys() or any(
-            type(config[key]) is not type(value) or config[key] != value
-            for key, value in expected.items()):
-        return ["metal-live-config.json differs from the derived configuration"]
-    return []
+        document = json.loads(admitted_output_file(path, directory).read_bytes())
+    except (EvidenceError, OSError, ValueError, AttributeError):
+        return False
+    return (isinstance(document, dict) and document.get("restored") is True and
+            (document.get("primary") or {}).get("restored") is True and
+            (document.get("alternate") or {}).get("restored") is True)
 
 
 def _verify_metal(directory: Path, request: dict, retained: str,
-                  problems: list[str]) -> dict:
-    """Offline inspection for one metal-live launch directory.
-
-    Operational identity, integrity and cleanup are reported separately from the
-    observed boundary and scientific admissibility.
-    """
+                  operational: list[str]) -> dict:
+    """Offline inspection for one metal-live launch directory."""
     tiers = {"evidence_tier": "candidate", "evidence_class": "candidate"}
-    _verify_admission(directory, request, retained, problems)
+    _verify_admission(directory, request, retained, operational)
     launch = None
     report = None
     config_sha = None
     scientific: list[str] = []
+    diagnostics: list[str] = []
     try:
         config_bytes = admitted_output_file(directory / "metal-live-config.json", directory).read_bytes()
         config_sha = sha256_bytes(config_bytes)
@@ -553,23 +593,23 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                 config.get("executable_sha256") != request["executable"]["sha256"] or \
                 config.get("library_sha256") != request["library"]["sha256"] or \
                 not isinstance(config.get("report_path"), str) or not config["report_path"]:
-            problems.append("metal-live-config.json is malformed or unbound to the request")
+            operational.append("metal-live-config.json is malformed or unbound to the request")
         else:
-            problems.extend(_metal_config_problems(request, config))
+            try:
+                expected = original_process._metal_live_config(
+                    Path(str(config.get("report_path", ""))), request)
+                if config.keys() != expected.keys() or any(
+                        type(config[key]) is not type(value) or config[key] != value
+                        for key, value in expected.items()):
+                    operational.append(
+                        "metal-live-config.json differs from the derived configuration")
+            except (ValueError, KeyError, TypeError):
+                operational.append("metal-live-config.json is not the derived configuration")
         launch = json.loads(admitted_output_file(directory / "launch-receipt.json", directory).read_bytes())
         if not isinstance(launch, dict):
             raise ValueError("launch-receipt.json is not an object")
-        restoration = directory / "display-restoration.json"
-        if not restoration.exists():
-            problems.append("display-restoration.json is missing")
-        else:
-            restored_doc = json.loads(admitted_output_file(restoration, directory).read_bytes())
-            primary = restored_doc.get("primary") if isinstance(restored_doc, dict) else None
-            alternate = restored_doc.get("alternate") if isinstance(restored_doc, dict) else None
-            if not (isinstance(restored_doc, dict) and restored_doc.get("restored") is True and
-                    isinstance(primary, dict) and primary.get("restored") is True and
-                    isinstance(alternate, dict) and alternate.get("restored") is True):
-                problems.append("display or settings restoration was not verified")
+        if not _restoration_ok(directory / "display-restoration.json", directory):
+            operational.append("display or settings restoration was not verified")
         report_file = directory / "milestone-report.json"
         if report_file.exists():
             admitted_output_file(report_file, directory)
@@ -578,43 +618,54 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             except ValueError:
                 scientific.append("milestone-report.json is not valid JSON")
     except (CaptureError, EvidenceError, OSError, ValueError, KeyError, TypeError) as error:
-        problems.append(f"malformed metal-live record: {type(error).__name__}: {error}")
+        operational.append(f"malformed metal-live record: {type(error).__name__}: {error}")
 
-    if launch is None:
-        result = {
-            "ok": False, "status": "missing", "mode": "metal-live",
-            "prefix_admitted": False, "artifacts": 0,
-            "operational": {"ok": False, "problems": problems},
-            "scientific": {"status": "missing_receipt", "problems": scientific},
-            "problems": problems + scientific, **tiers,
-        }
-        return result
-
-    evaluation = original_process.evaluate_metal_observation(
-        request, launch, report, request_sha256=retained, config_sha256=config_sha)
-    operational = list(problems) + evaluation["operational"]["problems"]
-    scientific += evaluation["scientific"]["problems"]
-    scientific_status = evaluation["scientific"]["status"]
-    ok = (not operational and not scientific and
-          scientific_status in ("initialized", "shutdown"))
+    scientific_status, process_outcome, observed = "missing_receipt", None, {}
+    ok = False
+    if launch is not None:
+        evaluation = original_process.evaluate_metal_observation(
+            request, launch, report, request_sha256=retained, config_sha256=config_sha)
+        operational.extend(evaluation["operational"]["problems"])
+        scientific.extend(evaluation["scientific"]["problems"])
+        diagnostics.extend(evaluation["scientific"].get("diagnostics", []))
+        scientific_status = evaluation["scientific"]["status"]
+        process_outcome = evaluation["operational"].get("process_outcome")
+        observed = evaluation["observed"]
+        ok = (not operational and not scientific and
+              scientific_status in ("initialized", "shutdown"))
     return {
-        "ok": ok,
-        "status": (report or {}).get("status", "missing"),
-        "mode": "metal-live",
-        "process_outcome": evaluation["process_outcome"],
-        "observed_boundary": evaluation["observed"],
-        "boundary_kind": (report or {}).get("boundary_kind"),
-        "boundary_disposition": (report or {}).get("boundary_disposition"),
-        "prefix_admitted": False,
-        "operational": {"ok": not operational, "problems": operational},
-        "scientific": {"status": scientific_status, "problems": scientific},
-        "artifacts": 0,
-        "problems": operational + scientific,
-        **tiers,
+        "ok": ok, "status": (report or {}).get("status", "missing"),
+        "mode": "metal-live", "prefix_admitted": False,
+        "operational": {"ok": not operational, "problems": operational,
+                        "process_outcome": process_outcome},
+        "scientific": {"status": scientific_status, "problems": scientific,
+                       "diagnostics": diagnostics, "observed_boundary": observed},
+        "artifacts": 0, **tiers,
     }
 
 
-def _verify_request(request: dict, problems: list[str], current: bool, *,
+def _verify_installed(request: dict, problems: list[str]) -> None:
+    """Additional check of currently installed files, separate from retained records."""
+    mode = request.get("mode")
+    roles = ["executable", "library"]
+    if mode == "gl-live":
+        roles.append("observer")
+    for role in roles:
+        entry = _mapping(request.get(role), f"request {role}", problems)
+        path = entry.get("path")
+        digest = entry.get("sha256")
+        if not isinstance(path, str) or not path or not _digest(digest):
+            problems.append(f"the request {role} identity is malformed")
+            continue
+        try:
+            actual = sha256_file(Path(path))
+        except OSError:
+            actual = None
+        if actual != digest:
+            problems.append(f"the installed {role} does not match its retained digest")
+
+
+def _verify_request(request: dict, problems: list[str], *,
                     verify_prepared: bool = True, effective: bool = True) -> None:
     if request.get("format") != 1 or not _integer(request.get("format")):
         problems.append("the request format is not supported")
@@ -628,15 +679,6 @@ def _verify_request(request: dict, problems: list[str], current: bool, *,
         digest = entry.get("sha256")
         if not isinstance(path, str) or not path or not _digest(digest):
             problems.append(f"the request {role} identity is malformed")
-            continue
-        if current:
-            try:
-                actual = sha256_file(Path(path))
-            except OSError:
-                actual = None
-            if actual != digest:
-                problems.append(
-                    f"the installed {role} does not match its retained digest")
     if mode is not None:
         if mode == "metal-live":
             if "selection" in request or "site" in request or "observer" in request:
@@ -696,34 +738,35 @@ def _verify_request(request: dict, problems: list[str], current: bool, *,
 
 
 def _verify_observation(request: dict, observation: dict,
-                        retained: str, problems: list[str]) -> None:
+                        retained: str, integrity: list[str],
+                        scientific: list[str]) -> None:
     if observation.get("request_sha256") != retained:
-        problems.append("the observation is not bound to the retained request")
-    process = _mapping(observation.get("process"), "process", problems)
+        integrity.append("the observation is not bound to the retained request")
+    process = _mapping(observation.get("process"), "process", integrity)
     if request.get("mode") == "gl-live":
-        observer = _mapping(request.get("observer"), "request observer", problems)
-        library = _mapping(request.get("library"), "request library", problems)
-        executable = _mapping(request.get("executable"), "request executable", problems)
+        observer = _mapping(request.get("observer"), "request observer", integrity)
+        library = _mapping(request.get("library"), "request library", integrity)
+        executable = _mapping(request.get("executable"), "request executable", integrity)
         if process.get("sha256") != executable.get("sha256"):
-            problems.append("the observed executable is not the requested executable")
+            integrity.append("the observed executable is not the requested executable")
         if process.get("library_sha256") != observer.get("sha256"):
-            problems.append("the observed GL observer is not the requested observer")
+            integrity.append("the observed GL observer is not the requested observer")
         if process.get("candidate_library_sha256") != library.get("sha256") or \
                 process.get("candidate_loaded") is not True:
-            problems.append("the reconstructed GL candidate was not verified as loaded")
+            integrity.append("the reconstructed GL candidate was not verified as loaded")
     else:
         for role, key in (("executable", "sha256"), ("library", "library_sha256")):
-            entry = _mapping(request.get(role), f"request {role}", problems)
+            entry = _mapping(request.get(role), f"request {role}", integrity)
             if process.get(key) != entry.get("sha256"):
-                problems.append(f"the observed {role} is not the requested {role}")
+                integrity.append(f"the observed {role} is not the requested {role}")
     if not isinstance(process.get("architecture"), str) or \
             not isinstance(process.get("macos_build"), str) or \
             not process.get("macos_build"):
-        problems.append("the process provenance is incomplete")
+        integrity.append("the process provenance is incomplete")
     selection = request.get("selection") or {}
     if "caller_rva" in selection and _integer(selection["caller_rva"]):
         if process.get("caller_rva") != f"0x{selection['caller_rva']:x}":
-            problems.append("the observed caller does not satisfy the request")
+            scientific.append("the observed caller does not satisfy the request")
 
     if "frames" in selection:
         events = observation["submissions"]
@@ -740,16 +783,16 @@ def _verify_observation(request: dict, observation: dict,
                     or e["side"] != "before_swap" or e["forwarded"] is not True
                     or not _address(e.get("context", e.get("before", {}).get("context")))
                     for frame, (i, e) in enumerate(present)):
-            problems.append("the observed presentations disagree with the requested boundary or context")
+            scientific.append("the observed presentations disagree with the requested boundary or context")
         if any(e["image"] != f"frame-{frame}-pre.bgra" if "image" in e else
                not isinstance(e.get("image_failure"), str) or not e["image_failure"]
                for frame, (_, e) in enumerate(present)):
-            problems.append("the presentation image attribution or observation failure is missing")
+            scientific.append("the presentation image attribution or observation failure is missing")
         if not selection.get("startup"):
             skipped = selection.get("skip_presentations", 0)
             ordinal = observation.get("start_presentation", None if skipped else 1)
             if not _integer(ordinal) or ordinal != skipped + 1:
-                problems.append("the observed starting presentation disagrees with the request")
+                scientific.append("the observed starting presentation disagrees with the request")
 
     if observation.get("status") == "complete" or observation.get("projection") == "prefix":
         legacy_gl_context(observation.get("context"))
@@ -1314,8 +1357,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     try:
         if live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session deadline closed before artifact preparation")
-        _verify_request(prepared, problems, current=False, verify_prepared=False,
-                        effective=False)
+        _verify_request(prepared, problems, verify_prepared=False, effective=False)
         executable = operator["files"]["exe"]
         executable_binding = {"path": executable[0], "sha256": executable[1]}
         library = prepared.get("library") if isinstance(prepared.get("library"), dict) else {}
@@ -1374,7 +1416,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
                 raise CaptureError(str(error)) from None
         else:
             effective, effective_bytes = prepared, request
-        _verify_request(effective, problems, current=False)
+        _verify_request(effective, problems)
         if problems:
             raise CaptureError(", ".join(problems))
         if is_metal:
@@ -1415,9 +1457,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
                     duration=live_session.budget(deadline, limit)[0],
                     lease_fds=session["lease_fds"],
                     display_env=session["environment"], cancelled=lambda: cancelled)
-        restored = session["restored"]
-        if is_candidate:
-            (raw / "display-restoration.json").write_text(session["restoration"])
+        (raw / "display-restoration.json").write_text(session["restoration"])
     except (gfx_display.DisplayError, launch_lease.LeaseError, campaign_guard.CampaignRefusal,
             original_process.LaunchError, live_session.SessionError) as error:
         raise CaptureError(str(error)) from error
@@ -1425,37 +1465,12 @@ def _acquire(directory: Path, operator: dict) -> dict:
         signal.signal(signal.SIGTERM, previous)
         if root is not None and not prepared_ok:
             shutil.rmtree(root, ignore_errors=True)
-    if is_metal:
-        result = (verify(raw, current=True) if launch is not None else
-                  {"ok": False, "mode": "metal-live",
-                   "problems": ["metal live launch did not finish"],
-                   "operational": {"ok": False,
-                                   "problems": ["metal live launch did not finish"]},
-                   "scientific": {"status": "missing", "problems": []}})
-    elif launch["observed"]:
-        result = verify(raw, current=True)
-    else:
-        reason = launch["failure"] or "the live acquisition did not observe a boundary"
-        cleanup = launch.get("cleanup") or {}
-        operational_ok = bool(cleanup.get("reaped") and
-                              (launch.get("settings") or {}).get("restored") is True)
-        result = {"ok": False, "mode": mode or "gl", "status": "failed",
-                  "operational": {"ok": operational_ok, "problems": [reason]},
-                  "scientific": {"status": "failed", "problems": [reason]},
-                  "problems": [reason]}
-        if is_candidate:
-            result.update(evidence_tier="candidate", evidence_class="candidate")
-    restoration_problem = "display or settings restoration was not verified"
-    if not restored:
-        result["ok"] = False
-        result.setdefault("operational", {"ok": True, "problems": []})
-        result["operational"]["ok"] = False
-        result["operational"].setdefault("problems", [])
-        if restoration_problem not in result["operational"]["problems"]:
-            result["operational"]["problems"].append(restoration_problem)
-        result.setdefault("problems", [])
-        if restoration_problem not in result["problems"]:
-            result["problems"].append(restoration_problem)
+    result = (verify(raw, current=True) if launch is not None else
+              {"ok": False, "mode": mode or "gl", "status": "missing",
+               "operational": {"ok": False, "problems": ["launch did not finish"],
+                               "process_outcome": None},
+               "scientific": {"status": "missing", "problems": []},
+               "current": {"checked": True, "ok": True, "problems": []}})
     admitted = ({"submitted_request": str(root / "submitted-request.json"),
                  "artifact_admission": str(root / "artifact-admission.json")}
                 if binding is not None else {})

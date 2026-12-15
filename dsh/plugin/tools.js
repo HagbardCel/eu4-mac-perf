@@ -30,15 +30,15 @@ function inside(root, path) {
   return !isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep)
 }
 function candidate(value, name, config) {
-  const path = resolve(config.workspace, required(value, name))
+  const path = resolve(config.roots.candidate, required(value, name))
   const refused = () => new Error(`${name} must be a candidate-relative path inside the workspace`)
-  if (isAbsolute(value) || !inside(config.workspace, path)) throw refused()
+  if (isAbsolute(value) || !inside(config.roots.candidate, path)) throw refused()
   try {
     let ancestor = path
-    while (ancestor !== config.workspace && !lstatSync(ancestor, { throwIfNoEntry: false })) {
+    while (ancestor !== config.roots.candidate && !lstatSync(ancestor, { throwIfNoEntry: false })) {
       ancestor = dirname(ancestor)
     }
-    if (!inside(realpathSync(config.workspace), realpathSync(ancestor))) throw refused()
+    if (!inside(realpathSync(config.roots.candidate), realpathSync(ancestor))) throw refused()
   } catch {
     throw refused()
   }
@@ -112,7 +112,7 @@ const DEFINITIONS = [
       timeout: { type: 'number' }, out: { type: 'string' },
     },
     module: 'tools.research',
-    root: config => config.infra,
+    root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = [present(args.operation, 'operation'), required(args.target, 'target')]
       for (const key of ['offset', 'limit', 'timeout']) {
@@ -136,7 +136,7 @@ const DEFINITIONS = [
       timeout: { type: 'number' },
     },
     module: 'tools.replay',
-    root: config => config.workspace,
+    root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = [
         '--backend', present(args.backend, 'backend'),
@@ -167,7 +167,7 @@ const DEFINITIONS = [
       first_operation: { type: 'integer' }, operation_count: { type: 'integer' },
     },
     module: 'tools.compare',
-    root: config => config.infra,
+    root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = []
       for (const name of ['reference', 'reference_manifest']) {
@@ -197,7 +197,7 @@ const DEFINITIONS = [
       timeout: { type: 'number' },
     },
     module: 'tools.emulate',
-    root: config => config.infra,
+    root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = ['--request', candidate(args.request, 'request', config)]
       if (args.out !== undefined) argv.push('--out', candidate(args.out, 'out', config))
@@ -220,7 +220,7 @@ const DEFINITIONS = [
       out: { type: 'string', required: true },
     },
     module: 'tools.function_differential',
-    root: config => config.workspace,
+    root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = ['--function', required(args.function, 'function'),
         '--experiment', candidate(args.experiment, 'experiment', config),
@@ -248,7 +248,7 @@ const DEFINITIONS = [
       out: { type: 'string', required: true },
     },
     module: 'validation.function_compare',
-    root: config => config.infra,
+    root: config => config.roots.candidate,
     argv: (args, config) => {
       const retained = (value, name) => {
         if (typeof value !== 'string' || !value.startsWith('evidence:')) {
@@ -268,7 +268,7 @@ const DEFINITIONS = [
       + 'resources come only from the separate operator bindings.',
     parameters: { request: { type: 'string', required: true } },
     module: 'tools.capture',
-    root: config => config.infra,
+    root: config => config.roots.integration,
     privileged: true,
     argv: (args, config) => {
       if (!config.live?.capture) throw new Error('the operator-bound rendering capture configuration is absent')
@@ -298,7 +298,7 @@ const DEFINITIONS = [
       count: { type: 'integer' },
     },
     module: 'tools.trace',
-    root: config => config.infra,
+    root: config => config.roots.integration,
     privileged: true,
     argv: (args, config) => {
       const live = config.live
@@ -377,7 +377,7 @@ const DEFINITIONS = [
       offset: { type: 'integer' },
     },
     module: args => args.input === undefined ? 'tools.evidence' : 'tools.workload_view',
-    root: config => config.infra,
+    root: config => config.roots.candidate,
     argv: (args, config) => {
       if (args.input === undefined) {
         if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined) {
@@ -401,7 +401,7 @@ const DEFINITIONS = [
       input: { type: 'string', required: true }, out: { type: 'string', required: true },
     },
     module: 'tools.shader_translate',
-    root: config => config.workspace,
+    root: config => config.roots.candidate,
     argv: (args, config) => [
       '--input', source(args.input, 'input', config, 'directory'),
       '--out', candidate(args.out, 'out', config),
@@ -413,11 +413,11 @@ const DEFINITIONS = [
       + 'All identities are bound by the launcher; the model supplies only an optional case.',
     parameters: { case: { type: 'string' } },
     module: 'validation.qualify',
-    root: config => config.validator,
+    root: config => config.roots.validator,
     privileged: true,
     argv: async (args, config) => {
       const out = freshOutput(config)
-      const argv = ['--candidate', config.workspace,
+      const argv = ['--candidate', config.roots.candidate,
         '--commit', await config.session.qualificationTarget(),
         '--validator-commit', config.validatorCommit, '--out', out, '--json-summary']
       if (args.case !== undefined) argv.push('--case', required(args.case, 'case'))
@@ -440,21 +440,16 @@ function environment(definition, config) {
 }
 
 export function mountTools(ctx, config) {
-  const roots = config.roots ?? {
-    candidate: config.workspace, integration: config.infra, validator: config.validator,
-  }
-  const bound = { ...config, workspace: roots.candidate, infra: roots.integration,
-    validator: roots.validator, roots }
   for (const definition of DEFINITIONS) {
     ctx.effect(() => ctx.tools.register({
       name: definition.name, description: definition.description,
       parameters: definition.parameters,
       output: { schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-      execute: (args, exec) => invoke(ctx, bound, definition, args ?? {}, exec),
+      execute: (args, exec) => invoke(ctx, config, definition, args ?? {}, exec),
     }))
   }
-  ctx.logger.info(`Mounted ${DEFINITIONS.length} EU4 scientific tools with ${bound.python}`)
+  ctx.logger.info(`Mounted ${DEFINITIONS.length} EU4 scientific tools with ${config.python}`)
 }
 
 async function invoke(ctx, config, definition, args, exec) {
@@ -469,7 +464,7 @@ async function invoke(ctx, config, definition, args, exec) {
   let spawned = command
   if (!definition.privileged) {
     const policy = ctx.get('sandboxPolicy').resolve({ session: exec.agent.session })
-    if (!confined(policy, config.workspace)) {
+    if (!confined(policy, config.roots.candidate)) {
       throw new Error('scientific tools require confined workspace writes')
     }
     spawned = (await ctx.get('sandbox').confine(command, policy, signal)).argv

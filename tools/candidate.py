@@ -79,6 +79,18 @@ def source(workspace: str) -> dict:
             "build_association": "unverified"}
 
 
+def gl_live_environment(executable_sha256: str, site: str | None = None) -> dict:
+    """The fixed activation environment for one admitted reconstructed-GL image."""
+    if not isinstance(executable_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", executable_sha256):
+        raise ValueError("the admitted executable digest is missing")
+    environment = {"EU4_GL_LIVE_EXECUTABLE_SHA256": executable_sha256}
+    if site is not None:
+        if not isinstance(site, str) or SITE_SELECTOR.fullmatch(site) is None:
+            raise ValueError("the installation site selector is malformed")
+        environment["EU4_GL_LIVE_SITE"] = site
+    return environment
+
+
 def dependency_closure(dependencies: list[str]) -> None:
     for path in dependencies:
         if path.startswith(("@rpath/", "@loader_path/", "@executable_path/")):

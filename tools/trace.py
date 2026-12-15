@@ -39,11 +39,30 @@ MAX_COUNT = 64
 SELECTOR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 REGISTER_NAME = re.compile(r"[a-z][a-z0-9]{0,15}")
 SYMBOL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.$]{0,255}")
-SITE_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 
 
 class TraceError(RuntimeError):
     """The live request is invalid or a prerequisite is missing."""
+
+
+def _memory_selector(selector: object, names: set[str]) -> dict:
+    """Validate one parsed memory selector and its unique identity."""
+    if not isinstance(selector, dict):
+        raise TraceError("a memory selector is malformed")
+    name, source = selector.get("name"), selector.get("source")
+    offset, size = selector.get("offset", 0), selector.get("size")
+    phase = selector.get("phase", "both")
+    if (not isinstance(name, str) or not SELECTOR_NAME.fullmatch(name) or
+            name in names or not isinstance(source, str) or
+            not REGISTER_NAME.fullmatch(source) or
+            not isinstance(offset, int) or isinstance(offset, bool) or
+            not -(1 << 31) <= offset < (1 << 31) or
+            not isinstance(size, int) or isinstance(size, bool) or
+            not 1 <= size <= 0x100000 or phase not in ("both", "exit") or
+            not isinstance(selector.get("indirection", False), bool)):
+        raise TraceError("a memory selector is malformed or out of bounds")
+    names.add(name)
+    return selector
 
 
 def _memory_spec(value: str) -> dict:
@@ -77,9 +96,10 @@ def _memory_spec(value: str) -> dict:
         raise argparse.ArgumentTypeError("memory selector size is outside 1..0x100000")
     if len(parts) == 4 and parts[3] != "indirect":
         raise argparse.ArgumentTypeError("memory selector suffix must be indirect")
-    return {"name": name, "source": parts[0], "offset": offset, "size": size,
-            "indirection": len(parts) == 4 and parts[3] == "indirect",
-            "phase": phase}
+    return _memory_selector({"name": name, "source": parts[0], "offset": offset,
+                             "size": size,
+                             "indirection": len(parts) == 4 and parts[3] == "indirect",
+                             "phase": phase}, set())
 
 
 def _hex_rva(value: str) -> str:
@@ -125,15 +145,14 @@ def _derive_effective(submitted: dict, admission: dict,
                 "config_sha256": sha256_bytes(metal_config_bytes),
                 "report_path": submitted["metal"]["report_path"]}
         else:
-            environment["EU4_GL_LIVE_EXECUTABLE_SHA256"] = submitted["executable_sha256"]
-            site = submitted.get("site")
-            if site is not None:
-                environment["EU4_GL_LIVE_SITE"] = site
+            environment.update(artifacts.gl_live_environment(
+                submitted["executable_sha256"], submitted.get("site")))
         effective["environment"] = environment
     return effective
 
 
-def _candidate_problems(request: dict, mode: str) -> list[str]:
+def _candidate_problems(request: dict, mode: str, *,
+                        effective: bool = False) -> list[str]:
     """The mode, replacement, selector and prepared-input shape of a candidate request."""
     if mode not in CANDIDATE_ROLES:
         return [f"mode {mode!r} is not a candidate execution configuration"]
@@ -151,7 +170,7 @@ def _candidate_problems(request: dict, mode: str) -> list[str]:
     if "site" in request:
         if mode != "gl-live":
             return ["the installation site selector applies only to reconstructed-GL execution"]
-        if not isinstance(request["site"], str) or not SITE_NAME.fullmatch(request["site"]):
+        if not isinstance(request["site"], str) or artifacts.SITE_SELECTOR.fullmatch(request["site"]) is None:
             return ["the installation site selector is malformed"]
     if "prepared_programs" in request:
         prepared = request["prepared_programs"]
@@ -185,14 +204,7 @@ def _candidate_problems(request: dict, mode: str) -> list[str]:
     if library is not None and (not isinstance(library, dict) or
                                 not isinstance(library.get("sha256"), str)):
         return ["the candidate request has no admitted snapshot identity"]
-    return []
-
-
-def _admission_problems(request: dict, mode: str) -> list[str]:
-    problems = _candidate_problems(request, mode)
-    if problems:
-        return problems
-    if mode == "metal-live":
+    if effective and mode == "metal-live":
         metal = request.get("metal")
         if not isinstance(metal, dict) or not isinstance(metal.get("config_sha256"), str):
             return ["the M request Metal configuration is missing or malformed"]
@@ -237,21 +249,7 @@ def _validate_selectors(function: str, rva: str, registers: list[str],
         raise TraceError("the memory selectors are absent or exceed their bound")
     names = set()
     for selector in memory:
-        if not isinstance(selector, dict):
-            raise TraceError("a memory selector is malformed")
-        name, source = selector.get("name"), selector.get("source")
-        offset, size = selector.get("offset", 0), selector.get("size")
-        phase = selector.get("phase", "both")
-        if (not isinstance(name, str) or not SELECTOR_NAME.fullmatch(name) or
-                name in names or not isinstance(source, str) or
-                not REGISTER_NAME.fullmatch(source) or
-                not isinstance(offset, int) or isinstance(offset, bool) or
-                not -(1 << 31) <= offset < (1 << 31) or
-                not isinstance(size, int) or isinstance(size, bool) or
-                not 1 <= size <= 0x100000 or phase not in ("both", "exit") or
-                not isinstance(selector.get("indirection", False), bool)):
-            raise TraceError("a memory selector is malformed or out of bounds")
-        names.add(name)
+        _memory_selector(selector, names)
     if (not isinstance(invocation, int) or isinstance(invocation, bool) or
             not 1 <= invocation <= MAX_INVOCATION):
         raise TraceError("the invocation selector is outside its bounds")
@@ -262,9 +260,9 @@ def _validate_selectors(function: str, rva: str, registers: list[str],
 
 def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             memory: list[dict], mode: str = "gl", candidate: dict | None = None,
-            invocation: int = 1, count: int = 1, out: Path | None = None,
+            invocation: int = 1, count: int = 1,
             prepared_association: Path | None = None) -> dict:
-    """Run one operator-enveloped authentic launch and return one bounded result."""
+    """Run one operator-enveloped authentic launch and retain one observation."""
     exe = Path(binding["files"]["exe"][0])
     workspace = binding.get("workspace")
     if not workspace:
@@ -290,18 +288,10 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             shape["site"] = candidate["site"]
         if problems := _candidate_problems(shape, mode):
             raise TraceError(", ".join(problems))
-    trusted = out is None
-    if trusted:
-        root = artifacts.retained_root("dsh-trace-", workspace)
-    else:
-        root = Path(out).expanduser().resolve()
-        if root.exists() and any(root.iterdir()):
-            raise TraceError("a diagnostic destination must be fresh")
-        root.mkdir(parents=True, exist_ok=True)
+    root = artifacts.retained_root("dsh-trace-", workspace)
     native = root / "native"
     state = {"started": False, "settled": True}
-    observation, request, effective_bytes = None, None, None
-    run_error = None
+    effective, effective_bytes, run_error = None, None, None
     try:
         with live_session.bounded(binding, root=root,
                                   terminated=lambda: state["settled"]) as session:
@@ -378,60 +368,31 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             state["started"] = True
             state["settled"] = False
             try:
-                observation, request, destination = original_process.run(
-                    SCRIPT, effective, exe=exe, timeout=remaining,
-                    out=native, deadline=deadline,
-                    lease_fds=session["lease_fds"])
-            except original_process.LaunchError as error:
+                original_process.run(SCRIPT, effective, exe=exe, timeout=remaining,
+                                     out=native, deadline=deadline,
+                                     lease_fds=session["lease_fds"])
+            except Exception as error:
                 run_error = error
             finally:
                 _settlement(native, state)
-        if run_error is not None:
-            if not state["started"]:
-                raise TraceError(str(run_error)) from None
-            return _unsettled_result(root, mode, str(run_error), observation, state)
+        if not state["started"]:
+            raise TraceError(str(run_error) if run_error else "the launch did not start")
         if not state["settled"]:
             return _unsettled_result(
-                root, mode, "the original process could not be verified as settled",
-                observation, state)
-        tail = native / "request.json"
-        if not tail.is_file() or tail.read_bytes() != effective_bytes:
-            return _unsettled_result(
-                root, mode, "the executed request is not the retained effective request",
-                observation, state)
-        if trusted:
-            _retain_acquisition(root, mode)
-            report = acquisition_report(root)
-            payload = dict(report.get("admitted") or report.get("observation") or {})
-            payload.update(acquisition=str(root), operational=report["operational"],
-                           scientific=report["scientific"], problems=report["problems"],
-                           ok=report["ok"])
-            return payload
-        problems: list[str] = []
+                root, mode, str(run_error) if run_error else
+                "the original process could not be verified as settled",
+                effective, state)
         try:
-            admitted = _admit(observation, request, root)
-        except TraceError as error:
-            admitted = {**observation, "status": observation.get("status", "failed")}
-            problems.append(str(error))
-        if mode == "metal-live" and not problems:
-            lifecycle = _document(native / "lifecycle.json") or {}
-            record = {
-                "metal_config_sha256": sha256_file(root / "metal-live-config.json"),
-                "metal_report_sha256": sha256_file(root / "metal-report.json")}
-            _admit_metal(root, request, record, lifecycle, observation, problems)
-        operational_ok = state["settled"] and not problems
-        result = {**admitted, "mode": mode,
-                  "operational": {"ok": operational_ok,
-                                  "problems": [] if operational_ok else problems},
-                  "scientific": {"status": admitted.get("status"),
-                                 "problems": problems},
-                  "problems": problems,
-                  "acquisition": str(root),
-                  "ok": operational_ok and admitted.get("status") == "observed"}
-        return result
+            _retain_acquisition(root, mode)
+        except OSError as error:
+            return _unsettled_result(
+                root, mode, f"the acquisition record could not be retained: {error}",
+                effective, state)
+        report = acquisition_report(root)
+        return _public_summary(report, root, mode, effective)
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, TraceError) as error:
-        if not state["started"] and trusted:
+        if not state["started"]:
             shutil.rmtree(root, ignore_errors=True)
         if isinstance(error, (live_session.SessionError,
                               original_process.LaunchError,
@@ -440,18 +401,52 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         raise
 
 
-def _unsettled_result(root: Path, mode: str, reason: str, observation: dict | None,
-                      state: dict) -> dict:
+def _unsettled_result(root: Path, mode: str, reason: str,
+                      request: dict | None, state: dict) -> dict:
     """Preserve a post-launch acquisition whose settlement is not established."""
-    operational = {"ok": bool(state.get("settled")), "problems": [reason]}
     return {
-        "mode": mode, "status": "failed",
-        "evidence_tier": (observation or {}).get("evidence_tier"),
+        "ok": False, "mode": mode, "status": "failed",
         "acquisition": str(root),
-        "operational": operational,
-        "scientific": {"status": "unestablished", "problems": [reason]},
-        "problems": [reason], "ok": False,
+        "selectors": _selector_summary(request),
+        "operational": {"ok": bool(state.get("settled")), "problems": [reason]},
+        "scientific": {"status": "unestablished", "problems": [reason], "diagnostics": []},
     }
+
+
+def _selector_summary(request: dict | None) -> dict:
+    if not isinstance(request, dict):
+        return {}
+    return {key: request[key] for key in
+            ("function", "rva", "registers", "memory", "invocation", "count",
+             "replacement", "site") if key in request}
+
+
+def _public_summary(report: dict, root: Path, mode: str,
+                    request: dict | None) -> dict:
+    admitted = report.get("admitted")
+    raw = report.get("observation") if isinstance(report.get("observation"), dict) else {}
+    observed = admitted or raw
+    status = observed.get("status") if observed else "missing"
+    result = {
+        "ok": report["ok"], "mode": report.get("mode", mode), "status": status,
+        "evidence_tier": observed.get("evidence_tier"),
+        "acquisition": str(root),
+        "selectors": _selector_summary(report.get("request") or request),
+        "operational": report["operational"],
+        "scientific": report["scientific"],
+    }
+    if admitted:
+        summary = {key: admitted.get(key) for key in
+                   ("function", "module", "dispatch", "invocation", "returned",
+                    "caller", "return_address", "return_pc", "registers",
+                    "image_base") if key in admitted}
+        summary["admission"] = admitted.get("admission")
+        if isinstance(admitted.get("memory"), dict):
+            summary["memory_regions"] = sorted(
+                set(admitted["memory"].get("entry") or {}) |
+                set(admitted["memory"].get("exit") or {}))
+        result["observation"] = summary
+    return result
 
 
 def _document(path: Path) -> dict | None:
@@ -492,19 +487,23 @@ def _settled(lifecycle: dict | None) -> bool:
 
 
 def _retain_acquisition(root: Path, mode: str) -> None:
-    """Bind the documents this acquisition retained to one identity."""
+    """Bind the available acquisition documents to one identity.
+
+    Request, lifecycle and restoration are operational records; the observation
+    and Metal report are optional scientific outputs whose absence is reported
+    by acquisition admission rather than by a failed retention.
+    """
     native = root / "native"
-    restoration = root / "display-restoration.json"
-    record = {
-        "format": 1, "kind": "native-trace", "mode": mode,
-        "request_sha256": sha256_bytes((native / "request.json").read_bytes()),
-        "observation_sha256": sha256_file(native / "observation.json"),
-        "lifecycle_sha256": sha256_file(native / "lifecycle.json"),
-        "restoration_sha256": sha256_file(restoration),
-    }
-    if mode == "metal-live":
-        record["metal_config_sha256"] = sha256_file(root / "metal-live-config.json")
-        record["metal_report_sha256"] = sha256_file(root / "metal-report.json")
+    record = {"format": 1, "kind": "native-trace", "mode": mode}
+    for key, path in (
+            ("request_sha256", native / "request.json"),
+            ("lifecycle_sha256", native / "lifecycle.json"),
+            ("restoration_sha256", root / "display-restoration.json"),
+            ("observation_sha256", native / "observation.json"),
+            ("metal_config_sha256", root / "metal-live-config.json"),
+            ("metal_report_sha256", root / "metal-report.json")):
+        if path.is_file():
+            record[key] = sha256_file(path)
     (root / "acquisition.json").write_text(
         json.dumps(record, indent=2, sort_keys=True) + "\n")
 
@@ -574,36 +573,66 @@ def admit_observation(directory: Path, *, invocation: int | None = None
     return _admit(observation, request, root, selected=invocation), request
 
 
+def _acquisition_document(path: Path, directory: Path, record: dict, key: str, *,
+                          required: bool, integrity: list[str],
+                          scientific: list[str], label: str) -> bytes | None:
+    if not path.is_file():
+        if required or record.get(key) is not None:
+            integrity.append(f"the retained {label} is missing")
+        else:
+            scientific.append(f"the retained {label} is missing")
+        return None
+    try:
+        data = admitted_output_file(path, directory).read_bytes()
+    except (EvidenceError, OSError) as error:
+        target = integrity if required else scientific
+        target.append(f"the retained {label} is unreadable: {error}")
+        return None
+    if record.get(key) is None:
+        integrity.append(f"the acquisition record does not bind the retained {label}")
+    elif sha256_bytes(data) != record.get(key):
+        integrity.append(f"the retained {label} does not match its acquisition digest")
+    return data
+
+
+def _parse_optional(data: bytes | None, name: str, problems: list[str]) -> dict | None:
+    if data is None:
+        return None
+    try:
+        return _parse(data, name)
+    except TraceError as error:
+        problems.append(str(error))
+        return None
+
+
 def _admit_metal(directory: Path, request: dict, record: dict, lifecycle: dict,
-                 observation: dict, integrity: list[str], scientific: list[str]) -> dict:
+                 observation: dict | None, integrity: list[str],
+                 scientific: list[str], diagnostics: list[str]) -> dict:
     """Verify retained Metal identity/integrity and report its observed boundary."""
-    pid = lifecycle.get("pid")
+    pid = lifecycle.get("pid") if isinstance(lifecycle, dict) else None
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         integrity.append("the M acquisition has no retained process identity")
         return {}
-    if observation.get("pid") != pid:
+    if isinstance(observation, dict) and observation.get("pid") != pid:
         integrity.append("the M observation and lifecycle disagree on the process")
+    metal = request.get("metal") if isinstance(request.get("metal"), dict) else {}
+    config_path = Path(str(metal.get("config_path", "")))
+    report_path = Path(str(metal.get("report_path", "")))
+    config_bytes = _acquisition_document(
+        config_path, directory, record, "metal_config_sha256", required=True,
+        integrity=integrity, scientific=scientific, label="Metal configuration")
+    report_bytes = _acquisition_document(
+        report_path, directory, record, "metal_report_sha256", required=False,
+        integrity=integrity, scientific=scientific, label="Metal report")
+    if config_bytes is None:
         return {}
-    config_path = Path(request["metal"]["config_path"])
-    report_path = Path(request["metal"]["report_path"])
-    try:
-        config_bytes = _admitted_bytes(config_path, directory)
-        report_bytes = _admitted_bytes(report_path, directory)
-    except TraceError as error:
-        integrity.append(str(error))
-        return {}
-    if sha256_bytes(config_bytes) != request["metal"]["config_sha256"] or \
-            sha256_bytes(config_bytes) != record.get("metal_config_sha256"):
-        integrity.append("the retained Metal configuration does not match its identity")
-    if sha256_bytes(report_bytes) != record.get("metal_report_sha256"):
-        integrity.append("the retained Metal report does not match its acquisition digest")
     try:
         config = _parse(config_bytes, "Metal configuration")
         if config != _metal_config(request, {"library": request["library"]}) or \
-                request["environment"].get("EU4_METAL_LIVE_CONFIG") != str(config_path):
+                (request.get("environment") or {}).get("EU4_METAL_LIVE_CONFIG") != str(config_path):
             integrity.append("the retained Metal configuration is not the executed one")
-    except TraceError as error:
-        integrity.append(str(error))
+    except (TraceError, KeyError, TypeError, AttributeError) as error:
+        integrity.append(f"the retained Metal configuration is inadmissible: {error}")
     prepared = request.get("prepared_programs")
     if prepared is not None:
         from tools import capture
@@ -617,46 +646,47 @@ def _admit_metal(directory: Path, request: dict, record: dict, lifecycle: dict,
                 integrity.append("the prepared association snapshot identity differs")
         except (capture.CaptureError, KeyError, OSError, EvidenceError, TypeError) as error:
             integrity.append(f"the prepared association snapshot is inadmissible: {error}")
-    try:
-        report = _parse(report_bytes, "Metal report")
-    except TraceError as error:
-        scientific.append(str(error))
+    if report_bytes is None:
         return {}
-    identity = original_process.metal_report_identity(
-        report, pid,
-        {"executable": {"sha256": request["executable_sha256"]},
-         "library": {"sha256": request["library"]["sha256"]}},
-        request["metal"]["config_sha256"])
+    report = _parse_optional(report_bytes, "Metal report", scientific)
+    if report is None:
+        return {}
+    try:
+        identity = original_process.metal_report_identity(
+            report, pid,
+            {"executable": {"sha256": request["executable_sha256"]},
+             "library": {"sha256": request["library"]["sha256"]}},
+            request["metal"]["config_sha256"])
+    except (KeyError, TypeError, AttributeError) as error:
+        integrity.append(f"the retained Metal report identity inputs are incomplete: {error}")
+        return {}
     if identity is not None:
         integrity.append(identity)
         return {}
     summary, issues = original_process.metal_report_observation(report)
-    scientific.extend(issues)
+    diagnostics.extend(issues)
+    for key in ("gl_trap_count", "prohibited_gl_count"):
+        if type(report.get(key)) is int and report[key] != 0:
+            scientific.append(f"native Metal {key} is nonzero")
     return summary
 
 
 def acquisition_report(directory: Path | str) -> dict:
-    """Apply one set of checks to a retained acquisition on first return and reread.
-
-    Operational identity, integrity and settlement are reported separately from
-    the observation's scientific admissibility. Missing proof is retained in the
-    scientific problems rather than replaced with an expectation.
-    """
+    """Apply one set of checks to a retained acquisition on first return and reread."""
+    directory = Path(directory)
     result = {
-        "ok": False,
-        "acquisition": str(directory),
+        "ok": False, "acquisition": str(directory), "mode": None,
         "operational": {"ok": False, "problems": []},
-        "scientific": {"status": "unavailable", "problems": []},
-        "problems": [],
+        "scientific": {"status": "unavailable", "problems": [], "diagnostics": []},
     }
     integrity: list[str] = []
     scientific: list[str] = []
+    diagnostics: list[str] = []
     try:
         research = evidence_root() / "research"
         if research.is_symlink() or not research.is_dir():
             raise TraceError("the retained research destination is not a directory")
         research = research.resolve(strict=True)
-        directory = Path(directory)
         if directory.is_symlink():
             raise TraceError("a retained acquisition is not a symlink")
         try:
@@ -671,110 +701,136 @@ def acquisition_report(directory: Path | str) -> dict:
                 or record.get("kind") != "native-trace" or record.get("mode") not in MODES):
             raise TraceError("the acquisition record is not a supported native trace")
         native = directory / "native"
-        documents = {
-            "request_sha256": _admitted_bytes(native / "request.json", directory),
-            "observation_sha256": _admitted_bytes(native / "observation.json", directory),
-            "lifecycle_sha256": _admitted_bytes(native / "lifecycle.json", directory),
-            "restoration_sha256": _admitted_bytes(directory / "display-restoration.json",
-                                                  directory),
-        }
-        for name, data in documents.items():
-            if sha256_bytes(data) != record.get(name):
-                integrity.append(
-                    f"the retained {name[:-7]} does not match its acquisition digest")
-        request = _parse(documents["request_sha256"], "request")
-        observation = _parse(documents["observation_sha256"], "observation")
-        lifecycle = _parse(documents["lifecycle_sha256"], "lifecycle")
-        restoration = _parse(documents["restoration_sha256"], "restoration")
-        declared = request.get("mode")
-        inferred = ("metal-live" if "metal" in request else
-                    "gl-live" if candidate_binding(request) is not None else "gl")
-        mode = declared if declared in MODES else inferred
-        if declared is not None and declared != inferred:
-            integrity.append("the request mode conflicts with its execution binding")
-        if record.get("mode") != mode:
-            integrity.append("the acquisition record mode disagrees with its request")
+        request_bytes = _acquisition_document(
+            native / "request.json", directory, record, "request_sha256",
+            required=True, integrity=integrity, scientific=scientific, label="request")
+        lifecycle_bytes = _acquisition_document(
+            native / "lifecycle.json", directory, record, "lifecycle_sha256",
+            required=True, integrity=integrity, scientific=scientific, label="lifecycle")
+        restoration_bytes = _acquisition_document(
+            directory / "display-restoration.json", directory, record,
+            "restoration_sha256", required=True, integrity=integrity,
+            scientific=scientific, label="display-restoration.json")
+        observation_bytes = _acquisition_document(
+            native / "observation.json", directory, record, "observation_sha256",
+            required=False, integrity=integrity, scientific=scientific, label="observation")
+        request = _parse_optional(request_bytes, "request", integrity)
+        lifecycle = _parse_optional(lifecycle_bytes, "lifecycle", integrity)
+        restoration = _parse_optional(restoration_bytes, "restoration", integrity)
+        observation = _parse_optional(observation_bytes, "observation", scientific)
+        declared = request.get("mode") if isinstance(request, dict) else None
+        inferred = ("metal-live" if isinstance(request, dict) and "metal" in request else
+                    "gl-live" if isinstance(request, dict) and candidate_binding(request) is not None
+                    else "gl" if isinstance(request, dict) else None)
+        mode = (declared if declared in MODES else inferred) if request is not None \
+            else record.get("mode")
+        if request is not None:
+            if declared is not None and declared != inferred:
+                integrity.append("the request mode conflicts with its execution binding")
+            if record.get("mode") != mode:
+                integrity.append("the acquisition record mode disagrees with its request")
         result["mode"] = mode
-        result["scientific"]["status"] = observation.get("status")
-        try:
-            target = json.loads(TARGET.read_text(encoding="utf-8"))
-            if request.get("executable_sha256") != target.get("sha256"):
-                integrity.append(
-                    "the acquisition did not execute the pinned original executable")
-        except (OSError, ValueError):
-            integrity.append("the pinned target identity is unavailable")
-        expected_tier = ("authentic-candidate" if mode != "gl"
-                         else "authentic-original")
-        if observation.get("evidence_tier") != expected_tier:
-            integrity.append(f"the observation is not {expected_tier} evidence")
-        try:
-            _validate_selectors(
-                request.get("function"), request.get("rva"),
-                request.get("registers", []), request.get("memory", []),
-                request.get("invocation", 1), request.get("count", 1))
-        except TraceError as error:
-            integrity.append(str(error))
-        metal_summary: dict = {}
-        if mode in ("gl-live", "metal-live"):
-            if problems := _admission_problems(request, mode):
-                integrity.extend(problems)
-            if artifacts.verify(directory, request, record.get("request_sha256"),
-                                integrity, modes=(mode,),
-                                derive=_derive_effective) is None and not integrity:
-                integrity.append("the candidate admission record is missing")
-        elif (directory / "artifact-admission.json").exists():
-            integrity.append("an original acquisition carries a candidate admission record")
-        metal = request.get("metal")
-        if (mode == "metal-live" and isinstance(metal, dict) and
-                isinstance(metal.get("config_path"), str) and
-                isinstance(metal.get("report_path"), str) and
-                isinstance(metal.get("config_sha256"), str) and
-                isinstance(request.get("environment"), dict) and
-                isinstance(request.get("library"), dict)):
-            metal_summary = _admit_metal(
-                directory, request, record, lifecycle, observation,
-                integrity, scientific)
-        if not _settled(lifecycle) or lifecycle.get("launch_possible") is not True \
-                or lifecycle.get("launch_failed") is not False:
-            integrity.append("the acquisition did not establish clean process settlement")
-        settings = (lifecycle or {}).get("settings") or {}
-        if settings.get("restored") is not True:
-            integrity.append("the acquisition did not restore the original settings")
-        if not isinstance(restoration, dict) or restoration.get("restored") is not True \
-                or (restoration.get("primary") or {}).get("restored") is not True \
-                or (restoration.get("alternate") or {}).get("restored") is not True:
-            integrity.append("the acquisition did not establish display restoration")
+        if isinstance(request, dict):
+            try:
+                target = json.loads(TARGET.read_text(encoding="utf-8"))
+                if request.get("executable_sha256") != target.get("sha256"):
+                    integrity.append(
+                        "the acquisition did not execute the pinned original executable")
+            except (OSError, ValueError):
+                integrity.append("the pinned target identity is unavailable")
+            if isinstance(observation, dict):
+                expected_tier = ("authentic-candidate" if mode != "gl"
+                                 else "authentic-original")
+                if observation.get("evidence_tier") != expected_tier:
+                    integrity.append(f"the observation is not {expected_tier} evidence")
+            try:
+                _validate_selectors(
+                    request.get("function"), request.get("rva"),
+                    request.get("registers", []), request.get("memory", []),
+                    request.get("invocation", 1), request.get("count", 1))
+            except (TraceError, ValueError, TypeError, KeyError, AttributeError) as error:
+                integrity.append(str(error))
+            metal_summary: dict = {}
+            if mode in ("gl-live", "metal-live"):
+                if problems := _candidate_problems(request, mode, effective=True):
+                    integrity.extend(problems)
+                try:
+                    if artifacts.verify(directory, request, record.get("request_sha256"),
+                                        integrity, modes=(mode,),
+                                        derive=_derive_effective) is None and not integrity:
+                        integrity.append("the candidate admission record is missing")
+                except Exception as error:
+                    integrity.append(f"the candidate admission record is inadmissible: {error}")
+            elif (directory / "artifact-admission.json").exists():
+                integrity.append("an original acquisition carries a candidate admission record")
+            metal = request.get("metal")
+            if (mode == "metal-live" and isinstance(metal, dict) and
+                    isinstance(metal.get("config_path"), str) and
+                    isinstance(metal.get("report_path"), str) and
+                    isinstance(metal.get("config_sha256"), str)):
+                try:
+                    metal_summary = _admit_metal(
+                        directory, request, record, lifecycle, observation,
+                        integrity, scientific, diagnostics)
+                except Exception as error:
+                    integrity.append(f"the retained Metal record is inadmissible: {error}")
+            if metal_summary:
+                result["scientific"]["metal"] = metal_summary
+        if isinstance(lifecycle, dict):
+            if not _settled(lifecycle) or lifecycle.get("launch_possible") is not True \
+                    or lifecycle.get("launch_failed") is not False:
+                integrity.append("the acquisition did not establish clean process settlement")
+            settings = lifecycle.get("settings") or {}
+            if settings.get("restored") is not True:
+                integrity.append("the acquisition did not restore the original settings")
+        if isinstance(restoration, dict):
+            if restoration.get("restored") is not True or \
+                    (restoration.get("primary") or {}).get("restored") is not True or \
+                    (restoration.get("alternate") or {}).get("restored") is not True:
+                integrity.append("the acquisition did not establish display restoration")
         admitted = None
-        try:
-            admitted = _admit(observation, request, directory, verified_artifact=True)
-        except TraceError as error:
-            scientific.append(str(error))
-        if admitted is not None:
-            result["scientific"]["status"] = admitted.get("status")
-            result["scientific"]["metal"] = metal_summary
+        if isinstance(observation, dict) and isinstance(request, dict):
+            try:
+                admitted = _admit(observation, request, directory, verified_artifact=True)
+            except (TraceError, KeyError, TypeError, ValueError, AttributeError,
+                    IndexError, OSError) as error:
+                scientific.append(str(error) if isinstance(error, TraceError)
+                                   else f"the retained observation is inadmissible: {error}")
+        elif isinstance(observation, dict):
+            scientific.append("the retained observation cannot be admitted without its request")
         result["observation"] = admitted or observation
         result["admitted"] = admitted
         result["request"] = request
         result["record"] = record
         result["path"] = str(directory)
-    except TraceError as error:
+        if admitted is not None:
+            status = admitted.get("status")
+        elif observation is not None:
+            status = observation.get("status")
+        else:
+            status = "missing"
+        result["scientific"]["status"] = status
+    except (TraceError, ValueError, TypeError, KeyError, AttributeError,
+            IndexError, OSError) as error:
         integrity.append(str(error))
+        status = result["scientific"].get("status", "unavailable")
     result["operational"] = {"ok": not integrity, "problems": integrity}
-    result["scientific"]["problems"] = scientific
-    result["problems"] = integrity + scientific
-    result["operational_ok"] = not integrity
-    result["scientific_ok"] = not scientific
+    result["scientific"] = {
+        "status": status, "problems": scientific, "diagnostics": diagnostics,
+        **({"metal": result["scientific"]["metal"]}
+           if "metal" in result.get("scientific", {}) else {})}
     result["ok"] = (not integrity and not scientific and
-                    result["scientific"]["status"] in ("observed", "captured"))
+                    status in ("observed", "captured"))
     return result
 
 
 def admit_acquisition(directory: Path | str) -> dict:
-    """Admit one retained acquisition as a trusted live observation."""
+    """Admit one retained acquisition as a live observation for comparison."""
     report = acquisition_report(directory)
-    if report["problems"]:
-        raise TraceError(", ".join(report["problems"]))
-    if report["admitted"] is None:
+    problems = report["operational"]["problems"] + report["scientific"]["problems"]
+    if problems:
+        raise TraceError(", ".join(problems))
+    if report.get("admitted") is None:
         raise TraceError("the retained observation is not admitted")
     return {"observation": report["admitted"],
             "request": report["request"], "record": report["record"],
@@ -1090,8 +1146,6 @@ def _parser() -> argparse.ArgumentParser:
                         help="1-based matching invocation to capture")
     parser.add_argument("--count", type=int, default=1,
                         help="bounded number of consecutive invocations to capture")
-    parser.add_argument("--out", type=Path,
-                        help="fresh diagnostic destination instead of retained evidence")
     return parser
 
 
@@ -1132,7 +1186,7 @@ def main(argv: list[str] | None = None) -> int:
             registers=arguments.registers or list(DEFAULT_REGISTERS),
             memory=arguments.observe_memory, mode=arguments.mode,
             candidate=candidate, invocation=arguments.invocation,
-            count=arguments.count, out=arguments.out,
+            count=arguments.count,
             prepared_association=arguments.prepared_association)
     except (TraceError, EvidenceError, OSError, ValueError) as error:
         print(f"trace: {error}", file=sys.stderr)

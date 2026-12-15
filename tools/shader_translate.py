@@ -30,9 +30,12 @@ import struct
 import subprocess
 from typing import NamedTuple
 
+from tools import candidate as artifacts
 from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
                             sha256_file, workload_resource)
 from tools.workload_view import view as workload_view
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Metal's vertex attribute, buffer and varying index domain is 0..30; its
 # direct sampler argument table is 0..15.
@@ -1048,6 +1051,7 @@ def translate_program(vertex: bytes, fragment: bytes,
         "stages": {},
         "tools": tools,
         "commands": [],
+        "source": artifacts.source(str(REPO_ROOT)),
     }
     for stage, suffix, entry_point, source in stages:
         records = vertex_records if stage == "vertex" else fragment_records
@@ -1270,7 +1274,8 @@ def _prepare(arguments: argparse.Namespace) -> dict:
                                   for name, (_location, width) in attributes.items()})
         entries.append({"program": index,
                         "artifact": f"program-{index}/program.json"})
-    index_document = {"format_version": 1, "programs": entries}
+    index_document = {"format_version": 1, "programs": entries,
+                      "source": artifacts.source(str(REPO_ROOT))}
     (destination / "program.json").write_text(
         json.dumps(index_document, indent=2, sort_keys=True) + "\n")
     return index_document

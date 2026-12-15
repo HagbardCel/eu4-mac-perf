@@ -40,6 +40,15 @@ def observed(directory: Path, manifest: dict, operation: int,
 
 
 class RenderingTests(unittest.TestCase):
+    def test_replay_records_candidate_source_and_executed_host(self):
+        binary = support.host(self, "gl")
+        directory, _document = support.copy("tiny-gl", support.scratch(self))
+        report = replay("gl", directory, support.scratch(self))
+        self.assertEqual(report["source"]["workspace"], str(support.REPO_ROOT))
+        self.assertRegex(report["source"].get("head") or "", r"^[0-9a-f]{40}$")
+        self.assertEqual(report["host"], {"path": str(binary.resolve()),
+                                          "sha256": sha256_file(binary)})
+
     def test_native_observation_argument_rejects_malformed(self):
         executable = support.host(self, "gl")
         fixture = support.prepared(self, support.FIXTURES / "tiny-gl")

@@ -63,7 +63,8 @@ function toolHarness(t, options = {}) {
   const session = { owns: () => true, open: () => true,
     signal: () => options.sessionSignal ?? new AbortController().signal,
     qualificationTarget: async () => SETTLED }
-  mountTools(ctx, { python: PYTHON, infra: INFRA, workspace, validator: VALIDATOR,
+  mountTools(ctx, { python: PYTHON,
+    roots: { candidate: workspace, integration: INFRA, validator: VALIDATOR },
     validatorCommit: COMMIT, evidenceRoot: evidence,
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session,
     live: options.live ?? null })
@@ -186,11 +187,18 @@ test('the composed O, G and comparison dispatch uses returned acquisition refere
   write(routing.evidence, 'research/dsh-trace-composed/native/request.json', '{}')
   const original = await routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
     mode: 'gl', memory: ['description=rsi:0:40'] })
-  const candidate = await routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
-    mode: 'gl-live', replacement: 'eu4_gl_live_create_depth_stencil_state',
-    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'] })
+  const candidate = await routing.execute('eu4_trace', { function: 'new_entry', rva: '0x15ed123',
+    mode: 'gl-live', replacement: 'new_replacement', site: 'vertex_buffers',
+    memory: ['description=rsi:0:40'], invocation: 2, count: 3 })
+  const selected = routing.spawned.at(-1).argv
+  assert.equal(selected[selected.indexOf('--site') + 1], 'vertex_buffers')
+  assert.equal(selected[selected.indexOf('--invocation') + 1], '2')
+  assert.equal(selected[selected.indexOf('--count') + 1], '3')
   assert.equal(original.acquisition, 'evidence/dsh-trace-composed')
   assert.equal(candidate.acquisition, 'evidence/dsh-trace-composed')
+  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15ed123',
+    mode: 'gl-live', replacement: 'r', site: 'bad site',
+    memory: ['description=rsi:0:40'] }), /bounded installation selector/)
   await routing.execute('eu4_live_compare', {
     reference: 'evidence:dsh-trace-composed',
     candidate: 'evidence:dsh-trace-composed', out: '.build/live' })
@@ -201,50 +209,6 @@ test('the composed O, G and comparison dispatch uses returned acquisition refere
     '--out', path.join(routing.workspace, '.build/live')])
 })
 
-test('eu4_trace forwards a bounded site and validates numeric bounds', async t => {
-  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
-    workspace: '/candidate',
-    files: { exe: ['/original', 'exe-sha'] },
-    candidate: { path: '/candidate/.build/metal.dylib', root: '/candidate/.build',
-      workspace: '/candidate' } }
-  const live = { capture,
-    candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
-      root: '/candidate/.build', workspace: '/candidate' } }
-  const routing = toolHarness(t, { live })
-  await routing.execute('eu4_trace', { function: 'new_entry', rva: '0x15ed123',
-    mode: 'gl-live', replacement: 'new_replacement', site: 'vertex_buffers',
-    memory: ['description=rsi:0:40'], invocation: 2, count: 3 })
-  const argv = routing.spawned.at(-1).argv
-  assert.equal(argv[argv.indexOf('--site') + 1], 'vertex_buffers')
-  assert.equal(argv[argv.indexOf('--invocation') + 1], '2')
-  assert.equal(argv[argv.indexOf('--count') + 1], '3')
-  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15ed123',
-    mode: 'gl-live', replacement: 'r', site: 'bad site',
-    memory: ['description=rsi:0:40'] }), /bounded installation selector/)
-  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15ed123',
-    mode: 'gl-live', replacement: 'r', site: 'vertex_buffers', count: 65,
-    memory: ['description=rsi:0:40'] }), /count is outside its bounds/)
-})
-
-test('eu4_capture forwards the bound GL candidate separately from Metal', async t => {
-  const capture = { modes: ['gl', 'gl-live', 'metal-live'], limit: 50, deadline: 120,
-    candidate: { path: '/candidate/.build/x86_64/libeu4-metal-live.dylib',
-      root: '/candidate/.build', workspace: '/candidate' },
-    files: { library: ['/approved', 'digest'] } }
-  const candidateGl = { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
-    root: '/candidate/.build', workspace: '/candidate' }
-  const routing = toolHarness(t, { live: { capture, candidateGl } })
-  await routing.execute('eu4_capture', { request: 'prepared' })
-  const spawn = routing.spawned.at(-1)
-  assert.equal(spawn.cwd, INFRA)
-  assert.equal(routing.confined.length, 0)
-  const operator = JSON.parse(spawn.argv.at(-1))
-  assert.deepEqual(operator.candidate, capture.candidate)
-  assert.deepEqual(operator.candidateGl, candidateGl)
-  assert.deepEqual(routing.spawned[0].argv.slice(0, 6),
-    [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture'])
-})
-
 test('eu4_live_compare admits retained evidence references only', async t => {
   const routing = toolHarness(t)
   for (const name of ['dsh-trace-a', 'dsh-trace-b']) {
@@ -253,7 +217,7 @@ test('eu4_live_compare admits retained evidence references only', async t => {
   await routing.execute('eu4_live_compare', { reference: 'evidence:dsh-trace-a',
     candidate: 'evidence:dsh-trace-b', out: '.build/live' })
   const spawn = routing.spawned.at(-1)
-  assert.equal(spawn.cwd, INFRA)
+  assert.equal(spawn.cwd, routing.workspace)
   const evidence = routing.evidence
   assert.deepEqual(spawn.argv.slice(6), ['--reference', path.join(evidence, 'research/dsh-trace-a'),
     '--candidate', path.join(evidence, 'research/dsh-trace-b'),
@@ -270,13 +234,16 @@ test('eu4_capture confines request selection and forwards only the operator bind
   const capture = { modes: ['gl', 'metal-live'], limit: 50, deadline: 120,
     candidate: { path: '/candidate/.build/x86_64/libeu4-metal-live.dylib', root: '/candidate/.build' },
     files: { library: ['/approved', 'digest'] } }
+  const candidateGl = { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
+    root: '/candidate/.build', workspace: '/candidate' }
   await assert.rejects(toolHarness(t).execute('eu4_capture', { request: 'prepared' }), /configuration is absent/)
-  const routing = toolHarness(t, { live: { capture } })
+  const routing = toolHarness(t, { live: { capture, candidateGl } })
   await assert.rejects(routing.execute('eu4_capture', { request: '/outside' }), /candidate-relative/)
   await routing.execute('eu4_capture', { request: 'prepared', operator: { mode: 'gl', limit: 999 },
     candidate: { path: '/evil' }, modes: ['gl'] })
   assert.deepEqual(routing.spawned[0].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
-    'acquire', path.join(routing.workspace, 'prepared'), JSON.stringify(capture)])
+    'acquire', path.join(routing.workspace, 'prepared'),
+    JSON.stringify({ ...capture, candidateGl })])
 })
 
 test('the four tools route to one module at the correct root', async t => {
@@ -288,18 +255,18 @@ test('the four tools route to one module at the correct root', async t => {
   fs.symlinkSync(p('missing'), p('dangling'))
   for (const [name, args, module, cwd, expected] of [
     ['eu4_research', { operation: 'decompile', target: 'f', offset: 1, limit: 2, timeout: 3, out: 'out/r' },
-      'tools.research', INFRA, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
+      'tools.research', routing.workspace, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
     ['eu4_replay', { backend: 'metal', input: 'in', out: '.build/out', program: '.build/prog',
       observations: ['5:0', '6:3', '281:5'], timeout: 4 },
       'tools.replay', routing.workspace, ['--backend', 'metal', '--input', p('in'), '--out', p('.build/out'),
         '--program', p('.build/prog'), '--observe', '5:0', '--observe', '6:3', '--observe', '281:5',
         '--timeout', '4']],
-    ['eu4_compare', COMPARE, 'tools.compare', INFRA, ['--reference', p(COMPARE.reference),
+    ['eu4_compare', COMPARE, 'tools.compare', routing.workspace, ['--reference', p(COMPARE.reference),
       '--actual', p(COMPARE.actual), '--width', '16', '--height', '1', '--reference-layout', 'BGRA8',
       '--reference-origin', 'lower_left', '--actual-layout', 'BGRA8', '--actual-origin', 'top_left']],
     ['eu4_translate', { input: 'in', out: '.build/translated' }, 'tools.shader_translate',
       routing.workspace, ['--input', p('in'), '--out', p('.build/translated')]],
-    ['eu4_emulate', { request: 'in', timeout: 5 }, 'tools.emulate', INFRA,
+    ['eu4_emulate', { request: 'in', timeout: 5 }, 'tools.emulate', routing.workspace,
       ['--request', p('in'), '--timeout', '5']],
   ]) {
     await routing.execute(name, args)
@@ -311,6 +278,7 @@ test('the four tools route to one module at the correct root', async t => {
     assert.equal(routing.confined.length, routing.spawned.length)
   }
   await routing.execute('eu4_inspect', {})
+  assert.equal(routing.spawned.at(-1).cwd, routing.workspace)
   assert.deepEqual(routing.spawned.at(-1).argv.slice(0, 6),
     [PYTHON, '-E', '-s', '-B', '-m', 'tools.evidence'])
   assert.deepEqual(routing.spawned.at(-1).argv.slice(6), [])
@@ -581,14 +549,25 @@ test('candidate integration changes persist while proposals leave instructions i
   write(h.workspace, 'tests/probe.py', 'TEST = 1\n')
   write(h.workspace, 'dsh/plugin/probe.js', 'export const probe = 1\n')
   write(h.workspace, 'docs/proposal.md', '# proposal\n')
+  write(h.workspace, 'docs/credentials-policy.md', '# policy\n')
+  write(h.workspace, 'tools/build/feature.py', 'FEATURE = 1\n')
   write(h.workspace, '.build/diagnostics/result.bin', 'disposable')
   write(h.workspace, '.build/experiments/log.txt', 'disposable')
+  assert.match(h.guards.at(-1)({ agent, name: 'write',
+    arguments: { file_path: path.join(h.workspace, 'docs/AGENTS.md') } }),
+  /ordinary documentation/)
+  assert.match(h.guards.at(-1)({ agent, name: 'edit',
+    arguments: { file_path: path.join(h.workspace, 'tools/CLAUDE.local.md') } }),
+  /ordinary documentation/)
+  assert.equal(h.guards.at(-1)({ agent, name: 'write',
+    arguments: { file_path: path.join(h.workspace, 'docs/proposal.md') } }), undefined)
   end(2)
   await h.handlers.get('session/flush')(agent.session)
   const committed = git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD')
     .split('\n').filter(Boolean).sort()
-  assert.deepEqual(committed, ['docs/proposal.md', 'dsh/plugin/probe.js',
-    'tests/probe.py', 'tools/probe.py', 'validation/probe.py'])
+  assert.deepEqual(committed, ['docs/credentials-policy.md', 'docs/proposal.md',
+    'dsh/plugin/probe.js', 'tests/probe.py', 'tools/build/feature.py',
+    'tools/probe.py', 'validation/probe.py'])
   assert.equal(fs.readFileSync(path.join(h.workspace, 'AGENTS.md'), 'utf8'),
     'active instructions\n')
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD') !== baseline, true)
@@ -614,6 +593,18 @@ test('candidate integration changes persist while proposals leave instructions i
   await assert.rejects(generated.handlers.get('session/flush')(generatedAgent.session),
     /outside the admitted scope/)
   assert.equal(git(generated.workspace, 'rev-parse', 'HEAD'), generated.head)
+
+  const binary = sessionHarness(t)
+  const binaryAgent = agentFor(binary.workspace, binary.cancel)
+  assert.equal((await binary.handlers.get('agent/pre-step')(
+    { agent: binaryAgent, turn: 1 }, enter)).kind, 'enter')
+  write(binary.workspace, 'tools/compiled', Buffer.from([0, 1, 2, 0]))
+  git(binary.workspace, 'add', '-f', 'tools/compiled')
+  binary.handlers.get('session/event')(binaryAgent.session,
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
+  await assert.rejects(binary.handlers.get('session/flush')(binaryAgent.session),
+    /staged binary artifact/)
+  assert.equal(git(binary.workspace, 'rev-parse', 'HEAD'), binary.head)
 })
 
 test('failed worker settlement closes admission', async t => {

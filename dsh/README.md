@@ -170,21 +170,24 @@ capabilities has not yet been demonstrated and is not claimed.
 
 | Tool | Implementation | Execution root | Role |
 | --- | --- | --- | --- |
-| `eu4_research` | `tools.research` | integration checkout | confined diagnostic |
-| `eu4_emulate` | `tools.emulate` | integration checkout | confined diagnostic |
+| `eu4_research` | `tools.research` | candidate worktree | confined diagnostic |
+| `eu4_emulate` | `tools.emulate` | candidate worktree | confined diagnostic |
 | `eu4_replay` | `tools.replay` | candidate worktree | confined candidate diagnostic |
-| `eu4_compare` | `tools.compare` | integration checkout | confined diagnostic |
+| `eu4_compare` | `tools.compare` | candidate worktree | confined diagnostic |
 | `eu4_translate` | `tools.shader_translate` | candidate worktree | confined candidate diagnostic |
 | `eu4_function_compare` | `tools.function_differential` | candidate worktree | confined candidate diagnostic |
-| `eu4_inspect` | `tools.workload_view`, `tools.evidence` | integration checkout | confined diagnostic |
-| `eu4_live_compare` | `validation.function_compare` | integration checkout | confined diagnostic |
+| `eu4_inspect` | `tools.workload_view`, `tools.evidence` | candidate worktree | confined diagnostic |
+| `eu4_live_compare` | `validation.function_compare` | candidate worktree | confined diagnostic |
 | `eu4_capture` | `tools.capture acquire` | integration checkout | privileged operational owner |
 | `eu4_trace` | `tools.trace` | integration checkout | privileged operational owner |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout | independent qualification |
 
-Comparison and inspection results are diagnostic even when they report exact
-agreement. Only `eu4_qualify` submits a settled checkpoint to the approved
-validator; candidate-provided code never supplies the independent verdict. The
+Diagnostic operations execute the candidate revision under confinement so a
+candidate can develop, run and checkpoint a new scientific scope or comparison
+without changing the pinned acquisition or validator authorities. Comparison
+and inspection results are diagnostic even when they report exact agreement.
+Only `eu4_qualify` submits a settled checkpoint to the approved validator;
+candidate-provided code never supplies the independent verdict. The
 launcher-bound interpreter, fixed module, argument arrays and operator
 configuration remain pinned to the integration checkout for privileged
 operations.
@@ -254,8 +257,9 @@ operands must be retained acquisitions named as `evidence:<directory>` under the
 research destination; a candidate-workspace document is a development diagnostic
 and is refused. A reconstructed reference is admitted only against the Metal
 candidate, and the same acquisition is never a scientific pass. It runs from the
-integration checkout; the candidate supplies observations, never an independent
-verdict. The result is `exact`, `divergent`, `incomparable`, `incomplete` or
+candidate checkout so candidate comparison changes execute under the same
+confinement; the candidate supplies observations, never an independent verdict.
+The result is `exact`, `divergent`, `incomparable`, `incomplete` or
 `unsupported`, labelled diagnostic even for `exact`. An unsupported function or
 entry effect is reported explicitly rather than mapped to another comparator.
 
@@ -271,29 +275,32 @@ bounded. An optional `site` selector is forwarded through the fixed
 unknown selections. The trace never invokes a caller-supplied address. Each
 observation becomes a retained acquisition under the research destination,
 holding the admitted executable, the candidate snapshot and its provenance, the
-process lifecycle and the display/settings restoration; there is no
-model-chosen output directory, and the result returns the retained `acquisition`
-reference the comparison consumes. Memory selectors accept
-`name@exit=register:offset:size` for a region that only exists after the call
-(the returned object read from `rax`).
+process lifecycle, the display/settings restoration and, when present, the
+scientific observation and Metal report. The result is a bounded summary
+(acquisition reference, status, selectors, invocation counts, observed dispatch
+and diagnostic findings); detailed observations remain in the retained files.
+Memory selectors accept `name@exit=register:offset:size` for a region that only
+exists after the call (the returned object read from `rax`).
 
 The tool separates operational identity, integrity and cleanup from scientific
-admissibility. A candidate whose snapshot digest changed, an observation outside
-the admitted module, a dispatch that does not reach the observed replacement or
-a scientific mismatch is reported as a structured result with the preserved
-acquisition reference; refusal before launch remains exit 2. Dispatch is proven
-by resolving the retained patched original entry through `resolve_dispatch` to
-the observed replacement, not by the module merely being loaded.
+admissibility. Missing or malformed observations and reports are structured
+scientific findings with the preserved acquisition reference rather than
+unhandled errors; refusal before launch remains exit 2. Dispatch is proven by
+resolving the retained patched original entry through `resolve_dispatch` to the
+observed replacement, not by the module merely being loaded.
 
 Metal execution derives and retains the `eu4-metal-live/v1` configuration from
 the admitted snapshot, the pinned executable and an acquisition-confined report
 path. Execution has no fixed initialization or clear selection: the observed
 boundary, process outcome and initialization diagnostics are reported separately
-from operational success. Prepared program associations are admitted
-independently of historical function identity or clear selection, with their
-authorized root, closure and digest verified. A clean `metal-live` observation
-establishes the observed CPU-side invocation and boundary in an exclusive-Metal
-execution, not Metal rendering output or GPU application of effects.
+from operational success. Initialization diagnostics are scoped findings, not a
+universal prerequisite for admitting an observation of a new or changed
+boundary; exclusive-Metal violations and replacement dispatch remain admission
+checks. Prepared program associations are admitted independently of historical
+function identity or clear selection, with their authorized root, closure and
+digest verified. A clean `metal-live` observation establishes the observed
+CPU-side invocation and boundary in an exclusive-Metal execution, not Metal
+rendering output or GPU application of effects.
 
 Rendering acquisition is configured when the session is launched, not authorized
 per acquisition. The operator adds `--live-capture-lib`,
@@ -359,13 +366,21 @@ A `--gl-live` acquisition requires the separate operator binding
 `--live-candidate-gl`. The submitted `library` is the candidate; the effective
 request replaces it with the admitted snapshot and binds the separately derived
 original observer identity from `live.capture.files.library`. Both libraries are
-injected into the same authentic EU4 process, verified as loaded, and both
-identities are retained in the effective request, observer checks and launch
-receipt. A reconstructed-GL acquisition is candidate evidence even when the
-executable matches the original and is excluded from original-only staging.
-Loading both images does not establish reconstructed rendering; active-context
-correspondence and effect-specific dispatch remain separate claims. The fixed
-Metal capture mode remains available without a candidate binding.
+injected into the same authentic EU4 process with the shared activation
+environment (`EU4_GL_LIVE_EXECUTABLE_SHA256` and, when selected,
+`EU4_GL_LIVE_SITE`), verified as loaded, and both identities are retained in
+the effective request, observer checks and launch receipt. A reconstructed-GL
+acquisition is candidate evidence even when the executable matches the
+original and is excluded from original-only staging. Loading both images does
+not establish reconstructed rendering; active-context correspondence and
+effect-specific dispatch remain separate claims. The fixed Metal capture mode
+remains available without a candidate binding.
+
+Capture verification evaluates the available records for all settled outcomes,
+including failed launches with no observation. Operational identity, integrity,
+process outcome, cleanup and restoration are reported separately from the
+scientific observation status; checks of currently installed files are reported
+under `current`, separate from the retained acquisition's own integrity.
 
 For a Metal acquisition with prepared programs, the worker admits the
 association root (under the candidate workspace or retained `research/`)
@@ -408,15 +423,19 @@ A changed round is committed once as an ordinary candidate commit before the
 next round is admitted; unchanged rounds create no commit. The positive
 allowlist admits candidate `renderer/`, `tools/`, `validation/`, `dsh/`,
 `tests/`, ordinary documentation under `docs/` and `README.md`, plus
-`CMakeLists.txt`, `requirements.txt` and `.gitignore`. Auto-loaded instruction
-files such as `AGENTS.md` and `CLAUDE.md` are refused at every depth, so policy
-proposals remain ordinary documentation until reviewed and adopted. Generated
-dependencies (`node_modules/` at any depth), build trees, compiled binaries,
-disposable results, logs and credentials are excluded; ignored `.build/`
-outputs neither block nor enter a checkpoint, and staged generated files are
-refused. A checkpoint activates no policy, protected integration or validator,
-and running launch bindings stay pinned. The checkpoint also refuses an
-unexpected branch-history change, active Git operations, unmerged entries,
+`CMakeLists.txt`, `requirements.txt` and `.gitignore`. The DSH instruction
+loader auto-loads `AGENTS.md`, `CLAUDE.md`, `AGENTS.local.md` and
+`CLAUDE.local.md` at project and nested scopes and refreshes them on file-tool
+touches; those names are refused by the checkpoint at every depth and the
+bounded guard refuses `write`/`edit` to them, so policy proposals remain ordinary
+documentation until reviewed and adopted. Generated dependencies are ignored
+through Git conventions (`node_modules/` and the existing `.gitignore` patterns);
+staged ignored paths, generated dependency directories and staged binary
+artifacts are refused, while maintained source under directories such as
+`tools/build/` remains admissible. Ignored `.build/` outputs neither block nor
+enter a checkpoint. A checkpoint activates no policy, protected integration or
+validator, and running launch bindings stay pinned. The checkpoint also refuses
+an unexpected branch-history change, active Git operations, unmerged entries,
 dangling or staged symlinks, gitlinks and a dirty post-commit worktree. Git runs
 with a 15-second timeout and with hooks, fsmonitor and GPG signing disabled;
 failure preserves every file and closes continuation. This is the only automatic

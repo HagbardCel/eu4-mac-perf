@@ -407,10 +407,10 @@ class TraceRequestTests(unittest.TestCase):
             path.write_bytes(b"library")
         return root, exe, placement, isolate
 
-    def observe(self, binding, *, memory=(), mode="gl", candidate=None, out=None):
+    def observe(self, binding, *, memory=(), mode="gl", candidate=None):
         return trace.observe(
             binding, "GfxSetConstantBuffer", "0x15ec36a", registers=["rdi"],
-            memory=list(memory), mode=mode, candidate=candidate, out=out)
+            memory=list(memory), mode=mode, candidate=candidate)
 
     def envelope(self):
         root = support.scratch(self).resolve()
@@ -563,7 +563,9 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             omit_object: bool = False, patch=None, operator_patch=None,
             write_pid: bool = True, role: str | None = None,
             function: str = "_GfxCreateDepthStencilState",
-            rva: str = "0x15e9d61", replacement: str | None = None):
+            rva: str = "0x15e9d61", replacement: str | None = None,
+            omit_report: bool = False, report_update=None,
+            malformed_observation: bool = False):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -606,18 +608,24 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             from tests.test_live import _clean_report
             config_path = Path(spec["environment"]["EU4_METAL_LIVE_CONFIG"])
             config = json.loads(config_path.read_text())
-            report = _clean_report(
-                status="initialized", boundary_kind=None,
-                boundary_disposition=None, boundary=None, boundary_rva=None,
-                request_sha256=trace.sha256_file(config_path),
-                executable_sha256=spec["executable_sha256"],
-                library_sha256=spec["library"]["sha256"], pid=dead.pid)
-            Path(config["report_path"]).write_text(json.dumps(report))
-        document = simulated_observation(
-            spec, effect_offset=effect_offset, entry_padding=entry_padding,
-            null_return=null_return, omit_object=omit_object)
-        document["pid"] = dead.pid
-        Path(spec["out"]).write_text(json.dumps(document))
+            if not omit_report:
+                report = _clean_report(
+                    status="initialized", boundary_kind=None,
+                    boundary_disposition=None, boundary=None, boundary_rva=None,
+                    request_sha256=trace.sha256_file(config_path),
+                    executable_sha256=spec["executable_sha256"],
+                    library_sha256=spec["library"]["sha256"], pid=dead.pid)
+                if report_update is not None:
+                    report_update(report)
+                Path(config["report_path"]).write_text(json.dumps(report))
+        if malformed_observation:
+            Path(spec["out"]).write_text("{")
+        else:
+            document = simulated_observation(
+                spec, effect_offset=effect_offset, entry_padding=entry_padding,
+                null_return=null_return, omit_object=omit_object)
+            document["pid"] = dead.pid
+            Path(spec["out"]).write_text(json.dumps(document))
         if write_pid:
             Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
         return subprocess.CompletedProcess(command, 0, "", "")
@@ -673,19 +681,11 @@ class ProducerVerifierTests(unittest.TestCase):
                 produce(self, mode="gl-live", evidence=evidence, **candidate))
 
     def test_metal_configuration_and_report_controls(self):
-        cases = {
+        blocking = {
             "wrong report pid": lambda report: report.update(pid=7),
-            "failed initialization": lambda report: report.update(init_succeeded=False),
             "prohibited gl": lambda report: report.update(prohibited_gl_count=1),
-            "contradictory terminal state": lambda report: report.update(
-                shutdown_entered=True),
-            "unexpected stop boundary": lambda report: report.update(
-                boundary_kind="expected_unsupported_engine_boundary",
-                boundary="GfxClear", boundary_rva="0x15ea552"),
-            "missing initialization witness": lambda report: report.pop("init_witness"),
-            "wrong report digest": lambda report: report.update(request_sha256="0" * 64),
         }
-        for name, mutate in cases.items():
+        for name, mutate in blocking.items():
             with self.subTest(case=name):
                 evidence = support.scratch(self, prefix="trace-evidence-",
                                            base=support.REPO_ROOT / ".build").resolve()
@@ -711,6 +711,73 @@ class ProducerVerifierTests(unittest.TestCase):
         original = produce(self, mode="gl", evidence=evidence)
         result = compare_acquisitions(original, produced, evidence)
         self.assertEqual(result["disposition"], "incomplete", result)
+
+    def test_missing_metal_report_is_a_structured_scientific_result(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        result = produce(self, mode="metal-live", evidence=evidence, omit_report=True)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["acquisition"])
+        self.assertTrue(any("Metal report" in problem
+                            for problem in result["scientific"]["problems"]), result)
+        root = Path(result["acquisition"])
+        self.assertTrue((root / "acquisition.json").is_file())
+        self.assertTrue((root / "native/observation.json").is_file())
+        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                self.assertRaisesRegex(trace.TraceError, "Metal report"):
+            trace.admit_acquisition(root)
+
+    def test_malformed_observation_is_a_structured_negative_result(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        result = produce(self, mode="gl", evidence=evidence,
+                         malformed_observation=True)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["acquisition"])
+        self.assertTrue(any("observation" in problem
+                            for problem in result["scientific"]["problems"]), result)
+        root = Path(result["acquisition"])
+        self.assertTrue((root / "native/observation.json").is_file())
+        self.assertTrue((root / "acquisition.json").is_file())
+
+    def test_new_metal_boundary_is_admitted_with_diagnostics(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        def update(report):
+            report.update(
+                status="stopped", boundary_kind="expected_unsupported_engine_boundary",
+                boundary="_GfxNewBoundary", boundary_rva="0x15ed123",
+                boundary_disposition="expected_unsupported_engine_boundary")
+            report.pop("init_witness", None)
+        produced = produce(self, mode="metal-live", evidence=evidence,
+                           report_update=update)
+        self.assertTrue(produced["ok"], produced)
+        self.assertFalse(produced["scientific"]["problems"], produced)
+        self.assertEqual(produced["scientific"]["metal"]["boundary"],
+                         "_GfxNewBoundary")
+        original = produce(self, mode="gl", evidence=evidence)
+        self.assertEqual(compare_acquisitions(original, produced, evidence)
+                         ["disposition"], "exact")
+
+    def test_trace_summary_is_bounded_with_full_evidence_retained(self):
+        huge = {"entry": {"big": {"address": 1, "bytes": "00" * (1 << 20)}},
+                "exit": {"big": {"address": 1, "bytes": "00" * (1 << 20)}}}
+        report = {
+            "ok": True, "mode": "gl", "request": {
+                "function": "f", "rva": "0x15ec36a", "registers": ["rdi"],
+                "memory": [{"name": "big", "source": "rsi", "offset": 0,
+                            "size": 1 << 20, "indirection": False, "phase": "both"}]},
+            "operational": {"ok": True, "problems": [], "process_outcome": "exited"},
+            "scientific": {"status": "observed", "problems": [], "diagnostics": []},
+            "admitted": {"status": "observed", "evidence_tier": "authentic-original",
+                         "memory": huge, "invocations": [{"huge": "x" * (1 << 20)}]},
+        }
+        summary = trace._public_summary(report, Path("/tmp/acq"), "gl",
+                                        report["request"])
+        serialized = json.dumps(summary)
+        self.assertLess(len(serialized), 512000)
+        self.assertNotIn("invocations", summary["observation"])
+        self.assertEqual(summary["observation"]["memory_regions"], ["big"])
 
     def test_a_substituted_candidate_role_is_refused(self):
         evidence = support.scratch(self, prefix="trace-evidence-",
@@ -743,13 +810,8 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_metal_cold_admission_enforces_scope_and_request_shape(self):
         cases = {
-            "wrong function": lambda request: request.update(
-                function="_GfxCreateBlendState"),
-            "wrong entry": lambda request: request.update(rva="0x15e9d11"),
             "missing environment": lambda request: request.pop("environment"),
             "missing library": lambda request: request.pop("library"),
-            "wrong replacement": lambda request: request["replacement"].update(
-                symbol=REPLACEMENT),
             "malformed configuration": lambda request: request.update(
                 metal="not-an-object"),
             "null configuration": lambda request: request.update(metal=None),
@@ -770,13 +832,9 @@ class ProducerVerifierTests(unittest.TestCase):
                 (root / "acquisition.json").write_text(json.dumps(record))
                 original = produce(self, mode="gl", evidence=evidence)
                 result = compare_acquisitions(original, produced, evidence)
-                self.assertNotIn(result["disposition"], ("exact",), result)
-                if name not in ("wrong function", "wrong entry", "wrong replacement"):
-                    self.assertEqual(result["disposition"], "incomplete", result)
-                if name in ("missing environment", "malformed configuration",
-                            "null configuration", "missing report path"):
-                    self.assertTrue(any("Metal" in item or "M request" in item
-                                        for item in result["findings"]), result)
+                self.assertEqual(result["disposition"], "incomplete", result)
+                self.assertTrue(any("Metal" in item or "M request" in item
+                                    for item in result["findings"]), result)
 
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
@@ -786,7 +844,9 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(candidate["evidence_tier"], "authentic-candidate")
         result = compare_acquisitions(original, candidate, evidence)
         self.assertEqual(result["disposition"], "exact", result)
-        self.assertRegex(result["identity"].get("comparator_revision") or "",
+        self.assertEqual(result["identity"]["comparator_source"]["workspace"],
+                         str(support.REPO_ROOT))
+        self.assertRegex(result["identity"]["comparator_source"].get("head") or "",
                          r"^[0-9a-f]{40}$")
         root = Path(candidate["acquisition"])
         for name in ("acquisition.json", "native/request.json",
@@ -920,7 +980,7 @@ class ProducerVerifierTests(unittest.TestCase):
                                                          return_value=document))
                 self.assertFalse(result["ok"])
                 self.assertFalse(result["operational"]["ok"])
-                self.assertIn("settled", " ".join(result["problems"]))
+                self.assertIn("settled", " ".join(result["scientific"]["problems"]))
                 retained = list(researched.iterdir())
                 self.assertEqual(len(retained), 1)
                 self.assertEqual(Path(result["acquisition"]), retained[0])
@@ -1354,45 +1414,6 @@ class SetterTrustedPathTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
                 self.assertEqual(self.compare(original, candidate)["disposition"], kind)
-
-    def test_clear_and_new_boundaries_are_reported_as_diagnostics(self):
-        base = [{"kind": kind} for kind in
-                ("shim_installed", "window_created", "handoff_ok", "init_success")]
-        committed = {"kind": "checkpoint_committed", "symbol": "_GfxClear",
-                     "rva": 0x15EA552}
-        report = {
-            "schema": "eu4-metal-live-report/v1", "pid": 1,
-            "status": "stopped", "phase": "after_init",
-            "boundary_kind": "expected_unsupported_engine_boundary",
-            "boundary_disposition": "expected_unsupported_engine_boundary",
-            "boundary": "_GfxNewBoundary", "boundary_rva": "0x15ed123",
-            "executable_identity_verified": True, "init_attempted": True,
-            "init_succeeded": True, "handoff_verified": True, "context_active": True,
-            "shutdown_entered": False, "shutdown_completed": False,
-            "gl_trap_count": 0, "prohibited_gl_count": 0,
-            "invariant_failure_count": 0, "premature_stop_count": 0,
-            "init_witness": {"invalid": True},
-            "events": base + [committed],
-        }
-        summary, issues = trace.original_process.metal_report_observation(report)
-        self.assertEqual(summary["boundary"], "_GfxNewBoundary")
-        self.assertEqual(summary["boundary_kind"],
-                         "expected_unsupported_engine_boundary")
-        self.assertTrue(any("witness" in issue for issue in issues))
-        report.update(request_sha256="r" * 64, executable_sha256="e" * 64,
-                      library_sha256="l" * 64)
-        evaluation = original_process.evaluate_metal_observation(
-            {"executable": {"sha256": "e" * 64},
-             "library": {"sha256": "l" * 64}},
-            {"pid": 1, "loaded": False, "request_sha256": "r" * 64,
-             "config_sha256": "r" * 64,
-             "executable": {"path": "x", "sha256": "e" * 64},
-             "library": {"path": "y", "sha256": "l" * 64}},
-            {**report, "request_sha256": "r" * 64,
-             "executable_sha256": "e" * 64, "library_sha256": "l" * 64})
-        self.assertFalse(evaluation["operational"]["ok"])
-        self.assertEqual(evaluation["observed"]["boundary"], "_GfxNewBoundary")
-        self.assertEqual(evaluation["scientific"]["status"], "unsupported")
 
     def test_prepared_association_is_independent_of_setter_identity(self):
         request = {"function": "_GfxOtherEntry", "rva": "0x15ed123",

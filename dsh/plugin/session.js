@@ -18,11 +18,9 @@ const SHA = /^[0-9a-f]{40}$/
 const ADMITTED_TREES = ['renderer/', 'tools/', 'validation/', 'dsh/', 'tests/', 'docs/']
 const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt', '.gitignore',
   'README.md'])
-const AUTO_LOADED = new Set(['AGENTS.md', 'CLAUDE.md'])
-const DENIED_SEGMENTS = new Set(['node_modules', '.build', '__pycache__', '.venv',
-  'venv', 'dist', 'build', '.git'])
-const DENIED_SUFFIXES = ['.pyc', '.o', '.a', '.so', '.dylib', '.dSYM', '.dmg', '.log',
-  '.tmp', '.swp', '.zip', '.gz', '.tar', '.pem', '.key', '.bin', '.bgra', '.rgba']
+const INSTRUCTION_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'AGENTS.local.md',
+  'CLAUDE.local.md'])
+const GENERATED_DIRECTORIES = new Set(['node_modules', '.build'])
 const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 
 const FOREGROUND_TOOLS = new Set([
@@ -57,6 +55,9 @@ export async function checkpoint(config, reason, expectedHead) {
     if (!admitted(entry.path)) {
       throw new Error(`checkpoint refuses a path outside the admitted scope: ${entry.path}`)
     }
+    if (!entry.code.includes('D') && await ignored(workspace, entry.path)) {
+      throw new Error(`checkpoint refuses a generated or ignored path: ${entry.path}`)
+    }
     paths.add(entry.path)
     if (entry.code.includes('D')) continue
     let info
@@ -71,6 +72,9 @@ export async function checkpoint(config, reason, expectedHead) {
   if (!entries.length) return expectedHead
   const list = [...paths].sort()
   await git(workspace, ['add', '-A', '--', ...list])
+  const binary = (await git(workspace, ['diff', '--cached', '--numstat', '--diff-filter=AM',
+    '--no-renames', '--', ...list])).split('\n').find(line => line.startsWith('-\t-\t'))
+  if (binary) throw new Error(`checkpoint refuses a staged binary artifact: ${binary.split('\t')[2]}`)
   for (const record of (await git(workspace, ['ls-files', '-s', '-z', '--', ...list])).split('\0')) {
     if (record && ['120000', '160000'].includes(record.slice(0, 6))) {
       throw new Error(`checkpoint refuses a staged symlink or gitlink: ${record.slice(6)}`)
@@ -91,6 +95,16 @@ async function git(workspace, args) {
   return stdout
 }
 
+async function ignored(workspace, path) {
+  try {
+    await git(workspace, ['check-ignore', '--no-index', '-q', '--', path])
+    return true
+  } catch (error) {
+    if (error.code === 1) return false
+    throw error
+  }
+}
+
 async function status(workspace) {
   const raw = await git(workspace, ['status', '--porcelain=v1', '-z', '--no-renames',
     '--untracked-files=all', '--ignored=no'])
@@ -109,12 +123,16 @@ async function status(workspace) {
 function admitted(path) {
   if (!path || path.startsWith('/') || path.split('/').includes('..')) return false
   const parts = path.split('/')
-  const name = parts.at(-1)
-  if (AUTO_LOADED.has(name) || name === '.DS_Store' || name.startsWith('.env') ||
-      /credentials/i.test(name)) return false
-  if (parts.some(part => DENIED_SEGMENTS.has(part))) return false
-  if (DENIED_SUFFIXES.some(suffix => path.endsWith(suffix))) return false
+  if (INSTRUCTION_FILES.has(parts.at(-1))) return false
+  if (parts.some(part => GENERATED_DIRECTORIES.has(part))) return false
   return ADMITTED_FILES.has(path) || ADMITTED_TREES.some(item => path.startsWith(item))
+}
+
+function instructionWrite(exec) {
+  if (exec.name !== 'write' && exec.name !== 'edit') return false
+  const target = exec.arguments?.file_path
+  return typeof target === 'string' &&
+    INSTRUCTION_FILES.has(target.split(/[\\/]/).at(-1))
 }
 
 export function confined(policy, workspace) {
@@ -288,6 +306,9 @@ export function createSession(ctx, config) {
     if (!FOREGROUND_TOOLS.has(exec.name) || args.run_in_background
         || (args.sandbox_permissions && args.sandbox_permissions !== 'workspace-write')) {
       return 'use confined foreground tools for offline diagnostics'
+    }
+    if (instructionWrite(exec)) {
+      return 'policy proposals belong in ordinary documentation, not auto-loaded instruction files'
     }
     return undefined
   }))
