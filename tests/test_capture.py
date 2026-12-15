@@ -20,12 +20,10 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
-import unittest
-from unittest import mock
+import unittest, unittest.mock as mock
 
 from tests import support
-from tools import candidate as artifacts
-from tools import capture, original_process
+from tools import candidate as artifacts, capture, original_process
 from tools.compare import compare_observations
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file, workload_record
 from tools.replay import replay

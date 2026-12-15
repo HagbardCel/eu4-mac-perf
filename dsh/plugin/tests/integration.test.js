@@ -186,33 +186,47 @@ test('the composed O, G and comparison dispatch uses returned acquisition refere
     candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
       root: '/candidate/.build', workspace: '/candidate' } }
   const routing = toolHarness(t, { live,
-    stdout: spec => JSON.stringify(spec.argv.includes('--function') ? { status: 'observed',
-      acquisition: `evidence:dsh-trace-${spec.argv[spec.argv.indexOf('--function') + 1]
-        === 'f' ? 'original' : 'guard'}` }
-      : { disposition: 'divergent', findings: ['guard changed'], diagnostic: true }),
-    exitCode: spec => spec.argv.includes('validation.function_compare') ? 1 : 0 })
+    stdout: spec => {
+      if (!spec.argv.includes('tools.trace')) return JSON.stringify({
+        disposition: 'divergent', findings: ['new unsupported guard changed'],
+        diagnostic: true })
+      const option = flag => spec.argv[spec.argv.indexOf(flag) + 1], guard = option('--mode') === 'gl-live'
+      return JSON.stringify({
+        ok: !guard, mode: option('--mode'), status: guard ? 'unsupported' : 'observed',
+        evidence_tier: guard ? 'authentic-candidate' : 'authentic-original',
+        acquisition: path.join(routing.evidence, 'research', guard ? 'dsh-trace-guard' : 'dsh-trace-original'),
+        selectors: { function: option('--function'), rva: option('--rva'),
+          invocation: Number(option('--invocation')), count: Number(option('--count')) },
+        operational: { ok: true, problems: [], execution_outcome: 'settled' },
+        scientific: { status: guard ? 'unsupported' : 'observed', problems: [], diagnostics: [] },
+      })
+    },
+    exitCode: spec => spec.argv.includes('validation.function_compare') ||
+      spec.argv.includes('gl-live') ? 1 : 0 })
   for (const name of ['dsh-trace-original', 'dsh-trace-guard'])
     write(routing.evidence, `research/${name}/native/request.json`, '{}')
-  const original = await routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
-    mode: 'gl', memory: ['description=rsi:0:40'] })
-  const candidate = await routing.execute('eu4_trace', { function: 'new_entry', rva: '0x15ed123',
-    mode: 'gl-live', replacement: 'new_replacement', site: 'vertex_buffers',
-    memory: ['description=rsi:0:40'], invocation: 2, count: 3 })
-  const selected = routing.spawned.at(-1).argv
-  assert.deepEqual(['--site', '--invocation', '--count'].map((flag, index) =>
-    selected[selected.indexOf(flag) + 1]), ['vertex_buffers', '2', '3'])
-  assert.deepEqual([original.acquisition, candidate.acquisition],
-    ['evidence:dsh-trace-original', 'evidence:dsh-trace-guard'])
-  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15ed123',
-    mode: 'gl-live', replacement: 'r', site: 'bad site',
-    memory: ['description=rsi:0:40'] }), /bounded installation selector/)
+  const trace = { function: 'GfxSetConstantBuffer', rva: '0x15ec36a',
+    memory: ['description=rsi:0:40'], invocation: 2, count: 3 }
+  const original = await routing.execute('eu4_trace', { ...trace, mode: 'gl' })
+  const candidate = await routing.execute('eu4_trace', { ...trace, mode: 'gl-live',
+    replacement: 'new_replacement', site: 'vertex_buffers' })
+  for (const argv of routing.spawned.slice(0, 2).map(spawn => spawn.argv))
+    assert.deepEqual(['--function', '--rva', '--invocation', '--count'].map(flag =>
+      argv[argv.indexOf(flag) + 1]), ['GfxSetConstantBuffer', '0x15ec36a', '2', '3'])
+  assert.deepEqual([original.status, candidate.status], ['observed', 'unsupported'])
+  assert.notEqual(original.acquisition, candidate.acquisition)
+  await assert.rejects(routing.execute('eu4_trace', { ...trace, mode: 'gl-live',
+    replacement: 'r', site: 'bad site' }), /bounded installation selector/)
+  const research = path.join(routing.evidence, 'research')
+  const retain = acquisition => `evidence:${path.relative(research, acquisition)}`
   const result = await routing.execute('eu4_live_compare', {
-    reference: original.acquisition, candidate: candidate.acquisition, out: '.build/live' })
-  assert.deepEqual(result, { disposition: 'divergent', findings: ['guard changed'], diagnostic: true })
+    reference: retain(original.acquisition), candidate: retain(candidate.acquisition),
+    out: '.build/live' })
+  assert.deepEqual(result, { disposition: 'divergent', findings: ['new unsupported guard changed'], diagnostic: true })
   const spawn = routing.spawned.at(-1)
   assert.deepEqual(spawn.argv.slice(6), [
-    '--reference', path.join(routing.evidence, 'research/dsh-trace-original'),
-    '--candidate', path.join(routing.evidence, 'research/dsh-trace-guard'),
+    '--reference', path.join(research, 'dsh-trace-original'),
+    '--candidate', path.join(research, 'dsh-trace-guard'),
     '--out', path.join(routing.workspace, '.build/live')])
 })
 

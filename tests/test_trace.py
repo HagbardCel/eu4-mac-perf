@@ -10,6 +10,7 @@ import contextlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -19,8 +20,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 from tests import support
-from tools import candidate as artifacts
-from tools import original_process, trace
+from tools import candidate as artifacts, original_process, trace
+from validation import function_compare as fc
 
 
 TARGET = json.loads(trace.TARGET.read_text())
@@ -693,6 +694,9 @@ class ProducerVerifierTests(unittest.TestCase):
                 status="stopped", boundary_kind="expected_unsupported_engine_boundary",
                 boundary_disposition="expected_unsupported_engine_boundary",
                 boundary="_GfxSetPrimitiveType", shutdown_entered=True, shutdown_completed=True),
+            "malformed status": lambda report: report.update(status=["initialized"]),
+            "missing shutdown flags": lambda report: (report.pop("shutdown_entered"), report.pop("shutdown_completed")),
+            "malformed shutdown flags": lambda report: report.update(shutdown_entered=0, shutdown_completed="false"),
         }
         for name, mutate in blocking.items():
             with self.subTest(case=name):
@@ -800,8 +804,7 @@ class ProducerVerifierTests(unittest.TestCase):
             function="_GfxCreateDepthStencilState", rva="0x15e9d61",
             replacement="eu4_metal_live_another_member")
         self.assertEqual(candidate["status"], "observed")
-        self.assertEqual(compare_acquisitions(original, candidate, evidence)
-                         ["disposition"], "exact")
+        self.assertEqual(compare_acquisitions(original, candidate, evidence)["disposition"], "exact")
         evidence = self.evidence()
         with self.assertRaisesRegex(trace.TraceError, "replacement export name"):
             produce(self, mode="metal-live", evidence=evidence,
@@ -837,6 +840,10 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(result["disposition"], "exact", result)
         self.assertEqual(result["identity"]["comparator_source"]["workspace"],
                          str(support.REPO_ROOT))
+        root = Path(candidate["acquisition"])
+        submitted = json.loads((root / "submitted-request.json").read_text())
+        Path(submitted["library"]["path"]).write_bytes(b"rebuilt-after-admission")
+        self.assertEqual(compare_acquisitions(original, candidate, evidence)["disposition"], "exact")
         metal = produce(self, mode="metal-live", evidence=evidence)
         self.assertEqual([compare_acquisitions(reference, metal, evidence)
                           ["disposition"] for reference in (original, candidate)],
@@ -872,18 +879,18 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_negative_mutations_of_the_produced_acquisition(self):
         mutations = {
-            "missing lifecycle receipt": lambda root, record: (
+            "missing lifecycle receipt": lambda root, _record: (
                 (root / "native/lifecycle.json").unlink()),
-            "incorrect dispatch bytes": lambda root, record: mutate_dispatch(root),
+            "altered restoration receipt": lambda root, _record: (
+                (root / "display-restoration.json").write_text(json.dumps(
+                    {"restored": False, "primary": {}, "alternate": {}}))),
+            "incorrect dispatch bytes": lambda root, _record: mutate_dispatch(root),
         }
         for name, mutate in mutations.items():
             with self.subTest(case=name):
                 evidence, original, candidate = self.pair()
                 root = Path(candidate["acquisition"])
-                record = json.loads((root / "acquisition.json").read_text())
-                mutate(root, record)
-                if name == "wrong execution mode":
-                    (root / "acquisition.json").write_text(json.dumps(record))
+                mutate(root, None)
                 result = compare_acquisitions(original, candidate, evidence)
                 self.assertNotIn(result["disposition"], ("exact", "divergent"), result)
 
@@ -1301,7 +1308,6 @@ class SetterTrustedPathTests(unittest.TestCase):
 
     @classmethod
     def _regions(cls, exit_phase: bool, identity: int = 3) -> dict:
-        import struct
         master = bytearray(0x10D)
         if exit_phase:
             struct.pack_into("<I", master, 0x00, 4)
@@ -1343,14 +1349,12 @@ class SetterTrustedPathTests(unittest.TestCase):
 
     @staticmethod
     def _patch(observation, region: str, offset: int, value: int, size: int = 4):
-        import struct
         data = bytearray(bytes.fromhex(
             observation["memory"]["exit"][region]["bytes"]))
         data[offset:offset + size] = value.to_bytes(size, "little")
         observation["memory"]["exit"][region]["bytes"] = bytes(data).hex()
 
     def compare(self, original, candidate):
-        from validation import function_compare as fc
         return fc.compare_set_vertex_buffers(original, candidate)
 
     def test_candidate_effective_request_selection_is_explicit(self):

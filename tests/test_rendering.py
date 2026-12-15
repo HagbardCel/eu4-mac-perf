@@ -1546,7 +1546,6 @@ vertex vout vertex_main(vin in [[stage_in]],
                                          submissions)
         # Observation before and after an interior frame boundary is ordered;
         # an observation scheduled at the boundary itself is refused consistently.
-        from tools.replay import replay
         document["operations"] = [clear, {"kind": "frame"}, draw]
         support.write_workload(directory, document)
         program = support.translate(self, directory)

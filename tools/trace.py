@@ -18,7 +18,7 @@ import re
 import shutil
 import sys
 
-from tools import candidate as artifacts
+from tools import candidate as artifacts, capture
 from tools import live_session
 from tools import original_process
 from tools.evidence import (EvidenceError, admitted_output_file,
@@ -310,7 +310,6 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                         "config_path": str(root / "metal-live-config.json"),
                         "report_path": str(root / "metal-report.json")}
                     if prepared_association is not None:
-                        from tools import capture
                         raw = Path(prepared_association)
                         research = (evidence_root() / "research").resolve(strict=True)
                         if raw.is_symlink():
@@ -614,7 +613,6 @@ def _admit_metal(directory: Path, request: dict, record: dict, lifecycle: dict,
         integrity.append(f"the retained Metal configuration is inadmissible: {error}")
     prepared = request.get("prepared_programs")
     if prepared is not None:
-        from tools import capture
         try:
             prepared_dir = Path(prepared["directory"]).resolve(strict=True)
             if directory not in prepared_dir.parents:

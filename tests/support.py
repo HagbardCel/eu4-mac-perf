@@ -17,8 +17,8 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-from tools.evidence import sha256_bytes, sha256_file
-from tools.replay import executable  # re-exported for tests
+from tools.evidence import root, sha256_bytes, sha256_file
+from tools.replay import executable, replay  # executable re-exported for tests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -72,7 +72,6 @@ def capture_library(test, architecture: str = "x86_64") -> Path:
 
 def copy(name: str, destination: Path) -> tuple[Path, dict]:
     """Copy a fixture or evidence workload into a fresh owned directory."""
-    from tools.evidence import root
 
     source = (FIXTURES / "tiny-gl" if name == "tiny-gl"
               else root() / "workloads" / name / "input")
@@ -101,9 +100,8 @@ def replace_resource(directory: Path, document: dict, identity: str,
 
 def replay_run(test, backend: str, directory: Path, program: Path | None = None,
                observations=None):
-    from tools.replay import replay as run
     out = scratch(test)
-    report = run(backend, directory, out, program=program,
+    report = replay(backend, directory, out, program=program,
                  observations=observations)
     test.assertTrue(report["ok"], (backend, report))
     manifest = (json.loads((out / "observations.json").read_text())
@@ -199,7 +197,6 @@ def write_workload(directory: Path, document: dict) -> None:
 def assert_refusal(test, backend: str, directory: Path, program, status: str,
                    reason: str) -> dict:
     """Require a discriminating refusal and no rendered result."""
-    from tools.replay import replay
 
     out = scratch(test)
     report = replay(backend, directory, out, program=program)

@@ -593,10 +593,10 @@ def metal_evidence_problems(report: dict) -> tuple[list[str], list[str]]:
     if status not in ("initialized", "stopped", "shutdown"):
         evidence.append(f"native Metal report status {status!r} is not an admitted observation state")
     entered, completed = report.get("shutdown_entered"), report.get("shutdown_completed")
-    clean = entered is not True and completed is not True
+    clean = entered is False and completed is False
     guard_ok = (boundary == disposition == "expected_unsupported_engine_boundary" and
                 isinstance(report.get("boundary"), str) and bool(report["boundary"]))
-    state_ok = report.get("init_succeeded") is True and {
+    state_ok = status in ("initialized", "stopped", "shutdown") and report.get("init_succeeded") is True and {
         "shutdown": boundary is None and disposition is None and
                     report.get("context_active") is False and
                     entered is True and completed is True,
@@ -701,8 +701,9 @@ def evaluate_metal_observation(prepared: dict, launch: dict,
                 scientific_status = "incomplete"
             else:
                 scientific_status = (
-                    status if status in ("shutdown", "initialized")
-                    else "unsupported" if boundary is not None else status or "unknown")
+                    status if isinstance(status, str) and status in ("shutdown", "initialized")
+                    else "unsupported" if boundary is not None
+                    else status if isinstance(status, str) and status else "unknown")
     if launch.get("stopping_reason") in ("deadline", "exited"):
         scientific_issues.append(
             "the native Metal experiment stopped before completion: "

@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import json
-import unittest
-from unittest import mock
+import unittest, unittest.mock as mock
 
 from dsh import run as LAUNCHER
 from tests import support

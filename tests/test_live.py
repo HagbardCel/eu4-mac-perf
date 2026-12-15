@@ -11,13 +11,10 @@ import shutil
 import signal
 import subprocess
 import sys
-from types import SimpleNamespace
-import unittest
-from unittest import mock
+import unittest, unittest.mock as mock
 
 from tests import support
-from tools import candidate as artifacts
-from tools import capture, original_process
+from tools import candidate as artifacts, capture, original_process
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file
 
 HOST_CONTROLS = ("adapter_and_fallback_lifecycle", "init_abi_witness_and_state_refusals",
@@ -237,6 +234,7 @@ class LiveMetalTests(unittest.TestCase):
                         boundary=None, boundary_rva=None)
         missing_counter = _clean_report(**shutdown)
         missing_counter.pop("gl_trap_count")
+        malformed_status = _clean_report(status=["initialized"], boundary_kind=None, boundary_disposition=None, boundary=None)
         contradictory = _clean_report(
             status="shutdown", context_active=False, shutdown_entered=True,
             shutdown_completed=False, boundary_kind=None, boundary_disposition=None,
@@ -265,6 +263,12 @@ class LiveMetalTests(unittest.TestCase):
                                        boundary_disposition=None, boundary=None,
                                        boundary_rva=None), dict(expire_deadline=True),
              True, False, "incomplete", "terminated"),
+            ("malformed_status", malformed_status, dict(exit_after_polls=2), True, False, "unknown", "exited"),
+            ("initialized_shutdown_flags", _clean_report(
+                status="initialized", boundary_kind=None, boundary_disposition=None,
+                boundary=None, shutdown_entered=None, shutdown_completed=None),
+             dict(exit_after_polls=2), True, False, "incomplete", "exited"),
+            ("stopped_shutdown_flags", _clean_report(shutdown_completed="false"), {}, True, False, "incomplete", "exited"),
         ]
         for name, payload, kw, want_operational, want_ok, want_status, want_process in cases:
             with self.subTest(case=name):
@@ -280,7 +284,8 @@ class LiveMetalTests(unittest.TestCase):
                 if name == "unplaced":
                     self.assertFalse(receipt["operational"]["ok"])
                     self.assertTrue(receipt["scientific"]["status"] == "shutdown")
-                self.assertTrue(capture.verify(out)["ok"] == want_ok)
+                self.assertTrue((out / "launch-receipt.json").is_file() and
+                                capture.verify(out)["ok"] == want_ok)
 
         valid_out, valid_exe, valid_receipt, valid_prep = self._run_metal_mock(
             "valid", _clean_report(**shutdown), exit_after_polls=2)

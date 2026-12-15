@@ -3,8 +3,7 @@ import math
 import os
 from pathlib import Path
 import subprocess
-import unittest
-from unittest import mock
+import unittest, unittest.mock as mock
 from tests import support
 from tools import evidence, research
 

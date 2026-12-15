@@ -14,7 +14,8 @@ import struct
 
 from tests import support
 from tests.support import FILL_FRAGMENT, FILL_VERTEX
-from tools.evidence import EvidenceError, sha256_bytes, workload_resource
+from tools.evidence import EvidenceError, sha256_bytes, sha256_file, workload_resource
+from tools.workload_view import _relations, inspect, prepare, view
 
 
 class WorkloadContractTests(unittest.TestCase):
@@ -243,7 +244,6 @@ class ResourceResolutionTests(unittest.TestCase):
 
 
     def test_canonical_view_reports_output_and_resources(self):
-        from tools.workload_view import view
 
         document = json.loads(
             (support.FIXTURES / "tiny-gl/workload.json").read_text())
@@ -501,7 +501,6 @@ class InspectionTests(unittest.TestCase):
     """Bounded inspection reads declared metadata and never a payload."""
 
     def test_historical_workload_is_summarized_and_selectable(self):
-        from tools.workload_view import inspect
 
         directory, document = support.copy("tiny-gl", support.scratch(self))
         summary = inspect(directory)
@@ -530,7 +529,6 @@ class InspectionTests(unittest.TestCase):
         self.assertGreaterEqual(resource["references"]["count"], 1)
 
     def test_ordered_workload_reports_relations(self):
-        from tools.workload_view import inspect
 
         directory, document, _ = support.ordered_continuity(support.scratch(self))
         indexed = inspect(directory, operation=5)["selected"]
@@ -575,7 +573,6 @@ class InspectionTests(unittest.TestCase):
         self.fail("the ordered fixture has no target output with a later consumer")
 
     def test_inspection_validates_requests(self):
-        from tools.workload_view import inspect
 
         directory, _, _ = support.ordered_continuity(support.scratch(self))
         first = inspect(directory, limit=1, offset=0)["programs"]
@@ -610,8 +607,6 @@ class InspectionTests(unittest.TestCase):
             inspect(support.scratch(self))
 
     def test_historical_preparation_preserves_source_and_receipt(self):
-        from tools.evidence import sha256_file
-        from tools.workload_view import prepare
 
         source, document = support.copy("tiny-gl", support.scratch(self))
         (source / "unrelated.txt").write_text("not a declared resource")
@@ -648,7 +643,6 @@ class InspectionTests(unittest.TestCase):
             prepare(source, support.scratch(self) / "collision")
 
     def test_inspection_stores_direct_relationships_only(self):
-        from tools.workload_view import _relations, inspect, view
 
         directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "quad", support.quad_geometry())
@@ -672,7 +666,6 @@ class InspectionTests(unittest.TestCase):
             len(selected["preceding_operations_on_target"]["entries"]), 64)
 
     def test_inspection_reports_resource_generations(self):
-        from tools.workload_view import inspect
 
         directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "vertices",
