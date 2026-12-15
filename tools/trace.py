@@ -2,7 +2,7 @@
 
 Operator-authorized live tool. One invocation of a declared function is recorded
 against the admitted executable and retained as one acquisition under the
-external research destination; the trusted comparison admits only those
+external research destination; the diagnostic comparison admits only those
 acquisitions. With ``gl-live`` the admitted reconstructed library snapshot is
 executed and the observation is taken at the declared replacement, with the
 patched original entry independently resolved to that address. This is candidate

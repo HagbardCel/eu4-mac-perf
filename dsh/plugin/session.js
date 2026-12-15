@@ -22,7 +22,7 @@ const AUTO_LOADED = new Set(['AGENTS.md', 'CLAUDE.md'])
 const DENIED_SEGMENTS = new Set(['node_modules', '.build', '__pycache__', '.venv',
   'venv', 'dist', 'build', '.git'])
 const DENIED_SUFFIXES = ['.pyc', '.o', '.a', '.so', '.dylib', '.dSYM', '.dmg', '.log',
-  '.tmp', '.swp', '.zip', '.gz', '.tar', '.pem', '.key']
+  '.tmp', '.swp', '.zip', '.gz', '.tar', '.pem', '.key', '.bin', '.bgra', '.rgba']
 const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 
 const FOREGROUND_TOOLS = new Set([

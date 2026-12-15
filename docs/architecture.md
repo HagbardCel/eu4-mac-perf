@@ -275,7 +275,7 @@ admitted executable; for a reconstructed entry it breaks at the exact
 replacement symbol and independently resolves the installed original entry to
 that observed address, and it retains the acquisition together with the
 candidate artifact identity under the external research destination. The
-trusted comparison (`validation/function_compare.py`) admits only those
+diagnostic comparison (`validation/function_compare.py`) admits only those
 retained acquisitions, never a candidate-writable document, and establishes
 semantic correspondence before comparing effects. Execution provenance,
 dispatch and lifecycle settlement belong to the observer's admission, not to

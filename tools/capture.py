@@ -29,6 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET_PATH = REPO_ROOT / "docs/knowledge/target.json"
 DEFAULT_LIBRARY = REPO_ROOT / ".build/x86_64/libeu4-gl-capture.dylib"
 DEFAULT_METAL_LIBRARY = REPO_ROOT / ".build/x86_64/libeu4-metal-live.dylib"
+DEFAULT_GL_LIVE_LIBRARY = REPO_ROOT / ".build/x86_64/libeu4-gl-live.dylib"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 CONTEXT = re.compile(r"^0x[0-9a-fA-F]+$")
 CASE_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
@@ -78,7 +79,8 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
     binary = Path(executable or pinned["default_executable"]).expanduser().resolve()
     if not binary.is_file():
         raise CaptureError(f"executable {binary} is not a file")
-    default_lib = DEFAULT_METAL_LIBRARY if metal else DEFAULT_LIBRARY
+    default_lib = (DEFAULT_METAL_LIBRARY if metal else
+                   DEFAULT_GL_LIVE_LIBRARY if gl_live else DEFAULT_LIBRARY)
     interposer = Path(library or default_lib).expanduser().resolve()
     if not interposer.is_file():
         raise CaptureError(f"interception library {interposer} is not a file")
@@ -345,26 +347,28 @@ def _verify(directory: Path | str, *, current: bool = False
     projection = observation.get("projection")
     status = observation.get("status")
     prefix = projection == "prefix" and status == "unsupported"
+    operational: list[str] = []
+    scientific: list[str] = []
     try:
-        _verify_request(request, problems, current)
+        _verify_request(request, operational, current)
         if candidate_mode:
-            _verify_admission(directory, request, retained, problems)
-        _verify_observation(request, observation, retained, problems)
+            _verify_admission(directory, request, retained, operational)
+        _verify_observation(request, observation, retained, scientific)
         if sum(len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode()) + 1
                for field in ("submissions", "lifecycle") for row in observation.get(field, [])) > 16 * 2**20:
             raise EvidenceError("the retained submission and lifecycle metadata exceeds its limit")
         if status == "complete" or prefix:
             if "submissions" in observation and projection != ("prefix" if prefix else "complete"):
                 raise EvidenceError("the acquisition has no canonical projection witness")
-            _verify_workload(directory, request, observation, problems, prefix=prefix)
+            _verify_workload(directory, request, observation, scientific, prefix=prefix)
         elif "frames" in request["selection"] or observation.get("artifacts"):
             _verify_diagnostic(directory, observation, observation.get("artifacts", []),
                                request["selection"].get("max_bytes", 256 * 2**20))
-        process = _mapping(observation.get("process"), "process", problems)
+        process = _mapping(observation.get("process"), "process", scientific)
         if candidate_mode or process.get("sha256") == target()["sha256"]:
             from tools import original_process
             tier = "candidate" if candidate_mode else "original-eu4"
-            _verify_original_process(process, problems)
+            _verify_original_process(process, operational)
             if "submissions" in observation:
                 launch = json.loads(admitted_output_file(directory / "launch-receipt.json",
                                                          directory).read_bytes())
@@ -377,12 +381,12 @@ def _verify(directory: Path | str, *, current: bool = False
                     original_process._verify_probe_samples(
                         probes, observation.get("pid"), receipt_problems, placed_required=True)
                 if receipt_problems:
-                    problems.append("the acquisition has no matching verified isolation receipt: " +
-                                    "; ".join(receipt_problems))
+                    operational.append("the acquisition has no matching verified isolation receipt: " +
+                                       "; ".join(receipt_problems))
                 windows = {p["game_window"]["window_id"] for p in probes if p.get("ok") is True}
                 if any(event["view_region"]["window"] not in windows for event in observation["submissions"]
                        if "view_region" in event):
-                    problems.append("the diagnostic drawable was outside the verified window")
+                    scientific.append("the diagnostic drawable was outside the verified window")
             if candidate_mode:
                 restoration = directory / "display-restoration.json"
                 try:
@@ -391,19 +395,23 @@ def _verify(directory: Path | str, *, current: bool = False
                     if not (restored_doc.get("restored") is True and
                             (restored_doc.get("primary") or {}).get("restored") is True and
                             (restored_doc.get("alternate") or {}).get("restored") is True):
-                        problems.append("display or settings restoration was not verified")
+                        operational.append("display or settings restoration was not verified")
                 except (EvidenceError, OSError, ValueError, AttributeError):
-                    problems.append("display-restoration.json is missing or malformed")
+                    operational.append("display-restoration.json is missing or malformed")
     except (CaptureError, EvidenceError, OSError, TimeoutError, KeyError, TypeError, ValueError) as error:
-        problems.append(f"malformed acquisition record: {type(error).__name__}: {error}")
+        scientific.append(f"malformed acquisition record: {type(error).__name__}: {error}")
+    problems = operational + scientific
     prefix_admitted = prefix and not problems
     if status != "complete":
-        problems.append(f"status is {status!r}: {observation.get('reason', '')}")
+        scientific.append(f"status is {status!r}: {observation.get('reason', '')}")
+        problems = operational + scientific
     summary = {"ok": not problems, "status": status, "prefix_admitted": prefix_admitted,
                "mode": request.get("mode"),
                "evidence_tier": tier,
                "evidence_class": ("candidate" if candidate_mode else
                                   "original" if tier == "original-eu4" else "synthetic"),
+               "operational": {"ok": not operational, "problems": operational},
+               "scientific": {"status": status, "problems": scientific},
                "artifacts": len(observation.get("artifacts", []))
                if isinstance(observation.get("artifacts"), list) else 0,
                "problems": problems}

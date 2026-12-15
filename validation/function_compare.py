@@ -830,7 +830,7 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
 
 
 def _revision() -> str | None:
-    """The trusted checkout revision that produced this disposition, if known."""
+    """The checkout revision that produced this disposition, if known."""
     try:
         completed = bounded_run.run(
             ["/usr/bin/git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],

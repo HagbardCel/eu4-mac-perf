@@ -351,6 +351,10 @@ def main(argv: list[str] | None = None) -> int:
         if not live or "capture" not in live:
             raise SystemExit(
                 "run: --live-candidate-gl requires the operator-bound live launch envelope")
+        if args.live_capture_mode == "metal-live":
+            raise SystemExit(
+                "run: --live-candidate-gl requires the original GL observer binding, "
+                "not the fixed Metal capture mode")
         artifact, build = candidate_output(paths, args.live_candidate_gl,
                                            "--live-candidate-gl")
         live["candidateGl"] = {"path": str(artifact), "root": str(build),
