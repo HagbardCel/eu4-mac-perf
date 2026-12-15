@@ -302,7 +302,7 @@ Obtain explicit operator approval before the affected action for:
 - A new maintained enabling subsystem.
 - A substantial new runtime dependency.
 - A new or significantly changed execution model.
-- Exceeding the approved source ceiling, interim maximum or any approved budget or envelope limit.
+- Exceeding the applicable aggregate source allowance defined in §7, including the authorized temporary overlap, or any other approved budget or envelope limit.
 - Changing host safeguards, admission authority, validator revision or identity, verdict meaning, exactness or tolerance, protected operational authority or protected acquisition or qualification observation boundaries, or materially weakening a continuing claim.
 - Any other change requiring approval under §10–§12 or §14–§15.
 
@@ -489,7 +489,7 @@ One operator authorization establishes a bounded autonomous development session 
 Explicit operator approval remains required to:
 
 - change host safeguards, admission authority, protected operational authority, protected acquisition or observation boundaries, process ownership, launch or sandbox policy, or evidence provenance or write controls;
-- exceed the approved aggregate source budget or any approved overlap limit, or introduce a new maintained enabling subsystem, substantial runtime dependency, or new or significantly changed execution model;
+- exceed the applicable aggregate source allowance defined in §7, including the authorized temporary overlap, or any other approved budget or envelope limit, or introduce a new maintained enabling subsystem, substantial runtime dependency, or new or significantly changed execution model;
 - change the approved validator revision or identity, independent qualification observation boundaries, verdict meaning, exactness or tolerance, or materially weaken a continuing claim;
 - extend the authorized session beyond its recorded deadline;
 - perform actions outside the authorized migration mission;

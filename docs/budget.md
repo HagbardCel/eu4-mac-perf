@@ -10,7 +10,7 @@
 
 **Accounting.** Count maintained implementation once in scientific production code, enabling infrastructure or tests, including authored physical lines, comments, blanks, headers, executable configuration, scripts, build definitions and test hosts. Exclude ordinary documentation, immutable evidence and inert fixture payloads. Use the existing census script below on baseline `e251536e` and each settled tree, reading paths and bytes from the same revision. During development inspect `git status --porcelain=v1 --untracked-files=all --no-renames` and `git diff --numstat --no-renames HEAD`, include new untracked source separately, count staged and unstaged edits once at final contents, subtract deletions without reading missing paths, and count moves on both sides. Confirm estimates against the settled commit and recount the integrated tree against the current base before promotion and merge.
 
-Report gross additions, removals and net by responsibility against the previous checkpoint and cumulatively against baseline, reconciling to the census. Justify enabling and test growth: changes over 200 net enabling LOC or 500 net total LOC, individually or cumulatively, trigger written justification within the allowance without repeated approval and grant no extra capacity. Only measured savings fund permanent additions. If extension or responsibility filters are corrected, reproduce baseline and candidate consistently, explain the difference and retain the approved limits; a census correction grants no additional capacity. The agent accounts for changes; DSH preserves them at checkpoints without a census hook or rejecting a recovery checkpoint on an uncertain count. No promotion or merge until verified at or below 51,490.
+Report gross additions, removals and net by responsibility against the previous checkpoint and cumulatively against baseline, reconciling to the census. Justify enabling and test growth: changes over 200 net enabling LOC or 500 net total LOC, individually or cumulatively, trigger written justification within the allowance without repeated approval and grant no extra capacity. Only measured savings fund permanent additions. A census correction grants no additional capacity. The agent accounts for changes; DSH preserves them at checkpoints without a census hook or rejecting a recovery checkpoint on an uncertain count. No promotion or merge until verified at or below 51,490.
 
 The historical entries below preserve earlier approvals, exceptions, measurements and receipts as statements at their recorded revisions. They are not current capacity or standing authorization.
 
@@ -241,11 +241,16 @@ source separately and subtract deletions without reading missing paths. To
 reproduce a reviewed or baseline revision, enumerate that revision with
 `git ls-tree -r --name-only -z <revision>` and read every selected blob from the
 same revision with `git show <revision>:<path>`; do not combine current-index
-paths with historical contents. Every maintained source file is assigned to
-exactly one responsibility (`tools/function_differential.py` is reverse
-engineering; `renderer/__init__.py` is engine; `tools/window_probe.mm` is
-shared). Documentation, immutable evidence and declarative fixture payloads are
-outside the census.
+paths with historical contents. Check the extension and responsibility filters
+for omissions and overlapping classifications; the script's single-assignment
+check catches overlapping responsibility classifications but not an omitted
+extension. If filters are corrected, reproduce baseline and candidate
+consistently, explain the difference and retain the approved limits. Every
+maintained source file is assigned to exactly one responsibility
+(`tools/function_differential.py` is reverse engineering;
+`renderer/__init__.py` is engine; `tools/window_probe.mm` is shared).
+Documentation, immutable evidence and declarative fixture payloads are outside
+the census.
 
 ```python
 import re
