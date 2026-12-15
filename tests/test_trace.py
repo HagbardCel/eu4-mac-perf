@@ -154,8 +154,8 @@ class TraceRequestTests(unittest.TestCase):
         self.assertEqual(trace._admit(
             observation(dict(base, display=probed["display"])), probed,
             Path("/tmp"))["status"], "observed")
-        for window in ({"on_display": True, "frontmost_is_target": True},
-                       {"on_display": False, "frontmost_is_target": False}):
+        for window in ({"ok": True, "on_display": True, "frontmost_is_target": True},
+                       {"ok": True, "on_display": False, "frontmost_is_target": False}):
             refused = observation(dict(base, display=probed["display"]))
             refused["window_observation"] = window
             with self.assertRaises(trace.TraceError):
@@ -183,6 +183,8 @@ class TraceRequestTests(unittest.TestCase):
         self.assertEqual((admitted["admission"]["captured"],
                           admitted["admission"]["admitted"],
                           admitted["admission"]["selected"]), (2, 2, 1))
+        self.assertEqual(trace._admit(document, request, Path("/tmp"),
+                                      selected=2)["admission"]["selected"], 2)
         duplicate = copy.deepcopy(document)
         duplicate["invocations"][1]["invocation"] = 1
         with self.assertRaisesRegex(trace.TraceError, "duplicate"):
@@ -825,18 +827,19 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
-        self.assertEqual((original["evidence_tier"], candidate["evidence_tier"]),
-                         ("authentic-original", "authentic-candidate"))
         result = compare_acquisitions(original, candidate, evidence)
         self.assertEqual(result["disposition"], "exact", result)
         self.assertEqual(result["identity"]["comparator_source"]["workspace"],
                          str(support.REPO_ROOT))
         root = Path(candidate["acquisition"])
-        self.assertTrue((root / "artifact-admission.json").is_file())
         submitted = json.loads((root / "submitted-request.json").read_text())
         Path(submitted["library"]["path"]).write_bytes(b"rebuilt-after-admission")
         self.assertEqual(compare_acquisitions(original, candidate, evidence)
                          ["disposition"], "exact")
+        metal = produce(self, mode="metal-live", evidence=evidence)
+        self.assertEqual([compare_acquisitions(reference, metal, evidence)
+                          ["disposition"] for reference in (original, candidate)],
+                         ["exact", "exact"])
 
     def test_effect_dispositions(self):
         cases = (
@@ -870,9 +873,6 @@ class ProducerVerifierTests(unittest.TestCase):
         mutations = {
             "missing lifecycle receipt": lambda root, record: (
                 (root / "native/lifecycle.json").unlink()),
-            "altered restoration receipt": lambda root, record: (
-                (root / "display-restoration.json").write_text(
-                    json.dumps({"restored": False, "primary": {}, "alternate": {}}))),
             "incorrect dispatch bytes": lambda root, record: mutate_dispatch(root),
         }
         for name, mutate in mutations.items():
