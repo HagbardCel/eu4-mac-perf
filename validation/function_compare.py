@@ -893,8 +893,8 @@ def main(argv: list[str] | None = None) -> int:
         destination = admit_output(arguments.out)
         destination.mkdir(parents=True, exist_ok=True)
         result = compare_retained(arguments.reference, arguments.candidate)
-        result = {**result, "diagnostic": True,
-                  "source": artifacts.source(str(REPO_ROOT))}
+        result = {**result, "diagnostic": True, "source": result.get("identity", {}).get(
+            "comparator_source") or artifacts.source(str(REPO_ROOT))}
     except (OSError, ValueError, ObservationError) as error:
         print(json.dumps({"disposition": "error", "findings": [str(error)]},
                          indent=2, sort_keys=True))

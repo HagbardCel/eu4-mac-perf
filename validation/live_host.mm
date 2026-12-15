@@ -1446,6 +1446,8 @@ void control_first_engine_clear_checkpoint() {
               c, "cannot stage the first-clear image control");
         reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
             master, 7u, nullptr);
+        check(eu4_live_test_command_completed(adapter), c,
+              "second clear did not submit and complete a GPU command");
         NSData *after = [NSData dataWithContentsOfFile:first_path];
         check(after != nil && [after isEqualToData:sentinel], c,
               "a second clear overwrote the retained first-clear image");

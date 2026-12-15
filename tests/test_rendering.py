@@ -40,6 +40,14 @@ def observed(directory: Path, manifest: dict, operation: int,
 
 
 class RenderingTests(unittest.TestCase):
+    def replace_update(self, document, replacement):
+        operations = document["operations"]
+        update = next(index for index, operation in enumerate(operations)
+                      if operation.get("kind") == "buffer_update"
+                      and operation.get("buffer") == "indices")
+        write = operations[update]
+        operations[update:update + 1] = replacement(write)
+
     def test_replay_records_candidate_source_and_executed_host(self):
         binary = support.host(self, "gl")
         directory, _document = support.copy("tiny-gl", support.scratch(self))
@@ -523,30 +531,20 @@ class RenderingTests(unittest.TestCase):
         # allocation. Both produce the fixture's reference image.
         directory, document, reference = support.ordered_continuity(
             support.scratch(self))
-        operations = document["operations"]
-        update = next(index for index, operation in enumerate(operations)
-                      if operation.get("kind") == "buffer_update"
-                      and operation.get("buffer") == "indices")
-        write = operations[update]
-        operations[update:update + 1] = [
+        self.replace_update(document, lambda write: [
             {"kind": "buffer_destroy", "buffer": write["buffer"]},
             {"kind": "buffer_recreate", "buffer": write["buffer"],
-             "data": write["data"]}]
+             "data": write["data"]}])
         support.write_workload(directory, document)
         self.assert_backend_exact(directory, None, reference)
 
         directory, document, reference = support.ordered_continuity(
             support.scratch(self))
-        operations = document["operations"]
-        update = next(index for index, operation in enumerate(operations)
-                      if operation.get("kind") == "buffer_update"
-                      and operation.get("buffer") == "indices")
-        write = operations[update]
-        operations[update:update + 1] = [
+        self.replace_update(document, lambda write: [
             {"kind": "buffer_destroy", "buffer": write["buffer"]},
             {"kind": "buffer_recreate", "buffer": write["buffer"],
              "data": "indices"},
-            dict(write)]
+            dict(write)])
         support.write_workload(directory, document)
         self.assert_backend_exact(directory, None, reference)
 
@@ -556,14 +554,10 @@ class RenderingTests(unittest.TestCase):
             support.scratch(self))
         support.add_resource(directory, document, "wide-indices",
                              struct.pack("<6H", 0, 1, 2, 9, 9, 9))
-        operations = document["operations"]
-        update = next(index for index, operation in enumerate(operations)
-                      if operation.get("kind") == "buffer_update"
-                      and operation.get("buffer") == "indices")
-        operations[update:update + 1] = [
+        self.replace_update(document, lambda _write: [
             {"kind": "buffer_destroy", "buffer": "indices"},
             {"kind": "buffer_recreate", "buffer": "indices",
-             "data": "wide-indices"}]
+             "data": "wide-indices"}])
         support.write_workload(directory, document)
         support.assert_refusal(self, "gl", directory, None, "invalid_input",
                                "span runs past")

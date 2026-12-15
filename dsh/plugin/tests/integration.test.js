@@ -52,8 +52,11 @@ function toolHarness(t, options = {}) {
     } },
     subprocess: { spawn(spec) {
       spawned.push(spec)
-      return { done: Promise.resolve({ exitCode: options.exitCode ?? 0, signal: options.signal ?? null }),
-        collected: { stdout: { readFrom: () => ({ text: options.stdout ?? '{}', lossy: !!options.lossy }) },
+      const option = value => typeof value === 'function' ? value(spec) : value
+      return { done: Promise.resolve({ exitCode: option(options.exitCode) ?? 0,
+          signal: options.signal ?? null }),
+        collected: { stdout: { readFrom: () => ({ text: option(options.stdout) ?? '{}',
+            lossy: !!options.lossy }) },
           stderr: { readFrom: () => ({ text: options.stderr ?? '', lossy: false }) } },
         waitForExit: () => Promise.resolve(true) }
     } },
@@ -182,30 +185,34 @@ test('the composed O, G and comparison dispatch uses returned acquisition refere
   const live = { capture,
     candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
       root: '/candidate/.build', workspace: '/candidate' } }
-  const routing = toolHarness(t, { live, stdout: JSON.stringify({
-    status: 'observed', acquisition: 'evidence/dsh-trace-composed' }) })
-  write(routing.evidence, 'research/dsh-trace-composed/native/request.json', '{}')
+  const routing = toolHarness(t, { live,
+    stdout: spec => JSON.stringify(spec.argv.includes('--function') ? { status: 'observed',
+      acquisition: `evidence:dsh-trace-${spec.argv[spec.argv.indexOf('--function') + 1]
+        === 'f' ? 'original' : 'guard'}` }
+      : { disposition: 'divergent', findings: ['guard changed'], diagnostic: true }),
+    exitCode: spec => spec.argv.includes('validation.function_compare') ? 1 : 0 })
+  for (const name of ['dsh-trace-original', 'dsh-trace-guard'])
+    write(routing.evidence, `research/${name}/native/request.json`, '{}')
   const original = await routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
     mode: 'gl', memory: ['description=rsi:0:40'] })
   const candidate = await routing.execute('eu4_trace', { function: 'new_entry', rva: '0x15ed123',
     mode: 'gl-live', replacement: 'new_replacement', site: 'vertex_buffers',
     memory: ['description=rsi:0:40'], invocation: 2, count: 3 })
   const selected = routing.spawned.at(-1).argv
-  assert.equal(selected[selected.indexOf('--site') + 1], 'vertex_buffers')
-  assert.equal(selected[selected.indexOf('--invocation') + 1], '2')
-  assert.equal(selected[selected.indexOf('--count') + 1], '3')
-  assert.equal(original.acquisition, 'evidence/dsh-trace-composed')
-  assert.equal(candidate.acquisition, 'evidence/dsh-trace-composed')
+  assert.deepEqual(['--site', '--invocation', '--count'].map((flag, index) =>
+    selected[selected.indexOf(flag) + 1]), ['vertex_buffers', '2', '3'])
+  assert.deepEqual([original.acquisition, candidate.acquisition],
+    ['evidence:dsh-trace-original', 'evidence:dsh-trace-guard'])
   await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15ed123',
     mode: 'gl-live', replacement: 'r', site: 'bad site',
     memory: ['description=rsi:0:40'] }), /bounded installation selector/)
-  await routing.execute('eu4_live_compare', {
-    reference: 'evidence:dsh-trace-composed',
-    candidate: 'evidence:dsh-trace-composed', out: '.build/live' })
+  const result = await routing.execute('eu4_live_compare', {
+    reference: original.acquisition, candidate: candidate.acquisition, out: '.build/live' })
+  assert.deepEqual(result, { disposition: 'divergent', findings: ['guard changed'], diagnostic: true })
   const spawn = routing.spawned.at(-1)
   assert.deepEqual(spawn.argv.slice(6), [
-    '--reference', path.join(routing.evidence, 'research/dsh-trace-composed'),
-    '--candidate', path.join(routing.evidence, 'research/dsh-trace-composed'),
+    '--reference', path.join(routing.evidence, 'research/dsh-trace-original'),
+    '--candidate', path.join(routing.evidence, 'research/dsh-trace-guard'),
     '--out', path.join(routing.workspace, '.build/live')])
 })
 

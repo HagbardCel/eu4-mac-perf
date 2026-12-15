@@ -339,10 +339,8 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
         problems.append("the launch receipt did not record a verified observation")
     if launch.get("failure") is not None:
         problems.append(f"launch failure recorded: {launch['failure']}")
-    cleanup = launch.get("cleanup") or {}
-    if cleanup.get("terminated") is not True or cleanup.get("reaped") is not True:
-        problems.append("process termination or reaping was not verified")
-    if (launch.get("settings") or {}).get("restored") is not True:
+    settings = launch.get("settings")
+    if not isinstance(settings, dict) or settings.get("restored") is not True:
         problems.append("settings restoration was not verified")
     if require_placed and launch.get("isolated") is not True:
         problems.append("window placement/isolation was not established")
@@ -590,25 +588,24 @@ def metal_evidence_problems(report: dict) -> tuple[list[str], list[str]]:
     if report.get("terminal_failure") is not False:
         evidence.append("the native Metal report records a terminal failure")
     terminal: list[str] = []
-    status, boundary = report.get("status"), report.get("boundary_kind")
+    status = report.get("status")
+    boundary, disposition = report.get("boundary_kind"), report.get("boundary_disposition")
     if status not in ("initialized", "stopped", "shutdown"):
         evidence.append(f"native Metal report status {status!r} is not an admitted observation state")
-    if status == "shutdown" and (boundary is not None or not (
-            report.get("shutdown_entered") is True and
-            report.get("shutdown_completed") is True)):
-        terminal.append("the native Metal shutdown state is incomplete or names a boundary")
-    if status == "initialized" and (boundary is not None or
-                                    report.get("shutdown_entered") is True or
-                                    report.get("shutdown_completed") is True):
-        terminal.append("the native Metal report contains a contradictory terminal state")
-    if status == "stopped" and (
-            boundary != "expected_unsupported_engine_boundary" or
-            not isinstance(report.get("boundary"), str) or not report["boundary"]):
-        terminal.append("the native Metal stop is not the admitted unsupported-engine guard")
-    if status in ("initialized", "stopped", "shutdown") and \
-            report.get("init_succeeded") is not True:
-        terminal.append(
-            "the native Metal report claims a terminal state without successful initialization")
+    entered, completed = report.get("shutdown_entered"), report.get("shutdown_completed")
+    clean = entered is not True and completed is not True
+    guard_ok = (boundary == disposition == "expected_unsupported_engine_boundary" and
+                isinstance(report.get("boundary"), str) and bool(report["boundary"]))
+    state_ok = report.get("init_succeeded") is True and {
+        "shutdown": boundary is None and disposition is None and
+                    report.get("context_active") is False and
+                    entered is True and completed is True,
+        "initialized": boundary is None and disposition is None and
+                       report.get("context_active") is True and clean,
+        "stopped": guard_ok and report.get("context_active") is True and clean,
+    }.get(status, False)
+    if status in ("initialized", "stopped", "shutdown") and not state_ok:
+        terminal.append("the native Metal report terminal state is incomplete or contradictory")
     return evidence, terminal
 
 
@@ -642,7 +639,11 @@ def metal_report_observation(report: dict | None) -> tuple[dict, list[str]]:
 
 def launch_process_outcome(launch: dict) -> tuple[str, list[str]]:
     """Classify one bounded launch's process outcome separately from cleanup."""
-    cleanup = launch.get("cleanup") or {}
+    cleanup = launch.get("cleanup")
+    if not isinstance(cleanup, dict):
+        return "failed", ["the launch cleanup record is missing or malformed"]
+    if cleanup.get("terminated") is not True or cleanup.get("reaped") is not True:
+        return "failed", ["process termination or reaping was not verified"]
     by_owner = cleanup.get("terminated_by_owner") is True
     rc, sig = cleanup.get("exit_code"), cleanup.get("signal")
     if sig is not None and (not by_owner or sig != signal.SIGTERM):
@@ -753,10 +754,12 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
                                        native.get("boundary_kind") in ("shim_failed", "patch_failed"))
 
     def settle_metal(receipt: dict) -> None:
-        native = None
+        native, report_sha = None, None
         if report_path.is_file():
             try:
-                native = json.loads(report_path.read_bytes())
+                report_bytes = report_path.read_bytes()
+                report_sha = sha256_bytes(report_bytes)
+                native = json.loads(report_bytes)
             except (OSError, ValueError):
                 native = None
         evaluation = evaluate_metal_observation(
@@ -767,6 +770,7 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
                        operational=evaluation["operational"],
                        scientific=evaluation["scientific"],
                        observed_boundary=evaluation["observed"],
+                       metal_report_sha256=report_sha,
                        problems=evaluation["operational"]["problems"] +
                                 evaluation["scientific"]["problems"])
 

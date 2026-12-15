@@ -11,9 +11,11 @@ import json
 from pathlib import Path
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
 from tools.evidence import sha256_bytes, sha256_file
 from tools.replay import executable  # re-exported for tests
@@ -81,7 +83,6 @@ def copy(name: str, destination: Path) -> tuple[Path, dict]:
 def add_resource(directory: Path, document: dict, identity: str,
                  body: bytes) -> str:
     """Declare and write one fixture blob, returning its relative path."""
-    from tools.evidence import sha256_bytes
 
     blob = f"blobs/{identity}.bin"
     (directory / blob).write_bytes(body)
@@ -92,7 +93,6 @@ def add_resource(directory: Path, document: dict, identity: str,
 
 def replace_resource(directory: Path, document: dict, identity: str,
                      body: bytes) -> None:
-    from tools.evidence import sha256_bytes
     record = next(r for r in document["resources"] if r["id"] == identity)
     (directory / record["blob"]).write_bytes(body)
     record["bytes"] = len(body)
@@ -131,7 +131,6 @@ def attribute(name: str = "in_POSITION", location: int = 0,
 
 def quad_geometry(x0: float = -1.0, y0: float = -1.0,
                   x1: float = 1.0, y1: float = 1.0) -> bytes:
-    import struct
 
     return struct.pack("<12f", x0, y0, x1, y0, x0, y1,
                        x0, y1, x1, y0, x1, y1)
@@ -298,6 +297,14 @@ def draw_operation(target: str, program: str, *, attributes=None, uniforms=(),
         "texture_bindings": list(texture_bindings)}
 
 
+def offset_resources(directory: Path, document: dict) -> None:
+    for identity, x, y in (("offset-zero", 0.0, 0.0),
+                           ("offset-right", 1.0, 0.0),
+                           ("offset-top", 0.0, 1.0),
+                           ("offset-corner", 1.0, 1.0)):
+        add_resource(directory, document, identity, struct.pack("<2f", x, y))
+
+
 def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
     """One analytically specified ordered continuity workload.
 
@@ -310,7 +317,6 @@ def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
     Returns the input directory, its document and the canonical top-left RGBA
     reference image.
     """
-    import struct
 
     directory, document = ordered_fixture(destination)
     quad = quad_geometry()
@@ -335,11 +341,7 @@ def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
     red = colour("u-red", 1.0, 0.0, 0.0)
     green = colour("u-green", 0.0, 1.0, 0.0)
     white = colour("u-white", 1.0, 1.0, 1.0)
-    for identity, x, y in (("offset-zero", 0.0, 0.0),
-                           ("offset-right", 1.0, 0.0),
-                           ("offset-top", 0.0, 1.0),
-                           ("offset-corner", 1.0, 1.0)):
-        add_resource(directory, document, identity, struct.pack("<2f", x, y))
+    offset_resources(directory, document)
 
     def state(scissor=None, color_mask=None):
         return render_state(scissor=scissor, color_mask=color_mask)
@@ -429,7 +431,6 @@ def depth_stencil_sequence(destination: Path) -> tuple[Path, dict, bytes]:
     -0.5/0/0.5 map to window depth 0.25/0.5/0.75; equivalence is established at
     separated values, not bit-identically between fixed-point and float depth.
     """
-    import struct
 
     directory, document = ordered_fixture(destination)
     add_resource(directory, document, "fill-vertices",
@@ -444,11 +445,7 @@ def depth_stencil_sequence(destination: Path) -> tuple[Path, dict, bytes]:
                            ("u-yellow", (1.0, 1.0, 0.0, 1.0)),
                            ("u-magenta", (1.0, 0.0, 1.0, 1.0))):
         add_resource(directory, document, identity, struct.pack("<4f", *body))
-    for identity, x, y in (("offset-zero", 0.0, 0.0),
-                           ("offset-right", 1.0, 0.0),
-                           ("offset-top", 0.0, 1.0),
-                           ("offset-corner", 1.0, 1.0)):
-        add_resource(directory, document, identity, struct.pack("<2f", x, y))
+    offset_resources(directory, document)
     for identity, value in (("z-quarter", -0.5), ("z-half", 0.0),
                             ("z-three-quarter", 0.5)):
         add_resource(directory, document, identity, struct.pack("<f", value))
@@ -549,7 +546,6 @@ def blend_transition(destination: Path) -> tuple[Path, dict, bytes]:
     writes alpha zero over the right half: if the previous pipeline's blending
     leaked, the right half would keep the red destination instead.
     """
-    import struct
     directory, document = ordered_fixture(destination)
     add_resource(directory, document, "quad", quad_geometry())
     add_resource(directory, document, "shader-fill-vertex", FILL_VERTEX)
@@ -635,9 +631,7 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
                      mode: str | None = None):
     """Build mocked display/lease/operator fixtures shared across capture/live tests."""
     import time
-    from types import SimpleNamespace
     from unittest import mock
-    from tools.evidence import sha256_bytes
 
     exe = [exe_record["path"], exe_record["sha256"]]
     lib = [lib_record["path"], lib_record["sha256"]]
@@ -679,7 +673,6 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
 def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
                          blobs: bool = False):
     """Build synthetic target binaries, display config, and launch request for owner tests."""
-    from tools.evidence import sha256_file
 
     exe, lib, place, iso, probe = (
         scratch_dir / n for n in ("eu4", library_name, "place.dylib", "iso.dylib", "probe"))
@@ -714,7 +707,6 @@ def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
 def fake_process_run(lib: Path, place: Path, iso: Path, *,
                      placed: bool = True, loaded: bool = True):
     """Build a process.run side_effect for mocked lsof and window_probe checks."""
-    from types import SimpleNamespace
 
     def fake_run(cmd, **_kwargs):
         if cmd[0] == "/usr/sbin/lsof":

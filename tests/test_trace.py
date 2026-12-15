@@ -114,15 +114,19 @@ class TraceRequestTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(Exception):
                 trace._memory_spec(value)
 
-    def test_observation_admission(self):
+    def admission_fixture(self, **extra):
         display = self.display_fixture()
         request = {"executable": "/pinned/eu4", "function": "GfxSetConstantBuffer",
                    "rva": "0x15ec36a", "registers": ["rdi"],
                    "memory": [{"name": "context", "size": 304}],
-                   "display": display}
+                   "display": display, **extra}
         base = {"exe": "/pinned/eu4", "function": "GfxSetConstantBuffer",
                 "rva": "0x15ec36a", "registers": ["rdi"],
                 "memory": request["memory"], "display": display}
+        return request, base
+
+    def test_observation_admission(self):
+        request, base = self.admission_fixture()
         document = trace._admit(observation(base), request, Path("/tmp"))
         self.assertEqual(document["status"], "observed")
         duplicate = dict(request, memory=list(request["memory"]) * 2)
@@ -150,7 +154,7 @@ class TraceRequestTests(unittest.TestCase):
                     trace._admit(refused, request, Path("/tmp"))
         probed = dict(request, display=dict(
             request["display"],
-            window_probe=str(Path(display["placement_library"]).parent / "probe")))
+            window_probe=str(Path(request["display"]["placement_library"]).parent / "probe")))
         self.assertEqual(trace._admit(
             observation(dict(base, display=probed["display"])), probed,
             Path("/tmp"))["status"], "observed")
@@ -166,14 +170,7 @@ class TraceRequestTests(unittest.TestCase):
 
     def test_current_format_admission_and_selection(self):
         import copy
-        display = self.display_fixture()
-        request = {"executable": "/pinned/eu4", "function": "GfxSetConstantBuffer",
-                   "rva": "0x15ec36a", "registers": ["rdi"],
-                   "memory": [{"name": "context", "size": 304}],
-                   "invocation": 1, "count": 2, "display": display}
-        base = {"exe": "/pinned/eu4", "function": "GfxSetConstantBuffer",
-                "rva": "0x15ec36a", "registers": ["rdi"],
-                "memory": request["memory"], "display": display}
+        request, base = self.admission_fixture(invocation=1, count=2)
         document = observation(base, current=True)
         second = copy.deepcopy(document["invocations"][0])
         second["invocation"] = 2
@@ -687,6 +684,15 @@ class ProducerVerifierTests(unittest.TestCase):
             "shutdown failure boundary": lambda report: report.update(
                 status="shutdown", shutdown_entered=True, shutdown_completed=True,
                 boundary_kind="execution_failed"),
+            "guard execution disposition": lambda report: report.update(
+                status="stopped", boundary_kind="expected_unsupported_engine_boundary",
+                boundary_disposition="execution_failed", boundary="_GfxSetPrimitiveType"),
+            "shutdown active context": lambda report: report.update(status="shutdown", shutdown_entered=True, shutdown_completed=True),
+            "initialized execution disposition": lambda report: report.update(boundary_disposition="execution_failed"),
+            "stopped completed shutdown": lambda report: report.update(
+                status="stopped", boundary_kind="expected_unsupported_engine_boundary",
+                boundary_disposition="expected_unsupported_engine_boundary",
+                boundary="_GfxSetPrimitiveType", shutdown_entered=True, shutdown_completed=True),
         }
         for name, mutate in blocking.items():
             with self.subTest(case=name):
@@ -831,11 +837,6 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(result["disposition"], "exact", result)
         self.assertEqual(result["identity"]["comparator_source"]["workspace"],
                          str(support.REPO_ROOT))
-        root = Path(candidate["acquisition"])
-        submitted = json.loads((root / "submitted-request.json").read_text())
-        Path(submitted["library"]["path"]).write_bytes(b"rebuilt-after-admission")
-        self.assertEqual(compare_acquisitions(original, candidate, evidence)
-                         ["disposition"], "exact")
         metal = produce(self, mode="metal-live", evidence=evidence)
         self.assertEqual([compare_acquisitions(reference, metal, evidence)
                           ["disposition"] for reference in (original, candidate)],

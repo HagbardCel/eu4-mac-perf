@@ -936,12 +936,11 @@ Eu4Status eu4_live_metal_commit_pending(Eu4LiveMetalAdapter *adapter,
         EU4_INVALID_INPUT, reason, reason_size, "the Metal adapter is missing");
     if (adapter->command == nil) return EU4_OK;
     id<MTLCommandBuffer> pending = adapter->command;
-    adapter->command = nil;
-    [pending commit];
-    [pending waitUntilCompleted];
-    const Eu4Status status = metal_incremental_complete(
+    Eu4Status status = eu4_metal_submit_command(pending, reason, reason_size);
+    if (status == EU4_OK) status = metal_incremental_complete(
         adapter->resources, pending, reason, reason_size);
     if (status != EU4_OK) adapter->report.terminal_failure = true;
+    else adapter->command = nil;
     return status;
 }
 
@@ -958,4 +957,5 @@ void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
 #ifdef EU4_LIVE_TESTING
 size_t eu4_live_test_active_adapters(void) { return g_active_adapters; }
 void eu4_live_test_set_fault(int stage) { g_test_fault = stage; }
+bool eu4_live_test_command_completed(const Eu4LiveMetalAdapter *adapter) { return adapter && adapter->command == nil; }
 #endif

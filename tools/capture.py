@@ -410,50 +410,43 @@ def _verify(directory: Path | str, *, current: bool = False
     require_launch = candidate_mode or authentic
     launch_path = directory / "launch-receipt.json"
     if require_launch or launch_path.is_file():
-        if not launch_path.is_file():
-            operational.append("the acquisition launch receipt is missing")
+        launch, launch_error = _launch_document(launch_path, directory)
+        if launch_error:
+            operational.append(launch_error)
         else:
+            probes = launch.get("window_probes") or []
             try:
-                launch = json.loads(admitted_output_file(
-                    launch_path, directory).read_bytes())
-                if not isinstance(launch, dict):
-                    raise ValueError("launch-receipt.json is not an object")
-            except (EvidenceError, OSError, ValueError) as error:
-                operational.append(f"launch-receipt.json is unreadable: {error}")
-            else:
-                probes = launch.get("window_probes") or []
-                try:
-                    receipt_problems: list[str] = []
-                    pid = observation.get("pid") if observation is not None else None
-                    original_process.verify_launch_receipt(
-                        launch, request, retained, pid, receipt_problems,
-                        require_observed=observation is not None,
-                        require_placed="isolated" in launch)
-                    if "isolated" not in launch:
-                        original_process._verify_probe_samples(
-                            probes, pid, receipt_problems, placed_required=True)
-                    if receipt_problems:
-                        operational.append(
-                            "the acquisition has no matching verified isolation receipt: " +
-                            "; ".join(receipt_problems))
-                    process_outcome, outcome_problems = \
-                        original_process.launch_process_outcome(launch)
-                    operational.extend(outcome_problems)
-                except (KeyError, TypeError, ValueError, AttributeError) as error:
+                receipt_problems: list[str] = []
+                pid = observation.get("pid") if observation is not None else None
+                original_process.verify_launch_receipt(
+                    launch, request, retained, pid, receipt_problems,
+                    require_observed=observation is not None,
+                    require_placed="isolated" in launch)
+                if "isolated" not in launch:
+                    original_process._verify_probe_samples(
+                        probes, pid, receipt_problems, placed_required=True)
+                if receipt_problems:
                     operational.append(
-                        f"the launch receipt is malformed: {type(error).__name__}: {error}")
-                if observation is not None and "submissions" in observation:
-                    try:
-                        windows = {p["game_window"]["window_id"] for p in probes
-                                   if p.get("ok") is True}
-                        if any(event["view_region"]["window"] not in windows
-                               for event in observation["submissions"]
-                               if "view_region" in event):
-                            scientific.append(
-                                "the diagnostic drawable was outside the verified window")
-                    except (KeyError, TypeError, ValueError, AttributeError) as error:
+                        "the acquisition has no matching verified isolation receipt: " +
+                        "; ".join(receipt_problems))
+                process_outcome, outcome_problems = \
+                    original_process.launch_process_outcome(launch)
+                operational.extend(outcome_problems)
+            except (KeyError, TypeError, ValueError, AttributeError) as error:
+                operational.append(
+                    f"the launch receipt is malformed: {type(error).__name__}: {error}")
+            if observation is not None and "submissions" in observation:
+                try:
+                    windows = {p["game_window"]["window_id"] for p in probes
+                               if p.get("ok") is True}
+                    if any(event["view_region"]["window"] not in windows
+                           for event in observation["submissions"]
+                           if "view_region" in event):
                         scientific.append(
-                            f"the retained drawable witness is malformed: {error}")
+                            "the diagnostic drawable was outside the verified window")
+                except (KeyError, TypeError, ValueError, AttributeError) as error:
+                    scientific.append(
+                        f"the retained drawable witness is malformed: {error}")
         restoration_path = directory / "display-restoration.json"
         if require_launch or restoration_path.is_file():
             if not _restoration_ok(restoration_path, directory):
@@ -576,14 +569,25 @@ def _verify_admission(directory: Path, request: dict, retained: str,
         problems.append("the admission prepared association presence disagrees")
 
 
+def _launch_document(path: Path, directory: Path) -> tuple[dict | None, str | None]:
+    if not path.is_file():
+        return None, "the acquisition launch receipt is missing"
+    try:
+        document = json.loads(admitted_output_file(path, directory).read_bytes())
+    except (CaptureError, EvidenceError, OSError, ValueError) as error:
+        return None, f"launch-receipt.json is unreadable: {error}"
+    return (document, None) if isinstance(document, dict) else \
+        (None, "launch-receipt.json is not an object")
+
+
 def _restoration_ok(path: Path, directory: Path) -> bool:
     try:
         document = json.loads(admitted_output_file(path, directory).read_bytes())
     except (EvidenceError, OSError, ValueError, AttributeError):
         return False
-    return (isinstance(document, dict) and document.get("restored") is True and
-            (document.get("primary") or {}).get("restored") is True and
-            (document.get("alternate") or {}).get("restored") is True)
+    return (isinstance(document, dict) and document.get("restored") is True and all(
+        isinstance(document.get(role), dict) and document[role].get("restored") is True
+        for role in ("primary", "alternate")))
 
 
 def _verify_metal(directory: Path, request: dict, retained: str,
@@ -604,6 +608,7 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                     "the retained prepared association is outside the authorized roots")
     launch = None
     report = None
+    report_sha = None
     config_sha = None
     scientific: list[str] = []
     diagnostics: list[str] = []
@@ -623,16 +628,18 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                                          for key, value in expected.items()):
                 operational.append(
                     "metal-live-config.json differs from the derived configuration")
-        launch = json.loads(admitted_output_file(directory / "launch-receipt.json", directory).read_bytes())
-        if not isinstance(launch, dict):
-            raise ValueError("launch-receipt.json is not an object")
+        launch, launch_error = _launch_document(directory / "launch-receipt.json", directory)
+        if launch_error:
+            raise ValueError(launch_error)
         if not _restoration_ok(directory / "display-restoration.json", directory):
             operational.append("display or settings restoration was not verified")
         report_file = directory / "milestone-report.json"
         if report_file.exists():
             admitted_output_file(report_file, directory)
+            report_bytes = report_file.read_bytes()
+            report_sha = sha256_bytes(report_bytes)
             try:
-                report = json.loads(report_file.read_bytes())
+                report = json.loads(report_bytes)
                 if not isinstance(report, dict):
                     scientific.append("milestone-report.json is not an object")
                     report = None
@@ -641,6 +648,9 @@ def _verify_metal(directory: Path, request: dict, retained: str,
     except (CaptureError, EvidenceError, OSError, ValueError, KeyError, TypeError) as error:
         operational.append(f"malformed metal-live record: {type(error).__name__}: {error}")
 
+    claimed = launch.get("metal_report_sha256") if isinstance(launch, dict) else None
+    if report_sha != claimed and (report_sha is not None or claimed is not None):
+        operational.append("the retained Metal report does not match its launch receipt")
     evaluation = None
     if launch is not None:
         evaluation = original_process.evaluate_metal_observation(
@@ -1309,15 +1319,12 @@ def _retain_prepared(prepared: dict, binding: dict, evidence: Path,
 
 def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
                         root: Path, mode: str, *,
-                        observer: dict | None = None,
-                        association: dict | None = None) -> tuple[dict, bytes, dict]:
+                        observer: dict | None = None) -> tuple[dict, bytes, dict]:
     """Admit one authorized candidate output and closure as a per-run artifact."""
     _, admission = artifacts.snapshot(binding, prepared, submitted, root, mode=mode)
-    if mode == "metal-live" and prepared.get("prepared_programs") and association is None:
-        _, association = _retain_prepared(
+    if mode == "metal-live" and prepared.get("prepared_programs"):
+        _, admission["prepared_programs"] = _retain_prepared(
             prepared, binding, artifacts.evidence_root(), root)
-    if association:
-        admission["prepared_programs"] = association
     if mode == "gl-live":
         admission["observer"] = observer
     effective = _derive_effective(prepared, admission)
@@ -1411,22 +1418,17 @@ def _acquire(directory: Path, operator: dict) -> dict:
         root = artifacts.retained_root(prefix, workspace)
         raw = root / (mode if is_candidate else "acquisition")
         admission = None
-        prepared_association = None
-        prepared_effective = prepared
-        if is_metal and prepared.get("prepared_programs"):
-            prepared_effective, prepared_association = _retain_prepared(
-                prepared, binding or {"workspace": workspace},
-                artifacts.evidence_root(), root)
         if binding is not None:
             try:
                 effective, effective_bytes, admission = _candidate_snapshot(
                     prepared, binding, request, root, mode,
-                    observer=observer if is_gl_live else None,
-                    association=prepared_association)
+                    observer=observer if is_gl_live else None)
             except artifacts.Refused as error:
                 raise CaptureError(str(error)) from None
-        elif prepared_association is not None:
-            effective = prepared_effective
+        elif is_metal and prepared.get("prepared_programs"):
+            effective, _ = _retain_prepared(
+                prepared, {"workspace": workspace},
+                artifacts.evidence_root(), root)
             effective_bytes = (json.dumps(effective, indent=2, sort_keys=True) + "\n").encode()
         else:
             effective, effective_bytes = prepared, request

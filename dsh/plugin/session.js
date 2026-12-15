@@ -3,7 +3,7 @@
  * A changed round becomes one ordinary commit before the next round is
  * admitted. Qualification consumes the last settled commit; it never commits.
  */
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -52,12 +52,14 @@ export async function checkpoint(config, reason, expectedHead) {
     if (existsSync(join(gitDir, name))) throw new Error(`checkpoint refuses active Git operation: ${name}`)
   }
   const entries = await status(workspace)
+  if (!entries.length) return expectedHead
+  const ignoredPaths = ignored(workspace, entries.map(entry => entry.path))
   const paths = new Set()
   for (const entry of entries) {
     if (!admitted(entry.path)) {
       throw new Error(`checkpoint refuses a path outside the admitted scope: ${entry.path}`)
     }
-    if (!entry.code.includes('D') && await ignored(workspace, entry.path)) {
+    if (!entry.code.includes('D') && ignoredPaths.has(entry.path)) {
       throw new Error(`checkpoint refuses a generated or ignored path: ${entry.path}`)
     }
     paths.add(entry.path)
@@ -71,7 +73,6 @@ export async function checkpoint(config, reason, expectedHead) {
     }
     if (info.isSymbolicLink()) throw new Error(`checkpoint refuses a symlink: ${entry.path}`)
   }
-  if (!entries.length) return expectedHead
   const list = [...paths].sort()
   await git(workspace, ['add', '-A', '--', ...list])
   const binary = (await git(workspace, ['diff', '--cached', '--numstat', '--diff-filter=AM',
@@ -97,12 +98,17 @@ async function git(workspace, args) {
   return stdout
 }
 
-async function ignored(workspace, path) {
+function ignored(workspace, paths) {
   try {
-    await git(workspace, ['check-ignore', '--no-index', '-q', '--', path])
-    return true
+    const output = execFileSync(GIT, ['-C', workspace, ...GIT_OPTIONS,
+      'check-ignore', '--no-index', '--stdin', '-z'], {
+      input: paths.map(path => `${path}\0`).join(''), encoding: 'utf8',
+      timeout: GIT_TIMEOUT,
+      env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', HOME: process.env.HOME ?? '/tmp' },
+    })
+    return new Set(output.split('\0').filter(Boolean))
   } catch (error) {
-    if (error.code === 1) return false
+    if (error.status === 1) return new Set()
     throw error
   }
 }
