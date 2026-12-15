@@ -16,7 +16,18 @@
 
 Apply [authority and budget changes](02-authority-and-source-budget.md) in the same policy adoption. Update [native integration](../../architecture.md#native-agent-integration) and the [operating guide](../../../dsh/README.md#normal-operating-mode) to reference the resulting rules. Keep [earlier milestones](../../plans/README.md#functional-milestone-graph-historical-stage-plan) as evidence and scoped acceptance history. Remove any instruction that makes their sequence a standing work order.
 
-Keep all binding rules self-contained in AGENTS.md, [architecture](../../architecture.md), [budget](../../budget.md) and the DSH operating guide. On adoption mark the assessment and plans adopted or superseded in the [assessment index](../README.md), linking the adopting revision and controlling sections. Leave the historical decisions intact. An agent should never need these plans to resolve conflicting instructions.
+Keep all binding rules self-contained in AGENTS.md, [architecture](../../architecture.md), [budget](../../budget.md) and the DSH operating guide. Distinguish [drafting a policy change](03-scientific-tools-and-checkpoints.md#keep-the-result) from activating it in a running session. On adoption mark the assessment and plans adopted or superseded in the [assessment index](../README.md), linking the adopting revision and controlling sections. Leave the historical decisions intact.
+
+### Correct the entry documents during adoption
+
+Check these [baseline discrepancies](../component-audit-and-consolidation.md#baseline-findings) against the implementation and retained evidence at adoption. Update current claims only. Keep dates, historical limitations and evidence tiers intact.
+
+| Document | Correction and check |
+| --- | --- |
+| [Status](../../status.md) | Reconcile the incremental execution summary and open boundaries with [scoped Metal clear](../../status.md#stage-e2a-incremental-metal-lifecycle-and-clear). Keep the GL incremental refusal and limits on live coverage explicit. |
+| [Texture guide](../../workload.md#textures-bindings-and-samplers) | Replace blanket Metal cube and RGBA8-only restrictions with the [backend’s](../../../renderer/metal/backend.mm) admitted shapes, layouts, formats and upload restrictions. Distinguish structural admission from demonstrated rendering. |
+| [Renderer index](../../knowledge/renderer/README.md) | Withdraw the driver attribution for DXT5 and link the [corrected block-order experiment](../../knowledge/renderer/compressed_textures.md#corrected-experiment). |
+| [Root README](../../../README.md#qualify) | Reconcile both the [translation section](../../../README.md#translate-a-shader-program) and qualification list with the approved validator’s [mandatory set](../../../validation/qualify.py). At baseline both list ten and the validator selects fourteen. Keep one list and link to it. |
 
 ## Decide the intervention boundary
 

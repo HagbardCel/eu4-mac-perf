@@ -17,14 +17,18 @@
 | Locations | Resolved evidence root, dedicated home actually passed as `DSH_HOME` and its native `sessions/` location for the pinned profile. Honor `EU4_DSH_HOME` and `EU4_EVIDENCE_ROOT`. Do not guess a future session ID. |
 | Operator action | Direct the operator to the URL reported by DSH, the named workspace and a fresh session. Print the linked command verbatim on one unprefixed line. No shell quoting, prompt symbol, interpolated task, credentials or bindings dump. |
 
+**Recover the launch facts.** Check [native history](06-termination-and-traces.md#recover-the-behavioral-record) and existing records for the first three rows and eventual disposition. If facts or links are missing, retain only the missing sanitized metadata in the existing home’s `state/` outside Git. Reuse the unique launch identifier in `stopPath` to associate the window with the actual owner session and goal IDs as they become known. Never infer identity from timestamps or workspace alone. Record a pre-submission expiry without inventing a goal. Exclude credentials, auth URLs, raw environments and transcript copies.
+
 ## Guide and failure handling
 
 Replace the headless instruction in [normal operating mode](../../../dsh/README.md#normal-operating-mode) and its live example. Keep `--workspace`, `--validator`, `--validator-commit`, duration, the pinned executable, placement and isolation libraries, window probe and original capture observer. Bind `--live-candidate-gl` and `--live-candidate-metal` to distinct paths inside `.build/`. Keep the 15–120 second launch limit capped by remaining session time. Use the existing display procedure until [D6](06-termination-and-traces.md#remove-the-legacy-runtime-dependency) removes the dependency. Keep the guide accurate across that transition. An offline-only launch conveys no live authority. Identify missing live bindings explicitly.
 
-A launch failure after printing instructions leaves no established session. Report it as an interruption. A late submission receives only remaining time. Expiry closes admission even if no operator has connected. A reconnect grants no new window. Never automate the browser, simulate typing, inject goals or retry through an external loop.
+Document the [G capture route](03-scientific-tools-and-checkpoints.md#route-reconstructed-gl-capture-during-adoption) alongside O and M. Enable G only with the approved GL observer and separately bound G candidate. Keep ordinary candidate diagnostic outputs in ignored `.build/`.
+
+A launch failure after printing instructions leaves no established session. A late submission receives only remaining time. Expiry permanently closes scientific admission even before connection. The server may stay up for inspection with its home and worktree locks held. Document that the operator must terminate it and resolve any remaining worker or restoration uncertainty before another authorized launch. Never release locks early, renew a window through reconnect or resume, automate the browser or add a supervisor.
 
 ## Acceptance
 
 Extend [`LauncherPathTests`](../../../tests/test_launcher.py) at the intercepted exec. Compare resolved summary values and live or offline authority with the actual bindings. Check one verbatim command, no sentinel secret, and unchanged deadline, profile and server arguments. Reuse existing validation tests for unchanged behavior. Check elapsed time before submission in the web demonstration.
 
-During the [authorized web demonstration](05-native-continuation.md), check the server exposes the goal command and bound tools. Record the actual objective and deadline. Printed text alone establishes only the launcher behavior. Headless activation, repair and removal are outside this acceptance check.
+During the [authorized web demonstration](05-native-continuation.md), check the server exposes the goal command and bound tools. Recover the actual objective and launch facts without terminal scrollback. Verify the record identifies the right window even when a workspace is reused. Headless activation, repair and removal are outside this acceptance check.

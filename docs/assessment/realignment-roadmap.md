@@ -80,13 +80,15 @@ These seven plans specify how to adopt and verify the [amended decisions](decisi
 | --- | --- | --- |
 | [1. Mission and architecture](implementation/01-mission-and-architecture.md) | D1–D3, D6 | The permanent instructions define one native Metal objective and the scientific standard for choosing an intervention. |
 | [2. Authority and source budget](implementation/02-authority-and-source-budget.md) | D1, D4, D5 | The same change receives consistent authorization, accounting and qualification treatment across the controlling documents. |
-| [3. Scientific tools and checkpoints](implementation/03-scientific-tools-and-checkpoints.md) | D1, D5 | Candidate observations can change, run and persist while approved code retains host and verdict authority. |
-| [4. Interactive launch](implementation/04-interactive-launch.md) | D1 | The existing web launcher displays the actual envelope and copyable command. The operator submits it once. |
+| [3. Scientific tools and checkpoints](implementation/03-scientific-tools-and-checkpoints.md) | D1, D3, D5 | Bound G capture distinguishes observer and reconstruction. M selection is independent of historical milestones. Candidate diagnostics run and persist without changing operational or verdict authority. |
+| [4. Interactive launch](implementation/04-interactive-launch.md) | D1 | The web launcher displays the actual envelope and copyable command. The operator submits it once. Launch facts can be matched to the native session and goal. |
 | [5. Native continuation](implementation/05-native-continuation.md) | D1 | DSH automatically reuses useful changed work after a settled checkpoint under the same goal. |
 | [6. Termination and traces](implementation/06-termination-and-traces.md) | D1, D6 | Exit checks distinguish admission, disarm, worker settlement, cleanup and recoverable history. Legacy removal has its own proof. |
 | [7. Autonomous migration](implementation/07-autonomous-migration.md) | D1–D6 | Authentic evidence establishes each claimed advance. The agent continues across individual results. |
 
-Adopt **1–2** together as policy. Coordinate **3–4** as the minimum operational changes. Once safeguards and authorization are in place, use the first useful session and existing checks for **5–7**. Reuse the same evidence for each property it demonstrates. Dynamic shaders, legacy extraction, qualification simplification, live G rendering and optimization follow actual need. None gates unrelated work. No trace-analysis system is required.
+Adopt **1–2** together, including the [four documentation corrections](implementation/01-mission-and-architecture.md#correct-the-entry-documents-during-adoption). Coordinate **3–4** with the necessary [closure and recovery changes](implementation/06-termination-and-traces.md#exercise-distinct-exit-paths). Include protected G routing in adoption. Prove actual reconstructed rendering when encountered.
+
+Use authorized work and existing controls for **5–7**. An optional offline interactive check can establish continuation and trace recovery before live work. Reuse each observation within its [demonstrated scope](README.md#3-what-approval-establishes). Shader dependency preparation and integration, D6, qualification simplification, consolidation and measured optimization follow actual need. None gates unrelated work. No trace-analysis system is required.
 
 The plans describe future changes against `e251536e`. They record approved limits without activating new permissions, launching a session or establishing acceptance. If an implementation cannot meet a required effect, identify the specific gap, preserve the last supported result and continue other authorized work. Propose a policy change explicitly before relaxing a constraint.
 

@@ -17,6 +17,8 @@ The agent chooses the order of experiments. Exploratory M runs can expose the in
 
 Before comparison, establish corresponding inputs, invocation or submission, resource roles and initial contents, target, order and observation point. Record executable and artifact identities, environment, assumptions and omissions. Pointer values and backend handles alone cannot identify corresponding resources.
 
+For rendering use the [bound G capture route](03-scientific-tools-and-checkpoints.md#route-reconstructed-gl-capture-during-adoption) on the active context. An original caller RVA may locate O while G issues the corresponding call from a candidate image. Retain the actual context and match the semantic operation, dispatch, resource effects and applicable presentation boundaries. Reuse submission and pre-swap observations. Index equality alone cannot establish correspondence. Preserve applicable caller checks at retained engine boundaries.
+
 | Comparison | Required positive evidence | Consequence of disagreement |
 | --- | --- | --- |
 | O/G | Authentic O and actual reconstructed dispatch in authentic G. Verify no delegation of the claimed effect. For rendering use the maintained GL backend on the active context. Hybrid ownership must be compatible. | Recheck correspondence and reconstruction. G cannot establish the disputed behavior for M. |
@@ -31,8 +33,12 @@ Compare all consequential ABI, state, resource, restoration, intermediate render
 
 D2 requires removing production reliance on precomputed program directories. The current [adapter](../../../renderer/live/metal_live_adapter.mm) retains source bytes per shader in `eu4_live_metal_shader_add_stage`. [`wrapper_link_shader`](../../../renderer/live/eu4_metal_live.mm) currently selects a prepared program before `eu4_live_metal_shader_link` can publish the backend index. Preserve the stage data and the link effects required by verified consumers. The agent chooses the implementation boundary, linkage representation, orientation handling and tests.
 
+**Before integrating D2**, inspect [CMake](../../../CMakeLists.txt) and [provisioning](../../../dsh/provision.sh). Verify an offline compile and link with the approved `glslang` and `SPIRV-Cross` headers and transitive libraries for x86-64 EU4 under Rosetta. Prefer pinned static archives in an existing external location or minimal operator-managed prefix. Record upstream versions or commits. Check arm64 only for continuing native consumers that need it. Inspect the final live dylib’s actual slice and [dependency closure](../../../tools/candidate.py). Reject incompatible or unapproved dependencies.
+
+Change provisioning, launcher bindings or permitted build inputs only for demonstrated access gaps. Avoid session downloads, vendoring and new package infrastructure. Missing dependencies limit D2 integration alone.
+
 - Use the actual stage bytes, order and engine layout. Preserve the [retained readers](../../knowledge/renderer/e0b-shader-discovery.md#original-link-postconditions), active and absent locations, array bounds, sampler units and observable failure behavior. A failed translation or backend admission must never publish a usable program. Preserve ownership on failure and destruction.
-- Follow the sampled resource through helpers and changes of binding. Preserve earlier draws. Do not invent missing array values. Native `glslang` and `SPIRV-Cross` are approved. Preserve [candidate dependency admission](../../../tools/candidate.py) for the actual x86-64 live artifact.
+- Follow the sampled resource through helpers and changes of binding. Preserve earlier draws. Do not invent missing array values.
 - Permit reuse of valid runtime-derived shaders and pipelines. Reject stale entries when compilation or binding inputs invalidate them. Demonstrate a fresh compilation from authentic stage sources, link effects and resulting rendering without a prepared association. If caching is used, exercise a cache miss. A cache hit alone cannot establish D2. Verify a meaningful failure path. Retire superseded translation code when continuing uses are covered.
 
 ### Consolidation and performance

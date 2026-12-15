@@ -8,6 +8,8 @@
 
 Use [the web route](04-interactive-launch.md) with a clean linked candidate. Record its initial SHA and branch. Use a real need for a [candidate scientific edit](03-scientific-tools-and-checkpoints.md). The agent selects the investigation. Do not prescribe a function, create a dummy commit or alter the permanent goal to force a test.
 
+**Optional offline check.** A short, separately authorized offline window may demonstrate the transition below before a live campaign. Use the same interactive goal, a useful diagnostic change and [termination and history checks](06-termination-and-traces.md). Reuse that evidence without prescribing a duration. Authentic acquisition, display isolation, game cleanup and renderer correctness still need applicable live evidence.
+
 | Point | Required observation | How to check |
 | --- | --- | --- |
 | Entry | The configured workspace exposes native goals and scientific tools. One submission creates the intended goal in the correct fresh session. | Match the command response and native `goal/change` to session ID, objective, goal ID and revision. Observe active phase **and** armed activation in the running process. |
@@ -25,5 +27,6 @@ Use the existing [plugin integration tests](../../../dsh/plugin/tests/integratio
 - Concurrent flushes for the same pending turn join the in-flight `writing` promise and produce at most one commit. Wait for tracked scientific workers to settle. Refuse checkpoint acceptance for an active terminal, uncontrolled writer or failed settlement. Close further admission on failure and preserve the work. A dirty candidate cannot be submitted as the settled qualification target.
 - For a path refusal, moved branch, changed HEAD, active Git operation or failed commit, reject further admission. Inspect HEAD, index, working changes and untracked paths. Preserve them. A commit followed by a failed clean check remains unconfirmed. Never reset, discard, auto-merge or create a substitute checkpoint.
 - An active but disarmed goal, a missing continuation, a failed persistence flush, a `max-tokens` turn ending, server exit and the native `round-limit` blocker are distinct interruptions. Report the observed one. Do not raise the cap, resubmit or reconnect to extend the window. An individual failed experiment still permits other work while admission is healthy.
+- Distinguish the [final response within an admitted turn](06-termination-and-traces.md#exercise-distinct-exit-paths) from a new round. After terminal closure accept no new tool work or continuation, even on reconnect.
 
 Record the observed event and commit identities in the [existing session records](06-termination-and-traces.md#recover-the-behavioral-record). If the link to changed work or its automatic reuse is missing, mark continuation unproven. Preserve the supported partial result. A simulated test alone cannot establish browser-driven continuation.

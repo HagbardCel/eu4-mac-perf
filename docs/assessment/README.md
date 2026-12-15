@@ -48,6 +48,12 @@ That grouping includes scientific semantics, evidence acquisition and safety con
 
 ## 3. What approval establishes
 
-This assessment records **policy approval**. **Documentation review and merge** determine what enters the repository. Neither activates the policy. **Adoption** requires updating the [binding instructions](../../AGENTS.md), [architecture](../architecture.md), [budget](../budget.md) and conflicting restrictions. **Operational capability** requires observed goal continuation, diagnostic execution, checkpointing, termination and trace recovery. **Migration progress** requires new authentic scientific evidence. Each claim needs its own support.
+This assessment records **policy approval**. Documentation review and merge determine what enters the repository. Neither activates the policy. **Adoption** requires updating the [binding instructions](../../AGENTS.md), [architecture](../architecture.md), [budget](../budget.md) and conflicting restrictions.
+
+| Claim | Evidence required |
+| --- | --- |
+| Operational readiness | Demonstrate bounded goal continuation, diagnostic execution, checkpoints, termination and history recovery. Report offline and live coverage separately. Live authority requires protected acquisition and cleanup controls. |
+| Readiness to investigate a capability | Establish the necessary instrumentation, artifact bindings and corresponding observations. For example, [routing a G request](implementation/03-scientific-tools-and-checkpoints.md#route-reconstructed-gl-capture-during-adoption) alone supplies no reconstructed draw. |
+| Migration progress | Authentic evidence establishes additional execution or behavior. Claim correctness only for effects supported by the [applicable comparisons](implementation/07-autonomous-migration.md#decide-what-the-observations-establish). |
 
 See the [seven implementation plans](realignment-roadmap.md#implementation-plans), [minimum adoption requirements](decision-options.md#minimum-adoption-requirements), [technical findings and session records](architecture-and-scope-gaps.md) and [consolidation and qualification](component-audit-and-consolidation.md). This revision authorizes no session, merge or workspace cleanup.
