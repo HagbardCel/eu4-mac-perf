@@ -1,12 +1,16 @@
 # Source budget
 
-The architectural target is 29,500 maintained physical lines, including tests.
-The operator accepted **34,449** maintained lines as the redevelopment exception
-on 2026-12-05. The preferred completed-workbench target is 34,000.
+## Approved source allowance and reconciliation
 
-The [continuous acquisition draft census](#continuous-acquisition-draft-census)
-records this branch. The [PR #339 census](#pr-339-current-source-census) records
-the integrated baseline.
+**Baseline and permanent ceiling.** The reviewed baseline `e251536e` is **51,490 maintained LOC including tests**. This is the permanent operating ceiling; zero net growth applies across sessions and PRs, including adoption, launcher and trace work. The architectural target remains **29,500 LOC** as a complexity target; removing replaced code to reach the ceiling does not change that target.
+
+**Approved temporary overlap.** Up to **500 LOC in aggregate** above the ceiling is permitted at intermediate checkpoints, for a permanent maximum of **51,990 LOC**. Overlap requires an identified replacement and retirement test, with peak and outstanding excess tracked across checkpoints, sessions and PRs and reconciled on retirement, normally by session close. Outstanding overlap carries forward without renewal. Preserve unfinished work on interruption. No promotion or merge above 51,490.
+
+**Accounting.** Count maintained implementation once in scientific production code, enabling infrastructure or tests, including authored physical lines, comments, blanks, headers, executable configuration, scripts, build definitions and test hosts. Exclude ordinary documentation, immutable evidence and inert fixture payloads. Use the existing census script below on baseline `e251536e` and each settled tree, reading paths and bytes from the same revision. During development inspect `git status --porcelain=v1 --untracked-files=all --no-renames` and `git diff --numstat --no-renames HEAD`, include new untracked source separately, count staged and unstaged edits once at final contents, subtract deletions without reading missing paths, and count moves on both sides. Confirm estimates against the settled commit and recount the integrated tree against the current base before promotion and merge.
+
+Report gross additions, removals and net by responsibility against the previous checkpoint and cumulatively against baseline, reconciling to the census. Justify enabling and test growth: changes over 200 net enabling LOC or 500 net total LOC, individually or cumulatively, trigger written justification within the allowance without repeated approval and grant no extra capacity. Only measured savings fund permanent additions. The agent accounts for changes; DSH preserves them at checkpoints without a census hook or rejecting a recovery checkpoint on an uncertain count. No promotion or merge until verified at or below 51,490.
+
+The historical entries below preserve earlier approvals, exceptions, measurements and receipts as statements at their recorded revisions. They are not current capacity or standing authorization.
 
 ## A4.2 `_GfxSetVertexBuffers` census
 

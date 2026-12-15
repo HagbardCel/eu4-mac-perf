@@ -130,12 +130,8 @@ Only the documented subset is accepted (see [docs/workload.md](docs/workload.md)
 unsupported programs are refused with the construct named rather than
 translated differently. Development replay alone is not qualification.
 
-The mandatory qualification set is: `synthetic-gl`, `offscreen`,
-`offscreen-isolated-capture`, `offscreen-metal-translated`, `sprite`,
-`translated-geometry`, `translated-bindings`, `ordered-gl`, `ordered-metal` and
-`constant-buffer`. The two `ordered-*` cases share the protected synthetic
-`ordered-resource-continuity` input and pin its manifest, final and omission
-images, per-draw restore/post images and reviewed import record. Independent
+The mandatory qualification set and its case list are maintained under
+[Qualify](#qualify); `validation/qualify.py` is authoritative. Independent
 qualification requires an approved clean validator revision distinct from the
 candidate. A development `--self-test` never produces an aggregate pass.
 
@@ -251,14 +247,18 @@ python3.14 -m validation.qualify \
   --validator-commit <approved-validator-sha> --out <fresh-dir>
 ```
 
-The mandatory acceptance set is the ten cases in `validation/qualify.py`:
-synthetic OpenGL, authentic offscreen OpenGL, the authentic isolated-capture
-OpenGL draw, authentic isolated-capture Metal from the automatically translated
-program, authentic Sprite Metal, synthetic translated-geometry Metal, synthetic
-translated-bindings Metal, the ordered OpenGL and ordered Metal continuity
-cases and the reconstructed constant-buffer function. The translated cases run
-the materialized candidate translator in confinement and pass each artifact to
-the same Metal runner; the Metal cases also execute a real omission control.
+The mandatory acceptance set in `validation/qualify.py` is the fourteen cases:
+`synthetic-gl`, `offscreen`, `offscreen-isolated-capture`, `sprite`,
+`translated-geometry`, `translated-bindings`, `constant-buffer`, `ordered-gl`,
+`ordered-metal`, `offscreen-metal-translated`,
+`incremental-metal-draw-x86_64`, `incremental-metal-draw-arm64`,
+`incremental-metal-lifecycle` and `engine-seam-gfx-draw`. The two `ordered-*`
+cases share the protected synthetic `ordered-resource-continuity` input and pin
+its manifest, final and omission images, per-draw restore/post images and
+reviewed import record. The translated cases run the materialized candidate
+translator in confinement and pass each artifact to the same Metal runner; the
+Metal cases also execute a real omission control. The validator's mandatory list
+is authoritative and this list must be updated with any mandatory-set change.
 
 `--case <name>` gives a focused diagnostic result (`focused-exact` /
 `focused-fail`); a focused result never implies an aggregate pass.

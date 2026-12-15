@@ -46,14 +46,15 @@ python3.14 dsh/run.py \
 
 `--minutes` is 1..120 and defaults to 120. `--port 0` selects an available port.
 
-For one native autonomous task, add `--headless "<task>"`. The launcher boots
-the shipped `headless` profile with the tracked common
+`--headless "<task>"` remains an optional alternative: the launcher boots the
+shipped `headless` profile with the tracked common
 `dsh/profile/cordis.patch.yml` policy (only the plugin path is substituted) and
 the same admission, locks, binding, deadline, plugin and checkpoint path; it
 changes to the candidate workspace and passes the task as the first user
-message. The agent creates a
-goal through the native goal tool. The provider credential must be present in
-the launch environment, as for the web profile.
+message. The agent creates a goal through the native goal tool. Headless
+execution does not replace the canonical interactive route or retained native
+history. The provider credential must be present in the launch environment, as
+for the web profile.
 
 The launcher refuses to start unless:
 
@@ -94,9 +95,28 @@ Model rounds are DSH rounds; nothing in this directory drives continuation.
 ## Normal operating mode
 
 Continuous autonomous migration is the intended normal development model. The
-existing `--minutes` option supplies the session deadline; the native `--headless`
-task supplies the instruction. A user-facing request needs no more than
-"Drive this forward for one hour."
+canonical route is one interactive native DSH goal per authorized session with
+retained native history. The operator supplies the bounded envelope and submits
+the standing goal once in a fresh browser session; DSH owns goal state,
+continuation and history. Retries, reconnects, submissions or new goals never
+renew the deadline. Adopting repository policy does not change running bindings
+or activate permissions in an existing session.
+
+Start the launcher for the candidate workspace with the desired `--minutes` and
+live bindings, open the URL reported by DSH, start a fresh session in the
+configured candidate workspace and submit once:
+
+```text
+/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
+```
+
+The operator sets the envelope; the agent chooses investigations and continues
+across individual successes, failed experiments, guards, reconstructions,
+rendering milestones, tooling fixes and consolidations. Only envelope
+exhaustion, operator cancellation, a genuine mission-wide blocker or actual
+mission completion ends work normally. Report unexpected server exit,
+checkpoint failure, round-limit exhaustion and lost continuation as operational
+interruptions distinct from scientific results.
 
 ### Canonical live-enabled session
 
@@ -114,9 +134,13 @@ python3.14 dsh/run.py \
     --live-display-procedure <pinned-display-procedure-checkout> \
     --live-candidate-gl .build/x86_64/libeu4-gl-live.dylib \
     --live-candidate-metal .build/x86_64/libeu4-metal-live.dylib \
-    --live-timeout 60 \
-    --headless "Drive the continuous autonomous Metal migration defined in AGENTS.md for the authorized session duration. Resume from the current repository state. Execute authentic EU4 using the admitted configurations whenever scientifically appropriate. Investigate and correct encountered OpenGL dependencies, unsupported operations and consequential divergences. Continue autonomously until the session budget is exhausted or a genuine blocker prevents further meaningful authorized progress."
+    --live-timeout 60
 ```
+
+Open the URL DSH reports in the browser; do not infer the port or repeat
+authenticated URLs. The bound launch configuration supplies the candidate
+worktree, validator, authorized duration, deadline, live bindings, persistent
+ceiling, evidence root, dedicated home and session-history location.
 
 `--live-exe` also requires `--live-placement-lib`, `--live-isolate-lib` and
 `--live-window-probe`. Rendering acquisition additionally requires
@@ -131,10 +155,15 @@ the session envelope ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy
 
 ## Native continuation
 
-The permanent migration task is not complete merely because one scientific result
-or rendering checkpoint has been established. Existing native DSH continuation and
-checkpoint semantics apply. Sustained uninterrupted continuation across many
-capabilities has not yet been demonstrated and is not claimed.
+The permanent migration task is not complete merely because one scientific
+result, function or rendering checkpoint has been established. The normal model
+reuses one interactive native goal and retained history across individual
+successes and failed experiments; DSH automatically reuses useful changed work
+after a settled checkpoint under the same goal. Only envelope exhaustion,
+operator cancellation, a genuine mission-wide blocker or actual mission
+completion ends work normally. Operational interruptions are reported
+separately. Sustained uninterrupted continuation across many capabilities has
+not yet been demonstrated and is not claimed.
 
 ## Scientific tools
 
@@ -174,9 +203,14 @@ emulated-original evidence.
 `eu4_inspect` summarizes a workload, operation, resource or program from declared
 metadata without reading payloads; with no input it enumerates admitted evidence.
 Reference inputs may name the agent-readable diagnostic class as
-`evidence:<path>` under `$EU4_EVIDENCE_ROOT/research/`. Protected evidence trees
-(`workloads/`, `import/`, `original/`) and qualification references are not
-reachable through that form.
+`evidence:<path>` under `$EU4_EVIDENCE_ROOT/research/`. The agent may inspect
+protected original observations, expected images, inputs and reference values
+diagnostically through ordinary read-only access, preserving independently
+sourced immutable evidence and write protection. Protected references are not
+supplied to candidate execution, and inspection does not authorize selecting
+behavior by case identity or substituting expected values. Extending
+tool-mediated access requires a demonstrated diagnostic need; `evidence:` remains
+relative to `research/`.
 
 `eu4_replay` accepts an ordered `<operation>:<target>` observation schedule.
 `eu4_compare` forwards the supplied arguments to the one exact comparator, which
@@ -334,12 +368,20 @@ A changed round is committed once as an ordinary candidate commit before the
 next round is admitted; unchanged rounds create no commit. The positive
 allowlist is `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt`,
 `requirements.txt` and the candidate shader translator
-`tools/shader_translate.py`; everything else is refused. The checkpoint also refuses an
-unexpected branch-history change, active Git operations, unmerged entries,
-dangling or staged symlinks, gitlinks and a dirty post-commit worktree. Git runs
-with a 15-second timeout and with hooks, fsmonitor and GPG signing disabled;
-failure preserves every file and closes continuation. This is the only
-automatic Git mutation path.
+`tools/shader_translate.py`; everything else is refused. The adopted authority
+rules permit candidate scientific development, including diagnostic tooling and
+comparison changes, but extending this checkpoint allowlist together with the
+execution roles is the separate integration change in assessment plan 3. No
+documentation change widens checkpoint eligibility in a running session. The
+checkpoint also refuses an unexpected branch-history change, active Git
+operations, unmerged entries, dangling or staged symlinks, gitlinks and a dirty
+post-commit worktree. Git runs with a 15-second timeout and with hooks, fsmonitor
+and GPG signing disabled; failure preserves every file and closes continuation.
+This is the only automatic Git mutation path.
+
+The agent accounts for maintained source changes and reconciles the census;
+DSH preserves checkpoints without adding a census hook or rejecting a recovery
+checkpoint on an uncertain count.
 
 Recovery is ordinary Git and DSH inspection:
 
@@ -371,10 +413,20 @@ Reconnecting to an existing session is not a new authorisation window.
 
 ## Verification
 
+Choose verification proportionate to the change, following
+[proportionate verification](../docs/assessment/component-audit-and-consolidation.md#proportionate-verification).
+Run focused positive and negative checks for affected paths; broaden checks
+across affected backends, ordering and lifetime for shared execution or resource
+semantics; and exercise operational safeguards when they change. Documentation
+changes verify accuracy, consistency, links, source references and diff scope.
+Routine exploration and documentation do not require the complete build matrix
+and regression corpus by default. Full independent qualification belongs at
+meaningful milestones or acceptance claims, using the command in
+[README.md](../README.md#qualify).
+
+The focused development suites remain available:
+
 ```sh
 python3.14 -m unittest discover -s tests -v
 node --test dsh/plugin/tests/
 ```
-
-The full acceptance gate remains the independent qualification command in
-[README.md](../README.md#qualify).

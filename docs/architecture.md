@@ -14,48 +14,75 @@ engine-semantics implementation**, executed in three configurations:
 | **M** | Authentic EU4 with exclusive reconstructed Metal execution. No OpenGL fallback or interoperation. |
 
 The permanent mission and its execution-driven loop are in
-[AGENTS.md](../AGENTS.md#1-objective). For every replaced function, the O/G/M
-procedure is mandatory: reverse-engineer the original, establish a faithful
-reconstructed OpenGL implementation validated against O, implement or reuse the
-corresponding Metal behavior, and establish applicable O/M and G/M equivalence.
-The differentials isolate causes: O/G identifies reverse-engineering and
-original-semantics errors, G/M identifies backend translation and Metal
-implementation errors, and O/M establishes ultimate equivalence against the
-original executable.
+[AGENTS.md](../AGENTS.md#1-objective). For every replaced function or replaced
+portion of a mixed function, the O/G/M procedure is mandatory:
+reverse-engineer the original, establish a faithful reconstructed OpenGL
+implementation validated against O, implement or reuse the corresponding Metal
+behavior, and establish applicable O/M and G/M equivalence.
 
-An incomparable observation is not an exact result. A synthetic pass is not
-authentic equivalence.
+Equivalence is defined by the applicable consequential effects: ABI, state,
+resource identity and effective contents, update and submission order, earlier
+in-flight reads, restoration, intermediate rendering and presentation. Exact
+comparison applies to every applicable effect. An incomparable observation is
+not an exact result, a synthetic pass is not authentic equivalence, and a
+matching final image does not establish an unobserved consequential update.
+
+The differentials isolate causes and require positive evidence:
+
+- **O/G** detects reverse-engineering and original-semantics errors. It requires
+  authentic O and actual reconstructed dispatch in G with compatible ownership
+  and no delegation of the claimed effect. For rendering effects G uses the
+  maintained GL backend on the active context; CPU effects need no artificial
+  draw.
+- **G/M** detects backend translation and Metal implementation errors. It
+  requires established G effects and corresponding M effects under verified
+  exclusive initialization and dispatch. G has independent authority only where
+  qualified.
+- **O/M** compares Metal directly against O over the same scope. Shared
+  reconstruction errors can survive a G/M comparison.
+
+The detailed positive evidence and disagreement consequences are in
+[Autonomous migration](assessment/implementation/07-autonomous-migration.md#decide-what-the-observations-establish).
 
 Authentic observations of the running original executable remain the primary
 authority. Offline replay, emulation and static analysis support investigation
 and regression testing; they do not establish live equivalence on their own.
 A capability is claimed only within the tier that actually demonstrated it.
+Report exploratory reach, diagnostic findings, unavailable observations and
+independent qualification separately. Optimize measured bottlenecks on
+representative faithful workloads.
 
-Live reconstructed OpenGL may initially use narrowly scoped hybrid
-substitution: some `_Gfx*` functions are replaced while others still delegate to
-the original. A replaced function must not delegate the behaviour it claims to
+Live reconstructed OpenGL may use narrowly scoped hybrid substitution:
+compatible original services may remain while selected entries are replaced.
+A replaced function or capability must not delegate the behaviour it claims to
 have reconstructed to the original implementation, and compatible context,
 resource and presentation ownership must be demonstrated. Replacement is
 scoped to the reached engine boundary, never selected by a case identity, scene
 or expected image.
 
 **O executes the pinned original EU4 graphics implementation** and supplies
-authoritative observations. **G and M share reconstructed engine semantics** and
-the applicable canonical rendering contract: M executes through the maintained
-Metal backend, and G keeps the original OpenGL renderer while executing selected
-reconstructed entries. A G replacement whose effect is CPU-side owns only the
-engine-semantics implementation and must satisfy the original entry's verified
-ABI, allocation and lifetime contract; it introduces no context, no resource
-registry and no rendering path. A rendering-affecting replacement additionally
-executes through the maintained OpenGL backend's operations against the
-engine's active context, never a competing context, and never through the
-serialized workload. The three configurations share scientific observation,
-process ownership and comparison tooling where applicable; they do not share a
-renderer implementation. They differ in context creation, resource acquisition,
-presentation, synchronization and observation. The serialized workload remains
-an interchange artifact for offline replay; it is not the live rendering
-interface. A live adapter constructs typed state and supplies backend-owned
-resources directly.
+authoritative observations. **G and M share recovered engine semantics and the
+applicable typed contract**; each backend may represent state, own native
+storage, compile programs and schedule work differently. M executes through the
+maintained Metal backend, which owns native GPU storage and lifetime, shader
+translation and compilation, pipelines, submission, synchronization and render
+passes. Authentic execution translates and compiles shaders dynamically from
+live stage data without offline prepared associations. G keeps the original
+OpenGL renderer while executing selected reconstructed entries. A G replacement
+whose effect is CPU-side owns only the engine-semantics implementation and must
+satisfy the original entry's verified ABI, allocation and lifetime contract; it
+introduces no context, no resource registry and no rendering path. A
+rendering-affecting replacement additionally executes through the maintained
+OpenGL backend's operations against the engine's active context, never a
+competing context, and never through the serialized workload. The three
+configurations share scientific observation, process ownership and comparison
+tooling where applicable; they do not share a renderer implementation. They
+differ in context creation, resource acquisition, presentation, synchronization
+and observation. The serialized workload remains an interchange artifact for
+offline replay; it is not the live rendering interface. A live adapter
+constructs typed state and supplies backend-owned resources directly, never
+through a serialized round trip. Live execution and retained replay share each
+backend's implementation.
 
 Live functional equivalence and independent regression qualification are
 distinct requirements. One function-observation adapter (`tools/trace.py`)
@@ -78,33 +105,45 @@ live equivalence.
 | ------------------------------------ | -------------------- |
 | Reconstructed EU4 function semantics | `renderer/engine/`   |
 | Rendering input representation       | `renderer/workload.*`|
-| Derived Metal program description    | `renderer/metal/backend.h` |
-| Metal persistent resources, ordered execution and pipeline construction | `renderer/metal/backend.mm` |
+| Metal native GPU storage and lifetime, shader translation and compilation, derived program description, pipelines, submission, synchronization and render passes | `renderer/metal/` (`backend.h`, `backend.mm`) |
 | Incremental seed admission and runtime allocation lifecycle | `renderer/gl/backend.c`, `renderer/metal/backend.mm`, `eu4_workload_admit_seed`/`eu4_workload_admit_texture` in `renderer/workload.mm` |
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Live execution configurations, replacement tables and patching | `renderer/live/` |
-| Live process ownership, settings and display isolation | `tools/original_process.py` (with the operator-pinned `automation/gfx_display.py` procedure) |
+| Live process ownership, settings, display isolation and shared host lease identity | `tools/original_process.py` (with the operator-pinned `automation/gfx_display.py` procedure); shared lease identity remains required while any independent launch path can own the installation |
 | Autonomous session, continuation and tool dispatch | DSH runtime; `dsh/` supplies only the bound session and CLI mappings |
 | Observation comparison               | `tools/compare.py`, `validation/function_compare.py` |
 | Faithful OpenGL execution            | `renderer/gl/`       |
 | Metal execution                      | `renderer/metal/`    |
-| Offline shader translation           | `tools/shader_translate.py` |
+| Shader translation                   | Metal owns dynamic translation during authentic execution; `tools/shader_translate.py` is the current offline preparation path until replaced |
 | Evidence discovery and inspection    | `tools/evidence.py`, `tools/workload_view.py` |
 | Evidence and offline execution       | `tools/`             |
 | Static reverse engineering           | `tools/research.py`, `tools/ghidra/` |
-| Independent qualification            | `validation/`        |
+| Independent qualification            | Approved clean validator revision (`validation/` in that checkout); candidate copies are diagnostics |
 
-The original engine remains the owner of compatible original functionality;
-`renderer/engine/` owns only the recovered semantics necessary for scientific
-reconstruction and replacement. The production architectural objective is a
-minimal, faithful replacement of the OpenGL dependency, not a replacement
-graphics engine.
+One owner per recovered semantic rule. Live execution and retained replay share
+each backend's implementation; typed live operations never require a serialized
+round trip. The original engine remains the owner of compatible original
+functionality; `renderer/engine/` owns only the recovered semantics necessary
+for scientific reconstruction and replacement. The production architectural
+objective is a minimal, faithful replacement of the OpenGL dependency, not a
+replacement graphics engine.
 
 ## Layers
 
 1. **Serialized workload** — portable input artifacts (`workload.json` plus blobs). An interchange format only.
 2. **Typed native workload** — in-memory descriptors and byte views (`renderer/workload.h`), shared by both backends.
 3. **Backend resources** — GL objects or Metal textures, buffers and pipelines, owned by the backend that created them.
+
+Backwards compatibility is not a project objective. Obsolete internal contracts
+are replaced outright and continuing consumers are updated together. Frozen
+serialized inputs are immutable evidence, not a continuing interface: a frozen
+record is converted once into a separate canonical artifact with recorded
+source and transformation where a continuing consumer needs it. A compatibility
+mechanism requires a named continuing consumer, a necessary functional effect
+and an explicit retirement condition; retaining evidence alone does not justify
+an adapter. Preserve original calling conventions, object layout, resource
+identity and observable behavior required by retained engine code, and preserve
+shared host lease identity while any independent execution path depends on it.
 
 The serialized layer never becomes the renderer's execution interface. A live
 adapter constructs typed state and supplies backend-owned resources directly; it
@@ -136,11 +175,14 @@ Three questions have three owners:
 
 Captured original rendering state belongs to `Eu4Workload`. A derived executable
 implementation (Metal sources, entry points and Metal binding indices) belongs
-to the typed program description in `renderer/metal/backend.h`; it is not part of the workload and never becomes
-immutable evidence. The native adapter parses the derived artifact and hands
-the backend typed program data, so the backend never opens it, invokes a
-compiler or discovers artifacts. Offline translation is preparation, not a draw
-step.
+to the typed program description in `renderer/metal/backend.h`; it is not part
+of the workload and never becomes immutable evidence. For retained replay, the
+native adapter loads the prepared derivation and hands the backend typed program
+data; the backend never opens workload files, evidence artifacts or discovers
+prepared associations. For authentic execution, the Metal backend owns dynamic
+shader translation and compilation from live stage data at link time, without
+relying on offline prepared associations. Offline translation is preparation,
+not a draw step.
 
 The common validator does not encode current backend limitations. A valid
 indexed draw therefore reaches the backend, which refuses it with
@@ -267,9 +309,13 @@ formats remain refused precisely.
 Evidence discovery (`tools/evidence.inventory`) reads the root's existing
 records; it writes no index and reads no payload. Bounded workload inspection
 (`tools/workload_view.inspect`) normalizes through the canonical view and reads
-declared metadata only. The agent-readable diagnostic class is the `research/`
-tree; protected evidence and qualification references are reachable only by the
-trusted validator or an explicitly bound trusted operation.
+declared metadata only. The agent may inspect original observations, expected
+images, inputs and reference values diagnostically, including protected
+references, while preserving independently sourced immutable evidence and write
+protection. Candidate execution receives only admitted inputs and a bounded
+output destination; protected references are not supplied to it. Inspection
+rights do not authorize selecting behavior by case identity or substituting
+expected values.
 
 Evidence staging (`tools/capture.py`) is the one boundary between a verified raw
 acquisition and the protected input/reference layout. It copies the canonical
@@ -282,7 +328,7 @@ review and publication remain outside candidate execution.
 
 - The backend consumes typed rendering state. It does not read workload files, evidence layouts, expected outputs, comparison code or qualification policy.
 - Rendering behaviour follows verified engine state, shader semantics and resource state. It never branches on a case identity, caller RVA, scene name, historical milestone or expected image.
-- Context creation, presentation, synchronization and observation are adapter responsibilities, not `draw` responsibilities. `renderer/adapter_*.mm` is the single implementation of that orchestration; the trusted qualifier compiles the same files from its own revision and links them with the candidate backend.
+- Context creation, presentation, synchronization and observation are adapter responsibilities, not `draw` responsibilities. `renderer/adapter_*.mm` is the single implementation of that orchestration; the approved validator revision compiles the same files from its own revision and links them with the candidate backend.
 - `gl_prepare` allocates and initializes every declared resource and links every used program once; `gl_execute_operation` applies one operation in workload order. Live execution cannot re-upload every buffer per draw, recreate an attachment per operation or create or switch the context.
 - Prepared resources belong to the validated workload object that produced them and are the execution handle: execution and readback take the resource object, not a second workload pointer. Callers keep the workload and referenced descriptors immutable until release. The same persistence covers attachments, so a target keeps its contents across framebuffer switches and recorded clears execute at their declared position in the order.
 - Attachment allocation and attachment initialization are distinct. `seed` uploads the authorized image once, `clear` establishes known contents without inheriting a preceding operation's write masks or scissor, and a recorded clear reproduces an actual captured clear with its own captured state.
@@ -358,21 +404,33 @@ established the initial infrastructure and scientific proof of concept.
 Remaining capability gaps are addressed when authentic execution and
 investigation demonstrate their necessity. Historical functional milestones
 describe capabilities and acceptance requirements, not a prescribed migration
-sequence. E.3b, E.3c, E.4 and Phase F remain the functional and scientific
-milestones they describe; A1–A5 change their development ownership and ordering,
-not their acceptance requirements.
+sequence or standing work order. Neither dynamic shader translation nor removal
+of the historical runtime dependency is a prerequisite for unrelated work; both
+proceed on their own demonstrated needs.
 
 ## Native agent integration
 
 DSH owns model interaction, the continuous autonomous migration loop, goal
-continuation, session persistence and the standard tools. Within an authorized
-bounded session, routine live execution is an agent-selected scientific operation
-subject to the existing technical admission and operational constraints
+continuation, session persistence, retained history and the standard tools. The
+normal autonomous model is one interactive native DSH goal per authorized
+session: the operator supplies the bounded envelope and submits the standing
+goal once in a fresh browser session, and DSH owns continuation thereafter.
+Retries, reconnects, submissions or new goals never renew the deadline. The
+browser route is canonical; headless execution is optional and does not replace
+retained history. Continue across individual successes, failed experiments,
+guards, reconstructions, rendering milestones, tooling fixes and completed
+consolidations. Only envelope exhaustion, explicit operator cancellation, a
+genuine mission-wide blocker or actual mission completion ends work normally;
+report operational interruptions separately. Routine live execution is an
+agent-selected scientific operation subject to the existing technical
+admission and operational constraints
 ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)). `dsh/` owns only
 the bounded session and the scientific tool definitions; those definitions map
 arguments to the existing Python CLIs instead of reimplementing them. Scientific
 operations remain usable without DSH. The integration is not a second agent
-runtime, scheduler, campaign framework or tool dispatcher.
+runtime, scheduler, campaign framework or tool dispatcher. Adopting repository
+policy does not change running bindings or activate permissions in an existing
+session.
 
 One linked candidate worktree, one approved validator revision, the trusted
 integration checkout, the Python interpreter and the evidence root are bound at
@@ -392,16 +450,35 @@ Model-supplied filesystem paths are always relative to the bound candidate.
 
 ## Qualification
 
-`validation/` is owned by the trusted qualifier. Qualification materialises only
-the candidate sources it lists, compiles them with its own invocation, and uses
-its own copy of the workload contract and loader (`renderer/workload.h`,
-`renderer/workload.mm`), the adapters, the observer and the comparison code. The
-candidate's build files, replay adapter, tests and comparison are never part of a
-qualification build. A change to the trusted workload contract requires a
-reviewed validator revision and requalification exactly like a candidate
-rendering change. The ordered Metal ABI change in `renderer/metal/backend.h`
-and the ordered qualification runner therefore require a new approved
-validator revision before an aggregate pass can be claimed.
+Independent qualification runs from an approved, clean validator revision in a
+checkout distinct from the candidate. That revision owns mandatory case
+selection, input verification, reference identity, build, observations,
+comparison rules and verdict. It materialises only the candidate sources it
+lists, compiles them with its own invocation, and uses its own copy of the
+workload contract and loader (`renderer/workload.h`, `renderer/workload.mm`),
+the adapters, the observer and the comparison code. Candidate build files,
+replay adapter, tests, comparison and candidate copies of `validation/` are
+diagnostics and are never part of a qualification build or verdict.
+
+Candidate execution receives only the required admitted inputs and a bounded
+output destination; protected references are not supplied to it. The agent may
+inspect original observations, expected images, inputs and reference values
+diagnostically, preserving independently sourced immutable evidence. Inspection
+does not authorize selecting behavior by case identity, substituting expected
+values or writing protected evidence. Changing validator identity, verdict
+meaning, exactness or tolerance, or materially weakening a continuing claim
+requires explicit operator approval.
+
+Focused results and self-tests cannot yield aggregate success; never credit an
+unrun case, and name the approved validator revision and corpus behind each
+verdict. A candidate may retire an obsolete obligation or interface without
+preserving its invocation or serialization; report the resulting incompatibility
+as an intermediate limitation while preserving continuing evidence and controls.
+A change to the trusted workload contract requires a reviewed validator revision
+and requalification exactly like a candidate rendering change. The ordered Metal
+ABI change in `renderer/metal/backend.h` and the ordered qualification runner
+therefore require a new approved validator revision before an aggregate pass can
+be claimed.
 
 ## Evidence tiers
 
@@ -410,17 +487,19 @@ Static analysis, emulated original execution, authentic original EU4 execution, 
 ## Reference-corpus limitations (accepted)
 
 Routine development runs under the same user identity as the trusted validator.
-The installed DSH sandbox restricts writes, not reads; tool-level path admission
-governs only the native scientific tools. The agent's shell, ordinary file tools,
-language runtimes and candidate descendants can read protected expected
-references. Additional agent-wide read isolation is therefore **not established**.
+Diagnostic inspection of original observations, expected images, inputs and
+reference values is permitted. The installed DSH sandbox restricts writes, not
+reads; tool-level path admission governs only the native scientific tools.
+Additional agent-wide read isolation is not established and is not a completion
+requirement.
 
-The operator accepts this limitation for initial autonomous migration. The
-qualification corpus is a regression and independent-execution reference corpus,
-not a demonstrated blinded holdout. The retained boundaries remain: the candidate
-is compiled and executed independently of the validator; the validator owns case
+The operator accepts this limitation for autonomous migration. The qualification
+corpus is a regression and independent-execution reference corpus, not a
+demonstrated blinded holdout. The retained boundaries remain: the candidate is
+compiled and executed independently of the validator; the validator owns case
 selection, observation and verdict; protected evidence has write restrictions;
-the trusted worker confinement and path-admission rules apply; and case-specific
+trusted worker confinement applies; candidate execution receives only admitted
+inputs and a bounded output, not protected references; and case-specific
 rendering logic or expected-output substitution remain prohibited. If actual
 agent behaviour demonstrates inappropriate reference use or case specialization,
 a targeted response follows the observed mechanism.

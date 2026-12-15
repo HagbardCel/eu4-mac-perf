@@ -198,10 +198,14 @@ cube resource declares six faces per level:
  "faces": [{"face": 0, "data": "cube-face-0"}, "...", {"face": 5, "data": "cube-face-5"}]}
 ```
 
-Each face names a declared resource and all six faces must be present. The
-binding, sampler state and uniform interface use the texture's target; a
-target-backed attachment remains 2D-only. The OpenGL backend executes cube
-resources; Metal refuses them.
+Each face names a declared resource and all six faces must be present; cube
+levels must be square. The binding, sampler state and uniform interface use the
+texture's target; a target-backed attachment remains 2D-only. Both backends
+admit 2D and cube texture targets structurally. The OpenGL backend executes cube
+resources; the Metal backend creates `MTLTextureTypeCube` and admits cube
+sampling with captured LOD limits. Structural admission is separate from the
+demonstrated rendering scope.
+
 Supported structural representations are uncompressed RGBA8, RGBA16F and BC3
 (DXT5):
 
@@ -213,11 +217,20 @@ Supported structural representations are uncompressed RGBA8, RGBA16F and BC3
 
 The declared payload layout must agree with the internal format; the internal
 format alone does not establish the upload encoding. The compression flag must
-agree with the format. Level identities are unique within a resource. The
-OpenGL backend executes RGBA8, BGRA8 and RGBA16F upload/sampling and uploads BC3
-natively without decompression; Metal continues to execute only its admitted
-RGBA8 scope. The corrected BC3 diagnostic and its bounded conclusion are in
-[compressed textures](knowledge/renderer/compressed_textures.md).
+agree with the format. Level identities are unique within a resource.
+
+Metal maps the admitted layouts to `MTLPixelFormatRGBA8Unorm`,
+`BGRA8Unorm`, `RGBA16Float` or `BC3_RGBA` and `MTLTextureType2D` or
+`MTLTextureTypeCube`. Its upload path requires a row stride of at least the
+tight row extent, fully backed level payloads (six square backed faces for
+cubes), block-aligned BC3 levels and BC3 device support; it refuses unsupported
+formats, layouts, extents, mip chains and unbacked payloads before native
+preparation. The OpenGL backend executes RGBA8, BGRA8 and RGBA16F upload/sampling
+and uploads BC3 natively without decompression. The corrected BC3 diagnostic and
+its bounded conclusion are in
+[compressed textures](knowledge/renderer/compressed_textures.md). These are
+structural admission rules, not a claim that every admitted combination is
+covered by demonstrated rendering or mandatory qualification.
 
 The base level must exist for every sampled texture, and a target-backed
 texture requires levels `0..0`. A mipmapped minification filter requires the
