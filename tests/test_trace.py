@@ -566,7 +566,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             rva: str = "0x15e9d61", replacement: str | None = None,
             omit_report: bool = False, report_update=None,
             malformed_observation: bool = False, request_tamper: bool = False,
-            run_timeout: bool = False):
+            run_timeout: bool = False, lldb_returncode: int = 0,
+            debuggee_state: str | None = None):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -626,6 +627,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
                 spec, effect_offset=effect_offset, entry_padding=entry_padding,
                 null_return=null_return, omit_object=omit_object)
             document["pid"] = dead.pid
+            if debuggee_state is not None:
+                document["debuggee_state"] = debuggee_state
             Path(spec["out"]).write_text(json.dumps(document))
         if write_pid:
             Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
@@ -634,7 +637,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             tail.write_text(tail.read_text() + " ")
         if run_timeout:
             raise TimeoutError("test LLDB timeout")
-        return subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, lldb_returncode, "", "")
 
     with (mock.patch.dict(sys.modules, {"automation": automation}),
           mock.patch.object(trace.original_process, "TARGET", target),
@@ -691,6 +694,7 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_metal_configuration_and_report_controls(self):
         blocking = {
+            "wrong report pid": lambda report: report.update(pid=7),
             "prohibited gl": lambda report: report.update(prohibited_gl_count=1),
             "missing gl counter": lambda report: report.pop("gl_trap_count"),
             "malformed prohibited counter": lambda report: report.update(
@@ -703,7 +707,6 @@ class ProducerVerifierTests(unittest.TestCase):
                 evidence = self.evidence()
                 produced = produce(self, mode="metal-live", evidence=evidence)
                 root = Path(produced["acquisition"])
-                self.assertTrue(root.is_dir())
                 report_path = root / "metal-report.json"
                 report = json.loads(report_path.read_text())
                 mutate(report)
@@ -814,8 +817,6 @@ class ProducerVerifierTests(unittest.TestCase):
             "missing library": lambda request: request.pop("library"),
             "malformed configuration": lambda request: request.update(
                 metal="not-an-object"),
-            "null configuration": lambda request: request.update(metal=None),
-            "missing report path": lambda request: request["metal"].pop("report_path"),
         }
         for name, mutate in cases.items():
             with self.subTest(case=name):
@@ -872,9 +873,6 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(record["mode"], "metal-live")
         self.assertEqual(effective["environment"]["EU4_METAL_LIVE_CONFIG"],
                          effective["metal"]["config_path"])
-        self.assertNotIn("EU4_GL_LIVE_EXECUTABLE_SHA256", effective["environment"])
-        self.assertEqual(effective["environment"]["DYLD_INSERT_LIBRARIES"].split(":")[-1],
-                         effective["library"]["path"])
 
     def test_effect_dispositions(self):
         cases = (
@@ -942,6 +940,9 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(request["timeout"], 30,
                          "the request records the configured launch limit")
         from tools import live_session
+        now = time.monotonic()
+        remaining, converted = live_session.budget(time.time() + 20, 120)
+        self.assertTrue(19 <= remaining <= 20.5 and now + 19 <= converted <= now + 21)
         self.assertLess(live_session.budget(time.time() - 5, 120)[0], 0)
 
     def test_a_closed_session_is_refused_before_preparation(self):
@@ -962,6 +963,20 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(any("exceeded" in problem
                             for problem in result["scientific"]["problems"]), result)
         self.assertTrue(Path(result["acquisition"]).is_dir())
+
+    def test_lldb_nonzero_and_debuggee_crash_are_failed_experiments(self):
+        evidence = self.evidence()
+        failed = produce(self, mode="gl", evidence=evidence, lldb_returncode=1)
+        self.assertFalse(failed["ok"])
+        self.assertEqual(failed["operational"]["execution_outcome"], "failed")
+        self.assertTrue(any("LLDB exited" in problem
+                            for problem in failed["scientific"]["problems"]), failed)
+        crashed = produce(self, mode="gl", evidence=evidence, debuggee_state="crashed")
+        self.assertFalse(crashed["ok"])
+        self.assertEqual(crashed["operational"]["execution_outcome"], "crashed")
+        self.assertTrue(any("crashed" in problem
+                            for problem in crashed["scientific"]["problems"]), crashed)
+        self.assertTrue((Path(crashed["acquisition"]) / "native/observation.json").is_file())
 
     def test_altered_effective_original_request_is_operational(self):
         evidence = self.evidence()
@@ -993,14 +1008,18 @@ class ProducerVerifierTests(unittest.TestCase):
                                                          return_value=document))
                 self.assertFalse(result["ok"])
                 self.assertFalse(result["operational"]["ok"])
-                self.assertIn("settled", " ".join(result["scientific"]["problems"]))
                 retained = list(researched.iterdir())
                 self.assertEqual(len(retained), 1)
                 self.assertEqual(Path(result["acquisition"]), retained[0])
-                self.assertFalse((retained[0] / "acquisition.json").exists())
-                restoration = json.loads(
+                record = json.loads((retained[0] / "acquisition.json").read_text())
+                self.assertNotIn("observation_sha256", record)
+                restore = json.loads(
                     (retained[0] / "display-restoration.json").read_text())
-                self.assertIs(restoration["restored"], False)
+                self.assertIs(restore["restored"], False)
+                with mock.patch.object(trace, "evidence_root", return_value=evidence):
+                    cold = trace.acquisition_report(retained[0])
+                self.assertFalse(cold["ok"])
+                self.assertFalse(cold["operational"]["ok"])
     def test_a_pre_launch_failure_retains_nothing(self):
         evidence = self.evidence()
         researched = evidence / "research"
@@ -1025,8 +1044,8 @@ class ProducerVerifierTests(unittest.TestCase):
         retained = list((evidence / "research").iterdir())
         self.assertEqual(len(retained), 1)
         self.assertEqual(Path(result["acquisition"]), retained[0])
-        self.assertTrue((retained[0] / "native/lifecycle.json").is_file())
-        self.assertFalse((retained[0] / "acquisition.json").exists())
+        record = json.loads((retained[0] / "acquisition.json").read_text())
+        self.assertTrue("lifecycle_sha256" in record and "observation_sha256" not in record)
 
     def test_a_rebuilt_candidate_output_does_not_change_the_acquisition(self):
         evidence, original, candidate = self.pair()

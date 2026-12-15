@@ -670,42 +670,10 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                                   base=support.REPO_ROOT / ".build").resolve()
         evidence = scratch / "evidence"
         observation = evidence / "research/observation"
-        observation.mkdir(parents=True)
-        (observation / "milestone-report.json").write_text("{}")
         build = scratch / "candidate/.build"
         association_root = build / "association"
-        program = association_root / "program-0"
-        program.mkdir(parents=True)
-        msl = b"// msl\n"
-        (program / "shared.metal").write_bytes(msl)
-        document = {
-            "format_version": 2,
-            "stages": {
-                "vertex": {"source": "shared.metal", "entry_point": "vertex_main",
-                           "original_sha256": sha256_bytes(b"vertex-source"),
-                           "msl_sha256": sha256_bytes(msl)},
-                "fragment": {"source": "shared.metal", "entry_point": "fragment_main",
-                             "original_sha256": sha256_bytes(b"fragment-source"),
-                             "msl_sha256": sha256_bytes(msl)},
-            },
-            "attributes": {"in_POSITION": {"location": 0, "components": 3}},
-            "samplers": [],
-        }
-        (program / "program.json").write_text(json.dumps(document))
-        association = {
-            "format_version": 1, "synthetic": False,
-            "observation": {"directory": str(observation),
-                            "report_sha256": sha256_file(observation / "milestone-report.json")},
-            "programs": [{
-                "program": 0, "artifact": "program-0/program.json",
-                "document_sha256": sha256_file(program / "program.json"),
-                "vertex_sha256": sha256_bytes(b"vertex-source"),
-                "fragment_sha256": sha256_bytes(b"fragment-source"),
-                "engine_attributes_sha256": sha256_bytes(b"interface"),
-                "storage_uniform_bound": 0,
-            }],
-        }
-        (association_root / "association.json").write_text(json.dumps(association))
+        support.prepared_association(association_root, observation, shared=True)
+        program, msl = association_root / "program-0", b"// msl\n"
         association_sha = sha256_file(association_root / "association.json")
         exe = scratch / "eu4"
         exe.write_bytes(b"exe")

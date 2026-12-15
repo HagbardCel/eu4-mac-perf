@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 
+from tools.evidence import sha256_bytes, sha256_file
 from tools.replay import executable  # re-exported for tests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -751,3 +752,45 @@ class FakeGame:
         if code is None:
             raise subprocess.TimeoutExpired("fake game", timeout)
         return code
+
+
+def prepared_association(root: Path, observation: Path, *, shared: bool = False) -> Path:
+    observation.mkdir(parents=True, exist_ok=True)
+    report = observation / "milestone-report.json"
+    report.write_text("{}")
+    program = root / "program-0"
+    program.mkdir(parents=True)
+    msl = b"// msl\n"
+    vertex = "shared.metal" if shared else "vertex.metal"
+    fragment = "shared.metal" if shared else "fragment.metal"
+    for name in {vertex, fragment}:
+        (program / name).write_bytes(msl)
+    document = {
+        "format_version": 2,
+        "stages": {
+            "vertex": {"source": vertex, "entry_point": "vertex_main",
+                       "original_sha256": sha256_bytes(b"vertex-source"),
+                       "msl_sha256": sha256_bytes(msl)},
+            "fragment": {"source": fragment, "entry_point": "fragment_main",
+                         "original_sha256": sha256_bytes(b"fragment-source"),
+                         "msl_sha256": sha256_bytes(msl)},
+        },
+        "attributes": {"in_POSITION": {"location": 0, "components": 3}},
+        "samplers": [],
+    }
+    (program / "program.json").write_text(json.dumps(document))
+    association = {
+        "format_version": 1, "synthetic": False,
+        "observation": {"directory": str(observation),
+                        "report_sha256": sha256_file(report)},
+        "programs": [{
+            "program": 0, "artifact": "program-0/program.json",
+            "document_sha256": sha256_file(program / "program.json"),
+            "vertex_sha256": sha256_bytes(b"vertex-source"),
+            "fragment_sha256": sha256_bytes(b"fragment-source"),
+            "engine_attributes_sha256": sha256_bytes(b"interface"),
+            "storage_uniform_bound": 0,
+        }],
+    }
+    (root / "association.json").write_text(json.dumps(association))
+    return root

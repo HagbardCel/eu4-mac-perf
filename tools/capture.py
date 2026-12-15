@@ -647,13 +647,14 @@ def _verify_metal(directory: Path, request: dict, retained: str,
     }
 
 
+def _request_roles(request: dict) -> tuple[str, ...]:
+    return (("executable", "library", "observer") if request.get("mode") == "gl-live"
+            else ("executable", "library"))
+
+
 def _verify_installed(request: dict, problems: list[str]) -> None:
     """Additional check of currently installed files, separate from retained records."""
-    mode = request.get("mode")
-    roles = ["executable", "library"]
-    if mode == "gl-live":
-        roles.append("observer")
-    for role in roles:
+    for role in _request_roles(request):
         entry = _mapping(request.get(role), f"request {role}", problems)
         path = entry.get("path")
         digest = entry.get("sha256")
@@ -673,10 +674,9 @@ def _verify_request(request: dict, problems: list[str], *,
     if request.get("format") != 1 or not _integer(request.get("format")):
         problems.append("the request format is not supported")
     mode = request.get("mode")
-    roles = ["executable", "library"]
-    if mode == "gl-live" and effective:
-        roles.append("observer")
-    for role in roles:
+    for role in _request_roles(request):
+        if role == "observer" and not effective:
+            continue
         entry = _mapping(request.get(role), f"request {role}", problems)
         path = entry.get("path")
         digest = entry.get("sha256")

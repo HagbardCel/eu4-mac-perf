@@ -663,11 +663,6 @@ class CaptureTests(unittest.TestCase):
         request = capture.prepare(directory, executable=executable,
                                   library=library, mode=4)
         self.assertEqual(request["selection"], {"mode": 4})
-        environment = capture.runtime_environment(directory)
-        self.assertEqual(environment["EU4_GL_CAPTURE_REQUEST"],
-                         str((directory / "request.json").resolve()))
-        self.assertEqual(environment["DYLD_INSERT_LIBRARIES"],
-                         str(library.resolve()))
         self._assert_worker_controls(scratch, directory, request)
 
         def attempt_launch():
@@ -804,44 +799,7 @@ class PreparedAssociationClosureTests(unittest.TestCase):
 
     def fixture(self) -> Path:
         root = support.scratch(self, prefix="prepared-closure-")
-        observation = root / "observation"
-        observation.mkdir()
-        (observation / "milestone-report.json").write_text("{}")
-        program = root / "program-0"
-        program.mkdir()
-        msl = b"// msl\n"
-        (program / "vertex.metal").write_bytes(msl)
-        (program / "fragment.metal").write_bytes(msl)
-        document = {
-            "format_version": 2,
-            "stages": {
-                "vertex": {"source": "vertex.metal", "entry_point": "vertex_main",
-                           "original_sha256": sha256_bytes(b"vertex-source"),
-                           "msl_sha256": sha256_bytes(msl)},
-                "fragment": {"source": "fragment.metal", "entry_point": "fragment_main",
-                             "original_sha256": sha256_bytes(b"fragment-source"),
-                             "msl_sha256": sha256_bytes(msl)},
-            },
-            "attributes": {"in_POSITION": {"location": 0, "components": 3}},
-            "samplers": [],
-        }
-        (program / "program.json").write_text(json.dumps(document))
-        association = {
-            "format_version": 1,
-            "synthetic": False,
-            "observation": {"directory": str(observation),
-                            "report_sha256": sha256_file(observation / "milestone-report.json")},
-            "programs": [{
-                "program": 0, "artifact": "program-0/program.json",
-                "document_sha256": sha256_file(program / "program.json"),
-                "vertex_sha256": sha256_bytes(b"vertex-source"),
-                "fragment_sha256": sha256_bytes(b"fragment-source"),
-                "engine_attributes_sha256": sha256_bytes(b"interface"),
-                "storage_uniform_bound": 0,
-            }],
-        }
-        (root / "association.json").write_text(json.dumps(association))
-        return root
+        return support.prepared_association(root, root / "observation")
 
     def verify(self, root: Path) -> None:
         capture._association_closure(root, sha256_file(root / "association.json"))

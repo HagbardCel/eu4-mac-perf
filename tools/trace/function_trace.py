@@ -325,6 +325,13 @@ def main(debugger):
     finally:
         killed = False
         try:
+            state = process.GetState()
+            observation["debuggee_state"] = lldb.SBDebugger.StateAsCString(state).lower()
+            if state == lldb.eStateExited:
+                observation["debuggee_exit_status"] = process.GetExitStatus()
+        except Exception:
+            observation["debuggee_state"] = "unknown"
+        try:
             result = process.Kill()
             state = process.GetState()
             # A detached process is not necessarily terminated; only an exited

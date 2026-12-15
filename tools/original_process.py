@@ -855,6 +855,8 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                 failure = "LLDB exceeded the bounded trace budget"
             except OSError as error:
                 failure = f"LLDB invocation failed: {error}"
+            if completed is not None and completed.returncode != 0 and failure is None:
+                failure = f"LLDB exited with status {completed.returncode}"
     except BaseException as error:  # cancellation and unexpected interruption
         interrupted = error
     finally:
@@ -862,8 +864,8 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                           if completed else ("", ""))
         pid, source, possible, launch_failed, observation, conflict = (
             _launch_evidence(pid_path, observation_path))
-        owner_exited = isinstance(observation, dict) and (
-            observation.get("killed") is True)
+        observed = observation if isinstance(observation, dict) else {}
+        owner_exited = observed.get("killed") is True
         cleanup_error = None
         try:
             cleanup = _stop_game(
@@ -897,12 +899,14 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
         lifecycle = {"deadline_s": round(max(0.0, deadline - started), 3),
                      "cleanup_reserve_s": cleanup_reserve,
                      "failure": failure,
+                     "lldb_return_code": completed.returncode if completed else None,
+                     "debuggee_state": observed.get("debuggee_state"),
+                     "debuggee_exit_status": observed.get("debuggee_exit_status"),
                      "timed_out": timed_out, "interrupted": interrupted is not None,
                      "launch_possible": possible, "launch_failed": launch_failed,
                      "pid": pid, "pid_source": source,
                      "cleanup_error": cleanup_error,
-                     "observation_status": (observation.get("status")
-                                            if isinstance(observation, dict) else None),
+                     "observation_status": observed.get("status"),
                      "cleanup": cleanup, "settings": settings}
         try:
             (destination / "lifecycle.json").write_text(
