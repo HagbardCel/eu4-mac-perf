@@ -201,6 +201,50 @@ test('the composed O, G and comparison dispatch uses returned acquisition refere
     '--out', path.join(routing.workspace, '.build/live')])
 })
 
+test('eu4_trace forwards a bounded site and validates numeric bounds', async t => {
+  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
+    workspace: '/candidate',
+    files: { exe: ['/original', 'exe-sha'] },
+    candidate: { path: '/candidate/.build/metal.dylib', root: '/candidate/.build',
+      workspace: '/candidate' } }
+  const live = { capture,
+    candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
+      root: '/candidate/.build', workspace: '/candidate' } }
+  const routing = toolHarness(t, { live })
+  await routing.execute('eu4_trace', { function: 'new_entry', rva: '0x15ed123',
+    mode: 'gl-live', replacement: 'new_replacement', site: 'vertex_buffers',
+    memory: ['description=rsi:0:40'], invocation: 2, count: 3 })
+  const argv = routing.spawned.at(-1).argv
+  assert.equal(argv[argv.indexOf('--site') + 1], 'vertex_buffers')
+  assert.equal(argv[argv.indexOf('--invocation') + 1], '2')
+  assert.equal(argv[argv.indexOf('--count') + 1], '3')
+  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15ed123',
+    mode: 'gl-live', replacement: 'r', site: 'bad site',
+    memory: ['description=rsi:0:40'] }), /bounded installation selector/)
+  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15ed123',
+    mode: 'gl-live', replacement: 'r', site: 'vertex_buffers', count: 65,
+    memory: ['description=rsi:0:40'] }), /count is outside its bounds/)
+})
+
+test('eu4_capture forwards the bound GL candidate separately from Metal', async t => {
+  const capture = { modes: ['gl', 'gl-live', 'metal-live'], limit: 50, deadline: 120,
+    candidate: { path: '/candidate/.build/x86_64/libeu4-metal-live.dylib',
+      root: '/candidate/.build', workspace: '/candidate' },
+    files: { library: ['/approved', 'digest'] } }
+  const candidateGl = { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
+    root: '/candidate/.build', workspace: '/candidate' }
+  const routing = toolHarness(t, { live: { capture, candidateGl } })
+  await routing.execute('eu4_capture', { request: 'prepared' })
+  const spawn = routing.spawned.at(-1)
+  assert.equal(spawn.cwd, INFRA)
+  assert.equal(routing.confined.length, 0)
+  const operator = JSON.parse(spawn.argv.at(-1))
+  assert.deepEqual(operator.candidate, capture.candidate)
+  assert.deepEqual(operator.candidateGl, candidateGl)
+  assert.deepEqual(routing.spawned[0].argv.slice(0, 6),
+    [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture'])
+})
+
 test('eu4_live_compare admits retained evidence references only', async t => {
   const routing = toolHarness(t)
   for (const name of ['dsh-trace-a', 'dsh-trace-b']) {
@@ -391,7 +435,10 @@ function repository(t) {
   const root = scratch(t), repo = path.join(root, 'repo'), workspace = path.join(root, 'candidate')
   fs.mkdirSync(repo)
   git(repo, 'init', '-q')
-  git(repo, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'start')
+  write(repo, '.gitignore', '.build/\nnode_modules/\n')
+  write(repo, 'AGENTS.md', 'active instructions\n')
+  git(repo, 'add', '.gitignore', 'AGENTS.md')
+  git(repo, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'start')
   git(repo, 'worktree', 'add', '-qb', 'candidate', workspace)
   const gitDir = git(workspace, 'rev-parse', '--absolute-git-dir')
   const head = git(workspace, 'rev-parse', 'HEAD')
@@ -514,6 +561,59 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
   fs.rmSync(nested, { recursive: true, force: true })
   git(repo.workspace, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'unexpected')
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /branch-history change/)
+})
+
+test('candidate integration changes persist while proposals leave instructions inactive', async t => {
+  const h = sessionHarness(t)
+  const agent = agentFor(h.workspace, h.cancel)
+  const enter = async () => ({ kind: 'enter' })
+  const admit = h.handlers.get('agent/pre-step')
+  const end = turn => h.handlers.get('session/event')(agent.session,
+    { type: 'turn/end', data: { turn, reason: { kind: 'stop' } } })
+  assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+  end(1)
+  await h.handlers.get('session/flush')(agent.session)
+  const baseline = git(h.workspace, 'rev-parse', 'HEAD')
+  assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'enter')
+
+  write(h.workspace, 'tools/probe.py', 'TOOL = 1\n')
+  write(h.workspace, 'validation/probe.py', 'CHECK = 1\n')
+  write(h.workspace, 'tests/probe.py', 'TEST = 1\n')
+  write(h.workspace, 'dsh/plugin/probe.js', 'export const probe = 1\n')
+  write(h.workspace, 'docs/proposal.md', '# proposal\n')
+  write(h.workspace, '.build/diagnostics/result.bin', 'disposable')
+  write(h.workspace, '.build/experiments/log.txt', 'disposable')
+  end(2)
+  await h.handlers.get('session/flush')(agent.session)
+  const committed = git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD')
+    .split('\n').filter(Boolean).sort()
+  assert.deepEqual(committed, ['docs/proposal.md', 'dsh/plugin/probe.js',
+    'tests/probe.py', 'tools/probe.py', 'validation/probe.py'])
+  assert.equal(fs.readFileSync(path.join(h.workspace, 'AGENTS.md'), 'utf8'),
+    'active instructions\n')
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD') !== baseline, true)
+  assert.ok(fs.existsSync(path.join(h.workspace, '.build/diagnostics/result.bin')))
+
+  const before = git(h.workspace, 'rev-parse', 'HEAD')
+  assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'enter')
+  write(h.workspace, 'docs/AGENTS.md', 'proposed policy\n')
+  end(3)
+  await assert.rejects(h.handlers.get('session/flush')(agent.session),
+    /outside the admitted scope/)
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), before)
+  fs.rmSync(path.join(h.workspace, 'docs/AGENTS.md'))
+
+  const generated = sessionHarness(t)
+  const generatedAgent = agentFor(generated.workspace, generated.cancel)
+  const generatedAdmit = generated.handlers.get('agent/pre-step')
+  assert.equal((await generatedAdmit({ agent: generatedAgent, turn: 1 }, enter)).kind, 'enter')
+  write(generated.workspace, 'dsh/plugin/node_modules/pkg/index.js', 'generated\n')
+  git(generated.workspace, 'add', '-f', 'dsh/plugin/node_modules/pkg/index.js')
+  generated.handlers.get('session/event')(generatedAgent.session,
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
+  await assert.rejects(generated.handlers.get('session/flush')(generatedAgent.session),
+    /outside the admitted scope/)
+  assert.equal(git(generated.workspace, 'rev-parse', 'HEAD'), generated.head)
 })
 
 test('failed worker settlement closes admission', async t => {

@@ -621,7 +621,7 @@ def main(argv: list[str] | None = None) -> int:
     except (EvidenceError, ValueError) as refused:
         print(f"inspect: {refused}")
         return 2
-    print(json.dumps(result, indent=2, sort_keys=True))
+    print(json.dumps({**result, "diagnostic": True}, indent=2, sort_keys=True))
     return 0
 
 

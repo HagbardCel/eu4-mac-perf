@@ -47,6 +47,9 @@ typedef struct {
     char request_sha256[65];
     char executable_sha256[65];
     char library_sha256[65];
+    char observer_sha256[65];
+    char candidate_path[EU4_PATH_CAP];
+    bool gl_live;
     uint64_t caller_base;
     NSDictionary<NSString *, NSNumber *> *selectors;
 } CaptureConfig;
@@ -124,6 +127,32 @@ static void initialise(void) {
         fprintf(stderr, "eu4 gl capture: the prepared identity is malformed\n");
         return;
     }
+    NSString *mode = document[@"mode"];
+    if (mode != nil) {
+        if (![mode isKindOfClass:NSString.class] || ![mode isEqualToString:@"gl-live"]) {
+            fprintf(stderr, "eu4 gl capture: the request mode is not supported\n");
+            return;
+        }
+        NSDictionary *observer = document[@"observer"];
+        NSString *observer_sha = [observer isKindOfClass:NSDictionary.class] ? observer[@"sha256"] : nil;
+        NSString *candidate_path = library[@"path"];
+        if (![observer isKindOfClass:NSDictionary.class] ||
+            !eu4_is_sha256_string(observer_sha) ||
+            ![candidate_path isKindOfClass:NSString.class] || candidate_path.length == 0 ||
+            candidate_path.UTF8String == NULL ||
+            strlen(candidate_path.UTF8String) >= sizeof(g_config.candidate_path) ||
+            snprintf(g_config.candidate_path, sizeof(g_config.candidate_path), "%s",
+                     candidate_path.UTF8String) >= (int)sizeof(g_config.candidate_path)) {
+            fprintf(stderr, "eu4 gl capture: the reconstructed-GL identity is malformed\n");
+            return;
+        }
+        snprintf(g_config.observer_sha256, sizeof(g_config.observer_sha256), "%s",
+                 observer_sha.UTF8String);
+        g_config.gl_live = true;
+    } else if (document[@"observer"] != nil) {
+        fprintf(stderr, "eu4 gl capture: an original capture carries no candidate observer\n");
+        return;
+    }
     NSDictionary *bounds = @{
         @"caller_rva": @[@0, @(INT64_MAX)], @"mode": @[@0, @0xffff],
         @"first": @[@0, @(INT32_MAX)], @"count": @[@1, @(INT32_MAX)],
@@ -163,6 +192,24 @@ static void initialise(void) {
     if (selection[@"caller_rva"] &&
         (!eu4_current_executable(binary, sizeof(binary)) || !eu4_main_image_base(binary, &g_config.caller_base))) return;
     g_config.enabled = 1;
+}
+
+/* Both images must be present in this process; a loaded name alone does not
+ * establish reconstructed rendering, which the active-context comparison owns. */
+static bool candidate_loaded(void) {
+    if (!g_config.gl_live) return false;
+    char expected[EU4_PATH_CAP];
+    if (realpath(g_config.candidate_path, expected) == NULL) return false;
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name == NULL) continue;
+        char resolved[EU4_PATH_CAP];
+        if (realpath(name, resolved) == NULL || strcmp(resolved, expected) != 0) continue;
+        char digest[65] = {0};
+        return eu4_hash_file(expected, digest) &&
+               strcmp(digest, g_config.library_sha256) == 0;
+    }
+    return false;
 }
 
 static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
@@ -331,7 +378,19 @@ static void start(Transaction &tx, void *caller) {
         bool caller_known = identity.image_matched &&
             eu4_caller_identity(caller, identity.image_base, &caller_rva);
         tx.report[@"process"] = process_record(&identity, caller_known, caller_rva);
-        if (strcmp(identity.executable_sha256, g_config.executable_sha256) != 0)
+        if (g_config.gl_live) {
+            bool loaded = candidate_loaded();
+            tx.report[@"process"][@"candidate_library"] = text(g_config.candidate_path);
+            tx.report[@"process"][@"candidate_library_sha256"] =
+                text(g_config.library_sha256);
+            tx.report[@"process"][@"candidate_loaded"] = @(loaded ? YES : NO);
+            if (strcmp(identity.executable_sha256, g_config.executable_sha256) != 0)
+                tx.failure = @"executable_identity_mismatch";
+            else if (strcmp(identity.library_sha256, g_config.observer_sha256) != 0)
+                tx.failure = @"observer_identity_mismatch";
+            else if (!loaded)
+                tx.failure = @"candidate_library_not_loaded";
+        } else if (strcmp(identity.executable_sha256, g_config.executable_sha256) != 0)
             tx.failure = @"executable_identity_mismatch";
         else if (strcmp(identity.library_sha256, g_config.library_sha256) != 0)
             tx.failure = @"library_identity_mismatch";

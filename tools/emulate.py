@@ -22,6 +22,7 @@ def summary(document: dict, artifact: dict) -> dict:
     bounded = {key: document.get(key) for key in
                ("operation", "status", "evidence_tier", "detail")}
     bounded["artifact"] = artifact
+    bounded["diagnostic"] = True
     if isinstance(result, dict):
         bounded["result"] = {key: value for key, value in result.items()
                              if key not in ("regions", "initial_registers", "registers")}

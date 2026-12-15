@@ -103,7 +103,8 @@ const DEFINITIONS = [
   {
     name: 'eu4_research',
     description: 'One read-only static query against the pinned EU4 Ghidra project. Result '
-      + 'status distinguishes present, absent, ambiguous, unmapped, unavailable and timeout.',
+      + 'status distinguishes present, absent, ambiguous, unmapped, unavailable and timeout. '
+      + 'Write disposable output under .build/diagnostics/ or .build/experiments/.',
     parameters: {
       operation: { type: 'string', enum: OPERATIONS, required: true },
       target: { type: 'string', required: true, description: 'Symbol name or 0x-prefixed RVA.' },
@@ -124,7 +125,8 @@ const DEFINITIONS = [
   {
     name: 'eu4_replay',
     description: 'Run one retained workload through the candidate development host. This is '
-      + 'development execution, not independent qualification.',
+      + 'development execution, not independent qualification. Write disposable results under '
+      + '.build/diagnostics/ or .build/experiments/.',
     parameters: {
       backend: { type: 'string', enum: ['gl', 'metal'], required: true },
       input: { type: 'string', required: true }, out: { type: 'string', required: true },
@@ -152,9 +154,10 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_compare',
-    description: 'Compare two retained images or two ordered observation manifests exactly. '
+    description: 'Diagnostically compare two retained images or two ordered observation manifests exactly. '
       + 'Differences are a scientific result, not a tool failure; Python decides which mode '
-      + 'the supplied arguments select.',
+      + 'the supplied arguments select. Write disposable results under '
+      + '.build/diagnostics/ or .build/experiments/.',
     parameters: {
       reference: { type: 'string' }, actual: { type: 'string' },
       width: { type: 'integer' }, height: { type: 'integer' },
@@ -186,7 +189,8 @@ const DEFINITIONS = [
     name: 'eu4_emulate',
     description: 'Run one bounded emulated-original function experiment through the pinned '
       + 'Ghidra project. The request describes the instruction window, initial registers and '
-      + 'explicit memory regions; the result is emulated-original evidence, not native execution.',
+      + 'explicit memory regions; the result is emulated-original evidence, not native execution. '
+      + 'Write disposable results under .build/diagnostics/ or .build/experiments/.',
     parameters: {
       request: { type: 'string', required: true },
       out: { type: 'string', required: true },
@@ -202,10 +206,11 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_function_compare',
-    description: 'Compare one reconstructed candidate function against an admitted authentic '
+    description: 'Diagnostically compare one reconstructed candidate function against an admitted authentic '
       + 'original-function observation, or against the emulated original when no observation '
       + 'is supplied. Runs from the candidate workspace so the candidate registry and '
-      + 'implementation are loaded; the evidence tier is explicit in the result.',
+      + 'implementation are loaded; the evidence tier is explicit in the result. Write '
+      + 'disposable results under .build/diagnostics/ or .build/experiments/.',
     parameters: {
       function: { type: 'string', required: true },
       experiment: { type: 'string', required: true },
@@ -232,10 +237,11 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_live_compare',
-    description: 'Compare two retained authentic function observations under the trusted '
-      + 'correspondence and effect contract: original against reconstructed GL, original '
-      + 'against exclusive Metal, or reconstructed GL against exclusive Metal. Runs from '
-      + 'the trusted checkout; the candidate supplies observations, never the comparison.',
+    description: 'Diagnostically compare two retained authentic function observations under '
+      + 'the correspondence and effect contract: original against reconstructed GL, original '
+      + 'against exclusive Metal, or reconstructed GL against exclusive Metal. The comparison '
+      + 'is not an independent qualification verdict. Write disposable results under '
+      + '.build/diagnostics/ or .build/experiments/.',
     parameters: {
       reference: { type: 'string', required: true },
       candidate: { type: 'string', required: true },
@@ -257,15 +263,18 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_capture',
-    description: 'Acquire a prepared original-OpenGL or operator-authorized candidate-Metal '
-      + 'rendering request using the operator-bound display and launch lease.',
+    description: 'Acquire a prepared original-OpenGL, reconstructed-GL or candidate-Metal '
+      + 'rendering request using the operator-bound display and launch lease. Candidate '
+      + 'resources come only from the separate operator bindings.',
     parameters: { request: { type: 'string', required: true } },
     module: 'tools.capture',
     root: config => config.infra,
     privileged: true,
     argv: (args, config) => {
       if (!config.live?.capture) throw new Error('the operator-bound rendering capture configuration is absent')
-      return ['acquire', candidate(args.request, 'request', config), JSON.stringify(config.live.capture)]
+      const operator = { ...config.live.capture }
+      if (config.live.candidateGl) operator.candidateGl = config.live.candidateGl
+      return ['acquire', candidate(args.request, 'request', config), JSON.stringify(operator)]
     },
   },
   {
@@ -274,7 +283,7 @@ const DEFINITIONS = [
       + 'session, in the execution configuration the operator bound: `gl` observes the '
       + 'authentic original entry, `gl-live` observes the operator-bound reconstructed-GL '
       + 'library, and `metal-live` observes the operator-bound exclusive-Metal library. '
-      + 'The acquisition is retained as evidence the trusted comparison admits; '
+      + 'The acquisition is retained for diagnostic comparison; '
       + 'the model supplies only scientific selectors.',
     parameters: {
       function: { type: 'string', required: true },
@@ -283,6 +292,7 @@ const DEFINITIONS = [
       replacement: { type: 'string' },
       registers: { type: 'array', items: { type: 'string' } },
       memory: { type: 'array', items: { type: 'string' } },
+      site: { type: 'string', description: 'Bounded reconstructed-GL installation selector.' },
       prepared_association: { type: 'string' },
       invocation: { type: 'integer' },
       count: { type: 'integer' },
@@ -320,6 +330,21 @@ const DEFINITIONS = [
         '--rva', required(args.rva, 'rva'), '--mode', required(args.mode, 'mode')]
       if (args.replacement !== undefined) {
         argv.push('--replacement-symbol', required(args.replacement, 'replacement'))
+      }
+      if (args.site !== undefined) {
+        if (typeof args.site !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(args.site)) {
+          throw new Error('site must be a bounded installation selector')
+        }
+        if (args.mode !== 'gl-live') throw new Error('site applies only to gl-live execution')
+        argv.push('--site', args.site)
+      }
+      if (args.invocation !== undefined &&
+          (!Number.isInteger(args.invocation) || args.invocation < 1 || args.invocation > 1000000)) {
+        throw new Error('invocation is outside its bounds')
+      }
+      if (args.count !== undefined &&
+          (!Number.isInteger(args.count) || args.count < 1 || args.count > 64)) {
+        throw new Error('count is outside its bounds')
       }
       for (const register of args.registers === undefined
         ? [] : strings(args.registers, 'registers')) {
@@ -370,7 +395,8 @@ const DEFINITIONS = [
   {
     name: 'eu4_translate',
     description: 'Translate the used GLSL programs of one retained workload into derived Metal '
-      + 'program artifacts. Refusals name the unsupported construct.',
+      + 'program artifacts. Refusals name the unsupported construct. Write disposable results '
+      + 'under .build/diagnostics/ or .build/experiments/.',
     parameters: {
       input: { type: 'string', required: true }, out: { type: 'string', required: true },
     },
@@ -414,16 +440,21 @@ function environment(definition, config) {
 }
 
 export function mountTools(ctx, config) {
+  const roots = config.roots ?? {
+    candidate: config.workspace, integration: config.infra, validator: config.validator,
+  }
+  const bound = { ...config, workspace: roots.candidate, infra: roots.integration,
+    validator: roots.validator, roots }
   for (const definition of DEFINITIONS) {
     ctx.effect(() => ctx.tools.register({
       name: definition.name, description: definition.description,
       parameters: definition.parameters,
       output: { schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-      execute: (args, exec) => invoke(ctx, config, definition, args ?? {}, exec),
+      execute: (args, exec) => invoke(ctx, bound, definition, args ?? {}, exec),
     }))
   }
-  ctx.logger.info(`Mounted ${DEFINITIONS.length} EU4 scientific tools with ${config.python}`)
+  ctx.logger.info(`Mounted ${DEFINITIONS.length} EU4 scientific tools with ${bound.python}`)
 }
 
 async function invoke(ctx, config, definition, args, exec) {

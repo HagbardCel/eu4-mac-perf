@@ -35,7 +35,8 @@ class LauncherPathTests(unittest.TestCase):
         for k in ("dsh", "exe", "lib", "place", "iso", "probe"):
             paths[k].write_bytes(k.encode())
         target = root / "pinned.json"
-        target.write_text(json.dumps({"sha256": sha256_file(paths["exe"])}))
+        target.write_text(json.dumps({"sha256": sha256_file(paths["exe"]),
+            "text_rva": {"start": "0x0", "end": "0x100000000"}}))
         base_argv = ["--workspace", str(paths["candidate"]), "--validator", str(paths["validator"]),
                      "--validator-commit", "a" * 40, "--live-exe", str(paths["exe"]),
                      "--live-placement-lib", str(paths["place"]), "--live-isolate-lib", str(paths["iso"]),

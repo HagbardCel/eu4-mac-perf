@@ -48,6 +48,7 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
                                 layout=actual_layout, origin=actual_origin)
     if np.array_equal(expected, observed):
         return {
+            "diagnostic": True,
             "pixels": int(width * height), "mismatched_pixels": 0,
             "mismatched_channels": 0, "alpha_mismatches": 0,
             "max_channel_error": 0, "mean_absolute_error": 0.0,
@@ -86,6 +87,7 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
         if len(selected_pixels) >= 8:
             break
     return {
+        "diagnostic": True,
         "pixels": int(width * height),
         "mismatched_pixels": mismatch_count,
         "mismatched_channels": int(np.count_nonzero(difference)),
@@ -354,6 +356,7 @@ def compare_observations(reference: dict, candidate: dict, *,
               else "divergent" if first_divergence is not None
               else "exact")
     return {
+        "diagnostic": True,
         "status": status,
         "exact": status == "exact",
         "correspondence": {

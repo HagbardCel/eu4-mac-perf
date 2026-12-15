@@ -168,17 +168,26 @@ capabilities has not yet been demonstrated and is not claimed.
 
 ## Scientific tools
 
-| Tool | Implementation | Execution root |
-| --- | --- | --- |
-| `eu4_research` | `tools.research` | trusted integration checkout |
-| `eu4_emulate` | `tools.emulate` | trusted integration checkout |
-| `eu4_replay` | `tools.replay` | candidate worktree |
-| `eu4_compare` | `tools.compare` | trusted integration checkout |
-| `eu4_translate` | `tools.shader_translate` | candidate worktree |
-| `eu4_inspect` | `tools.workload_view`, `tools.evidence` | trusted integration checkout |
-| `eu4_capture` | `tools.capture acquire` | trusted integration checkout |
-| `eu4_live_compare` | `validation.function_compare` | trusted integration checkout |
-| `eu4_qualify` | `validation.qualify` | approved validator checkout |
+| Tool | Implementation | Execution root | Role |
+| --- | --- | --- | --- |
+| `eu4_research` | `tools.research` | integration checkout | confined diagnostic |
+| `eu4_emulate` | `tools.emulate` | integration checkout | confined diagnostic |
+| `eu4_replay` | `tools.replay` | candidate worktree | confined candidate diagnostic |
+| `eu4_compare` | `tools.compare` | integration checkout | confined diagnostic |
+| `eu4_translate` | `tools.shader_translate` | candidate worktree | confined candidate diagnostic |
+| `eu4_function_compare` | `tools.function_differential` | candidate worktree | confined candidate diagnostic |
+| `eu4_inspect` | `tools.workload_view`, `tools.evidence` | integration checkout | confined diagnostic |
+| `eu4_live_compare` | `validation.function_compare` | integration checkout | confined diagnostic |
+| `eu4_capture` | `tools.capture acquire` | integration checkout | privileged operational owner |
+| `eu4_trace` | `tools.trace` | integration checkout | privileged operational owner |
+| `eu4_qualify` | `validation.qualify` | approved validator checkout | independent qualification |
+
+Comparison and inspection results are diagnostic even when they report exact
+agreement. Only `eu4_qualify` submits a settled checkpoint to the approved
+validator; candidate-provided code never supplies the independent verdict. The
+launcher-bound interpreter, fixed module, argument arrays and operator
+configuration remain pinned to the integration checkout for privileged
+operations.
 
 The bounded session guard admits only foreground scientific and development
 tools, including `eu4_capture`, `eu4_trace` and `eu4_live_compare`; background
@@ -191,9 +200,14 @@ workspace. Admission refuses absolute paths, escaping paths and symlink targets
 outside the workspace. An absent output is checked through its nearest existing
 ancestor. The subprocess sandbox continues to govern execution. `.build/` is the normal
 scratch location for development output. Only completed JSON objects are
-accepted: exit 0 or 1 returns the scientific result, a signalled process is an
+accepted: exit 0 or 1 returns the result object, a signalled process is an
 interruption, and malformed, truncated, scalar/array or unexpectedly exited
-output is an execution failure.
+output is an execution failure. Exit 0 means the requested operation succeeded;
+exit 1 carries a structured negative result such as divergence, missing
+dispatch, an unsupported observation, a game crash or failed cleanup. Exit 2 is
+a refusal without a usable result. Exit status never establishes correctness.
+Direct disposable diagnostic outputs belong under ignored `.build/diagnostics/`
+or `.build/experiments/`; durable acquisitions stay under the evidence root.
 
 `eu4_emulate` runs one bounded emulated-original function experiment through the
 pinned Ghidra project. It requires `GHIDRA_INSTALL` and `JAVA_HOME` in the bound
@@ -217,9 +231,11 @@ relative to `research/`.
 `eu4_compare` forwards the supplied arguments to the one exact comparator, which
 decides whether they select image or manifest comparison. `eu4_translate`
 translates the used programs of a retained workload into derived Metal artifacts.
-`eu4_replay` executes the candidate checkout and its development hosts. It is
-not independent qualification, which runs from the approved validator checkout
-with its own compilation and observation.
+`eu4_replay` executes the candidate checkout and its development hosts.
+`eu4_function_compare` records the executing workspace, HEAD, dirty status and
+host digest as candidate source context; build association remains unverified.
+These are development diagnostics, not independent qualification, which runs
+from the approved validator checkout with its own compilation and observation.
 
 `eu4_qualify` takes only an optional `--case`. It submits the last settled
 checkpoint, never the uncommitted state of the current round: the candidate
@@ -231,44 +247,53 @@ Its fixed module root and bound environment are not a general privileged
 command interface; if the deployment cannot establish that separation, run
 qualification manually instead.
 
-`eu4_live_compare` compares two retained acquisitions under the trusted
+`eu4_live_compare` diagnostically compares two retained acquisitions under the
 correspondence and effect contract: original against reconstructed GL, original
 against exclusive Metal, or reconstructed GL against exclusive Metal. Both
 operands must be retained acquisitions named as `evidence:<directory>` under the
 research destination; a candidate-workspace document is a development diagnostic
 and is refused. A reconstructed reference is admitted only against the Metal
 candidate, and the same acquisition is never a scientific pass. It runs from the
-trusted checkout, so the candidate supplies observations but never the
-comparison. The result is `exact`, `divergent`, `incomparable`, `incomplete` or
-`unsupported`, and only `exact` from an admitted correspondence is a scientific
-pass.
+integration checkout; the candidate supplies observations, never an independent
+verdict. The result is `exact`, `divergent`, `incomparable`, `incomplete` or
+`unsupported`, labelled diagnostic even for `exact`. An unsupported function or
+entry effect is reported explicitly rather than mapped to another comparator.
 
 `eu4_trace` takes the execution configuration explicitly: `mode: 'gl'` observes
 the authentic original entry, `mode: 'gl-live'` observes the declared
 `replacement` inside the operator-bound reconstructed library from
 `--live-candidate-gl`, and `mode: 'metal-live'` observes the declared
 `replacement` inside the operator-bound exclusive-Metal output from
-`--live-candidate-metal`. Each observation becomes a retained acquisition under
-the research destination, holding the admitted executable, the candidate
-snapshot and its provenance, the process lifecycle and the display/settings
-restoration; there is no model-chosen output directory, and the result returns
-the retained `acquisition` reference the comparison consumes. Memory selectors
-accept `name@exit=register:offset:size` for a region that only exists after the
-call (the returned object read from `rax`). The tool refuses a candidate whose
-snapshot digest changed, an observation outside the admitted module, a dispatch
-that does not reach the observed replacement, and any acquisition that did not
-settle and restore cleanly.
+`--live-candidate-metal`. Function and RVA are validated against the pinned
+image text extent; registers, memory selectors, invocation and count are
+bounded. An optional `site` selector is forwarded through the fixed
+`EU4_GL_LIVE_SITE` slot; the candidate installer defines its meaning and refuses
+unknown selections. The trace never invokes a caller-supplied address. Each
+observation becomes a retained acquisition under the research destination,
+holding the admitted executable, the candidate snapshot and its provenance, the
+process lifecycle and the display/settings restoration; there is no
+model-chosen output directory, and the result returns the retained `acquisition`
+reference the comparison consumes. Memory selectors accept
+`name@exit=register:offset:size` for a region that only exists after the call
+(the returned object read from `rax`).
 
-The Metal mode additionally derives and retains the `eu4-metal-live/v1`
-configuration from the admitted snapshot, the pinned executable and an
-acquisition-confined report path, and re-admits the native report's identity,
-milestone order, active context and initialization witness. It is admitted only
-for the verified replacement and entry named in the request; it is not a
-general Metal wrapper observer: trusted M observation is refused unless the
-request names `_GfxCreateDepthStencilState`, RVA `0x15e9d61` and
-`eu4_metal_live_create_depth_stencil_state`. A clean `metal-live` acquisition
-establishes reconstructed CPU-side behavior in an exclusive-Metal execution, not
-Metal rendering output or GPU application of the state.
+The tool separates operational identity, integrity and cleanup from scientific
+admissibility. A candidate whose snapshot digest changed, an observation outside
+the admitted module, a dispatch that does not reach the observed replacement or
+a scientific mismatch is reported as a structured result with the preserved
+acquisition reference; refusal before launch remains exit 2. Dispatch is proven
+by resolving the retained patched original entry through `resolve_dispatch` to
+the observed replacement, not by the module merely being loaded.
+
+Metal execution derives and retains the `eu4-metal-live/v1` configuration from
+the admitted snapshot, the pinned executable and an acquisition-confined report
+path. Execution has no fixed initialization or clear selection: the observed
+boundary, process outcome and initialization diagnostics are reported separately
+from operational success. Prepared program associations are admitted
+independently of historical function identity or clear selection, with their
+authorized root, closure and digest verified. A clean `metal-live` observation
+establishes the observed CPU-side invocation and boundary in an exclusive-Metal
+execution, not Metal rendering output or GPU application of effects.
 
 Rendering acquisition is configured when the session is launched, not authorized
 per acquisition. The operator adds `--live-capture-lib`,
@@ -307,7 +332,8 @@ bytes. The pinned original observer and immutable original artifacts remain
 distinct from evolving candidate artifacts.
 
 Prepare the request with `tools.capture prepare` (adding `--metal` for
-`metal-live`) and the operator-bound executable and capture library. Call
+`metal-live` or `--gl-live` for a reconstructed-GL candidate, optionally with
+`--site`) and the operator-bound executable and capture library. Call
 `eu4_capture` with that directory's workspace-relative path. For a candidate
 Metal acquisition the worker verifies the authorized path, copies the bytes to
 a fresh `research/dsh-metal-*/artifacts/` snapshot, rejects a digest that no
@@ -322,33 +348,46 @@ candidate workspace, HEAD and dirty state as **unverified source context**;
 these fields do not prove that the artifact was compiled from that source.
 Only system and framework Mach-O dependencies are admitted for the executing
 x86-64 slice; candidate-relative dependencies and paths escaping the
-system/framework domain are refused. Cold verification requires both provenance
+system/framework domain are refused. Cold verification requires the provenance
 records for snapshot-based acquisitions and checks the submitted/effective
 request digests, the unchanged library and prepared-association digests, the
-retained snapshot and the admission record; genuine historical fixed-library
-acquisitions that predate the record remain valid. `gl` acquisitions keep the
-existing layout and the pinned original observer.
+retained snapshot and the admission record. Metal execution has no milestone
+selection; its report is evaluated for operational identity/integrity and its
+observed boundary and initialization diagnostics are reported separately.
 
-For a checkpoint acquisition with prepared programs, the worker first admits
-the association root (under the candidate workspace or retained `research/`)
-and its observation report. One validated traversal reads each required file
+A `--gl-live` acquisition requires the separate operator binding
+`--live-candidate-gl`. The submitted `library` is the candidate; the effective
+request replaces it with the admitted snapshot and binds the separately derived
+original observer identity from `live.capture.files.library`. Both libraries are
+injected into the same authentic EU4 process, verified as loaded, and both
+identities are retained in the effective request, observer checks and launch
+receipt. A reconstructed-GL acquisition is candidate evidence even when the
+executable matches the original and is excluded from original-only staging.
+Loading both images does not establish reconstructed rendering; active-context
+correspondence and effect-specific dispatch remain separate claims. The fixed
+Metal capture mode remains available without a candidate binding.
+
+For a Metal acquisition with prepared programs, the worker admits the
+association root (under the candidate workspace or retained `research/`)
+and its observation report, independently of historical function identity,
+setter or clear selection. One validated traversal reads each required file
 once, checks every relative path before use, and retains each shared MSL file
-once (shared references may still be read repeatedly); when the association is
-candidate-mutable it retains the validated
+once; when the association is candidate-mutable it retains the validated
 association, program documents and MSL files under
 `artifacts/prepared-programs/`, preserving their relative paths and document
 digests. A closure already under retained `research/` is reused. The effective
-request names the retained closure and the existing verifier checks it.
+request names the retained closure and the verifier checks it again on reread.
 
 The worker acquires the host-wide lease, checks the established BetterDisplay,
 and invokes the existing direct owner. It refuses an unqualified display
-without configuring it. It returns the retained acquisition path and
-verification disposition, including `evidence_class` (`original` or
-`candidate`); a candidate acquisition is never qualified or staged as original
-evidence. Each call obtains the lease within the same authorized session.
-Cancellation is shared with the process owner. Cleanup receipts distinguish
-refused launches, confirmed reaping and unestablished termination, and record
-each settings path's disposition.
+without configuring it. It returns the retained acquisition path, the observed
+boundary and scientific status separately from operational identity, integrity
+and cleanup, and `evidence_class` (`original` or `candidate`); a candidate
+acquisition is never qualified or staged as original evidence. Each call
+obtains the lease within the same authorized session. Cancellation is shared
+with the process owner. Cleanup receipts distinguish refused launches, confirmed
+reaping and unestablished termination, and record each settings path's
+disposition.
 
 ## Deadline, cancellation, checkpoints
 
@@ -367,18 +406,21 @@ sandbox policy and jobs) are required at plugin activation.
 
 A changed round is committed once as an ordinary candidate commit before the
 next round is admitted; unchanged rounds create no commit. The positive
-allowlist is `renderer/`, `tests/`, `docs/knowledge/`, `CMakeLists.txt`,
-`requirements.txt` and the candidate shader translator
-`tools/shader_translate.py`; everything else is refused. The adopted authority
-rules permit candidate scientific development, including diagnostic tooling and
-comparison changes, but extending this checkpoint allowlist together with the
-execution roles is the separate integration change in assessment plan 3. No
-documentation change widens checkpoint eligibility in a running session. The
-checkpoint also refuses an unexpected branch-history change, active Git
-operations, unmerged entries, dangling or staged symlinks, gitlinks and a dirty
-post-commit worktree. Git runs with a 15-second timeout and with hooks, fsmonitor
-and GPG signing disabled; failure preserves every file and closes continuation.
-This is the only automatic Git mutation path.
+allowlist admits candidate `renderer/`, `tools/`, `validation/`, `dsh/`,
+`tests/`, ordinary documentation under `docs/` and `README.md`, plus
+`CMakeLists.txt`, `requirements.txt` and `.gitignore`. Auto-loaded instruction
+files such as `AGENTS.md` and `CLAUDE.md` are refused at every depth, so policy
+proposals remain ordinary documentation until reviewed and adopted. Generated
+dependencies (`node_modules/` at any depth), build trees, compiled binaries,
+disposable results, logs and credentials are excluded; ignored `.build/`
+outputs neither block nor enter a checkpoint, and staged generated files are
+refused. A checkpoint activates no policy, protected integration or validator,
+and running launch bindings stay pinned. The checkpoint also refuses an
+unexpected branch-history change, active Git operations, unmerged entries,
+dangling or staged symlinks, gitlinks and a dirty post-commit worktree. Git runs
+with a 15-second timeout and with hooks, fsmonitor and GPG signing disabled;
+failure preserves every file and closes continuation. This is the only automatic
+Git mutation path.
 
 The agent accounts for maintained source changes and reconciles the census;
 DSH preserves checkpoints without adding a census hook or rejecting a recovery

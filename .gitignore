@@ -4,3 +4,4 @@ __pycache__/
 *.o
 *.dSYM/
 .DS_Store
+node_modules/

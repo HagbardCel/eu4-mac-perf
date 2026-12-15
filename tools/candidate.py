@@ -20,6 +20,7 @@ from tools import process as bounded_run
 from tools.evidence import EvidenceError, admitted_output_file, root as evidence_root, sha256_bytes, sha256_file
 
 SYSTEM_DEPENDENCIES = ("/System/Library/", "/usr/lib/", "/Library/Apple/")
+SITE_SELECTOR = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 GIT_OPTIONS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                "-c", "commit.gpgSign=false")
 

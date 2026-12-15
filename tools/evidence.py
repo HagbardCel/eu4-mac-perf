@@ -291,8 +291,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--offset", type=int, default=0)
     arguments = parser.parse_args(argv)
     try:
-        print(json.dumps(inventory(limit=arguments.limit,
-                                   offset=arguments.offset),
+        print(json.dumps({**inventory(limit=arguments.limit,
+                                      offset=arguments.offset),
+                          "diagnostic": True},
                          indent=2, sort_keys=True))
         return 0
     except (EvidenceError, OSError, ValueError) as error:

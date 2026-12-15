@@ -914,3 +914,206 @@ class PreparedAssociationClosureTests(unittest.TestCase):
         (root / "association.json").write_text(json.dumps(association))
         with self.assertRaises(capture.CaptureError):
             self.verify(root)
+
+
+class CaptureRoleRoutingTests(unittest.TestCase):
+    """O/G/M capture routing, snapshots and operator-bound identities."""
+
+    def fixture(self, *, gl_live: bool):
+        scratch = support.scratch(self, prefix="capture-route-",
+                                  base=support.REPO_ROOT / ".build").resolve()
+        evidence = scratch / "evidence"
+        (evidence / "research").mkdir(parents=True)
+        workspace = scratch / "candidate"
+        build = workspace / ".build"
+        build.mkdir(parents=True)
+        exe, observer = scratch / "eu4", scratch / "libeu4-gl-capture.dylib"
+        exe.write_bytes(b"pinned")
+        observer.write_bytes(b"observer")
+        candidate = build / "x86_64/libeu4-gl-live.dylib"
+        candidate.parent.mkdir()
+        candidate.write_bytes(b"candidate-a")
+        records = {name: {"path": str(path), "sha256": sha256_file(path)}
+                   for name, path in (("exe", exe), ("library", observer))}
+        operator, target, _primary, _alternate, display, lease, automation = (
+            support.operator_fixture(scratch, records["exe"], records["library"]))
+        operator["workspace"] = str(workspace)
+        operator["modes"] = ["gl", "gl-live", "metal-live"]
+        operator["candidateGl"] = {
+            "path": str(candidate.resolve()), "root": str(build.resolve()),
+            "workspace": str(workspace.resolve())}
+        request_dir = scratch / ("gl-live" if gl_live else "original")
+        request = capture.prepare(
+            request_dir, executable=exe, library=candidate if gl_live else observer,
+            gl_live=gl_live, mode=4,
+            **({"site": "vertex_buffers"} if gl_live else {}))
+        host = scratch / "eu4-gl-host"
+        host.write_bytes(b"host")
+        fixture = (scratch, evidence, workspace, build, exe, observer, candidate,
+                   operator, target, request_dir, request, automation, host)
+        return fixture
+
+    def run_acquire(self, fixture, *, mutate_operator=None, mutate_request=None,
+                    candidate_path=None):
+        (scratch, evidence, workspace, build, exe, observer, candidate, operator,
+         target, request_dir, request, automation, host) = fixture
+        if mutate_operator:
+            mutate_operator(operator)
+        if mutate_request:
+            mutate_request(request_dir)
+        seen = {}
+
+        def verify(path, current=False):
+            seen["verified"] = Path(path)
+            return {"ok": True, "status": "complete", "mode": "gl-live",
+                    "operational": {"ok": True, "problems": []},
+                    "scientific": {"status": "complete", "problems": []},
+                    "problems": []}
+
+        def runner(launch_request, raw, *, executable, library, candidate=None,
+                   **_kwargs):
+            seen.update(raw=Path(raw), executable=Path(executable),
+                        library=Path(library),
+                        candidate=Path(candidate) if candidate else None)
+            effective = json.loads((Path(raw) / "request.json").read_text())
+            seen["effective"] = effective
+            return {"observed": True, "failure": None,
+                    "cleanup": {"terminated": True},
+                    "settings": {"restored": True}}
+
+        with (mock.patch.object(sys, "path", sys.path.copy()),
+              mock.patch.dict(sys.modules, {"automation": automation}),
+              mock.patch.object(capture, "TARGET_PATH", target),
+              mock.patch.object(original_process, "TARGET", target),
+              mock.patch.object(artifacts, "evidence_root", return_value=evidence),
+              mock.patch.object(artifacts, "verify_dependencies"),
+              mock.patch.object(original_process, "DEFAULT_SETTINGS",
+                                scratch / "alternate"),
+              mock.patch.object(original_process, "_library_uuid", return_value="uuid"),
+              mock.patch.object(original_process, "run_capture", side_effect=runner),
+              mock.patch.object(capture, "replay_executable", return_value=host),
+              mock.patch.object(capture, "verify", side_effect=verify)):
+            result = capture._acquire(request_dir, operator)
+        return result, seen, fixture
+
+    def test_gl_live_capture_binds_observer_and_candidate_separately(self):
+        fixture = self.fixture(gl_live=True)
+        result, seen, (scratch, evidence, workspace, build, exe, observer,
+                       candidate, operator, target, request_dir, request,
+                       automation, host) = self.run_acquire(fixture)
+        snapshot = seen["raw"].parent / "artifacts/libeu4-gl-live.dylib"
+        effective = seen["effective"]
+        self.assertEqual(seen["library"], observer.resolve())
+        self.assertEqual(seen["candidate"], snapshot)
+        self.assertEqual(effective["mode"], "gl-live")
+        self.assertEqual(effective["site"], "vertex_buffers")
+        self.assertEqual(effective["library"],
+                         {"path": str(snapshot), "sha256": sha256_file(snapshot)})
+        self.assertEqual(effective["observer"],
+                         {"path": str(observer.resolve()),
+                          "sha256": sha256_file(observer)})
+        self.assertEqual(snapshot.read_bytes(), b"candidate-a")
+        self.assertEqual((seen["raw"].parent / "submitted-request.json").read_bytes(),
+                         (request_dir / "request.json").read_bytes())
+        admission = json.loads((seen["raw"].parent / "artifact-admission.json").read_text())
+        self.assertEqual(admission["mode"], "gl-live")
+        self.assertEqual(admission["observer"], effective["observer"])
+        self.assertEqual(result["submitted_request"],
+                         str(seen["raw"].parent / "submitted-request.json"))
+        self.assertTrue((seen["raw"] / "display-restoration.json").is_file())
+        candidate.write_bytes(b"candidate-b")
+        self.assertEqual(snapshot.read_bytes(), b"candidate-a")
+        problems: list[str] = []
+        capture._verify_admission(
+            seen["raw"], effective,
+            sha256_bytes((seen["raw"] / "request.json").read_bytes()), problems)
+        self.assertFalse(problems)
+        document = json.loads((seen["raw"].parent / "artifact-admission.json").read_text())
+        document["observer"]["sha256"] = "0" * 64
+        (seen["raw"].parent / "artifact-admission.json").write_text(json.dumps(document))
+        problems = []
+        capture._verify_admission(
+            seen["raw"], effective,
+            sha256_bytes((seen["raw"] / "request.json").read_bytes()), problems)
+        self.assertTrue(any("observer" in problem for problem in problems), problems)
+
+    def test_gl_live_capture_refuses_absent_or_conflicting_bindings(self):
+        fixture = self.fixture(gl_live=True)
+        with self.assertRaisesRegex(capture.CaptureError, "reconstructed-GL candidate"):
+            self.run_acquire(fixture, mutate_operator=lambda op: op.pop("candidateGl"))
+        fixture = self.fixture(gl_live=True)
+        with self.assertRaisesRegex(capture.CaptureError, "does not authorize gl-live"):
+            self.run_acquire(fixture, mutate_operator=lambda op: op.update(modes=["gl"]))
+        fixture = self.fixture(gl_live=True)
+        with self.assertRaisesRegex(capture.CaptureError, "authorized GL candidate"):
+            self.run_acquire(fixture, mutate_operator=lambda op: op["candidateGl"].update(
+                path=str(fixture[5])))
+        fixture = self.fixture(gl_live=True)
+        with self.assertRaisesRegex(capture.CaptureError, "does not match the submitted"):
+            self.run_acquire(fixture, mutate_request=lambda directory: (
+                directory / "request.json").write_text(json.dumps(
+                    {**json.loads((directory / "request.json").read_text()),
+                     "library": {"path": str(fixture[6]), "sha256": "0" * 64}})))
+        fixture = self.fixture(gl_live=True)
+        request = json.loads((fixture[9] / "request.json").read_text())
+        problems: list[str] = []
+        capture._verify_request(dict(request, observer=request["library"]),
+                                problems, False, effective=False)
+        self.assertTrue(any("carries no operator observer" in problem
+                            for problem in problems), problems)
+        with mock.patch.object(capture, "_verify",
+                               return_value=({"ok": True}, request, b"")), \
+                self.assertRaisesRegex(capture.CaptureError, "excluded from protected"):
+            capture.stage_evidence(fixture[9], fixture[0] / "stage-g",
+                                   name="gl-live", acquisition_revision="a" * 40)
+
+    def test_gl_live_capture_verifies_both_images_and_is_candidate_evidence(self):
+        fixture = self.fixture(gl_live=True)
+        result, seen, (scratch, evidence, workspace, build, exe, observer,
+                       candidate, operator, target, request_dir, request,
+                       automation, host) = self.run_acquire(fixture)
+        raw, effective = seen["raw"], seen["effective"]
+        digest = sha256_bytes((raw / "request.json").read_bytes())
+        process = {"architecture": "x86_64", "macos_build": "test",
+                   "sha256": sha256_file(exe),
+                   "library_sha256": sha256_file(observer),
+                   "candidate_library_sha256": effective["library"]["sha256"],
+                   "candidate_loaded": True}
+        observation = {"request_sha256": digest, "process": process,
+                       "status": "incomplete", "artifacts": []}
+        problems: list[str] = []
+        capture._verify_observation(effective, observation, digest, problems)
+        self.assertFalse(problems)
+        for mutate, fragment in (
+                (lambda item: item["process"].update(library_sha256="0" * 64),
+                 "GL observer"),
+                (lambda item: item["process"].update(
+                    candidate_library_sha256="0" * 64), "reconstructed GL candidate"),
+                (lambda item: item["process"].update(candidate_loaded=False),
+                 "reconstructed GL candidate")):
+            broken = json.loads(json.dumps(observation))
+            mutate(broken)
+            problems = []
+            capture._verify_observation(effective, broken, digest, problems)
+            self.assertTrue(any(fragment in problem for problem in problems), problems)
+        (raw / "observation.json").write_text(json.dumps(observation, indent=2) +
+                                            "\n")
+        summary = capture.verify(raw)
+        self.assertEqual((summary["evidence_tier"], summary["evidence_class"]),
+                         ("candidate", "candidate"))
+        self.assertFalse(summary["ok"])
+        self.assertTrue(any("status is" in problem for problem in summary["problems"]))
+
+    def test_original_capture_remains_observer_only(self):
+        fixture = self.fixture(gl_live=False)
+        result, seen, (scratch, evidence, workspace, build, exe, observer,
+                       candidate, operator, target, request_dir, request,
+                       automation, host) = self.run_acquire(fixture)
+        self.assertIsNone(seen["candidate"])
+        self.assertEqual(seen["library"], observer.resolve())
+        effective = seen["effective"]
+        self.assertEqual(effective["library"]["path"], str(observer.resolve()))
+        self.assertNotIn("observer", effective)
+        self.assertNotIn("mode", effective)
+        self.assertEqual(result["acquisition"], str(seen["raw"]))
+        self.assertNotIn("submitted_request", result)

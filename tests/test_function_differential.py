@@ -113,8 +113,9 @@ class FunctionDifferentialTests(unittest.TestCase):
     def test_set_constant_roles_and_matching_candidate(self):
         document = self._evaluate(_set_experiment())
         self.assertEqual(document["verdict"], "agree")
-        self.assertEqual(document["identity"]["candidate_build_association"],
-                         "unverified")
+        self.assertEqual(document["identity"]["build_association"], "unverified")
+        self.assertTrue(document["identity"]["workspace"])
+        self.assertEqual(document["diagnostic"], True)
         self.assertEqual(document["normalised_roles"]["slot"], 0)
         self.assertEqual(document["normalised_roles"]["selector"], 0xFFFFFFFF)
 

@@ -487,6 +487,7 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
 # lifecycle admission belong to `tools.trace.admit_acquisition`; this module
 # owns semantic correspondence and effect comparison only.
 
+DEPTH_STATE_FUNCTION = "_GfxCreateDepthStencilState"
 DEPTH_STATE_ENTRY = "0x15e9d61"
 DEPTH_STATE_SIZE = 0x4C
 DEPTH_DESCRIPTOR_SIZE = 0x28
@@ -562,7 +563,7 @@ def native_depth_state(observation: dict, request: dict) -> dict:
 
 def _disposition(findings: list[str], kind: str,
                  excluded: tuple[int, ...] = DEPTH_STATE_UNWRITTEN) -> dict:
-    return {"disposition": kind, "findings": findings,
+    return {"diagnostic": True, "disposition": kind, "findings": findings,
             "excluded_offsets": [hex(offset) for offset in excluded]}
 
 
@@ -752,8 +753,9 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
     reconstructed GL reference is admitted only against exclusive Metal, so the
     complete O/G/M set is three ordinary pairwise receipts.
     """
-    if (reference["request"].get("rva") != DEPTH_STATE_ENTRY
-            or candidate["request"].get("rva") != DEPTH_STATE_ENTRY):
+    if any(state["request"].get("function") != DEPTH_STATE_FUNCTION or
+           state["request"].get("rva") != DEPTH_STATE_ENTRY
+           for state in (reference, candidate)):
         return _disposition(
             ["the observations are not of the reconstructed depth-state entry"],
             "unsupported")
@@ -854,10 +856,23 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
         if "refused" in document:
             return _disposition([f"the {name} acquisition is not admitted: "
                                  f"{document['refused']}"], "incomplete", ())
-    if first["request"].get("function") == SETTER_FUNCTION:
+    first_request, second_request = first["request"], second["request"]
+    if (first_request.get("function"), first_request.get("rva")) != \
+            (second_request.get("function"), second_request.get("rva")):
+        result = _disposition(
+            ["the acquisitions are not of the same function and entry"],
+            "incomparable", ())
+    elif (first_request.get("function") == SETTER_FUNCTION and
+          first_request.get("rva") == SETTER_ENTRY):
         result = compare_set_vertex_buffers(first, second)
-    else:
+    elif (first_request.get("function") == DEPTH_STATE_FUNCTION and
+          first_request.get("rva") == DEPTH_STATE_ENTRY):
         result = compare_depth_state(first, second)
+    else:
+        result = _disposition(
+            [f"no comparison contract covers {first_request.get('function')!r} "
+             f"at {first_request.get('rva')!r}; the observed effects are unsupported"],
+            "unsupported", ())
     result["identity"] = {
         "format": 1,
         "comparator": "validation/function_compare.py",

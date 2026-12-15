@@ -108,7 +108,6 @@ struct Eu4LiveMetalAdapter {
     uint32_t fallback_texture = EU4_NO_TEXTURE_INDEX;
     uint32_t backbuffer_width = 0;
     uint32_t backbuffer_height = 0;
-    bool checkpoint_pending = false;
     char checkpoint_dir[1024] = "";
     Eu4LiveMetalReport report = {};
 };
@@ -172,12 +171,6 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
         set_reason(reason, reason_size, "no child-view layer was handed off");
         return EU4_INVALID_INPUT;
     }
-    if (config != nullptr && config->checkpoint_enabled &&
-        (config->checkpoint_out_dir == nullptr ||
-         config->checkpoint_out_dir[0] == '\0')) {
-        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
-                               "the checkpoint has no output directory");
-    }
     auto *adapter = new (std::nothrow) Eu4LiveMetalAdapter;
     if (adapter == nullptr) {
         set_reason(reason, reason_size, "out of memory");
@@ -200,12 +193,9 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
         set_reason(reason, reason_size, "the command queue creation failed");
         return EU4_UNSUPPORTED;
     }
-    if (config != nullptr) {
-        adapter->checkpoint_pending = config->checkpoint_enabled;
-        if (config->checkpoint_out_dir != nullptr) {
-            std::snprintf(adapter->checkpoint_dir, sizeof adapter->checkpoint_dir,
-                          "%s", config->checkpoint_out_dir);
-        }
+    if (config != nullptr && config->checkpoint_out_dir != nullptr) {
+        std::snprintf(adapter->checkpoint_dir, sizeof adapter->checkpoint_dir,
+                      "%s", config->checkpoint_out_dir);
     }
     adapter->seed.output_target = EU4_NO_TARGET;
     Eu4Status status = metal_prepare_incremental(device, &adapter->seed, nullptr, 0,
@@ -894,12 +884,6 @@ Eu4Status eu4_live_metal_destroy_buffer(Eu4LiveMetalAdapter *adapter,
     }
     return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
                            "the engine buffer header is not registered");
-}
-
-bool eu4_live_metal_checkpoint_selected(Eu4LiveMetalAdapter *adapter) {
-    if (adapter == nullptr || !adapter->checkpoint_pending) return false;
-    adapter->checkpoint_pending = false;
-    return true;
 }
 
 Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,

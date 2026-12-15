@@ -86,6 +86,10 @@ def observation(spec: dict, *, status: str = "observed",
 
 
 class TraceRequestTests(unittest.TestCase):
+    def require_process_state(self) -> None:
+        if trace.original_process._process_state(os.getpid()) is None:
+            self.skipTest("the host process state is unavailable in this environment")
+
     def display_fixture(self) -> dict:
         libs = support.scratch(self)
         placement, isolate = libs / "placement.dylib", libs / "isolate.dylib"
@@ -223,6 +227,7 @@ class TraceRequestTests(unittest.TestCase):
         return child
 
     def test_owned_child_is_terminated_and_waited(self):
+        self.require_process_state()
         child = self.sleeper()
         record = trace.original_process._stop_game(
             child.pid, owner_exited=False, deadline=time.monotonic() + 10)
@@ -247,6 +252,7 @@ class TraceRequestTests(unittest.TestCase):
         self.assertFalse(settings.exists())
 
     def test_termination_owner_precedence(self):
+        self.require_process_state()
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
         for name, pid, owner_exited, owner in (
@@ -316,6 +322,7 @@ class TraceRequestTests(unittest.TestCase):
         return spawn
 
     def test_acquisition_lifecycle(self):
+        self.require_process_state()
         root, exe, request, settings, dead = self._lifecycle_fixture()
         def run(outcome, *, child=None, pid=None):
             spawn = self._launch(outcome, root, settings, child=child, pid=pid)
@@ -646,7 +653,8 @@ def compare_acquisitions(original, candidate, evidence: Path) -> dict:
 
     request = json.loads((_acquisition(original) / "native/request.json").read_text())
     target = Path(evidence) / "target.json"
-    target.write_text(json.dumps({"sha256": request["executable_sha256"]}))
+    target.write_text(json.dumps({"sha256": request["executable_sha256"],
+        "text_rva": {"start": "0x0", "end": "0x100000000"}}))
     with mock.patch.object(trace, "evidence_root", return_value=evidence), \
             mock.patch.object(trace, "TARGET", target), \
             mock.patch.object(trace.original_process, "_library_uuid",
@@ -712,18 +720,26 @@ class ProducerVerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(trace.TraceError, "gl candidate"):
             produce(self, mode="gl-live", evidence=evidence, role="metal")
 
-    def test_metal_observation_scope_is_enforced_before_launch(self):
-        cases = (
-            ({"function": "_GfxCreateBlendState"}, "Metal observation scope is limited"),
-            ({"rva": "0x15e9d11"}, "Metal observation scope is limited"),
-            ({"replacement": REPLACEMENT}, "Metal observation scope is limited"),
-        )
-        for selector, fragment in cases:
-            with self.subTest(selector=selector):
-                evidence = support.scratch(self, prefix="trace-evidence-",
-                                           base=support.REPO_ROOT / ".build").resolve()
-                with self.assertRaisesRegex(trace.TraceError, fragment):
-                    produce(self, mode="metal-live", evidence=evidence, **selector)
+    def test_candidate_observation_scope_is_explicit_not_milestone_bound(self):
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        original = produce(self, mode="gl", evidence=evidence,
+                           function="_GfxCreateDepthStencilState", rva="0x15e9d61")
+        candidate = produce(
+            self, mode="metal-live", evidence=evidence,
+            function="_GfxCreateDepthStencilState", rva="0x15e9d61",
+            replacement="eu4_metal_live_another_member")
+        self.assertEqual(candidate["status"], "observed")
+        self.assertEqual(compare_acquisitions(original, candidate, evidence)
+                         ["disposition"], "exact")
+        evidence = support.scratch(self, prefix="trace-evidence-",
+                                   base=support.REPO_ROOT / ".build").resolve()
+        with self.assertRaisesRegex(trace.TraceError, "replacement export name"):
+            produce(self, mode="metal-live", evidence=evidence,
+                    replacement="bad symbol")
+        with self.assertRaisesRegex(trace.TraceError, "replacement export name"):
+            produce(self, mode="gl-live", evidence=evidence,
+                    replacement="bad symbol")
 
     def test_metal_cold_admission_enforces_scope_and_request_shape(self):
         cases = {
@@ -754,9 +770,13 @@ class ProducerVerifierTests(unittest.TestCase):
                 (root / "acquisition.json").write_text(json.dumps(record))
                 original = produce(self, mode="gl", evidence=evidence)
                 result = compare_acquisitions(original, produced, evidence)
-                self.assertEqual(result["disposition"], "incomplete", result)
-                self.assertTrue(any("Metal" in item or "M request" in item
-                                    for item in result["findings"]), result)
+                self.assertNotIn(result["disposition"], ("exact",), result)
+                if name not in ("wrong function", "wrong entry", "wrong replacement"):
+                    self.assertEqual(result["disposition"], "incomplete", result)
+                if name in ("missing environment", "malformed configuration",
+                            "null configuration", "missing report path"):
+                    self.assertTrue(any("Metal" in item or "M request" in item
+                                        for item in result["findings"]), result)
 
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
@@ -894,13 +914,16 @@ class ProducerVerifierTests(unittest.TestCase):
                                            base=support.REPO_ROOT / ".build").resolve()
                 researched = evidence / "research"
                 researched.mkdir(parents=True, exist_ok=True)
-                with self.assertRaises(trace.TraceError):
-                    produce(self, mode="gl", evidence=evidence,
-                            write_pid=write_pid,
-                            patch=mock.patch.object(trace, "_document",
-                                                    return_value=document))
+                result = produce(self, mode="gl", evidence=evidence,
+                                 write_pid=write_pid,
+                                 patch=mock.patch.object(trace, "_document",
+                                                         return_value=document))
+                self.assertFalse(result["ok"])
+                self.assertFalse(result["operational"]["ok"])
+                self.assertIn("settled", " ".join(result["problems"]))
                 retained = list(researched.iterdir())
                 self.assertEqual(len(retained), 1)
+                self.assertEqual(Path(result["acquisition"]), retained[0])
                 self.assertFalse((retained[0] / "acquisition.json").exists())
                 restoration = json.loads(
                     (retained[0] / "display-restoration.json").read_text())
@@ -924,12 +947,14 @@ class ProducerVerifierTests(unittest.TestCase):
                                    base=support.REPO_ROOT / ".build").resolve()
         cleaned = {"started": True, "identity_known": True, "terminated": False,
                    "reaped": False, "state": "alive", "reason": "unestablished"}
-        with self.assertRaises(trace.TraceError):
-            produce(self, mode="gl", evidence=evidence,
-                    patch=mock.patch.object(trace.original_process, "_stop_game",
-                                            return_value=cleaned))
+        result = produce(self, mode="gl", evidence=evidence,
+                         patch=mock.patch.object(trace.original_process, "_stop_game",
+                                                 return_value=cleaned))
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["operational"]["ok"])
         retained = list((evidence / "research").iterdir())
         self.assertEqual(len(retained), 1)
+        self.assertEqual(Path(result["acquisition"]), retained[0])
         self.assertTrue((retained[0] / "native/lifecycle.json").is_file())
         self.assertFalse((retained[0] / "acquisition.json").exists())
 
@@ -1159,6 +1184,8 @@ class NativeObserverTests(unittest.TestCase):
     """
 
     def observe(self, *, candidate: bool, variant: str = ""):
+        if trace.original_process._process_state(os.getpid()) is None:
+            self.skipTest("the host process state is unavailable in this environment")
         build = support.build("x86_64")
         host = build / f"eu4-trace-host{variant}"
         fixture = build / f"libeu4-trace-fixture{variant}.dylib"
@@ -1293,7 +1320,7 @@ class SetterTrustedPathTests(unittest.TestCase):
         from validation import function_compare as fc
         return fc.compare_set_vertex_buffers(original, candidate)
 
-    def test_historical_depth_state_transformation_is_unchanged(self):
+    def test_candidate_effective_request_selection_is_explicit(self):
         base = {"function": "_GfxCreateDepthStencilState", "rva": "0x15e9d61",
                 "replacement": {"symbol": "eu4_gl_live_create_depth_stencil_state"},
                 "environment": {"DYLD_INSERT_LIBRARIES": "x"},
@@ -1302,12 +1329,13 @@ class SetterTrustedPathTests(unittest.TestCase):
         effective = trace._derive_effective(
             base, {"library": {"snapshot_path": "s", "sha256": "b" * 64}})
         self.assertNotIn("EU4_GL_LIVE_SITE", effective["environment"])
-        setter = dict(base, function="_GfxSetVertexBuffers", rva="0x15ebf41",
-                      replacement={"symbol": "eu4_gl_live_set_vertex_buffers"})
+        explicit = dict(base, site="chosen_site")
         effective = trace._derive_effective(
-            setter, {"library": {"snapshot_path": "s", "sha256": "b" * 64}})
-        self.assertEqual(effective["environment"]["EU4_GL_LIVE_SITE"],
-                         "vertex_buffers")
+            explicit, {"library": {"snapshot_path": "s", "sha256": "b" * 64}})
+        self.assertEqual(effective["environment"]["EU4_GL_LIVE_SITE"], "chosen_site")
+        self.assertEqual(trace._candidate_problems(
+            dict(explicit, site="bad site", mode="gl-live"), "gl-live"),
+            ["the installation site selector is malformed"])
 
     def test_selected_domain_and_preservation(self):
         original = self._state("gl", candidate=False)
@@ -1327,28 +1355,55 @@ class SetterTrustedPathTests(unittest.TestCase):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
                 self.assertEqual(self.compare(original, candidate)["disposition"], kind)
 
-    def test_continuation_events_require_committed_clear_after_init(self):
+    def test_clear_and_new_boundaries_are_reported_as_diagnostics(self):
         base = [{"kind": kind} for kind in
                 ("shim_installed", "window_created", "handoff_ok", "init_success")]
-        report = {"status": "initialized", "boundary_kind": None, "events": base}
-        self.assertFalse(trace.original_process._metal_events_ok(
-            report, "initialized", None, None, continuation_checkpoint=True))
-        self.assertTrue(trace.original_process._metal_events_ok(
-            report, "initialized", None, None))
         committed = {"kind": "checkpoint_committed", "symbol": "_GfxClear",
                      "rva": 0x15EA552}
-        report["events"] = base + [committed]
-        self.assertTrue(trace.original_process._metal_events_ok(
-            report, "initialized", None, None, continuation_checkpoint=True))
-        report["events"] = [committed] + base
-        self.assertFalse(trace.original_process._metal_events_ok(
-            report, "initialized", None, None, continuation_checkpoint=True))
+        report = {
+            "schema": "eu4-metal-live-report/v1", "pid": 1,
+            "status": "stopped", "phase": "after_init",
+            "boundary_kind": "expected_unsupported_engine_boundary",
+            "boundary_disposition": "expected_unsupported_engine_boundary",
+            "boundary": "_GfxNewBoundary", "boundary_rva": "0x15ed123",
+            "executable_identity_verified": True, "init_attempted": True,
+            "init_succeeded": True, "handoff_verified": True, "context_active": True,
+            "shutdown_entered": False, "shutdown_completed": False,
+            "gl_trap_count": 0, "prohibited_gl_count": 0,
+            "invariant_failure_count": 0, "premature_stop_count": 0,
+            "init_witness": {"invalid": True},
+            "events": base + [committed],
+        }
+        summary, issues = trace.original_process.metal_report_observation(report)
+        self.assertEqual(summary["boundary"], "_GfxNewBoundary")
+        self.assertEqual(summary["boundary_kind"],
+                         "expected_unsupported_engine_boundary")
+        self.assertTrue(any("witness" in issue for issue in issues))
+        report.update(request_sha256="r" * 64, executable_sha256="e" * 64,
+                      library_sha256="l" * 64)
+        evaluation = original_process.evaluate_metal_observation(
+            {"executable": {"sha256": "e" * 64},
+             "library": {"sha256": "l" * 64}},
+            {"pid": 1, "loaded": False, "request_sha256": "r" * 64,
+             "config_sha256": "r" * 64,
+             "executable": {"path": "x", "sha256": "e" * 64},
+             "library": {"path": "y", "sha256": "l" * 64}},
+            {**report, "request_sha256": "r" * 64,
+             "executable_sha256": "e" * 64, "library_sha256": "l" * 64})
+        self.assertFalse(evaluation["operational"]["ok"])
+        self.assertEqual(evaluation["observed"]["boundary"], "_GfxNewBoundary")
+        self.assertEqual(evaluation["scientific"]["status"], "unsupported")
 
-    def test_metal_setter_requires_prepared_association(self):
-        request = {"function": "_GfxSetVertexBuffers", "rva": "0x15ebf41",
-                   "metal": {}, "replacement":
-                   {"symbol": "eu4_metal_live_set_vertex_buffers"}}
-        self.assertTrue(trace._metal_scope_problems(request))
+    def test_prepared_association_is_independent_of_setter_identity(self):
+        request = {"function": "_GfxOtherEntry", "rva": "0x15ed123",
+                   "metal": {"config_path": "/tmp/c", "config_sha256": "b" * 64,
+                             "report_path": "/tmp/r"},
+                   "environment": {"EU4_METAL_LIVE_CONFIG": "/tmp/c"},
+                   "library": {"sha256": "l" * 64},
+                   "replacement": {"symbol": "any_replacement"}}
+        self.assertEqual(trace._candidate_problems(request, "metal-live"), [])
         request["prepared_programs"] = {"directory": "/d",
                                         "association_sha256": "a" * 64}
-        self.assertEqual(trace._metal_scope_problems(request), [])
+        self.assertEqual(trace._candidate_problems(request, "metal-live"), [])
+        self.assertTrue(trace._candidate_problems(
+            {**request, "mode": "gl-live"}, "gl-live"))

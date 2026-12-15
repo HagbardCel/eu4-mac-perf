@@ -15,9 +15,14 @@ const GIT_TIMEOUT = 15_000
 const GIT_OPTIONS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
   '-c', 'commit.gpgSign=false']
 const SHA = /^[0-9a-f]{40}$/
-const ADMITTED_TREES = ['renderer/', 'tests/', 'docs/knowledge/']
-const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt',
-  'tools/shader_translate.py'])
+const ADMITTED_TREES = ['renderer/', 'tools/', 'validation/', 'dsh/', 'tests/', 'docs/']
+const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt', '.gitignore',
+  'README.md'])
+const AUTO_LOADED = new Set(['AGENTS.md', 'CLAUDE.md'])
+const DENIED_SEGMENTS = new Set(['node_modules', '.build', '__pycache__', '.venv',
+  'venv', 'dist', 'build', '.git'])
+const DENIED_SUFFIXES = ['.pyc', '.o', '.a', '.so', '.dylib', '.dSYM', '.dmg', '.log',
+  '.tmp', '.swp', '.zip', '.gz', '.tar', '.pem', '.key']
 const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 
 const FOREGROUND_TOOLS = new Set([
@@ -103,6 +108,12 @@ async function status(workspace) {
 
 function admitted(path) {
   if (!path || path.startsWith('/') || path.split('/').includes('..')) return false
+  const parts = path.split('/')
+  const name = parts.at(-1)
+  if (AUTO_LOADED.has(name) || name === '.DS_Store' || name.startsWith('.env') ||
+      /credentials/i.test(name)) return false
+  if (parts.some(part => DENIED_SEGMENTS.has(part))) return false
+  if (DENIED_SUFFIXES.some(suffix => path.endsWith(suffix))) return false
   return ADMITTED_FILES.has(path) || ADMITTED_TREES.some(item => path.startsWith(item))
 }
 

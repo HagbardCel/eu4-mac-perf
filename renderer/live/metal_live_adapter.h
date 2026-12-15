@@ -29,8 +29,7 @@ typedef struct Eu4LiveMetalAdapter Eu4LiveMetalAdapter;
 typedef struct Eu4MetalResources Eu4MetalResources;
 
 typedef struct {
-    const char *checkpoint_out_dir;  /* required when the checkpoint is enabled */
-    bool checkpoint_enabled;         /* first full clear of the default target */
+    const char *checkpoint_out_dir;  /* retained clear diagnostics directory */
 } Eu4LiveMetalConfig;
 
 typedef struct {
@@ -145,10 +144,6 @@ Eu4Status eu4_live_metal_match_prepared(
 Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
                                    const Eu4Operation *op, char *reason,
                                    size_t reason_size);
-
-/* True exactly once when the configured first default-target clear is
- * reached. */
-bool eu4_live_metal_checkpoint_selected(Eu4LiveMetalAdapter *adapter);
 
 /* Submit, verify completion and retain the boundary image. */
 Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,

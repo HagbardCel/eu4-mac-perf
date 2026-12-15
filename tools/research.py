@@ -609,6 +609,8 @@ def main(argv: list[str] | None = None) -> int:
         except (evidence.EvidenceError, OSError) as exc:
             print(f"research: retained output is no longer fresh: {exc}", file=sys.stderr)
             return 2
+    if isinstance(document, dict):
+        document = {**document, "diagnostic": True}
     sys.stdout.write(json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n")
     return 0
 

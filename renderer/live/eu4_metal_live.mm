@@ -58,7 +58,7 @@ enum class MasterState : uint8_t { None, Failed, Active };
 enum class LiveStatus : uint8_t { Installed, Initialized, Stopped, Shutdown, Failed };
 enum class StopKind : uint8_t {
     None, Boundary, PrematureStop, ProhibitedGL, GlTrap, Invariant,
-    PlannedCheckpoint, ExecutionFailed, ShimFailed, PatchFailed
+    ExecutionFailed, ShimFailed, PatchFailed
 };
 
 const char *status_str(LiveStatus s) {
@@ -70,7 +70,7 @@ const char *stop_str(StopKind k) {
     static constexpr const char *kNames[] = {
         "", "expected_unsupported_engine_boundary", "premature_stop",
         "prohibited_gl_dependency", "gl_trap", "engine_invariant_failure",
-        "planned_checkpoint", "execution_failed", "shim_failed", "patch_failed",
+        "execution_failed", "shim_failed", "patch_failed",
     };
     return kNames[static_cast<size_t>(k)];
 }
@@ -83,7 +83,6 @@ struct Eu4LiveRequest {
     char checkpoint_out_dir[1024];
     char prepared_programs_dir[1024];
     char prepared_association_sha256[65];
-    bool continue_after_clear;
     Eu4LiveMetalConfig config = {};
     bool valid;
 };
@@ -106,8 +105,6 @@ struct LiveRuntime {
     uint64_t prohibited_gl_count = 0;
     uint64_t invariant_failure_count = 0;
     uint64_t premature_stop_count = 0;
-    char checkpoint_witness[64] = "";
-    char checkpoint_witness_sha256[65] = "";
     NSMutableArray *events = nil;
     NSDictionary *init_witness = nil;
     void *primary_window = nullptr;
@@ -246,9 +243,6 @@ bool write_report_locked() {
         payload[@"checkpoint_image"] = ns_str_or_null(live.checkpoint_image);
         payload[@"checkpoint_image_sha256"] =
             ns_str_or_null(live.checkpoint_image_sha256);
-        payload[@"checkpoint_witness"] = ns_str_or_null(g_rt.checkpoint_witness);
-        payload[@"checkpoint_witness_sha256"] =
-            ns_str_or_null(g_rt.checkpoint_witness_sha256);
         if (g_rt.init_witness != nil) payload[@"init_witness"] = g_rt.init_witness;
         NSData *json = [NSJSONSerialization dataWithJSONObject:payload
                                                        options:NSJSONWritingSortedKeys
@@ -574,8 +568,6 @@ void *wrapper_init(void *handle, uint8_t *success) {
         prior_child = take_handoff_locked(true);
     }
     g_rt.init_witness = nil;
-    g_rt.checkpoint_witness[0] = '\0';
-    g_rt.checkpoint_witness_sha256[0] = '\0';
     g_rt.init_attempted = true;
     void *primary_window = g_rt.primary_window;
     pthread_mutex_unlock(&g_report_lock);
@@ -920,94 +912,6 @@ uint32_t load_u32_at(const void *base, size_t offset) {
 
 void store_ptr_at(void *base, size_t offset, const void *value) {
     std::memcpy(static_cast<uint8_t *>(base) + offset, &value, sizeof value);
-}
-
-/* Publish the boundary witness: the retained image bytes are hashed again and
- * must agree with the adapter report before the provenance record is written. */
-bool write_checkpoint_witness(Eu4LiveMetalAdapter *adapter, const void *master,
-                              const Eu4Clear *clear) {
-    if (adapter == nullptr || master == nullptr || clear == nullptr) return false;
-    Eu4LiveMetalReport live = {};
-    eu4_live_metal_get_report(adapter, &live);
-    if (!live.checkpoint_reached || live.checkpoint_image[0] == '\0' ||
-        g_request.checkpoint_out_dir[0] == '\0') {
-        return false;
-    }
-    @autoreleasepool {
-        NSString *directory = @(g_request.checkpoint_out_dir);
-        NSString *image_name = @(live.checkpoint_image);
-        NSData *image = [NSData dataWithContentsOfFile:
-            [directory stringByAppendingPathComponent:image_name]];
-        char digest[65] = {0};
-        if (image == nil || !eu4_sha256_bytes(image.bytes, image.length, digest) ||
-            std::strcmp(digest, live.checkpoint_image_sha256) != 0) {
-            return false;
-        }
-        NSArray *scissor = @[@(clear->state.scissor_box[0]),
-                             @(clear->state.scissor_box[1]),
-                             @(clear->state.scissor_box[2]),
-                             @(clear->state.scissor_box[3])];
-        NSDictionary *witness = @{
-            @"schema" : @"eu4-metal-live-checkpoint/v1",
-            @"pid" : @(getpid()),
-            @"request_sha256" : @(g_request.request_sha256),
-            @"executable_sha256" : @(g_identity.executable_sha256),
-            @"library_sha256" : @(g_identity.library_sha256),
-            @"boundary" : @{
-                @"symbol" : @"_GfxClear",
-                @"rva" : @"0x15ea552",
-                @"op_kind" : @"clear",
-                @"target_role" : @"default_backbuffer",
-                @"kind" : @"integration",
-            },
-            @"operation" : @{
-                @"mask" : @(clear->mask),
-                @"color" : @[@(clear->color[0]), @(clear->color[1]),
-                              @(clear->color[2]), @(clear->color[3])],
-                @"depth" : @(clear->depth),
-                @"stencil" : @(clear->stencil),
-                @"scissor" : scissor,
-            },
-            @"target" : @{
-                @"engine_ptr" : [NSNull null],
-                @"width" : @(live.checkpoint_width),
-                @"height" : @(live.checkpoint_height),
-                @"internal_format" : @"0x8058",
-                @"samples" : @1,
-                @"depth_bits" : @32,
-                @"stencil_bits" : @8,
-                @"prior_color" : @"undefined",
-                @"prior_depth" : @"undefined",
-                @"prior_stencil" : @"undefined",
-            },
-            @"image" : @{
-                @"file" : image_name,
-                @"sha256" : @(digest),
-                @"bytes" : @(image.length),
-                @"width" : @(live.checkpoint_width),
-                @"height" : @(live.checkpoint_height),
-                @"layout" : @"BGRA8",
-                @"origin" : @"top_left",
-            },
-            @"counters" : @{@"ops_executed" : @(live.ops_executed)},
-        };
-        NSData *json = [NSJSONSerialization dataWithJSONObject:witness
-                                                       options:NSJSONWritingSortedKeys
-                                                         error:nil];
-        if (json == nil) return false;
-        NSString *name = @"checkpoint-clear.json";
-        if (![json writeToFile:[directory stringByAppendingPathComponent:name]
-                    atomically:NO]) {
-            return false;
-        }
-        char json_digest[65] = {0};
-        if (!eu4_sha256_bytes(json.bytes, json.length, json_digest)) return false;
-        std::snprintf(g_rt.checkpoint_witness, sizeof g_rt.checkpoint_witness,
-                      "%s", name.UTF8String);
-        std::snprintf(g_rt.checkpoint_witness_sha256,
-                      sizeof g_rt.checkpoint_witness_sha256, "%s", json_digest);
-        return true;
-    }
 }
 
 /* Validate a bounded NUL-terminated engine source string and return its
@@ -1664,11 +1568,6 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
     void *master = require_active_master(handle, false, rva, "_GfxClear", ra);
     Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
         require_active_adapter(rva, "_GfxClear", ra));
-    const bool selected = eu4_live_metal_checkpoint_selected(adapter);
-    if (!selected) {
-        stop_ex(StopKind::Boundary, rva, "_GfxClear",
-                "rendering continuation requires an admitted submission boundary", ra);
-    }
     if (gfx_load_pointer(master, eu4::re::gfx::kGfxDrawTargetOffset) != nullptr) {
         stop_ex(StopKind::Boundary, rva, "_GfxClear",
                 "clear targets an unregistered render target", ra);
@@ -1697,15 +1596,10 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "checkpoint readback failed", ra);
     }
-    if (!write_checkpoint_witness(adapter, master, &clear)) {
-        stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
-                "checkpoint witness could not be published", ra);
-    }
     @autoreleasepool {
         record_event("checkpoint_committed", rva, "_GfxClear", "payload_verified");
     }
-    if (g_request.continue_after_clear) return;
-    stop_ex(StopKind::PlannedCheckpoint, rva, "_GfxClear", "checkpoint committed", ra);
+    (void)ra;
 }
 
 // ---------------------------------------------------------------------------
@@ -1954,18 +1848,6 @@ namespace {
 // Configuration & pinned Mach-O admission
 // ---------------------------------------------------------------------------
 
-bool parse_checkpoint(id value) {
-    g_request.config.checkpoint_enabled = false;
-    g_request.continue_after_clear = false;
-    g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
-    if (value == nil) return true;
-    if (![value isKindOfClass:NSNumber.class]) return false;
-    bool enabled = false;
-    if (!eu4_io_decode(value, &enabled)) return false;
-    g_request.config.checkpoint_enabled = enabled;
-    return true;
-}
-
 bool load_request(const char *path) {
     g_request = {};
     if (path == nullptr || path[0] == '\0') return false;
@@ -1985,12 +1867,6 @@ bool load_request(const char *path) {
             !eu4_io_name(dict, @"library_sha256", g_request.library_sha256, sizeof g_request.library_sha256)) {
             return false;
         }
-        if (dict[@"checkpoint_out_dir"] != nil &&
-            (!eu4_io_name(dict, @"checkpoint_out_dir", g_request.checkpoint_out_dir,
-                          sizeof g_request.checkpoint_out_dir) ||
-             g_request.checkpoint_out_dir[0] == '\0')) {
-            return false;
-        }
         if (dict[@"prepared_programs_dir"] != nil &&
             (!eu4_io_name(dict, @"prepared_programs_dir",
                           g_request.prepared_programs_dir,
@@ -2002,23 +1878,17 @@ bool load_request(const char *path) {
              !eu4_is_sha256_string(dict[@"prepared_association_sha256"]))) {
             return false;
         }
-        if (!parse_checkpoint(dict[@"checkpoint"])) return false;
-        g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
-        if (g_request.config.checkpoint_enabled && g_request.checkpoint_out_dir[0] == '\0') {
+        const char *slash = std::strrchr(g_request.report_path, '/');
+        if (slash == nullptr || slash == g_request.report_path ||
+            static_cast<size_t>(slash - g_request.report_path) >=
+                sizeof g_request.checkpoint_out_dir) {
             return false;
         }
-        if (dict[@"continue_after_clear"] != nil) {
-            bool enabled = false;
-            if (![dict[@"continue_after_clear"] isKindOfClass:NSNumber.class] ||
-                !eu4_io_decode(dict[@"continue_after_clear"], &enabled) ||
-                !enabled || !g_request.config.checkpoint_enabled) {
-                return false;
-            }
-            g_request.continue_after_clear = enabled;
-        }
-        const size_t expected = 4 + (dict[@"checkpoint_out_dir"] != nil ? 1 : 0) +
-                                (dict[@"checkpoint"] != nil ? 1 : 0) +
-                                (dict[@"continue_after_clear"] != nil ? 1 : 0) +
+        const size_t directory_extent = static_cast<size_t>(slash - g_request.report_path);
+        std::memcpy(g_request.checkpoint_out_dir, g_request.report_path, directory_extent);
+        g_request.checkpoint_out_dir[directory_extent] = '\0';
+        g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
+        const size_t expected = 4 +
                                 (dict[@"prepared_programs_dir"] != nil ? 2 : 0);
         if (dict.count != expected) return false;
         g_request.valid = true;
@@ -2166,15 +2036,6 @@ void eu4_live_test_set_witness(void *master, const void *slot, const void *windo
     pthread_mutex_unlock(&g_report_lock);
 }
 
-void eu4_live_test_set_checkpoint(const char *out_dir, bool continue_after_clear) {
-    pthread_mutex_lock(&g_report_lock);
-    std::snprintf(g_request.checkpoint_out_dir,
-                  sizeof g_request.checkpoint_out_dir, "%s",
-                  out_dir != nullptr ? out_dir : "");
-    g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
-    g_request.continue_after_clear = continue_after_clear;
-    pthread_mutex_unlock(&g_report_lock);
-}
 bool eu4_live_test_write_report(void) {
     pthread_mutex_lock(&g_report_lock);
     bool ok = write_report_locked();

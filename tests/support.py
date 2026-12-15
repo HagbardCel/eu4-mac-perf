@@ -641,7 +641,8 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
     exe = [exe_record["path"], exe_record["sha256"]]
     lib = [lib_record["path"], lib_record["sha256"]]
     target, primary, alternate = (scratch_dir / n for n in ("target", "primary", "alternate"))
-    target.write_text(json.dumps(exe_record))
+    target.write_text(json.dumps({**exe_record, "text_rva": {
+        "start": "0x0", "end": "0x100000000"}}))
     primary.write_bytes(b"settings")
     alternate.write_bytes(b"original")
     display = mock.Mock()
@@ -685,7 +686,8 @@ def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
         item.write_bytes(item.name.encode())
     target = scratch_dir / "target.json"
     exe_sha, lib_sha = sha256_file(exe), sha256_file(lib)
-    target.write_text(json.dumps({"sha256": exe_sha}))
+    target.write_text(json.dumps({"sha256": exe_sha,
+        "text_rva": {"start": "0x0", "end": "0x100000000"}}))
     out = scratch_dir / "out"
     out.mkdir()
     settings = scratch_dir / "settings.txt"

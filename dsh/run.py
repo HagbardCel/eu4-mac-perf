@@ -355,6 +355,13 @@ def main(argv: list[str] | None = None) -> int:
                                            "--live-candidate-gl")
         live["candidateGl"] = {"path": str(artifact), "root": str(build),
                                "workspace": str(paths["candidate"])}
+        capture_binding = live["capture"]
+        modes = list(capture_binding.get("modes") or
+                     [capture_binding.get("mode") or "gl"])
+        if "gl-live" not in modes:
+            modes.append("gl-live")
+        capture_binding["modes"] = modes
+        capture_binding.pop("mode", None)
     session = {
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
