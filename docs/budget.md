@@ -4,11 +4,13 @@
 
 **Baseline and permanent ceiling.** The reviewed baseline `e251536e` is **51,490 maintained LOC including tests**. This is the permanent operating ceiling; zero net growth applies across sessions and PRs, including adoption, launcher and trace work. The architectural target remains **29,500 LOC** as a complexity target; removing replaced code to reach the ceiling does not change that target.
 
-**Approved temporary overlap.** Up to **500 LOC in aggregate** above the ceiling is permitted at intermediate checkpoints, for a permanent maximum of **51,990 LOC**. Overlap requires an identified replacement and retirement test, with peak and outstanding excess tracked across checkpoints, sessions and PRs and reconciled on retirement, normally by session close. Outstanding overlap carries forward without renewal. Preserve unfinished work on interruption. No promotion or merge above 51,490.
+**Approved temporary overlap.** Up to **500 LOC in aggregate** above the ceiling is permitted at intermediate checkpoints, for an **interim maximum of 51,990 LOC**. Overlap requires an identified replacement and retirement test, with peak and outstanding excess tracked across checkpoints, sessions and PRs and reconciled on retirement, normally by session close. Outstanding overlap carries forward without renewal. No promotion or merge above 51,490.
+
+**Intermediate verification and interruptions.** Ordinary authorized development experiments may verify an intermediate replacement within the approved overlap. Experiments that change protected integration or the validator revision require the applicable separate authorization under AGENTS §§8, 10 and 12; development verification neither promotes the candidate nor adopts a validator. An interrupted or unreconciled checkpoint remains recoverable and available for authorized development verification. Report any discovered breach and correct it before further source growth. If a necessary replacement cannot fit, report measured or concretely estimated peak LOC, outstanding overlap, the minimum additional overlap needed and its retirement condition, and seek specific approval before exceeding the interim maximum; continue other authorized work.
 
 **Accounting.** Count maintained implementation once in scientific production code, enabling infrastructure or tests, including authored physical lines, comments, blanks, headers, executable configuration, scripts, build definitions and test hosts. Exclude ordinary documentation, immutable evidence and inert fixture payloads. Use the existing census script below on baseline `e251536e` and each settled tree, reading paths and bytes from the same revision. During development inspect `git status --porcelain=v1 --untracked-files=all --no-renames` and `git diff --numstat --no-renames HEAD`, include new untracked source separately, count staged and unstaged edits once at final contents, subtract deletions without reading missing paths, and count moves on both sides. Confirm estimates against the settled commit and recount the integrated tree against the current base before promotion and merge.
 
-Report gross additions, removals and net by responsibility against the previous checkpoint and cumulatively against baseline, reconciling to the census. Justify enabling and test growth: changes over 200 net enabling LOC or 500 net total LOC, individually or cumulatively, trigger written justification within the allowance without repeated approval and grant no extra capacity. Only measured savings fund permanent additions. The agent accounts for changes; DSH preserves them at checkpoints without a census hook or rejecting a recovery checkpoint on an uncertain count. No promotion or merge until verified at or below 51,490.
+Report gross additions, removals and net by responsibility against the previous checkpoint and cumulatively against baseline, reconciling to the census. Justify enabling and test growth: changes over 200 net enabling LOC or 500 net total LOC, individually or cumulatively, trigger written justification within the allowance without repeated approval and grant no extra capacity. Only measured savings fund permanent additions. If extension or responsibility filters are corrected, reproduce baseline and candidate consistently, explain the difference and retain the approved limits; a census correction grants no additional capacity. The agent accounts for changes; DSH preserves them at checkpoints without a census hook or rejecting a recovery checkpoint on an uncertain count. No promotion or merge until verified at or below 51,490.
 
 The historical entries below preserve earlier approvals, exceptions, measurements and receipts as statements at their recorded revisions. They are not current capacity or standing authorization.
 
@@ -233,12 +235,17 @@ consolidated and reduced. Measured effect: **−137** maintained lines (shared
 
 ### Reproducing the census
 
-The census script below runs against the working tree; pass a revision to
-`git show` instead of reading files to reproduce the reviewed or baseline
-columns. Every maintained source file is assigned to exactly one responsibility
-(`tools/function_differential.py` is reverse engineering; `renderer/__init__.py`
-is engine; `tools/window_probe.mm` is shared). Documentation, immutable evidence
-and declarative fixture payloads are outside the census.
+The census script below is the working-tree census: it enumerates tracked paths
+with `git ls-files -z` and reads their current contents. Include new untracked
+source separately and subtract deletions without reading missing paths. To
+reproduce a reviewed or baseline revision, enumerate that revision with
+`git ls-tree -r --name-only -z <revision>` and read every selected blob from the
+same revision with `git show <revision>:<path>`; do not combine current-index
+paths with historical contents. Every maintained source file is assigned to
+exactly one responsibility (`tools/function_differential.py` is reverse
+engineering; `renderer/__init__.py` is engine; `tools/window_probe.mm` is
+shared). Documentation, immutable evidence and declarative fixture payloads are
+outside the census.
 
 ```python
 import re

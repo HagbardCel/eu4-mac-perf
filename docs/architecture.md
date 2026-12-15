@@ -13,12 +13,23 @@ engine-semantics implementation**, executed in three configurations:
 | **G** | Authentic EU4 with selected reconstructed OpenGL graphics functions. |
 | **M** | Authentic EU4 with exclusive reconstructed Metal execution. No OpenGL fallback or interoperation. |
 
+Final production M must start, render and shut down without an operational
+OpenGL dependency. Exclusive M must never rely on original GL rendering,
+fallback or interoperability. Temporary GL linkage, interception, observation
+and traps remain permissible migration instruments, and separate reconstructed
+GL and diagnostic artifacts may retain OpenGL dependencies. Removing temporary
+dependencies follows demonstrated need and does not gate unrelated work.
+
 The permanent mission and its execution-driven loop are in
 [AGENTS.md](../AGENTS.md#1-objective). For every replaced function or replaced
-portion of a mixed function, the O/G/M procedure is mandatory:
+portion of a mixed function, the O/G/M procedure is a scientific dependency for
+claiming migrated correctness, not a chronological development order:
 reverse-engineer the original, establish a faithful reconstructed OpenGL
 implementation validated against O, implement or reuse the corresponding Metal
-behavior, and establish applicable O/M and G/M equivalence.
+behavior, and establish applicable O/M and G/M equivalence. Exploratory M
+execution may precede G qualification; temporary substitutions remain scoped,
+limited, experimental and subject to the applicable comparisons before any
+correctness claim.
 
 Equivalence is defined by the applicable consequential effects: ABI, state,
 resource identity and effective contents, update and submission order, earlier
@@ -393,10 +404,13 @@ qualification, live differential observation, multi-operation and multi-frame
 replay, authentic capture and measured optimization are supporting scientific
 and engineering mechanisms for that objective.
 
-The current implementation covers a strict subset of that scope, recorded in
-[docs/status.md](status.md). A capability is only claimed when it is implemented
-and independently qualified; everything else is listed as unimplemented rather
-than approximated. New functionality is introduced because a demonstrated
+The current implementation covers a strict subset of that scope, recorded with
+its demonstrated evidence tier in [docs/status.md](status.md). Exploratory
+execution, development verification, authentic differential correctness and
+independent qualification are distinct. Implemented functionality without
+independent qualification is reported at its demonstrated tier, not as
+unimplemented; unsupported behavior is refused precisely rather than
+approximated. New functionality is introduced because a demonstrated
 requirement needs it, not because the contract lists it.
 
 The [autonomous reconstruction handover](plans/autonomous-reconstruction-handover.md)
@@ -404,9 +418,8 @@ established the initial infrastructure and scientific proof of concept.
 Remaining capability gaps are addressed when authentic execution and
 investigation demonstrate their necessity. Historical functional milestones
 describe capabilities and acceptance requirements, not a prescribed migration
-sequence or standing work order. Neither dynamic shader translation nor removal
-of the historical runtime dependency is a prerequisite for unrelated work; both
-proceed on their own demonstrated needs.
+sequence or standing work order. Dynamic shader translation follows demonstrated
+need and does not gate unrelated work.
 
 ## Native agent integration
 
@@ -475,10 +488,11 @@ verdict. A candidate may retire an obsolete obligation or interface without
 preserving its invocation or serialization; report the resulting incompatibility
 as an intermediate limitation while preserving continuing evidence and controls.
 A change to the trusted workload contract requires a reviewed validator revision
-and requalification exactly like a candidate rendering change. The ordered Metal
-ABI change in `renderer/metal/backend.h` and the ordered qualification runner
-therefore require a new approved validator revision before an aggregate pass can
-be claimed.
+and requalification exactly like a candidate rendering change. The earlier
+ordered Metal ABI change in `renderer/metal/backend.h` and the ordered
+qualification runner required a new approved validator revision before an
+aggregate pass could be claimed; the receipts in [status](status.md) and
+[budget](budget.md) record the validators actually used.
 
 ## Evidence tiers
 

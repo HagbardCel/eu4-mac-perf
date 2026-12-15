@@ -156,14 +156,15 @@ the session envelope ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy
 ## Native continuation
 
 The permanent migration task is not complete merely because one scientific
-result, function or rendering checkpoint has been established. The normal model
-reuses one interactive native goal and retained history across individual
-successes and failed experiments; DSH automatically reuses useful changed work
-after a settled checkpoint under the same goal. Only envelope exhaustion,
-operator cancellation, a genuine mission-wide blocker or actual mission
-completion ends work normally. Operational interruptions are reported
-separately. Sustained uninterrupted continuation across many capabilities has
-not yet been demonstrated and is not claimed.
+result, function or rendering checkpoint has been established. The adopted
+operating model reuses one interactive native goal and retained history across
+individual successes and failed experiments. Automatic reuse of useful changed
+work after a settled checkpoint under the same goal is the required behavior;
+its demonstration is [implementation plan 5](../docs/assessment/implementation/05-native-continuation.md).
+Only envelope exhaustion, operator cancellation, a genuine mission-wide blocker
+or actual mission completion ends work normally. Operational interruptions are
+reported separately. Sustained uninterrupted continuation across many
+capabilities has not yet been demonstrated and is not claimed.
 
 ## Scientific tools
 

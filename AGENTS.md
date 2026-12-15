@@ -24,7 +24,7 @@ Performance optimization must preserve established correctness.
 
 Reconstructed OpenGL is authoritative only within its independently qualified scope. Metal inherits no authority from reconstructed OpenGL outside that scope. Optimized Metal must preserve the applicable qualified faithful behavior.
 
-Production Metal must not depend on OpenGL/Metal interoperability.
+Final production Metal must start, render and shut down without an operational OpenGL dependency. Exclusive M execution must never rely on original GL rendering, fallback or interoperability. Temporary GL linkage, interception, observation and traps remain permissible migration instruments, and separate reconstructed GL and diagnostic artifacts may retain OpenGL dependencies. Removing temporary dependencies follows demonstrated need and is not a prerequisite for unrelated migration work.
 
 ### Continuous migration loop
 
@@ -37,11 +37,11 @@ Production Metal must not depend on OpenGL/Metal interoperability.
 
 The reached execution path and observed discrepancies determine the next development task. A function inventory, historical milestone or predetermined implementation sequence does not.
 
-A GL token with one local conversion may stay; a duplicate registry or general GL state machine maintained solely to preserve a setter is grounds to move the boundary. Preserve compatible scene orchestration and CPU work. Reject both a general GL emulator on Metal and a rewrite of compatible graphics logic. Metal owns native GPU storage and lifetime, shader translation and compilation, pipelines, submission, synchronization and render passes. Authentic execution translates and compiles shaders dynamically from live stage data without offline prepared associations. A GL token at an engine interface is acceptable when local conversion is simplest, but it must not impose a GL object model or state machine.
+A GL token at an engine interface is acceptable when local conversion is simplest, but it must not impose a GL object model or state machine; a duplicate registry or general GL state machine maintained solely to preserve a setter is grounds to move the boundary. Preserve compatible scene orchestration and CPU work; reject a general GL emulator on Metal and a rewrite of compatible graphics logic. Metal owns native GPU storage and lifetime, shader translation and compilation, pipelines, submission, synchronization and render passes. Authentic execution translates and compiles shaders dynamically from live stage data without offline prepared associations.
 
-Exploratory M execution may precede corresponding G qualification. A temporary substitution must stay within the authorized envelope, identify its limits and retirement condition, and remain experimental. It may expose a dependency or advance execution. Require faithful reconstruction and applicable authentic O/G, G/M and direct O/M evidence before claiming migrated correctness. Keep independent qualification separate.
+The mandatory procedure is a scientific dependency for claiming migrated correctness, not a chronological development order. Exploratory M execution may precede corresponding G qualification. A temporary substitution must stay within the authorized envelope, identify its limits and retirement condition, and remain experimental. It may expose a dependency or advance execution. Require faithful reconstruction and applicable authentic O/G, G/M and direct O/M evidence before claiming migrated correctness. Keep independent qualification separate.
 
-Dynamic shader translation during authentic execution and removal of the legacy runtime dependency follow their own demonstrated needs; neither is a prerequisite for unrelated work.
+Dynamic shader translation during authentic execution follows its own demonstrated need and is not a prerequisite for unrelated work.
 
 ### Mandatory reconstruction and differential procedure
 
@@ -281,9 +281,11 @@ The wrapper must remain thin.
 
 The architectural target is 29,500 maintained source LOC, including tests, as a complexity budget. The permanent operating ceiling is **51,490 maintained LOC including tests**, the baseline at `e251536e`. Zero net growth applies across all sessions and PRs, including adoption, launcher and trace work. Only measured savings fund permanent additions; redistribute justified savings across scientific implementation, enabling infrastructure and tests.
 
-The operator permits up to **500 LOC in aggregate temporary overlap** above that ceiling at intermediate checkpoints, for a permanent maximum of **51,990 LOC**. Overlap requires an identified replacement and retirement test, tracked peak and outstanding excess across checkpoints, sessions and PRs, and reconciliation on retirement, normally by session close. Outstanding overlap carries forward without renewal. No promotion or merge may occur above 51,490. Removing replaced code resolves the budget only; the 29,500 architectural target remains.
+The operator permits up to **500 LOC in aggregate temporary overlap** above that ceiling at intermediate checkpoints, for an **interim maximum of 51,990 LOC**. Overlap requires an identified replacement and retirement test, tracked peak and outstanding excess across checkpoints, sessions and PRs, and reconciliation on retirement, normally by session close. Outstanding overlap carries forward without renewal. No promotion or merge may occur above 51,490. Removing replaced code resolves the budget only; the 29,500 architectural target remains.
 
-Account separately for scientific production code, enabling infrastructure and tests. Count authored physical source lines once, including comments, blank lines, native headers, executable configuration, scripts, build definitions and test hosts. Exclude ordinary documentation, immutable evidence and inert fixture payloads. Do not hide executable code in documentation, generated files, data files, vendored project-specific code or external maintained scripts. Do not compress formatting, remove useful comments, weaken tests or sacrifice correctness to hit a number. Never evade the census through generated files, external scripts, reclassification or deleting useful comments.
+Ordinary authorized development experiments may verify an intermediate replacement within this overlap; experiments that change protected integration or the validator revision require the applicable separate authorization under §§8, 10 and 12. A discovered breach must be reported and corrected before further source growth. An interrupted or unreconciled checkpoint remains recoverable and available for authorized development verification. Requests for additional overlap identify measured or estimated peak LOC, outstanding overlap, the minimum additional amount needed and its retirement condition; seek specific approval before exceeding the interim maximum and continue other authorized work.
+
+Account separately for scientific production code, enabling infrastructure and tests. Count authored physical source lines once, including comments, blank lines, native headers, executable configuration, scripts, build definitions and test hosts. Exclude ordinary documentation, immutable evidence and inert fixture payloads. Do not hide executable code in documentation, generated files, data files, vendored project-specific code or external maintained scripts. Do not compress formatting, remove useful comments, weaken tests or sacrifice correctness to hit a number. Never evade the census through generated files, external scripts, reclassification or deleting useful comments. Corrections to census extension or responsibility filters reproduce baseline and candidate consistently, explain any difference and grant no additional capacity.
 
 The agent accounts for maintained source changes and reports gross additions, removals and net by responsibility against the previous checkpoint and cumulatively against baseline. Apply the reconciliation and census rules in [docs/budget.md](docs/budget.md#approved-source-allowance-and-reconciliation). DSH preserves changed work at checkpoints without enforcing a census hook or rejecting a recovery checkpoint on an uncertain count. No promotion or merge until verified at or below 51,490.
 
@@ -300,8 +302,8 @@ Obtain explicit operator approval before the affected action for:
 - A new maintained enabling subsystem.
 - A substantial new runtime dependency.
 - A new or significantly changed execution model.
-- Exceeding the approved source ceiling or any approved budget or envelope limit.
-- Changing host safeguards, admission authority, validator identity, verdict meaning, exactness or tolerance, or materially weakening a continuing claim.
+- Exceeding the approved source ceiling, interim maximum or any approved budget or envelope limit.
+- Changing host safeguards, admission authority, validator revision or identity, verdict meaning, exactness or tolerance, protected operational authority or protected acquisition or qualification observation boundaries, or materially weakening a continuing claim.
 - Any other change requiring approval under §10–§12 or §14–§15.
 
 The native `glslang` and `SPIRV-Cross` linkage with a runtime `flip_v_mask` has standing approval under this section; integrate it only as a demonstrated need permits. Promotion, merge and session extension remain separate operator decisions; continue independent authorized work while approval is pending.
@@ -448,7 +450,7 @@ Authentic live EU4 execution is an ordinary and expected scientific development 
 
 Unless the operator explicitly restricts the session, the agent must independently decide when these executions are scientifically useful. Do not request separate operator approval for individual live runs, repeated experiments, candidate rebuilds, changed scientific selectors, progression to another encountered capability or successive admitted candidate artifacts within the authorized envelope.
 
-This standing policy does not authorize starting an unrequested development session, bypassing executable admission, extending an expired session, changing trusted observation boundaries or weakening operational safeguards.
+This standing policy does not authorize starting an unrequested development session, bypassing executable admission, extending an expired session, changing protected operational safeguards or protected acquisition or qualification observation boundaries, or weakening independent verdict requirements.
 
 All live executions must use the existing admitted execution path, process ownership, display isolation, settings preservation, artifact admission, deadline and cleanup mechanisms. If the current infrastructure cannot perform an otherwise authorized live experiment, treat that as a concrete operational or scientific infrastructure limitation. Do not reinterpret it as a general requirement for the operator to authorize every live execution.
 
@@ -470,11 +472,15 @@ No new approval workflow, experiment-planning subsystem, launch counter, quota m
 
 The intended principle is scientifically economical live execution, not minimizing launches at the expense of correctness.
 
-### Permissions versus admission
+### Execution roles and authorization
 
-Autonomous decisions include when to launch EU4, which admitted configuration to execute, scientific selectors and observations, candidate rebuilds and corrections, whether another run is warranted, and which blocker to investigate next. Protected boundaries include pinned executable and observer identities, trusted validator and admission logic, artifact and resource confinement, display isolation and process ownership, session deadline and source budget, and scientific acceptance requirements.
+Three responsibilities are distinct; they do not require three software layers or duplicate implementations.
 
-Automatic per-run technical admission remains necessary. Manual per-run operator authorization does not. Do not conflate the two.
+- **Candidate scientific development** is autonomous within the authorized envelope. The agent may develop, modify, execute, consolidate, diagnose and checkpoint scientific tooling, including appropriate code under `tools/` and `validation/`, observation selectors, acquisition logic, instrumentation, comparisons, renderer code, tests and enabling tools. Label candidate diagnostics and retain provenance; candidate edits never change the approved checkout used for launch or acceptance. These changes remain subject to the current technical admission and checkpoint eligibility until the corresponding integration change is adopted.
+- **Protected operational ownership** is the minimal approved code protecting the host, user data, original executable and evidence, and controlling launch, artifact admission and provenance, lease, display and focus isolation, settings restoration, deadline, cancellation and owned-process cleanup. Candidate instrumentation may change within those bounds.
+- **Independent qualification** is controlled by the approved clean validator revision, which owns reference selection, comparison rules, acceptance criteria and verdict. Tool authorship confers no verdict authority.
+
+Autonomous decisions include when to launch EU4, which admitted configuration to execute, scientific selectors and observations, candidate rebuilds and corrections, whether another run is warranted, and which blocker to investigate next. Automatic per-run technical admission remains necessary; manual per-run operator authorization does not. Do not conflate authorization under this policy with technical admission under the currently running integration.
 
 ### Authorization envelope
 
@@ -482,9 +488,9 @@ One operator authorization establishes a bounded autonomous development session 
 
 Explicit operator approval remains required to:
 
-- change host safeguards, admission authority, validator revision or identity, observation boundaries, process ownership, launch or sandbox policy;
-- exceed the approved aggregate source budget or introduce a new maintained enabling subsystem, substantial runtime dependency, or new or significantly changed execution model;
-- change verdict meaning, exactness or tolerance, or materially weaken a continuing claim;
+- change host safeguards, admission authority, protected operational authority, protected acquisition or observation boundaries, process ownership, launch or sandbox policy, or evidence provenance or write controls;
+- exceed the approved aggregate source budget or any approved overlap limit, or introduce a new maintained enabling subsystem, substantial runtime dependency, or new or significantly changed execution model;
+- change the approved validator revision or identity, independent qualification observation boundaries, verdict meaning, exactness or tolerance, or materially weaken a continuing claim;
 - extend the authorized session beyond its recorded deadline;
 - perform actions outside the authorized migration mission;
 - promote or merge an accepted candidate under the existing integration policy.
