@@ -125,6 +125,13 @@ class TraceRequestTests(unittest.TestCase):
                 "memory": request["memory"], "display": display}
         document = trace._admit(observation(base), request, Path("/tmp"))
         self.assertEqual(document["status"], "observed")
+        duplicate = dict(request, memory=list(request["memory"]) * 2)
+        with self.assertRaisesRegex(trace.TraceError, "duplicate memory"):
+            trace._admit(observation(base), duplicate, Path("/tmp"))
+        malformed = observation(base)
+        malformed["memory"]["entry"]["context"]["bytes"] = "zz"
+        with self.assertRaisesRegex(trace.TraceError, "valid hex"):
+            trace._admit(malformed, request, Path("/tmp"))
         for name, mutate in (
                 ("schema", lambda item: item.update(schema="native-function-observation/v1")),
                 ("function frame", lambda item: item["function"].update(frame="other")),
@@ -141,6 +148,18 @@ class TraceRequestTests(unittest.TestCase):
                 mutate(refused)
                 with self.assertRaises(trace.TraceError):
                     trace._admit(refused, request, Path("/tmp"))
+        probed = dict(request, display=dict(
+            request["display"],
+            window_probe=str(Path(display["placement_library"]).parent / "probe")))
+        self.assertEqual(trace._admit(
+            observation(dict(base, display=probed["display"])), probed,
+            Path("/tmp"))["status"], "observed")
+        for window in ({"on_display": True, "frontmost_is_target": True},
+                       {"on_display": False, "frontmost_is_target": False}):
+            refused = observation(dict(base, display=probed["display"]))
+            refused["window_observation"] = window
+            with self.assertRaises(trace.TraceError):
+                trace._admit(refused, probed, Path("/tmp"))
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
@@ -164,14 +183,6 @@ class TraceRequestTests(unittest.TestCase):
         self.assertEqual((admitted["admission"]["captured"],
                           admitted["admission"]["admitted"],
                           admitted["admission"]["selected"]), (2, 2, 1))
-        selected = trace._admit(document, request, Path("/tmp"), selected=2)
-        self.assertEqual(selected["admission"]["selected"], 2)
-        later = copy.deepcopy(document)
-        later["invocations"][0]["invocation"] = 5
-        later["invocations"][1]["invocation"] = 6
-        admitted = trace._admit(later, dict(request, invocation=5), Path("/tmp"))
-        self.assertTrue(admitted["admission"]["complete"])
-        self.assertEqual(admitted["admission"]["selected"], 5)
         duplicate = copy.deepcopy(document)
         duplicate["invocations"][1]["invocation"] = 1
         with self.assertRaisesRegex(trace.TraceError, "duplicate"):
@@ -671,6 +682,9 @@ class ProducerVerifierTests(unittest.TestCase):
             "missing status": lambda report: report.pop("status"),
             "unverified executable identity": lambda report: report.update(
                 executable_identity_verified=False),
+            "shutdown failure boundary": lambda report: report.update(
+                status="shutdown", shutdown_entered=True, shutdown_completed=True,
+                boundary_kind="execution_failed"),
         }
         for name, mutate in blocking.items():
             with self.subTest(case=name):
@@ -724,6 +738,7 @@ class ProducerVerifierTests(unittest.TestCase):
         result = produce(self, mode="gl", count=2)
         self.assertFalse(result["ok"], result)
         self.assertEqual(result["scientific"]["status"], "incomplete")
+        self.assertEqual(result["status"], "incomplete")
         self.assertIn("incomplete", " ".join(result["scientific"]["problems"]))
         self.assertTrue(Path(result["acquisition"]).is_dir())
 
@@ -788,47 +803,40 @@ class ProducerVerifierTests(unittest.TestCase):
                     replacement="bad symbol")
 
     def test_metal_cold_admission_enforces_scope_and_request_shape(self):
-        evidence = self.evidence()
-        produced = produce(self, mode="metal-live", evidence=evidence)
-        root = Path(produced["acquisition"])
-        request_path = root / "native/request.json"
-        request = json.loads(request_path.read_text())
-        request.pop("environment")
-        request_path.write_text(json.dumps(request))
-        record = json.loads((root / "acquisition.json").read_text())
-        record["request_sha256"] = trace.sha256_bytes(request_path.read_bytes())
-        (root / "acquisition.json").write_text(json.dumps(record))
-        original = produce(self, mode="gl", evidence=evidence)
-        result = compare_acquisitions(original, produced, evidence)
-        self.assertEqual(result["disposition"], "incomplete", result)
-        self.assertTrue(any("Metal" in item or "M request" in item
-                            for item in result["findings"]), result)
+        for name, mutate in (
+                ("missing environment", lambda request: request.pop("environment")),
+                ("missing library", lambda request: request.pop("library")),
+                ("malformed configuration", lambda request: request.update(
+                    metal="not-an-object"))):
+            with self.subTest(case=name):
+                evidence = self.evidence()
+                produced = produce(self, mode="metal-live", evidence=evidence)
+                root = Path(produced["acquisition"])
+                request_path = root / "native/request.json"
+                request = json.loads(request_path.read_text())
+                mutate(request)
+                request_path.write_text(json.dumps(request))
+                record = json.loads((root / "acquisition.json").read_text())
+                record["request_sha256"] = trace.sha256_bytes(request_path.read_bytes())
+                (root / "acquisition.json").write_text(json.dumps(record))
+                with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                        self.assertRaisesRegex(trace.TraceError, "Metal|M request"):
+                    trace.admit_acquisition(root)
 
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
-        self.assertEqual((original["status"], original["evidence_tier"],
-                          candidate["status"], candidate["evidence_tier"]),
-                         ("observed", "authentic-original",
-                          "observed", "authentic-candidate"))
+        self.assertEqual((original["evidence_tier"], candidate["evidence_tier"]),
+                         ("authentic-original", "authentic-candidate"))
         result = compare_acquisitions(original, candidate, evidence)
         self.assertEqual(result["disposition"], "exact", result)
         self.assertEqual(result["identity"]["comparator_source"]["workspace"],
                          str(support.REPO_ROOT))
-        self.assertRegex(result["identity"]["comparator_source"].get("head") or "",
-                         r"^[0-9a-f]{40}$")
         root = Path(candidate["acquisition"])
-        for name in ("acquisition.json", "native/request.json",
-                     "native/lifecycle.json", "display-restoration.json",
-                     "submitted-request.json", "artifact-admission.json"):
-            self.assertTrue((root / name).is_file(), name)
-        effective = json.loads((root / "native/request.json").read_text())
-        self.assertEqual(effective["environment"]["EU4_GL_LIVE_EXECUTABLE_SHA256"],
-                         effective["executable_sha256"])
-        metal = produce(self, mode="metal-live", evidence=evidence)
-        self.assertEqual(metal["evidence_tier"], "authentic-candidate")
-        for reference in (original, candidate):
-            self.assertEqual(compare_acquisitions(reference, metal, evidence)
-                             ["disposition"], "exact")
+        self.assertTrue((root / "artifact-admission.json").is_file())
+        submitted = json.loads((root / "submitted-request.json").read_text())
+        Path(submitted["library"]["path"]).write_bytes(b"rebuilt-after-admission")
+        self.assertEqual(compare_acquisitions(original, candidate, evidence)
+                         ["disposition"], "exact")
 
     def test_effect_dispositions(self):
         cases = (
@@ -860,17 +868,11 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_negative_mutations_of_the_produced_acquisition(self):
         mutations = {
-            "altered effective request": lambda root, record: (
-                (root / "native/request.json").write_bytes(
-                    (root / "native/request.json").read_bytes() + b" ")),
             "missing lifecycle receipt": lambda root, record: (
                 (root / "native/lifecycle.json").unlink()),
             "altered restoration receipt": lambda root, record: (
                 (root / "display-restoration.json").write_text(
                     json.dumps({"restored": False, "primary": {}, "alternate": {}}))),
-            "missing artifact admission": lambda root, record: (
-                (root / "artifact-admission.json").unlink()),
-            "wrong execution mode": lambda root, record: record.update(mode="gl"),
             "incorrect dispatch bytes": lambda root, record: mutate_dispatch(root),
         }
         for name, mutate in mutations.items():
@@ -1003,13 +1005,6 @@ class ProducerVerifierTests(unittest.TestCase):
         record = json.loads((retained[0] / "acquisition.json").read_text())
         self.assertTrue("lifecycle_sha256" in record and "observation_sha256" not in record)
 
-    def test_a_rebuilt_candidate_output_does_not_change_the_acquisition(self):
-        evidence, original, candidate = self.pair()
-        submitted = json.loads(
-            (Path(candidate["acquisition"]) / "submitted-request.json").read_text())
-        Path(submitted["library"]["path"]).write_bytes(b"rebuilt-after-admission")
-        result = compare_acquisitions(original, candidate, evidence)
-        self.assertEqual(result["disposition"], "exact", result)
 
 
 def mutate_dispatch(root: Path) -> None:

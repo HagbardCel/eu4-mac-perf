@@ -13,12 +13,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import sys
-import time
 
 from tools import candidate as artifacts
 from tools import live_session
@@ -408,9 +406,7 @@ def _public_summary(report: dict, root: Path, mode: str,
     admitted = report.get("admitted")
     raw = report.get("observation") if isinstance(report.get("observation"), dict) else {}
     observed = admitted or raw
-    status = observed.get("status") if observed else "missing"
-    if report["scientific"].get("status") in FAILED_OUTCOMES + ("unestablished",):
-        status = report["scientific"]["status"]
+    status = report["scientific"].get("status") or "missing"
     result = {
         "ok": report["ok"], "mode": report.get("mode", mode), "status": status,
         "evidence_tier": observed.get("evidence_tier"),

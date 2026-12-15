@@ -79,7 +79,6 @@ _INTERFACE = re.compile(
     r"^\s*(uniform|layout|flat|centroid|smooth|noperspective|sampler\w*|"
     r"in|out|attribute|varying)\b")
 _FRAGMENT_COLOR = re.compile(r"\bgl_FragColor\b")
-_DERIVATIVE = re.compile(r"\b(?:dFdx|dFdy|fwidth)(?:Fine|Coarse)?\s*\(")
 _SPECIALIZED_DERIVATIVE = re.compile(
     r"\b(?:dFdx|dFdy|fwidth)(?:Fine|Coarse)\b")
 _BUILTIN = re.compile(r"\bgl_[A-Za-z_]\w*")
@@ -479,35 +478,6 @@ def _uniform_block(binding: int, block_name: str, members: list[tuple]) -> list[
         lines.append(f"    {prefix}{type_name} {name}{suffix};")
     lines.append("};")
     return lines
-
-def _read_call(code: str, open_paren: int) -> tuple[str, int]:
-    """Return a call's argument text and the index one past its closing paren."""
-    depth = 1
-    index = open_paren + 1
-    while index < len(code):
-        if code[index] == "(":
-            depth += 1
-        elif code[index] == ")":
-            depth -= 1
-            if depth == 0:
-                return code[open_paren + 1:index], index + 1
-        index += 1
-    raise TranslationError("unbalanced texture2D call in the fragment stage")
-
-def _split_arguments(arguments: str) -> list[str]:
-    result = []
-    depth = 0
-    start = 0
-    for index, character in enumerate(arguments):
-        if character == "(":
-            depth += 1
-        elif character == ")":
-            depth -= 1
-        elif character == "," and depth == 0:
-            result.append(arguments[start:index])
-            start = index + 1
-    result.append(arguments[start:])
-    return [item.strip() for item in result]
 
 def _simple_identifier(text: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z_]\w*", text))

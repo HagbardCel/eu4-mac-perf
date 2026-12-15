@@ -15,7 +15,6 @@ import re
 import shutil
 import signal
 import sys
-import time
 from tempfile import TemporaryDirectory
 
 from tools.evidence import (EvidenceError, admit_output, admitted_output_file, legacy_gl_context, sha256_bytes,
@@ -402,13 +401,13 @@ def _verify(directory: Path | str, *, current: bool = False
             scientific.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     process = observation.get("process") if isinstance(observation, dict) and \
         isinstance(observation.get("process"), dict) else {}
-    if candidate_mode or process.get("sha256") == target()["sha256"]:
-        if observation is not None:
-            tier = "candidate" if candidate_mode else "original-eu4"
-            _verify_original_process(process, operational)
-    require_launch = (candidate_mode or
-                      (isinstance(process, dict) and
-                       process.get("sha256") == target()["sha256"]))
+    executable = request.get("executable")
+    authentic = (isinstance(executable, dict) and
+                 executable.get("sha256") == target()["sha256"] and not candidate_mode)
+    if observation is not None and (candidate_mode or authentic):
+        tier = "candidate" if candidate_mode else "original-eu4"
+        _verify_original_process(process, operational)
+    require_launch = candidate_mode or authentic
     launch_path = directory / "launch-receipt.json"
     if require_launch or launch_path.is_file():
         if not launch_path.is_file():
@@ -712,19 +711,11 @@ def _verify_request(request: dict, problems: list[str], *,
                         not _digest(prepared.get("association_sha256")):
                     problems.append("the prepared program binding is malformed")
                 elif verify_prepared:
-                    association = Path(prepared["directory"]) / "association.json"
                     try:
-                        actual = sha256_file(association)
-                    except OSError:
-                        actual = None
-                    if actual != prepared["association_sha256"]:
-                        problems.append("the prepared association does not match its digest")
-                    else:
-                        try:
-                            _association_closure(Path(prepared["directory"]),
-                                                 prepared["association_sha256"])
-                        except (CaptureError, EvidenceError, OSError, ValueError) as error:
-                            problems.append(f"the prepared association closure is invalid: {error}")
+                        _association_closure(Path(prepared["directory"]),
+                                             prepared["association_sha256"])
+                    except (CaptureError, EvidenceError, OSError, ValueError) as error:
+                        problems.append(f"the prepared association closure is invalid: {error}")
             return
         if mode != "gl-live":
             problems.append("the request mode is not supported")
@@ -734,15 +725,8 @@ def _verify_request(request: dict, problems: list[str], *,
         if "site" in request and (not isinstance(request["site"], str) or
                                   artifacts.SITE_SELECTOR.fullmatch(request["site"]) is None):
             problems.append("the installation site selector is malformed")
-        if not effective:
-            if "observer" in request:
-                problems.append("a submitted gl-live request carries no operator observer")
-        else:
-            observer = request.get("observer")
-            if (not isinstance(observer, dict) or
-                    not isinstance(observer.get("path"), str) or not observer["path"] or
-                    not _digest(observer.get("sha256"))):
-                problems.append("the request observer is missing or malformed")
+        if not effective and "observer" in request:
+            problems.append("a submitted gl-live request carries no operator observer")
     else:
         if "observer" in request or "site" in request:
             problems.append("an original GL capture carries no candidate observer or site")

@@ -907,19 +907,6 @@ Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
                                "the checkpoint target is not the default target");
     }
-    if (adapter->report.checkpoint_reached) {
-        if (adapter->command == nil) return EU4_OK;
-        id<MTLCommandBuffer> pending = adapter->command;
-        adapter->command = nil;
-        [pending commit];
-        [pending waitUntilCompleted];
-        if (pending.status == MTLCommandBufferStatusError) {
-            adapter->report.terminal_failure = true;
-            return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
-                                   "the Metal command buffer failed");
-        }
-        return EU4_OK;
-    }
     char name[64];
     std::snprintf(name, sizeof name, "checkpoint-%s.bgra", label);
     char digest[65] = {0};
@@ -941,6 +928,21 @@ Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
     std::snprintf(adapter->report.checkpoint_image_sha256,
                   sizeof adapter->report.checkpoint_image_sha256, "%s", digest);
     return EU4_OK;
+}
+
+Eu4Status eu4_live_metal_commit_pending(Eu4LiveMetalAdapter *adapter,
+                                       char *reason, size_t reason_size) {
+    if (adapter == nullptr) return remember_reason(
+        EU4_INVALID_INPUT, reason, reason_size, "the Metal adapter is missing");
+    if (adapter->command == nil) return EU4_OK;
+    id<MTLCommandBuffer> pending = adapter->command;
+    adapter->command = nil;
+    [pending commit];
+    [pending waitUntilCompleted];
+    const Eu4Status status = metal_incremental_complete(
+        adapter->resources, pending, reason, reason_size);
+    if (status != EU4_OK) adapter->report.terminal_failure = true;
+    return status;
 }
 
 void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,

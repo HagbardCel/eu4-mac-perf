@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from tools import process
-from tools.evidence import EvidenceError, admit_output, admitted_output_file, sha256_bytes, sha256_file
+from tools.evidence import admit_output, admitted_output_file, sha256_bytes, sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET = REPO_ROOT / "docs/knowledge/target.json"
@@ -543,6 +543,8 @@ def metal_report_identity(report, pid: int | None, prepared: dict,
     """Why a parsed native report is not the identity-bound report, or None."""
     if not isinstance(report, dict):
         return "the native report is not an object"
+    if report.get("executable_identity_verified") is not True:
+        return "the native report does not verify executable identity"
     expected = (
         ("schema", "eu4-metal-live-report/v1"),
         ("request_sha256", config_sha256),
@@ -585,17 +587,16 @@ def metal_evidence_problems(report: dict) -> tuple[list[str], list[str]]:
             evidence.append(f"native Metal {key} is missing or malformed")
         elif value != 0:
             evidence.append(f"native Metal {key} is nonzero")
-    if report.get("executable_identity_verified") is not True:
-        evidence.append("native Metal executable identity was not verified")
     if report.get("terminal_failure") is not False:
         evidence.append("the native Metal report records a terminal failure")
     terminal: list[str] = []
     status, boundary = report.get("status"), report.get("boundary_kind")
     if status not in ("initialized", "stopped", "shutdown"):
         evidence.append(f"native Metal report status {status!r} is not an admitted observation state")
-    if status == "shutdown" and not (report.get("shutdown_entered") is True and
-                                     report.get("shutdown_completed") is True):
-        terminal.append("the native Metal shutdown state is incomplete")
+    if status == "shutdown" and (boundary is not None or not (
+            report.get("shutdown_entered") is True and
+            report.get("shutdown_completed") is True)):
+        terminal.append("the native Metal shutdown state is incomplete or names a boundary")
     if status == "initialized" and (boundary is not None or
                                     report.get("shutdown_entered") is True or
                                     report.get("shutdown_completed") is True):

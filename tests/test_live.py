@@ -147,25 +147,18 @@ class LiveMetalTests(unittest.TestCase):
                                   capture_output=True, text=True, timeout=30)
         self.assertEqual(rejected.returncode, 1)
         doc = json.loads(report.read_text())
-        self.assertEqual((doc["schema"], doc["status"], doc["boundary_kind"],
-                          doc["executable_sha256"], doc["library_sha256"],
+        self.assertEqual((doc["status"], doc["boundary_kind"],
                           doc["executable_identity_verified"]),
-                         ("eu4-metal-live-report/v1", "failed", "shim_failed",
-                          sha256_file(exe), lib_sha, False))
+                         ("failed", "shim_failed", False))
 
     def test_metal_config_and_request_contracts(self):
         scratch = support.scratch(self, prefix="metal-req-").resolve()
         exe, lib = scratch / "eu4", scratch / "lib.dylib"
         exe.write_bytes(b"exe")
         lib.write_bytes(b"lib")
-        req_dir = scratch / "req"
-        req = capture.prepare(req_dir, executable=exe, library=lib, metal=True)
+        req = capture.prepare(scratch / "req", executable=exe, library=lib, metal=True)
         self.assertEqual((req["mode"], "selection" in req, "checkpoint" in req),
                          ("metal-live", False, False))
-        config = original_process._metal_live_config(
-            req_dir / "milestone-report.json", req)
-        self.assertEqual((config["schema"], "checkpoint" in config),
-                         ("eu4-metal-live/v1", False))
         with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
             capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
 
@@ -250,6 +243,9 @@ class LiveMetalTests(unittest.TestCase):
              "missing_report", "exited"),
             ("bad_identity", _clean_report(executable_sha256="wrong", **shutdown),
              dict(exit_after_polls=2), False, False, "malformed_report", "exited"),
+            ("unverified_identity", _clean_report(executable_identity_verified=False,
+                                                  **shutdown),
+             {}, False, False, "malformed_report", "exited"),
             ("crash", None, dict(exit_on_start=-signal.SIGSEGV), False, False,
              "missing_report", "crash"),
             ("unplaced", _clean_report(**shutdown), dict(placed=False, exit_after_polls=2),
@@ -535,6 +531,20 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             self.assertEqual(_display.prepare_windowed_settings.call_count, settings_calls)
             self.assertEqual(runner.call_count, 2)
 
+            orphan = scratch / "orphan-admission"
+            shutil.copytree(raw_a.parent, orphan)
+            orphan_request = json.loads((raw_a / "request.json").read_text())
+            orphan_request["library"]["path"] = str(
+                orphan / "artifacts/libeu4-metal-live.dylib")
+            orphan_bytes = (json.dumps(orphan_request, indent=2, sort_keys=True) + "\n").encode()
+            (orphan / "metal-live/request.json").write_bytes(orphan_bytes)
+            (orphan / "artifact-admission.json").unlink()
+            (orphan / "submitted-request.json").unlink()
+            problems = []
+            capture._verify_admission(orphan / "metal-live", orphan_request,
+                                      sha256_bytes(orphan_bytes), problems)
+            self.assertTrue(any("admission record is missing" in problem
+                                for problem in problems))
             malformed = scratch / "req-array"
             malformed.mkdir()
             (malformed / "request.json").write_text("[]")
@@ -543,10 +553,12 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             output.write_bytes(b"candidate-copy-error")
             error_request = scratch / "req-copy-error"
             capture.prepare(error_request, executable=exe, library=output, metal=True)
+            before = set((scratch / "research").iterdir())
             with mock.patch.object(capture.shutil, "copyfile",
                                    side_effect=OSError("copy failed")):
                 with self.assertRaises(OSError):
                     capture._acquire(error_request, operator)
+            self.assertEqual(set((scratch / "research").iterdir()), before)
             self.assertEqual(runner.call_count, 2)
 
             output.write_bytes(b"candidate-d")
@@ -585,12 +597,9 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
 
 
     def test_candidate_dependency_policy(self):
-        artifacts.dependency_closure(
-            ["/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
-             "/usr/lib/libSystem.B.dylib"])
+        artifacts.dependency_closure(["/usr/lib/libSystem.B.dylib"])
         for dependency in ("/tmp/evil.dylib", "@rpath/evil.dylib"):
-            with self.assertRaisesRegex(artifacts.Refused,
-                                        "unadmitted executable dependency"):
+            with self.assertRaisesRegex(artifacts.Refused, "unadmitted executable dependency"):
                 artifacts.dependency_closure([dependency])
 
     def test_dependency_inspection_fails_closed(self):

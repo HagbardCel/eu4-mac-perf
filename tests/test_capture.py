@@ -86,10 +86,38 @@ class CaptureTests(unittest.TestCase):
         report["submissions"] = "malformed"
         report["process"]["sha256"] = capture.target()["sha256"]
         (broken / "observation.json").write_text(json.dumps(report))
+        request = json.loads((broken / "request.json").read_text())
+        request["executable"]["sha256"] = capture.target()["sha256"]
+        (broken / "request.json").write_text(json.dumps(request))
         (broken / "launch-receipt.json").unlink(missing_ok=True)
         verdict = capture.verify(broken)
         self.assertFalse(verdict["operational"]["ok"], verdict)
         self.assertIn("launch receipt is missing", " ".join(verdict["operational"]["problems"]))
+        absent = support.scratch(self) / "absent-records"
+        shutil.copytree(directory, absent)
+        request = json.loads((absent / "request.json").read_text())
+        request["executable"]["sha256"] = capture.target()["sha256"]
+        (absent / "request.json").write_text(json.dumps(request))
+        for name in ("observation.json", "launch-receipt.json", "display-restoration.json"):
+            (absent / name).unlink(missing_ok=True)
+        verdict = capture.verify(absent)
+        self.assertFalse(verdict["operational"]["ok"], verdict)
+        self.assertIn("launch receipt is missing", " ".join(verdict["operational"]["problems"]))
+        self.assertTrue(any("observation is missing" in problem
+                            for problem in verdict["scientific"]["problems"]), verdict)
+        for field, value in (("count", 3.9), ("first", False), ("count", 2**32 + 3),
+                             ("extra", 1)):
+            with self.subTest(field=field, value=value):
+                staged = self.prepare()
+                path = staged / "request.json"
+                request = json.loads(path.read_text())
+                request["selection"][field] = value
+                path.write_text(json.dumps(request))
+                injected = self.render(
+                    environment=capture.runtime_environment(staged))
+                self.assertFalse((staged / "observation.json").exists())
+                self.assertEqual((injected / "final.bgra").read_bytes(),
+                                 (plain / "final.bgra").read_bytes())
 
     def test_continuous_indexed_mutation_and_clear(self):
         directory = self.prepare(mode=4, count=3, submissions=3, max_operations=5)

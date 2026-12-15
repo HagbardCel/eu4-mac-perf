@@ -1439,11 +1439,22 @@ void control_first_engine_clear_checkpoint() {
             check(eu4_live_metal_lookup_buffer(adapter, buffer) == 0u,
                   c, "canonical Metal buffer index 0 was not admitted");
         }
+        NSString *first_path = [@(out_dir) stringByAppendingPathComponent:@"checkpoint-clear.bgra"];
+        NSData *saved = [NSData dataWithContentsOfFile:first_path];
+        NSData *sentinel = [@"sentinel" dataUsingEncoding:NSUTF8StringEncoding];
+        check(saved != nil && [sentinel writeToFile:first_path atomically:YES],
+              c, "cannot stage the first-clear image control");
+        reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
+            master, 7u, nullptr);
+        NSData *after = [NSData dataWithContentsOfFile:first_path];
+        check(after != nil && [after isEqualToData:sentinel], c,
+              "a second clear overwrote the retained first-clear image");
+        [saved writeToFile:first_path atomically:YES];
         reinterpret_cast<void (*)(void)>(next_guard->wrapper)();
     });
     check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
               [report[@"checkpoint_reached"] boolValue] &&
-              [report[@"ops_executed"] longLongValue] == 1 &&
+              [report[@"ops_executed"] longLongValue] == 2 &&
               [report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
               [report[@"boundary"] isEqual:@"_GfxSetPrimitiveType"],
           c, "the clear did not continue to the next guarded boundary with ordered ops");

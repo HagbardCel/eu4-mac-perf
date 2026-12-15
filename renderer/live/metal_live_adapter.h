@@ -150,6 +150,7 @@ Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
                                              uint32_t target_index,
                                              const char *label, char *reason,
                                              size_t reason_size);
+Eu4Status eu4_live_metal_commit_pending(Eu4LiveMetalAdapter *a, char *r, size_t n);
 void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
                                Eu4LiveMetalReport *out);
 
