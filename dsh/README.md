@@ -490,7 +490,20 @@ secondary recording error cannot hide the original failure. A pre-submission
 expiry records no goal. Credentials, authenticated URLs, raw environments and
 transcript copies are excluded; native history remains the detailed record.
 
-At expiry or after an operator
+An ordinary `turn/end` settles the round and flushes the pending checkpoint
+before another round can be admitted. A native goal `complete` or `block`
+disarms continuation and closes admission immediately; for a model-initiated
+terminal update, the same owner turn may still enter only the native text
+wrap-up step while all further tools and rounds are refused. An external pause
+cancels the active turn, an in-turn pause only disarms continuation, and a
+`clear` closes admission permanently. Completion, pause and clearance retain
+their terminal launch disposition; a new goal or resume cannot reopen it. An
+expiry or cancellation cancels even a permitted wrap-up step after an earlier
+terminal stop. Settlement starts without waiting for a model response, and a
+flush joins both the round settlement and any in-flight checkpoint. If
+settlement is uncertain or the checkpoint fails, work stays uncommitted or
+unconfirmed and admission remains closed; native persistence runs independently
+of worker and Git success. At expiry or after an operator
 cancellation the integration closes admission, disarms native continuation,
 cancels the active round, aborts registered workers (including the current
 round's scientific invocations) and waits for observable process-group
@@ -559,6 +572,27 @@ git -C <workspace> status
 git -C <workspace> log --oneline -10
 git -C <workspace> diff
 ```
+
+Native DSH history is the primary behavioral record for every session and is
+retained outside Git under `$DSH_HOME/sessions/`; in DSH `0.2.2-rc.5` the event
+stream is `<encoded-workspace>/<session-id>/session.v4.jsonl.zstd`. Reopen it
+with native DSH inspection or export (Markdown and headless JSON omit detail)
+after ordinary completion, expiry, cancellation or recoverable abnormal exit,
+without resuming work. Record the last recoverable event and any missing tail.
+Correlate session and goal identity, objective revision, starting SHA, deadline
+and live authority with the sanitized launch record; match messages and
+`tool/call`/`tool/result` pairs by ID and time; link automatic rounds, candidate
+checkpoints, acquisition IDs, artifacts, receipts and uncommitted changes to
+each claim. Missing core events make the trace incomplete, a broken checkpoint
+link precludes attributing effort to that change and missing receipts leave
+scientific claims unsupported. Preserve exposed decision summaries, token usage
+and cost when available without inferring hidden reasoning or binary provenance.
+Keep raw logs, transcripts and exports sensitive and outside the repository,
+exclude secrets and reference large payloads in place. Report actual HEAD,
+remaining edits, worker and game state, restoration and the last durable event
+from surviving records; a model response before settlement cannot certify the
+final commit, and a successful history write or vanished server cannot prove
+worker exit.
 
 Inspect prior workers and retained changes, then start a fresh bounded session.
 Reconnecting to an existing session is not a new authorisation window.

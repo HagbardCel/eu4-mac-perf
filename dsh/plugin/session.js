@@ -177,14 +177,24 @@ export function createSession(ctx, config) {
     renameSync(temporary, recordPath)
   }
   let owner, claimant, admittedTurn, pending, writing, stopped = false, shutdown, round
-  let lastSettled = head
+  let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
     ? new Error('the EU4 session requires a bound initial commit and deadline') : undefined
 
-  const expired = () => stopped || performance.now() >= expires || Date.now() >= Number(deadline) * 1000
+  const timeExpired = () => performance.now() >= expires || Date.now() >= Number(deadline) * 1000
+  const expired = () => stopped || timeExpired()
   const owns = agent => Boolean(owner && agent && agent.session === owner.session)
   const admitted = () => !expired() && admittedTurn !== undefined && pending === undefined
     && !writing && !failure && !stopController.signal.aborted
+  const nativeWrapup = messages => Array.isArray(messages) && messages.length === 1
+    && messages[0]?.role === 'user' && messages[0]?.source?.kind === 'tool-goal'
+    && messages[0].source.form === 'notice'
+    && typeof messages[0].source.summary === 'string'
+    && messages[0].content?.length === 1 && messages[0].content[0]?.type === 'text'
+    && typeof messages[0].content[0].text === 'string'
+    && /^<(?:goal_complete|goal_blocked)>\n/.test(messages[0].content[0].text)
+  const wrapupStep = (agent, turn, messages) => wrapup && !failure && !timeExpired()
+    && owns(agent) && admittedTurn === turn && nativeWrapup(messages)
   const activeJobs = () => ctx.get('jobs').list(owner.session.id)
     .filter(job => job.finishedAt === undefined)
 
@@ -223,7 +233,7 @@ export function createSession(ctx, config) {
   async function flush(session) {
     if (session !== owner?.session || pending === undefined) return
     if (failure) throw failure
-    if (writing) return writing
+    if (writing) { await shutdown; return writing }
     const turn = pending
     let stage = 'settlement-failed'
     writing = (async () => {
@@ -234,6 +244,8 @@ export function createSession(ctx, config) {
       const settled = await checkpoint(config, `round ${turn}`, lastSettled)
       updateLaunch({ settled })
       lastSettled = settled
+      await shutdown
+      await settleRound(round)
       pending = undefined; round = undefined
       ctx.logger.info(`candidate checkpoint ${lastSettled}`)
     })().catch(error => {
@@ -245,17 +257,24 @@ export function createSession(ctx, config) {
   }
 
   function stop(cancelTurn, reason = 'cancelled') {
-    if (stopped) return shutdown
-    stopped = true
-    stopController.abort()
-    try { updateLaunch({ disposition: reason }) } catch (error) { ctx.logger.error(error) }
-    try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
-    if (!owner) return
-    shutdown = (async () => {
-      ctx.goals.disarm(owner)
-      if (cancelTurn) owner.cancel({ kind: 'user' })
-      await settleRound(round)
-    })()
+    if (!stopped) {
+      stopped = true
+      if (reason !== 'completed' && reason !== 'blocked') wrapup = false
+      stopController.abort()
+      try { updateLaunch({ disposition: reason }) } catch (error) { ctx.logger.error(error) }
+      try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
+      if (owner) shutdown = (async () => {
+        try { ctx.goals.disarm(owner) } catch (error) { ctx.logger.error(error) }
+        await settleRound(round)
+      })()
+    }
+    if (cancelTurn) {
+      wrapup = false
+      if (owner && !cancelRequested) {
+        cancelRequested = true
+        try { owner.cancel({ kind: 'user' }) } catch (error) { ctx.logger.error(error) }
+      }
+    }
     return shutdown
   }
 
@@ -270,8 +289,8 @@ export function createSession(ctx, config) {
   ctx.effect(() => {
     const timer = setTimeout(() => {
       void (async () => {
+        try { await stop(true, 'expired') } catch (error) { ctx.logger.error(error) }
         try {
-          await stop(true, 'expired')
           if (owner?.status === 'idle') await ctx.sessions.flush(owner.session)
         } catch (error) { ctx.logger.error(error) }
       })()
@@ -282,13 +301,27 @@ export function createSession(ctx, config) {
   ctx.on('session/flush', flush)
   ctx.on('goal/changed', ({ agent, change }) => {
     if (!owns(agent)) return
-    const pause = change.operation === 'pause' && ctx.agents.currentInitiator() !== agent
-    try { if (!expired() && !failure) updateLaunch({ goal: goalOf(agent) }) }
-    catch (error) {
+    const inTurn = ctx.agents.currentInitiator() === agent
+    const pause = change.operation === 'pause' && !inTurn
+    const terminal = ['complete', 'block', 'clear'].includes(change.operation)
+    const matches = !trackedGoal || change.ref?.id === trackedGoal.id
+    try {
+      if (!expired() && !failure) updateLaunch({ goal: goalOf(agent) })
+      const current = goalOf(agent)
+      if (current) trackedGoal = current
+    } catch (error) {
       failure ??= error; ctx.logger.error(error)
-      if (!pause) void stop(false, 'launch-record-failed').catch(error => ctx.logger.error(error))
+      if (terminal && matches) { void stop(false, 'launch-record-failed').catch(error => ctx.logger.error(error)); return }
+      if (!pause) { void stop(false, 'launch-record-failed').catch(error => ctx.logger.error(error)); return }
     }
-    if (pause) Promise.resolve(stop(true, 'paused')).catch(error => ctx.logger.error(error))
+    if (terminal && matches) {
+      const reason = change.operation === 'complete' ? 'completed' : change.operation === 'block' ? 'blocked' : 'cleared'
+      if (change.operation !== 'clear' && inTurn && !stopped && !failure) wrapup = true
+      void Promise.resolve(stop(change.operation === 'clear' || !inTurn, reason))
+        .catch(error => ctx.logger.error(error))
+      return
+    }
+    if (pause) void Promise.resolve(stop(true, 'paused')).catch(error => ctx.logger.error(error))
   })
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end' || !owner || session !== owner.session) return
@@ -300,21 +333,23 @@ export function createSession(ctx, config) {
     if (status === 'idle' && owns(agent) && pending !== undefined)
       void ctx.sessions.flush(agent.session).catch(error => ctx.logger.error(error))
   })
-  ctx.on('agent/pre-step', async ({ agent, turn }, next) => {
-    if (expired() || failure || agent.session.header.cwd !== workspace
+  ctx.on('agent/pre-step', async ({ agent, turn, messages }, next) => {
+    const wrapping = wrapupStep(agent, turn, messages)
+    if ((expired() && !wrapping) || failure || agent.session.header.cwd !== workspace
         || (owner ? !owns(agent) : claimant && claimant !== agent)) return { kind: 'reject' }
     if (!owner && agent.session.snapshotEvents().some(event => event.type === 'user/message')) return { kind: 'reject' }
     if (!owner) claimant = agent
     try {
       try { if (pending !== undefined) await ctx.sessions.flush(agent.session) } catch { return { kind: 'reject' } }
-      if (expired()) return { kind: 'reject' }
+      if ((expired() && !wrapupStep(agent, turn, messages)) || failure) return { kind: 'reject' }
       const decision = await next()
-      if (decision.kind === 'reject' || expired() || failure) return { kind: 'reject' }
+      if (decision.kind === 'reject' || (expired() && !wrapupStep(agent, turn, messages)) || failure) return { kind: 'reject' }
       if (!owner) {
         if (claimant !== agent) return { kind: 'reject' }
         try { updateLaunch({ session: String(agent.session.id), disposition: 'open', goal: goalOf(agent) }) }
         catch (error) { failure ??= error; ctx.goals.disarm(agent); stop(false, 'launch-record-failed'); return { kind: 'reject' } }
         owner = agent
+        trackedGoal = goalOf(agent)
       } else if (!owns(agent)) return { kind: 'reject' }
       if (decision.kind === 'enter' && admittedTurn !== turn) {
         round = { stop: new AbortController(), exited: Promise.resolve(true) }; admittedTurn = turn
