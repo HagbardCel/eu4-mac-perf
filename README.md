@@ -137,45 +137,50 @@ candidate. A development `--self-test` never produces an aggregate pass.
 
 ## Static research
 
-`python3.14 -m tools.research` answers one read-only query at a time against the
-persistent Ghidra project for the pinned executable. It never launches EU4,
-modifies the executable or re-analyses the program.
+`python3.14 -m tools.research` is the canonical retrieval-first static research
+interface over the retained indexed EU4 corpus. Routine queries use SQLite and
+FTS5 only; they require neither Ghidra nor Java, never launch EU4 and never
+modify, copy or rebuild the corpus. The corpus directory defaults to
+`$EU4_EVIDENCE_ROOT/original/static-research/`; `EU4_RESEARCH_CORPUS` selects
+another retained export directory explicitly. Both `index.sqlite` and
+`provenance.json` must be present and agree with the pinned
+[docs/knowledge/target.json](docs/knowledge/target.json).
 
 ```
-export GHIDRA_INSTALL=/path/to/ghidra
-python3.14 -m tools.research resolve _GfxDraw
-python3.14 -m tools.research function _GfxDraw
-python3.14 -m tools.research decompile _GfxSetConstantBuffer --limit 4000
-python3.14 -m tools.research disassemble 0x15ec36a --offset 10 --limit 5
-python3.14 -m tools.research callers _GfxDraw
-python3.14 -m tools.research xrefs 0x15ec36a
-python3.14 -m tools.research address 0x15ec36a
-python3.14 -m tools.research pcode 0x15ec36a
+python3.14 -m tools.research resolve _GfxSetConstantBuffer
+python3.14 -m tools.research search_text '"glBindFramebuffer"'
+python3.14 -m tools.research function 0x15ec36a
+python3.14 -m tools.research decompile 0x15ec36a --limit 4000
+python3.14 -m tools.research callers _GfxSetConstantBuffer
+python3.14 -m tools.research callees 0x15e8ea0
 ```
 
-Targets are exact symbol names or RVAs into the pinned
-[docs/knowledge/target.json](docs/knowledge/target.json). `address`, `xrefs` and
-`pcode` require an RVA; the other operations accept a symbol or a function entry
-RVA. For `decompile`, `--offset` and `--limit` are Unicode character offsets
-into the pseudocode; every other paginated operation pages its result list.
-Collections default to 100 rows and allow at most 256; decompilation defaults to
-8,000 characters and allows at most 16,384. A response above 256 KiB is refused
-with a request for a smaller page, and an offset beyond the result set is a
-precise diagnostic. `resolve` is the only operation that enumerates candidate
-functions. Other function operations require exactly one match: none returns
-`absent`, several returns `ambiguous` with `match_count` and no operation
-payload. Resolve the exact RVA and repeat the query. The 256 KiB ceiling applies
-to the raw Java response consumed by Python; stdout and retained pretty-printed
-JSON may differ in size. Project metadata defaults to
-`$EU4_EVIDENCE_ROOT/original/ghidra_project.json`; `--project-metadata` reuses
-another recording. Admitted static observations carry the verified
-imported-program identity, Ghidra version, normalized query and metadata-byte
-digest. Infrastructure failures retain the available request provenance without
-claiming a verified observation. `--out <fresh-dir>` admits
-a fresh directory through `tools.evidence.admit_output()` and writes one
-`query.json` with exclusive creation; an existing artifact is never overwritten.
-Exploratory queries need no artifact. Provenance and limitations are in
-[docs/evidence.md](docs/evidence.md).
+`resolve` accepts an exact mangled or demangled symbol or a function-entry RVA
+and returns exact matches before literal partial-name matches. Partial matches
+are reported as unverified candidates (`match: "partial"`), never as an exact
+identity. `search_text` takes an FTS5 query over the retained pseudocode;
+default tokenization is case-insensitive `unicode61`, so punctuation,
+underscores, `0x` literals and substrings do not behave like literal code
+search. Use quoted phrases, `AND`/`OR`/`NOT` or prefix terms where
+appropriate; malformed expressions return an `invalid` result with guidance.
+`function`, `decompile`, `callers` and `callees` require one exact symbol or
+function-entry RVA; several exact matches return `ambiguous` with `match_count`,
+and none returns `absent`. `callers` and `callees` return individual callsite
+edges with recorded resolution, external and ultimate-external symbols.
+
+`decompile` returns the retained pseudocode body for `--offset`/`--limit`
+Unicode character ranges (default 8,000, maximum 16,384). Collection operations
+return at most 256 rows (default 100; `resolve` and `search_text` default 20)
+and report `next_offset` for continuation. Each response carries the verified
+corpus identity and `evidence_tier: "static-analysis"`; status distinguishes
+`present`, `absent`, `ambiguous`, `not_decompiled`, `invalid`, `unavailable`
+and `identity_mismatch`. `--out <fresh-dir>` admits a fresh directory through
+`tools.evidence.admit_output()` and writes one `query.json` with exclusive
+creation; an exploratory query needs no artifact. Routine retrieval is not
+Ghidra emulation: `tools.emulate` and the supplementary
+`tools.function_differential` path retain the bounded Ghidra emulator and
+exact function-body scope check. Provenance, adopted coverage and limitations
+are in [docs/evidence.md](docs/evidence.md).
 
 ## Native DSH session
 

@@ -10,7 +10,9 @@ import ghidra.app.emulator.MemoryAccessFilter;
 import ghidra.app.script.GhidraScript;
 import ghidra.framework.Application;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.address.AddressRange;
 import ghidra.program.model.address.AddressSpace;
+import ghidra.program.model.listing.Function;
 import ghidra.program.model.mem.MemoryBlock;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -118,9 +120,17 @@ public class EmulateFunction extends GhidraScript {
         imageBase = currentProgram.getImageBase().getOffset();
         JsonObject out = identity();
         try {
-            JsonObject result = emulate(request);
-            out.addProperty("status", result.get("status").getAsString());
-            out.add("result", result);
+            if ("function_body".equals(request.has("op")
+                    ? request.get("op").getAsString() : "")) {
+                JsonObject result = functionBody(request);
+                out.addProperty("status", result.get("status").getAsString());
+                if (result.has("result")) out.add("result", result.get("result"));
+                if (result.has("detail")) out.addProperty("detail", result.get("detail").getAsString());
+            } else {
+                JsonObject result = emulate(request);
+                out.addProperty("status", result.get("status").getAsString());
+                out.add("result", result);
+            }
         } catch (IllegalArgumentException exception) {
             out.addProperty("status", "invalid_request");
             out.addProperty("detail", exception.getMessage());
@@ -136,6 +146,26 @@ public class EmulateFunction extends GhidraScript {
                 "image_base", imageBase,
                 "executable_sha256", currentProgram.getExecutableSHA256(),
                 "ghidra_version", Application.getApplicationVersion());
+    }
+
+    private JsonObject functionBody(JsonObject request) {
+        try {
+            Address entry = toAddr(imageBase + rva(request, "entry_rva"));
+            Function function = currentProgram.getFunctionManager().getFunctionAt(entry);
+            if (function == null) return obj("status", "absent");
+            JsonArray body = new JsonArray();
+            for (AddressRange range : function.getBody()) {
+                body.add(obj("start_rva", hex(range.getMinAddress().getOffset() - imageBase),
+                        "end_rva", hex(range.getMaxAddress().getOffset() + 1 - imageBase)));
+            }
+            return obj("status", "present", "result", obj(
+                    "name", function.getName(),
+                    "entry_rva", hex(function.getEntryPoint().getOffset() - imageBase),
+                    "body", body));
+        } catch (Exception exception) {
+            return obj("status", "unavailable", "detail", exception.getMessage() == null
+                    ? exception.getClass().getSimpleName() : exception.getMessage());
+        }
     }
 
     private JsonObject emulate(JsonObject request) throws Exception {

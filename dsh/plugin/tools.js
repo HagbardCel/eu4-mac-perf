@@ -11,9 +11,9 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { confined } from './session.js'
 
 const ENVIRONMENT = new Set(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM',
-  'JAVA_HOME', 'GHIDRA_INSTALL'])
-const OPERATIONS = ['resolve', 'function', 'decompile', 'disassemble', 'callers',
-  'callees', 'address', 'xrefs', 'pcode']
+  'JAVA_HOME', 'GHIDRA_INSTALL', 'EU4_RESEARCH_CORPUS'])
+const OPERATIONS = ['resolve', 'search_text', 'function', 'decompile', 'callers',
+  'callees']
 
 const required = (value, name) => {
   if (typeof value !== 'string' || !value || value.includes('\0')) {
@@ -102,19 +102,26 @@ function strings(value, name) {
 const DEFINITIONS = [
   {
     name: 'eu4_research',
-    description: 'One read-only static query against the pinned EU4 Ghidra project. Result '
-      + 'status distinguishes present, absent, ambiguous, unmapped, unavailable and timeout. '
-      + 'Write disposable output under .build/diagnostics/ or .build/experiments/.',
+    description: 'Search and retrieve retained static reverse-engineering information for the '
+      + 'pinned original EU4 executable. Resolve function names and RVAs, search the full '
+      + 'decompiled corpus, retrieve pseudocode and inspect incoming/outgoing call relationships. '
+      + 'Uses an indexed read-only corpus; no Ghidra launch is required. Results are '
+      + 'static-analysis evidence, not verified native behavior. Write disposable output under '
+      + '.build/diagnostics/ or .build/experiments/.',
     parameters: {
-      operation: { type: 'string', enum: OPERATIONS, required: true },
-      target: { type: 'string', required: true, description: 'Symbol name or 0x-prefixed RVA.' },
-      offset: { type: 'integer' }, limit: { type: 'integer' },
-      timeout: { type: 'number' }, out: { type: 'string' },
+      operation: { type: 'string', enum: OPERATIONS, required: true,
+        description: 'resolve/function/callers/callees: exact symbol or 0x RVA; '
+          + 'decompile: exact symbol or 0x RVA; search_text: FTS5 query over pseudocode.' },
+      target: { type: 'string', required: true,
+        description: 'Exact symbol, 0x-prefixed function-entry RVA, or FTS5 search expression.' },
+      offset: { type: 'integer', description: 'Zero-based page offset or pseudocode character offset.' },
+      limit: { type: 'integer', description: 'Page rows (or pseudocode characters for decompile).' },
+      out: { type: 'string', description: 'Fresh candidate-relative directory for retained result JSON.' },
     },
     module: 'tools.research',
     argv: (args, config) => {
       const argv = [present(args.operation, 'operation'), required(args.target, 'target')]
-      for (const key of ['offset', 'limit', 'timeout'])
+      for (const key of ['offset', 'limit'])
         if (args[key] !== undefined) argv.push(`--${key}`, String(args[key]))
       if (args.out !== undefined) argv.push('--out', candidate(args.out, 'out', config))
       return argv

@@ -218,11 +218,57 @@ a refusal without a usable result. Exit status never establishes correctness.
 Direct disposable diagnostic outputs belong under ignored `.build/diagnostics/`
 or `.build/experiments/`; durable acquisitions stay under the evidence root.
 
+`eu4_research` is the canonical retrieval-first static research interface. It
+reads the retained indexed EU4 corpus only; routine research needs neither
+`JAVA_HOME` nor `GHIDRA_INSTALL`, and never launches Ghidra, copies the corpus,
+rebuilds the index or writes the database. The corpus directory is
+`EU4_RESEARCH_CORPUS` when set (an absolute retained export directory holding
+`index.sqlite` and `provenance.json`), otherwise
+`$EU4_EVIDENCE_ROOT/original/static-research/`. The operator sets the variable
+before launching; the launcher passes it through the bound environment to
+confined candidate execution. The model cannot choose a database path,
+executable identity or export revision.
+
+Operations are `resolve`, `search_text`, `function`, `decompile`, `callers` and
+`callees`. `resolve` accepts an exact symbol or 0x-prefixed function-entry RVA
+and returns exact matches before partial candidates; partial matches are
+explicitly marked and are not verified identities. `search_text` queries the
+FTS5 pseudocode index; `function` returns compact metadata; `decompile` returns
+pseudocode; `callers` and `callees` return individual callsite edges with
+resolution and external/ultimate-external symbols. Representative calls:
+
+```json
+{"operation": "resolve", "target": "_GfxSetConstantBuffer"}
+{"operation": "search_text", "target": "\"glBindFramebuffer\"", "limit": 20}
+{"operation": "function", "target": "0x15ec36a"}
+{"operation": "decompile", "target": "0x15ec36a", "offset": 0, "limit": 8000}
+{"operation": "callers", "target": "_GfxSetConstantBuffer", "limit": 30}
+{"operation": "callees", "target": "0x15e8ea0", "limit": 50}
+```
+
+Collection operations return at most 256 rows (default 100; `resolve` and
+`search_text` default 20) and supply `next_offset` for stable continuation;
+`decompile` pages Unicode characters (default 8,000, maximum 16,384) using
+`offset` and `limit`. Responses carry the verified corpus identity and
+`evidence_tier: "static-analysis"`; status distinguishes `present`, `absent`,
+`ambiguous`, `not_decompiled`, `invalid`, `unavailable` and
+`identity_mismatch`. FTS5 syntax supports quoted phrases, `AND`/`OR`/`NOT` and
+prefix `*`; its default `unicode61` tokenizer is case-insensitive and treats
+punctuation and underscores as separators, so code punctuation, hexadecimal
+literals and substrings are not literal matches. Malformed FTS expressions
+return a concise `invalid` result. Retrieval covers the retained decompilation
+and call-edge export (including its failed decompilations, absent thunks,
+unresolved indirect calls and historical qualification limits in
+[docs/evidence.md](../docs/evidence.md#static-reverse-engineering-corpus));
+it is a static-analysis lead, not verified native behavior.
+
 `eu4_emulate` runs one bounded emulated-original function experiment through the
 pinned Ghidra project. It requires `GHIDRA_INSTALL` and `JAVA_HOME` in the bound
 environment; the request describes the instruction window, initial registers
 and explicit memory regions with access modes, and the result is
-emulated-original evidence.
+emulated-original evidence. Ghidra is also used by the supplementary function
+differential's exact function-body scope check; neither is part of routine
+indexed retrieval.
 
 `eu4_inspect` summarizes a workload, operation, resource or program from declared
 metadata without reading payloads; with no input it enumerates admitted evidence.

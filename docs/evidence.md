@@ -288,45 +288,122 @@ SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`):
   including intermediate `after-refusal.bgra` `2239f51e…` and final
   `result.bgra` `c95f07c8…`).
 
-## Static-research provenance
+## Static reverse-engineering corpus
 
-The pinned executable's Ghidra project is an external research dependency. Its
-recording defaults to `$EU4_EVIDENCE_ROOT/original/ghidra_project.json`;
-`python3.14 -m tools.research --project-metadata <path>` selects another
-recording, such as existing historical metadata. The metadata names
-`project_dir`, `project_name`, `program_name` and `image_base`, and must agree
-with [knowledge/target.json](knowledge/target.json). The project directory and
-its `.gpr`/`.rep` members must already exist; they are never copied into the
-repository or the evidence root.
+The pinned executable's historical Ghidra export is an immutable external
+research corpus. Routine static research reads its SQLite/FTS5 index through
+the canonical `eu4_research` / `tools.research` interface and requires neither
+Ghidra nor Java. The corpus is not copied into candidate worktrees. Its one
+authoritative binding is the absolute retained export directory named by
+`EU4_RESEARCH_CORPUS`; when that variable is absent the interface reads
+`$EU4_EVIDENCE_ROOT/original/static-research/`. The directory must contain
+`index.sqlite` and `provenance.json`. On the authoring host the adopted corpus
+is the existing historical export at
+`.local/eu4/b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d/exports/auto-v1-20261013/`
+(bound through `EU4_RESEARCH_CORPUS`, not copied). The model cannot select a
+database path, executable identity or export revision.
 
-A query opens that project with `-noanalysis -readOnly` and reports the program
-name, image base, executable SHA-256 and Ghidra version. Its `evidence_tier` is
-`static-analysis`. Every admitted response also carries the normalized query,
-the requested offset and limit for a paginated operation, and the SHA-256 of
-the exact metadata bytes parsed; the metadata path remains a useful locator but
-not an identity. Ghidra's digest identifies the binary imported into the project; it
-does not independently authenticate every byte of a subsequently modified
-database. Independent machine-byte verification against the original Mach-O is
-a stronger requirement and is introduced only when a function qualification
-needs it.
+### Verified identity and coverage
 
-Request bounds are part of the contract: collections allow 1–256 rows (default
-100), decompilation allows 1–16 384 Unicode characters (default 8 000), and an
-offset may equal the result size but not exceed it. A raw Java response above
-256 KiB is refused with a request for a smaller page; stdout and retained
-pretty-printed JSON may differ in size. `decompile` offsets and limits count
-Unicode code points. `resolve` is the only candidate-enumeration operation;
-other function operations return `absent` or `ambiguous` with `match_count` and
-no operation payload, and the caller resolves the exact RVA before repeating.
+The retained export matches the current pinned target
+[docs/knowledge/target.json](knowledge/target.json): executable SHA-256
+`b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d`, image base
+`0x100000000`, baseline revision `auto-v1-20261013`. Its `provenance.json` and
+the SQLite `provenance` table agree on `binary_sha256`, `baseline_revision`,
+`inventory_digest`
+`772382c8093eddc5a0525b2f34e4c709db5f8677428dcea996a52a58be9e340c` and
+`inventory_bundle_digest`
+`1eaff96fe79d6b142a7c158a9701e24b78d11cc84e9e2f44cb8aed75d5bf7cae`.
+Every retrieval response is checked against the pinned executable identity and
+the adjacent provenance recording; a missing database is `unavailable` and an
+identity or provenance mismatch is `identity_mismatch`.
 
-Exploratory queries produce no retained artifact. `--out <fresh-dir>` admits a
-fresh output directory through `tools.evidence.admit_output()` and writes one
-`query.json`; the protected trees are never writable. Significant acceptance
-observations are retained under `$EU4_EVIDENCE_ROOT/research/`, outside the
-protected `original/` subtree. Established findings belong in
-`docs/knowledge/`, not in a query-artifact store. Opening the project rewrites
-Ghidra's transient `~index.dat`/`~index.bak` metadata; no program content is
-changed.
+Measured retained coverage:
+
+| Metric | Retained value |
+| --- | ---: |
+| Inventory functions (`inventory/functions.jsonl`, SQLite `functions`) | 85,826 |
+| Internal functions in the decompilation manifest | 84,779 |
+| Manifest batches / files present | 170 / 170 |
+| Successful decompilations (bodies and FTS rows) | 84,770 |
+| Failed / timed-out decompilations | 7 / 2 |
+| Thunks not eligible for decompilation | 1,047 |
+| Call edges (`call_edges`) | 544,566 |
+| Sealed renderer snapshot packages / functions | 45 / 4,450 |
+| Sealed renderer snapshot decoded instructions / bytes | 281,654 / 1,145,487 |
+
+Representative records (`_GfxSetConstantBuffer`, `_GfxForceWireframe`,
+`_GfxInit`, `_GfxSetIndexBuffer`) were compared with the raw inventory and
+decompilation rows; their names, counts and complete pseudocode bodies match
+the indexed records. The index's `pseudocode_fts` table has 84,770 rows and
+SQLite FTS5 is available. The historical `provenance.json` records
+`qualification.passed: false` because its mandatory mangled-name anchors were
+not present in the inventory; this is a historical qualification record, not a
+claim that the retained decompilation succeeded for every inventoried
+function. Manifest completeness is likewise not complete decompilation or
+complete executable coverage: thunks are not attempted, nine internal
+decompilations failed or timed out, and the static call graph records direct
+and thunk edges plus unresolved rows without resolving every indirect call.
+
+The raw `inventory/` and `decompiled/` artifacts remain beside the index, and
+the sealed `renderer_snapshot/v1/` archives retain exact instruction evidence
+and per-batch receipts for their 4,450 selected renderer functions. The
+maintained retrieval interface deliberately exposes only the indexed operations
+(`resolve`, `search_text`, `function`, `decompile`, `callers`, `callees`);
+instruction-level inspection uses the pinned original binary directly, and
+arbitrary data cross-references or P-code are not claimed from this corpus.
+
+The SQLite database was built historically in WAL mode and is fully
+checkpointed (the retained `index.sqlite-wal` is zero bytes). Routine retrieval
+opens it with `mode=ro&immutable=1` and `PRAGMA query_only=ON`: it never creates
+the database, rebuilds the index, writes the file, creates WAL/SHM sidecars,
+copies the corpus or launches Ghidra. If the index were missing or stale, a
+one-time rebuild would be performed with the historical indexing tools in a
+disposable environment, outside the maintained runtime.
+
+### Remaining Ghidra dependency
+
+Ghidra remains an external research dependency for the supplementary
+emulated-original function path only. `tools.research.emulate` runs the
+bounded emulation path of `tools/ghidra/EmulateFunction.java`; the function
+differential's exact scope check uses that script's function-body branch. Both
+open the pinned project recorded at
+`$EU4_EVIDENCE_ROOT/original/ghidra_project.json` with `-noanalysis -readOnly`
+and verify the imported program identity. They require `GHIDRA_INSTALL` and
+`JAVA_HOME`. Routine indexed retrieval never enters that path, and an
+unavailable project does not degrade or redirect static retrieval.
+
+### Retrieval contract and limits
+
+`resolve` prefers exact mangled/demangled matches and only then literal
+partial-name matches; exact matches are distinguished from partial candidates,
+which are never promoted to a verified identity automatically. Ambiguous exact
+matches are enumerated rather than selected. `search_text` uses the existing
+FTS5 index with bound parameters, ranking and compact excerpts; malformed FTS5
+expressions return a concise `invalid` result. The default tokenizer is
+case-insensitive `unicode61`, so punctuation, underscores, hexadecimal literals
+and substrings do not match literally; quoted phrases, Boolean operators and
+prefix terms are available. Search matches are static-analysis leads, not proof
+that the original binary lacks or performs a behavior: absent results are limited
+to the retained export and its tokenization.
+
+Collections return at most 256 rows (default 100; `resolve` and `search_text`
+default 20) with SQL-level limits and `next_offset` continuation; pseudocode
+pagination returns requested Unicode character ranges (default 8,000, maximum
+16,384) with `offset`, `returned`, `total` and `next_offset`. Responses report
+`evidence_tier: "static-analysis"` and reuse the corpus identity once per
+response. Status distinguishes retrieval success, absent function, ambiguous
+identity, present-but-not-decompiled function, invalid query, unavailable
+corpus and identity mismatch. `function` reports only retained metadata and
+never fabricates body extents, ABI descriptions or inferred types; instruction
+counts and decoded bytes do not establish contiguous function ranges.
+`decompile` never substitutes an empty body for a failed decompilation.
+
+`--out <fresh-dir>` admits a fresh directory through
+`tools.evidence.admit_output()` and writes one `query.json`; the protected trees
+are never writable. Exploratory queries produce no retained artifact.
+Established findings belong in `docs/knowledge/`, not in a query-artifact
+store. Static evidence remains distinct from native behavioral evidence.
 
 ## Raw acquisition artifacts
 
