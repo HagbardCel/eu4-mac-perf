@@ -278,7 +278,11 @@ def admit_output(path: Path | str) -> Path:
     evidence = root()
     for protected in (*((evidence / name).resolve() for name in PROTECTED_TREES),
                       research_corpus()):
-        if resolved == protected or protected in resolved.parents:
+        try:
+            same = any(ancestor.exists() and ancestor.samefile(protected) for ancestor in (resolved, *resolved.parents))
+        except OSError:
+            same = False
+        if resolved == protected or protected in resolved.parents or same:
             raise EvidenceError(
                 f"output {resolved} is inside protected evidence {protected}")
     if resolved.exists():

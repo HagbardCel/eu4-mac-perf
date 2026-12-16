@@ -194,25 +194,23 @@ class ResearchRetrievalTests(unittest.TestCase):
             self.assertLessEqual(len(row["excerpt"]), research.MAX_EXCERPT_CHARS)
         self.assertEqual(self._rvas(self._q("search_text", "glBindTexture AND glTexParameteri")),
                          ["0x3000"])
-        for expression in ("glBindTexture AND", "Exact::Name", "foo-bar", '"unterminated', "*", '"x.y":hello'):
+        for expression in ("glBindTexture AND", "Exact::Name", "foo-bar", '"unterminated', "*",
+                           '"x.y":hello', '"x.y" : hello', '{"x.y" body}:hello'):
             with self.subTest(expression=expression):
                 malformed = self._q("search_text", expression)
                 self.assertEqual((malformed["status"], malformed["result"],
                                   "FTS5" in malformed["detail"]), ("invalid", None, True))
         self.assertEqual(self._q("search_text", "unlikelytoken")["status"], "absent")
         self.assertEqual(self._q("search_text", "x" * 513)["status"], "invalid")
-        with mock.patch.object(research, "MAX_RESPONSE_BYTES", 128):
-            limited = self._q("search_text", "glBindTexture")
-            bounded = self._q("resolve", "é" * (research.MAX_SYMBOL_CHARS + 1))
-        self.assertEqual((limited["status"], limited["result"], "smaller page" in limited["detail"],
-                          bounded["status"], "smaller page" in bounded["detail"]),
-                         ("invalid", None, True, "invalid", True))
+        with mock.patch.object(research, "MAX_RESPONSE_BYTES",
+                               len(json.dumps(self._q("resolve", "Exact::Name()"), separators=(",", ":")))), \
+                redirect_stdout(buffer := io.StringIO()):
+            self.assertEqual(research.main(["resolve", "Exact::Name()"]), 0)
+        self.assertEqual(json.loads(buffer.getvalue())["status"], "invalid")
         with mock.patch.object(research, "_search_text",
                                side_effect=sqlite3.OperationalError("database disk image is malformed")):
             document = self._q("search_text", "glBindTexture")
         self.assertEqual((document["status"], document["result"]), ("unavailable", None))
-        self.assertFalse(research._fts_query_error(sqlite3.OperationalError("database disk image is malformed")))
-        self.assertFalse(research._fts_query_error(sqlite3.OperationalError("no such column: f.entry_rva"), "glBindTexture"))
 
     def test_call_edges_preserve_callsites_and_resolution(self):
         callers = self._q("callers", "Target::Run()")
@@ -281,6 +279,8 @@ class ResearchRetrievalTests(unittest.TestCase):
         self.assertEqual((after, {"index.sqlite-wal", "index.sqlite-shm"} & set(after)),
                          (before, set()))
         with self.assertRaises(evidence.EvidenceError): evidence.admit_output(self.corpus / "retained")
+        if (alias := self.corpus.parent / self.corpus.name.upper()).exists() and alias.samefile(self.corpus):
+            with self.assertRaises(evidence.EvidenceError): evidence.admit_output(alias / "retained")
         connection, identity = research._open_corpus(TARGET)
         self.assertEqual(identity["inventory_bundle_digest"], "bundle-digest")
         with self.assertRaises(sqlite3.OperationalError):
@@ -473,11 +473,9 @@ class ResearchEmulationTests(unittest.TestCase):
             corrupt(path)
             reject()
             restore(path)
-        hidden = self.root / ".hidden/project"
-        hidden.mkdir(parents=True)
-        (hidden / "EU4_test.gpr").write_text("")
-        (hidden / "EU4_test.rep").mkdir()
-        self._metadata(project_dir=str(hidden))
+        (self.root / ".hidden").mkdir()
+        self.project.rename(self.root / ".hidden/project")
+        self._metadata(project_dir=str(self.root / ".hidden/project"))
         reject()
 
     def test_emulation_admission_and_classification(self):
@@ -511,19 +509,17 @@ class ResearchEmulationTests(unittest.TestCase):
                          ("completed", ["0x101de4000", "0x101de4100"]))
         request = dict(EMULATION, scope="function_invocation", return_rva="0x15ed190")
         returned = hex(BASE + 0x15ED190)
-        invocation = self._run_emulate(request, self._emulation_response(
-            scope="function_invocation", completion="function_invocation", normal_return=True,
-            return_pc=returned, termination="return", exit_rsp=hex(0x101DE4FF8 + 8)))
+        response = {"scope": "function_invocation", "completion": "function_invocation",
+                    "normal_return": True, "return_pc": returned,
+                    "termination": "return", "exit_rsp": hex(0x101DE4FF8 + 8)}
+        invocation = self._run_emulate(request, self._emulation_response(**response))
         self.assertEqual(invocation["status"], "completed")
         for change, message in (({"return_pc": "0x0"}, "return PC or stack"),
                                 ({"exit_rsp": "0x101de4ff8"}, "return PC or stack"),
                                 ({"normal_return": False}, "normal return"),
                                 ({"completion": "instruction_window"}, "normal return")):
             with self.subTest(change=change):
-                response = {"scope": "function_invocation", "completion": "function_invocation",
-                            "normal_return": True, "return_pc": returned,
-                            "termination": "return", "exit_rsp": hex(0x101DE4FF8 + 8)} | change
-                document = self._run_emulate(request, self._emulation_response(**response))
+                document = self._run_emulate(request, self._emulation_response(**(response | change)))
                 self.assertEqual((document["status"], message in document["detail"]),
                                  ("invalid", True))
         one = dict(EMULATION, max_steps=1)
@@ -562,17 +558,15 @@ class ResearchEmulationTests(unittest.TestCase):
                                   self.runner.call_count), ("invalid", True, 0))
 
     def test_emulation_summary_and_retained_output(self):
-        region = {"address": "0x101de4000", "size": 0x100, "pre": "00" * 0x100, "post": "00" * 0x100}
-        summary = emulate.summary({"result": {"regions": [region]}}, {"path": "/tmp/e.json", "sha256": "a" * 64})
-        self.assertEqual((summary["result"]["regions"], len(json.dumps(summary)) < 4096,
-                          "00" * 0x100 in json.dumps(summary)), (1, True, False))
+        summary = emulate.summary(self._emulation_response(), {"path": "e", "sha256": "a" * 64})
+        self.assertEqual((summary["result"]["regions"], len(json.dumps(summary)) < 4096, '"pre"' in json.dumps(summary)), (1, True, False))
         document = {"operation": "resolve", "query": {"kind": "name", "value": "f"},
                     "status": "present", "identity": {"program_name": "eu4"},
                     "result": {"matches": []}}
 
         invoke = lambda d: research.main(["resolve", "f", "--out", str(d)])
 
-        with mock.patch.object(research, "query", return_value=document) as query, \
+        with mock.patch.object(research, "_query", return_value=document) as query, \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             allowed = self.root / "retained"
             self.assertEqual(invoke(allowed), 0)

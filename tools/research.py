@@ -148,9 +148,17 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
 
 def _status(document: dict, status: str, detail: str) -> dict:
     document.update(status=status, detail=detail, result=None)
-    if len(json.dumps(document, sort_keys=True, separators=(",", ":"))) > MAX_RESPONSE_BYTES:
-        document.update(status="invalid", detail=f"result exceeds {MAX_RESPONSE_BYTES} bytes; request a smaller page")
     return document
+
+
+def _finalize(document: dict, *, cli: bool = False) -> tuple[dict, str]:
+    if cli:
+        document = {**document, "diagnostic": True, "source": artifacts.source(str(REPO_ROOT))}
+    payload = json.dumps(document, sort_keys=True, separators=(",", ":"))
+    if len(payload) > MAX_RESPONSE_BYTES:
+        document = _status(document, "invalid", f"result exceeds {MAX_RESPONSE_BYTES} bytes; request a smaller page")
+        payload = json.dumps(document, sort_keys=True, separators=(",", ":"))
+    return document, payload
 
 
 def _set_page(document: dict, offset: int, limit: int, returned: int, more: bool,
@@ -250,15 +258,6 @@ def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
     return document
 
 
-def _fts_query_error(exc: sqlite3.OperationalError, query: str = "") -> bool:
-    message = str(exc).strip()
-    if message.lower().startswith(("fts5:", "unterminated string", "unknown special query",
-                                   "malformed match expression")):
-        return True
-    name = message.partition("no such column: ")[2].strip()
-    return bool(name) and (not any(c in name for c in ". ") or f'"{name}":' in query)
-
-
 def _search_text(connection: sqlite3.Connection, document: dict, query: str,
                  offset: int, limit: int) -> dict:
     statement = (
@@ -268,11 +267,18 @@ def _search_text(connection: sqlite3.Connection, document: dict, query: str,
         "ON f.entry_rva = pseudocode_fts.entry_rva "
         "WHERE pseudocode_fts MATCH ? "
         "ORDER BY bm25(pseudocode_fts), f.entry_rva_int LIMIT ? OFFSET ?")
+    params = (MAX_EXCERPT_CHARS, query, limit + 1, offset)
     try:
-        rows = list(connection.execute(statement, (MAX_EXCERPT_CHARS, query, limit + 1, offset)))
+        rows = list(connection.execute(statement, params))
     except sqlite3.OperationalError as exc:
-        if not _fts_query_error(exc, query):
+        if not str(exc).strip().lower().startswith((
+                "fts5:", "unterminated string", "unknown special query",
+                "malformed match expression", "no such column: ")):
             raise
+        try:
+            connection.execute("EXPLAIN " + statement, params)
+        except sqlite3.Error:
+            raise exc from None
         return _status(document, "invalid", (
             f"malformed FTS5 query: {exc}. Use quoted phrases or AND/OR/NOT "
             "terms; punctuation and 0x literals are tokenized."))
@@ -382,6 +388,11 @@ def _target() -> tuple[dict, int]:
 def query(operation: str, target: str, *, offset: int = 0,
           limit: int | None = None) -> dict:
     """Answer one read-only static retrieval query from the retained corpus."""
+    return _finalize(_query(operation, target, offset=offset, limit=limit))[0]
+
+
+def _query(operation: str, target: str, *, offset: int = 0,
+           limit: int | None = None) -> dict:
     if operation not in OPERATIONS:
         raise ValueError(f"unknown operation: {operation}")
     document = {"operation": operation, "query": None, "status": "unavailable",
@@ -433,10 +444,6 @@ def query(operation: str, target: str, *, offset: int = 0,
         else:
             document = _edges(connection, document, kind, value, offset, limit,
                               operation == "callees")
-        if len(json.dumps(document, sort_keys=True, separators=(",", ":"))) > MAX_RESPONSE_BYTES:
-            document = {key: value for key, value in document.items()
-                        if key not in ("offset", "limit", "returned", "total", "next_offset")}
-            return _status(document, "invalid", f"result exceeds {MAX_RESPONSE_BYTES} bytes; request a smaller page")
         return document
     except sqlite3.Error as exc:
         return _status(document, "unavailable", f"static corpus query failed: {exc}")
@@ -865,20 +872,17 @@ def main(argv: list[str] | None = None) -> int:
         except evidence.EvidenceError as exc:
             print(f"research: {exc}", file=sys.stderr)
             return 2
-    document = query(args.operation, args.target, offset=args.offset, limit=args.limit)
-    document = {**document, "diagnostic": True,
-                "source": artifacts.source(str(REPO_ROOT))}
+    payload = _finalize(_query(args.operation, args.target, offset=args.offset, limit=args.limit), cli=True)[1]
     if destination is not None:
         try:
             destination = evidence.admit_output(destination)
             destination.mkdir(parents=True, exist_ok=True)
             with (destination / "query.json").open("x", encoding="utf-8") as file:
-                json.dump(document, file, indent=2, sort_keys=True)
-                file.write("\n")
+                file.write(payload + "\n")
         except (evidence.EvidenceError, OSError) as exc:
             print(f"research: retained output is no longer fresh: {exc}", file=sys.stderr)
             return 2
-    sys.stdout.write(json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n")
+    sys.stdout.write(payload + "\n")
     return 0
 
 
