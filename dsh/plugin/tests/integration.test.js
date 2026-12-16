@@ -713,4 +713,8 @@ test('launch facts follow the admitted owner, goal and closed window', { timeout
     assert.equal(lost.disarmed(), 1)
     assert.equal(lost.cancelled(), operation === 'pause' ? 1 : 0)
   }
+  const initial = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } }), initialFlow = flowFor(initial)
+  fs.rmSync(initial.recordPath)
+  assert.equal((await initialFlow.admit(1)).kind, 'reject')
+  assert.equal(initial.disarmed(), 1)
 })

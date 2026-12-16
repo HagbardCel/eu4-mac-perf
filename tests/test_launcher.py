@@ -171,7 +171,8 @@ class LauncherPathTests(unittest.TestCase):
         for metal_path, gl_path in ((".build/both.dylib", ".build/both.dylib"),
                 (".build/both.dylib", ".build/alias.dylib"),
                 (".build/both.dylib", ".build/hard.dylib"),
-                (".build/Case.dylib", ".build/case.dylib")):
+                (".build/Case.dylib", ".build/case.dylib"),
+                (".build/Caf\u00e9.dylib", ".build/Cafe\u0301.dylib")):
             refused(live_argv("--live-candidate-metal", metal_path,
                               "--live-candidate-gl", gl_path), "must be distinct")
         for flag in ("--live-candidate-metal", "--live-candidate-gl"):
