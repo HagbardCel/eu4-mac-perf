@@ -315,10 +315,7 @@ export function createSession(ctx, config) {
       if (!owner) {
         if (claimant !== agent) return { kind: 'reject' }
         try { updateLaunch({ session: String(agent.session.id), disposition: 'open', goal: goalOf(agent) }) }
-        catch (error) {
-          failure ??= error; ctx.goals.disarm(agent)
-          stop(false, 'launch-record-failed'); return { kind: 'reject' }
-        }
+        catch (error) { failure ??= error; ctx.goals.disarm(agent); stop(false, 'launch-record-failed'); return { kind: 'reject' } }
         owner = agent
       } else if (!owns(agent)) return { kind: 'reject' }
       if (decision.kind === 'enter' && admittedTurn !== turn) {

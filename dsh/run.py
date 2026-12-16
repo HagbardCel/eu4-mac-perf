@@ -18,8 +18,8 @@ import shutil
 import sys
 import tempfile
 import time
-import unicodedata
 import uuid
+from unicodedata import normalize
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "docs/knowledge/target.json"
@@ -229,8 +229,7 @@ def compose(paths: dict, environment: dict) -> None:
 
 
 def same_artifact(first: str, second: str) -> bool:
-    if unicodedata.normalize("NFC", first).casefold() == unicodedata.normalize("NFC", second).casefold():
-        return True
+    if normalize("NFC", first).casefold() == normalize("NFC", second).casefold(): return True
     try: return os.path.exists(first) and os.path.exists(second) and os.path.samefile(first, second)
     except OSError: return False
 
