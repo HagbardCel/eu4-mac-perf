@@ -115,9 +115,8 @@ const DEFINITIONS = [
     root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = [present(args.operation, 'operation'), required(args.target, 'target')]
-      for (const key of ['offset', 'limit', 'timeout']) {
+      for (const key of ['offset', 'limit', 'timeout'])
         if (args[key] !== undefined) argv.push(`--${key}`, String(args[key]))
-      }
       if (args.out !== undefined) argv.push('--out', candidate(args.out, 'out', config))
       return argv
     },
@@ -144,9 +143,8 @@ const DEFINITIONS = [
         '--out', candidate(args.out, 'out', config),
         ...(args.program === undefined ? [] : ['--program', candidate(args.program, 'program', config)]),
       ]
-      for (const observation of args.observations ?? []) {
+      for (const observation of args.observations ?? [])
         argv.push('--observe', required(observation, 'observations'))
-      }
       return optional(argv, '--timeout', args.timeout)
     },
   },
@@ -168,18 +166,14 @@ const DEFINITIONS = [
     root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = []
-      for (const name of ['reference', 'reference_manifest']) {
+      for (const name of ['reference', 'reference_manifest'])
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, source(args[name], name, config))
-      }
-      for (const name of ['actual', 'actual_manifest']) {
+      for (const name of ['actual', 'actual_manifest'])
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, candidate(args[name], name, config))
-      }
-      for (const name of ['width', 'height', 'first_operation', 'operation_count']) {
+      for (const name of ['width', 'height', 'first_operation', 'operation_count'])
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, present(args[name], name))
-      }
-      for (const name of ['reference_layout', 'reference_origin', 'actual_layout', 'actual_origin']) {
+      for (const name of ['reference_layout', 'reference_origin', 'actual_layout', 'actual_origin'])
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, required(args[name], name))
-      }
       return argv
     },
   },
@@ -296,39 +290,32 @@ const DEFINITIONS = [
     privileged: true,
     argv: (args, config) => {
       const live = config.live
-      if (!live || !live.capture) {
-        throw new Error('the operator-bound live launch envelope is absent')
-      }
+      if (!live?.capture) throw new Error('the operator-bound live launch envelope is absent')
       // The trace envelope is constructed explicitly: a rendering candidate
       // binding inherited from the capture configuration never selects the
       // library this observation executes.
       const operator = { ...live.capture }
       delete operator.candidate
-      if (args.mode === 'gl-live') {
-        if (!live.candidateGl) {
-          throw new Error('no operator-authorized reconstructed-GL candidate is bound')
+      const mode = args.mode === 'gl-live' ? ['gl', live.candidateGl]
+        : args.mode === 'metal-live' ? ['metal', live.capture.candidate] : undefined
+      if (mode) {
+        if (!mode[1]) {
+          throw new Error(args.mode === 'gl-live'
+            ? 'no operator-authorized reconstructed-GL candidate is bound'
+            : 'no operator-authorized Metal candidate is bound')
         }
         if (args.replacement === undefined) throw new Error('replacement is required')
-        operator.candidate = live.candidateGl
-        operator.candidateRole = 'gl'
-      } else if (args.mode === 'metal-live') {
-        if (!live.capture.candidate) {
-          throw new Error('no operator-authorized Metal candidate is bound')
-        }
-        if (args.replacement === undefined) throw new Error('replacement is required')
-        operator.candidate = live.capture.candidate
-        operator.candidateRole = 'metal'
+        operator.candidate = mode[1]
+        operator.candidateRole = mode[0]
       }
       const argv = ['--operator', JSON.stringify(operator),
         '--function', required(args.function, 'function'),
         '--rva', required(args.rva, 'rva'), '--mode', required(args.mode, 'mode')]
-      if (args.replacement !== undefined) {
-        argv.push('--replacement-symbol', required(args.replacement, 'replacement'))
-      }
+      if (args.replacement !== undefined) argv.push('--replacement-symbol',
+        required(args.replacement, 'replacement'))
       if (args.site !== undefined) {
-        if (typeof args.site !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(args.site)) {
+        if (typeof args.site !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(args.site))
           throw new Error('site must be a bounded installation selector')
-        }
         if (args.mode !== 'gl-live') throw new Error('site applies only to gl-live execution')
         argv.push('--site', args.site)
       }
@@ -338,15 +325,10 @@ const DEFINITIONS = [
           throw new Error(`${key} is outside its bounds`)
         }
       }
-      for (const [flag, key] of [['--observe-register', 'registers'], ['--observe-memory', 'memory']]) {
-        for (const item of args[key] === undefined ? [] : strings(args[key], key)) {
-          argv.push(flag, item)
-        }
-      }
-      if (args.prepared_association !== undefined) {
-        argv.push('--prepared-association',
-          source(args.prepared_association, 'prepared_association', config, 'directory'))
-      }
+      for (const [flag, key] of [['--observe-register', 'registers'], ['--observe-memory', 'memory']])
+        for (const item of args[key] === undefined ? [] : strings(args[key], key)) argv.push(flag, item)
+      if (args.prepared_association !== undefined) argv.push('--prepared-association',
+        source(args.prepared_association, 'prepared_association', config, 'directory'))
       return optional(optional(argv, '--invocation', args.invocation), '--count', args.count)
     },
   },
@@ -367,9 +349,8 @@ const DEFINITIONS = [
     root: config => config.roots.candidate,
     argv: (args, config) => {
       if (args.input === undefined) {
-        if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined) {
+        if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined)
           throw new Error('inspection selectors require input')
-        }
         return optional(optional([], '--limit', args.limit), '--offset', args.offset)
       }
       const argv = ['--input', source(args.input, 'input', config, 'directory')]
@@ -407,8 +388,7 @@ const DEFINITIONS = [
       const argv = ['--candidate', config.roots.candidate,
         '--commit', await config.session.qualificationTarget(),
         '--validator-commit', config.validatorCommit, '--out', out, '--json-summary']
-      if (args.case !== undefined) argv.push('--case', required(args.case, 'case'))
-      return argv
+      return optional(argv, '--case', args.case === undefined ? undefined : required(args.case, 'case'))
     },
   },
 ]

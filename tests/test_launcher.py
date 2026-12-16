@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from contextlib import redirect_stdout
-import io, json, time
+import io
+import json
+from pathlib import Path
+import time
 import unittest
 from unittest import mock
 
@@ -110,6 +113,19 @@ class LauncherPathTests(unittest.TestCase):
             self.assertNotIn("52,240", output)
             self.assertEqual(bindings["live"] and str(bindings["live"]["capture"]["deadline"]),
                              deadline if mode == "live-enabled" else None)
+            record = json.loads(LAUNCHER.launch_record(Path(bindings["native"]["stopPath"]))
+                                .read_text())
+            expected_record = {
+                "candidate": {"path": str(paths["candidate"]), "branch": "b", "head": "b" * 40},
+                "validator": {"path": str(paths["validator"]), "commit": "a" * 40},
+                "envelope": {"minutes": minutes, "deadline": utc,
+                             "live": mode == "live-enabled", "ceiling": 51740},
+                "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]),
+                              "sessions": str(paths["home"] / "sessions")},
+                "disposition": "awaiting_submission",
+            }
+            self.assertEqual({key: record[key] for key in expected_record}, expected_record)
+            self.assertNotIn("sentinel-secret", json.dumps(record))
         self.assertEqual(run_cli(base_argv + ["--live-capture-mode", "metal-live"])["live"]["capture"]["mode"],
                          "metal-live")
         with self.assertRaises(SystemExit):

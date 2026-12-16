@@ -476,8 +476,10 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, repo = 
     `launch-${path.basename(stopPath).replace(/^stopped-/, '')}.json`)
   const launchFacts = { id: path.basename(stopPath).replace(/^stopped-/, ''),
     candidate: { path: repo.workspace, branch: 'candidate', head: repo.head },
-    validator: { path: VALIDATOR, commit: COMMIT }, envelope: { minutes: 30, deadline: '2026-12-16T12:00:00Z', live: false, ceiling: 51740 },
-    locations: { evidence, home: repo.root, sessions: path.join(repo.root, 'sessions') }, disposition: 'awaiting_submission' }
+    validator: { path: VALIDATOR, commit: COMMIT },
+    envelope: { minutes: 30, deadline: '2026-12-16T12:00:00Z', live: false, ceiling: 51740 },
+    locations: { evidence, home: repo.root, sessions: path.join(repo.root, 'sessions') },
+    disposition: 'awaiting_submission' }
   fs.writeFileSync(recordPath, JSON.stringify(launchFacts, null, 2) + '\n')
   let currentGoal = goal
   const disposers = [], handlers = new Map(), guards = [], waits = [], spawned = [], jobs = []
@@ -730,6 +732,10 @@ test('launch facts follow the admitted owner, goal and closed window', { timeout
   h.handlers.get('goal/changed')({ agent: outsider, change: { operation: 'edit',
     ref: { id: 'goal-x', revision: 2 } } })
   assert.deepEqual(launch().goal, { id: 'goal-1', revision: 1 })
+  h.setGoal(undefined)
+  h.handlers.get('goal/changed')({ agent, change: { operation: 'clear',
+    ref: { id: 'goal-1', revision: 2 } } })
+  assert.deepEqual(launch().goal, { id: 'goal-1', revision: 1 })
   const expired = sessionHarness(t, { seconds: 0.05 })
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.deepEqual(JSON.parse(fs.readFileSync(expired.recordPath, 'utf8')),
@@ -740,4 +746,5 @@ test('launch facts follow the admitted owner, goal and closed window', { timeout
   h.handlers.get('goal/changed')({ agent, change: { operation: 'resume',
     ref: { id: 'goal-resumed', revision: 1 } } })
   assert.equal(launch().disposition, 'expired')
+  assert.deepEqual(launch().goal, { id: 'goal-1', revision: 1 })
 })

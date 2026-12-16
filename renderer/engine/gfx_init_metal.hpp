@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "engine/gfx_draw.hpp"
+#include "engine/gfx_state.hpp"
 #include "engine/gfx_force_wireframe.hpp"
 #include "engine/gfx_set_constant_buffer.hpp"
 #include "live/metal_live_adapter.h"
@@ -20,9 +21,6 @@ namespace eu4::re::gfx {
 inline constexpr std::size_t kGfxInitMasterSize = 0x198;
 inline constexpr std::size_t kGfxInitMasterSlotRva = 0x2238570;
 
-inline constexpr std::size_t kGfxInitBlendHeaderSize = 0x48;
-inline constexpr std::size_t kGfxInitDepthHeaderSize = 0x4c;
-inline constexpr std::size_t kGfxInitRasterHeaderSize = 0x2c;
 inline constexpr std::size_t kGfxInitFallbackHeaderSize = 0x44;
 
 inline constexpr std::size_t kGfxInitBlendDescRva = 0x15c6760;

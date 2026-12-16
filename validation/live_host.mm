@@ -280,15 +280,15 @@ void control_init_abi_witness_and_state_refusals() {
 
         uint8_t snap_before[0x70];
         std::memcpy(snap_before, static_cast<uint8_t *>(master) + kGfxInitBlendSnapshotOffset, sizeof snap_before);
-        uint8_t bad_blend[kGfxInitBlendHeaderSize] = {}, bad_depth[kGfxInitDepthHeaderSize] = {};
-        uint8_t bad_raster[kGfxInitRasterHeaderSize] = {};
+        uint8_t bad_blend[kGfxBlendStateHeaderSize] = {}, bad_depth[kGfxDepthStateHeaderSize] = {};
+        uint8_t bad_raster[kGfxRasterStateHeaderSize] = {};
         store_u32(bad_blend + 0x24, 0, 1);
         store_u32(bad_blend + 0x24, 4, 0x302u);
         check(gfx_apply_blend(master, bad_blend, 1) != 0 &&
                   gfx_apply_depth(master, bad_depth, 1) != 0 &&
                   gfx_apply_raster(master, bad_raster, 1) != 0,
               c, "unsupported or zeroed states must be refused");
-        std::memcpy(bad_raster, raster, kGfxInitRasterHeaderSize);
+        std::memcpy(bad_raster, raster, kGfxRasterStateHeaderSize);
         store_u32(bad_raster, 8, 0x901u);
         auto *mbytes = static_cast<uint8_t *>(master);
         mbytes[kGfxInitWireframeOffset] = 1;

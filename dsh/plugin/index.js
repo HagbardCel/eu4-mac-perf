@@ -9,7 +9,7 @@ export function apply(ctx, config) {
   const { python, infra, validator, validatorCommit, evidenceRoot,
     qualifierEnvironment, native } = config ?? {}
   const bindings = [python, infra, validator, validatorCommit, evidenceRoot,
-    native?.workspace, native?.branch, native?.gitDir, native?.head, native?.deadline]
+    native?.workspace, native?.branch, native?.gitDir, native?.head, native?.deadline, native?.stopPath]
   if (!bindings.every(value => typeof value === 'string' && value.length > 0)
       || typeof qualifierEnvironment !== 'object' || qualifierEnvironment === null) {
     throw new Error('the EU4 plugin requires the launcher-bound session configuration')

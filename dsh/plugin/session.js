@@ -156,13 +156,15 @@ export function createSession(ctx, config) {
   const recordPath = join(dirname(stopPath),
     `launch-${basename(stopPath).replace(/^stopped-/, '')}.json`)
   const goalOf = agent => {
-    const goal = ctx.goals.get(agent); return goal && { id: String(goal.id), revision: Number(goal.revision) }
+    const goal = ctx.goals.get(agent)
+    return goal && { id: String(goal.id), revision: Number(goal.revision) }
   }
   const updateLaunch = changes => {
-    if (!recordPath) return
     try {
       const record = JSON.parse(readFileSync(recordPath, 'utf8'))
-      Object.assign(record, changes)
+      for (const [key, value] of Object.entries(changes)) {
+        if (value !== undefined) record[key] = value
+      }
       const temporary = `${recordPath}.${process.pid}.tmp`
       writeFileSync(temporary, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
       renameSync(temporary, recordPath)
@@ -236,9 +238,7 @@ export function createSession(ctx, config) {
     stopped = true
     stopController.abort()
     updateLaunch({ disposition: reason })
-    if (stopPath) {
-      try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
-    }
+    try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
     if (!owner) return
     shutdown = (async () => {
       ctx.goals.disarm(owner)
