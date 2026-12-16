@@ -218,7 +218,9 @@ test('the composed O, G, guard and comparison dispatch uses returned acquisition
   for (const name of ['dsh-trace-reference', 'dsh-trace-candidate', 'dsh-trace-guard'])
     write(routing.evidence, `research/${name}/native/request.json`, '{}')
   const trace = { function: '_GfxSetVertexBuffers', rva: '0x15ebf41',
-    memory: ['description=rsi:0:40'], invocation: 2, count: 3 }
+    memory: ['handle=rdi:0:8', 'master=rdi:0x64:0x10d:indirect',
+      'buffer_element=rdx:0:8', 'buffer_header=rdx:0:12:indirect'],
+    invocation: 2, count: 3 }
   const reference = await routing.execute('eu4_trace', { ...trace, mode: 'gl' })
   const candidate = await routing.execute('eu4_trace', { ...trace, mode: 'gl-live',
     replacement: 'eu4_gl_live_set_vertex_buffers', site: 'vertex_buffers' })
@@ -447,7 +449,7 @@ function repository(t) {
   const root = scratch(t), repo = path.join(root, 'repo'), workspace = path.join(root, 'candidate')
   fs.mkdirSync(repo)
   git(repo, 'init', '-q')
-  write(repo, '.gitignore', '.build/\nnode_modules/\n')
+  write(repo, '.gitignore', '.build/\nnode_modules/\n*.log\n')
   write(repo, 'AGENTS.md', 'active instructions\n')
   git(repo, 'add', '.gitignore', 'AGENTS.md')
   git(repo, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'start')
@@ -626,17 +628,21 @@ test('candidate integration changes persist while proposals leave instructions i
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), before)
   fs.rmSync(path.join(h.workspace, 'docs/agents.md'))
 
-  const generated = sessionHarness(t)
-  const generatedAgent = agentFor(generated.workspace, generated.cancel)
-  const generatedAdmit = generated.handlers.get('agent/pre-step')
-  assert.equal((await generatedAdmit({ agent: generatedAgent, turn: 1 }, enter)).kind, 'enter')
-  write(generated.workspace, 'dsh/plugin/node_modules/pkg/index.js', 'generated\n')
-  git(generated.workspace, 'add', '-f', 'dsh/plugin/node_modules/pkg/index.js')
-  generated.handlers.get('session/event')(generatedAgent.session,
-    { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
-  await assert.rejects(generated.handlers.get('session/flush')(generatedAgent.session),
-    /outside the admitted scope/)
-  assert.equal(git(generated.workspace, 'rev-parse', 'HEAD'), generated.head)
+  for (const [staged, rejection] of [
+    ['dsh/plugin/node_modules/pkg/index.js', /outside the admitted scope/],
+    ['tools/é.log', /generated or ignored/]]) {
+    const generated = sessionHarness(t)
+    const generatedAgent = agentFor(generated.workspace, generated.cancel)
+    const generatedAdmit = generated.handlers.get('agent/pre-step')
+    assert.equal((await generatedAdmit({ agent: generatedAgent, turn: 1 }, enter)).kind, 'enter')
+    write(generated.workspace, staged, 'generated\n')
+    git(generated.workspace, 'add', '-f', staged)
+    generated.handlers.get('session/event')(generatedAgent.session,
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
+    await assert.rejects(generated.handlers.get('session/flush')(generatedAgent.session),
+      rejection)
+    assert.equal(git(generated.workspace, 'rev-parse', 'HEAD'), generated.head)
+  }
 
   const binary = sessionHarness(t)
   const binaryAgent = agentFor(binary.workspace, binary.cancel)

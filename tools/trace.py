@@ -373,8 +373,19 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         return _public_summary(report, root, mode, effective)
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, TraceError, capture.CaptureError, EvidenceError) as error:
-        if not state["started"] and (
-                session is None or session.get("restored") is True):
+        if not state["started"]:
+            if session is not None and session.get("restored") is not True:
+                return {
+                    "ok": False, "mode": mode, "status": "failed",
+                    "acquisition": str(root),
+                    "selectors": _selector_summary(effective),
+                    "operational": {"ok": False,
+                        "problems": [str(error),
+                            "display or settings restoration was not verified"],
+                        "execution_outcome": "not_started"},
+                    "scientific": {"status": "unestablished", "problems": [],
+                                   "diagnostics": []},
+                }
             shutil.rmtree(root, ignore_errors=True)
         if isinstance(error, (live_session.SessionError,
                               original_process.LaunchError,
@@ -449,10 +460,10 @@ def _settlement(native: Path, state: dict) -> None:
 
 
 def _settled(lifecycle: dict | None) -> bool:
-    cleanup = (lifecycle or {}).get("cleanup") or {}
+    cleanup = lifecycle.get("cleanup") if isinstance(lifecycle, dict) else None
     # The debugger owns the child in this route; the process owner establishes
     # the acquired identity and verified termination (it does not reap).
-    return (cleanup.get("identity_known") is True
+    return (isinstance(cleanup, dict) and cleanup.get("identity_known") is True
             and cleanup.get("terminated") is True)
 
 
@@ -586,14 +597,6 @@ def _process_identity(lifecycle: dict | None, observation: dict | None,
             integrity.append("the native observation has no positive process identity")
         elif pid is not None and observed != pid:
             integrity.append("the native observation and lifecycle disagree on the process")
-        records = observation.get("invocations")
-        windows = [record.get("window_observation") for record in records
-                   if isinstance(record, dict)] if isinstance(records, list) else []
-        if "window_observation" in observation:
-            windows.append(observation["window_observation"])
-        for window in windows:
-            if isinstance(window, dict) and window.get("pid") != observed:
-                integrity.append("the window observation does not establish the acquired process")
     return pid
 
 
@@ -810,7 +813,8 @@ def acquisition_report(directory: Path | str) -> dict:
         admitted = None
         if isinstance(observation, dict) and isinstance(request, dict):
             try:
-                admitted = _admit(observation, request, directory, verified_artifact=True)
+                admitted = _admit(observation, request, directory,
+                                  verified_artifact=True, expected_pid=pid)
             except (TraceError, KeyError, TypeError, ValueError, AttributeError,
                     IndexError, OSError) as error:
                 scientific.append(str(error) if isinstance(error, TraceError)
@@ -1073,7 +1077,8 @@ def _admit_display(record: dict, request: dict, pid: int) -> None:
 
 
 def _admit(observation: dict, request: dict, destination: Path,
-           selected: int | None = None, verified_artifact: bool = False) -> dict:
+           selected: int | None = None, verified_artifact: bool = False,
+           expected_pid: int | None = None) -> dict:
     names = [selector["name"] for selector in request["memory"]]
     if len(names) != len(set(names)):
         raise TraceError("the trace declares duplicate memory selector identities")
@@ -1085,7 +1090,8 @@ def _admit(observation: dict, request: dict, destination: Path,
         raise TraceError("trace observation does not name the requested executable")
     if observation.get("schema") != "native-function-observation/v3":
         raise TraceError("the trace observation schema is not supported")
-    pid = original_process._pos_int(observation.get("pid"))
+    pid = expected_pid if expected_pid is not None else \
+        original_process._pos_int(observation.get("pid"))
     if pid is None:
         raise TraceError("the trace observation has no positive process identity")
     _admit_provenance(observation, request, destination, verified_artifact)

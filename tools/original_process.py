@@ -354,7 +354,7 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
 
 def _settle(directory: Path, game, settings: Path, before: bytes | None, receipt: dict,
             stopped, failure: str | None, deadline: float, protocol: str,
-            *, finalize=None, wait_for_native_exit: bool = False) -> dict:
+            *, finalize, wait_for_native_exit: bool = False) -> dict:
     """The one cleanup owner: terminate, reap, record exit status, restore
     settings, run protocol evaluator (if supplied) and write launch-receipt.json."""
     cleanup = {"started": game is not None, "terminated": False, "reaped": False}
@@ -390,12 +390,7 @@ def _settle(directory: Path, game, settings: Path, before: bytes | None, receipt
         cleanup["reason"] = str(error)
     receipt.update(cleanup=cleanup,
                    failure=f"{protocol} cancelled" if stopped() else failure)
-    if finalize is not None:
-        finalize(receipt)
-    else:
-        receipt["ok"] = bool(receipt.get("observed", False) and cleanup["reaped"] and
-                             (receipt["settings"] or {}).get("restored") is True and
-                             receipt["failure"] is None)
+    finalize(receipt)
     with (directory / "launch-receipt.json").open("x", encoding="utf-8") as file:
         json.dump(receipt, file, indent=2, sort_keys=True)
     return receipt
@@ -406,7 +401,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
                    lease_fds: tuple[int, ...], display_env: dict, cancelled,
                    protocol: str, env_var: tuple[str, str], receipt_extra: dict,
                    require_placement_for_lsof: bool, complete_fn,
-                   on_incomplete=None, finalize=None, native_exit: bool = False,
+                   on_incomplete=None, finalize, native_exit: bool = False,
                    candidate: Path | None = None) -> dict:
     """Shared direct-launch monitor/cleanup lifecycle for GL capture & Metal live."""
     deadline = time.monotonic() + duration

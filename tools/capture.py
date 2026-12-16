@@ -1450,7 +1450,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             effective_bytes = (json.dumps(effective, indent=2, sort_keys=True) + "\n").encode()
         else:
             effective, effective_bytes = prepared, request
-        _verify_request(effective, problems)
+        _verify_request(effective, problems, verify_prepared=False)
         if problems:
             raise CaptureError(", ".join(problems))
         if is_metal:

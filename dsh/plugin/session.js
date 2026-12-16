@@ -3,13 +3,11 @@
  * A changed round becomes one ordinary commit before the next round is
  * admitted. Qualification consumes the last settled commit; it never commits.
  */
-import { execFile } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync, lstatSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { promisify } from 'node:util'
 
-const run = promisify(execFile)
 const GIT = '/usr/bin/git'
 const GIT_TIMEOUT = 15_000
 const GIT_OPTIONS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
@@ -90,18 +88,31 @@ export async function checkpoint(config, reason, expectedHead) {
   return head
 }
 
-async function git(workspace, args) {
-  const { stdout } = await run(GIT, ['-C', workspace, ...GIT_OPTIONS, ...args], {
-    cwd: workspace, maxBuffer: 16 * 1024 * 1024, timeout: GIT_TIMEOUT,
-    env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', HOME: process.env.HOME ?? '/tmp' },
+function git(workspace, args, input = null) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(GIT, ['-C', workspace, ...GIT_OPTIONS, ...args], {
+      cwd: workspace, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C',
+        HOME: process.env.HOME ?? '/tmp' }, timeout: GIT_TIMEOUT,
+    })
+    const stdout = [], stderr = []
+    child.stdout.on('data', chunk => stdout.push(chunk))
+    child.stderr.on('data', chunk => stderr.push(chunk))
+    child.on('error', reject)
+    child.on('close', code => {
+      const output = Buffer.concat(stdout).toString('utf8')
+      if (code === 0) return resolve(output)
+      reject(Object.assign(new Error(Buffer.concat(stderr).toString('utf8').trim()),
+                           { code, stdout: output }))
+    })
+    child.stdin.end(input ?? '')
   })
-  return stdout
 }
 
 async function ignored(workspace, paths) {
   try {
-    const output = await git(workspace, ['check-ignore', '--no-index', '--', ...paths])
-    return new Set(output.split('\n').filter(Boolean))
+    const output = await git(workspace, ['check-ignore', '--no-index', '--stdin', '-z'],
+                             paths.map(path => `${path}\0`).join(''))
+    return new Set(output.split('\0').filter(Boolean))
   } catch (error) {
     if (error.code === 1) return new Set()
     throw error

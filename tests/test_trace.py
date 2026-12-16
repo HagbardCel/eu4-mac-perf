@@ -903,10 +903,11 @@ class ProducerVerifierTests(unittest.TestCase):
                 self.assertNotIn(result["disposition"], ("exact", "divergent"), result)
 
     def test_retained_process_and_execution_identity_controls(self):
+        self.assertFalse(trace._settled({"cleanup": "malformed"}))
         cases = (
             ("window", "native/observation.json", "observation_sha256",
              lambda d: d["invocations"][0]["window_observation"].update(pid=1),
-             ("gl", "gl-live", "metal-live"), False),
+             ("gl", "gl-live", "metal-live"), True),
             ("lifecycle", "native/lifecycle.json", "lifecycle_sha256",
              lambda d: d.update(pid=1), ("gl",), False),
             ("crash", "native/observation.json", "observation_sha256",
@@ -956,13 +957,16 @@ class ProducerVerifierTests(unittest.TestCase):
         before = set(researched.iterdir())
         with (mock.patch.object(trace.capture, "prepared_association",
                                 side_effect=trace.capture.CaptureError("association refused")),
-              mock.patch.object(trace.live_session, "sha256_file", return_value="0" * 64),
-              self.assertRaisesRegex(trace.TraceError, "association refused")):
-            produce(self, mode="metal-live", evidence=evidence,
-                    prepared_association=association)
+              mock.patch.object(trace.live_session, "sha256_file", return_value="0" * 64)):
+            result = produce(self, mode="metal-live", evidence=evidence,
+                             prepared_association=association)
         retained = set(researched.iterdir()) - before
         self.assertEqual(len(retained), 1)
-        self.assertTrue((next(iter(retained)) / "display-restoration.json").is_file())
+        self.assertEqual(Path(result["acquisition"]), next(iter(retained)))
+        self.assertTrue((Path(result["acquisition"]) / "display-restoration.json").is_file())
+        self.assertFalse(result["operational"]["ok"])
+        self.assertIn("association refused", " ".join(result["operational"]["problems"]))
+        self.assertIn("restoration", " ".join(result["operational"]["problems"]))
 
     def test_the_session_bounds_the_experiment(self):
         deadline = time.time() + 20
