@@ -511,17 +511,19 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         raise LaunchError("capture did not finalize with verified isolation and loaded libraries")
 
     def finalize(receipt: dict) -> None:
+        digest = None
         if observation.is_file():
             try:
-                receipt["observation_sha256"] = sha256_bytes(
+                digest = sha256_bytes(
                     admitted_output_file(observation, directory).read_bytes())
             except (EvidenceError, OSError):
-                pass
-        outcome, outcome_problems = launch_process_outcome(receipt)
+                digest = None
+            if digest is not None:
+                receipt["observation_sha256"] = digest
+        _, outcome_problems = launch_process_outcome(receipt)
         receipt["ok"] = bool(
-            receipt.get("observed") is True and outcome in ("exited", "terminated")
+            receipt.get("observed") is True and digest is not None
             and not outcome_problems and
-            (receipt.get("cleanup") or {}).get("reaped") is True and
             (receipt.get("settings") or {}).get("restored") is True and
             receipt.get("failure") is None)
 

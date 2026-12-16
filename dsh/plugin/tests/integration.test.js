@@ -213,7 +213,7 @@ test('the composed O, G, guard and comparison dispatch uses returned acquisition
           ? 'dsh-trace-candidate' : 'dsh-trace-reference'),
         selectors: { function: option('--function'), rva: option('--rva'),
           invocation: Number(option('--invocation')), count: Number(option('--count')) },
-        operational: { ok: true, problems: [], execution_outcome: 'settled' },
+        operational: { ok: true, problems: [], execution_outcome: 'completed' },
         scientific: { status: 'observed', problems: [], diagnostics: [] },
       })
     },
@@ -252,7 +252,7 @@ test('the composed O, G, guard and comparison dispatch uses returned acquisition
   const guard = await routing.execute('eu4_trace', {
     function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'metal-live',
     replacement: 'eu4_metal_live_create_depth_stencil_state',
-    memory: ['description=rsi:0:40', 'object=rax:0:76'] })
+    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'] })
   assert.equal(guard.ok, true)
   assert.equal(guard.status, 'observed')
   assert.equal(guard.scientific.status, 'observed')

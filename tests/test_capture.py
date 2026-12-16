@@ -764,7 +764,8 @@ class CaptureTests(unittest.TestCase):
         """E3-11: run_capture preserves strict placement + loaded-library gates."""
         for scenario in ("before_placement", "missing_lsof", "early_exit",
                          "cancelled", "clean_success", "report_not_object",
-                         "process_not_object", "substituted"):
+                         "process_not_object", "substituted",
+                         "crash_after_observation", "exit5_after_observation"):
             with self.subTest(scenario=scenario):
                 scratch = support.scratch(self, prefix=f"gl-owner-{scenario}-").resolve()
                 exe, lib, place, iso, target, out, _settings, prepared, request = (
@@ -777,6 +778,10 @@ class CaptureTests(unittest.TestCase):
                             return 0
                         if scenario in ("before_placement", "missing_lsof") and game.polls >= 3:
                             return 0
+                        if scenario in ("crash_after_observation",
+                                        "exit5_after_observation"):
+                            return None if game.polls < 2 else (
+                                -signal.SIGSEGV if scenario.startswith("crash") else 5)
                         return game.code
                     def on_init():
                         body = {"pid": 42424, "process": {"library_sha256": lib_sha}}
@@ -817,6 +822,14 @@ class CaptureTests(unittest.TestCase):
                     self.assertTrue(receipt["isolated"])
                     self.assertTrue(receipt["loaded"])
                     self.assertTrue(receipt["observed"])
+                elif scenario in ("crash_after_observation", "exit5_after_observation"):
+                    self.assertTrue(receipt["observed"])
+                    self.assertFalse(receipt["ok"])
+                    verdict = capture.verify(out)
+                    self.assertFalse(verdict["ok"])
+                    self.assertFalse(verdict["operational"]["ok"])
+                    expected = "signal 11" if scenario.startswith("crash") else "exit 5"
+                    self.assertIn(expected, " ".join(verdict["operational"]["problems"]))
                 else:
                     self.assertFalse(receipt["ok"])
                     self.assertFalse(receipt["observed"])
@@ -1017,24 +1030,34 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                                  for problem in verdict["scientific"]["problems"]), verdict)
 
     def test_capture_pre_launch_refusal_settlement(self):
-        for restored in (True, False):
+        for restored, error in ((True, original_process.LaunchError("identity refused")),
+                                (False, original_process.LaunchError("identity refused")),
+                                (True, OSError("receipt write failed")),
+                                (False, OSError("receipt write failed"))):
             fixture = self.fixture(gl_live=True)
             def runner(_launch, raw, **kwargs):
                 if not restored:
                     (fixture.scratch / "primary").write_bytes(b"changed")
-                raise original_process.LaunchError("identity refused")
-            with self.subTest(restored=restored), self.patched(fixture, runner=runner):
-                if restored:
-                    with self.assertRaisesRegex(capture.CaptureError, "identity refused"):
-                        capture._acquire(fixture.request_dir, fixture.operator)
-                    self.assertEqual(list((fixture.evidence / "research").iterdir()), [])
-                else:
-                    result = capture._acquire(fixture.request_dir, fixture.operator)
-                    retained = Path(result["acquisition"])
-                    self.assertFalse(result["ok"])
-                    self.assertEqual(result["operational"]["process_outcome"], "not_started")
+                raise error
+            with self.subTest(restored=restored, error=type(error).__name__), \
+                    self.patched(fixture, runner=runner):
+                result = capture._acquire(fixture.request_dir, fixture.operator)
+                retained = Path(result["acquisition"])
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["operational"]["process_outcome"], "unsettled")
+                self.assertTrue(retained.is_dir())
+                if not restored:
                     self.assertTrue((retained / "display-restoration.json").is_file())
-                    self.assertIn("restoration", " ".join(result["operational"]["problems"]))
+                    self.assertIn("restoration",
+                                  " ".join(result["operational"]["problems"]))
+        fixture = self.fixture(gl_live=True)
+        with self.patched(fixture, runner=lambda *a, **k: self.fail("launch ran")), \
+                mock.patch.object(capture.live_session, "close_to",
+                                  side_effect=[False, False, False, False, True]):
+            with self.assertRaisesRegex(capture.CaptureError,
+                                        "bounded session closed before launch"):
+                capture._acquire(fixture.request_dir, fixture.operator)
+        self.assertEqual(list((fixture.evidence / "research").iterdir()), [])
 
     def test_gl_live_capture_activation_and_failed_verification(self):
         for gl_live in (True, False):

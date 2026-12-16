@@ -989,6 +989,20 @@ class ProducerVerifierTests(unittest.TestCase):
                     else:
                         self.assertEqual(set(researched.iterdir()), before)
 
+        evidence = self.evidence()
+        real_write = Path.write_text
+        def fail_restoration(path, *args, **kwargs):
+            if path.name == "display-restoration.json":
+                raise OSError("restoration record failed")
+            return real_write(path, *args, **kwargs)
+        with mock.patch.object(Path, "write_text", fail_restoration):
+            result = produce(self, mode="gl", evidence=evidence)
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["operational"]["ok"])
+        self.assertTrue(Path(result["acquisition"]).is_dir())
+        self.assertIn("restoration record failed",
+                      " ".join(result["operational"]["problems"]))
+
     def test_the_session_bounds_the_experiment(self):
         deadline = time.time() + 20
         evidence = self.evidence()

@@ -612,19 +612,22 @@ def _restoration_ok(path: Path, directory: Path) -> bool:
     return live_session.restoration_ok(document)
 
 
-def _capture_failure(root: Path, mode: str | None, error: BaseException) -> dict:
-    """Structured operational failure retaining uncertain pre-launch recovery evidence."""
-    return {
-        "ok": False, "status": "failed", "mode": mode or "gl",
-        "acquisition": str(root),
-        "operational": {"ok": False,
-            "problems": [str(error),
-                "display or settings restoration was not verified"],
-            "process_outcome": "not_started"},
-        "scientific": {"status": "unestablished", "problems": [], "diagnostics": []},
-        "current": {"checked": False, "ok": True, "problems": []},
+def _capture_failure(root: Path | None, mode: str | None, problems: list[str], *,
+                     outcome: str | None, status: str = "failed",
+                     scientific_status: str = "unestablished",
+                     current_checked: bool = False) -> dict:
+    """Structured negative result shared by missing-launch and recovery paths."""
+    result = {
+        "ok": False, "status": status, "mode": mode or "gl",
+        "operational": {"ok": False, "problems": list(problems),
+                        "process_outcome": outcome},
+        "scientific": {"status": scientific_status, "problems": [], "diagnostics": []},
+        "current": {"checked": current_checked, "ok": True, "problems": []},
         "artifacts": 0,
     }
+    if root is not None:
+        result["acquisition"] = str(root)
+    return result
 
 
 def _verify_metal(directory: Path, request: dict, retained: str,
@@ -1390,6 +1393,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     root = None
     session = None
     launch = None
+    attempted = False
     failure = None
     try:
         if live_session.close_to(deadline, limit, 15):
@@ -1481,6 +1485,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             if cancelled or live_session.close_to(deadline, limit, 15):
                 raise CaptureError("the bounded session closed before launch")
             launch_request = session["launch_request"]
+            attempted = True
             if is_metal:
                 launch = original_process.run_metal_live(
                     effective, launch_request, raw, executable=paths["exe"],
@@ -1506,17 +1511,20 @@ def _acquire(directory: Path, operator: dict) -> dict:
     finally:
         signal.signal(signal.SIGTERM, previous)
     if failure is not None:
-        if root is not None and live_session.restoration_uncertain(session):
-            return _capture_failure(root, mode, failure)
-        if root is not None and launch is None:
+        uncertain = live_session.restoration_uncertain(session)
+        if root is not None and (attempted or uncertain):
+            problems = [str(failure)]
+            if uncertain:
+                problems.append("display or settings restoration was not verified")
+            return _capture_failure(root, mode, problems,
+                                    outcome="unsettled" if attempted else "not_started")
+        if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise failure
     result = (verify(raw, current=True) if launch is not None else
-              {"ok": False, "mode": mode or "gl", "status": "missing",
-               "operational": {"ok": False, "problems": ["launch did not finish"],
-                               "process_outcome": None},
-               "scientific": {"status": "missing", "problems": []},
-               "current": {"checked": True, "ok": True, "problems": []}})
+              _capture_failure(None, mode, ["launch did not finish"], outcome=None,
+                               status="missing", scientific_status="missing",
+                               current_checked=True))
     admitted = ({"submitted_request": str(root / "submitted-request.json"),
                  "artifact_admission": str(root / "artifact-admission.json")}
                 if binding is not None else {})

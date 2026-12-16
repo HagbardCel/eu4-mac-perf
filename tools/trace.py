@@ -380,13 +380,19 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, TraceError, capture.CaptureError,
             EvidenceError, OSError) as error:
-        if not state["started"]:
+        if state["started"]:
+            problems = [str(error)]
+            if run_error is not None and str(run_error) not in problems:
+                problems.append(str(run_error))
             if live_session.restoration_uncertain(session):
-                return _failure_result(
-                    root, mode, effective,
-                    [str(error), "display or settings restoration was not verified"],
-                    outcome="not_started")
-            shutil.rmtree(root, ignore_errors=True)
+                problems.append("display or settings restoration was not verified")
+            return _failure_result(root, mode, effective, problems, outcome="unsettled")
+        if live_session.restoration_uncertain(session):
+            return _failure_result(
+                root, mode, effective,
+                [str(error), "display or settings restoration was not verified"],
+                outcome="not_started")
+        shutil.rmtree(root, ignore_errors=True)
         if isinstance(error, (live_session.SessionError,
                               original_process.LaunchError,
                               artifacts.Refused, capture.CaptureError,
