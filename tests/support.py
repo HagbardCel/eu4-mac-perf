@@ -45,6 +45,11 @@ def scratch(test, prefix: str = "eu4-test-", *, base: Path | None = None) -> Pat
     test.addCleanup(shutil.rmtree, directory, ignore_errors=True)
     return directory
 
+def hosts(test):
+    host(test, "gl")
+    host(test, "metal")
+
+
 def host(test, backend: str) -> Path:
     path = executable(backend)
     if not path.is_file():
@@ -222,6 +227,11 @@ def artifact(program: Path) -> dict:
     """One translated program artifact named by the index."""
     index = json.loads(program.read_text())
     return json.loads((program.parent / index["programs"][0]["artifact"]).read_text())
+
+
+def translated(test, directory: Path, document: dict):
+    write_workload(directory, document)
+    return translate(test, directory)
 
 
 def translate(test, directory: Path) -> Path:

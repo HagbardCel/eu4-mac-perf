@@ -246,8 +246,7 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertIsNone(same_invalid["verified_prefix"])
 
     def test_replay_manifest_binds_workload_identity(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, _ = support.copy("tiny-gl", support.scratch(self))
         first_out, _report, first = support.replay_run(
             self, "gl", directory, observations=[(0, 0)])

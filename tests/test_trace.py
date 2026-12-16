@@ -152,7 +152,10 @@ class TraceRequestTests(unittest.TestCase):
                 refused = observation(base)
                 mutate(refused)
                 with self.assertRaises(trace.TraceError):
-                    trace._admit(refused, request, Path("/tmp"))
+                    if name.startswith("loaded"):
+                        trace._admit_display(refused, request, 51515)
+                    else:
+                        trace._admit(refused, request, Path("/tmp"))
         probed = dict(request, display=dict(
             request["display"],
             window_probe=str(Path(request["display"]["placement_library"]).parent / "probe")))
@@ -168,7 +171,7 @@ class TraceRequestTests(unittest.TestCase):
             refused = observation(dict(base, display=probed["display"]))
             refused["window_observation"] = window
             with self.assertRaises(trace.TraceError):
-                trace._admit(refused, probed, Path("/tmp"))
+                trace._admit_display(refused, probed, 51515)
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
@@ -706,25 +709,17 @@ class ProducerVerifierTests(unittest.TestCase):
             "missing shutdown flags": lambda report: (report.pop("shutdown_entered"), report.pop("shutdown_completed")),
             "malformed shutdown flags": lambda report: report.update(shutdown_entered=0, shutdown_completed="false"),
         }
+        evidence = self.evidence()
+        original = produce(self, mode="gl", evidence=evidence)
         for name, mutate in blocking.items():
             with self.subTest(case=name):
-                evidence = self.evidence()
                 produced = produce(self, mode="metal-live", evidence=evidence)
-                root = Path(produced["acquisition"])
-                report_path = root / "metal-report.json"
-                report = json.loads(report_path.read_text())
-                mutate(report)
-                report_path.write_text(json.dumps(report))
-                record = json.loads((root / "acquisition.json").read_text())
-                record["metal_report_sha256"] = trace.sha256_file(report_path)
-                (root / "acquisition.json").write_text(json.dumps(record))
-                original = produce(self, mode="gl", evidence=evidence)
+                _rewrite_retained(Path(produced["acquisition"]), "metal-report.json",
+                                  "metal_report_sha256", mutate)
                 result = compare_acquisitions(original, produced, evidence)
                 self.assertIn(result["disposition"], ("incomplete", "unsupported"), result)
-        evidence = self.evidence()
         produced = produce(self, mode="metal-live", evidence=evidence)
         (Path(produced["acquisition"]) / "metal-live-config.json").write_text("{}\n")
-        original = produce(self, mode="gl", evidence=evidence)
         result = compare_acquisitions(original, produced, evidence)
         self.assertEqual(result["disposition"], "incomplete", result)
 
@@ -907,32 +902,39 @@ class ProducerVerifierTests(unittest.TestCase):
         cases = (
             ("window", "native/observation.json", "observation_sha256",
              lambda d: d["invocations"][0]["window_observation"].update(pid=1),
-             ("gl", "gl-live", "metal-live"), True),
+             ("gl", "gl-live", "metal-live"), False, "window observation"),
             ("lifecycle", "native/lifecycle.json", "lifecycle_sha256",
-             lambda d: d.update(pid=1), ("gl",), False),
+             lambda d: d.update(pid=1), ("gl",), False, "disagree on the process"),
             ("crash", "native/observation.json", "observation_sha256",
-             lambda d: d.update(debuggee_state="crashed"), ("gl",), False),
+             lambda d: d.update(debuggee_state="crashed"), ("gl",), False,
+             "disagree on debuggee_state"),
             ("exit", "native/observation.json", "observation_sha256",
-             lambda d: d.update(debuggee_exit_status=5), ("gl",), False),
+             lambda d: d.update(debuggee_exit_status=5), ("gl",), False,
+             "disagree on debuggee_exit_status"),
             ("no lldb", "native/lifecycle.json", "lifecycle_sha256",
-             lambda d: d.pop("lldb_return_code"), ("gl",), True),
+             lambda d: d.pop("lldb_return_code"), ("gl",), True, "LLDB return code"),
         )
-        for name, relative, field, mutate, modes, operational in cases:
+        for name, relative, field, mutate, modes, operational, reason in cases:
             for mode in modes:
                 with self.subTest(case=name, route=mode):
                     evidence = self.evidence()
                     result = produce(self, mode=mode, evidence=evidence)
                     root = Path(result["acquisition"])
+                    self.assertTrue(_cold_report(evidence, root)["ok"])
                     _rewrite_retained(root, relative, field, mutate)
                     cold = _cold_report(evidence, root)
                     self.assertFalse(cold["ok"], cold)
                     self.assertEqual(cold["operational"]["ok"], operational)
-                    if name == "no lldb":
-                        self.assertIn("LLDB return code", " ".join(
-                            cold["scientific"]["problems"]))
-                    original = produce(self, mode="gl", evidence=evidence)
-                    self.assertNotEqual(compare_acquisitions(original, result, evidence)
-                                        ["disposition"], "exact")
+                    self.assertIn(reason, " ".join(
+                        cold["operational"]["problems"] + cold["scientific"]["problems"]))
+                    if mode == "gl":
+                        comparison = compare_acquisitions(
+                            result, produce(self, mode="gl-live", evidence=evidence),
+                            evidence)
+                    else:
+                        comparison = compare_acquisitions(
+                            produce(self, mode="gl", evidence=evidence), result, evidence)
+                    self.assertNotEqual(comparison["disposition"], "exact")
 
     def test_invalid_prepared_association_is_refused_and_cleaned(self):
         for name, mutate in (
@@ -950,23 +952,42 @@ class ProducerVerifierTests(unittest.TestCase):
                     produce(self, mode="metal-live", evidence=evidence,
                             prepared_association=association)
                 self.assertEqual(set(researched.iterdir()), before)
-        evidence = self.evidence()
-        researched = evidence / "research"
-        association = support.prepared_association(
-            researched / "association", researched / "observation", shared=True)
-        before = set(researched.iterdir())
-        with (mock.patch.object(trace.capture, "prepared_association",
-                                side_effect=trace.capture.CaptureError("association refused")),
-              mock.patch.object(trace.live_session, "sha256_file", return_value="0" * 64)):
-            result = produce(self, mode="metal-live", evidence=evidence,
-                             prepared_association=association)
-        retained = set(researched.iterdir()) - before
-        self.assertEqual(len(retained), 1)
-        self.assertEqual(Path(result["acquisition"]), next(iter(retained)))
-        self.assertTrue((Path(result["acquisition"]) / "display-restoration.json").is_file())
-        self.assertFalse(result["operational"]["ok"])
-        self.assertIn("association refused", " ".join(result["operational"]["problems"]))
-        self.assertIn("restoration", " ".join(result["operational"]["problems"]))
+        for error in (trace.capture.CaptureError("association refused"),
+                      OSError("read failed")):
+            for restore_failure in (False, True):
+                with self.subTest(error=type(error).__name__,
+                                  restore_failure=restore_failure):
+                    evidence = self.evidence()
+                    researched = evidence / "research"
+                    association = support.prepared_association(
+                        researched / "association", researched / "observation", shared=True)
+                    before = set(researched.iterdir())
+                    patches = [mock.patch.object(trace.capture, "prepared_association",
+                                                 side_effect=error)]
+                    if restore_failure:
+                        patches.append(mock.patch.object(trace.live_session, "sha256_file",
+                                                         return_value="0" * 64))
+                    with contextlib.ExitStack() as stack:
+                        for patch in patches:
+                            stack.enter_context(patch)
+                        if restore_failure:
+                            result = produce(self, mode="metal-live", evidence=evidence,
+                                             prepared_association=association)
+                        else:
+                            with self.assertRaisesRegex(trace.TraceError, str(error)):
+                                produce(self, mode="metal-live", evidence=evidence,
+                                        prepared_association=association)
+                    if restore_failure:
+                        retained = set(researched.iterdir()) - before
+                        self.assertEqual(len(retained), 1)
+                        self.assertEqual(Path(result["acquisition"]), next(iter(retained)))
+                        self.assertTrue(
+                            (Path(result["acquisition"]) / "display-restoration.json").is_file())
+                        self.assertFalse(result["operational"]["ok"])
+                        self.assertIn(str(error), " ".join(result["operational"]["problems"]))
+                        self.assertIn("restoration", " ".join(result["operational"]["problems"]))
+                    else:
+                        self.assertEqual(set(researched.iterdir()), before)
 
     def test_the_session_bounds_the_experiment(self):
         deadline = time.time() + 20
@@ -1091,7 +1112,9 @@ class ProducerVerifierTests(unittest.TestCase):
 
 def _cold_report(evidence: Path, root: Path) -> dict:
     with (mock.patch.object(trace, "evidence_root", return_value=evidence),
-          mock.patch.object(trace, "TARGET", evidence / "target.json")):
+          mock.patch.object(trace, "TARGET", evidence / "target.json"),
+          mock.patch.object(trace.original_process, "_library_uuid",
+                            return_value=MODULE_UUID)):
         return trace.acquisition_report(root)
 
 
@@ -1136,30 +1159,15 @@ class CandidateObservationTests(unittest.TestCase):
             "display": {"placement_library": str(root / "placement.dylib"),
                         "isolation_library": str(root / "isolate.dylib")},
         }
-        for role, key, path in (("placement", "placement", root / "placement.dylib"),
-                                ("isolation", "isolate", root / "isolate.dylib")):
+        for role, path in (("placement", root / "placement.dylib"),
+                           ("isolation", root / "isolate.dylib")):
             path.write_bytes(role.encode())
             request["display"][f"{role}_library_sha256"] = trace.sha256_file(path)
             request["display"][f"{role}_library_uuid"] = f"{role}-uuid"
-        spec = {"exe": "/pinned/eu4", "rva": "0x15e9d61",
-                "function": "_GfxCreateDepthStencilState"}
-        table = {"placement": (str(root / "placement.dylib"), "placement-uuid"),
-                 "isolation": (str(root / "isolate.dylib"), "isolate-uuid")}
-        document = simulated_observation(
-            {"exe": spec["exe"], "rva": spec["rva"], "function": spec["function"],
-             "library": request["library"], "replacement": request["replacement"],
-             "display": request["display"]})
-        for role, (path, uuid) in table.items():
-            document["invocations"][0]["loaded_libraries"][role].update(
-                path=path, uuid=uuid)
-        document["invocations"][0]["loaded_libraries"]["placement"]["path"] = \
-            request["display"]["placement_library"]
-        document["invocations"][0]["loaded_libraries"]["isolation"]["path"] = \
-            request["display"]["isolation_library"]
-        document["invocations"][0]["loaded_libraries"]["placement"]["uuid"] = \
-            request["display"]["placement_library_uuid"]
-        document["invocations"][0]["loaded_libraries"]["isolation"]["uuid"] = \
-            request["display"]["isolation_library_uuid"]
+        document = simulated_observation({
+            "exe": request["executable"], "rva": request["rva"],
+            "function": request["function"], "library": request["library"],
+            "replacement": request["replacement"], "display": request["display"]})
         document["invocations"][0]["window_observation"] = None
         return request, document, root
 

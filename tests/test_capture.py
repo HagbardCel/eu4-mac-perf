@@ -1016,6 +1016,26 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             self.assertFalse(any(fragment in problem
                                  for problem in verdict["scientific"]["problems"]), verdict)
 
+    def test_capture_pre_launch_refusal_settlement(self):
+        for restored in (True, False):
+            fixture = self.fixture(gl_live=True)
+            def runner(_launch, raw, **kwargs):
+                if not restored:
+                    (fixture.scratch / "primary").write_bytes(b"changed")
+                raise original_process.LaunchError("identity refused")
+            with self.subTest(restored=restored), self.patched(fixture, runner=runner):
+                if restored:
+                    with self.assertRaisesRegex(capture.CaptureError, "identity refused"):
+                        capture._acquire(fixture.request_dir, fixture.operator)
+                    self.assertEqual(list((fixture.evidence / "research").iterdir()), [])
+                else:
+                    result = capture._acquire(fixture.request_dir, fixture.operator)
+                    retained = Path(result["acquisition"])
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["operational"]["process_outcome"], "not_started")
+                    self.assertTrue((retained / "display-restoration.json").is_file())
+                    self.assertIn("restoration", " ".join(result["operational"]["problems"]))
+
     def test_gl_live_capture_activation_and_failed_verification(self):
         for gl_live in (True, False):
             with self.subTest(gl_live=gl_live):

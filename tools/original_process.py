@@ -517,8 +517,10 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
                     admitted_output_file(observation, directory).read_bytes())
             except (EvidenceError, OSError):
                 pass
+        outcome, outcome_problems = launch_process_outcome(receipt)
         receipt["ok"] = bool(
-            receipt.get("observed") is True and
+            receipt.get("observed") is True and outcome in ("exited", "terminated")
+            and not outcome_problems and
             (receipt.get("cleanup") or {}).get("reaped") is True and
             (receipt.get("settings") or {}).get("restored") is True and
             receipt.get("failure") is None)

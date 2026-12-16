@@ -102,14 +102,10 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
         }
         if prepared_programs is not None:
             root = Path(prepared_programs).expanduser().resolve()
-            association = root / "association.json"
-            if not root.is_dir() or not association.is_file():
-                raise CaptureError(f"prepared program root {root} has no association.json")
-            digest = sha256_file(association)
-            _association_closure(root, digest)
+            info = _association_closure(root, None)
             request["prepared_programs"] = {
                 "directory": str(root),
-                "association_sha256": digest,
+                "association_sha256": info["association_sha256"],
             }
     else:
         if unknown := selectors.keys() - SELECTORS.keys():
@@ -152,7 +148,7 @@ def _retain_bytes(files: dict[str, bytes], relative: str, data: bytes, digest: s
     files.setdefault(relative, data)
 
 
-def _association_closure(root: Path, association_sha256: str, *,
+def _association_closure(root: Path, association_sha256: str | None, *,
                          report_root: Path | None = None,
                          destination: Path | None = None) -> dict:
     """The one validated traversal of a prepared executable closure.
@@ -166,7 +162,8 @@ def _association_closure(root: Path, association_sha256: str, *,
         association_bytes = admitted_output_file(root / "association.json", root).read_bytes()
     except (EvidenceError, OSError) as error:
         raise CaptureError(f"the prepared association is unavailable: {error}") from error
-    if sha256_bytes(association_bytes) != association_sha256:
+    actual = sha256_bytes(association_bytes)
+    if association_sha256 is not None and actual != association_sha256:
         raise CaptureError("the prepared association is missing or differs")
     try:
         association = json.loads(association_bytes)
@@ -258,7 +255,7 @@ def _association_closure(root: Path, association_sha256: str, *,
         destination.mkdir(parents=True, exist_ok=True)
         for relative, data in files.items():
             _write_file(destination / relative, data)
-    return {"association_sha256": association_sha256, "programs": programs}
+    return {"association_sha256": association_sha256 or actual, "programs": programs}
 
 
 def authorized_prepared_root(directory: object, workspace: Path | str,
@@ -288,11 +285,7 @@ def prepared_association(root: Path | str, *, destination: Path | None = None,
     resolves the identity and forwards the retention destination.
     """
     root = Path(root).expanduser().resolve()
-    association = root / "association.json"
-    if not root.is_dir() or not association.is_file():
-        raise CaptureError(f"prepared program root {root} has no association.json")
-    digest = sha256_file(association)
-    return _association_closure(root, digest, report_root=report_root,
+    return _association_closure(root, None, report_root=report_root,
                                 destination=destination)
 
 
@@ -616,9 +609,22 @@ def _restoration_ok(path: Path, directory: Path) -> bool:
         document = json.loads(admitted_output_file(path, directory).read_bytes())
     except (EvidenceError, OSError, ValueError, AttributeError):
         return False
-    return (isinstance(document, dict) and document.get("restored") is True and all(
-        isinstance(document.get(role), dict) and document[role].get("restored") is True
-        for role in ("primary", "alternate")))
+    return live_session.restoration_ok(document)
+
+
+def _capture_failure(root: Path, mode: str | None, error: BaseException) -> dict:
+    """Structured operational failure retaining uncertain pre-launch recovery evidence."""
+    return {
+        "ok": False, "status": "failed", "mode": mode or "gl",
+        "acquisition": str(root),
+        "operational": {"ok": False,
+            "problems": [str(error),
+                "display or settings restoration was not verified"],
+            "process_outcome": "not_started"},
+        "scientific": {"status": "unestablished", "problems": [], "diagnostics": []},
+        "current": {"checked": False, "ok": True, "problems": []},
+        "artifacts": 0,
+    }
 
 
 def _verify_metal(directory: Path, request: dict, retained: str,
@@ -1381,8 +1387,10 @@ def _acquire(directory: Path, operator: dict) -> dict:
         cancelled = True
 
     previous = signal.signal(signal.SIGTERM, cancel)
-    prepared_ok = False
     root = None
+    session = None
+    launch = None
+    failure = None
     try:
         if live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session deadline closed before artifact preparation")
@@ -1464,8 +1472,6 @@ def _acquire(directory: Path, operator: dict) -> dict:
         (raw / "request.json").write_bytes(effective_bytes)
         if cancelled or live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session closed during artifact preparation")
-        prepared_ok = True
-        launch = None
         with live_session.bounded(
                 operator, root=root,
                 terminated=lambda: (
@@ -1494,11 +1500,17 @@ def _acquire(directory: Path, operator: dict) -> dict:
         (raw / "display-restoration.json").write_text(session["restoration"])
     except (gfx_display.DisplayError, launch_lease.LeaseError, campaign_guard.CampaignRefusal,
             original_process.LaunchError, live_session.SessionError) as error:
-        raise CaptureError(str(error)) from error
+        failure = CaptureError(str(error))
+    except (CaptureError, EvidenceError, OSError, ValueError, TypeError, KeyError) as error:
+        failure = error
     finally:
         signal.signal(signal.SIGTERM, previous)
-        if root is not None and not prepared_ok:
+    if failure is not None:
+        if root is not None and live_session.restoration_uncertain(session):
+            return _capture_failure(root, mode, failure)
+        if root is not None and launch is None:
             shutil.rmtree(root, ignore_errors=True)
+        raise failure
     result = (verify(raw, current=True) if launch is not None else
               {"ok": False, "mode": mode or "gl", "status": "missing",
                "operational": {"ok": False, "problems": ["launch did not finish"],

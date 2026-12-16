@@ -23,6 +23,18 @@ class SessionError(RuntimeError):
     """The bounded launch conditions are not established."""
 
 
+def restoration_ok(document: object) -> bool:
+    """Whether one restoration document records successful primary and alternate restore."""
+    return (isinstance(document, dict) and document.get("restored") is True and all(
+        isinstance(document.get(role), dict) and document[role].get("restored") is True
+        for role in ("primary", "alternate")))
+
+
+def restoration_uncertain(session: dict | None) -> bool:
+    """Whether a started preparation session failed to establish verified restoration."""
+    return isinstance(session, dict) and session.get("restored") is not True
+
+
 def budget(deadline: float, limit: float) -> tuple[float, float]:
     """The remaining experiment seconds and its absolute monotonic deadline.
 

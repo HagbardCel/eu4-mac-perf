@@ -272,8 +272,7 @@ class RenderingTests(unittest.TestCase):
                                 fragment)
 
     def test_program_identity_and_shader_semantics(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         baseline, _ = support.copy("tiny-gl", support.scratch(self))
 
         # The changed source exercises a local identifier that collides with
@@ -296,8 +295,7 @@ class RenderingTests(unittest.TestCase):
                                "no metal program matches")
 
     def test_translated_geometry_and_bindings(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document = support.copy("tiny-gl", support.scratch(self))
         positions = struct.pack("<6f", -4.0, -4.0, 4.0, -4.0, -1.0, 4.0)
         colours = struct.pack("<6f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0)
@@ -327,8 +325,7 @@ class RenderingTests(unittest.TestCase):
         document["draw"] = {"mode": 4, "first": 0, "count": 3,
                             "indexed": False, "base_vertex": 0,
                             "instance_count": 1}
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         green = bytes((0, 255, 0, 255))
         black = bytes((0, 0, 0, 255))
         blue = bytes((0, 0, 255, 255))
@@ -408,8 +405,7 @@ class RenderingTests(unittest.TestCase):
         # update at that level must reach the sampled storage. An update is
         # visible to later draws and across a frame boundary, and
         # destroy/recreate preserves both the attachment and either submission.
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         red = bytes([255, 0, 0, 255]) * 4
         green = bytes([0, 255, 0, 255]) * 4
 
@@ -567,8 +563,7 @@ class RenderingTests(unittest.TestCase):
         # recreate preserves the attachment. The original geometry fills the
         # whole target red, the left-half geometry fills only the left green,
         # and the retained red right half proves the attachment survived.
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "vertices",
                              support.quad_geometry())
@@ -619,8 +614,7 @@ class RenderingTests(unittest.TestCase):
                         (name, backend))
 
     def test_translated_sampled_texture(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         texels = bytes([255, 0, 0, 255, 0, 255, 0, 192,
                         0, 0, 255, 128, 255, 255, 0, 64])
         directory, document, identities = self.sampled_workload(
@@ -635,8 +629,7 @@ class RenderingTests(unittest.TestCase):
                                              "data": identities[0]}]}]
         document["texture_bindings"][0]["unit"] = 3
         document["samplers"][0]["unit"] = 3
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         red, green, blue, yellow = (
             texels[index:index + 4] for index in range(0, len(texels), 4))
         # canonical_pixels is top-left: the top half samples the uploaded
@@ -664,8 +657,7 @@ class RenderingTests(unittest.TestCase):
                                "unsupported", "captured gl sampler")
 
     def test_translated_derivative_sign(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document, _identities = self.sampled_workload(
             support.nearest_sampler())
         document["textures"] = []
@@ -682,8 +674,7 @@ class RenderingTests(unittest.TestCase):
             b"#version 120\nvarying vec2 v_uv;\n"
             b"void main() { gl_FragColor = vec4(dFdx(v_uv).x, "
             b"dFdy(v_uv).y, fwidth(v_uv).x, 1.0); }\n")
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         gl = canonical_pixels(self.execute("gl", directory), width=4, height=4,
                               layout="BGRA8", origin="lower_left")
         metal = canonical_pixels(self.execute("metal", directory, program),
@@ -692,8 +683,7 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(metal.tobytes(), gl.tobytes())
 
     def test_rgb8_target_alpha_semantics(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "quad", support.quad_geometry())
         support.add_resource(directory, document, "shader-fill-vertex",
@@ -741,8 +731,7 @@ class RenderingTests(unittest.TestCase):
                                    "sampler": support.nearest_sampler()}],
                 samplers=[{"name": "MapSampler", "unit": 0}])]
         document["output"] = "output"
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         self.assert_backend_exact(
             directory, program, bytes([0, 255, 0, 255]) * 8 + bytes([255, 0, 0, 255]) * 8)
 
@@ -797,8 +786,7 @@ class RenderingTests(unittest.TestCase):
                     directory, support.translate(self, directory), expected * 16)
 
     def test_translated_attribute_default_component(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         for supplied, declared in ((1, 2), (2, 3), (2, 4), (3, 4)):
             with self.subTest(supplied=supplied, declared=declared):
                 values = b"".join(
@@ -868,8 +856,7 @@ class RenderingTests(unittest.TestCase):
                     bytes([255, 0, 0, 255]) * 16)
 
     def test_translated_cube_sampling(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document, _identities = self.sampled_workload(
             support.nearest_sampler())
         support.add_resource(directory, document, "face",
@@ -889,14 +876,12 @@ class RenderingTests(unittest.TestCase):
                                   for face in range(6)]}]}]
         document["texture_bindings"] = [{"unit": 0, "texture": "cube",
                                           "sampler": support.nearest_sampler()}]
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         self.assert_backend_exact(
             directory, program, bytes([255, 0, 0, 255]) * 16)
 
     def test_translated_vertex_stage_sampling(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document, identities = self.sampled_workload(
             support.nearest_sampler(), [bytes([255, 0, 0, 255])])
         support.replace_resource(
@@ -915,14 +900,12 @@ class RenderingTests(unittest.TestCase):
                         "internal_format": 32856, "layout": "RGBA8",
                         "compressed": False, "row_stride": 4,
                         "data": identities[0]}]}]
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         self.assert_backend_exact(
             directory, program, bytes([255, 0, 0, 255]) * 16)
 
     def test_translated_target_sampler_parameter(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document, reference = support.ordered_continuity(
             support.scratch(self))
         support.replace_resource(
@@ -931,13 +914,11 @@ class RenderingTests(unittest.TestCase):
             b"vec4 fetch(sampler2D map, vec2 coords) { "
             b"return texture2D(map, coords); }\n"
             b"void main() { gl_FragColor = fetch(MapSampler, v_uv); }\n")
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         self.assert_backend_exact(directory, program, reference)
 
     def test_translated_uniform_bindings_and_shared_samplers(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document = self.binding_workload()
         program = support.translate(self, directory)
         artifact = support.artifact(program)
@@ -1055,8 +1036,7 @@ class RenderingTests(unittest.TestCase):
         self.assert_backend_exact(directory, program, shared)
 
     def test_translated_uniform_array_layout(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document, _identities = self.sampled_workload(
             support.nearest_sampler(), [])
         document["texture_bindings"] = []
@@ -1102,8 +1082,7 @@ class RenderingTests(unittest.TestCase):
              "elements": 9, "buffer": "uniform-palette"},
             {"name": "Tail", "type": "float", "components": 4, "elements": 1,
              "buffer": "uniform-tail"}]
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         self.assertEqual(support.artifact(program)["uniforms"], {
             "binding": 30,
             "members": [
@@ -1279,8 +1258,7 @@ class RenderingTests(unittest.TestCase):
 
         directory, document = support.copy("tiny-gl", support.scratch(self))
         document["state"]["scissor"] = {"enabled": True, "box": [0, 0, 2, 2]}
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         for layout in ("BGRA8", "RGBA8"):
             for origin in ("lower_left", "top_left"):
                 with self.subTest(layout=layout, origin=origin):
@@ -1412,8 +1390,7 @@ vertex vout vertex_main(vin in [[stage_in]],
                     status, reason)
 
     def test_recorded_partial_clear(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document, _reference = support.ordered_continuity(support.scratch(self))
         # One recorded clear with a restricted colour-write mask over the
         # initialized output: only red and blue may change.
@@ -1498,8 +1475,7 @@ vertex vout vertex_main(vin in [[stage_in]],
             self.assertEqual(pixels.tobytes(), reference, backend)
 
     def test_persistent_multi_frame_execution(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "quad", support.quad_geometry())
         support.add_resource(
@@ -1530,8 +1506,7 @@ vertex vout vertex_main(vin in [[stage_in]],
                     [clear, {"kind": "frame"}, draw] if split
                     else [clear, draw, {"kind": "frame"}])
                 document["output"] = "t"
-                support.write_workload(directory, document)
-                program = support.translate(self, directory)
+                program = support.translated(self, directory, document)
                 for backend, origin in (("gl", "lower_left"),
                                         ("metal", "top_left")):
                     out, report, _ = support.replay_run(
@@ -1547,8 +1522,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         # Observation before and after an interior frame boundary is ordered;
         # an observation scheduled at the boundary itself is refused consistently.
         document["operations"] = [clear, {"kind": "frame"}, draw]
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         for backend in ("gl", "metal"):
             with self.subTest(observations=backend):
                 _, _, manifest = support.replay_run(
@@ -1592,8 +1566,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         document["targets"] = [support.ordered_target("output")]
         document["operations"] = operations
         document["output"] = "output"
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         metal_out, _, _ = support.replay_run(
             self, "metal", directory, program=program)
         self.assertEqual(canonical_pixels(
@@ -1602,8 +1575,7 @@ vertex vout vertex_main(vin in [[stage_in]],
             (bytes([0, 255, 0, 255]) * 2 + bytes([0, 0, 255, 255]) * 2) * 4)
 
     def test_ordered_rendering_state(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         for build in (support.ordered_continuity,
                       support.depth_stencil_sequence,
                       support.blend_transition):
@@ -1631,8 +1603,7 @@ vertex vout vertex_main(vin in [[stage_in]],
             self.assertFalse((out / "result.bgra").exists())
 
     def test_single_draw_and_ordered_execution_are_equivalent(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         single_dir, single = support.copy("tiny-gl", support.scratch(self))
         ordered_dir, ordered = support.copy("tiny-gl", support.scratch(self))
         support.as_ordered(ordered)
@@ -1657,8 +1628,7 @@ vertex vout vertex_main(vin in [[stage_in]],
 
 
     def test_native_ordered_observation_and_causal_control(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document, _reference = support.ordered_continuity(
             support.scratch(self))
         # Declare the not-yet-referenced output attachment to clear red. The
@@ -1760,8 +1730,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         document["state"]["viewport"] = [0, 0, 5, 3]
         support.as_ordered(document, target="output", program="p")
         document["output"] = "output"
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         out, _, manifest = support.replay_run(
             self, "metal", directory, program=program,
             observations=[(0, 0)])
@@ -1777,8 +1746,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         self.assertEqual(observed, (red * 5) * 2 + blue * 5)
 
     def test_attachment_initialization_preserves_partial_contents(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "vertices",
                              support.quad_geometry(-1.0, -1.0, 0.0, 0.0))
@@ -1793,8 +1761,7 @@ vertex vout vertex_main(vin in [[stage_in]],
                 "b", "fill", attributes=[support.attribute(buffer="vertices")],
                 uniforms=[support.colour_uniform("u_Color", "u-blue")])]
         document["output"] = "b"
-        support.write_workload(directory, document)
-        program = support.translate(self, directory)
+        program = support.translated(self, directory, document)
         red = bytes([255, 0, 0, 255])
         blue = bytes([0, 0, 255, 255])
         initial = red * 16

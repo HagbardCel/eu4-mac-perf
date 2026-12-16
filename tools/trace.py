@@ -246,6 +246,19 @@ def _validate_selectors(function: str, rva: str, registers: list[str],
         raise TraceError("the invocation count is outside its bounds")
 
 
+def _failure_result(root: Path, mode: str, request: dict | None,
+                    problems: list[str], *, outcome: str = "unsettled",
+                    scientific_problems: tuple[str, ...] = ()) -> dict:
+    return {
+        "ok": False, "mode": mode, "status": "failed",
+        "acquisition": str(root), "selectors": _selector_summary(request),
+        "operational": {"ok": False, "problems": problems,
+                        "execution_outcome": outcome},
+        "scientific": {"status": "unestablished",
+                       "problems": list(scientific_problems), "diagnostics": []},
+    }
+
+
 def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             memory: list[dict], mode: str = "gl", candidate: dict | None = None,
             invocation: int = 1, count: int = 1,
@@ -360,36 +373,24 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         except OSError as error:
             reason = str(run_error) if run_error else \
                 f"the acquisition record could not be retained: {error}"
-            return {
-                "ok": False, "mode": mode, "status": "failed",
-                "acquisition": str(root),
-                "selectors": _selector_summary(effective),
-                "operational": {"ok": False, "problems": [reason],
-                                "execution_outcome": "unsettled"},
-                "scientific": {"status": "unestablished", "problems": [reason],
-                               "diagnostics": []},
-            }
+            return _failure_result(root, mode, effective, [reason],
+                                   scientific_problems=(reason,))
         report = acquisition_report(root)
         return _public_summary(report, root, mode, effective)
     except (live_session.SessionError, original_process.LaunchError,
-            artifacts.Refused, TraceError, capture.CaptureError, EvidenceError) as error:
+            artifacts.Refused, TraceError, capture.CaptureError,
+            EvidenceError, OSError) as error:
         if not state["started"]:
-            if session is not None and session.get("restored") is not True:
-                return {
-                    "ok": False, "mode": mode, "status": "failed",
-                    "acquisition": str(root),
-                    "selectors": _selector_summary(effective),
-                    "operational": {"ok": False,
-                        "problems": [str(error),
-                            "display or settings restoration was not verified"],
-                        "execution_outcome": "not_started"},
-                    "scientific": {"status": "unestablished", "problems": [],
-                                   "diagnostics": []},
-                }
+            if live_session.restoration_uncertain(session):
+                return _failure_result(
+                    root, mode, effective,
+                    [str(error), "display or settings restoration was not verified"],
+                    outcome="not_started")
             shutil.rmtree(root, ignore_errors=True)
         if isinstance(error, (live_session.SessionError,
                               original_process.LaunchError,
-                              artifacts.Refused, capture.CaptureError, EvidenceError)):
+                              artifacts.Refused, capture.CaptureError,
+                              EvidenceError, OSError)):
             raise TraceError(str(error)) from None
         raise
 
@@ -719,6 +720,13 @@ def acquisition_report(directory: Path | str) -> dict:
                 integrity.append("the acquisition record mode disagrees with its request")
         result["mode"] = mode
         pid = _process_identity(lifecycle, observation, integrity)
+        if isinstance(request, dict) and isinstance(observation, dict):
+            for invocation in _retained_records(observation):
+                if isinstance(invocation, dict):
+                    try:
+                        _admit_display(invocation, request, pid)
+                    except TraceError as error:
+                        integrity.append(str(error))
         if isinstance(request, dict):
             try:
                 target = json.loads(TARGET.read_text(encoding="utf-8"))
@@ -765,16 +773,14 @@ def acquisition_report(directory: Path | str) -> dict:
             if metal_summary:
                 result["scientific"]["metal"] = metal_summary
         if isinstance(lifecycle, dict):
-            observed = observation if isinstance(observation, dict) else {}
             disagreement = [key for key in ("debuggee_state", "debuggee_exit_status")
                             if isinstance(observation, dict) and
                             lifecycle.get(key) != observation.get(key)]
             if disagreement:
                 integrity.append("the lifecycle and native observation disagree on " +
                                  ", ".join(disagreement))
-            debuggee_state = lifecycle.get("debuggee_state", observed.get("debuggee_state"))
-            debuggee_exit = lifecycle.get("debuggee_exit_status",
-                                           observed.get("debuggee_exit_status"))
+            debuggee_state = lifecycle.get("debuggee_state")
+            debuggee_exit = lifecycle.get("debuggee_exit_status")
             lldb_return_code = lifecycle.get("lldb_return_code")
             outcome, message = next((
                 (outcome, message) for matched, outcome, message in (
@@ -805,33 +811,22 @@ def acquisition_report(directory: Path | str) -> dict:
             settings = lifecycle.get("settings") or {}
             if settings.get("restored") is not True:
                 integrity.append("the acquisition did not restore the original settings")
-        if isinstance(restoration, dict):
-            if restoration.get("restored") is not True or \
-                    (restoration.get("primary") or {}).get("restored") is not True or \
-                    (restoration.get("alternate") or {}).get("restored") is not True:
-                integrity.append("the acquisition did not establish display restoration")
+        if isinstance(restoration, dict) and not live_session.restoration_ok(restoration):
+            integrity.append("the acquisition did not establish display restoration")
         admitted = None
         if isinstance(observation, dict) and isinstance(request, dict):
             try:
                 admitted = _admit(observation, request, directory,
-                                  verified_artifact=True, expected_pid=pid)
+                                  verified_artifact=True)
             except (TraceError, KeyError, TypeError, ValueError, AttributeError,
                     IndexError, OSError) as error:
                 scientific.append(str(error) if isinstance(error, TraceError)
                                    else f"the retained observation is inadmissible: {error}")
         elif isinstance(observation, dict):
             scientific.append("the retained observation cannot be admitted without its request")
-        result["observation"] = admitted or observation
-        result["admitted"] = admitted
-        result["request"] = request
-        result["record"] = record
-        result["path"] = str(directory)
-        if admitted is not None:
-            status = admitted.get("status")
-        elif observation is not None:
-            status = observation.get("status")
-        else:
-            status = "missing"
+        result.update(observation=admitted or observation, admitted=admitted,
+                      request=request, record=record, path=str(directory))
+        status = (admitted or observation or {}).get("status", "missing")
         incomplete = (admitted is not None and
                       admitted.get("admission", {}).get("complete") is not True)
         if incomplete:
@@ -891,7 +886,7 @@ def _parse(data: bytes, name: str) -> dict:
     return document
 
 
-def _admit_invocation(record: dict, request: dict, image_base: int, pid: int) -> dict:
+def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     """Admission checks for one retained invocation of one acquisition."""
     function = record.get("function") or {}
     candidate = candidate_binding(request)
@@ -1007,7 +1002,6 @@ def _admit_invocation(record: dict, request: dict, image_base: int, pid: int) ->
                 memory["exit"][selector["name"]]["address"]):
             raise TraceError(
                 f"the {selector['name']} memory identity changed between entry and exit")
-    _admit_display(record, request, pid)
     return record
 
 
@@ -1076,9 +1070,19 @@ def _admit_display(record: dict, request: dict, pid: int) -> None:
             raise TraceError("the game window is frontmost during acquisition")
 
 
+def _retained_records(observation: dict) -> list:
+    retained = observation.get("invocations")
+    if not isinstance(retained, list):
+        return []
+    if not retained or (len(retained) == 1 and isinstance(retained[0], dict)
+                        and "function" not in retained[0]
+                        and "registers" not in retained[0]):
+        return [observation]
+    return retained
+
+
 def _admit(observation: dict, request: dict, destination: Path,
-           selected: int | None = None, verified_artifact: bool = False,
-           expected_pid: int | None = None) -> dict:
+           selected: int | None = None, verified_artifact: bool = False) -> dict:
     names = [selector["name"] for selector in request["memory"]]
     if len(names) != len(set(names)):
         raise TraceError("the trace declares duplicate memory selector identities")
@@ -1090,27 +1094,19 @@ def _admit(observation: dict, request: dict, destination: Path,
         raise TraceError("trace observation does not name the requested executable")
     if observation.get("schema") != "native-function-observation/v3":
         raise TraceError("the trace observation schema is not supported")
-    pid = expected_pid if expected_pid is not None else \
-        original_process._pos_int(observation.get("pid"))
-    if pid is None:
+    if original_process._pos_int(observation.get("pid")) is None:
         raise TraceError("the trace observation has no positive process identity")
     _admit_provenance(observation, request, destination, verified_artifact)
     if status in ("incomplete", "no-invocation", "unknown-function",
                   "launch-failed"):
         return observation
-    retained = observation.get("invocations")
-    if not isinstance(retained, list) or not retained:
-        if isinstance(retained, list):
-            retained = [observation]
-        else:
-            raise TraceError("the trace retains no invocation list")
-    elif (len(retained) == 1 and isinstance(retained[0], dict)
-          and "function" not in retained[0] and "registers" not in retained[0]):
-        retained = [observation]
+    retained = _retained_records(observation)
+    if not retained:
+        raise TraceError("the trace retains no invocation list")
     image_base = observation.get("image_base")
     if not isinstance(image_base, int):
         raise TraceError("the trace has no loaded image base")
-    admitted = [_admit_invocation(record, request, image_base, pid)
+    admitted = [_admit_invocation(record, request, image_base)
                 for record in retained]
     identities = [record.get("invocation") for record in admitted]
     for identity in identities:

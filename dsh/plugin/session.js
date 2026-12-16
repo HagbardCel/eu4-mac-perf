@@ -3,11 +3,13 @@
  * A changed round becomes one ordinary commit before the next round is
  * admitted. Qualification consumes the last settled commit; it never commits.
  */
-import { spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 
+const run = promisify(execFile)
 const GIT = '/usr/bin/git'
 const GIT_TIMEOUT = 15_000
 const GIT_OPTIONS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
@@ -88,24 +90,13 @@ export async function checkpoint(config, reason, expectedHead) {
   return head
 }
 
-function git(workspace, args, input = null) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(GIT, ['-C', workspace, ...GIT_OPTIONS, ...args], {
-      cwd: workspace, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C',
-        HOME: process.env.HOME ?? '/tmp' }, timeout: GIT_TIMEOUT,
-    })
-    const stdout = [], stderr = []
-    child.stdout.on('data', chunk => stdout.push(chunk))
-    child.stderr.on('data', chunk => stderr.push(chunk))
-    child.on('error', reject)
-    child.on('close', code => {
-      const output = Buffer.concat(stdout).toString('utf8')
-      if (code === 0) return resolve(output)
-      reject(Object.assign(new Error(Buffer.concat(stderr).toString('utf8').trim()),
-                           { code, stdout: output }))
-    })
-    child.stdin.end(input ?? '')
+async function git(workspace, args, input) {
+  const job = run(GIT, ['-C', workspace, ...GIT_OPTIONS, ...args], {
+    cwd: workspace, maxBuffer: 16 * 1024 * 1024, timeout: GIT_TIMEOUT,
+    env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', HOME: process.env.HOME ?? '/tmp' },
   })
+  if (input !== undefined) job.child.stdin.end(input)
+  return (await job).stdout
 }
 
 async function ignored(workspace, paths) {

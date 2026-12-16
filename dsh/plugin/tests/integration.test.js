@@ -15,6 +15,10 @@ const PYTHON = process.env.EU4_DSH_PYTHON ?? '/usr/bin/python3'
 const VALIDATOR = '/validator'
 const COMMIT = 'a'.repeat(40), SETTLED = 'b'.repeat(40)
 const tick = () => new Promise(resolve => setImmediate(resolve))
+const binding = path => ({ path, root: '/candidate/.build', workspace: '/candidate' })
+const captureFixture = (files = { exe: ['/original', 'exe-sha'] }, candidate) => ({
+  procedure: '/procedure', deadline: 100, limit: 120, workspace: '/candidate',
+  files, ...(candidate ? { candidate } : {}) })
 
 function write(root, relative, value) {
   const target = path.join(root, relative)
@@ -104,16 +108,12 @@ test('eu4_trace requires the operator-bound launch envelope', async t => {
 })
 
 test('eu4_trace constructs each execution configuration explicitly', async t => {
-  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
-    workspace: '/candidate',
-    files: { exe: ['/original', 'exe-sha'], library: ['/approved', 'lib-sha'],
-      placement: ['/placement.dylib', 'p'], isolate: ['/isolate.dylib', 'i'],
-      window_probe: ['/probe', 'w'] },
-    candidate: { path: '/candidate/.build/metal.dylib', root: '/candidate/.build',
-      workspace: '/candidate' } }
+  const capture = captureFixture({ exe: ['/original', 'exe-sha'],
+    library: ['/approved', 'lib-sha'], placement: ['/placement.dylib', 'p'],
+    isolate: ['/isolate.dylib', 'i'], window_probe: ['/probe', 'w'] },
+  binding('/candidate/.build/metal.dylib'))
   const live = { capture,
-    candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
-      root: '/candidate/.build', workspace: '/candidate' } }
+    candidateGl: binding('/candidate/.build/x86_64/libeu4-gl-live.dylib') }
   const routing = toolHarness(t, { live })
   const traceBase = { ...capture }
   delete traceBase.candidate
@@ -171,8 +171,7 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
 })
 
 test('eu4_trace refuses a Metal observation without the authorized candidate', async t => {
-  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
-    workspace: '/candidate', files: { exe: ['/original', 'exe-sha'] } }
+  const capture = captureFixture()
   const routing = toolHarness(t, { live: { capture } })
   await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
     mode: 'metal-live', replacement: 'eu4_metal_live_create_depth_stencil_state' }),
@@ -180,26 +179,31 @@ test('eu4_trace refuses a Metal observation without the authorized candidate', a
 })
 
 test('the composed O, G, guard and comparison dispatch uses returned acquisition references', async t => {
-  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
-    workspace: '/candidate', files: { exe: ['/original', 'exe-sha'] } }
+  const capture = captureFixture(undefined,
+    binding('/candidate/.build/x86_64/libeu4-metal-live.dylib'))
   const live = { capture,
-    candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
-      root: '/candidate/.build', workspace: '/candidate' } }
+    candidateGl: binding('/candidate/.build/x86_64/libeu4-gl-live.dylib') }
   const routing = toolHarness(t, { live,
     stdout: spec => {
       if (!spec.argv.includes('tools.trace')) return JSON.stringify({
         disposition: 'divergent', findings: ['vertex buffer slot 0 differs'],
         diagnostic: true })
       const option = flag => spec.argv[spec.argv.indexOf(flag) + 1]
-      if (option('--function') === '_GfxNewGuard') return JSON.stringify({
-        ok: false, mode: 'gl-live', status: 'unsupported',
+      if (option('--mode') === 'metal-live') return JSON.stringify({
+        ok: true, mode: 'metal-live', status: 'observed',
         evidence_tier: 'authentic-candidate',
-        acquisition: path.join(routing.evidence, 'research', 'dsh-trace-guard'),
-        selectors: { function: '_GfxNewGuard', rva: '0x15ed123', invocation: 1,
-          count: 1, site: 'vertex_buffers' },
-        operational: { ok: true, problems: [], execution_outcome: 'settled' },
-        scientific: { status: 'unsupported', problems: ['the new guard is unsupported'],
-          diagnostics: [] },
+        acquisition: path.join(routing.evidence, 'research', 'dsh-trace-metal-guard'),
+        selectors: { function: option('--function'), rva: option('--rva'),
+          invocation: 1, count: 1,
+          replacement: { symbol: 'eu4_metal_live_create_depth_stencil_state' } },
+        operational: { ok: true, problems: [], execution_outcome: 'completed' },
+        scientific: { status: 'observed', problems: [], diagnostics: [],
+          metal: { status: 'stopped', boundary: '_GfxNewBoundary',
+            boundary_rva: '0x15ed123',
+            boundary_kind: 'expected_unsupported_engine_boundary',
+            boundary_disposition: 'expected_unsupported_engine_boundary',
+            init_succeeded: true, context_active: true, shutdown_entered: false,
+            shutdown_completed: false } },
       })
       const candidate = option('--mode') === 'gl-live'
       return JSON.stringify({
@@ -213,9 +217,8 @@ test('the composed O, G, guard and comparison dispatch uses returned acquisition
         scientific: { status: 'observed', problems: [], diagnostics: [] },
       })
     },
-    exitCode: spec => spec.argv.includes('validation.function_compare') ||
-      spec.argv.includes('_GfxNewGuard') ? 1 : 0 })
-  for (const name of ['dsh-trace-reference', 'dsh-trace-candidate', 'dsh-trace-guard'])
+    exitCode: spec => spec.argv.includes('validation.function_compare') ? 1 : 0 })
+  for (const name of ['dsh-trace-reference', 'dsh-trace-candidate', 'dsh-trace-metal-guard'])
     write(routing.evidence, `research/${name}/native/request.json`, '{}')
   const trace = { function: '_GfxSetVertexBuffers', rva: '0x15ebf41',
     memory: ['handle=rdi:0:8', 'master=rdi:0x64:0x10d:indirect',
@@ -246,12 +249,17 @@ test('the composed O, G, guard and comparison dispatch uses returned acquisition
     '--reference', path.join(research, 'dsh-trace-reference'),
     '--candidate', path.join(research, 'dsh-trace-candidate'),
     '--out', path.join(routing.workspace, '.build/live')])
-  const guard = await routing.execute('eu4_trace', { function: '_GfxNewGuard',
-    rva: '0x15ed123', mode: 'gl-live', replacement: 'eu4_gl_live_new_guard',
-    site: 'vertex_buffers', memory: ['description=rsi:0:40'] })
-  assert.equal(guard.status, 'unsupported')
-  assert.deepEqual(guard.scientific.problems, ['the new guard is unsupported'])
-  assert.equal(guard.acquisition, path.join(research, 'dsh-trace-guard'))
+  const guard = await routing.execute('eu4_trace', {
+    function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'metal-live',
+    replacement: 'eu4_metal_live_create_depth_stencil_state',
+    memory: ['description=rsi:0:40', 'object=rax:0:76'] })
+  assert.equal(guard.ok, true)
+  assert.equal(guard.status, 'observed')
+  assert.equal(guard.scientific.status, 'observed')
+  assert.equal(guard.operational.execution_outcome, 'completed')
+  assert.equal(guard.scientific.metal.boundary, '_GfxNewBoundary')
+  assert.equal(guard.acquisition,
+    path.join(research, 'dsh-trace-metal-guard'))
   assert.ok(fs.existsSync(guard.acquisition))
 })
 
@@ -700,12 +708,9 @@ test('deadline and operator cancellation close admission through one settlement'
 })
 
 test('eu4_trace exposes the prepared association for the Metal setter', async t => {
-  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
-    workspace: '/candidate',
-    files: { exe: ['/original', 'exe-sha'], placement: ['/p', 'p'],
-      isolate: ['/i', 'i'], window_probe: ['/w', 'w'] },
-    candidate: { path: '/candidate/.build/metal.dylib', root: '/candidate/.build',
-      workspace: '/candidate' } }
+  const capture = captureFixture({ exe: ['/original', 'exe-sha'],
+    placement: ['/p', 'p'], isolate: ['/i', 'i'], window_probe: ['/w', 'w'] },
+  binding('/candidate/.build/metal.dylib'))
   const routing = toolHarness(t, { live: { capture } })
   const association = path.join(routing.evidence, 'research', 'association')
   fs.mkdirSync(association, { recursive: true })
