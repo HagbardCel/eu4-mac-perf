@@ -386,6 +386,9 @@ writable temporary storage, using the existing trusted-path admission helper,
 and binds the resolved path into the confined DSH environment. The retained
 `index.sqlite` and `provenance.json` must be regular non-symlink files; WAL
 inspection and immutable SQLite access use the same canonical database path.
+The same resolved corpus protects output admission: query destinations inside
+it are refused, while ordinary fresh disposable output elsewhere remains
+permitted.
 
 ### Remaining Ghidra dependency
 

@@ -24,7 +24,7 @@ MAX_RESPONSE_BYTES = 256 * 1024
 MAX_EXCERPT_CHARS = 512
 COLLECTION_LIMIT, DECOMPILE_LIMIT, RESOLVE_SEARCH_LIMIT = 100, 8_000, 20
 MAX_EMULATION_BYTES = 8 * 1024 * 1024
-MAX_QUERY_CHARS = 512
+MAX_QUERY_CHARS, MAX_SYMBOL_CHARS = 512, 4096
 OPERATIONS = ("resolve", "search_text", "function", "decompile", "callers", "callees")
 TARGET_PATH = Path(__file__).resolve().parent.parent / "docs/knowledge/target.json"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -72,6 +72,8 @@ def _normalize(query: str, image_base: int) -> tuple[str, str]:
     text = str(query).strip()
     if not text:
         raise ResearchError("empty query")
+    if len(text) > MAX_SYMBOL_CHARS:
+        raise ResearchError(f"query must be at most {MAX_SYMBOL_CHARS} characters")
     if text.lower().startswith("0x"):
         if not _RVA.fullmatch(text):
             raise ResearchError("RVA must be a 0x-prefixed hexadecimal string")
@@ -92,18 +94,9 @@ def _rva_text(value: str | None) -> str | None:
     return None if not value else _rva(int(value, 16))
 
 
-def corpus_dir() -> Path:
-    override = os.environ.get("EU4_RESEARCH_CORPUS")
-    if override:
-        path = Path(override).expanduser()
-        if not path.is_absolute():
-            raise _Unavailable("EU4_RESEARCH_CORPUS must be an absolute path")
-        return path.resolve()
-    return evidence.root() / "original" / "static-research"
-
-
 def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
-    directory = corpus_dir()
+    try: directory = evidence.research_corpus()
+    except evidence.EvidenceError as exc: raise _Unavailable(str(exc)) from None
     database, declared_path = directory / "index.sqlite", directory / "provenance.json"
     if any(path.is_symlink() or not path.is_file() for path in (database, declared_path)):
         raise _Unavailable(f"static corpus files unavailable (regular files required): {directory}")
@@ -155,6 +148,8 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
 
 def _status(document: dict, status: str, detail: str) -> dict:
     document.update(status=status, detail=detail, result=None)
+    if len(json.dumps(document, sort_keys=True, separators=(",", ":"))) > MAX_RESPONSE_BYTES:
+        document.update(status="invalid", detail=f"result exceeds {MAX_RESPONSE_BYTES} bytes; request a smaller page")
     return document
 
 
@@ -243,7 +238,9 @@ def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
         "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
         (pattern, pattern, limit + 1, offset)))
     more, page = len(rows) > limit, rows[:limit]
-    if not page and not more and offset == 0:
+    if not page and not more:
+        if offset:
+            return _status(document, "invalid", "offset exceeds result size")
         document.update(status="absent", result={"match": "none", "matches": []})
         _set_page(document, offset, limit, 0, False, 0)
         return document
@@ -253,13 +250,13 @@ def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
     return document
 
 
-def _fts_query_error(exc: sqlite3.OperationalError) -> bool:
+def _fts_query_error(exc: sqlite3.OperationalError, query: str = "") -> bool:
     message = str(exc).strip()
-    lowered = message.lower()
-    return (lowered.startswith(("fts5:", "unterminated string", "unknown special query",
-                                "malformed match expression"))
-            or (lowered.startswith("no such column: ") and
-                re.fullmatch(r"no such column: [^\s.]+", message, re.IGNORECASE) is not None))
+    if message.lower().startswith(("fts5:", "unterminated string", "unknown special query",
+                                   "malformed match expression")):
+        return True
+    name = message.partition("no such column: ")[2].strip()
+    return bool(name) and (not any(c in name for c in ". ") or f'"{name}":' in query)
 
 
 def _search_text(connection: sqlite3.Connection, document: dict, query: str,
@@ -274,7 +271,7 @@ def _search_text(connection: sqlite3.Connection, document: dict, query: str,
     try:
         rows = list(connection.execute(statement, (MAX_EXCERPT_CHARS, query, limit + 1, offset)))
     except sqlite3.OperationalError as exc:
-        if not _fts_query_error(exc):
+        if not _fts_query_error(exc, query):
             raise
         return _status(document, "invalid", (
             f"malformed FTS5 query: {exc}. Use quoted phrases or AND/OR/NOT "

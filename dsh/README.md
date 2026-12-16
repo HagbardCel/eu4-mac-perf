@@ -230,8 +230,9 @@ outside the candidate workspace and temporary storage, and passes the resolved
 path through the bound environment to confined candidate execution. The
 retained `index.sqlite` and `provenance.json` must be regular non-symlink
 files; WAL inspection and SQLite access use the same resolved database path.
-The model cannot choose a database path, executable identity or export
-revision.
+The same resolved binding protects output admission: `--out` may not target the
+corpus or any descendant. The model cannot choose a database path, executable
+identity or export revision.
 
 Operations are `resolve`, `search_text`, `function`, `decompile`, `callers` and
 `callees`. `resolve` accepts an exact symbol or 0x-prefixed function-entry RVA
@@ -255,7 +256,9 @@ Collection operations return at most 256 rows (default 100; `resolve` and
 `decompile` pages Unicode characters (default 8,000, maximum 16,384) using
 `offset` and `limit`; search excerpts are bounded to 512 characters and a
 serialized response above 256 KiB returns an `invalid` result asking for a
-smaller page. Responses carry the verified corpus identity and
+smaller page; symbol and RVA targets are bounded to 4,096 characters and this
+serialized bound applies to error results as well as successful results.
+Responses carry the verified corpus identity and
 `evidence_tier: "static-analysis"`; status distinguishes `present`, `absent`,
 `ambiguous`, `not_decompiled`, `invalid`, `unavailable` and
 `identity_mismatch`. The corpus must be fully checkpointed: a nonempty
