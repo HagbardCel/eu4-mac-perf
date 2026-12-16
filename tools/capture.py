@@ -567,6 +567,8 @@ def _verify_admission(directory: Path, request: dict, retained: str,
                                          Path(effective_prepared["directory"]).resolve()):
                 problems.append(
                     "the retained prepared association is outside the acquisition")
+    elif admitted is not None:
+        problems.append("the admission prepared association presence disagrees")
 
 
 def _launch_document(path: Path, directory: Path) -> tuple[dict | None, str | None]:
