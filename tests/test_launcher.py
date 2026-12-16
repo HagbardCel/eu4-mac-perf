@@ -29,6 +29,12 @@ class LauncherPathTests(unittest.TestCase):
                             (root, {temp}), (trusted / "inside", {trusted}), (link, {temp})):
             with self.subTest(path=str(path)), self.assertRaises(SystemExit):
                 LAUNCHER.protect(path, candidate, roots, overlap=True)
+        with mock.patch.dict(LAUNCHER.ENV, {"EU4_RESEARCH_CORPUS": str(trusted)}):
+            self.assertEqual(LAUNCHER.research_corpus(root), trusted)
+        for configured in ("relative", str(root / "missing")):
+            with mock.patch.dict(LAUNCHER.ENV, {"EU4_RESEARCH_CORPUS": configured}):
+                with self.assertRaises(SystemExit):
+                    LAUNCHER.research_corpus(root)
 
     def test_live_capture_mode_binding(self):
         root = support.scratch(self).resolve()

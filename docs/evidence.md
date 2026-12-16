@@ -353,13 +353,36 @@ maintained retrieval interface deliberately exposes only the indexed operations
 instruction-level inspection uses the pinned original binary directly, and
 arbitrary data cross-references or P-code are not claimed from this corpus.
 
+### One-time adoption identity
+
+Recorded once when the corpus was adopted; routine retrieval does not rehash
+the database or reconstruct these derived identities:
+
+| Adopted artifact | SHA-256 |
+| --- | --- |
+| `index.sqlite` | `723c1071e6d2c94069d5c69caac93627ab48322742fe0c869393680c76575db1` |
+| `decompiled/batch_manifest.json` | `37b9ae44cd92b1168b77d7c1057b0be202d846628b7f58a55ff121841f02564a` |
+| Manifest partition digest (historical definition) | `f4053feb82f77425c61c5bb117ccb0a7d930b6404987d2222152b4ada8f6ae4d` |
+| Batch-set digest (sorted per-batch file digests) | `2758c300142a277b3598c5e04c195a350266d21e9030ecc48f29a70f77ea6022` |
+
+The batch-set digest covers the 170 files in `decompiled/batch-*.jsonl`
+(168,763,608 bytes). Per-query checks remain limited to the executable identity
+and the four lightweight provenance fields above.
+
 The SQLite database was built historically in WAL mode and is fully
 checkpointed (the retained `index.sqlite-wal` is zero bytes). Routine retrieval
-opens it with `mode=ro&immutable=1` and `PRAGMA query_only=ON`: it never creates
-the database, rebuilds the index, writes the file, creates WAL/SHM sidecars,
-copies the corpus or launches Ghidra. If the index were missing or stale, a
-one-time rebuild would be performed with the historical indexing tools in a
-disposable environment, outside the maintained runtime.
+retains the immutable `mode=ro&immutable=1` connection with
+`PRAGMA query_only=ON`, but first refuses a nonempty `index.sqlite-wal` as
+`unavailable` with a checkpoint-preparation diagnostic; it never checkpoints,
+repairs or rebuilds the corpus. It never creates the database, writes the file,
+creates WAL/SHM sidecars, copies the corpus or launches Ghidra. If the index
+were missing or stale, a one-time rebuild would be performed with the
+historical indexing tools in a disposable environment, outside the maintained
+runtime.
+
+The launcher validates an explicitly configured `EU4_RESEARCH_CORPUS` as an
+existing absolute external directory outside the candidate workspace and
+writable temporary storage, using the existing trusted-path admission helper.
 
 ### Remaining Ghidra dependency
 
@@ -373,37 +396,22 @@ and verify the imported program identity. They require `GHIDRA_INSTALL` and
 `JAVA_HOME`. Routine indexed retrieval never enters that path, and an
 unavailable project does not degrade or redirect static retrieval.
 
-### Retrieval contract and limits
+### Retrieval scope and limitations
 
-`resolve` prefers exact mangled/demangled matches and only then literal
-partial-name matches; exact matches are distinguished from partial candidates,
-which are never promoted to a verified identity automatically. Ambiguous exact
-matches are enumerated rather than selected. `search_text` uses the existing
-FTS5 index with bound parameters, ranking and compact excerpts; malformed FTS5
-expressions return a concise `invalid` result. The default tokenizer is
-case-insensitive `unicode61`, so punctuation, underscores, hexadecimal literals
-and substrings do not match literally; quoted phrases, Boolean operators and
-prefix terms are available. Search matches are static-analysis leads, not proof
-that the original binary lacks or performs a behavior: absent results are limited
-to the retained export and its tokenization.
-
-Collections return at most 256 rows (default 100; `resolve` and `search_text`
-default 20) with SQL-level limits and `next_offset` continuation; pseudocode
-pagination returns requested Unicode character ranges (default 8,000, maximum
-16,384) with `offset`, `returned`, `total` and `next_offset`. Responses report
-`evidence_tier: "static-analysis"` and reuse the corpus identity once per
-response. Status distinguishes retrieval success, absent function, ambiguous
-identity, present-but-not-decompiled function, invalid query, unavailable
-corpus and identity mismatch. `function` reports only retained metadata and
-never fabricates body extents, ABI descriptions or inferred types; instruction
-counts and decoded bytes do not establish contiguous function ranges.
-`decompile` never substitutes an empty body for a failed decompilation.
-
-`--out <fresh-dir>` admits a fresh directory through
-`tools.evidence.admit_output()` and writes one `query.json`; the protected trees
-are never writable. Exploratory queries produce no retained artifact.
-Established findings belong in `docs/knowledge/`, not in a query-artifact
-store. Static evidence remains distinct from native behavioral evidence.
+The canonical operational contract (`resolve`, `search_text`, `function`,
+`decompile`, `callers`, `callees`, FTS5 syntax and tokenization, pagination,
+excerpt and response bounds, statuses and corpus provisioning) is in the
+[native tool guide](../dsh/README.md#scientific-tools). Search matches are
+static-analysis leads, not proof that the original binary lacks or performs a
+behavior; absent results are limited to the retained export and tokenization.
+`function` reports only retained metadata and never fabricates body extents,
+ABI descriptions or inferred types; instruction counts and decoded bytes do not
+establish contiguous function ranges. `decompile` never substitutes an empty
+body for a failed decompilation. `--out <fresh-dir>` admits one fresh output
+directory and writes one `query.json`; exploratory queries produce no retained
+artifact. Established findings belong in `docs/knowledge/`, not in a
+query-artifact store. Static evidence remains distinct from native behavioral
+evidence.
 
 ## Raw acquisition artifacts
 

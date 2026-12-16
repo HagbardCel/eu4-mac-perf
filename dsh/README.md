@@ -225,9 +225,10 @@ rebuilds the index or writes the database. The corpus directory is
 `EU4_RESEARCH_CORPUS` when set (an absolute retained export directory holding
 `index.sqlite` and `provenance.json`), otherwise
 `$EU4_EVIDENCE_ROOT/original/static-research/`. The operator sets the variable
-before launching; the launcher passes it through the bound environment to
-confined candidate execution. The model cannot choose a database path,
-executable identity or export revision.
+before launching; the launcher requires an existing absolute external path
+outside the candidate workspace and temporary storage, and passes it through
+the bound environment to confined candidate execution. The model cannot choose
+a database path, executable identity or export revision.
 
 Operations are `resolve`, `search_text`, `function`, `decompile`, `callers` and
 `callees`. `resolve` accepts an exact symbol or 0x-prefixed function-entry RVA
@@ -249,16 +250,23 @@ resolution and external/ultimate-external symbols. Representative calls:
 Collection operations return at most 256 rows (default 100; `resolve` and
 `search_text` default 20) and supply `next_offset` for stable continuation;
 `decompile` pages Unicode characters (default 8,000, maximum 16,384) using
-`offset` and `limit`. Responses carry the verified corpus identity and
+`offset` and `limit`; search excerpts are bounded to 512 characters and a
+serialized response above 256 KiB returns an `invalid` result asking for a
+smaller page. Responses carry the verified corpus identity and
 `evidence_tier: "static-analysis"`; status distinguishes `present`, `absent`,
 `ambiguous`, `not_decompiled`, `invalid`, `unavailable` and
-`identity_mismatch`. FTS5 syntax supports quoted phrases, `AND`/`OR`/`NOT` and
-prefix `*`; its default `unicode61` tokenizer is case-insensitive and treats
-punctuation and underscores as separators, so code punctuation, hexadecimal
-literals and substrings are not literal matches. Malformed FTS expressions
-return a concise `invalid` result. Retrieval covers the retained decompilation
-and call-edge export (including its failed decompilations, absent thunks,
-unresolved indirect calls and historical qualification limits in
+`identity_mismatch`. The corpus must be fully checkpointed: a nonempty
+`index.sqlite-wal` is refused as `unavailable` and must be prepared outside
+routine retrieval; an absent WAL or zero-byte WAL is admitted. FTS5 syntax
+supports quoted phrases, `AND`/`OR`/`NOT` and prefix `*`; its default
+`unicode61` tokenizer is case-insensitive and treats punctuation and
+underscores as separators, so code punctuation, hexadecimal literals and
+substrings are not literal matches. Query-parser failures (including
+`no such column`, unterminated strings and unknown operators) return a concise
+`invalid` result, while genuine database failures remain `unavailable`.
+Retrieval covers the retained decompilation and call-edge export (including
+its failed decompilations, absent thunks, unresolved indirect calls and
+historical qualification limits in
 [docs/evidence.md](../docs/evidence.md#static-reverse-engineering-corpus));
 it is a static-analysis lead, not verified native behavior.
 

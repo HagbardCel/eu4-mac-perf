@@ -21,8 +21,8 @@ from tools import candidate as artifacts, evidence, process
 
 MAX_OFFSET, MAX_ROWS, MAX_TEXT_CHARS = 2**31 - 1, 256, 16_384
 MAX_RESPONSE_BYTES = 256 * 1024
-COLLECTION_LIMIT, DECOMPILE_LIMIT = 100, 8_000
-RESOLVE_LIMIT, SEARCH_LIMIT = 20, 20
+MAX_EXCERPT_CHARS = 512
+COLLECTION_LIMIT, DECOMPILE_LIMIT, RESOLVE_SEARCH_LIMIT = 100, 8_000, 20
 MAX_EMULATION_BYTES = 8 * 1024 * 1024
 MAX_QUERY_CHARS = 512
 OPERATIONS = ("resolve", "search_text", "function", "decompile", "callers", "callees")
@@ -92,16 +92,12 @@ def _rva_text(value: str | None) -> str | None:
     return None if not value else _rva(int(value, 16))
 
 
-def _display_name(row: sqlite3.Row) -> str:
-    return row["name_demangled"] or row["name_mangled"] or ""
-
-
 def corpus_dir() -> Path:
     override = os.environ.get("EU4_RESEARCH_CORPUS")
     if override:
         path = Path(override).expanduser()
         if not path.is_absolute():
-            raise ResearchError("EU4_RESEARCH_CORPUS must be an absolute path")
+            raise _Unavailable("EU4_RESEARCH_CORPUS must be an absolute path")
         return path.resolve()
     return evidence.root() / "original" / "static-research"
 
@@ -113,6 +109,11 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
         raise _Unavailable(f"static corpus unavailable: {database}")
     if not declared_path.is_file():
         raise _Unavailable(f"static corpus provenance unavailable: {declared_path}")
+    wal = database.with_name(database.name + "-wal")
+    if wal.is_file() and wal.stat().st_size:
+        raise _Unavailable(
+            f"static corpus has an uncheckpointed WAL ({wal.stat().st_size} bytes); "
+            "prepare a fully checkpointed immutable corpus outside routine retrieval")
     try:
         declared = json.loads(declared_path.read_text(encoding="utf-8"))
         expected = ({key: declared.get(key) for key in PROVENANCE_KEYS}
@@ -126,7 +127,6 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
         raise _Mismatch("static corpus provenance.json is incomplete")
     if expected["binary_sha256"].lower() != str(target.get("sha256", "")).lower():
         raise _Mismatch("static corpus executable identity does not match the pinned target")
-    connection = None
     try:
         connection = sqlite3.connect(
             f"{database.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
@@ -135,20 +135,18 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
         tables = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
         stored = dict(connection.execute("SELECT key, value FROM provenance"))
-        key = next((key for key, value in expected.items()
-                    if stored.get(key) != value), None)
+    except (sqlite3.Error, OSError) as exc:
+        raise _Mismatch(f"static corpus index is inconsistent: {exc}") from None
+    try:
         if not REQUIRED_TABLES <= tables:
             raise _Mismatch("static corpus index has an incomplete schema")
+        key = next((key for key, value in expected.items()
+                    if stored.get(key) != value), None)
         if key:
             raise _Mismatch(f"static corpus provenance does not match index.sqlite ({key})")
     except _Mismatch:
-        if connection is not None:
-            connection.close()
+        connection.close()
         raise
-    except (sqlite3.Error, OSError) as exc:
-        if connection is not None:
-            connection.close()
-        raise _Mismatch(f"static corpus index is inconsistent: {exc}") from None
     return connection, {
         "executable_sha256": expected["binary_sha256"],
         "baseline_revision": expected["baseline_revision"],
@@ -159,10 +157,6 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
 def _status(document: dict, status: str, detail: str) -> dict:
     document.update(status=status, detail=detail, result=None)
     return document
-
-
-def _invalid(document: dict, detail: str) -> dict:
-    return _status(document, "invalid", detail)
 
 
 def _set_page(document: dict, offset: int, limit: int, returned: int, more: bool,
@@ -184,26 +178,32 @@ def _resolve_row(row: sqlite3.Row) -> dict:
     }
 
 
-def _find_exact(connection: sqlite3.Connection, kind: str,
-                value: str) -> list[sqlite3.Row]:
+def _exact_rows(connection: sqlite3.Connection, kind: str, value: str,
+                limit: int, offset: int = 0) -> list[sqlite3.Row]:
     if kind == "rva":
-        return list(connection.execute(
-            f"SELECT {_COLUMNS} FROM functions f WHERE f.entry_rva_int = ?",
-            (int(value, 16),)))
+        condition, params = "f.entry_rva = ?", (f"0x{int(value, 16):016x}",)
+    else:
+        condition, params = "f.name_mangled = ? OR f.name_demangled = ?", (value, value)
     return list(connection.execute(
-        f"SELECT {_COLUMNS} FROM functions f "
-        "WHERE f.name_mangled = ? OR f.name_demangled = ? "
-        "ORDER BY f.entry_rva_int, f.entry_rva", (value, value)))
+        f"SELECT {_COLUMNS} FROM functions f WHERE {condition} "
+        "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
+        (*params, limit, offset)))
+
+
+def _exact_count(connection: sqlite3.Connection, value: str) -> int:
+    return connection.execute(
+        "SELECT count(*) FROM functions WHERE name_mangled = ? OR name_demangled = ?",
+        (value, value)).fetchone()[0]
 
 
 def _one(connection: sqlite3.Connection, kind: str,
          value: str) -> tuple[sqlite3.Row | None, str, int]:
-    rows = _find_exact(connection, kind, value)
+    rows = _exact_rows(connection, kind, value, 2)
     if not rows:
         return None, "absent", 0
-    if len(rows) > 1:
-        return None, "ambiguous", len(rows)
-    return rows[0], "present", 1
+    if len(rows) == 1:
+        return rows[0], "present", 1
+    return None, "ambiguous", _exact_count(connection, value)
 
 
 def _missing(document: dict, state: str, kind: str, value: str,
@@ -218,12 +218,16 @@ def _missing(document: dict, state: str, kind: str, value: str,
 
 def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
              value: str, offset: int, limit: int) -> dict:
-    rows = _find_exact(connection, kind, value)
-    if rows:
+    if kind == "rva":
+        rows = _exact_rows(connection, kind, value, 1)
         total = len(rows)
+    else:
+        total = _exact_count(connection, value)
+    if total:
         if offset > total:
-            return _invalid(document, "offset exceeds result size")
-        page = rows[offset:offset + limit]
+            return _status(document, "invalid", "offset exceeds result size")
+        page = (rows[offset:offset + limit] if kind == "rva"
+                else _exact_rows(connection, kind, value, limit, offset))
         document.update(status="present" if total == 1 else "ambiguous",
                         result={"match": "rva" if kind == "rva" else "exact",
                                 "matches": [_resolve_row(r) for r in page]})
@@ -250,21 +254,30 @@ def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
     return document
 
 
+def _fts_query_error(exc: sqlite3.OperationalError) -> bool:
+    message = str(exc).strip()
+    lowered = message.lower()
+    return (lowered.startswith(("fts5:", "unterminated string", "unknown special query",
+                                "malformed match expression"))
+            or (lowered.startswith("no such column: ") and
+                re.fullmatch(r"no such column: [^\s.]+", message, re.IGNORECASE) is not None))
+
+
 def _search_text(connection: sqlite3.Connection, document: dict, query: str,
                  offset: int, limit: int) -> dict:
     statement = (
         "SELECT f.entry_rva_int, f.name_mangled, f.name_demangled, "
-        "snippet(pseudocode_fts, 1, '>>>', '<<<', '…', 32) AS excerpt "
+        "substr(snippet(pseudocode_fts, 1, '>>>', '<<<', '…', 24), 1, ?) AS excerpt "
         "FROM pseudocode_fts JOIN functions f "
         "ON f.entry_rva = pseudocode_fts.entry_rva "
         "WHERE pseudocode_fts MATCH ? "
         "ORDER BY bm25(pseudocode_fts), f.entry_rva_int LIMIT ? OFFSET ?")
     try:
-        rows = list(connection.execute(statement, (query, limit + 1, offset)))
+        rows = list(connection.execute(statement, (MAX_EXCERPT_CHARS, query, limit + 1, offset)))
     except sqlite3.OperationalError as exc:
-        if "fts5" not in str(exc).lower():
+        if not _fts_query_error(exc):
             raise
-        return _invalid(document, (
+        return _status(document, "invalid", (
             f"malformed FTS5 query: {exc}. Use quoted phrases or AND/OR/NOT "
             "terms; punctuation and 0x literals are tokenized."))
     more = len(rows) > limit
@@ -285,17 +298,10 @@ def _function(connection: sqlite3.Connection, document: dict, kind: str,
     row, state, count = _one(connection, kind, value)
     if row is None:
         return _missing(document, state, kind, value, count)
-    document.update(status="present", result={
-        "entry_rva": _rva(row["entry_rva_int"]),
-        "name_mangled": row["name_mangled"],
-        "name_demangled": row["name_demangled"],
-        "namespace": row["namespace"],
-        "kind": row["kind"],
-        "instruction_count": row["instruction_count"],
-        "decoded_instruction_bytes": row["decoded_instruction_bytes"],
-        "decompile_status": row["decompile_status"],
-        "has_pseudocode": bool(row["has_pseudocode"]),
-    })
+    result = _resolve_row(row)
+    result.update(namespace=row["namespace"], instruction_count=row["instruction_count"],
+                  decoded_instruction_bytes=row["decoded_instruction_bytes"])
+    document.update(status="present", result=result)
     return document
 
 
@@ -304,26 +310,22 @@ def _decompile(connection: sqlite3.Connection, document: dict, kind: str,
     row, state, count = _one(connection, kind, value)
     if row is None:
         return _missing(document, state, kind, value, count)
+    name = row["name_demangled"] or row["name_mangled"] or ""
     if row["decompile_status"] != "success" or not row["has_pseudocode"]:
         document.update(status="not_decompiled", result={
-            "entry_rva": _rva(row["entry_rva_int"]),
-            "name": _display_name(row),
-            "decompile_status": row["decompile_status"],
-            "has_pseudocode": False,
-        }, detail="function is present in the inventory but has no retained pseudocode")
+            "entry_rva": _rva(row["entry_rva_int"]), "name": name,
+            "decompile_status": row["decompile_status"], "has_pseudocode": False},
+            detail="function is present in the inventory but has no retained pseudocode")
         return document
     total, page = connection.execute(
         "SELECT length(body), substr(body, ?, ?) FROM pseudocode WHERE entry_rva = ?",
         (offset + 1, limit, row["entry_rva"])).fetchone()
     if offset > total:
-        return _invalid(document, f"offset {offset} exceeds pseudocode length {total}")
+        return _status(document, "invalid", f"offset {offset} exceeds pseudocode length {total}")
     page = page or ""
     document.update(status="present", result={
-        "entry_rva": _rva(row["entry_rva_int"]),
-        "name": _display_name(row),
-        "decompile_status": "success",
-        "pseudocode": page,
-    })
+        "entry_rva": _rva(row["entry_rva_int"]), "name": name,
+        "decompile_status": "success", "pseudocode": page})
     _set_page(document, offset, limit, len(page), offset + len(page) < total, total)
     return document
 
@@ -366,7 +368,8 @@ def _edges(connection: sqlite3.Connection, document: dict, kind: str,
         } for edge in rows[:limit]]
         field = "callers"
     document.update(status="present", result={
-        "entry_rva": _rva(row["entry_rva_int"]), "name": _display_name(row),
+        "entry_rva": _rva(row["entry_rva_int"]),
+        "name": row["name_demangled"] or row["name_mangled"] or "",
         "granularity": "callsite", field: entries})
     _set_page(document, offset, limit, len(entries), len(rows) > limit)
     return document
@@ -397,25 +400,24 @@ def query(operation: str, target: str, *, offset: int = 0,
     if operation == "search_text":
         text = target.strip() if isinstance(target, str) else ""
         if not text or "\x00" in text or len(text) > MAX_QUERY_CHARS:
-            return _invalid(document,
-                            f"search target must be 1 to {MAX_QUERY_CHARS} non-NUL characters")
+            return _status(document, "invalid",
+                           f"search target must be 1 to {MAX_QUERY_CHARS} non-NUL characters")
         value, kind = text, None
     else:
         try:
             kind, value = _normalize(target, image_base)
         except ResearchError as exc:
-            return _invalid(document, str(exc))
-    document["query"] = ({"kind": "fts5", "value": value} if kind is None
-                         else {"kind": kind, "value": value})
+            return _status(document, "invalid", str(exc))
+    document["query"] = {"kind": "fts5" if kind is None else kind, "value": value}
     if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= MAX_OFFSET:
-        return _invalid(document, f"offset must be an integer from 0 to {MAX_OFFSET}")
+        return _status(document, "invalid", f"offset must be an integer from 0 to {MAX_OFFSET}")
     if limit is None:
         limit = (DECOMPILE_LIMIT if operation == "decompile" else
-                 SEARCH_LIMIT if operation == "search_text" else
-                 RESOLVE_LIMIT if operation == "resolve" else COLLECTION_LIMIT)
+                 RESOLVE_SEARCH_LIMIT if operation in ("resolve", "search_text")
+                 else COLLECTION_LIMIT)
     maximum = MAX_TEXT_CHARS if operation == "decompile" else MAX_ROWS
     if isinstance(limit, bool) or not isinstance(limit, int) or not 0 < limit <= maximum:
-        return _invalid(document, f"limit must be from 1 to {maximum} for {operation}")
+        return _status(document, "invalid", f"limit must be from 1 to {maximum} for {operation}")
     try:
         connection, identity = _open_corpus(target_document)
     except _Unavailable as exc:
@@ -425,15 +427,21 @@ def query(operation: str, target: str, *, offset: int = 0,
     document["identity"] = identity
     try:
         if operation == "resolve":
-            return _resolve(connection, document, kind, value, offset, limit)
-        if operation == "search_text":
-            return _search_text(connection, document, value, offset, limit)
-        if operation == "function":
-            return _function(connection, document, kind, value)
-        if operation == "decompile":
-            return _decompile(connection, document, kind, value, offset, limit)
-        return _edges(connection, document, kind, value, offset, limit,
-                      operation == "callees")
+            document = _resolve(connection, document, kind, value, offset, limit)
+        elif operation == "search_text":
+            document = _search_text(connection, document, value, offset, limit)
+        elif operation == "function":
+            document = _function(connection, document, kind, value)
+        elif operation == "decompile":
+            document = _decompile(connection, document, kind, value, offset, limit)
+        else:
+            document = _edges(connection, document, kind, value, offset, limit,
+                              operation == "callees")
+        if len(json.dumps(document, sort_keys=True, separators=(",", ":"))) > MAX_RESPONSE_BYTES:
+            document = {key: value for key, value in document.items()
+                        if key not in ("offset", "limit", "returned", "total", "next_offset")}
+            return _status(document, "invalid", f"result exceeds {MAX_RESPONSE_BYTES} bytes; request a smaller page")
+        return document
     except sqlite3.Error as exc:
         return _status(document, "unavailable", f"static corpus query failed: {exc}")
     finally:
@@ -491,7 +499,7 @@ def _headless() -> Path:
 
 
 def _invoke(project: dict, headless: Path, request: dict, timeout: float,
-            script: str, max_bytes: int) -> dict:
+            max_bytes: int) -> dict:
     with tempfile.TemporaryDirectory(prefix="eu4-research-") as temporary:
         folder = Path(temporary)
         ask, answer = folder / "request.json", folder / "response.json"
@@ -499,7 +507,7 @@ def _invoke(project: dict, headless: Path, request: dict, timeout: float,
         completed = process.run([
             headless, project["dir"], project["name"], "-process",
             project["program"], "-noanalysis", "-readOnly", "-scriptPath",
-            SCRIPT_DIR, "-postScript", script, ask, answer,
+            SCRIPT_DIR, "-postScript", EMULATION_SCRIPT, ask, answer,
         ], timeout=timeout, cwd=folder)
         if completed.returncode != 0:
             tail = (completed.stderr or completed.stdout or "").strip()
@@ -542,14 +550,13 @@ def _metadata_path(project_metadata: Path | None) -> Path:
 
 
 def _execute(document: dict, request: dict, target: dict, metadata: Path,
-             timeout: float, *, script: str, max_bytes: int) -> dict | None:
+             timeout: float, *, max_bytes: int) -> dict | None:
     """Invoke the pinned Ghidra project and verify the response identity."""
     document["project_metadata"] = str(metadata)
     try:
         project = _load_project(metadata, target)
         document["project_metadata_sha256"] = project["metadata_sha256"]
-        raw = _invoke(project, _headless(), request, timeout,
-                      script=script, max_bytes=max_bytes)
+        raw = _invoke(project, _headless(), request, timeout, max_bytes)
     except TimeoutError:
         document.update(status="timeout", detail=f"Ghidra exceeded {timeout}s")
         return None
@@ -577,13 +584,13 @@ def function_body(target: str, *, project_metadata: Path | None = None,
     try:
         kind, normalized = _normalize(target, image_base)
     except ResearchError as exc:
-        return _invalid(document, str(exc))
+        return _status(document, "invalid", str(exc))
     document["query"] = {"kind": kind, "value": normalized}
     if kind != "rva":
-        return _invalid(document, "function_body requires an RVA")
+        return _status(document, "invalid", "function_body requires an RVA")
     raw = _execute(document, {"op": "function_body", "entry_rva": normalized},
                    target_document, _metadata_path(project_metadata), timeout,
-                   script=EMULATION_SCRIPT, max_bytes=MAX_RESPONSE_BYTES)
+                   max_bytes=MAX_RESPONSE_BYTES)
     if raw is None:
         return document
     state, result = raw.get("status"), raw.get("result")
@@ -829,7 +836,7 @@ def emulate(request: object, *, project_metadata: Path | None = None,
         return document
     raw = _execute(document, normalized, target_document,
                    _metadata_path(project_metadata), timeout,
-                   script=EMULATION_SCRIPT, max_bytes=MAX_EMULATION_BYTES)
+                   max_bytes=MAX_EMULATION_BYTES)
     if raw is None:
         return document
     try:

@@ -80,6 +80,19 @@ def writable_roots() -> set[Path]:
     return roots
 
 
+def research_corpus(evidence: Path) -> Path:
+    configured = ENV.get("EU4_RESEARCH_CORPUS")
+    if configured is None:
+        return (evidence / "original" / "static-research").resolve()
+    path = Path(configured).expanduser()
+    if not path.is_absolute():
+        raise SystemExit("run: EU4_RESEARCH_CORPUS must be an absolute path")
+    path = path.resolve()
+    if not path.is_dir():
+        raise SystemExit(f"run: the configured research corpus is missing: {path}")
+    return path
+
+
 def launch_record(stop: Path) -> Path:
     """Sanitized launch facts beside the unique stop marker in the dedicated home."""
     return stop.with_name(f"launch-{stop.name.removeprefix('stopped-')}.json")
@@ -129,9 +142,10 @@ def resolve(args) -> dict:
     evidence = evidence_root()
     if not evidence.is_dir():
         raise SystemExit(f"run: the evidence root is missing: {evidence}")
+    corpus = research_corpus(evidence)
     return {"candidate": candidate, "validator": validator, "git_dir": git_dir,
             "git_common": common, "home": home, "profile": home / "profiles" / PROFILE,
-            "evidence": evidence}
+            "evidence": evidence, "research_corpus": corpus}
 
 
 def validate(paths: dict) -> dict:
@@ -140,6 +154,7 @@ def validate(paths: dict) -> dict:
     protected = ((ROOT, True), (paths["validator"], True), (paths["home"], False),
                  (paths["profile"], False), (Path(paths["git_dir"]), False),
                  (paths["git_common"], True), (paths["evidence"], True),
+                 (paths["research_corpus"], True),
                  (Path(sys.executable), False), (Path(sys.prefix), False),
                  (paths["home"] / "state/launcher.lock", False),
                  (Path(paths["git_dir"]) / "eu4-dsh.lock", False))
