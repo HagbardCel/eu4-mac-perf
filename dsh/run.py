@@ -297,12 +297,11 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("run: live bindings require " + ", ".join(missing))
         if not 15 <= args.live_timeout <= 120:
             raise SystemExit("run: --live-timeout must be 15..120 seconds")
-        if args.live_candidate_metal is not None and args.live_capture_mode == "metal-live":
+        if args.live_capture_mode == "metal-live" and args.live_candidate_metal is not None:
             raise SystemExit("run: --live-candidate-metal cannot be combined with the fixed Metal mode")
-        if args.live_candidate_gl is not None and args.live_capture_mode == "metal-live":
-            raise SystemExit(
-                "run: --live-candidate-gl requires the original GL observer binding, "
-                "not the fixed Metal capture mode")
+        if args.live_capture_mode == "metal-live" and args.live_candidate_gl is not None:
+            raise SystemExit("run: --live-candidate-gl requires the original GL observer binding, "
+                             "not the fixed Metal capture mode")
         executable = Path(args.live_exe).expanduser().resolve()
         try:
             executable_digest = sha256_file(executable)
@@ -340,8 +339,7 @@ def main(argv: list[str] | None = None) -> int:
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
         "evidenceRoot": str(paths["evidence"]),
-        "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]),
-                                 "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C"},
+        "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]), "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C"},
         "native": {"workspace": str(paths["candidate"]), "branch": identity["branch"],
                    "gitDir": paths["git_dir"], "head": identity["head"],
                    "deadline": str(deadline), "stopPath": str(stop)},
@@ -358,8 +356,7 @@ def main(argv: list[str] | None = None) -> int:
         "candidate": {"path": str(paths["candidate"]), "branch": identity["branch"], "head": identity["head"]},
         "validator": {"path": str(paths["validator"]), "commit": args.validator_commit},
         "envelope": {"minutes": args.minutes, "deadline": utc, "live": live is not None, "ceiling": CEILING},
-        "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]),
-                      "sessions": str(paths["home"] / "sessions")},
+        "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(paths["home"] / "sessions")},
         "disposition": "expired" if expired else "awaiting_submission",
     }
     write_json(launch_record(stop), {"id": stop.name.removeprefix("stopped-"), **record})
@@ -369,8 +366,7 @@ def main(argv: list[str] | None = None) -> int:
         f"Envelope {record['envelope']['minutes']} minutes, deadline {record['envelope']['deadline']}, "
         f"{'live-enabled' if record['envelope']['live'] else 'offline-only'}, "
         f"{record['envelope']['ceiling']:,} LOC permanent ceiling including tests\n"
-        f"Locations evidence {record['locations']['evidence']}, DSH_HOME {record['locations']['home']}, "
-        f"sessions {record['locations']['sessions']}")
+        f"Locations evidence {record['locations']['evidence']}, DSH_HOME {record['locations']['home']}, sessions {record['locations']['sessions']}")
     if expired:
         print(f"{summary}\nWindow expired before launch; no fresh goal is offered.", flush=True)
         raise SystemExit("run: the authorized session window has expired")

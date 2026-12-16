@@ -56,11 +56,9 @@ class LauncherPathTests(unittest.TestCase):
 
         def run_cli(argv):
             last.clear()
-            resolved = {"candidate": paths["candidate"], "validator": paths["validator"],
-                        "git_dir": str(paths["git_dir"]), "git_common": root,
-                        "home": paths["home"], "profile": paths["home"] / "profiles/eu4", "evidence": paths["evidence"]}
-            trusted = {"qualification_tmp": paths["tmp"], "home": paths["home"],
-                       "path": "/usr/bin:/bin", "dsh": paths["dsh"]}
+            resolved = {**paths, "git_dir": str(paths["git_dir"]), "git_common": root,
+                        "profile": paths["home"] / "profiles/eu4"}
+            trusted = {"qualification_tmp": paths["tmp"], "home": paths["home"], "path": "/usr/bin:/bin", "dsh": paths["dsh"]}
             output = io.StringIO()
             with (mock.patch.multiple(LAUNCHER,
                     resolve=mock.Mock(return_value=resolved),
@@ -109,10 +107,8 @@ class LauncherPathTests(unittest.TestCase):
             expected = (
                 f"Candidate {paths['candidate']} on b at {'b' * 40}",
                 f"Validator {paths['validator']} at {'a' * 40}",
-                f"Envelope {minutes} minutes, deadline {utc}, {mode}, "
-                "51,740 LOC permanent ceiling including tests",
-                f"Locations evidence {paths['evidence']}, DSH_HOME {paths['home']}, "
-                f"sessions {paths['home'] / 'sessions'}",
+                f"Envelope {minutes} minutes, deadline {utc}, {mode}, 51,740 LOC permanent ceiling including tests",
+                f"Locations evidence {paths['evidence']}, DSH_HOME {paths['home']}, sessions {paths['home'] / 'sessions'}",
                 "URL reported by DSH", f"workspace {paths['candidate'].name} ({paths['candidate']})")
             for line in expected:
                 self.assertIn(line, output)
@@ -129,17 +125,14 @@ class LauncherPathTests(unittest.TestCase):
                 "validator": {"path": str(paths["validator"]), "commit": "a" * 40},
                 "envelope": {"minutes": minutes, "deadline": utc,
                              "live": mode == "live-enabled", "ceiling": 51740},
-                "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]),
-                              "sessions": str(paths["home"] / "sessions")},
+                "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(paths["home"] / "sessions")},
                 "disposition": "awaiting_submission",
             }
             self.assertEqual({key: record[key] for key in expected_record}, expected_record)
             self.assertNotIn("sentinel-secret", json.dumps(record))
         self.assertEqual(run_cli(live_argv("--live-capture-mode", "metal-live"))["live"]["capture"]["mode"],
                          "metal-live")
-        for absent in (("--live-exe",), ("--live-placement-lib",), ("--live-isolate-lib",),
-                       ("--live-window-probe",), ("--live-capture-lib",),
-                       ("--live-display-procedure",), ("--live-capture-lib", "--live-display-procedure")):
+        for absent in [*((flag,) for flag in live_bindings), ("--live-capture-lib", "--live-display-procedure")]:
             with self.subTest(missing=absent):
                 refused(live_argv(omit=absent), "live bindings require", *absent)
         for timeout in ("14", "121"):
