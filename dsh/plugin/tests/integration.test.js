@@ -7,7 +7,7 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { apply } from '../index.js'
-import { checkpoint, fullyStaged } from '../session.js'
+import { checkpoint } from '../session.js'
 import { mountTools } from '../tools.js'
 
 const INFRA = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../..')
@@ -537,11 +537,35 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   assert.equal(launch().settled, checkpointed)
   assert.equal((await admit(4)).kind, 'reject')
   assert.ok(fs.existsSync(path.join(h.workspace, 'excluded.bin')))
+
+  const moved = sessionHarness(t), movedFlow = flowFor(moved)
+  assert.equal((await movedFlow.admit(1)).kind, 'enter')
+  movedFlow.end(1)
+  await moved.handlers.get('session/flush')(movedFlow.agent.session)
+  assert.equal((await movedFlow.admit(2)).kind, 'enter')
+  const original = fs.readFileSync(path.join(moved.workspace, '.gitignore'), 'utf8')
+  write(moved.workspace, '.gitignore', original + 'changed\n')
+  git(moved.workspace, 'add', '.gitignore')
+  fs.writeFileSync(path.join(moved.workspace, '.gitignore'), original)
+  movedFlow.end(2)
+  const alternate = git(moved.workspace, '-c', 'user.name=T', '-c', 'user.email=t@t',
+    'commit-tree', `${moved.head}^{tree}`, '-p', moved.head, '-m', 'alternate')
+  let advanced = false
+  const watcher = setInterval(() => {
+    if (advanced || !fs.readdirSync(moved.gitDir).some(name => name.startsWith('.eu4-checkpoint-'))) return
+    advanced = true
+    git(moved.workspace, 'update-ref', 'refs/heads/candidate', alternate, moved.head)
+  }, 0)
+  try {
+    await assert.rejects(moved.handlers.get('session/flush')(movedFlow.agent.session),
+      /branch-history change/)
+  } finally { clearInterval(watcher) }
+  assert.equal(git(moved.workspace, 'rev-parse', 'HEAD'), alternate)
+  assert.deepEqual([(await movedFlow.admit(3)).kind, moved.disarmed()], ['reject', 1])
+  assert.equal(JSON.parse(fs.readFileSync(moved.recordPath, 'utf8')).settled, moved.head)
 })
 
 test('checkpoint admission refuses dangling links, gitlinks and moved history', async t => {
-  for (const [code, expected] of [['M ', true], ['MM', false], ['??', false], [' D', false]])
-    assert.equal(fullyStaged([{ code, path: 'x' }]), expected)
   const repo = repository(t)
   fs.mkdirSync(path.join(repo.workspace, 'renderer'))
   fs.symlinkSync('/missing-target', path.join(repo.workspace, 'renderer', 'link'))
@@ -564,6 +588,9 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /staged symlink or gitlink/)
   assert.equal(git(repo.workspace, 'rev-parse', 'HEAD'), repo.head)
   git(repo.workspace, 'reset', '-q')
+  write(nested, 'untracked', 'dirty')
+  await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /remaining unstaged or untracked changes/)
+  assert.equal(git(repo.workspace, 'rev-parse', 'HEAD'), repo.head)
   fs.rmSync(nested, { recursive: true, force: true })
   git(repo.workspace, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'unexpected')
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /branch-history change/)

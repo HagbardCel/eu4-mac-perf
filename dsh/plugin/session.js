@@ -60,7 +60,10 @@ export async function checkpoint(config, reason, expectedHead) {
     await assertCandidateIdentity(config, expectedHead)
     for (const name of CONFLICTS) if (existsSync(join(gitDir, name))) throw new Error(`checkpoint refuses active Git operation: ${name}`)
     const entries = await status(workspace)
-    if (!entries.length) return expectedHead
+    if (!entries.length) {
+      await assertCandidateIdentity(config, expectedHead)
+      return expectedHead
+    }
     const ignoredPaths = await ignored(workspace, entries.map(entry => entry.path.replace(/\/$/, '')))
     const paths = new Set()
     for (const entry of entries) {
@@ -76,11 +79,14 @@ export async function checkpoint(config, reason, expectedHead) {
     copyFileSync(indexPath, temporaryIndex)
     await git(workspace, ['add', '-A', '--', ...list], undefined, env)
     const normalized = await status(workspace, env)
-    if (!normalized.length) { adopt(); return expectedHead }
-    if (!fullyStaged(normalized)) throw new Error('checkpoint refuses remaining unstaged or untracked changes')
-    const changed = (await git(workspace, ['diff', '--cached', '--name-only', '-z', '--no-renames', 'HEAD'],
-      undefined, env)).split('\0').filter(Boolean)
-    const unexpected = changed.find(path => !list.includes(path))
+    if (!normalized.length) {
+      await assertCandidateIdentity(config, expectedHead)
+      adopt()
+      return expectedHead
+    }
+    if (!normalized.every(entry => entry.code[1] === ' ')) throw new Error('checkpoint refuses remaining unstaged or untracked changes')
+    const changed = normalized.map(entry => entry.path)
+    const unexpected = changed.find(path => !paths.has(path))
     if (unexpected) throw new Error(`checkpoint refuses a staged change outside the admitted change set: ${unexpected}`)
     const binary = (await git(workspace, ['diff', '--cached', '--numstat', '--diff-filter=AM',
       '--no-renames', 'HEAD'], undefined, env)).split('\n').find(line => line.startsWith('-\t-\t'))
@@ -139,8 +145,6 @@ async function status(workspace, extra = {}) {
   }
   return entries
 }
-
-export const fullyStaged = entries => entries.length > 0 && entries.every(entry => entry.code[1] === ' ')
 
 function admitted(path) {
   if (!path || path.startsWith('/') || path.split('/').includes('..')) return false
