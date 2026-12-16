@@ -103,8 +103,13 @@ renew the deadline. Adopting repository policy does not change running bindings
 or activate permissions in an existing session.
 
 Start the launcher for the candidate workspace with the desired `--minutes` and
-live bindings, open the URL reported by DSH, start a fresh session in the
-configured candidate workspace and submit once:
+live bindings. After profile composition and workspace registration it prints
+the resolved candidate and validator, authorized minutes and UTC deadline,
+live-enabled or offline-only authority, the permanent 51,490 LOC ceiling
+including tests, the evidence root, dedicated home and native `sessions/`
+directory, and the command below. It does not parse or repeat the URL reported
+by DSH. Open that URL, start a fresh session in the configured candidate
+workspace and submit once:
 
 ```text
 /goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
@@ -147,11 +152,20 @@ ceiling, evidence root, dedicated home and session-history location.
 `--live-capture-lib`, `--live-display-procedure` and a 15–120 second
 `--live-timeout`. Both candidate outputs are admitted at launch and may be
 rebuilt during the session; `--live-candidate-metal` must not be combined with
-`--live-capture-mode metal-live`.
+`--live-capture-mode metal-live`. A launch without `--live-exe` is offline-only
+and conveys no live authority; incomplete live bindings are refused explicitly.
 
 These are technical session-provisioning requirements, not individual experiment
 approvals. Routine live executions and candidate iterations are authorized within
 the session envelope ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)).
+
+A launch failure after the instructions are printed leaves no established
+session. A late submission receives only the remaining time. Expiry permanently
+closes scientific admission, even before a browser connects. The server may
+stay up for inspection with its home and worktree locks held; terminate it and
+resolve any remaining worker or restoration uncertainty before another
+authorized launch. Never release locks early, renew a window through reconnect
+or resume, automate the browser or add a supervisor.
 
 ## Native continuation
 
@@ -408,7 +422,18 @@ disposition.
 
 The deadline is `launch + minutes`; it is absolute and monotonic and is never
 refreshed by a round, retry, reconnect or tool call. The first eligible session
-in the bound workspace owns the window. At expiry or after an operator
+in the bound workspace owns the window.
+
+The launcher retains sanitized launch facts in the dedicated home's `state/`
+beside the unique stop marker: candidate, branch and starting SHA; validator
+path and commit; minutes, UTC deadline, live authority and permanent ceiling;
+and the evidence, home and sessions locations. The plugin adds the actual owner
+session ID, goal identity and eventual disposition as they become known, never
+inferring them from timestamps or workspace alone. A pre-submission expiry
+records no goal. Credentials, authenticated URLs, raw environments and
+transcript copies are excluded; native history remains the detailed record.
+
+At expiry or after an operator
 cancellation the integration closes admission, disarms native continuation,
 cancels the active round, aborts registered workers (including the current
 round's scientific invocations) and waits for observable process-group

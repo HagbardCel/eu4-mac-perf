@@ -517,6 +517,12 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
     { type: 'turn/end', data: { turn, reason: { kind: 'stop' } } })
   assert.equal(await h.api.qualificationTarget(), h.head)
   assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+  const launch = () => JSON.parse(fs.readFileSync(path.join(h.root, 'launch-stopped.json'), 'utf8'))
+  assert.equal(launch().session, 'fixture')
+  h.handlers.get('goal/changed')({ agent, change: { operation: 'create',
+    ref: { id: 'goal-1', revision: 1 } } })
+  assert.deepEqual(launch().goal, { id: 'goal-1', revision: 1 })
+  assert.equal(launch().disposition, 'active')
   assert.equal((await admit({ agent: agentFor(h.workspace), turn: 1 }, enter)).kind, 'reject')
   h.policy.mode = 'danger-full-access'
   assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
@@ -700,5 +706,15 @@ test('deadline and operator cancellation close admission through one settlement'
     assert.equal(h.api.open(), false)
     assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'reject')
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
+    const launch = JSON.parse(fs.readFileSync(path.join(h.root, 'launch-stopped.json'), 'utf8'))
+    assert.equal(launch.disposition, trigger === 'deadline' ? 'expired' : 'cancelled')
+    assert.equal(launch.session, 'fixture')
+    assert.equal(launch.goal, undefined)
   }
+  const expired = sessionHarness(t, { seconds: 0.05 })
+  await new Promise(resolve => setTimeout(resolve, 150))
+  const launch = JSON.parse(fs.readFileSync(path.join(expired.root, 'launch-stopped.json'), 'utf8'))
+  assert.equal(launch.disposition, 'expired')
+  assert.equal(launch.session, undefined)
+  assert.equal(launch.goal, undefined)
 })

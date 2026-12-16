@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+import io
 import json
+from pathlib import Path
+import time
 import unittest
 from unittest import mock
 
@@ -51,6 +55,7 @@ class LauncherPathTests(unittest.TestCase):
                         "home": paths["home"], "profile": paths["home"] / "profiles/eu4", "evidence": paths["evidence"]}
             trusted = {"qualification_tmp": paths["tmp"], "home": paths["home"],
                        "path": "/usr/bin:/bin", "dsh": paths["dsh"]}
+            output = io.StringIO()
             with (mock.patch.object(LAUNCHER, "resolve", return_value=resolved),
                   mock.patch.object(LAUNCHER, "validate", return_value=trusted),
                   mock.patch.object(LAUNCHER, "writable_roots", return_value=set()),
@@ -63,12 +68,70 @@ class LauncherPathTests(unittest.TestCase):
                   mock.patch.object(LAUNCHER, "register_workspace"),
                   mock.patch.object(LAUNCHER, "TARGET", target),
                   mock.patch.object(LAUNCHER.os, "chdir"),
-                  mock.patch.object(LAUNCHER.os, "execvpe") as exec_mock):
-                LAUNCHER.main(argv)
-            last["argv"] = exec_mock.call_args.args[1]
-            return json.loads(exec_mock.call_args.args[2]["EU4_DSH_BINDINGS"])
+                  mock.patch.object(LAUNCHER.os, "execvpe") as exec_mock,
+                  redirect_stdout(output)):
+                try:
+                    LAUNCHER.main(argv)
+                finally:
+                    last["stdout"] = output.getvalue()
+                    last["executed"] = bool(exec_mock.call_args)
+            if exec_mock.call_args:
+                last["argv"] = exec_mock.call_args.args[1]
+                last["env"] = exec_mock.call_args.args[2]
+                last["bindings"] = json.loads(last["env"]["EU4_DSH_BINDINGS"])
+            return last.get("bindings")
 
-        self.assertEqual(run_cli(base_argv)["live"]["capture"]["mode"], "gl")
+        command = ("/goal Drive the autonomous native Metal migration of authentic EU4 "
+                   "defined in AGENTS.md within the authorized session envelope. Resume "
+                   "from the current repository state. Continue autonomously until the "
+                   "envelope is exhausted, a genuine blocker prevents further meaningful "
+                   "authorized progress, or the mission is achieved.")
+        with mock.patch.dict(LAUNCHER.ENV, {"OPENCODE_GO_API_KEY": "sentinel-secret"}):
+            live = run_cli(base_argv + ["--minutes", "30"])
+            live_output = last["stdout"]
+            offline = run_cli(["--workspace", str(paths["candidate"]), "--validator",
+                               str(paths["validator"]), "--validator-commit", "a" * 40,
+                               "--minutes", "45"])
+            offline_output = last["stdout"]
+        self.assertEqual(live["live"]["capture"]["mode"], "gl")
+        self.assertEqual(last["argv"], [str(paths["dsh"]), "--profile", "eu4", "--port", "0"])
+        self.assertEqual(last["env"]["DSH_HOME"], str(paths["home"]))
+        self.assertEqual(last["env"]["EU4_EVIDENCE_ROOT"], str(paths["evidence"]))
+        for bindings, minutes, mode, output in (
+                (live, 30, "live-enabled", live_output),
+                (offline, 45, "offline-only", offline_output)):
+            deadline = bindings["native"]["deadline"]
+            utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(deadline)))
+            self.assertIn(f"Candidate {paths['candidate']} on b at {'b' * 40}", output)
+            self.assertIn(f"Validator {paths['validator']} at {'a' * 40}", output)
+            self.assertIn(f"Envelope {minutes} minutes, deadline {utc}, {mode}, "
+                          "51,490 LOC permanent ceiling including tests", output)
+            self.assertIn(f"Locations evidence {paths['evidence']}, DSH_HOME "
+                          f"{paths['home']}, sessions {paths['home'] / 'sessions'}", output)
+            self.assertIn("URL reported by DSH", output)
+            self.assertIn(f"workspace {paths['candidate'].name} ({paths['candidate']})", output)
+            self.assertEqual([line for line in output.splitlines()
+                              if line.startswith("/goal")], [command])
+            self.assertNotIn("sentinel-secret", output)
+            self.assertNotIn("51,990", output)
+            if mode == "live-enabled":
+                self.assertEqual(str(bindings["live"]["capture"]["deadline"]), deadline)
+            else:
+                self.assertIsNone(bindings["live"])
+            record = json.loads(LAUNCHER.launch_record(Path(bindings["native"]["stopPath"]))
+                                .read_text())
+            self.assertEqual(record["candidate"], {"path": str(paths["candidate"]),
+                                                   "branch": "b", "head": "b" * 40})
+            self.assertEqual(record["validator"], {"path": str(paths["validator"]),
+                                                   "commit": "a" * 40})
+            self.assertEqual(record["envelope"], {"minutes": minutes, "deadline": utc,
+                                                  "live": mode == "live-enabled",
+                                                  "ceiling": 51490})
+            self.assertEqual(record["locations"], {
+                "evidence": str(paths["evidence"]), "home": str(paths["home"]),
+                "sessions": str(paths["home"] / "sessions")})
+            self.assertEqual(record["disposition"], "awaiting_submission")
+            self.assertNotIn("sentinel-secret", json.dumps(record))
         self.assertEqual(run_cli(base_argv + ["--live-capture-mode", "metal-live"])["live"]["capture"]["mode"],
                          "metal-live")
         with self.assertRaises(SystemExit):
@@ -122,6 +185,24 @@ class LauncherPathTests(unittest.TestCase):
         self.assertEqual(last["argv"][-1], "acceptance task")
         with self.assertRaises(SystemExit):
             run_cli(base_argv + ["--headless", "  "])
+
+        state = paths["home"] / "state"
+        for stale in state.glob("launch-*.json"):
+            stale.unlink()
+        with (mock.patch.object(LAUNCHER.time, "time", side_effect=[1000.0, 2000.0]),
+              self.assertRaises(SystemExit)):
+            run_cli(["--workspace", str(paths["candidate"]), "--validator",
+                     str(paths["validator"]), "--validator-commit", "a" * 40,
+                     "--minutes", "1"])
+        self.assertFalse(last["executed"])
+        self.assertNotIn("/goal ", last["stdout"])
+        self.assertIn("no fresh goal is offered", last["stdout"])
+        records = list(state.glob("launch-*.json"))
+        self.assertEqual(len(records), 1)
+        expired = json.loads(records[0].read_text())
+        self.assertEqual(expired["disposition"], "expired_before_submission")
+        self.assertNotIn("goal", expired)
+        self.assertNotIn("session", expired)
 
     def test_headless_composition_checks_services_and_plugin(self):
         root = support.scratch(self).resolve()

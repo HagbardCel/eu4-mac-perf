@@ -4,8 +4,8 @@
  * admitted. Qualification consumes the last settled commit; it never commits.
  */
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -153,6 +153,40 @@ export function createSession(ctx, config) {
   const remaining = Number(deadline) * 1000 - Date.now()
   const expires = performance.now() + remaining
   const stopController = new AbortController()
+  const recordPath = stopPath
+    ? join(dirname(stopPath), `launch-${basename(stopPath).replace(/^stopped-/, '')}.json`)
+    : undefined
+  const launchId = stopPath ? basename(stopPath).replace(/^stopped-/, '') : undefined
+  const goalFromEvents = events => {
+    let goal
+    for (const event of events ?? []) {
+      if (event?.type !== 'goal/change') continue
+      const data = event.data ?? {}
+      const ref = data.operation === 'clear' ? data.cleared : data.goal
+      if (ref?.id !== undefined && ref?.revision !== undefined) {
+        goal = { id: String(ref.id), revision: Number(ref.revision) }
+      }
+    }
+    return goal
+  }
+  const updateLaunch = changes => {
+    if (!recordPath) return
+    try {
+      let record = {}
+      try {
+        const parsed = JSON.parse(readFileSync(recordPath, 'utf8'))
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) record = parsed
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error
+      }
+      record.id ??= launchId
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === undefined) delete record[key]
+        else record[key] = value
+      }
+      writeFileSync(recordPath, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
+    } catch (error) { ctx.logger.error(error) }
+  }
   let owner, admittedTurn, pending, writing, stopped = false, shutdown, round
   let lastSettled = head
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
@@ -216,10 +250,11 @@ export function createSession(ctx, config) {
     return writing
   }
 
-  function stop(cancelTurn) {
+  function stop(cancelTurn, reason = 'cancelled') {
     if (stopped) return shutdown
     stopped = true
     stopController.abort()
+    updateLaunch({ disposition: reason })
     if (stopPath) {
       try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
     }
@@ -250,7 +285,7 @@ export function createSession(ctx, config) {
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          await stop(true)
+          await stop(true, 'expired')
           if (owner?.status === 'idle') await ctx.sessions.flush(owner.session)
         } catch (error) { ctx.logger.error(error) }
       })()
@@ -260,9 +295,16 @@ export function createSession(ctx, config) {
 
   ctx.on('session/flush', flush)
   ctx.on('goal/changed', ({ agent, change }) => {
-    if (agent.session.header.cwd === workspace && (!owner || owns(agent))
-        && change.operation === 'pause' && ctx.agents.currentInitiator() !== agent) {
-      Promise.resolve(stop(true)).catch(error => ctx.logger.error(error))
+    if (agent.session.header.cwd !== workspace || (owner && !owns(agent))) return
+    updateLaunch({
+      goal: { id: String(change.ref.id), revision: Number(change.ref.revision) },
+      disposition: {
+        create: 'active', edit: 'active', resume: 'active', pause: 'paused',
+        complete: 'complete', block: 'blocked', clear: 'cleared',
+      }[change.operation] ?? 'active',
+    })
+    if (change.operation === 'pause' && ctx.agents.currentInitiator() !== agent) {
+      Promise.resolve(stop(true, 'paused')).catch(error => ctx.logger.error(error))
     }
   })
   ctx.on('session/event', (session, event) => {
@@ -285,10 +327,14 @@ export function createSession(ctx, config) {
   ctx.on('agent/pre-step', async ({ agent, turn }, next) => {
     if (expired() || failure || agent.session.header.cwd !== workspace
         || (owner && !owns(agent))) return { kind: 'reject' }
-    if (!owner && agent.session.snapshotEvents().some(event => event.type === 'user/message')) {
+    const events = owner ? undefined : agent.session.snapshotEvents()
+    if (!owner && events.some(event => event.type === 'user/message')) {
       return { kind: 'reject' }
     }
-    owner ??= agent
+    if (!owner) {
+      owner = agent
+      updateLaunch({ session: String(agent.session.id), goal: goalFromEvents(events) })
+    }
     try {
       if (pending !== undefined) await ctx.sessions.flush(agent.session)
     } catch { return { kind: 'reject' } }

@@ -30,6 +30,12 @@ GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-policy")
 DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverables",
             "ui-sidebar-terminal")
+CEILING = 51490
+GOAL = ("/goal Drive the autonomous native Metal migration of authentic EU4 defined in "
+        "AGENTS.md within the authorized session envelope. Resume from the current "
+        "repository state. Continue autonomously until the envelope is exhausted, a "
+        "genuine blocker prevents further meaningful authorized progress, or the mission "
+        "is achieved.")
 
 sys.path.insert(0, str(ROOT))
 from tools import process as bounded_run  # noqa: E402
@@ -72,6 +78,18 @@ def writable_roots() -> set[Path]:
     roots.update(Path(ENV[name]).expanduser().resolve()
                  for name in ("TMPDIR", "TMP", "TEMP") if ENV.get(name))
     return roots
+
+
+def launch_record(stop: Path) -> Path:
+    """Sanitized launch facts beside the unique stop marker in the dedicated home."""
+    return stop.with_name(f"launch-{stop.name.removeprefix('stopped-')}.json")
+
+
+def write_json(path: Path, record: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
+    temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def register_workspace(home: Path, directory: Path) -> None:
@@ -384,14 +402,41 @@ def main(argv: list[str] | None = None) -> int:
                 if args.headless is not None else None)
     compose(paths, environment, headless)
     register_workspace(paths["home"], paths["candidate"])
-    print(f"Native candidate {identity['head']} on {identity['branch']}\n"
-          f"Worktree {paths['candidate']}\n"
-          f"Validator {paths['validator']} at {args.validator_commit}\n"
-          f"Python {python}, evidence {paths['evidence']}\n"
-          f"Deadline {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline))}, "
-          f"stop marker {stop}", flush=True)
+    utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(deadline))
+    sessions = paths["home"] / "sessions"
+    mode = "live-enabled" if live else "offline-only"
+    expired = time.time() >= deadline
+    write_json(launch_record(stop), {
+        "id": stop.name.removeprefix("stopped-"),
+        "candidate": {"path": str(paths["candidate"]), "branch": identity["branch"],
+                      "head": identity["head"]},
+        "validator": {"path": str(paths["validator"]), "commit": args.validator_commit},
+        "envelope": {"minutes": args.minutes, "deadline": utc, "live": live is not None,
+                     "ceiling": CEILING},
+        "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]),
+                      "sessions": str(sessions)},
+        "disposition": "expired_before_submission" if expired else "awaiting_submission",
+    })
+    lines = [
+        f"Candidate {paths['candidate']} on {identity['branch']} at {identity['head']}",
+        f"Validator {paths['validator']} at {args.validator_commit}",
+        f"Envelope {args.minutes} minutes, deadline {utc}, {mode}, "
+        f"{CEILING:,} LOC permanent ceiling including tests",
+        f"Locations evidence {paths['evidence']}, DSH_HOME {paths['home']}, "
+        f"sessions {sessions}",
+    ]
+    if expired:
+        lines.append("Window expired before launch; no fresh goal is offered.")
+        print("\n".join(lines), flush=True)
+        raise SystemExit("run: the authorized session window has expired")
+    if headless is None:
+        lines.extend((f"Operator open the URL reported by DSH, start a fresh session in "
+                      f"workspace {paths['candidate'].name} ({paths['candidate']}), and "
+                      "submit once:", GOAL))
+    else:
+        lines.append(f"Headless task {args.headless!r}, overlay {headless}")
+    print("\n".join(lines), flush=True)
     if headless is not None:
-        print(f"Headless task {args.headless!r}, overlay {headless}", flush=True)
         os.chdir(paths["candidate"])
         os.execvpe(str(paths["dsh"]), [str(paths["dsh"]), "--profile", "headless",
                                       "--patch", str(headless), "--permission-mode",
