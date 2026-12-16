@@ -26,7 +26,7 @@ from validation import function_compare as fc
 
 TARGET = json.loads(trace.TARGET.read_text())
 MANIFEST = {"schema": "native-function-observation/v3",
-            "status": "observed", "pid": 51515, "image_base": 0x100000000,
+            "status": "observed", "image_base": 0x100000000,
             "returned": True, "caller": "caller",
             "thread_id": 7, "return_thread_id": 7,
             "return_address": 0x100000FF0, "return_pc": 0x100000FF0,
@@ -35,7 +35,7 @@ MANIFEST = {"schema": "native-function-observation/v3",
 
 
 def observation(spec: dict, *, status: str = "observed",
-                current: bool = False) -> dict:
+                current: bool = False, pid: int = 51515) -> dict:
     rva = int(spec["rva"], 16)
     memory = {
         phase: {record["name"]: {"address": 0x2000,
@@ -58,7 +58,7 @@ def observation(spec: dict, *, status: str = "observed",
     window = None
     if display.get("window_probe"):
         window = {
-            "pid": 51515, "ok": True, "on_display": True,
+            "pid": pid, "ok": True, "on_display": True,
             "frontmost_is_target": False, "frontmost_pid": 1, "windows": [
                 {"owner_pid": 7, "onscreen": True, "on_display": True,
                  "bounds": [1755, 28, 1728, 1117]}]}
@@ -70,10 +70,10 @@ def observation(spec: dict, *, status: str = "observed",
                                 "frame_pc": 0x100000000 + rva})
         if window is not None:
             record["window_observation"] = window
-        return dict(MANIFEST, status=status, invocation=1,
+        return dict(MANIFEST, status=status, pid=pid, invocation=1,
                     evidence_tier="authentic-original",
                     invocations=[record], launch={"executable": spec["exe"]})
-    document = dict(MANIFEST, status=status, invocation=1,
+    document = dict(MANIFEST, status=status, pid=pid, invocation=1,
                     evidence_tier="authentic-original",
                     invocations=[{"invocation": 1}],
                     launch={"executable": spec["exe"]},
@@ -293,9 +293,11 @@ class TraceRequestTests(unittest.TestCase):
             if outcome == "timeout":
                 pid_path.write_text(str(target_pid))
                 raise TimeoutError("trace budget exceeded")
-            Path(spec["out"]).write_text(json.dumps(
-                {"status": "launch-failed"} if outcome == "launch-failed"
-                else observation(spec)))
+            document = (observation(spec, pid=target_pid)
+                        if outcome != "launch-failed" else {"status": "launch-failed"})
+            if outcome == "missing":
+                document.pop("pid", None)
+            Path(spec["out"]).write_text(json.dumps(document))
             if outcome == "captured":
                 pid_path.write_text(str(target_pid))
             return subprocess.CompletedProcess(command, 0, "", "")
