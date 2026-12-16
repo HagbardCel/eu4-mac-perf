@@ -299,6 +299,11 @@ class ResearchRetrievalTests(unittest.TestCase):
                 document = self._q("resolve", "Exact::Name()")
             self.assertEqual((document["status"], bool(wal) and "WAL" in document["detail"]),
                              (status, bool(wal)))
+        for name in ("index.sqlite", "provenance.json"):
+            (directory / name).unlink()
+            (directory / name).symlink_to(self.root / "wal" / name)
+        with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(directory)}):
+            self.assertEqual(self._q("resolve", "Exact::Name()")["status"], "unavailable")
         for name, options, detail in (("wrong", {"executable_sha": "0" * 64}, "executable identity"),
                                       ("stale", {"bundle": "new", "stored_bundle": "old"},
                                        "inventory_bundle_digest")):

@@ -226,9 +226,12 @@ rebuilds the index or writes the database. The corpus directory is
 `index.sqlite` and `provenance.json`), otherwise
 `$EU4_EVIDENCE_ROOT/original/static-research/`. The operator sets the variable
 before launching; the launcher requires an existing absolute external path
-outside the candidate workspace and temporary storage, and passes it through
-the bound environment to confined candidate execution. The model cannot choose
-a database path, executable identity or export revision.
+outside the candidate workspace and temporary storage, and passes the resolved
+path through the bound environment to confined candidate execution. The
+retained `index.sqlite` and `provenance.json` must be regular non-symlink
+files; WAL inspection and SQLite access use the same resolved database path.
+The model cannot choose a database path, executable identity or export
+revision.
 
 Operations are `resolve`, `search_text`, `function`, `decompile`, `callers` and
 `callees`. `resolve` accepts an exact symbol or 0x-prefixed function-entry RVA

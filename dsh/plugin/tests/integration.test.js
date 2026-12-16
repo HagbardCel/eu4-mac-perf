@@ -374,7 +374,7 @@ test('eu4_research advertises indexed retrieval and binds the corpus', async t =
   const definition = harness.mounted.get('eu4_research')
   assert.deepEqual(definition.parameters.operation.enum,
     ['resolve', 'search_text', 'function', 'decompile', 'callers', 'callees'])
-  assert.match(definition.description, /indexed read-only corpus/)
+  assert.match(definition.description, /partial-name.*indexed read-only corpus/)
   assert.match(definition.description, /no Ghidra launch/)
   await harness.execute('eu4_research', { operation: 'function', target: '0x15ec36a' })
   let spawn = harness.spawned.at(-1)

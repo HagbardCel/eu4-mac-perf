@@ -382,7 +382,10 @@ runtime.
 
 The launcher validates an explicitly configured `EU4_RESEARCH_CORPUS` as an
 existing absolute external directory outside the candidate workspace and
-writable temporary storage, using the existing trusted-path admission helper.
+writable temporary storage, using the existing trusted-path admission helper,
+and binds the resolved path into the confined DSH environment. The retained
+`index.sqlite` and `provenance.json` must be regular non-symlink files; WAL
+inspection and immutable SQLite access use the same canonical database path.
 
 ### Remaining Ghidra dependency
 

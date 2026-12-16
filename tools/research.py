@@ -105,10 +105,8 @@ def corpus_dir() -> Path:
 def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
     directory = corpus_dir()
     database, declared_path = directory / "index.sqlite", directory / "provenance.json"
-    if not database.is_file():
-        raise _Unavailable(f"static corpus unavailable: {database}")
-    if not declared_path.is_file():
-        raise _Unavailable(f"static corpus provenance unavailable: {declared_path}")
+    if any(path.is_symlink() or not path.is_file() for path in (database, declared_path)):
+        raise _Unavailable(f"static corpus files unavailable (regular files required): {directory}")
     wal = database.with_name(database.name + "-wal")
     if wal.is_file() and wal.stat().st_size:
         raise _Unavailable(
@@ -127,26 +125,27 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
         raise _Mismatch("static corpus provenance.json is incomplete")
     if expected["binary_sha256"].lower() != str(target.get("sha256", "")).lower():
         raise _Mismatch("static corpus executable identity does not match the pinned target")
+    connection = None
     try:
         connection = sqlite3.connect(
-            f"{database.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
+            f"{database.as_uri()}?mode=ro&immutable=1", uri=True)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA query_only=ON")
         tables = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
         stored = dict(connection.execute("SELECT key, value FROM provenance"))
-    except (sqlite3.Error, OSError) as exc:
-        raise _Mismatch(f"static corpus index is inconsistent: {exc}") from None
-    try:
         if not REQUIRED_TABLES <= tables:
             raise _Mismatch("static corpus index has an incomplete schema")
         key = next((key for key, value in expected.items()
                     if stored.get(key) != value), None)
         if key:
             raise _Mismatch(f"static corpus provenance does not match index.sqlite ({key})")
-    except _Mismatch:
-        connection.close()
-        raise
+    except (sqlite3.Error, OSError, _Mismatch) as exc:
+        if connection is not None:
+            connection.close()
+        if isinstance(exc, _Mismatch):
+            raise
+        raise _Mismatch(f"static corpus index is inconsistent: {exc}") from None
     return connection, {
         "executable_sha256": expected["binary_sha256"],
         "baseline_revision": expected["baseline_revision"],

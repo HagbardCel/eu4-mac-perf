@@ -103,8 +103,8 @@ const DEFINITIONS = [
   {
     name: 'eu4_research',
     description: 'Search and retrieve retained static reverse-engineering information for the '
-      + 'pinned original EU4 executable. Resolve function names and RVAs, search the full '
-      + 'decompiled corpus, retrieve pseudocode and inspect incoming/outgoing call relationships. '
+      + 'pinned original EU4 executable. Resolve exact names, partial-name candidates and RVAs, '
+      + 'search the full decompiled corpus, retrieve pseudocode and inspect call relationships. '
       + 'Uses an indexed read-only corpus; no Ghidra launch is required. Results are '
       + 'static-analysis evidence, not verified native behavior. Write disposable output under '
       + '.build/diagnostics/ or .build/experiments/.',

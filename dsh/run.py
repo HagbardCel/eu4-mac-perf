@@ -369,7 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     environment = {**ENV, "PATH": trusted["path"], "DSH_HOME": str(paths["home"]),
                    "DSH_PERMISSION_MODE": "workspace-write",
                    "EU4_DSH_BINDINGS": json.dumps(session),
-                   "EU4_EVIDENCE_ROOT": str(paths["evidence"])}
+                   "EU4_EVIDENCE_ROOT": str(paths["evidence"]),
+                   "EU4_RESEARCH_CORPUS": str(paths["research_corpus"])}
     compose(paths, environment)
     register_workspace(paths["home"], paths["candidate"])
     utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(deadline))
