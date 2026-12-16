@@ -1478,7 +1478,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     except (CaptureError, EvidenceError, OSError) as error:
         failure = error
     except (live_session.SessionError, original_process.LaunchError,
-            ValueError, TypeError, KeyError) as error:
+            artifacts.Refused, ValueError, TypeError, KeyError) as error:
         failure = CaptureError(str(error))
     finally:
         signal.signal(signal.SIGTERM, previous)

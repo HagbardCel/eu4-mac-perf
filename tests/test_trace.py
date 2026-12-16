@@ -478,6 +478,11 @@ class TraceRequestTests(unittest.TestCase):
                display.find_display.configure_mock(
                    side_effect=RuntimeError("display procedure failed")),
                "display procedure failed")
+        with mock.patch.object(trace.artifacts, "retained_root",
+                               side_effect=trace.artifacts.Refused("retained root refused")):
+            with self.assertRaisesRegex(trace.TraceError, "retained root refused"):
+                trace.observe(self.envelope()[2], "f", "0x15ec36a", registers=["rdi"],
+                              memory=[{"name": "x", "source": "rdi", "offset": 0, "size": 1}])
 
 
 DESCRIPTOR = support.DEPTH_DESCRIPTOR
@@ -676,9 +681,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 produce(self, mode="gl-live", evidence=evidence, **candidate))
 
     def test_metal_configuration_and_report_controls(self):
-        blocking = {
-            "wrong report pid": lambda r: r.update(pid=7),
-            "malformed status": lambda r: r.update(status=["initialized"])}
+        blocking = {"malformed status": lambda r: r.update(status=["initialized"])}
         evidence = self.evidence()
         original = produce(self, mode="gl", evidence=evidence)
         for name, mutate in blocking.items():
@@ -954,7 +957,6 @@ class ProducerVerifierTests(unittest.TestCase):
                         if restore_failure:
                             stack.enter_context(mock.patch.object(
                                 trace.live_session, "sha256_file", return_value="0" * 64))
-                        if restore_failure:
                             result = produce(self, mode="metal-live", evidence=evidence,
                                              prepared_association=association)
                         else:

@@ -23,8 +23,7 @@ from tools.replay import executable, replay  # executable re-exported for tests
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEPTH_DESCRIPTOR_ADDRESS = 0x7FFFE0001200
 OBJECT_ADDRESS = 0x7F0000001000
-DEPTH_DESCRIPTOR = bytes.fromhex("01000000" "01000000" "03000000" "01000000" "ff000000"
-                                "0f000000" "01000000" "07000000" "03000000" "05000000")
+DEPTH_DESCRIPTOR = bytes.fromhex("01000000010000000300000001000000ff0000000f00000001000000070000000300000005000000")
 
 
 def depth_effect(descriptor: bytes) -> bytes:
@@ -675,8 +674,8 @@ def clean_metal_report(**overrides) -> dict:
         "shutdown_completed": False, "phase": "after_init", "boundary": boundary,
         "boundary_rva": boundary_rva, "gl_trap_count": 0, "prohibited_gl_count": 0,
         "invariant_failure_count": 0, "premature_stop_count": 0, "terminal_failure": False,
-        "boundary_kind": "expected_unsupported_engine_boundary", "events": events,
-        "boundary_disposition": "expected_unsupported_engine_boundary"}
+        "boundary_kind": "expected_unsupported_engine_boundary",
+        "boundary_disposition": "expected_unsupported_engine_boundary", "events": events}
     document.update(overrides)
     return document
 

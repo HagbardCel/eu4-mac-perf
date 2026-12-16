@@ -993,6 +993,12 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 directory / "request.json").write_text(json.dumps(
                     {**json.loads((directory / "request.json").read_text()),
                      "library": {"path": str(fixture.candidate), "sha256": "0" * 64}})))
+        fixture = self.fixture(gl_live=True)
+        with mock.patch.object(artifacts, "retained_root",
+                               side_effect=artifacts.Refused("retained root refused")), \
+                self.patched(fixture):
+            with self.assertRaisesRegex(capture.CaptureError, "retained root refused"):
+                capture._acquire(fixture.request_dir, fixture.operator)
         request = json.loads((fixture.request_dir / "request.json").read_text())
         with mock.patch.object(capture, "_verify",
                                return_value=({"ok": True}, request, b"")), \

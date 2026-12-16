@@ -288,12 +288,13 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             shape["site"] = candidate["site"]
         if problems := _candidate_problems(shape, mode):
             raise TraceError(", ".join(problems))
-    root = artifacts.retained_root("dsh-trace-", workspace)
-    native = root / "native"
     state = {"started": False, "settled": True}
     effective, effective_bytes, run_error = None, None, None
     session = None
+    root = None
     try:
+        root = artifacts.retained_root("dsh-trace-", workspace)
+        native = root / "native"
         with live_session.bounded(binding, root=root,
                                   terminated=lambda: state["settled"]) as session:
             remaining, _ = live_session.budget(session["deadline"],
@@ -387,7 +388,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             if uncertain:
                 problems.append("display or settings restoration was not verified")
             return _failure_result(root, mode, effective, problems, outcome=outcome)
-        shutil.rmtree(root, ignore_errors=True)
+        if root is not None:
+            shutil.rmtree(root, ignore_errors=True)
         if isinstance(error, (live_session.SessionError,
                               original_process.LaunchError,
                               artifacts.Refused, capture.CaptureError,
@@ -556,8 +558,7 @@ def admit_observation(directory: Path, *, invocation: int | None = None
 
 def _admitted_document(path: Path, directory: Path, record: dict, key: str, *,
                        required: bool, integrity: list[str],
-                       scientific: list[str], label: str
-                       ) -> tuple[bytes | None, dict | None, str | None]:
+                       scientific: list[str], label: str) -> tuple[bytes | None, dict | None, str | None]:
     """Read, bind and parse one retained document once."""
     if not path.is_file():
         (integrity if required or record.get(key) is not None else scientific).append(
@@ -1132,7 +1133,6 @@ def _admit(observation: dict, request: dict, destination: Path,
         "complete": len(identities) == requested_count,
     }
     observation["status"] = "observed"
-    observation["image_base"] = image_base
     return observation
 
 
