@@ -612,22 +612,18 @@ def _restoration_ok(path: Path, directory: Path) -> bool:
     return live_session.restoration_ok(document)
 
 
-def _capture_failure(root: Path | None, mode: str | None, problems: list[str], *,
-                     outcome: str | None, status: str = "failed",
-                     scientific_status: str = "unestablished",
-                     current_checked: bool = False) -> dict:
-    """Structured negative result shared by missing-launch and recovery paths."""
-    result = {
-        "ok": False, "status": status, "mode": mode or "gl",
+def _capture_failure(acquisition: Path, mode: str | None, problems: list[str], *,
+                     outcome: str) -> dict:
+    """Structured negative result retaining the canonical capture or recovery location."""
+    return {
+        "ok": False, "status": "failed", "mode": mode or "gl",
+        "acquisition": str(acquisition),
         "operational": {"ok": False, "problems": list(problems),
                         "process_outcome": outcome},
-        "scientific": {"status": scientific_status, "problems": [], "diagnostics": []},
-        "current": {"checked": current_checked, "ok": True, "problems": []},
+        "scientific": {"status": "unestablished", "problems": [], "diagnostics": []},
+        "current": {"checked": False, "ok": True, "problems": []},
         "artifacts": 0,
     }
-    if root is not None:
-        result["acquisition"] = str(root)
-    return result
 
 
 def _verify_metal(directory: Path, request: dict, retained: str,
@@ -1391,9 +1387,9 @@ def _acquire(directory: Path, operator: dict) -> dict:
 
     previous = signal.signal(signal.SIGTERM, cancel)
     root = None
+    raw = None
     session = None
     launch = None
-    attempted = False
     failure = None
     try:
         if live_session.close_to(deadline, limit, 15):
@@ -1485,7 +1481,6 @@ def _acquire(directory: Path, operator: dict) -> dict:
             if cancelled or live_session.close_to(deadline, limit, 15):
                 raise CaptureError("the bounded session closed before launch")
             launch_request = session["launch_request"]
-            attempted = True
             if is_metal:
                 launch = original_process.run_metal_live(
                     effective, launch_request, raw, executable=paths["exe"],
@@ -1512,19 +1507,21 @@ def _acquire(directory: Path, operator: dict) -> dict:
         signal.signal(signal.SIGTERM, previous)
     if failure is not None:
         uncertain = live_session.restoration_uncertain(session)
-        if root is not None and (attempted or uncertain):
+        possible = bool(
+            launch is not None or (raw is not None and (
+                (raw / "game.stdout").exists() or
+                (raw / "launch-receipt.json").is_file())))
+        if root is not None and (possible or uncertain):
             problems = [str(failure)]
             if uncertain:
                 problems.append("display or settings restoration was not verified")
-            return _capture_failure(root, mode, problems,
-                                    outcome="unsettled" if attempted else "not_started")
+            acquisition = raw if raw is not None and raw.is_dir() else root
+            return _capture_failure(acquisition, mode, problems,
+                                    outcome="unsettled" if possible else "not_started")
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise failure
-    result = (verify(raw, current=True) if launch is not None else
-              _capture_failure(None, mode, ["launch did not finish"], outcome=None,
-                               status="missing", scientific_status="missing",
-                               current_checked=True))
+    result = verify(raw, current=True)
     admitted = ({"submitted_request": str(root / "submitted-request.json"),
                  "artifact_admission": str(root / "artifact-admission.json")}
                 if binding is not None else {})

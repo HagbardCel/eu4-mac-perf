@@ -1035,19 +1035,29 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                                 (True, OSError("receipt write failed")),
                                 (False, OSError("receipt write failed"))):
             fixture = self.fixture(gl_live=True)
+            post_launch = isinstance(error, OSError)
             def runner(_launch, raw, **kwargs):
+                if post_launch:
+                    (Path(raw) / "game.stdout").write_text("")
                 if not restored:
                     (fixture.scratch / "primary").write_bytes(b"changed")
                 raise error
             with self.subTest(restored=restored, error=type(error).__name__), \
                     self.patched(fixture, runner=runner):
+                if not post_launch and restored:
+                    with self.assertRaisesRegex(capture.CaptureError, "identity refused"):
+                        capture._acquire(fixture.request_dir, fixture.operator)
+                    self.assertEqual(list((fixture.evidence / "research").iterdir()), [])
+                    continue
                 result = capture._acquire(fixture.request_dir, fixture.operator)
                 retained = Path(result["acquisition"])
                 self.assertFalse(result["ok"])
-                self.assertEqual(result["operational"]["process_outcome"], "unsettled")
+                self.assertEqual(result["operational"]["process_outcome"],
+                                 "unsettled" if post_launch else "not_started")
                 self.assertTrue(retained.is_dir())
+                self.assertTrue((retained / "request.json").is_file())
+                self.assertTrue((retained.parent / "display-restoration.json").is_file())
                 if not restored:
-                    self.assertTrue((retained / "display-restoration.json").is_file())
                     self.assertIn("restoration",
                                   " ".join(result["operational"]["problems"]))
         fixture = self.fixture(gl_live=True)
