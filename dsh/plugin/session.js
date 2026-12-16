@@ -75,7 +75,9 @@ export async function checkpoint(config, reason, expectedHead) {
     const list = [...paths].sort()
     copyFileSync(indexPath, temporaryIndex)
     await git(workspace, ['add', '-A', '--', ...list], undefined, env)
-    if (!(await status(workspace, env)).length) { adopt(); return expectedHead }
+    const normalized = await status(workspace, env)
+    if (!normalized.length) { adopt(); return expectedHead }
+    if (!fullyStaged(normalized)) throw new Error('checkpoint refuses remaining unstaged or untracked changes')
     const changed = (await git(workspace, ['diff', '--cached', '--name-only', '-z', '--no-renames', 'HEAD'],
       undefined, env)).split('\0').filter(Boolean)
     const unexpected = changed.find(path => !list.includes(path))
@@ -137,6 +139,8 @@ async function status(workspace, extra = {}) {
   }
   return entries
 }
+
+export const fullyStaged = entries => entries.length > 0 && entries.every(entry => entry.code[1] === ' ')
 
 function admitted(path) {
   if (!path || path.startsWith('/') || path.split('/').includes('..')) return false

@@ -446,12 +446,18 @@ next round is admitted; unchanged rounds create no commit, including a round
 whose staged and unstaged changes cancel after index normalization. Checkpoint
 staging and validation run inside an exclusive real `index.lock`; a foreign
 lock is refused, and the complete resulting staged change set is validated
-before publication. The checkpoint writes the tree with `git write-tree`,
+before publication. Remaining unstaged or untracked changes are refused before
+tree construction or commit publication; only a fully staged candidate
+proceeds. The checkpoint writes the tree with `git write-tree`,
 creates an ordinary commit with the expected HEAD as its explicit parent using
 `git commit-tree`, and conditionally updates the bound branch with `git
 update-ref`; branch identity, resulting HEAD and cleanliness are confirmed
-before the normalized index is adopted. The original staged blob, working bytes
-and untracked paths survive refused or failed checkpoints. The launch record's
+before the normalized index is adopted. Refusals before publication or index
+adoption leave the original index recoverable and unchanged. After publication
+or adoption fails or becomes uncertain, actual repository state may differ from
+the last confirmed checkpoint; inspect Git state, preserve recoverable work and
+never automatically reset, discard, merge or substitute another checkpoint. No
+transactional rollback is promised. The launch record's
 `settled` field holds the last confirmed commit; after an interrupted Git
 operation the actual HEAD can differ from that confirmed SHA and is reported
 separately as uncertain until inspected. The first terminal outcome is retained
