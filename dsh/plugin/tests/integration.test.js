@@ -463,8 +463,8 @@ function repository(t) {
   return { root, workspace, gitDir, head, config: { workspace, branch: 'candidate', gitDir, head } }
 }
 
-function agentFor(workspace, cancel = () => {}, id = 'fixture') {
-  return { session: { id, header: { cwd: workspace }, snapshotEvents: () => [] },
+function agentFor(workspace, cancel = () => {}, id = 'fixture', events = []) {
+  return { session: { id, header: { cwd: workspace }, snapshotEvents: () => events },
     status: 'running', cancel }
 }
 
@@ -703,12 +703,18 @@ test('launch facts follow the admitted owner, goal and closed window', { timeout
     data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
   assert.deepEqual(launch(), h.launchFacts)
   const admit = h.handlers.get('agent/pre-step')
+  const stale = agentFor(h.workspace, h.cancel, 'stale', [{ type: 'user/message' }])
+  assert.equal((await admit({ agent: stale, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'reject')
+  const wrong = agentFor(path.join(h.root, 'wrong'), h.cancel, 'wrong')
+  assert.equal((await admit({ agent: wrong, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'reject')
+  assert.deepEqual(launch(), h.launchFacts)
   const rejected = agentFor(h.workspace, h.cancel, 'rejected')
   assert.equal((await admit({ agent: rejected, turn: 1 }, async () => ({ kind: 'reject' }))).kind, 'reject')
   assert.deepEqual(launch(), h.launchFacts)
   let release
   const entered = new Promise(resolve => { release = resolve })
-  const agent = agentFor(h.workspace, h.cancel, 'owner')
+  const agent = agentFor(h.workspace, h.cancel, 'owner',
+    [{ type: 'goal/change' }, { type: 'turn/start' }])
   const pending = admit({ agent, turn: 1 }, async () => { await entered; return { kind: 'enter' } })
   await tick()
   assert.equal((await admit({ agent: agentFor(h.workspace, h.cancel, 'second'), turn: 1 },
