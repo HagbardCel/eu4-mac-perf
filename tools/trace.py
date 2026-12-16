@@ -390,12 +390,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             return _failure_result(root, mode, effective, problems, outcome=outcome)
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
-        if isinstance(error, (live_session.SessionError,
-                              original_process.LaunchError,
-                              artifacts.Refused, capture.CaptureError,
-                              EvidenceError, OSError)):
-            raise TraceError(str(error)) from None
-        raise
+        raise TraceError(str(error)) from None
 
 
 def _selector_summary(request: dict | None) -> dict:
@@ -558,7 +553,8 @@ def admit_observation(directory: Path, *, invocation: int | None = None
 
 def _admitted_document(path: Path, directory: Path, record: dict, key: str, *,
                        required: bool, integrity: list[str],
-                       scientific: list[str], label: str) -> tuple[bytes | None, dict | None, str | None]:
+                       scientific: list[str], label: str
+                       ) -> tuple[bytes | None, dict | None, str | None]:
     """Read, bind and parse one retained document once."""
     if not path.is_file():
         (integrity if required or record.get(key) is not None else scientific).append(

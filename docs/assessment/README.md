@@ -2,7 +2,7 @@
 
 **Reviewed baseline** — `redevelopment` at `e251536e` on 2026-12-12, through PR #361.
 [PR #362](https://github.com/HagbardCel/eu4-mac-perf/pull/362) records [six operator decisions](realignment-roadmap.md#3-approved-operator-decisions-2026-12-12).
-The operator approved the [migration direction](decision-options.md#final-operator-decisions). The [approved temporary overlap](realignment-roadmap.md#aggregate-source-allowance) permits up to 500 LOC during adoption and replacement. The 51,490 LOC promotion and merge ceiling stands.
+The operator approved the [migration direction](decision-options.md#final-operator-decisions). The [approved temporary overlap](realignment-roadmap.md#aggregate-source-allowance) permits up to 500 LOC during adoption and replacement. The operator revised the promotion and merge ceiling to 51,740 LOC for plan 03 scientific-tools functionality, recorded in [budget](../budget.md#approved-source-allowance-and-reconciliation); the interim maximum is 52,240 LOC.
 
 ## Adoption status
 
