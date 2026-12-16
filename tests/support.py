@@ -23,7 +23,8 @@ from tools.replay import executable, replay  # executable re-exported for tests
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEPTH_DESCRIPTOR_ADDRESS = 0x7FFFE0001200
 OBJECT_ADDRESS = 0x7F0000001000
-DEPTH_DESCRIPTOR = bytes.fromhex("01000000010000000300000001000000ff0000000f00000001000000070000000300000005000000")
+DEPTH_DESCRIPTOR = bytes.fromhex("01000000" "01000000" "03000000" "01000000" "ff000000"
+                                "0f000000" "01000000" "07000000" "03000000" "05000000")
 
 
 def depth_effect(descriptor: bytes) -> bytes:

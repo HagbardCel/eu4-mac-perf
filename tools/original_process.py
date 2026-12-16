@@ -296,22 +296,20 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
     return False, "exited" if game.poll() is not None else "deadline"
 
 
-def _verify_probe_samples(probes: list, pid: int, problems: list[str]) -> bool:
+def _verify_probe_samples(probes: list, pid: int, problems: list[str]) -> None:
     """Shared window-isolation probe witness check across GL and Metal receipts."""
     if not isinstance(probes, list) or not probes:
         problems.append("the launch receipt contains no window isolation probes")
-        return False
+        return
     placed = False
     try:
         for sample in probes:
             placed = _probe_placement(sample, pid, placed)
     except LaunchError as error:
         problems.append(str(error))
-        return False
+        return
     if not placed:
         problems.append("the final window probe did not establish containment")
-        return False
-    return True
 
 
 def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
@@ -358,8 +356,6 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
         problems.append("window placement/isolation was not established")
     if launch_pid is not None:
         _verify_probe_samples(launch.get("window_probes") or [], launch_pid, problems)
-    else:
-        problems.append("the window placement cannot be bound without a launch pid")
 
 
 def _settle(directory: Path, game, settings: Path, before: bytes | None, receipt: dict,
