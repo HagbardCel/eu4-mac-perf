@@ -160,15 +160,13 @@ export function createSession(ctx, config) {
     return goal && { id: String(goal.id), revision: Number(goal.revision) }
   }
   const updateLaunch = changes => {
-    try {
-      const record = JSON.parse(readFileSync(recordPath, 'utf8'))
-      for (const [key, value] of Object.entries(changes)) {
-        if (value !== undefined) record[key] = value
-      }
-      const temporary = `${recordPath}.${process.pid}.tmp`
-      writeFileSync(temporary, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
-      renameSync(temporary, recordPath)
-    } catch (error) { ctx.logger.error(error) }
+    const record = JSON.parse(readFileSync(recordPath, 'utf8'))
+    for (const [key, value] of Object.entries(changes)) {
+      if (value !== undefined) record[key] = value
+    }
+    const temporary = `${recordPath}.${process.pid}.tmp`
+    writeFileSync(temporary, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
+    renameSync(temporary, recordPath)
   }
   let owner, claimant, admittedTurn, pending, writing, stopped = false, shutdown, round
   let lastSettled = head
@@ -237,7 +235,7 @@ export function createSession(ctx, config) {
     if (stopped) return shutdown
     stopped = true
     stopController.abort()
-    updateLaunch({ disposition: reason })
+    try { updateLaunch({ disposition: reason }) } catch (error) { ctx.logger.error(error) }
     try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
     if (!owner) return
     shutdown = (async () => {
@@ -313,8 +311,9 @@ export function createSession(ctx, config) {
       if (decision.kind === 'reject' || expired() || failure) return { kind: 'reject' }
       if (!owner) {
         if (claimant !== agent) return { kind: 'reject' }
+        try { updateLaunch({ session: String(agent.session.id), disposition: 'open', goal: goalOf(agent) }) }
+        catch (error) { failure ??= error; stop(false, 'launch-record-failed'); return { kind: 'reject' } }
         owner = agent
-        updateLaunch({ session: String(agent.session.id), disposition: 'open', goal: goalOf(agent) })
       } else if (!owns(agent)) return { kind: 'reject' }
       if (decision.kind === 'enter' && admittedTurn !== turn) {
         round = { stop: new AbortController(), exited: Promise.resolve(true) }

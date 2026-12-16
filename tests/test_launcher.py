@@ -166,8 +166,13 @@ class LauncherPathTests(unittest.TestCase):
         (paths["candidate"] / ".build/escape.dylib").symlink_to(root / "outside.dylib")
         (paths["candidate"] / ".build/both.dylib").write_bytes(b"both")
         (paths["candidate"] / ".build/alias.dylib").symlink_to("both.dylib")
-        for gl_path in (".build/both.dylib", ".build/alias.dylib"):
-            refused(live_argv("--live-candidate-metal", ".build/both.dylib",
+        (paths["candidate"] / ".build/hard.dylib").hardlink_to(paths["candidate"] / ".build/both.dylib")
+        (paths["candidate"] / ".build/Case.dylib").write_bytes(b"case")
+        for metal_path, gl_path in ((".build/both.dylib", ".build/both.dylib"),
+                (".build/both.dylib", ".build/alias.dylib"),
+                (".build/both.dylib", ".build/hard.dylib"),
+                (".build/Case.dylib", ".build/case.dylib")):
+            refused(live_argv("--live-candidate-metal", metal_path,
                               "--live-candidate-gl", gl_path), "must be distinct")
         for flag in ("--live-candidate-metal", "--live-candidate-gl"):
             for relative in ("/absolute/lib.dylib", "../escape.dylib", ".build/escape.dylib",

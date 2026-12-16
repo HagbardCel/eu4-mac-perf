@@ -227,6 +227,12 @@ def compose(paths: dict, environment: dict) -> None:
         raise SystemExit("run: the bounded permission preset is not configured")
 
 
+def same_artifact(first: str, second: str) -> bool:
+    if first.casefold() == second.casefold(): return True
+    try: return os.path.exists(first) and os.path.exists(second) and os.path.samefile(first, second)
+    except OSError: return False
+
+
 def candidate_output(paths: dict, relative: Path, flag: str) -> dict:
     """One candidate-relative executable output admitted strictly inside .build."""
     if relative.is_absolute() or ".." in relative.parts:
@@ -329,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         candidate_gl = (candidate_output(paths, args.live_candidate_gl, "--live-candidate-gl")
                         if args.live_candidate_gl is not None else None)
         if candidate_gl is not None:
-            if capture.get("candidate", {}).get("path") == candidate_gl["path"]:
+            if "candidate" in capture and same_artifact(capture["candidate"]["path"], candidate_gl["path"]):
                 raise SystemExit("run: --live-candidate-gl and --live-candidate-metal must be distinct")
             modes = capture.get("modes") or [capture["mode"]]
             capture["modes"] = list(dict.fromkeys([*modes, "gl-live"]))

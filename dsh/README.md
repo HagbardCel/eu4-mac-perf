@@ -418,9 +418,12 @@ beside the unique stop marker: candidate, branch and starting SHA; validator
 path and commit; minutes, UTC deadline, live authority and permanent ceiling;
 and the evidence, home and sessions locations. The plugin adds the actual owner
 session ID, goal identity and eventual disposition as they become known, never
-inferring them from timestamps or workspace alone. A pre-submission expiry
-records no goal. Credentials, authenticated URLs, raw environments and
-transcript copies are excluded; native history remains the detailed record.
+inferring them from timestamps or workspace alone. A failed mandatory owner
+launch-record write closes admission; terminal disposition reporting remains
+best-effort so a secondary recording error cannot hide the original failure. A
+pre-submission expiry records no goal. Credentials, authenticated URLs, raw
+environments and transcript copies are excluded; native history remains the
+detailed record.
 
 At expiry or after an operator
 cancellation the integration closes admission, disarms native continuation,
