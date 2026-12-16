@@ -431,10 +431,11 @@ function flowFor(h, agent = agentFor(h.workspace, h.cancel)) {
       { type: 'turn/end', data: { turn, reason } }) }
 }
 
-function sessionHarness(t, { seconds = 30, failSettlement = false, goal, repo = repository(t),
-  stopPath = path.join(repo.root, 'stopped') } = {}) {
+function sessionHarness(t, { seconds = 30, failSettlement = false, goal, terminals = [],
+  repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false } = {}) {
   const evidence = path.join(repo.root, 'evidence')
   fs.mkdirSync(evidence, { recursive: true })
+  if (lockRef) fs.writeFileSync(path.resolve(repo.gitDir, '../../refs/heads/candidate.lock'), '')
   const recordPath = path.join(path.dirname(stopPath),
     `launch-${path.basename(stopPath).replace(/^stopped-/, '')}.json`)
   const launchFacts = { id: path.basename(stopPath).replace(/^stopped-/, ''),
@@ -464,7 +465,7 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, repo = 
       kill: id => { const job = jobs.find(item => item.id === id); if (job) job.killed = true },
       wait: async id => { const job = jobs.find(item => item.id === id); if (job) job.finishedAt = Date.now() },
     },
-    terminals: { list: () => [] },
+    terminals: { list: () => terminals },
   }
   const ctx = { logger: { info() {}, error() {} }, effect: fn => { disposers.push(fn()) },
     get: name => services[name],
@@ -517,7 +518,7 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   h.finishWriters()
   await flushing
   assert.equal((await nextRound).kind, 'enter')
-  assert.equal(git(h.workspace, 'rev-list', '--count', `${baseline}..HEAD`), '1')
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD^'), baseline)
   assert.deepEqual(git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD').split('\n').sort(),
     ['renderer/probe.c', 'tools/shader_translate.py'])
   assert.equal(h.spawned[0].called, 1)
@@ -525,13 +526,21 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   assert.ok(h.jobs[0].finishedAt)
   const checkpointed = git(h.workspace, 'rev-parse', 'HEAD')
   assert.equal(await h.api.qualificationTarget(), checkpointed)
+  const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
+  assert.equal(launch().settled, checkpointed)
+  write(h.workspace, 'renderer/probe.c', 'int changed;')
+  git(h.workspace, 'add', 'renderer/probe.c')
+  write(h.workspace, 'renderer/probe.c', 'int probe;')
   end(2)
   await h.handlers.get('session/flush')(agent.session)
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), checkpointed)
+  assert.equal(git(h.workspace, 'status', '--porcelain'), '')
+  assert.equal(launch().settled, checkpointed)
   assert.equal((await admit(3)).kind, 'enter')
   write(h.workspace, 'excluded.bin', 'refuse')
   end(3)
   await assert.rejects(h.handlers.get('session/flush')(agent.session), /outside the admitted scope/)
+  assert.equal(launch().settled, checkpointed)
   assert.equal((await admit(4)).kind, 'reject')
   assert.ok(fs.existsSync(path.join(h.workspace, 'excluded.bin')))
 })
@@ -542,6 +551,17 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
   fs.symlinkSync('/missing-target', path.join(repo.workspace, 'renderer', 'link'))
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /symlink/)
   fs.rmSync(path.join(repo.workspace, 'renderer', 'link'))
+  fs.writeFileSync(path.join(repo.gitDir, 'index.lock'), 'foreign')
+  await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /active Git operation: index\.lock/)
+  assert.equal(fs.readFileSync(path.join(repo.gitDir, 'index.lock'), 'utf8'), 'foreign')
+  fs.rmSync(path.join(repo.gitDir, 'index.lock'))
+  write(repo.workspace, 'renderer/new.c', 'new')
+  write(repo.workspace, 'AGENTS.md', 'changed\n')
+  git(repo.workspace, 'add', 'renderer/new.c', 'AGENTS.md')
+  await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /outside the admitted scope/)
+  assert.equal(git(repo.workspace, 'rev-parse', 'HEAD'), repo.head)
+  git(repo.workspace, 'reset', '-q'); git(repo.workspace, 'checkout', '--', 'AGENTS.md')
+  fs.rmSync(path.join(repo.workspace, 'renderer/new.c'))
   const nested = path.join(repo.workspace, 'renderer', 'sub')
   fs.mkdirSync(nested); git(nested, 'init', '-q')
   write(nested, 'file', 'nested')
@@ -552,9 +572,7 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
   fs.rmSync(nested, { recursive: true, force: true })
   git(repo.workspace, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'unexpected')
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /branch-history change/)
-})
 
-test('candidate integration changes persist while proposals leave instructions inactive', async t => {
   const h = sessionHarness(t)
   const { agent, admit, end } = flowFor(h)
   assert.equal((await admit(1)).kind, 'enter')
@@ -601,19 +619,58 @@ test('candidate integration changes persist while proposals leave instructions i
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), before)
   fs.rmSync(path.join(h.workspace, 'docs/agents.md'))
 
-  for (const [staged, content, rejection] of [
+  for (const [staged, content, rejection, options] of [
     ['dsh/plugin/node_modules/pkg/index.js', 'generated\n', /outside the admitted scope/],
     ['tools/é.log', 'generated\n', /generated or ignored/],
-    ['tools/compiled', Buffer.from([0, 1, 2, 0]), /staged binary artifact/]]) {
-    const isolated = sessionHarness(t)
+    ['tools/compiled', Buffer.from([0, 1, 2, 0]), /staged binary artifact/],
+    ['renderer/terminal.c', 'int terminal;', /native terminals remain active/,
+      { terminals: [{ id: 'terminal' }] }],
+    ['renderer/staged.c', 'first\n', /Command failed/, { lockRef: true, seconds: 0.4 }],
+    ['renderer/staged.c', 'first\n', /active Git operation: index\.lock/, { indexLock: true }]]) {
+    const isolated = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 }, ...options })
     const { agent: isolatedAgent, admit: isolatedAdmit, end: isolatedEnd } = flowFor(isolated)
+    const locked = options?.lockRef || options?.indexLock
+    const launch = () => JSON.parse(fs.readFileSync(isolated.recordPath, 'utf8'))
     assert.equal((await isolatedAdmit(1)).kind, 'enter')
-    write(isolated.workspace, staged, content)
+    write(isolated.workspace, staged, locked ? 'first\n' : content)
     git(isolated.workspace, 'add', '-f', staged)
+    if (locked) {
+      write(isolated.workspace, staged, 'second\n')
+      write(isolated.workspace, 'renderer/untracked.c', 'untracked\n')
+    }
+    if (options?.indexLock) fs.writeFileSync(path.join(isolated.gitDir, 'index.lock'), 'foreign')
     isolatedEnd(1)
     await assert.rejects(isolated.handlers.get('session/flush')(isolatedAgent.session), rejection)
     assert.equal(git(isolated.workspace, 'rev-parse', 'HEAD'), isolated.head)
+    assert.ok(fs.existsSync(path.join(isolated.workspace, staged)))
+    assert.equal((await isolatedAdmit(2)).kind, 'reject')
+    assert.equal(launch().disposition, 'checkpoint-failed')
+    assert.equal(isolated.disarmed(), 1)
+    isolated.setGoal({ id: 'goal-2', revision: 2 })
+    isolated.handlers.get('goal/changed')({ agent: isolatedAgent,
+      change: { operation: 'edit', ref: { id: 'goal-2', revision: 2 } } })
+    assert.deepEqual(launch().goal, { id: 'goal-1', revision: 1 })
+    if (locked) {
+      assert.equal(git(isolated.workspace, 'show', `:${staged}`), 'first')
+      assert.equal(fs.readFileSync(path.join(isolated.workspace, staged), 'utf8'), 'second\n')
+      assert.equal(git(isolated.workspace, 'status', '--porcelain', '--', 'renderer/untracked.c'),
+        '?? renderer/untracked.c')
+      if (options.indexLock) assert.equal(fs.readFileSync(path.join(isolated.gitDir, 'index.lock'), 'utf8'), 'foreign')
+      if (options.lockRef) {
+        await new Promise(resolve => setTimeout(resolve, 500))
+        assert.equal(launch().disposition, 'checkpoint-failed')
+      }
+    }
   }
+  const lost = sessionHarness(t)
+  const lostFlow = flowFor(lost)
+  assert.equal((await lostFlow.admit(1)).kind, 'enter')
+  fs.rmSync(lost.recordPath)
+  write(lost.workspace, 'renderer/lost.c', 'int lost;')
+  lostFlow.end(1)
+  await assert.rejects(lost.handlers.get('session/flush')(lostFlow.agent.session))
+  assert.equal((await lostFlow.admit(2)).kind, 'reject')
+  assert.equal(lost.disarmed(), 1)
 })
 
 test('settlement, deadline and operator cancellation close admission once', { timeout: 10_000 }, async t => {
@@ -637,16 +694,16 @@ test('settlement, deadline and operator cancellation close admission once', { ti
     else await tick()
     assert.equal(h.spawned[0].signal.aborted, true)
     assert.equal(h.jobs[0].killed, true)
-    assert.equal(h.disarmed(), trigger === 'settlement' ? 0 : 1)
+    assert.equal(h.disarmed(), 1)
     assert.equal(h.cancelled(), trigger === 'deadline' ? 1 : 0)
     assert.equal(h.api.open(), false)
+    assert.equal(JSON.parse(fs.readFileSync(h.recordPath, 'utf8')).disposition,
+      trigger === 'settlement' ? 'settlement-failed' : trigger === 'deadline' ? 'expired' : 'cancelled')
     if (trigger === 'settlement') assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), h.head)
     assert.equal((await admit(2)).kind, 'reject')
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
   }
-})
 
-test('launch facts follow the admitted owner, goal and closed window', { timeout: 10_000 }, async t => {
   const h = sessionHarness(t, { seconds: 0.3, goal: { id: 'goal-1', revision: 1 } })
   const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
   const outsider = agentFor(h.workspace, h.cancel, 'outsider')
@@ -713,8 +770,9 @@ test('launch facts follow the admitted owner, goal and closed window', { timeout
     assert.equal(lost.disarmed(), 1)
     assert.equal(lost.cancelled(), operation === 'pause' ? 1 : 0)
   }
-  const initial = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } }), initialFlow = flowFor(initial)
-  fs.rmSync(initial.recordPath)
-  assert.equal((await initialFlow.admit(1)).kind, 'reject')
-  assert.equal(initial.disarmed(), 1)
+  const lost = sessionHarness(t)
+  fs.rmSync(lost.recordPath)
+  for (const turn of [1, 2]) assert.equal((await lost.handlers.get('agent/pre-step')({
+    agent: agentFor(lost.workspace), turn }, async () => ({ kind: 'enter' }))).kind, 'reject')
+  assert.equal(lost.disarmed(), 1)
 })
