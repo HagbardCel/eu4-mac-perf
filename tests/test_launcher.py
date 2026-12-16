@@ -41,32 +41,36 @@ class LauncherPathTests(unittest.TestCase):
         target = root / "pinned.json"
         target.write_text(json.dumps({"sha256": sha256_file(paths["exe"]),
             "text_rva": {"start": "0x0", "end": "0x100000000"}}))
-        base_argv = ["--workspace", str(paths["candidate"]), "--validator", str(paths["validator"]),
-                     "--validator-commit", "a" * 40, "--live-exe", str(paths["exe"]),
-                     "--live-placement-lib", str(paths["place"]), "--live-isolate-lib", str(paths["iso"]),
-                     "--live-window-probe", str(paths["probe"]), "--live-display-procedure", str(paths["proc"]),
-                     "--live-capture-lib", str(paths["lib"])]
+        offline_argv = ["--workspace", str(paths["candidate"]), "--validator",
+                        str(paths["validator"]), "--validator-commit", "a" * 40]
+        live_bindings = dict(zip(
+            ("--live-exe", "--live-placement-lib", "--live-isolate-lib",
+             "--live-window-probe", "--live-display-procedure", "--live-capture-lib"),
+            (str(paths[k]) for k in ("exe", "place", "iso", "probe", "proc", "lib"))))
+
+        def live_argv(*extra, omit=()):
+            return offline_argv + [item for flag, value in live_bindings.items()
+                                   if flag not in omit for item in (flag, value)] + list(extra)
 
         last = {}
 
         def run_cli(argv):
+            last.clear()
             resolved = {"candidate": paths["candidate"], "validator": paths["validator"],
                         "git_dir": str(paths["git_dir"]), "git_common": root,
                         "home": paths["home"], "profile": paths["home"] / "profiles/eu4", "evidence": paths["evidence"]}
             trusted = {"qualification_tmp": paths["tmp"], "home": paths["home"],
                        "path": "/usr/bin:/bin", "dsh": paths["dsh"]}
             output = io.StringIO()
-            with (mock.patch.object(LAUNCHER, "resolve", return_value=resolved),
-                  mock.patch.object(LAUNCHER, "validate", return_value=trusted),
-                  mock.patch.object(LAUNCHER, "writable_roots", return_value=set()),
-                  mock.patch.object(LAUNCHER, "hold_lock", return_value=0),
-                  mock.patch.object(LAUNCHER, "admit", return_value={"branch": "b", "head": "b" * 40}),
-                  mock.patch.object(LAUNCHER, "run_once", return_value=""),
-                  mock.patch.object(LAUNCHER, "git", side_effect=[
-                      "23e8b99c79231fe5b9de7844d152edcbfd51bc9a\n", ""]),
-                  mock.patch.object(LAUNCHER, "compose"),
-                  mock.patch.object(LAUNCHER, "register_workspace"),
-                  mock.patch.object(LAUNCHER, "TARGET", target),
+            with (mock.patch.multiple(LAUNCHER,
+                    resolve=mock.Mock(return_value=resolved),
+                    validate=mock.Mock(return_value=trusted),
+                    writable_roots=mock.Mock(return_value=set()),
+                    hold_lock=mock.Mock(return_value=0),
+                    admit=mock.Mock(return_value={"branch": "b", "head": "b" * 40}),
+                    run_once=mock.Mock(return_value=""),
+                    git=mock.Mock(side_effect=["23e8b99c79231fe5b9de7844d152edcbfd51bc9a\n", ""]),
+                    compose=mock.Mock(), register_workspace=mock.Mock(), TARGET=target),
                   mock.patch.object(LAUNCHER.os, "chdir"),
                   mock.patch.object(LAUNCHER.os, "execvpe") as exec_mock,
                   redirect_stdout(output)):
@@ -80,13 +84,18 @@ class LauncherPathTests(unittest.TestCase):
                 last["env"] = exec_mock.call_args.args[2]
             return json.loads(last["env"]["EU4_DSH_BINDINGS"]) if last.get("env") else None
 
+        def refused(argv, *fragments):
+            with self.assertRaises(SystemExit) as caught:
+                run_cli(argv)
+            self.assertFalse(last["executed"])
+            for fragment in fragments:
+                self.assertIn(fragment, str(caught.exception))
+
         command = "/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved."
         with mock.patch.dict(LAUNCHER.ENV, {"OPENCODE_GO_API_KEY": "sentinel-secret"}):
-            live = run_cli(base_argv + ["--minutes", "30"])
+            live = run_cli(live_argv("--minutes", "30"))
             live_output = last["stdout"]
-            offline = run_cli(["--workspace", str(paths["candidate"]), "--validator",
-                               str(paths["validator"]), "--validator-commit", "a" * 40,
-                               "--minutes", "45"])
+            offline = run_cli(offline_argv + ["--minutes", "45"])
             offline_output = last["stdout"]
         self.assertEqual(live["live"]["capture"]["mode"], "gl")
         self.assertEqual(last["argv"], [str(paths["dsh"]), "--profile", "eu4", "--port", "0"])
@@ -126,60 +135,61 @@ class LauncherPathTests(unittest.TestCase):
             }
             self.assertEqual({key: record[key] for key in expected_record}, expected_record)
             self.assertNotIn("sentinel-secret", json.dumps(record))
-        self.assertEqual(run_cli(base_argv + ["--live-capture-mode", "metal-live"])["live"]["capture"]["mode"],
+        self.assertEqual(run_cli(live_argv("--live-capture-mode", "metal-live"))["live"]["capture"]["mode"],
                          "metal-live")
-        with self.assertRaises(SystemExit):
-            LAUNCHER.main(base_argv[:-4] + ["--live-capture-mode", "metal-live"])
+        for absent in (("--live-exe",), ("--live-placement-lib",), ("--live-isolate-lib",),
+                       ("--live-window-probe",), ("--live-capture-lib",),
+                       ("--live-display-procedure",), ("--live-capture-lib", "--live-display-procedure")):
+            with self.subTest(missing=absent):
+                refused(live_argv(omit=absent), "live bindings require", *absent)
+        for timeout in ("14", "121"):
+            with self.subTest(timeout=timeout):
+                refused(live_argv("--live-timeout", timeout), "--live-timeout")
 
-        evolving = run_cli(base_argv + ["--live-candidate-metal", ".build/x86_64/libeu4-metal-live.dylib"])
+        def binding(relative):
+            return {"path": str((paths["candidate"] / relative).resolve()),
+                    "root": str((paths["candidate"] / ".build").resolve()),
+                    "workspace": str(paths["candidate"])}
+
+        evolving = run_cli(live_argv("--live-candidate-metal", ".build/x86_64/libeu4-metal-live.dylib"))
         capture = evolving["live"]["capture"]
         self.assertNotIn("mode", capture)
         self.assertEqual(capture["modes"], ["gl", "metal-live"])
-        self.assertEqual(capture["candidate"], {
-            "path": str((paths["candidate"] / ".build/x86_64/libeu4-metal-live.dylib").resolve()),
-            "root": str((paths["candidate"] / ".build").resolve()),
-            "workspace": str(paths["candidate"])})
+        self.assertEqual(capture["candidate"], binding(".build/x86_64/libeu4-metal-live.dylib"))
         self.assertEqual(capture["files"]["library"], [str(paths["lib"].resolve()),
                                                        sha256_file(paths["lib"])])
-        gl = run_cli(base_argv + ["--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"])
+        gl = run_cli(live_argv("--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"))
         self.assertNotIn("captureGl", gl["live"])
-        self.assertEqual(gl["live"]["candidateGl"], {
-            "path": str((paths["candidate"] / ".build/x86_64/libeu4-gl-live.dylib").resolve()),
-            "root": str((paths["candidate"] / ".build").resolve()),
-            "workspace": str(paths["candidate"])})
-        for argv in (
-                ["--workspace", str(paths["candidate"]), "--validator",
-                 str(paths["validator"]), "--validator-commit", "a" * 40,
-                 "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"],
-                ["--workspace", str(paths["candidate"]), "--validator",
-                 str(paths["validator"]), "--validator-commit", "a" * 40,
-                 "--live-exe", str(paths["exe"]),
-                 "--live-placement-lib", str(paths["place"]),
-                 "--live-isolate-lib", str(paths["iso"]),
-                 "--live-window-probe", str(paths["probe"]),
-                 "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"]):
-            with self.assertRaises(SystemExit):
-                run_cli(argv)
+        self.assertEqual(gl["live"]["candidateGl"], binding(".build/x86_64/libeu4-gl-live.dylib"))
+        combined = run_cli(live_argv(
+            "--live-candidate-metal", ".build/x86_64/libeu4-metal-live.dylib",
+            "--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"))
+        self.assertNotEqual(combined["live"]["capture"]["candidate"]["path"],
+                            combined["live"]["candidateGl"]["path"])
+        refused(offline_argv + ["--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"],
+                "live bindings require")
         (paths["candidate"] / ".build").mkdir()
         (root / "outside.dylib").write_bytes(b"outside")
         (paths["candidate"] / ".build/escape.dylib").symlink_to(root / "outside.dylib")
-        for relative in ("/absolute/lib.dylib", "../escape.dylib", ".build/escape.dylib",
-                         ".build/../../escape.dylib"):
-            with self.subTest(relative=relative), self.assertRaises(SystemExit):
-                run_cli(base_argv + ["--live-candidate-metal", relative])
-            with self.subTest(gl=relative), self.assertRaises(SystemExit):
-                run_cli(base_argv + ["--live-candidate-gl", relative])
-        with self.assertRaises(SystemExit):
-            run_cli(base_argv + ["--live-candidate-metal", ".build/x.dylib",
-                                 "--live-capture-mode", "metal-live"])
+        (paths["candidate"] / ".build/both.dylib").write_bytes(b"both")
+        (paths["candidate"] / ".build/alias.dylib").symlink_to("both.dylib")
+        for gl_path in (".build/both.dylib", ".build/alias.dylib"):
+            refused(live_argv("--live-candidate-metal", ".build/both.dylib",
+                              "--live-candidate-gl", gl_path), "must be distinct")
+        for flag in ("--live-candidate-metal", "--live-candidate-gl"):
+            for relative in ("/absolute/lib.dylib", "../escape.dylib", ".build/escape.dylib",
+                             ".build/../../escape.dylib"):
+                with self.subTest(flag=flag, relative=relative), self.assertRaises(SystemExit):
+                    run_cli(live_argv(flag, relative))
+        refused(live_argv("--live-candidate-metal", ".build/x.dylib",
+                          "--live-capture-mode", "metal-live"), "cannot be combined")
 
         state = paths["home"] / "state"
         for stale in state.glob("launch-*.json"):
             stale.unlink()
         with (mock.patch.object(LAUNCHER.time, "time", side_effect=[1000.0, 2000.0]),
               self.assertRaises(SystemExit)):
-            run_cli(["--workspace", str(paths["candidate"]), "--validator",
-                     str(paths["validator"]), "--validator-commit", "a" * 40, "--minutes", "1"])
+            run_cli(offline_argv + ["--minutes", "1"])
         expired = json.loads(next(state.glob("launch-*.json")).read_text())
         self.assertFalse(last["executed"])
         self.assertNotIn("/goal ", last["stdout"])

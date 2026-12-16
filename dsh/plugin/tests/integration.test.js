@@ -468,6 +468,13 @@ function agentFor(workspace, cancel = () => {}, id = 'fixture') {
     status: 'running', cancel }
 }
 
+function flowFor(h, agent = agentFor(h.workspace, h.cancel)) {
+  const enter = async () => ({ kind: 'enter' })
+  return { agent, enter, admit: (turn, decision = enter) => h.handlers.get('agent/pre-step')({ agent, turn }, decision),
+    end: (turn, reason = { kind: 'stop' }) => h.handlers.get('session/event')(agent.session,
+      { type: 'turn/end', data: { turn, reason } }) }
+}
+
 function sessionHarness(t, { seconds = 30, failSettlement = false, goal, repo = repository(t),
   stopPath = path.join(repo.root, 'stopped') } = {}) {
   const evidence = path.join(repo.root, 'evidence')
@@ -523,14 +530,11 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, repo = 
 
 test('one changed round settles, checkpoints, admits and exposes the settled target', async t => {
   const h = sessionHarness(t)
-  const agent = agentFor(h.workspace, h.cancel)
-  const enter = async () => ({ kind: 'enter' })
-  const admit = h.handlers.get('agent/pre-step')
-  const end = turn => h.handlers.get('session/event')(agent.session,
-    { type: 'turn/end', data: { turn, reason: { kind: 'stop' } } })
+  const { agent, admit, end } = flowFor(h)
   assert.equal(await h.api.qualificationTarget(), h.head)
-  assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
-  assert.equal((await admit({ agent: agentFor(h.workspace), turn: 1 }, enter)).kind, 'reject')
+  assert.equal((await admit(1)).kind, 'enter')
+  assert.equal((await h.handlers.get('agent/pre-step')({
+    agent: agentFor(h.workspace), turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'reject')
   h.policy.mode = 'danger-full-access'
   assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
   h.policy.mode = 'workspace-write'
@@ -550,7 +554,7 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   end(1)
   const flushing = Promise.all([h.handlers.get('session/flush')(agent.session),
     h.handlers.get('session/flush')(agent.session)])
-  const nextRound = admit({ agent, turn: 2 }, enter)
+  const nextRound = admit(2)
   assert.equal(await Promise.race([nextRound.then(() => 'entered'), tick().then(() => 'pending')]), 'pending')
   assert.equal(roundSignal.aborted, true)
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), baseline)
@@ -568,11 +572,11 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   end(2)
   await h.handlers.get('session/flush')(agent.session)
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), checkpointed)
-  assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'enter')
+  assert.equal((await admit(3)).kind, 'enter')
   write(h.workspace, 'excluded.bin', 'refuse')
   end(3)
   await assert.rejects(h.handlers.get('session/flush')(agent.session), /outside the admitted scope/)
-  assert.equal((await admit({ agent, turn: 4 }, enter)).kind, 'reject')
+  assert.equal((await admit(4)).kind, 'reject')
   assert.ok(fs.existsSync(path.join(h.workspace, 'excluded.bin')))
 })
 
@@ -596,16 +600,12 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
 
 test('candidate integration changes persist while proposals leave instructions inactive', async t => {
   const h = sessionHarness(t)
-  const agent = agentFor(h.workspace, h.cancel)
-  const enter = async () => ({ kind: 'enter' })
-  const admit = h.handlers.get('agent/pre-step')
-  const end = turn => h.handlers.get('session/event')(agent.session,
-    { type: 'turn/end', data: { turn, reason: { kind: 'stop' } } })
-  assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+  const { agent, admit, end } = flowFor(h)
+  assert.equal((await admit(1)).kind, 'enter')
   end(1)
   await h.handlers.get('session/flush')(agent.session)
   const baseline = git(h.workspace, 'rev-parse', 'HEAD')
-  assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'enter')
+  assert.equal((await admit(2)).kind, 'enter')
 
   write(h.workspace, 'tools/probe.py', 'TOOL = 1\n')
   write(h.workspace, 'validation/probe.py', 'CHECK = 1\n')
@@ -637,7 +637,7 @@ test('candidate integration changes persist while proposals leave instructions i
   assert.ok(fs.existsSync(path.join(h.workspace, '.build/diagnostics/result.bin')))
 
   const before = git(h.workspace, 'rev-parse', 'HEAD')
-  assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'enter')
+  assert.equal((await admit(3)).kind, 'enter')
   write(h.workspace, 'docs/agents.md', 'proposed policy\n')
   end(3)
   await assert.rejects(h.handlers.get('session/flush')(agent.session),
@@ -645,73 +645,47 @@ test('candidate integration changes persist while proposals leave instructions i
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), before)
   fs.rmSync(path.join(h.workspace, 'docs/agents.md'))
 
-  for (const [staged, rejection] of [
-    ['dsh/plugin/node_modules/pkg/index.js', /outside the admitted scope/],
-    ['tools/é.log', /generated or ignored/]]) {
-    const generated = sessionHarness(t)
-    const generatedAgent = agentFor(generated.workspace, generated.cancel)
-    const generatedAdmit = generated.handlers.get('agent/pre-step')
-    assert.equal((await generatedAdmit({ agent: generatedAgent, turn: 1 }, enter)).kind, 'enter')
-    write(generated.workspace, staged, 'generated\n')
-    git(generated.workspace, 'add', '-f', staged)
-    generated.handlers.get('session/event')(generatedAgent.session,
-      { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
-    await assert.rejects(generated.handlers.get('session/flush')(generatedAgent.session),
-      rejection)
-    assert.equal(git(generated.workspace, 'rev-parse', 'HEAD'), generated.head)
+  for (const [staged, content, rejection] of [
+    ['dsh/plugin/node_modules/pkg/index.js', 'generated\n', /outside the admitted scope/],
+    ['tools/é.log', 'generated\n', /generated or ignored/],
+    ['tools/compiled', Buffer.from([0, 1, 2, 0]), /staged binary artifact/]]) {
+    const isolated = sessionHarness(t)
+    const { agent: isolatedAgent, admit: isolatedAdmit, end: isolatedEnd } = flowFor(isolated)
+    assert.equal((await isolatedAdmit(1)).kind, 'enter')
+    write(isolated.workspace, staged, content)
+    git(isolated.workspace, 'add', '-f', staged)
+    isolatedEnd(1)
+    await assert.rejects(isolated.handlers.get('session/flush')(isolatedAgent.session), rejection)
+    assert.equal(git(isolated.workspace, 'rev-parse', 'HEAD'), isolated.head)
   }
-
-  const binary = sessionHarness(t)
-  const binaryAgent = agentFor(binary.workspace, binary.cancel)
-  assert.equal((await binary.handlers.get('agent/pre-step')(
-    { agent: binaryAgent, turn: 1 }, enter)).kind, 'enter')
-  write(binary.workspace, 'tools/compiled', Buffer.from([0, 1, 2, 0]))
-  git(binary.workspace, 'add', '-f', 'tools/compiled')
-  binary.handlers.get('session/event')(binaryAgent.session,
-    { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
-  await assert.rejects(binary.handlers.get('session/flush')(binaryAgent.session),
-    /staged binary artifact/)
-  assert.equal(git(binary.workspace, 'rev-parse', 'HEAD'), binary.head)
 })
 
-test('failed worker settlement closes admission', async t => {
-  const h = sessionHarness(t, { failSettlement: true })
-  const agent = agentFor(h.workspace, h.cancel)
-  const admit = h.handlers.get('agent/pre-step')
-  assert.equal((await admit({ agent, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'enter')
-  const baseline = git(h.workspace, 'rev-parse', 'HEAD')
-  write(h.workspace, 'renderer/unstable.c', 'int unstable;')
-  h.runtime.spawn({})
-  h.handlers.get('session/event')(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
-  const flushing = h.handlers.get('session/flush')(agent.session)
-  h.finishWriters()
-  await assert.rejects(flushing, /did not confirm shutdown/)
-  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), baseline)
-  assert.equal((await admit({ agent, turn: 2 }, async () => ({ kind: 'enter' }))).kind, 'reject')
-})
-
-test('deadline and operator cancellation close admission through one settlement', { timeout: 10_000 }, async t => {
-  for (const trigger of ['deadline', 'operator']) {
-    const h = sessionHarness(t, { seconds: trigger === 'deadline' ? 0.3 : 30 })
+test('settlement, deadline and operator cancellation close admission once', { timeout: 10_000 }, async t => {
+  for (const trigger of ['settlement', 'deadline', 'operator']) {
+    const h = sessionHarness(t, trigger === 'settlement' ? { failSettlement: true }
+      : { seconds: trigger === 'deadline' ? 0.3 : 30 })
     let cancelled
     const cancelledPromise = new Promise(resolve => { cancelled = resolve })
-    const agent = agentFor(h.workspace, () => { h.cancel(); cancelled() })
-    const enter = async () => ({ kind: 'enter' })
-    const admit = h.handlers.get('agent/pre-step')
-    assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+    const { agent, admit, end } = flowFor(h,
+      agentFor(h.workspace, () => { h.cancel(); cancelled() }))
+    assert.equal((await admit(1)).kind, 'enter')
+    if (trigger === 'settlement') write(h.workspace, 'renderer/unstable.c', 'int unstable;')
     h.runtime.spawn({})
     h.jobs.push({ id: 'active' })
     if (trigger === 'deadline') await cancelledPromise
-    else h.handlers.get('session/event')(agent.session,
-      { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+    else end(1, trigger === 'operator' ? { kind: 'aborted', reason: { kind: 'user' } } : undefined)
+    const flushing = trigger === 'settlement'
+      ? h.handlers.get('session/flush')(agent.session) : undefined
     h.finishWriters()
-    await tick()
+    if (trigger === 'settlement') await assert.rejects(flushing, /did not confirm shutdown/)
+    else await tick()
     assert.equal(h.spawned[0].signal.aborted, true)
     assert.equal(h.jobs[0].killed, true)
-    assert.equal(h.disarmed(), 1)
+    assert.equal(h.disarmed(), trigger === 'settlement' ? 0 : 1)
     assert.equal(h.cancelled(), trigger === 'deadline' ? 1 : 0)
     assert.equal(h.api.open(), false)
-    assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'reject')
+    if (trigger === 'settlement') assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), h.head)
+    assert.equal((await admit(2)).kind, 'reject')
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
   }
 })
@@ -723,9 +697,24 @@ test('launch facts follow the admitted owner, goal and closed window', { timeout
   const second = sessionHarness(t, { repo: h.repo, stopPath: path.join(h.root, 'stopped-second') })
   h.handlers.get('goal/changed')({ agent: outsider, change: { operation: 'create',
     ref: { id: 'goal-x', revision: 1 } } })
+  h.handlers.get('goal/changed')({ agent: outsider, change: { operation: 'pause',
+    ref: { id: 'goal-x', revision: 2 } } })
+  h.handlers.get('session/event')(outsider.session, { type: 'turn/end',
+    data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
   assert.deepEqual(launch(), h.launchFacts)
+  const admit = h.handlers.get('agent/pre-step')
+  const rejected = agentFor(h.workspace, h.cancel, 'rejected')
+  assert.equal((await admit({ agent: rejected, turn: 1 }, async () => ({ kind: 'reject' }))).kind, 'reject')
+  assert.deepEqual(launch(), h.launchFacts)
+  let release
+  const entered = new Promise(resolve => { release = resolve })
   const agent = agentFor(h.workspace, h.cancel, 'owner')
-  await h.handlers.get('agent/pre-step')({ agent, turn: 1 }, async () => ({ kind: 'enter' }))
+  const pending = admit({ agent, turn: 1 }, async () => { await entered; return { kind: 'enter' } })
+  await tick()
+  assert.equal((await admit({ agent: agentFor(h.workspace, h.cancel, 'second'), turn: 1 },
+    async () => ({ kind: 'enter' }))).kind, 'reject')
+  release()
+  assert.equal((await pending).kind, 'enter')
   assert.deepEqual(launch(), { ...h.launchFacts, session: 'owner', disposition: 'open',
     goal: { id: 'goal-1', revision: 1 } })
   assert.deepEqual(JSON.parse(fs.readFileSync(second.recordPath, 'utf8')), second.launchFacts)

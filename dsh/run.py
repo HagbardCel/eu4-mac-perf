@@ -227,7 +227,7 @@ def compose(paths: dict, environment: dict) -> None:
         raise SystemExit("run: the bounded permission preset is not configured")
 
 
-def candidate_output(paths: dict, relative: Path, flag: str) -> tuple[Path, Path]:
+def candidate_output(paths: dict, relative: Path, flag: str) -> dict:
     """One candidate-relative executable output admitted strictly inside .build."""
     if relative.is_absolute() or ".." in relative.parts:
         raise SystemExit(f"run: {flag} must be a candidate-relative path")
@@ -235,7 +235,7 @@ def candidate_output(paths: dict, relative: Path, flag: str) -> tuple[Path, Path
     artifact = (paths["candidate"] / relative).resolve()
     if build not in artifact.parents:
         raise SystemExit(f"run: {flag} must resolve strictly inside the candidate .build")
-    return artifact, build
+    return {"path": str(artifact), "root": str(build), "workspace": str(paths["candidate"])}
 
 
 def hold_lock(path: Path) -> int:
@@ -285,72 +285,57 @@ def main(argv: list[str] | None = None) -> int:
     deadline = time.time() + args.minutes * 60
     stop = paths["home"] / "state" / f"stopped-{uuid.uuid4().hex}"
     live = None
-    if args.live_exe:
-        if not (args.live_placement_lib and args.live_isolate_lib
-                and args.live_window_probe):
-            raise SystemExit(
-                "run: --live-exe requires the approved libraries and window probe")
-        live = {
-            "exe": str(Path(args.live_exe).expanduser().resolve()),
-            "placementLib": str(Path(args.live_placement_lib).expanduser().resolve()),
-            "isolateLib": str(Path(args.live_isolate_lib).expanduser().resolve()),
-            "windowProbe": str(Path(args.live_window_probe).expanduser().resolve()),
-            "windowPos": "1755,27", "displayName": "EU4 Test", "displayId": "8",
-            "windowSize": "1728x1117", "margin": "27",
-            "displayOrigin": "1728,0", "displaySize": "1920x1200",
-            "timeout": args.live_timeout,
-        }
-    if args.live_capture_lib or args.live_display_procedure or args.live_capture_mode != "gl" \
-            or args.live_candidate_metal is not None or args.live_candidate_gl is not None:
-        if not (live and args.live_capture_lib and args.live_display_procedure and 15 <= args.live_timeout <= 120):
-            raise SystemExit("run: capture needs the live identities, procedure and a 15..120 second launch limit")
+    live_required = ("--live-exe", "--live-placement-lib", "--live-isolate-lib",
+                     "--live-window-probe", "--live-capture-lib", "--live-display-procedure")
+    live_requested = (any(getattr(args, flag[2:].replace("-", "_")) for flag in live_required)
+                      or args.live_capture_mode != "gl" or args.live_timeout != 120
+                      or args.live_candidate_metal is not None or args.live_candidate_gl is not None)
+    if live_requested:
+        missing = [flag for flag in live_required
+                   if not getattr(args, flag[2:].replace("-", "_"))]
+        if missing:
+            raise SystemExit("run: live bindings require " + ", ".join(missing))
+        if not 15 <= args.live_timeout <= 120:
+            raise SystemExit("run: --live-timeout must be 15..120 seconds")
         if args.live_candidate_metal is not None and args.live_capture_mode == "metal-live":
             raise SystemExit("run: --live-candidate-metal cannot be combined with the fixed Metal mode")
+        if args.live_candidate_gl is not None and args.live_capture_mode == "metal-live":
+            raise SystemExit(
+                "run: --live-candidate-gl requires the original GL observer binding, "
+                "not the fixed Metal capture mode")
+        executable = Path(args.live_exe).expanduser().resolve()
         try:
-            executable = sha256_file(Path(live["exe"]))
+            executable_digest = sha256_file(executable)
         except OSError:
-            executable = None
-        if executable != json.loads(TARGET.read_text())["sha256"]:
+            executable_digest = None
+        if executable_digest != json.loads(TARGET.read_text())["sha256"]:
             raise SystemExit("run: --live-exe is not the pinned original executable")
         procedure = protect(args.live_display_procedure, paths["candidate"], writable_roots(), overlap=True)
         if (git(procedure, "rev-parse", "HEAD").strip() != "23e8b99c79231fe5b9de7844d152edcbfd51bc9a"
                 or git(procedure, "status", "--porcelain", "--untracked-files=all").strip()):
             raise SystemExit("run: live display procedure must be the clean pinned revision")
-        files = dict(exe=live["exe"], library=args.live_capture_lib, placement=live["placementLib"],
-                     isolate=live["isolateLib"], window_probe=live["windowProbe"])
         bound = {key: protect(Path(value), paths["candidate"], writable_roots(), overlap=False)
-                 for key, value in files.items()}
+                 for key, value in dict(exe=executable, library=args.live_capture_lib,
+                     placement=args.live_placement_lib, isolate=args.live_isolate_lib,
+                     window_probe=args.live_window_probe).items()}
         capture = dict(procedure=str(procedure), deadline=deadline, limit=args.live_timeout,
                        workspace=str(paths["candidate"]),
-                       files={key: [str(path), sha256_file(path)] for key, path in bound.items()})
-        if args.live_candidate_metal is None:
-            capture["mode"] = args.live_capture_mode
-        else:
-            artifact, build = candidate_output(paths, args.live_candidate_metal,
-                                               "--live-candidate-metal")
+                       files={key: [str(path), sha256_file(path)] for key, path in bound.items()},
+                       mode=args.live_capture_mode)
+        if args.live_candidate_metal is not None:
+            capture.pop("mode")
             capture.update(modes=["gl", "metal-live"],
-                           candidate={"path": str(artifact), "root": str(build),
-                                      "workspace": str(paths["candidate"])})
-        live["capture"] = capture
-    if args.live_candidate_gl is not None:
-        if not live or "capture" not in live:
-            raise SystemExit(
-                "run: --live-candidate-gl requires the operator-bound live launch envelope")
-        if args.live_capture_mode == "metal-live":
-            raise SystemExit(
-                "run: --live-candidate-gl requires the original GL observer binding, "
-                "not the fixed Metal capture mode")
-        artifact, build = candidate_output(paths, args.live_candidate_gl,
-                                           "--live-candidate-gl")
-        live["candidateGl"] = {"path": str(artifact), "root": str(build),
-                               "workspace": str(paths["candidate"])}
-        capture_binding = live["capture"]
-        modes = list(capture_binding.get("modes") or
-                     [capture_binding.get("mode") or "gl"])
-        if "gl-live" not in modes:
-            modes.append("gl-live")
-        capture_binding["modes"] = modes
-        capture_binding.pop("mode", None)
+                           candidate=candidate_output(paths, args.live_candidate_metal,
+                                                      "--live-candidate-metal"))
+        candidate_gl = (candidate_output(paths, args.live_candidate_gl, "--live-candidate-gl")
+                        if args.live_candidate_gl is not None else None)
+        if candidate_gl is not None:
+            if capture.get("candidate", {}).get("path") == candidate_gl["path"]:
+                raise SystemExit("run: --live-candidate-gl and --live-candidate-metal must be distinct")
+            modes = capture.get("modes") or [capture["mode"]]
+            capture["modes"] = list(dict.fromkeys([*modes, "gl-live"]))
+            capture.pop("mode", None)
+        live = {"capture": capture, **({} if candidate_gl is None else {"candidateGl": candidate_gl})}
     session = {
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
@@ -368,22 +353,24 @@ def main(argv: list[str] | None = None) -> int:
     compose(paths, environment)
     register_workspace(paths["home"], paths["candidate"])
     utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(deadline))
-    sessions = paths["home"] / "sessions"
     expired = time.time() >= deadline
-    write_json(launch_record(stop), {
-        "id": stop.name.removeprefix("stopped-"),
+    record = {
         "candidate": {"path": str(paths["candidate"]), "branch": identity["branch"], "head": identity["head"]},
         "validator": {"path": str(paths["validator"]), "commit": args.validator_commit},
         "envelope": {"minutes": args.minutes, "deadline": utc, "live": live is not None, "ceiling": CEILING},
-        "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(sessions)},
+        "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]),
+                      "sessions": str(paths["home"] / "sessions")},
         "disposition": "expired" if expired else "awaiting_submission",
-    })
+    }
+    write_json(launch_record(stop), {"id": stop.name.removeprefix("stopped-"), **record})
     summary = (
-        f"Candidate {paths['candidate']} on {identity['branch']} at {identity['head']}\n"
-        f"Validator {paths['validator']} at {args.validator_commit}\n"
-        f"Envelope {args.minutes} minutes, deadline {utc}, {'live-enabled' if live else 'offline-only'}, "
-        f"{CEILING:,} LOC permanent ceiling including tests\n"
-        f"Locations evidence {paths['evidence']}, DSH_HOME {paths['home']}, sessions {sessions}")
+        f"Candidate {record['candidate']['path']} on {record['candidate']['branch']} at {record['candidate']['head']}\n"
+        f"Validator {record['validator']['path']} at {record['validator']['commit']}\n"
+        f"Envelope {record['envelope']['minutes']} minutes, deadline {record['envelope']['deadline']}, "
+        f"{'live-enabled' if record['envelope']['live'] else 'offline-only'}, "
+        f"{record['envelope']['ceiling']:,} LOC permanent ceiling including tests\n"
+        f"Locations evidence {record['locations']['evidence']}, DSH_HOME {record['locations']['home']}, "
+        f"sessions {record['locations']['sessions']}")
     if expired:
         print(f"{summary}\nWindow expired before launch; no fresh goal is offered.", flush=True)
         raise SystemExit("run: the authorized session window has expired")

@@ -136,12 +136,12 @@ authenticated URLs. The bound launch configuration supplies the candidate
 worktree, validator, authorized duration, deadline, live bindings, persistent
 ceiling, evidence root, dedicated home and session-history location.
 
-`--live-exe` also requires `--live-placement-lib`, `--live-isolate-lib` and
-`--live-window-probe`. Rendering acquisition additionally requires
-`--live-capture-lib`, `--live-display-procedure` and a 15–120 second
-`--live-timeout`. Both candidate outputs are admitted at launch and may be
+A live-enabled session requires `--live-exe`, `--live-placement-lib`,
+`--live-isolate-lib`, `--live-window-probe`, `--live-capture-lib`,
+`--live-display-procedure` and a 15–120 second `--live-timeout`. Both candidate
+outputs are admitted at launch, must resolve to distinct paths, and may be
 rebuilt during the session; `--live-candidate-metal` must not be combined with
-`--live-capture-mode metal-live`. A launch without `--live-exe` is offline-only
+`--live-capture-mode metal-live`. A launch without live bindings is offline-only
 and conveys no live authority; incomplete live bindings are refused explicitly.
 
 These are technical session-provisioning requirements, not individual experiment
