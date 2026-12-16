@@ -403,7 +403,7 @@ function repository(t) {
   git(repo, 'init', '-q')
   write(repo, '.gitignore', '.build/\nnode_modules/\n*.log\n')
   write(repo, 'AGENTS.md', 'active instructions\n')
-  git(repo, 'add', '.gitignore', 'AGENTS.md')
+  write(repo, 'tools/rename.py', 'rename = 1\n'); git(repo, 'add', '.gitignore', 'AGENTS.md', 'tools/rename.py')
   git(repo, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'start')
   git(repo, 'worktree', 'add', '-qb', 'candidate', workspace)
   const gitDir = git(workspace, 'rev-parse', '--absolute-git-dir')
@@ -501,6 +501,7 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   const roundSignal = h.api.signal()
   write(h.workspace, 'renderer/probe.c', 'int probe;')
   write(h.workspace, 'tools/shader_translate.py', '# translator\n')
+  git(h.workspace, 'rm', '.gitignore'); git(h.workspace, 'mv', 'tools/rename.py', 'tools/renamed.py')
   await assert.rejects(h.api.qualificationTarget(), /clean candidate worktree/)
   end(1)
   const flushing = Promise.all([h.handlers.get('session/flush')(agent.session),
@@ -513,8 +514,8 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   await flushing
   assert.equal((await nextRound).kind, 'enter')
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD^'), baseline)
-  assert.deepEqual(git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD').split('\n').sort(),
-    ['renderer/probe.c', 'tools/shader_translate.py'])
+  assert.deepEqual(git(h.workspace, 'show', '--no-renames', '--pretty=format:', '--name-only', 'HEAD').split('\n').sort(),
+    ['.gitignore', 'renderer/probe.c', 'tools/rename.py', 'tools/renamed.py', 'tools/shader_translate.py'])
   assert.equal(h.spawned[0].called, 1)
   assert.equal(h.jobs[0].killed, true)
   assert.ok(h.jobs[0].finishedAt)

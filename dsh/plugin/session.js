@@ -47,8 +47,7 @@ async function assertCandidateIdentity(config, expectedHead) {
 
 export async function checkpoint(config, reason, expectedHead) {
   const { workspace, branch, gitDir } = config
-  const indexPath = join(gitDir, 'index')
-  const indexLock = `${indexPath}.lock`
+  const indexPath = join(gitDir, 'index'), indexLock = `${indexPath}.lock`
   try { writeFileSync(indexLock, '', { flag: 'wx', mode: 0o600 }) } catch (error) {
     throw error.code === 'EEXIST' ? new Error('checkpoint refuses active Git operation: index.lock') : error
   }
@@ -72,9 +71,9 @@ export async function checkpoint(config, reason, expectedHead) {
       try { if (lstatSync(join(workspace, path)).isSymbolicLink()) throw new Error(`checkpoint refuses a symlink: ${path}`) }
       catch (error) { if (error.code !== 'ENOENT') throw error }
     }
-    const list = [...paths].sort()
+    const pending = entries.filter(entry => entry.code[1] !== ' ').map(entry => entry.path.replace(/\/$/, '')).sort()
     copyFileSync(indexPath, temporaryIndex)
-    await git(workspace, ['add', '-A', '--', ...list], undefined, env)
+    if (pending.length) await git(workspace, ['add', '-A', '--', ...pending], undefined, env)
     const normalized = await status(workspace, env)
     if (!normalized.length) { await assertCandidateIdentity(config, expectedHead); adopt(); return expectedHead }
     if (!normalized.every(entry => entry.code[1] === ' ')) throw new Error('checkpoint refuses remaining unstaged or untracked changes')
