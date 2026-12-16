@@ -543,12 +543,6 @@ def _verify_admission(directory: Path, request: dict, retained: str,
     if admitted is None:
         return
     admission, submitted = admitted
-    if mode == "gl-live":
-        observer = request.get("observer")
-        expected = admission.get("observer")
-        if not isinstance(observer, dict) or expected != observer:
-            problems.append("the observer identity is not bound to the admission record")
-        return
     submitted_prepared = submitted.get("prepared_programs")
     effective_prepared = request.get("prepared_programs")
     admitted = admission.get("prepared_programs")
@@ -1483,7 +1477,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
         (raw / "display-restoration.json").write_text(session["restoration"])
     except (CaptureError, EvidenceError, OSError) as error:
         failure = error
-    except Exception as error:
+    except (live_session.SessionError, original_process.LaunchError,
+            ValueError, TypeError, KeyError) as error:
         failure = CaptureError(str(error))
     finally:
         signal.signal(signal.SIGTERM, previous)

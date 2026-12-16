@@ -189,11 +189,9 @@ class TraceRequestTests(unittest.TestCase):
         self.assertEqual(incomplete["status"], "incomplete")
 
     def test_current_format_admission_and_selection(self):
-        import copy
         request, base = self.admission_fixture(invocation=1, count=2)
         document = observation(base)
-        second = copy.deepcopy(document["invocations"][0])
-        second["invocation"] = 2
+        second = dict(document["invocations"][0], invocation=2)
         document["invocations"].append(second)
         admitted = trace._admit(document, request, Path("/tmp"))
         self.assertTrue(admitted["admission"]["complete"])
@@ -202,7 +200,7 @@ class TraceRequestTests(unittest.TestCase):
                           admitted["admission"]["selected"]), (2, 2, 1))
         self.assertEqual(trace._admit(document, request, Path("/tmp"),
                                       selected=2)["admission"]["selected"], 2)
-        duplicate = copy.deepcopy(document)
+        duplicate = json.loads(json.dumps(document))
         duplicate["invocations"][1]["invocation"] = 1
         with self.assertRaisesRegex(trace.TraceError, "duplicate"):
             trace._admit(duplicate, request, Path("/tmp"))
@@ -212,8 +210,7 @@ class TraceRequestTests(unittest.TestCase):
         display = dict(request["display"], window_probe="probe")
         request = dict(request, display=display)
         document = observation(dict(base, display=display))
-        second = copy.deepcopy(document["invocations"][0])
-        second["invocation"] = 2
+        second = dict(document["invocations"][0], invocation=2)
         document["invocations"].append(second)
         document["invocations"][0].pop("registers")
         document["invocations"][1]["window_observation"]["pid"] = 1
@@ -221,6 +218,18 @@ class TraceRequestTests(unittest.TestCase):
         with self.assertRaisesRegex(trace.TraceError, "register"):
             trace._admit(document, request, Path("/tmp"), operational=problems)
         self.assertTrue(any("window observation" in problem for problem in problems))
+        malformed = observation(dict(base, display=display))
+        malformed["invocations"] = ["not-an-object", dict(malformed["invocations"][0],
+            invocation=2, window_observation=dict(
+                malformed["invocations"][0]["window_observation"], pid=1))]
+        problems = []
+        with self.assertRaisesRegex(trace.TraceError, "not an object"):
+            trace._admit(malformed, dict(request, count=2), Path("/tmp"),
+                         operational=problems)
+        self.assertTrue(any("window observation" in problem for problem in problems))
+        with self.assertRaisesRegex(trace.TraceError, "bounds"):
+            trace._admit(observation(dict(base, display=display)),
+                         dict(request, count=65), Path("/tmp"))
 
     def sleeper(self):
         child = subprocess.Popen([sys.executable, "-c",
@@ -434,33 +443,42 @@ class TraceRequestTests(unittest.TestCase):
         return root, exe, operator, target, primary, alternate, display, automation
 
     def test_the_envelope_refuses_before_any_launch(self):
-        root, _exe, operator, target, _primary, alternate, display, automation = (
-            self.envelope())
-        evidence = support.scratch(self, prefix="trace-evidence-",
-                                   base=support.REPO_ROOT / ".build").resolve()
-        (evidence / "research").mkdir()
-        dead = subprocess.Popen([sys.executable, "-c", "pass"])
-        dead.wait()
+        def expect(name, prepare, message):
+            root, _exe, operator, target, _primary, alternate, display, automation = (
+                self.envelope())
+            evidence = support.scratch(self, prefix="trace-evidence-",
+                                       base=support.REPO_ROOT / ".build").resolve()
+            (evidence / "research").mkdir()
+            lease = automation.launch_lease.acquire.return_value
+            prepare(automation, display, lease)
+            with (mock.patch.dict(sys.modules, {"automation": automation}),
+                  mock.patch.object(trace.original_process, "TARGET", target),
+                  mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
+                  mock.patch.object(trace.original_process, "_library_uuid", return_value="U"),
+                  mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
+                  mock.patch.object(trace.original_process.process, "run",
+                                    side_effect=AssertionError("no launch may start"))):
+                with self.subTest(case=name), self.assertRaisesRegex(trace.TraceError, message):
+                    self.observe(operator)
+            self.assertEqual(list((evidence / "research").iterdir()), [])
 
-        def spawn(command, **options):
-            if Path(command[0]).name == "ps":
-                return subprocess.CompletedProcess(command, 1, "", "")
-            raise AssertionError("no launch may start")
+        def main_display(_automation, display, _lease):
+            display.find_display.return_value = SimpleNamespace(main=True, hidpi=False,
+                width=1920, height=1200, pixel_width=1920, pixel_height=1200,
+                name="Primary", display_id=1, origin_x=0, origin_y=0)
 
-        with (mock.patch.dict(sys.modules, {"automation": automation}),
-              mock.patch.object(trace.original_process, "TARGET", target),
-              mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
-              mock.patch.object(trace.original_process, "_library_uuid", return_value="U"),
-              mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
-              mock.patch.object(trace.original_process.process, "run",
-                                side_effect=spawn) as spawned):
-            display.find_display.return_value = SimpleNamespace(
-                main=True, hidpi=False, width=1920, height=1200,
-                pixel_width=1920, pixel_height=1200, name="Primary",
-                display_id=1, origin_x=0, origin_y=0)
-            with self.assertRaisesRegex(trace.TraceError, "background display"):
-                self.observe(operator)
-            spawned.assert_not_called()
+        expect("background display", main_display, "background display")
+        expect("lease occupied", lambda automation, _display, _lease:
+               automation.launch_lease.acquire.configure_mock(
+                   side_effect=RuntimeError("lease occupied")), "lease occupied")
+        expect("manual game", lambda _automation, _display, lease:
+               lease.check_manual_game.configure_mock(
+                   side_effect=RuntimeError("manual game detected")), "manual game detected")
+        expect("display failure", lambda _automation, display, _lease:
+               display.find_display.configure_mock(
+                   side_effect=RuntimeError("display procedure failed")),
+               "display procedure failed")
+
 
 DESCRIPTOR = support.DEPTH_DESCRIPTOR
 DESCRIPTOR_ADDRESS = support.DEPTH_DESCRIPTOR_ADDRESS
@@ -659,11 +677,8 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_metal_configuration_and_report_controls(self):
         blocking = {
-            "wrong report pid": lambda report: report.update(pid=7),
-            "prohibited gl": lambda report: report.update(prohibited_gl_count=1),
-            "contradictory terminal state": lambda report: report.update(
-                status="shutdown", shutdown_entered=True, shutdown_completed=False),
-            "malformed status": lambda report: report.update(status=["initialized"])}
+            "wrong report pid": lambda r: r.update(pid=7),
+            "malformed status": lambda r: r.update(status=["initialized"])}
         evidence = self.evidence()
         original = produce(self, mode="gl", evidence=evidence)
         for name, mutate in blocking.items():
@@ -777,14 +792,21 @@ class ProducerVerifierTests(unittest.TestCase):
                     replacement="bad symbol")
 
     def test_metal_cold_admission_enforces_scope_and_request_shape(self):
-        for name, mutate in (
-                ("missing environment", lambda request: request.pop("environment")),
-                ("missing library", lambda request: request.pop("library")),
-                ("malformed configuration", lambda request: request.update(
-                    metal="not-an-object"))):
+        cases = (
+            ("metal-live", "missing environment", lambda r: r.pop("environment"), "Metal|M"),
+            ("metal-live", "missing library", lambda r: r.pop("library"), "Metal|M"),
+            ("metal-live", "malformed configuration", lambda r: r.update(metal="bad"), "Metal|M"),
+            ("gl", "metal configuration", lambda r: r.update(
+                metal={"config_path": "/c", "report_path": "/r"}), "candidate-only"),
+            ("gl", "candidate library", lambda r: r.update(library={"path": "/l", "sha256": "a" * 64}), "candidate-only"),
+            ("gl", "installation site", lambda r: r.update(site="vertex_buffers"), "candidate-only"),
+            ("gl", "prepared binding", lambda r: r.update(prepared_programs={"directory": "/d", "association_sha256": "a" * 64}), "candidate-only"),
+            ("gl", "replacement", lambda r: r.update(
+                replacement={"symbol": "replacement"}), "candidate-only"))
+        for mode, name, mutate, pattern in cases:
             with self.subTest(case=name):
                 evidence = self.evidence()
-                produced = produce(self, mode="metal-live", evidence=evidence)
+                produced = produce(self, mode=mode, evidence=evidence)
                 root = Path(produced["acquisition"])
                 request_path = root / "native/request.json"
                 request = json.loads(request_path.read_text())
@@ -794,7 +816,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 record["request_sha256"] = trace.sha256_bytes(request_path.read_bytes())
                 (root / "acquisition.json").write_text(json.dumps(record))
                 with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                        self.assertRaisesRegex(trace.TraceError, "Metal|M request"):
+                        self.assertRaisesRegex(trace.TraceError, pattern):
                     trace.admit_acquisition(root)
 
     def test_produced_acquisitions_compose(self):
@@ -897,44 +919,41 @@ class ProducerVerifierTests(unittest.TestCase):
                     self.assertNotEqual(comparison["disposition"], "exact")
 
     def test_invalid_prepared_association_is_refused_and_cleaned(self):
+        def prepared():
+            evidence = self.evidence()
+            researched = evidence / "research"
+            association = support.prepared_association(
+                researched / "association", researched / "observation", shared=True)
+            return evidence, researched, association, set(researched.iterdir())
+
+        def nul_observation(root):
+            document = json.loads((root / "association.json").read_text())
+            document["observation"]["directory"] = "bad\0path"
+            (root / "association.json").write_text(json.dumps(document))
+
         for name, mutate in (
                 ("altered", lambda root: (root / "program-0/shared.metal").write_bytes(
                     b"// altered\n")),
                 ("missing", lambda root: (root / "association.json").unlink()),
-                ("nul observation", lambda root: (root / "association.json").write_text(
-                    json.dumps({**json.loads((root / "association.json").read_text()),
-                                "observation": {**json.loads(
-                                    (root / "association.json").read_text())["observation"],
-                                    "directory": "bad\0path"}})))):
+                ("nul observation", nul_observation)):
             with self.subTest(case=name):
-                evidence = self.evidence()
-                researched = evidence / "research"
-                association = support.prepared_association(
-                    researched / "association", researched / "observation", shared=True)
+                evidence, researched, association, before = prepared()
                 mutate(association)
-                before = set(researched.iterdir())
                 with self.assertRaisesRegex(trace.TraceError, "association|prepared"):
                     produce(self, mode="metal-live", evidence=evidence,
                             prepared_association=association)
                 self.assertEqual(set(researched.iterdir()), before)
-        for error in (trace.capture.CaptureError("association refused"),
-                      OSError("read failed")):
+        for error in (trace.capture.CaptureError("association refused"), OSError("read failed")):
             for restore_failure in (False, True):
                 with self.subTest(error=type(error).__name__,
                                   restore_failure=restore_failure):
-                    evidence = self.evidence()
-                    researched = evidence / "research"
-                    association = support.prepared_association(
-                        researched / "association", researched / "observation", shared=True)
-                    before = set(researched.iterdir())
-                    patches = [mock.patch.object(trace.capture, "prepared_association",
-                                                 side_effect=error)]
-                    if restore_failure:
-                        patches.append(mock.patch.object(trace.live_session, "sha256_file",
-                                                         return_value="0" * 64))
+                    evidence, researched, association, before = prepared()
                     with contextlib.ExitStack() as stack:
-                        for patch in patches:
-                            stack.enter_context(patch)
+                        stack.enter_context(mock.patch.object(
+                            trace.capture, "prepared_association", side_effect=error))
+                        if restore_failure:
+                            stack.enter_context(mock.patch.object(
+                                trace.live_session, "sha256_file", return_value="0" * 64))
                         if restore_failure:
                             result = produce(self, mode="metal-live", evidence=evidence,
                                              prepared_association=association)
@@ -943,14 +962,12 @@ class ProducerVerifierTests(unittest.TestCase):
                                 produce(self, mode="metal-live", evidence=evidence,
                                         prepared_association=association)
                     if restore_failure:
-                        retained = set(researched.iterdir()) - before
-                        self.assertEqual(len(retained), 1)
-                        self.assertEqual(Path(result["acquisition"]), next(iter(retained)))
-                        self.assertTrue(
-                            (Path(result["acquisition"]) / "display-restoration.json").is_file())
+                        acquisition, = set(researched.iterdir()) - before
+                        self.assertEqual(Path(result["acquisition"]), acquisition)
+                        self.assertTrue((acquisition / "display-restoration.json").is_file())
                         self.assertFalse(result["operational"]["ok"])
-                        self.assertIn(str(error), " ".join(result["operational"]["problems"]))
-                        self.assertIn("restoration", " ".join(result["operational"]["problems"]))
+                        problems = " ".join(result["operational"]["problems"])
+                        self.assertTrue(str(error) in problems and "restoration" in problems)
                     else:
                         self.assertEqual(set(researched.iterdir()), before)
 

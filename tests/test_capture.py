@@ -1046,10 +1046,10 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             self.assertIn(fragment, " ".join(verdict["operational"]["problems"]))
 
     def test_capture_pre_launch_refusal_settlement(self):
-        for restored, error in ((True, original_process.LaunchError("identity refused")),
-                                (False, original_process.LaunchError("identity refused")),
-                                (True, OSError("receipt write failed")),
-                                (False, OSError("receipt write failed"))):
+        refusal = original_process.LaunchError("identity refused")
+        write_failure = OSError("receipt write failed")
+        for restored, error in ((True, refusal), (False, refusal),
+                                (True, write_failure), (False, write_failure)):
             fixture = self.fixture(gl_live=True)
             post_launch = isinstance(error, OSError)
             def runner(_launch, raw, **kwargs):
@@ -1070,7 +1070,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertEqual(result["operational"]["process_outcome"],
                                  "unsettled" if post_launch else "not_started")
-                self.assertTrue(retained.is_dir())
                 self.assertTrue((retained / "request.json").is_file())
                 self.assertTrue((retained.parent / "display-restoration.json").is_file())
                 if not restored:
