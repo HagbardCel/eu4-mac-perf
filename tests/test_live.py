@@ -25,43 +25,8 @@ HOST_CONTROLS = ("adapter_and_fallback_lifecycle", "init_abi_witness_and_state_r
                  "site_table_guards_and_hardening", "patch_transaction")
 
 
-def _clean_report(**overrides) -> dict:
-    status = overrides.get("status", "stopped")
-    boundary = overrides.get("boundary", "_GfxBuildAndAddVertexShader")
-    boundary_rva = overrides.get("boundary_rva", "0x15eb352")
-    events = [
-        {"kind": "shim_installed", "symbol": "eu4_metal_live", "rva": 0},
-        {"kind": "window_created", "symbol": "_SDL_CreateWindow", "rva": 0x12cadf0},
-        {"kind": "handoff_ok", "symbol": "_GfxInit", "rva": 0x15e8ea0},
-        {"kind": "init_success", "symbol": "_GfxInit", "rva": 0x15e8ea0},
-    ]
-    if status == "stopped":
-        rva_int = int(boundary_rva, 16) if isinstance(boundary_rva, str) else 0
-        events.append({"kind": "expected_unsupported_engine_boundary", "symbol": boundary, "rva": rva_int})
-    elif status == "shutdown":
-        events.extend([
-            {"kind": "shutdown_entered", "symbol": "_GfxShutdown", "rva": 0x15ea42c},
-            {"kind": "shutdown_completed", "symbol": "_GfxShutdown", "rva": 0x15ea42c},
-        ])
-    doc = {
-        "schema": "eu4-metal-live-report/v1", "pid": 51515,
-        "executable_identity_verified": True, "status": status,
-        "init_attempted": True, "init_succeeded": True, "handoff_verified": True,
-        "context_active": True, "shutdown_entered": False, "shutdown_completed": False,
-        "phase": "after_init", "boundary_kind": "expected_unsupported_engine_boundary",
-        "boundary_disposition": "expected_unsupported_engine_boundary",
-        "boundary": boundary, "boundary_rva": boundary_rva,
-        "gl_trap_count": 0, "prohibited_gl_count": 0,
-        "invariant_failure_count": 0, "premature_stop_count": 0,
-        "terminal_failure": False,
-        "events": events,
-    }
-    doc.update(overrides)
-    return doc
-
-
-def _restoration_doc(ok: bool = True, *, primary: bool = True, alternate: bool = True) -> str:
-    return json.dumps({"restored": ok, "primary": {"restored": primary}, "alternate": {"restored": alternate}})
+_clean_report = support.clean_metal_report
+_restoration_doc = support.restoration_document
 
 
 def _fake_metal_runner(prepared, _launch_request, raw, **_kwargs):
@@ -251,6 +216,8 @@ class LiveMetalTests(unittest.TestCase):
              "missing_report", "exited"),
             ("bad_identity", _clean_report(executable_sha256="wrong", **shutdown),
              dict(exit_after_polls=2), False, False, "malformed_report", "exited"),
+            ("wrong_pid", _clean_report(pid=7, **shutdown), {}, False, False,
+             "malformed_report", "exited"),
             ("unverified_identity", _clean_report(executable_identity_verified=False,
                                                   **shutdown),
              {}, False, False, "malformed_report", "exited"),

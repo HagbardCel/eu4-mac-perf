@@ -879,7 +879,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             automation=rest[-1], host=host)
 
     @contextlib.contextmanager
-    def patched(self, fixture, *, popen=None, runner=None, verify=None):
+    def patched(self, fixture, *, popen=None, runner=None):
         patches = [
             mock.patch.object(sys, "path", sys.path.copy()),
             mock.patch.dict(sys.modules, {"automation": fixture.automation}),
@@ -898,8 +898,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         if runner is not None:
             patches.append(mock.patch.object(original_process, "run_capture",
                                              side_effect=runner))
-        if verify is not None:
-            patches.append(mock.patch.object(capture, "verify", side_effect=verify))
         with contextlib.ExitStack() as stack:
             for patch in patches:
                 stack.enter_context(patch)
@@ -912,22 +910,41 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             mutate_request(fixture.request_dir)
         seen = {}
 
-        def verify(path, current=False):
-            seen["verified"] = Path(path)
-            return {"ok": True, "status": "complete", "mode": "gl-live",
-                    "operational": {"ok": True, "problems": []},
-                    "scientific": {"status": "complete", "problems": []},
-                    "current": {"checked": current, "ok": True, "problems": []}}
-
         def runner(_launch, raw, *, executable, library, candidate=None, **_kwargs):
-            seen.update(raw=Path(raw), executable=Path(executable),
-                        library=Path(library),
+            raw = Path(raw)
+            effective = json.loads((raw / "request.json").read_text())
+            seen.update(raw=raw, executable=Path(executable), library=Path(library),
                         candidate=Path(candidate) if candidate else None,
-                        effective=json.loads((Path(raw) / "request.json").read_text()))
-            return {"observed": True, "failure": None,
-                    "cleanup": {"terminated": True}, "settings": {"restored": True}}
+                        effective=effective)
+            digest = sha256_file(raw / "request.json")
+            observation = {
+                "request_sha256": digest, "status": "incomplete", "pid": 51515,
+                "artifacts": [], "process": {
+                    "architecture": "x86_64", "macos_build": "test",
+                    "main_image_matched": True, "image_base": "0x100000000",
+                    "sha256": sha256_file(fixture.exe),
+                    "library_sha256": sha256_file(fixture.observer),
+                    "candidate_library_sha256": effective["library"]["sha256"],
+                    "candidate_loaded": True}}
+            (raw / "observation.json").write_text(json.dumps(observation) + "\n")
+            receipt = {
+                **effective, "pid": 51515, "request_sha256": digest,
+                "observation_sha256": sha256_file(raw / "observation.json"),
+                "loaded": True,
+                "loaded_paths": [effective["library"]["path"],
+                                 effective["observer"]["path"]],
+                "isolated": True, "observed": True, "failure": None,
+                "settings": {"restored": True},
+                "cleanup": {"started": True, "terminated": True, "reaped": True,
+                            "terminated_by_owner": False, "exit_code": 0,
+                            "signal": None},
+                "window_probes": [{"pid": 51515, "window_count": 1, "ok": True,
+                    "checks": {"foreground": True, "display": True,
+                               "containment": True, "one_window": True}}]}
+            (raw / "launch-receipt.json").write_text(json.dumps(receipt) + "\n")
+            return receipt
 
-        with self.patched(fixture, runner=runner, verify=verify):
+        with self.patched(fixture, runner=runner):
             result = capture._acquire(fixture.request_dir, fixture.operator)
         return result, seen
 
@@ -986,29 +1003,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
     def test_gl_live_capture_identity_mismatch_is_operational(self):
         fixture = self.fixture(gl_live=True)
         _result, seen = self.run_acquire(fixture)
-        raw, effective = seen["raw"], seen["effective"]
-        digest = sha256_bytes((raw / "request.json").read_bytes())
-        observation = {"request_sha256": digest, "status": "incomplete",
-                       "artifacts": [], "process": {
-                           "architecture": "x86_64", "macos_build": "test",
-                           "main_image_matched": True, "image_base": "0x100000000",
-                           "sha256": sha256_file(fixture.exe),
-                           "library_sha256": sha256_file(fixture.observer),
-                           "candidate_library_sha256": effective["library"]["sha256"],
-                           "candidate_loaded": True}}
-        (raw / "observation.json").write_text(json.dumps(observation) + "\n")
-        (raw / "launch-receipt.json").write_text(json.dumps({
-            **effective, "pid": 51515, "request_sha256": digest,
-            "observation_sha256": sha256_file(raw / "observation.json"), "loaded": True,
-            "loaded_paths": [effective["library"]["path"], effective["observer"]["path"]],
-            "isolated": True, "observed": True, "failure": None,
-            "settings": {"restored": True},
-            "cleanup": {"started": True, "terminated": True, "reaped": True,
-                        "terminated_by_owner": False, "exit_code": 0, "signal": None},
-            "window_probes": [{"pid": 51515, "window_count": 1, "ok": True,
-                               "checks": {"foreground": True, "display": True,
-                                          "containment": True, "one_window": True}}]})
-            + "\n")
+        raw = seen["raw"]
+        observation = json.loads((raw / "observation.json").read_text())
         summary = capture.verify(raw)
         self.assertEqual((summary["evidence_tier"], summary["evidence_class"]),
                          ("candidate", "candidate"))
@@ -1028,6 +1024,26 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                                 for problem in verdict["operational"]["problems"]), verdict)
             self.assertFalse(any(fragment in problem
                                  for problem in verdict["scientific"]["problems"]), verdict)
+        receipt = json.loads((raw / "launch-receipt.json").read_text())
+        for name, document, mutate, fragment in (
+                ("observation.json", observation,
+                 lambda item: item.pop("pid"),
+                 "observation has no positive process identity"),
+                ("launch-receipt.json", receipt, lambda item: item.pop("pid"),
+                 "launch receipt has no positive process identity"),
+                ("launch-receipt.json", receipt,
+                 lambda item: item["window_probes"][0].update(pid=7),
+                 "actual game window isolation failed"),
+                ("launch-receipt.json", receipt, lambda item: item.update(pid=7),
+                 "disagrees with the observed process")):
+            (raw / "observation.json").write_text(json.dumps(observation) + "\n")
+            (raw / "launch-receipt.json").write_text(json.dumps(receipt) + "\n")
+            broken = json.loads(json.dumps(document))
+            mutate(broken)
+            (raw / name).write_text(json.dumps(broken) + "\n")
+            verdict = capture.verify(raw)
+            self.assertFalse(verdict["operational"]["ok"], verdict)
+            self.assertIn(fragment, " ".join(verdict["operational"]["problems"]))
 
     def test_capture_pre_launch_refusal_settlement(self):
         for restored, error in ((True, original_process.LaunchError("identity refused")),

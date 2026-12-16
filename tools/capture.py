@@ -182,11 +182,11 @@ def _association_closure(root: Path, association_sha256: str | None, *,
             not _digest(observation.get("report_sha256")):
         raise CaptureError("the prepared association has no observation identity")
     report_dir = Path(observation["directory"])
-    if report_dir.is_symlink():
-        raise CaptureError("the prepared association observation is a symlink")
     try:
+        if report_dir.is_symlink():
+            raise CaptureError("the prepared association observation is a symlink")
         report_dir = report_dir.resolve(strict=True)
-    except OSError as error:
+    except (OSError, ValueError, TypeError) as error:
         raise CaptureError(f"the prepared association observation is unavailable: {error}") from error
     if report_root is not None and not artifacts.inside(report_root, report_dir):
         raise CaptureError("the prepared association observation is not retained evidence")
@@ -264,11 +264,11 @@ def authorized_prepared_root(directory: object, workspace: Path | str,
     if not isinstance(directory, str) or not directory:
         raise CaptureError("the prepared association root is malformed")
     raw = Path(directory)
-    if raw.is_symlink():
-        raise CaptureError("the prepared association root is a symlink")
     try:
+        if raw.is_symlink():
+            raise CaptureError("the prepared association root is a symlink")
         source = raw.resolve(strict=True)
-    except OSError as error:
+    except (OSError, ValueError, TypeError) as error:
         raise CaptureError(f"the prepared association root is unavailable: {error}") from error
     workspace = Path(workspace).resolve()
     research = (evidence / "research").resolve(strict=True)
@@ -284,7 +284,10 @@ def prepared_association(root: Path | str, *, destination: Path | None = None,
     ``_association_closure`` remains the one admission owner; this wrapper only
     resolves the identity and forwards the retention destination.
     """
-    root = Path(root).expanduser().resolve()
+    try:
+        root = Path(root).expanduser().resolve()
+    except (OSError, ValueError, TypeError) as error:
+        raise CaptureError(f"the prepared association root is unavailable: {error}") from error
     return _association_closure(root, None, report_root=report_root,
                                 destination=destination)
 
@@ -353,17 +356,22 @@ def _verify(directory: Path | str, *, current: bool = False
     scientific: list[str] = []
     current_problems: list[str] = []
     mode = request.get("mode")
-    if mode == "metal-live":
+    candidate_mode = mode in ("gl-live", "metal-live")
+    try:
         _verify_request(request, operational)
         if current:
             _verify_installed(request, current_problems)
+        if candidate_mode:
+            _verify_admission(directory, request, retained, operational)
+    except CAPTURE_RECORD_ERRORS as error:
+        operational.append(f"malformed acquisition record: {type(error).__name__}: {error}")
+    if mode == "metal-live":
         result = _verify_metal(directory, request, retained, operational)
         result["current"] = {"checked": current, "ok": not current_problems,
                              "problems": current_problems}
         if current_problems:
             result["ok"] = False
         return result, request, b""
-    candidate_mode = mode == "gl-live"
     tier = "candidate" if candidate_mode else "synthetic"
     observation = None
     observation_bytes = b""
@@ -389,14 +397,6 @@ def _verify(directory: Path | str, *, current: bool = False
     projection = observation.get("projection") if observation is not None else None
     prefix = projection == "prefix" and status == "unsupported"
     process_outcome = None
-    try:
-        _verify_request(request, operational)
-        if current:
-            _verify_installed(request, current_problems)
-        if candidate_mode:
-            _verify_admission(directory, request, retained, operational)
-    except CAPTURE_RECORD_ERRORS as error:
-        operational.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     if observation is not None:
         try:
             _verify_observation(request, observation, retained, operational, scientific)
@@ -435,11 +435,7 @@ def _verify(directory: Path | str, *, current: bool = False
                 pid = observation.get("pid") if observation is not None else None
                 original_process.verify_launch_receipt(
                     launch, request, retained, pid, receipt_problems,
-                    require_observed=observation is not None,
-                    require_placed="isolated" in launch)
-                if "isolated" not in launch:
-                    original_process._verify_probe_samples(
-                        probes, pid, receipt_problems, placed_required=True)
+                    require_observed=observation is not None)
                 _digest_binding(launch, "observation_sha256", observation_digest,
                                 "observation", operational)
                 if receipt_problems:
@@ -555,34 +551,29 @@ def _verify_admission(directory: Path, request: dict, retained: str,
         return
     submitted_prepared = submitted.get("prepared_programs")
     effective_prepared = request.get("prepared_programs")
+    admitted = admission.get("prepared_programs")
     if (submitted_prepared is None) != (effective_prepared is None):
         problems.append("the prepared association presence changed")
-    elif submitted_prepared is not None:
-        if not isinstance(submitted_prepared, dict) or not isinstance(effective_prepared, dict):
+    elif effective_prepared is not None:
+        if not all(isinstance(item, dict) for item in
+                   (submitted_prepared, effective_prepared, admitted)):
             problems.append("the prepared association binding is malformed")
+        elif submitted_prepared.get("association_sha256") != \
+                effective_prepared.get("association_sha256") or \
+                admitted.get("association_sha256") != \
+                submitted_prepared.get("association_sha256"):
+            problems.append("the prepared association identity changed")
         else:
-            if submitted_prepared.get("association_sha256") != \
-                    effective_prepared.get("association_sha256"):
-                problems.append("the prepared association digest changed")
-            admitted = admission.get("prepared_programs")
-            if not isinstance(admitted, dict):
-                problems.append("the retained prepared association record is missing")
-            else:
-                if (admitted.get("association_sha256") !=
-                        submitted_prepared.get("association_sha256") or
-                        admitted.get("directory") != effective_prepared.get("directory")):
-                    problems.append("the retained prepared association differs")
-                retained_root = (root / "artifacts" / "prepared-programs").resolve()
-                if admitted.get("reused") is True:
-                    if effective_prepared.get("directory") != \
-                            submitted_prepared.get("directory"):
-                        problems.append("a reused prepared association changed its directory")
-                elif not isinstance(effective_prepared.get("directory"), str) or \
-                        not artifacts.inside(retained_root,
-                                             Path(effective_prepared["directory"]).resolve()):
-                    problems.append(
-                        "the retained prepared association is outside the acquisition")
-    elif admission.get("prepared_programs") is not None:
+            retained_root = (root / "artifacts" / "prepared-programs").resolve()
+            if admitted.get("reused") is True:
+                if effective_prepared.get("directory") != submitted_prepared.get("directory"):
+                    problems.append("a reused prepared association changed its directory")
+            elif not isinstance(effective_prepared.get("directory"), str) or \
+                    not artifacts.inside(retained_root,
+                                         Path(effective_prepared["directory"]).resolve()):
+                problems.append(
+                    "the retained prepared association is outside the acquisition")
+    elif admitted is not None:
         problems.append("the admission prepared association presence disagrees")
 
 
@@ -629,7 +620,6 @@ def _capture_failure(acquisition: Path, mode: str | None, problems: list[str], *
 def _verify_metal(directory: Path, request: dict, retained: str,
                   operational: list[str]) -> dict:
     """Offline inspection for one metal-live launch directory."""
-    _verify_admission(directory, request, retained, operational)
     prepared = request.get("prepared_programs")
     if isinstance(prepared, dict):
         try:
@@ -1315,29 +1305,26 @@ def _write_file(path: Path, data: bytes) -> None:
 
 
 def _retain_prepared(prepared: dict, binding: dict, evidence: Path,
-                     root: Path) -> tuple[dict, dict]:
+                     root: Path) -> dict:
     """Admit and retain the prepared association closure for one acquisition."""
     prepared_binding = prepared.get("prepared_programs")
     if not prepared_binding:
-        return prepared, {}
+        return {}
     source, research = authorized_prepared_root(
         prepared_binding.get("directory"), binding.get("workspace") or binding["root"],
         evidence)
     if research in source.parents:
         _association_closure(source, prepared_binding["association_sha256"],
                              report_root=research)
-        return prepared, {"directory": str(source),
-                          "association_sha256": prepared_binding["association_sha256"],
-                          "reused": True}
+        return {"directory": str(source),
+                "association_sha256": prepared_binding["association_sha256"],
+                "reused": True}
     destination = root / "artifacts" / "prepared-programs"
     _association_closure(source, prepared_binding["association_sha256"],
                          report_root=research, destination=destination)
-    effective = {**prepared, "prepared_programs": {
-        "directory": str(destination),
-        "association_sha256": prepared_binding["association_sha256"]}}
-    return effective, {"directory": str(destination),
-                       "association_sha256": prepared_binding["association_sha256"],
-                       "reused": False}
+    return {"directory": str(destination),
+            "association_sha256": prepared_binding["association_sha256"],
+            "reused": False}
 
 
 def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
@@ -1346,7 +1333,7 @@ def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
     """Admit one authorized candidate output and closure as a per-run artifact."""
     _, admission = artifacts.snapshot(binding, prepared, submitted, root, mode=mode)
     if mode == "metal-live" and prepared.get("prepared_programs"):
-        _, admission["prepared_programs"] = _retain_prepared(
+        admission["prepared_programs"] = _retain_prepared(
             prepared, binding, artifacts.evidence_root(), root)
     if mode == "gl-live":
         admission["observer"] = observer
@@ -1376,9 +1363,6 @@ def _acquire(directory: Path, operator: dict) -> dict:
     authorized = operator.get("modes") or [operator.get("mode") or "gl"]
     problems: list[str] = []
 
-    sys.path.insert(0, operator["procedure"])
-    from automation import campaign_guard, gfx_display, launch_lease
-    user_data = original_process.DEFAULT_SETTINGS.parent.with_name("Europa Universalis IV")
     cancelled = False
 
     def cancel(_signum, _frame):
@@ -1452,13 +1436,14 @@ def _acquire(directory: Path, operator: dict) -> dict:
             except artifacts.Refused as error:
                 raise CaptureError(str(error)) from None
         elif is_metal and prepared.get("prepared_programs"):
-            effective, _ = _retain_prepared(
-                prepared, {"workspace": workspace},
-                artifacts.evidence_root(), root)
+            binding_record = _retain_prepared(
+                prepared, {"workspace": workspace}, artifacts.evidence_root(), root)
+            effective = {**prepared, "prepared_programs": {
+                "directory": binding_record["directory"],
+                "association_sha256": binding_record["association_sha256"]}}
             effective_bytes = (json.dumps(effective, indent=2, sort_keys=True) + "\n").encode()
         else:
             effective, effective_bytes = prepared, request
-        _verify_request(effective, problems, verify_prepared=False)
         if problems:
             raise CaptureError(", ".join(problems))
         if is_metal:
@@ -1498,26 +1483,24 @@ def _acquire(directory: Path, operator: dict) -> dict:
                     lease_fds=session["lease_fds"],
                     display_env=session["environment"], cancelled=lambda: cancelled)
         (raw / "display-restoration.json").write_text(session["restoration"])
-    except (gfx_display.DisplayError, launch_lease.LeaseError, campaign_guard.CampaignRefusal,
-            original_process.LaunchError, live_session.SessionError) as error:
-        failure = CaptureError(str(error))
     except (CaptureError, EvidenceError, OSError, ValueError, TypeError, KeyError) as error:
         failure = error
+    except Exception as error:
+        failure = CaptureError(str(error))
     finally:
         signal.signal(signal.SIGTERM, previous)
     if failure is not None:
-        uncertain = live_session.restoration_uncertain(session)
         possible = bool(
             launch is not None or (raw is not None and (
                 (raw / "game.stdout").exists() or
                 (raw / "launch-receipt.json").is_file())))
-        if root is not None and (possible or uncertain):
+        preserve, outcome, uncertain = live_session.failure_settlement(session, possible)
+        if root is not None and preserve:
             problems = [str(failure)]
             if uncertain:
                 problems.append("display or settings restoration was not verified")
             acquisition = raw if raw is not None and raw.is_dir() else root
-            return _capture_failure(acquisition, mode, problems,
-                                    outcome="unsettled" if possible else "not_started")
+            return _capture_failure(acquisition, mode, problems, outcome=outcome)
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise failure

@@ -294,12 +294,10 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
     return False, "exited" if game.poll() is not None else "deadline"
 
 
-def _verify_probe_samples(probes: list, pid: int | None, problems: list[str],
-                          *, placed_required: bool) -> bool:
+def _verify_probe_samples(probes: list, pid: int, problems: list[str]) -> bool:
     """Shared window-isolation probe witness check across GL and Metal receipts."""
     if not isinstance(probes, list) or not probes:
-        if placed_required:
-            problems.append("the launch receipt contains no window isolation probes")
+        problems.append("the launch receipt contains no window isolation probes")
         return False
     placed = False
     try:
@@ -308,7 +306,7 @@ def _verify_probe_samples(probes: list, pid: int | None, problems: list[str],
     except LaunchError as error:
         problems.append(str(error))
         return False
-    if placed_required and not placed:
+    if not placed:
         problems.append("the final window probe did not establish containment")
         return False
     return True
@@ -316,14 +314,22 @@ def _verify_probe_samples(probes: list, pid: int | None, problems: list[str],
 
 def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
                           pid: int | None, problems: list[str], *,
-                          require_observed: bool, require_placed: bool,
+                          require_observed: bool,
                           config_sha256: str | None = None) -> None:
     """Shared launch-receipt validation across GL capture and Metal live."""
     if launch.get("request_sha256") != request_sha256:
         problems.append("the launch receipt is not bound to request.json")
     if config_sha256 is not None and launch.get("config_sha256") != config_sha256:
         problems.append("the launch receipt is not bound to metal-live-config.json")
-    if pid is not None and launch.get("pid") != pid:
+    launch_pid = _pos_int(launch.get("pid"))
+    if launch_pid is None:
+        problems.append("the launch receipt has no positive process identity")
+    observed_pid = _pos_int(pid)
+    if require_observed and observed_pid is None:
+        problems.append("the observation has no positive process identity")
+    elif pid is not None and observed_pid is None:
+        problems.append("the observed process identity is not positive")
+    elif launch_pid is not None and observed_pid is not None and launch_pid != observed_pid:
         problems.append("the launch receipt pid disagrees with the observed process")
     roles = ["executable", "library"] + (["observer"] if "observer" in request else [])
     if any(launch.get(role) != request.get(role) for role in roles):
@@ -346,10 +352,12 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
     settings = launch.get("settings")
     if not isinstance(settings, dict) or settings.get("restored") is not True:
         problems.append("settings restoration was not verified")
-    if require_placed and launch.get("isolated") is not True:
+    if launch.get("isolated") is not True:
         problems.append("window placement/isolation was not established")
-    _verify_probe_samples(launch.get("window_probes") or [], pid, problems,
-                          placed_required=require_placed)
+    if launch_pid is not None:
+        _verify_probe_samples(launch.get("window_probes") or [], launch_pid, problems)
+    else:
+        problems.append("the window placement cannot be bound without a launch pid")
 
 
 def _settle(directory: Path, game, settings: Path, before: bytes | None, receipt: dict,
@@ -694,7 +702,7 @@ def evaluate_metal_observation(prepared: dict, launch: dict,
     verify_launch_receipt(
         launch, prepared,
         request_sha256 if request_sha256 is not None else launch.get("request_sha256", ""),
-        pid, integrity, require_observed=False, require_placed=True,
+        pid, integrity, require_observed=False,
         config_sha256=config_sha256 if config_sha256 is not None else launch.get("config_sha256"))
     summary: dict = {}
     diagnostics: list[str] = []

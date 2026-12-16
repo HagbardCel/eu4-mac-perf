@@ -21,6 +21,38 @@ from tools.evidence import root, sha256_bytes, sha256_file
 from tools.replay import executable, replay  # executable re-exported for tests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+DEPTH_DESCRIPTOR_ADDRESS = 0x7FFFE0001200
+OBJECT_ADDRESS = 0x7F0000001000
+_descriptor = bytearray(0x28)
+_descriptor[0x00] = 1
+_descriptor[0x04:0x08] = (1).to_bytes(4, "little")
+_descriptor[0x08:0x0C] = (3).to_bytes(4, "little")
+_descriptor[0x0C] = 1
+_descriptor[0x10:0x14] = (0xFF).to_bytes(4, "little")
+_descriptor[0x14:0x18] = (0x0F).to_bytes(4, "little")
+_descriptor[0x18:0x1C] = (1).to_bytes(4, "little")
+_descriptor[0x1C:0x20] = (7).to_bytes(4, "little")
+_descriptor[0x20:0x24] = (3).to_bytes(4, "little")
+_descriptor[0x24:0x28] = (5).to_bytes(4, "little")
+DEPTH_DESCRIPTOR = bytes(_descriptor)
+
+
+def depth_effect(descriptor: bytes) -> bytes:
+    """The verified original effect for one descriptor, as the CPU contract."""
+    effect = bytearray(0x4C)
+    effect[0x24:0x4C] = descriptor
+    effect[0x00] = descriptor[0x00]
+    effect[0x01] = 1 if int.from_bytes(descriptor[0x04:0x08], "little") == 1 else 0
+    effect[0x04:0x08] = (0x200 + int.from_bytes(descriptor[0x08:0x0C], "little")).to_bytes(4, "little")
+    effect[0x08] = descriptor[0x0C]
+    effect[0x0C:0x10] = descriptor[0x10:0x14]
+    effect[0x10:0x14] = descriptor[0x14:0x18]
+    effect[0x14:0x18] = (0x200 + int.from_bytes(descriptor[0x24:0x28], "little")).to_bytes(4, "little")
+    for target, source in ((0x18, 0x18), (0x1C, 0x1C), (0x20, 0x20)):
+        op = int.from_bytes(descriptor[source:source + 4], "little")
+        table = (0, 1, 0x8507, 0x8508, 0x150A, 0x1E02, 0x1E03)
+        effect[target:target + 4] = (table[op - 1] if 1 <= op <= 7 else 0x1E00).to_bytes(4, "little")
+    return bytes(effect)
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 TINY_GL_EXPECTED_BGRA = bytes([255, 255, 0, 255]) * 16
 
@@ -632,6 +664,46 @@ def set_constant_experiment() -> dict:
         "regions": request["regions"],
         "registers": {name: request["registers"][name]
                       for name in ("RDI", "RSI", "RCX", "R9")}}
+
+
+def clean_metal_report(**overrides) -> dict:
+    """One identity-bindable native Metal report fixture shared by live and trace tests."""
+    status = overrides.get("status", "stopped")
+    boundary = overrides.get("boundary", "_GfxBuildAndAddVertexShader")
+    boundary_rva = overrides.get("boundary_rva", "0x15eb352")
+    events = [
+        {"kind": "shim_installed", "symbol": "eu4_metal_live", "rva": 0},
+        {"kind": "window_created", "symbol": "_SDL_CreateWindow", "rva": 0x12cadf0},
+        {"kind": "handoff_ok", "symbol": "_GfxInit", "rva": 0x15e8ea0},
+        {"kind": "init_success", "symbol": "_GfxInit", "rva": 0x15e8ea0}]
+    if status == "stopped":
+        events.append({"kind": "expected_unsupported_engine_boundary",
+            "symbol": boundary,
+            "rva": int(boundary_rva, 16) if isinstance(boundary_rva, str) else 0})
+    elif status == "shutdown":
+        events.extend([
+            {"kind": "shutdown_entered", "symbol": "_GfxShutdown", "rva": 0x15ea42c},
+            {"kind": "shutdown_completed", "symbol": "_GfxShutdown", "rva": 0x15ea42c}])
+    document = {
+        "schema": "eu4-metal-live-report/v1", "pid": 51515,
+        "executable_identity_verified": True, "status": status,
+        "init_attempted": True, "init_succeeded": True, "handoff_verified": True,
+        "context_active": True, "shutdown_entered": False,
+        "shutdown_completed": False, "phase": "after_init",
+        "boundary_kind": "expected_unsupported_engine_boundary",
+        "boundary_disposition": "expected_unsupported_engine_boundary",
+        "boundary": boundary, "boundary_rva": boundary_rva,
+        "gl_trap_count": 0, "prohibited_gl_count": 0,
+        "invariant_failure_count": 0, "premature_stop_count": 0,
+        "terminal_failure": False, "events": events}
+    document.update(overrides)
+    return document
+
+
+def restoration_document(ok: bool = True, *, primary: bool = True,
+                         alternate: bool = True) -> str:
+    return json.dumps({"restored": ok, "primary": {"restored": primary},
+                       "alternate": {"restored": alternate}})
 
 
 def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,

@@ -124,50 +124,46 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
   await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
     mode: 'gl', memory: 'not-json' }), /array of strings/)
 
-  await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
-    rva: '0x15e9d61', mode: 'gl',
-    memory: JSON.stringify(['description=rsi:0:40']),
-    registers: JSON.stringify(['rdi', 'rsi', 'rax']) })
-  const original = routing.spawned.at(-1)
-  const originalOperator = JSON.parse(original.argv[original.argv.indexOf('--operator') + 1])
-  assert.equal(originalOperator.candidate, undefined)
-  assert.deepEqual(original.argv.slice(6), [
-    '--operator', JSON.stringify({ ...traceBase, candidate: undefined }),
-    '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61', '--mode', 'gl',
-    '--observe-register', 'rdi', '--observe-register', 'rsi',
-    '--observe-register', 'rax', '--observe-memory', 'description=rsi:0:40'])
-
-  await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
-    rva: '0x15e9d61', mode: 'gl-live',
-    replacement: 'eu4_gl_live_create_depth_stencil_state', registers: ['rsi', 'rax'],
-    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'], invocation: 1, count: 1 })
-  const spawn = routing.spawned.at(-1)
-  assert.equal(spawn.cwd, INFRA)
-  assert.deepEqual(spawn.argv.slice(0, 6),
-    [PYTHON, '-E', '-s', '-B', '-m', 'tools.trace'])
-  assert.deepEqual(spawn.argv.slice(6), [
-    '--operator', JSON.stringify({ ...traceBase, candidate: live.candidateGl,
-      candidateRole: 'gl' }),
-    '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61', '--mode', 'gl-live',
-    '--replacement-symbol', 'eu4_gl_live_create_depth_stencil_state',
-    '--observe-register', 'rsi', '--observe-register', 'rax',
-    '--observe-memory', 'description=rsi:0:40', '--observe-memory', 'object@exit=rax:0:76',
-    '--invocation', '1', '--count', '1'])
+  const association = path.join(routing.evidence, 'research', 'association')
+  fs.mkdirSync(association, { recursive: true })
+  const base = ['--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61']
+  const observe = (registers, memory) => [
+    ...registers.flatMap(register => ['--observe-register', register]),
+    ...memory.flatMap(selector => ['--observe-memory', selector])]
+  const cases = [
+    { input: { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl',
+        memory: JSON.stringify(['description=rsi:0:40']),
+        registers: JSON.stringify(['rdi', 'rsi', 'rax']) },
+      operator: { ...traceBase, candidate: undefined },
+      args: [...base, '--mode', 'gl',
+        ...observe(['rdi', 'rsi', 'rax'], ['description=rsi:0:40'])] },
+    { input: { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl-live',
+        replacement: 'eu4_gl_live_create_depth_stencil_state', registers: ['rsi', 'rax'],
+        memory: ['description=rsi:0:40', 'object@exit=rax:0:76'], invocation: 1, count: 1 },
+      operator: { ...traceBase, candidate: live.candidateGl, candidateRole: 'gl' },
+      args: [...base, '--mode', 'gl-live', '--replacement-symbol',
+        'eu4_gl_live_create_depth_stencil_state',
+        ...observe(['rsi', 'rax'], ['description=rsi:0:40', 'object@exit=rax:0:76']),
+        '--invocation', '1', '--count', '1'] },
+    { input: { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'metal-live',
+        replacement: 'eu4_metal_live_create_depth_stencil_state', registers: ['rsi', 'rax'],
+        memory: ['description=rsi:0:40', 'object@exit=rax:0:76'],
+        prepared_association: 'evidence:association' },
+      operator: { ...traceBase, candidate: capture.candidate, candidateRole: 'metal' },
+      args: [...base, '--mode', 'metal-live', '--replacement-symbol',
+        'eu4_metal_live_create_depth_stencil_state',
+        ...observe(['rsi', 'rax'], ['description=rsi:0:40', 'object@exit=rax:0:76']),
+        '--prepared-association', association] },
+  ]
+  for (const { input, operator, args } of cases) {
+    await routing.execute('eu4_trace', input)
+    const spawn = routing.spawned.at(-1)
+    assert.equal(spawn.cwd, INFRA)
+    assert.deepEqual(spawn.argv.slice(0, 6),
+      [PYTHON, '-E', '-s', '-B', '-m', 'tools.trace'])
+    assert.deepEqual(spawn.argv.slice(6), ['--operator', JSON.stringify(operator), ...args])
+  }
   assert.equal(routing.confined.length, 0)
-
-  await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
-    rva: '0x15e9d61', mode: 'metal-live',
-    replacement: 'eu4_metal_live_create_depth_stencil_state', registers: ['rsi', 'rax'],
-    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'] })
-  const metal = routing.spawned.at(-1)
-  assert.deepEqual(metal.argv.slice(6), [
-    '--operator', JSON.stringify({ ...traceBase, candidate: capture.candidate,
-      candidateRole: 'metal' }),
-    '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61',
-    '--mode', 'metal-live',
-    '--replacement-symbol', 'eu4_metal_live_create_depth_stencil_state',
-    '--observe-register', 'rsi', '--observe-register', 'rax',
-    '--observe-memory', 'description=rsi:0:40', '--observe-memory', 'object@exit=rax:0:76'])
 })
 
 test('eu4_trace refuses a Metal observation without the authorized candidate', async t => {
@@ -705,22 +701,4 @@ test('deadline and operator cancellation close admission through one settlement'
     assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'reject')
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
   }
-})
-
-test('eu4_trace exposes the prepared association for the Metal setter', async t => {
-  const capture = captureFixture({ exe: ['/original', 'exe-sha'],
-    placement: ['/p', 'p'], isolate: ['/i', 'i'], window_probe: ['/w', 'w'] },
-  binding('/candidate/.build/metal.dylib'))
-  const routing = toolHarness(t, { live: { capture } })
-  const association = path.join(routing.evidence, 'research', 'association')
-  fs.mkdirSync(association, { recursive: true })
-  await routing.execute('eu4_trace', {
-    function: '_GfxSetVertexBuffers', rva: '0x15ebf41', mode: 'metal-live',
-    replacement: 'eu4_metal_live_set_vertex_buffers',
-    prepared_association: 'evidence:association',
-    memory: ['handle=rdi:0:8'] })
-  const argv = routing.spawned.at(-1).argv
-  const index = argv.indexOf('--prepared-association')
-  assert.ok(index > 0)
-  assert.equal(argv[index + 1], association)
 })

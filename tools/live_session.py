@@ -35,6 +35,14 @@ def restoration_uncertain(session: dict | None) -> bool:
     return isinstance(session, dict) and session.get("restored") is not True
 
 
+def failure_settlement(session: dict | None, launch_possible: bool
+                       ) -> tuple[bool, str, bool]:
+    """Shared pre/post-launch failure decision: preserve recovery, outcome, uncertain."""
+    uncertain = restoration_uncertain(session)
+    return (launch_possible or uncertain,
+            "unsettled" if launch_possible else "not_started", uncertain)
+
+
 def budget(deadline: float, limit: float) -> tuple[float, float]:
     """The remaining experiment seconds and its absolute monotonic deadline.
 

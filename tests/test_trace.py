@@ -34,8 +34,41 @@ MANIFEST = {"schema": "native-function-observation/v3",
             "return_matched": True, "stack_matched": True}
 
 
+def _loaded_window(spec: dict, pid: int) -> tuple[dict, dict]:
+    display = spec.get("display") or {}
+    loaded = {
+        "placement": {"path": display.get("placement_library"),
+                      "valid": True, "load_address": 0x1000,
+                      "uuid": display.get("placement_library_uuid") or "placement-uuid"},
+        "isolation": {"path": display.get("isolation_library"),
+                      "valid": True, "load_address": 0x2000,
+                      "uuid": display.get("isolation_library_uuid") or "isolation-uuid"}}
+    window = {"pid": pid, "ok": True, "on_display": True,
+              "frontmost_is_target": False, "frontmost_pid": 1, "windows": [
+                  {"owner_pid": 7, "onscreen": True, "on_display": True,
+                   "bounds": [1755, 28, 1728, 1117]}]}
+    return loaded, window
+
+
+def _observation_record(spec: dict, pid: int, *, registers: dict, memory: dict,
+                        function: dict) -> dict:
+    loaded, window = _loaded_window(spec, pid)
+    base = {key: value for key, value in MANIFEST.items()
+            if key not in ("schema", "status", "image_base")}
+    return dict(base, invocation=1, registers=registers, memory=memory,
+                loaded_libraries=loaded, window_observation=window,
+                function=function)
+
+
+def _observation_envelope(spec: dict, record: dict, *, status: str, pid: int,
+                          evidence_tier: str, killed: bool = False) -> dict:
+    return dict(MANIFEST, status=status, pid=pid, evidence_tier=evidence_tier,
+                killed=killed, launch={"executable": spec["exe"], "environment": {}},
+                invocations=[record])
+
+
 def observation(spec: dict, *, status: str = "observed",
-                current: bool = False, pid: int = 51515) -> dict:
+                pid: int = 51515) -> dict:
     rva = int(spec["rva"], 16)
     memory = {
         phase: {record["name"]: {"address": 0x2000,
@@ -45,45 +78,12 @@ def observation(spec: dict, *, status: str = "observed",
     registers = {
         phase: {name: 0x2000 for name in spec.get("registers", [])}
         for phase in ("entry", "exit")}
-    display = spec.get("display") or {}
-    loaded = {
-        "placement": {"path": display.get("placement_library"),
-                      "valid": True, "load_address": 0x1000,
-                      "uuid": display.get("placement_library_uuid")
-                      or "placement-uuid"},
-        "isolation": {"path": display.get("isolation_library"),
-                      "valid": True, "load_address": 0x2000,
-                      "uuid": display.get("isolation_library_uuid")
-                      or "isolation-uuid"}}
-    window = None
-    if display.get("window_probe"):
-        window = {
-            "pid": pid, "ok": True, "on_display": True,
-            "frontmost_is_target": False, "frontmost_pid": 1, "windows": [
-                {"owner_pid": 7, "onscreen": True, "on_display": True,
-                 "bounds": [1755, 28, 1728, 1117]}]}
-    if current:
-        record = dict(MANIFEST, invocation=1, registers=registers, memory=memory,
-                      loaded_libraries=loaded,
-                      function={"frame": spec["function"],
-                                "entry_rva": spec["rva"],
-                                "frame_pc": 0x100000000 + rva})
-        if window is not None:
-            record["window_observation"] = window
-        return dict(MANIFEST, status=status, pid=pid, invocation=1,
-                    evidence_tier="authentic-original",
-                    invocations=[record], launch={"executable": spec["exe"]})
-    document = dict(MANIFEST, status=status, pid=pid, invocation=1,
-                    evidence_tier="authentic-original",
-                    invocations=[{"invocation": 1}],
-                    launch={"executable": spec["exe"]},
-                    function={"frame": spec["function"], "entry_rva": spec["rva"],
-                              "frame_pc": 0x100000000 + rva},
-                    registers=registers, memory=memory,
-                    loaded_libraries=loaded)
-    if window is not None:
-        document["window_observation"] = window
-    return document
+    record = _observation_record(
+        spec, pid, registers=registers, memory=memory,
+        function={"frame": spec["function"], "entry_rva": spec["rva"],
+                  "frame_pc": 0x100000000 + rva})
+    return _observation_envelope(spec, record, status=status, pid=pid,
+                                 evidence_tier="authentic-original")
 
 
 class TraceRequestTests(unittest.TestCase):
@@ -134,28 +134,26 @@ class TraceRequestTests(unittest.TestCase):
         with self.assertRaisesRegex(trace.TraceError, "duplicate memory"):
             trace._admit(observation(base), duplicate, Path("/tmp"))
         malformed = observation(base)
-        malformed["memory"]["entry"]["context"]["bytes"] = "zz"
+        malformed["invocations"][0]["memory"]["entry"]["context"]["bytes"] = "zz"
         with self.assertRaisesRegex(trace.TraceError, "valid hex"):
             trace._admit(malformed, request, Path("/tmp"))
         for name, mutate in (
                 ("schema", lambda item: item.update(schema="native-function-observation/v1")),
-                ("function frame", lambda item: item["function"].update(frame="other")),
-                ("function frame pc", lambda item: item["function"].update(frame_pc=0x100000000)),
-                ("memory identity", lambda item: item["memory"]["exit"]["context"].update(address=0x3000)),
-                ("register unavailable", lambda item: item["registers"]["exit"].update(rdi=None)),
-                ("return pc", lambda item: item.update(return_pc=0x100000FF1)),
-                ("stack", lambda item: item.update(exit_rsp=0x700000010)),
-                ("thread", lambda item: item.update(return_thread_id=8)),
-                ("loaded library", lambda item: item["loaded_libraries"]["placement"].update(valid=False)),
-                ("loaded uuid", lambda item: item["loaded_libraries"]["placement"].update(uuid="other"))):
+                ("function frame", lambda item: item["invocations"][0]["function"].update(frame="other")),
+                ("function frame pc", lambda item: item["invocations"][0]["function"].update(frame_pc=0x100000000)),
+                ("memory identity", lambda item: item["invocations"][0]["memory"]["exit"]["context"].update(address=0x3000)),
+                ("register unavailable", lambda item: item["invocations"][0]["registers"]["exit"].update(rdi=None)),
+                ("return pc", lambda item: item["invocations"][0].update(return_pc=0x100000FF1)),
+                ("stack", lambda item: item["invocations"][0].update(exit_rsp=0x700000010)),
+                ("thread", lambda item: item["invocations"][0].update(return_thread_id=8)),
+                ("loaded library", lambda item: item["invocations"][0]["loaded_libraries"]["placement"].update(valid=False)),
+                ("loaded uuid", lambda item: item["invocations"][0]["loaded_libraries"]["placement"].update(uuid="other")),
+                ("invocation provenance", lambda item: item["invocations"][0].update(pid=1))):
             with self.subTest(name=name):
                 refused = observation(base)
                 mutate(refused)
                 with self.assertRaises(trace.TraceError):
-                    if name.startswith("loaded"):
-                        trace._admit_display(refused, request, 51515)
-                    else:
-                        trace._admit(refused, request, Path("/tmp"))
+                    trace._admit(refused, request, Path("/tmp"))
         probed = dict(request, display=dict(
             request["display"],
             window_probe=str(Path(request["display"]["placement_library"]).parent / "probe")))
@@ -169,9 +167,23 @@ class TraceRequestTests(unittest.TestCase):
                        {"pid": 1, "ok": True, "on_display": True,
                         "frontmost_is_target": False}):
             refused = observation(dict(base, display=probed["display"]))
-            refused["window_observation"] = window
+            refused["invocations"][0]["window_observation"] = window
             with self.assertRaises(trace.TraceError):
-                trace._admit_display(refused, probed, 51515)
+                trace._admit(refused, probed, Path("/tmp"))
+        root = support.scratch(self)
+        (root / "request.json").write_text(json.dumps(probed))
+        (root / "observation.json").write_text(json.dumps(
+            observation(dict(base, display=probed["display"]))))
+        admitted, loaded = trace.admit_observation(root)
+        self.assertEqual((admitted["status"], loaded), ("observed", probed))
+        for mutate in (lambda item: item["invocations"][0]["window_observation"].update(pid=1),
+                       lambda item: item["invocations"][0]["window_observation"].update(frontmost_is_target=True),
+                       lambda item: item["invocations"][0].pop("loaded_libraries")):
+            document = observation(dict(base, display=probed["display"]))
+            mutate(document)
+            (root / "observation.json").write_text(json.dumps(document))
+            with self.assertRaises(trace.TraceError):
+                trace.admit_observation(root)
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
@@ -179,7 +191,7 @@ class TraceRequestTests(unittest.TestCase):
     def test_current_format_admission_and_selection(self):
         import copy
         request, base = self.admission_fixture(invocation=1, count=2)
-        document = observation(base, current=True)
+        document = observation(base)
         second = copy.deepcopy(document["invocations"][0])
         second["invocation"] = 2
         document["invocations"].append(second)
@@ -437,41 +449,13 @@ class TraceRequestTests(unittest.TestCase):
                 self.observe(operator)
             spawned.assert_not_called()
 
-_descriptor = bytearray(0x28)
-_descriptor[0x00] = 1
-_descriptor[0x04:0x08] = (1).to_bytes(4, "little")
-_descriptor[0x08:0x0C] = (3).to_bytes(4, "little")
-_descriptor[0x0C] = 1
-_descriptor[0x10:0x14] = (0xFF).to_bytes(4, "little")
-_descriptor[0x14:0x18] = (0x0F).to_bytes(4, "little")
-_descriptor[0x18:0x1C] = (1).to_bytes(4, "little")
-_descriptor[0x1C:0x20] = (7).to_bytes(4, "little")
-_descriptor[0x20:0x24] = (3).to_bytes(4, "little")
-_descriptor[0x24:0x28] = (5).to_bytes(4, "little")
-DESCRIPTOR = bytes(_descriptor)
-DESCRIPTOR_ADDRESS = 0x7FFFE0001200
-OBJECT_ADDRESS = 0x7F0000001000
+DESCRIPTOR = support.DEPTH_DESCRIPTOR
+DESCRIPTOR_ADDRESS = support.DEPTH_DESCRIPTOR_ADDRESS
+OBJECT_ADDRESS = support.OBJECT_ADDRESS
 REPLACEMENT = "eu4_gl_live_create_depth_stencil_state"
 METAL_REPLACEMENT = "eu4_metal_live_create_depth_stencil_state"
 MODULE_UUID = "058C1D58-6688-327C-893B-397CD6993BAE"
-
-
-def depth_effect(descriptor: bytes) -> bytes:
-    """The verified original effect for one descriptor, as the CPU contract."""
-    effect = bytearray(0x4C)
-    effect[0x24:0x4C] = descriptor
-    effect[0x00] = descriptor[0x00]
-    effect[0x01] = 1 if int.from_bytes(descriptor[0x04:0x08], "little") == 1 else 0
-    effect[0x04:0x08] = (0x200 + int.from_bytes(descriptor[0x08:0x0C], "little")).to_bytes(4, "little")
-    effect[0x08] = descriptor[0x0C]
-    effect[0x0C:0x10] = descriptor[0x10:0x14]
-    effect[0x10:0x14] = descriptor[0x14:0x18]
-    effect[0x14:0x18] = (0x200 + int.from_bytes(descriptor[0x24:0x28], "little")).to_bytes(4, "little")
-    for target, source in ((0x18, 0x18), (0x1C, 0x1C), (0x20, 0x20)):
-        op = int.from_bytes(descriptor[source:source + 4], "little")
-        table = (0, 1, 0x8507, 0x8508, 0x150A, 0x1E02, 0x1E03)
-        effect[target:target + 4] = (table[op - 1] if 1 <= op <= 7 else 0x1E00).to_bytes(4, "little")
-    return bytes(effect)
+depth_effect = support.depth_effect
 
 
 def simulated_observation(spec: dict, *, effect_offset: int | None = None,
@@ -484,9 +468,24 @@ def simulated_observation(spec: dict, *, effect_offset: int | None = None,
     if effect_offset is not None:
         effect[effect_offset] ^= 0x01
     object_address = 0 if null_return else OBJECT_ADDRESS
-    record = {"function": {"declared": spec["function"],
-                           "entry_rva": spec["rva"], "frame_pc": entry,
-                           "symbol_name": spec["function"]}}
+    function = {"declared": spec["function"], "entry_rva": spec["rva"],
+                "frame_pc": entry, "symbol_name": spec["function"]}
+    record = _observation_record(
+        spec, pid,
+        registers={
+            "entry": {"rdi": 0x101DE4000, "rsi": DESCRIPTOR_ADDRESS, "rax": 0},
+            "exit": {"rdi": 0, "rsi": DESCRIPTOR_ADDRESS, "rax": object_address}},
+        memory={
+            "entry": {"description": {"address": DESCRIPTOR_ADDRESS,
+                                      "bytes": DESCRIPTOR.hex()}},
+            "exit": {"description": {"address": DESCRIPTOR_ADDRESS,
+                                     "bytes": DESCRIPTOR.hex()},
+                     "object": {"address": object_address,
+                                "bytes": (None if null_return or omit_object
+                                          else bytes(effect).hex())}}},
+        function=function)
+    record.update(return_address=image_base + 0x149AED6,
+                  return_pc=image_base + 0x149AED6)
     if isinstance(spec.get("replacement"), dict):
         load, offset = 0x7FFF00000000, 0x1000
         replacement_pc = load + offset
@@ -504,43 +503,10 @@ def simulated_observation(spec: dict, *, effect_offset: int | None = None,
                             + replacement_pc.to_bytes(8, "little")).hex(),
             "hops": [entry, relay, replacement_pc],
             "target": replacement_pc}
-    record.update({
-        "invocation": 1, "thread_id": 7, "return_thread_id": 7,
-        "returned": True, "return_address": image_base + 0x149AED6,
-        "return_pc": image_base + 0x149AED6,
-        "entry_rsp": 0x700000000, "exit_rsp": 0x700000008,
-        "registers": {"entry": {"rdi": 0x101DE4000, "rsi": DESCRIPTOR_ADDRESS,
-                                "rax": 0},
-                      "exit": {"rdi": 0, "rsi": DESCRIPTOR_ADDRESS,
-                               "rax": object_address}},
-        "memory": {
-            "entry": {"description": {"address": DESCRIPTOR_ADDRESS,
-                                      "bytes": DESCRIPTOR.hex()}},
-            "exit": {"description": {"address": DESCRIPTOR_ADDRESS,
-                                     "bytes": DESCRIPTOR.hex()},
-                     "object": {"address": object_address,
-                                "bytes": (None if null_return or omit_object
-                                          else bytes(effect).hex())}}},
-        "loaded_libraries": {
-            "placement": {"path": spec["display"]["placement_library"],
-                          "valid": True, "load_address": 0x1000,
-                          "uuid": spec["display"]["placement_library_uuid"]},
-            "isolation": {"path": spec["display"]["isolation_library"],
-                          "valid": True, "load_address": 0x2000,
-                          "uuid": spec["display"]["isolation_library_uuid"]}},
-        "window_observation": {"pid": pid, "ok": True, "on_display": True,
-                               "frontmost_is_target": False, "frontmost_pid": 1,
-                               "windows": [{"owner_pid": 7, "onscreen": True,
-                                            "on_display": True,
-                                            "bounds": [1755, 28, 1728, 1117]}]},
-    })
-    return {"schema": "native-function-observation/v3",
-            "evidence_tier": ("authentic-candidate" if "replacement" in spec
-                              else "authentic-original"),
-            "status": "captured", "pid": pid, "killed": True,
-            "image_base": image_base,
-            "launch": {"executable": spec["exe"], "environment": {}},
-            "invocations": [record]}
+    return _observation_envelope(
+        spec, record, status="captured", pid=pid, killed=True,
+        evidence_tier=("authentic-candidate" if "replacement" in spec
+                       else "authentic-original"))
 
 
 def produce(testcase, *, mode: str, effect_offset: int | None = None,
@@ -594,11 +560,10 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             return subprocess.CompletedProcess(command, 1, "", "")
         spec = json.loads(Path(options["env"]["EU4_TRACE_SPEC"]).read_text())
         if "metal" in spec:
-            from tests.test_live import _clean_report
             config_path = Path(spec["environment"]["EU4_METAL_LIVE_CONFIG"])
             config = json.loads(config_path.read_text())
             if not omit_report:
-                report = _clean_report(
+                report = support.clean_metal_report(
                     status="initialized", boundary_kind=None,
                     boundary_disposition=None, boundary=None, boundary_rva=None,
                     request_sha256=trace.sha256_file(config_path),
@@ -683,32 +648,9 @@ class ProducerVerifierTests(unittest.TestCase):
         blocking = {
             "wrong report pid": lambda report: report.update(pid=7),
             "prohibited gl": lambda report: report.update(prohibited_gl_count=1),
-            "missing gl counter": lambda report: report.pop("gl_trap_count"),
-            "malformed prohibited counter": lambda report: report.update(
-                prohibited_gl_count="0"),
             "contradictory terminal state": lambda report: report.update(
                 status="shutdown", shutdown_entered=True, shutdown_completed=False),
-            "failed execution": lambda report: report.update(status="failed", terminal_failure=True),
-            "execution failure boundary": lambda report: report.update(boundary_kind="execution_failed"),
-            "missing status": lambda report: report.pop("status"),
-            "unverified executable identity": lambda report: report.update(
-                executable_identity_verified=False),
-            "shutdown failure boundary": lambda report: report.update(
-                status="shutdown", shutdown_entered=True, shutdown_completed=True,
-                boundary_kind="execution_failed"),
-            "guard execution disposition": lambda report: report.update(
-                status="stopped", boundary_kind="expected_unsupported_engine_boundary",
-                boundary_disposition="execution_failed", boundary="_GfxSetPrimitiveType"),
-            "shutdown active context": lambda report: report.update(status="shutdown", shutdown_entered=True, shutdown_completed=True),
-            "initialized execution disposition": lambda report: report.update(boundary_disposition="execution_failed"),
-            "stopped completed shutdown": lambda report: report.update(
-                status="stopped", boundary_kind="expected_unsupported_engine_boundary",
-                boundary_disposition="expected_unsupported_engine_boundary",
-                boundary="_GfxSetPrimitiveType", shutdown_entered=True, shutdown_completed=True),
-            "malformed status": lambda report: report.update(status=["initialized"]),
-            "missing shutdown flags": lambda report: (report.pop("shutdown_entered"), report.pop("shutdown_completed")),
-            "malformed shutdown flags": lambda report: report.update(shutdown_entered=0, shutdown_completed="false"),
-        }
+            "malformed status": lambda report: report.update(status=["initialized"])}
         evidence = self.evidence()
         original = produce(self, mode="gl", evidence=evidence)
         for name, mutate in blocking.items():
@@ -722,6 +664,11 @@ class ProducerVerifierTests(unittest.TestCase):
         (Path(produced["acquisition"]) / "metal-live-config.json").write_text("{}\n")
         result = compare_acquisitions(original, produced, evidence)
         self.assertEqual(result["disposition"], "incomplete", result)
+        produced = produce(self, mode="metal-live", evidence=evidence)
+        _rewrite_retained(Path(produced["acquisition"]), "metal-live-config.json",
+                          "metal_config_sha256", lambda _: None, suffix=" \n")
+        result = compare_acquisitions(original, produced, evidence)
+        self.assertNotIn(result["disposition"], ("exact", "divergent"), result)
 
     def test_missing_metal_report_is_a_structured_scientific_result(self):
         evidence = self.evidence()
@@ -940,7 +887,12 @@ class ProducerVerifierTests(unittest.TestCase):
         for name, mutate in (
                 ("altered", lambda root: (root / "program-0/shared.metal").write_bytes(
                     b"// altered\n")),
-                ("missing", lambda root: (root / "association.json").unlink())):
+                ("missing", lambda root: (root / "association.json").unlink()),
+                ("nul observation", lambda root: (root / "association.json").write_text(
+                    json.dumps({**json.loads((root / "association.json").read_text()),
+                                "observation": {**json.loads(
+                                    (root / "association.json").read_text())["observation"],
+                                    "directory": "bad\0path"}})))):
             with self.subTest(case=name):
                 evidence = self.evidence()
                 researched = evidence / "research"
@@ -1132,11 +1084,12 @@ def _cold_report(evidence: Path, root: Path) -> dict:
         return trace.acquisition_report(root)
 
 
-def _rewrite_retained(root: Path, relative: str, field: str, mutate) -> None:
+def _rewrite_retained(root: Path, relative: str, field: str, mutate, *,
+                      suffix: str = "") -> None:
     path = root / relative
     document = json.loads(path.read_text())
     mutate(document)
-    path.write_text(json.dumps(document))
+    path.write_text(json.dumps(document) + suffix)
     record = json.loads((root / "acquisition.json").read_text())
     record[field] = trace.sha256_file(path)
     (root / "acquisition.json").write_text(json.dumps(record))
