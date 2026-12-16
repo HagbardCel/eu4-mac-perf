@@ -442,6 +442,8 @@ The agent independently selects experiments, investigates original behavior, det
 
 Use existing tools and native DSH continuation. Do not build a parallel agent framework, scheduler, supervisor, goal controller or general orchestration system. Expose the same Python operations through the CLI and native DSH tool definitions; do not maintain separate implementations. Adopting repository policy does not change running bindings or activate permissions in an existing session; new authority takes effect only through a separately approved launch or tool revision.
 
+Routine static reverse engineering uses the canonical retrieval-first `eu4_research` / `tools.research` interface over the indexed read-only corpus (`resolve`, `search_text`, `function`, `decompile`, `callers`, `callees`); it requires neither Java nor Ghidra. Ghidra remains only for bounded emulation and exceptional new analysis, and static results are hypotheses rather than native behavioral evidence.
+
 Use Git for meaningful checkpoints and recovery. Preserve the distinction between an ordinary candidate checkpoint and an independently qualified checkpoint. Preserve cancellation and practical worker cleanup; do not claim lifecycle guarantees that have not been demonstrated.
 
 ### Standing authorization for live EU4 execution

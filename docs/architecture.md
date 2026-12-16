@@ -128,7 +128,7 @@ live equivalence.
 | Shader translation                   | Metal owns dynamic translation during authentic execution; `tools/shader_translate.py` is the current offline preparation path until replaced |
 | Evidence discovery and inspection    | `tools/evidence.py`, `tools/workload_view.py` |
 | Evidence and offline execution       | `tools/`             |
-| Static reverse engineering           | `tools/research.py`, `tools/ghidra/` |
+| Static reverse engineering           | `tools/research.py` (indexed retrieval and bounded emulation), `tools/ghidra/` |
 | Independent qualification            | Approved clean validator revision (`validation/` in that checkout); candidate copies are diagnostics |
 
 One owner per recovered semantic rule. Live execution and retained replay share
@@ -352,10 +352,13 @@ review and publication remain outside candidate execution.
 - Shared mathematical draw semantics live in `renderer/draw_semantics.h`: index decoding, signed base-vertex addition, accessed-vertex and attribute ranges, topology mapping and colour-write masks. There are no separate capture, GL, Metal and replay variants.
 - Shared helpers live with their natural functional owner. There is no `common/`, `core/`, `utils/` or `framework/` layer.
 - Ghidra is an external research dependency, not part of the rendering or
-  qualification runtime. The persistent project stays outside the repository
-  and the evidence root. `tools/research.py` is the one Python query interface
-  and `tools/ghidra/QueryProgram.java` the one Ghidra script; no renderer,
-  adapter, validator or DSH tool reimplements the query path.
+  qualification runtime. Routine static research is indexed read-only retrieval
+  from the retained corpus through `tools/research.py` and requires neither
+  Java nor Ghidra. The persistent project stays outside the repository and the
+  evidence root; `tools/ghidra/EmulateFunction.java` both supplies exact body
+  ranges for the supplementary emulation scope check and performs the bounded
+  emulation. No renderer, adapter, validator or DSH tool reimplements either
+  path.
 
 ## Incremental execution
 

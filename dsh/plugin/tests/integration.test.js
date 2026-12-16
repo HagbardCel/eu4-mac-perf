@@ -75,8 +75,9 @@ function toolHarness(t, options = {}) {
     validatorCommit: COMMIT, evidenceRoot: evidence,
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session,
     live: options.live ?? null })
-  return { root, workspace, evidence, spawned, confined, execute: (name, args) => mounted.get(name).execute(args,
-    { agent: {}, signal: new AbortController().signal }) }
+  return { root, workspace, evidence, spawned, confined, mounted,
+    execute: (name, args) => mounted.get(name).execute(args,
+      { agent: {}, signal: new AbortController().signal }) }
 }
 
 const COMPARE = { reference: 'evidence/ref.bgra', actual: '.build/result.bgra', width: 16,
@@ -258,8 +259,9 @@ test('scientific tools route to their execution roots with confinement', async t
   fs.symlinkSync(routing.evidence, p('external'))
   fs.symlinkSync(p('missing'), p('dangling'))
   for (const [name, args, module, cwd, expected] of [
-    ['eu4_research', { operation: 'decompile', target: 'f', offset: 1, limit: 2, timeout: 3, out: 'out/r' },
-      'tools.research', routing.workspace, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
+    ['eu4_research', { operation: 'search_text', target: 'glBindTexture', offset: 1,
+      limit: 2, out: 'out/r' }, 'tools.research', routing.workspace,
+      ['search_text', 'glBindTexture', '--offset', '1', '--limit', '2', '--out', p('out/r')]],
     ['eu4_replay', { backend: 'metal', input: 'in', out: '.build/out', program: '.build/prog',
       observations: ['5:0', '6:3', '281:5'], timeout: 4 },
       'tools.replay', routing.workspace, ['--backend', 'metal', '--input', p('in'), '--out', p('.build/out'),
@@ -364,6 +366,28 @@ test('scientific tools route to their execution roots with confinement', async t
   assert.deepEqual([harness.spawned[0].env.PATH, harness.spawned[0].env.HOME,
     harness.spawned[0].env.TMPDIR], ['/usr/bin:/bin', harness.root, harness.root])
   assert.deepEqual(result, { verdict: 'pass', report: '/reports/q.json' })
+})
+
+test('eu4_research advertises indexed retrieval and binds the corpus', async t => {
+  const harness = toolHarness(t, { stdout: '{"status":"present"}' })
+  setEnv(t, 'EU4_RESEARCH_CORPUS', '/retained/static-corpus')
+  const definition = harness.mounted.get('eu4_research')
+  assert.deepEqual(definition.parameters.operation.enum,
+    ['resolve', 'search_text', 'function', 'decompile', 'callers', 'callees'])
+  assert.match(definition.description, /partial-name.*indexed read-only corpus/)
+  assert.match(definition.description, /no Ghidra launch/)
+  await harness.execute('eu4_research', { operation: 'function', target: '0x15ec36a' })
+  let spawn = harness.spawned.at(-1)
+  assert.deepEqual(spawn.argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', 'tools.research'])
+  assert.deepEqual(spawn.argv.slice(6), ['function', '0x15ec36a'])
+  assert.equal(spawn.env.EU4_RESEARCH_CORPUS, '/retained/static-corpus')
+  assert.equal(harness.confined.length, 1)
+  await harness.execute('eu4_research', { operation: 'callers', target: '_GfxSetConstantBuffer',
+    offset: 30, limit: 30 })
+  spawn = harness.spawned.at(-1)
+  assert.deepEqual(spawn.argv.slice(6),
+    ['callers', '_GfxSetConstantBuffer', '--offset', '30', '--limit', '30'])
+  assert.equal(harness.confined.length, 2)
 })
 
 test('scientific results survive disagreement but not malformed execution', { timeout: 10_000 }, async t => {

@@ -31,6 +31,13 @@ def root() -> Path:
     return Path(os.environ.get("EU4_EVIDENCE_ROOT", DEFAULT_ROOT)).expanduser().resolve()
 
 
+def research_corpus() -> Path:
+    """Canonical resolution of the external static research corpus."""
+    path = Path(os.environ.get("EU4_RESEARCH_CORPUS", str(root() / "original" / "static-research"))).expanduser()
+    if not path.is_absolute(): raise EvidenceError("EU4_RESEARCH_CORPUS must be an absolute path")
+    return path.resolve()
+
+
 def diagnostic_root() -> Path:
     """The one agent-readable diagnostic reference class."""
     return root() / DIAGNOSTIC_TREE
@@ -269,9 +276,13 @@ def admit_output(path: Path | str) -> Path:
     """
     resolved = Path(path).expanduser().resolve()
     evidence = root()
-    for name in PROTECTED_TREES:
-        protected = (evidence / name).resolve()
-        if resolved == protected or protected in resolved.parents:
+    for protected in (*((evidence / name).resolve() for name in PROTECTED_TREES),
+                      research_corpus()):
+        try:
+            same = any(ancestor.exists() and ancestor.samefile(protected) for ancestor in (resolved, *resolved.parents))
+        except OSError:
+            same = False
+        if resolved == protected or protected in resolved.parents or same:
             raise EvidenceError(
                 f"output {resolved} is inside protected evidence {protected}")
     if resolved.exists():

@@ -29,6 +29,12 @@ class LauncherPathTests(unittest.TestCase):
                             (root, {temp}), (trusted / "inside", {trusted}), (link, {temp})):
             with self.subTest(path=str(path)), self.assertRaises(SystemExit):
                 LAUNCHER.protect(path, candidate, roots, overlap=True)
+        with mock.patch.dict(LAUNCHER.ENV, {"EU4_RESEARCH_CORPUS": str(trusted)}):
+            self.assertEqual(LAUNCHER.research_corpus(), trusted)
+        for configured in ("", "relative", str(root / "missing")):
+            with mock.patch.dict(LAUNCHER.ENV, {"EU4_RESEARCH_CORPUS": configured}):
+                with self.assertRaises(SystemExit):
+                    LAUNCHER.research_corpus()
 
     def test_live_capture_mode_binding(self):
         root = support.scratch(self).resolve()
@@ -38,6 +44,7 @@ class LauncherPathTests(unittest.TestCase):
             paths[k].mkdir()
         for k in ("dsh", "exe", "lib", "place", "iso", "probe"):
             paths[k].write_bytes(k.encode())
+        corpus = paths["evidence"] / "original/static-research"
         target = root / "pinned.json"
         target.write_text(json.dumps({"sha256": sha256_file(paths["exe"]),
             "text_rva": {"start": "0x0", "end": "0x100000000"}}))
@@ -57,7 +64,7 @@ class LauncherPathTests(unittest.TestCase):
         def run_cli(argv):
             last.clear()
             resolved = {**paths, "git_dir": str(paths["git_dir"]), "git_common": root,
-                        "profile": paths["home"] / "profiles/eu4"}
+                        "profile": paths["home"] / "profiles/eu4", "research_corpus": corpus}
             trusted = {"qualification_tmp": paths["tmp"], "home": paths["home"], "path": "/usr/bin:/bin", "dsh": paths["dsh"]}
             output = io.StringIO()
             with (mock.patch.multiple(LAUNCHER,
@@ -97,8 +104,8 @@ class LauncherPathTests(unittest.TestCase):
             offline_output = last["stdout"]
         self.assertEqual(live["live"]["capture"]["mode"], "gl")
         self.assertEqual(last["argv"], [str(paths["dsh"]), "--profile", "eu4", "--port", "0"])
-        self.assertEqual([last["env"][key] for key in ("DSH_HOME", "EU4_EVIDENCE_ROOT")],
-                         [str(paths["home"]), str(paths["evidence"])])
+        self.assertEqual([last["env"][k] for k in ("DSH_HOME", "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS")],
+                         [str(paths["home"]), str(paths["evidence"]), str(corpus)])
         for bindings, minutes, mode, output in (
                 (live, 30, "live-enabled", live_output),
                 (offline, 45, "offline-only", offline_output)):

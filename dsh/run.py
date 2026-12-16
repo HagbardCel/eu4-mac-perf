@@ -38,8 +38,8 @@ GOAL = ("/goal Drive the autonomous native Metal migration of authentic EU4 defi
         "authorized progress, or the mission is achieved.")
 
 sys.path.insert(0, str(ROOT))
-from tools import process as bounded_run  # noqa: E402
-from tools.evidence import root as evidence_root, sha256_file  # noqa: E402
+from tools import evidence as evidence_store, process as bounded_run  # noqa: E402
+from tools.evidence import sha256_file  # noqa: E402
 
 
 def run_once(command: list[str], *, env: dict | None = None, cwd: Path = ROOT,
@@ -78,6 +78,14 @@ def writable_roots() -> set[Path]:
     roots.update(Path(ENV[name]).expanduser().resolve()
                  for name in ("TMPDIR", "TMP", "TEMP") if ENV.get(name))
     return roots
+
+
+def research_corpus() -> Path:
+    try: corpus = evidence_store.research_corpus()
+    except evidence_store.EvidenceError as exc: raise SystemExit(f"run: {exc}") from None
+    if ENV.get("EU4_RESEARCH_CORPUS") is not None and not corpus.is_dir():
+        raise SystemExit(f"run: the configured research corpus is missing: {corpus}")
+    return corpus
 
 
 def launch_record(stop: Path) -> Path:
@@ -126,12 +134,13 @@ def resolve(args) -> dict:
     common = Path(git(candidate, "rev-parse", "--git-common-dir").strip())
     common = (common if common.is_absolute() else candidate / common).resolve()
     home = Path(ENV.get("EU4_DSH_HOME", "~/.local/share/eu4-dsh")).expanduser().resolve()
-    evidence = evidence_root()
+    evidence = evidence_store.root()
     if not evidence.is_dir():
         raise SystemExit(f"run: the evidence root is missing: {evidence}")
+    corpus = research_corpus()
     return {"candidate": candidate, "validator": validator, "git_dir": git_dir,
             "git_common": common, "home": home, "profile": home / "profiles" / PROFILE,
-            "evidence": evidence}
+            "evidence": evidence, "research_corpus": corpus}
 
 
 def validate(paths: dict) -> dict:
@@ -140,6 +149,7 @@ def validate(paths: dict) -> dict:
     protected = ((ROOT, True), (paths["validator"], True), (paths["home"], False),
                  (paths["profile"], False), (Path(paths["git_dir"]), False),
                  (paths["git_common"], True), (paths["evidence"], True),
+                 (paths["research_corpus"], True),
                  (Path(sys.executable), False), (Path(sys.prefix), False),
                  (paths["home"] / "state/launcher.lock", False),
                  (Path(paths["git_dir"]) / "eu4-dsh.lock", False))
@@ -354,7 +364,8 @@ def main(argv: list[str] | None = None) -> int:
     environment = {**ENV, "PATH": trusted["path"], "DSH_HOME": str(paths["home"]),
                    "DSH_PERMISSION_MODE": "workspace-write",
                    "EU4_DSH_BINDINGS": json.dumps(session),
-                   "EU4_EVIDENCE_ROOT": str(paths["evidence"])}
+                   "EU4_EVIDENCE_ROOT": str(paths["evidence"]),
+                   "EU4_RESEARCH_CORPUS": str(paths["research_corpus"])}
     compose(paths, environment)
     register_workspace(paths["home"], paths["candidate"])
     utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(deadline))

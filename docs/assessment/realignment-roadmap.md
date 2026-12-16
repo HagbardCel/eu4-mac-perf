@@ -97,7 +97,7 @@ Implementation completion and operational acceptance are distinct states. Plans 
 The approved execution sequence is:
 
 1. Complete and merge the Phase 4 and Phase 5 implementations.
-2. Resolve the documented Ghidra tooling and discoverability deficiencies in a separate PR.
+2. Complete the retrieval-first static research interface over the retained indexed corpus.
 3. Complete the Phase 6 implementation, including termination handling and native behavioral trace recovery.
 4. Perform all applicable inexpensive deterministic verification.
 5. Conduct a substantive autonomous Metal migration campaign that jointly exercises the outstanding operational acceptance requirements.

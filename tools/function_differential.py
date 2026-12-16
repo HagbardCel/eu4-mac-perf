@@ -77,7 +77,7 @@ def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
     end = int(end_text, 16)
     if end <= entry:
         raise DifferentialError("the experiment window is empty")
-    document = research.query("function", f"0x{entry:x}")
+    document = research.function_body(f"0x{entry:x}")
     if document.get("status") != "present":
         raise DifferentialError(
             f"the original function at 0x{entry:x} is not resolved: "

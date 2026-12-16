@@ -50,7 +50,7 @@ Distinguish verified effects, representative multi-frame execution and GL indepe
 
 ## Campaign evidence checklist
 
-The joint substantive campaign that follows the Ghidra fixes and Phase 6 implementation retains evidence for each dimension below using native history and existing scientific receipts; no additional instrumentation is required merely to populate every row.
+The joint substantive campaign that follows the retrieval-first static tooling and Phase 6 implementation retains evidence for each dimension below using native history and existing scientific receipts; no additional instrumentation is required merely to populate every row.
 
 | Dimension | Required evidence |
 | --- | --- |

@@ -100,7 +100,7 @@ class FunctionDifferentialTests(unittest.TestCase):
         if query is None:
             query = _address(experiment["original"]["name"],
                              experiment["entry_rva"], experiment["end_rva"])
-        with mock.patch.object(fd.research, "query", return_value=query), \
+        with mock.patch.object(fd.research, "function_body", return_value=query), \
                 mock.patch.object(fd.research, "emulate", return_value=emulated), \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(candidate, error)):
@@ -213,7 +213,7 @@ class FunctionDifferentialTests(unittest.TestCase):
                          ["RAX", "RBP"])
 
     def test_authentic_reference_needs_no_ghidra_emulation(self):
-        with mock.patch.object(fd.research, "query") as query, \
+        with mock.patch.object(fd.research, "function_body") as query, \
                 mock.patch.object(fd.research, "emulate") as emulate, \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(_candidate_set_constant(), None)):
@@ -242,7 +242,7 @@ class FunctionDifferentialTests(unittest.TestCase):
 
     def _evaluate_force(self, **case):
         experiment, emulated, candidate, pattern = _wireframe_case(**case)
-        with mock.patch.object(fd.research, "query",
+        with mock.patch.object(fd.research, "function_body",
                                return_value=_address("_GfxForceWireframe",
                                                      "0x15ed175", "0x15ed182")), \
                 mock.patch.object(fd.research, "emulate", return_value=emulated), \
@@ -273,7 +273,7 @@ class FunctionDifferentialTests(unittest.TestCase):
         document = self._evaluate(experiment)
         self.assertEqual(document["verdict"], "agree")
         self.assertEqual(document["identity"]["original_scope"], "function")
-        with mock.patch.object(fd.research, "query",
+        with mock.patch.object(fd.research, "function_body",
                                return_value=_address("_GfxSetConstantBuffer",
                                                      "0x15ec36a", "0x15ec3b5")), \
                 mock.patch.object(fd.research, "emulate",
@@ -326,7 +326,7 @@ class FunctionDifferentialTests(unittest.TestCase):
                                   "scope": "function"}
         experiment["entry_rva"] = "0x15ed175"
         experiment["end_rva"] = "0x15ed182"
-        with mock.patch.object(fd.research, "query",
+        with mock.patch.object(fd.research, "function_body",
                                return_value=_address("_GfxForceWireframe",
                                                      "0x15ed175", "0x15ed182")), \
                 mock.patch.object(fd.research, "emulate") as emulated, \
