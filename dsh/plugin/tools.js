@@ -112,7 +112,6 @@ const DEFINITIONS = [
       timeout: { type: 'number' }, out: { type: 'string' },
     },
     module: 'tools.research',
-    root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = [present(args.operation, 'operation'), required(args.target, 'target')]
       for (const key of ['offset', 'limit', 'timeout'])
@@ -135,7 +134,6 @@ const DEFINITIONS = [
       timeout: { type: 'number' },
     },
     module: 'tools.replay',
-    root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = [
         '--backend', present(args.backend, 'backend'),
@@ -163,7 +161,6 @@ const DEFINITIONS = [
       first_operation: { type: 'integer' }, operation_count: { type: 'integer' },
     },
     module: 'tools.compare',
-    root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = []
       for (const name of ['reference', 'reference_manifest'])
@@ -189,7 +186,6 @@ const DEFINITIONS = [
       timeout: { type: 'number' },
     },
     module: 'tools.emulate',
-    root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = ['--request', candidate(args.request, 'request', config)]
       if (args.out !== undefined) argv.push('--out', candidate(args.out, 'out', config))
@@ -212,7 +208,6 @@ const DEFINITIONS = [
       out: { type: 'string', required: true },
     },
     module: 'tools.function_differential',
-    root: config => config.roots.candidate,
     argv: (args, config) => {
       const argv = ['--function', required(args.function, 'function'),
         '--experiment', candidate(args.experiment, 'experiment', config),
@@ -236,7 +231,6 @@ const DEFINITIONS = [
       out: { type: 'string', required: true },
     },
     module: 'validation.function_compare',
-    root: config => config.roots.candidate,
     argv: (args, config) => {
       const retained = (value, name) => {
         if (typeof value !== 'string' || !value.startsWith('evidence:')) {
@@ -346,7 +340,6 @@ const DEFINITIONS = [
       offset: { type: 'integer' },
     },
     module: args => args.input === undefined ? 'tools.evidence' : 'tools.workload_view',
-    root: config => config.roots.candidate,
     argv: (args, config) => {
       if (args.input === undefined) {
         if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined)
@@ -369,7 +362,6 @@ const DEFINITIONS = [
       input: { type: 'string', required: true }, out: { type: 'string', required: true },
     },
     module: 'tools.shader_translate',
-    root: config => config.roots.candidate,
     argv: (args, config) => [
       '--input', source(args.input, 'input', config, 'directory'),
       '--out', candidate(args.out, 'out', config),
@@ -438,7 +430,7 @@ async function invoke(ctx, config, definition, args, exec) {
   }
   signal.throwIfAborted()
   const worker = ctx.get('subprocess').spawn({
-    argv: spawned, cwd: definition.root(config), env: environment(definition, config), signal,
+    argv: spawned, cwd: definition.root?.(config) ?? config.roots.candidate, env: environment(definition, config), signal,
     graceMs: 12_000,
     stdio: { stdin: 'ignore', stdout: { maxBytes: 512_000 }, stderr: { maxBytes: 8_000 } },
   })

@@ -4,7 +4,7 @@
  * admitted. Qualification consumes the last settled commit; it never commits.
  */
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -46,54 +46,67 @@ async function assertCandidateIdentity(config, expectedHead) {
 }
 
 export async function checkpoint(config, reason, expectedHead) {
-  const { workspace, gitDir } = config
-  await assertCandidateIdentity(config, expectedHead)
-  for (const name of CONFLICTS) {
-    if (existsSync(join(gitDir, name))) throw new Error(`checkpoint refuses active Git operation: ${name}`)
+  const { workspace, branch, gitDir } = config
+  const indexPath = join(gitDir, 'index'), indexLock = `${indexPath}.lock`
+  try { writeFileSync(indexLock, '', { flag: 'wx', mode: 0o600 }) } catch (error) {
+    throw error.code === 'EEXIST' ? new Error('checkpoint refuses active Git operation: index.lock') : error
   }
-  const entries = await status(workspace)
-  if (!entries.length) return expectedHead
-  const ignoredPaths = await ignored(workspace, entries.map(entry => entry.path))
-  const paths = new Set()
-  for (const entry of entries) {
-    if (!admitted(entry.path)) {
-      throw new Error(`checkpoint refuses a path outside the admitted scope: ${entry.path}`)
+  let owned = true
+  const temporaryIndex = join(gitDir, `.eu4-checkpoint-${process.pid}-${Date.now()}.index`)
+  const env = { GIT_INDEX_FILE: temporaryIndex }
+  const adopt = () => { renameSync(temporaryIndex, indexLock); renameSync(indexLock, indexPath); owned = false }
+  try {
+    await assertCandidateIdentity(config, expectedHead)
+    for (const name of CONFLICTS) if (existsSync(join(gitDir, name))) throw new Error(`checkpoint refuses active Git operation: ${name}`)
+    const entries = await status(workspace)
+    if (!entries.length) { await assertCandidateIdentity(config, expectedHead); return expectedHead }
+    const ignoredPaths = await ignored(workspace, entries.map(entry => entry.path.replace(/\/$/, '')))
+    const paths = new Set()
+    for (const entry of entries) {
+      const path = entry.path.replace(/\/$/, '')
+      if (!admitted(path)) throw new Error(`checkpoint refuses a path outside the admitted scope: ${path}`)
+      if (!entry.code.includes('D') && ignoredPaths.has(path)) throw new Error(`checkpoint refuses a generated or ignored path: ${path}`)
+      paths.add(path)
+      if (entry.code.includes('D')) continue
+      try { if (lstatSync(join(workspace, path)).isSymbolicLink()) throw new Error(`checkpoint refuses a symlink: ${path}`) }
+      catch (error) { if (error.code !== 'ENOENT') throw error }
     }
-    if (!entry.code.includes('D') && ignoredPaths.has(entry.path)) {
-      throw new Error(`checkpoint refuses a generated or ignored path: ${entry.path}`)
-    }
-    paths.add(entry.path)
-    if (entry.code.includes('D')) continue
-    let info
+    const pending = entries.filter(entry => entry.code[1] !== ' ').map(entry => entry.path.replace(/\/$/, '')).sort()
+    copyFileSync(indexPath, temporaryIndex)
+    if (pending.length) await git(workspace, ['add', '-A', '--', ...pending], undefined, env)
+    const normalized = await status(workspace, env)
+    if (!normalized.length) { await assertCandidateIdentity(config, expectedHead); adopt(); return expectedHead }
+    if (!normalized.every(entry => entry.code[1] === ' ')) throw new Error('checkpoint refuses remaining unstaged or untracked changes')
+    const changed = normalized.map(entry => entry.path)
+    const unexpected = changed.find(path => !paths.has(path))
+    if (unexpected) throw new Error(`checkpoint refuses a staged change outside the admitted change set: ${unexpected}`)
+    const binary = (await git(workspace, ['diff', '--cached', '--numstat', '--diff-filter=AM',
+      '--no-renames', 'HEAD'], undefined, env)).split('\n').find(line => line.startsWith('-\t-\t'))
+    if (binary) throw new Error(`checkpoint refuses a staged binary artifact: ${binary.split('\t')[2]}`)
+    const records = (await git(workspace, ['ls-files', '-s', '-z', '--', ...changed], undefined, env)).split('\0')
+    const invalid = records.find(record => record && ['120000', '160000'].includes(record.slice(0, 6)))
+    if (invalid) throw new Error(`checkpoint refuses a staged symlink or gitlink: ${invalid.slice(6)}`)
+    let head
     try {
-      info = lstatSync(join(workspace, entry.path))
+      const tree = (await git(workspace, ['write-tree'], undefined, env)).trim()
+      head = (await git(workspace, ['-c', 'user.name=eu4-dsh', '-c', 'user.email=eu4-dsh@localhost',
+        'commit-tree', tree, '-p', expectedHead, '-m', `Candidate checkpoint: ${reason}`], undefined, env)).trim()
+      await git(workspace, ['update-ref', `refs/heads/${branch}`, head, expectedHead])
     } catch (error) {
-      if (error.code === 'ENOENT') continue
-      throw error
+      const actual = (await git(workspace, ['rev-parse', 'HEAD']).catch(() => '')).trim()
+      throw new Error(`checkpoint publication failed (${actual && actual !== expectedHead ? `actual HEAD ${actual}; checkpoint is unconfirmed` : `last confirmed ${expectedHead}; actual HEAD ${actual || 'uncertain'}; candidate index preserved`}): ${error.message}`, { cause: error })
     }
-    if (info.isSymbolicLink()) throw new Error(`checkpoint refuses a symlink: ${entry.path}`)
-  }
-  const list = [...paths].sort()
-  await git(workspace, ['add', '-A', '--', ...list])
-  const binary = (await git(workspace, ['diff', '--cached', '--numstat', '--diff-filter=AM',
-    '--no-renames', '--', ...list])).split('\n').find(line => line.startsWith('-\t-\t'))
-  if (binary) throw new Error(`checkpoint refuses a staged binary artifact: ${binary.split('\t')[2]}`)
-  for (const record of (await git(workspace, ['ls-files', '-s', '-z', '--', ...list])).split('\0')) {
-    if (record && ['120000', '160000'].includes(record.slice(0, 6))) {
-      throw new Error(`checkpoint refuses a staged symlink or gitlink: ${record.slice(6)}`)
-    }
-  }
-  await git(workspace, ['-c', 'user.name=eu4-dsh', '-c', 'user.email=eu4-dsh@localhost',
-    'commit', '-m', `Candidate checkpoint: ${reason}`])
-  const head = (await git(workspace, ['rev-parse', 'HEAD'])).trim()
-  if ((await status(workspace)).length) throw new Error('checkpoint did not leave a clean worktree')
-  return head
+    try { await assertCandidateIdentity(config, head); if ((await status(workspace, env)).length) throw new Error('candidate worktree is dirty') }
+    catch (error) { throw new Error(`checkpoint publication at ${head} was not confirmed; last confirmed ${expectedHead}; checkpoint is unconfirmed: ${error.message}`, { cause: error }) }
+    try { adopt() } catch (error) { throw new Error(`checkpoint commit ${head} succeeded but index update failed; last confirmed ${expectedHead}; checkpoint is unconfirmed: ${error.message}`, { cause: error }) }
+    if ((await status(workspace)).length) throw new Error('checkpoint did not leave a clean worktree')
+    return head
+  } finally { rmSync(temporaryIndex, { force: true }); if (owned) rmSync(indexLock, { force: true }) }
 }
-
-async function git(workspace, args, input) {
+async function git(workspace, args, input, extra = {}) {
   const job = run(GIT, ['-C', workspace, ...GIT_OPTIONS, ...args], {
     cwd: workspace, maxBuffer: 16 * 1024 * 1024, timeout: GIT_TIMEOUT,
-    env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', HOME: process.env.HOME ?? '/tmp' },
+    env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', HOME: process.env.HOME ?? '/tmp', ...extra },
   })
   if (input !== undefined) job.child.stdin.end(input)
   return (await job).stdout
@@ -110,9 +123,9 @@ async function ignored(workspace, paths) {
   }
 }
 
-async function status(workspace) {
+async function status(workspace, extra = {}) {
   const raw = await git(workspace, ['status', '--porcelain=v1', '-z', '--no-renames',
-    '--untracked-files=all', '--ignored=no'])
+    '--untracked-files=all', '--ignored=no'], undefined, extra)
   const entries = []
   for (const token of raw.split('\0')) {
     if (!token) continue
@@ -155,15 +168,10 @@ export function createSession(ctx, config) {
   const stopController = new AbortController()
   const recordPath = join(dirname(stopPath),
     `launch-${basename(stopPath).replace(/^stopped-/, '')}.json`)
-  const goalOf = agent => {
-    const goal = ctx.goals.get(agent)
-    return goal && { id: String(goal.id), revision: Number(goal.revision) }
-  }
+  const goalOf = agent => { const goal = ctx.goals.get(agent); return goal && { id: String(goal.id), revision: Number(goal.revision) } }
   const updateLaunch = changes => {
     const record = JSON.parse(readFileSync(recordPath, 'utf8'))
-    for (const [key, value] of Object.entries(changes)) {
-      if (value !== undefined) record[key] = value
-    }
+    for (const [key, value] of Object.entries(changes)) if (value !== undefined) record[key] = value
     const temporary = `${recordPath}.${process.pid}.tmp`
     writeFileSync(temporary, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
     renameSync(temporary, recordPath)
@@ -217,17 +225,22 @@ export function createSession(ctx, config) {
     if (failure) throw failure
     if (writing) return writing
     const turn = pending
+    let stage = 'settlement-failed'
     writing = (async () => {
       await shutdown
       await settleRound(round)
-      if (ctx.get('terminals')?.list(owner).length) {
-        throw new Error('cannot checkpoint while native terminals remain active')
-      }
-      lastSettled = await checkpoint(config, `round ${turn}`, lastSettled)
-      pending = undefined
-      round = undefined
+      stage = 'checkpoint-failed'
+      if (ctx.get('terminals')?.list(owner).length) throw new Error('cannot checkpoint while native terminals remain active')
+      const settled = await checkpoint(config, `round ${turn}`, lastSettled)
+      updateLaunch({ settled })
+      lastSettled = settled
+      pending = undefined; round = undefined
       ctx.logger.info(`candidate checkpoint ${lastSettled}`)
-    })().catch(error => { failure ??= error; throw error }).finally(() => { writing = undefined })
+    })().catch(error => {
+      failure ??= error
+      void stop(false, stage).catch(error => ctx.logger.error(error))
+      throw error
+    }).finally(() => { writing = undefined })
     return writing
   }
 
@@ -249,14 +262,8 @@ export function createSession(ctx, config) {
   async function qualificationTarget() {
     if (failure) throw failure
     if (expired()) throw new Error('the bounded scientific session has closed admission')
-    try {
-      await assertCandidateIdentity(config, lastSettled)
-    } catch {
-      throw new Error('qualification requires the last settled checkpoint; finish the round first')
-    }
-    if ((await status(workspace)).length) {
-      throw new Error('qualification requires a clean candidate worktree; finish the round first')
-    }
+    await assertCandidateIdentity(config, lastSettled).catch(() => { throw new Error('qualification requires the last settled checkpoint; finish the round first') })
+    if ((await status(workspace)).length) throw new Error('qualification requires a clean candidate worktree; finish the round first')
     return lastSettled
   }
 
@@ -285,30 +292,21 @@ export function createSession(ctx, config) {
   })
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end' || !owner || session !== owner.session) return
-    if (event.data.turn === admittedTurn) {
-      pending = admittedTurn
-      admittedTurn = undefined
-    }
-    if (event.data.reason.kind === 'aborted') {
+    if (event.data.turn === admittedTurn) { pending = admittedTurn; admittedTurn = undefined }
+    if (event.data.reason.kind === 'aborted')
       Promise.resolve(stop(false)).catch(error => ctx.logger.error(error))
-    }
   })
   ctx.on('agent/status', ({ agent, status }) => {
-    if (status === 'idle' && owns(agent) && pending !== undefined) {
+    if (status === 'idle' && owns(agent) && pending !== undefined)
       void ctx.sessions.flush(agent.session).catch(error => ctx.logger.error(error))
-    }
   })
   ctx.on('agent/pre-step', async ({ agent, turn }, next) => {
     if (expired() || failure || agent.session.header.cwd !== workspace
         || (owner ? !owns(agent) : claimant && claimant !== agent)) return { kind: 'reject' }
-    if (!owner && agent.session.snapshotEvents().some(event => event.type === 'user/message')) {
-      return { kind: 'reject' }
-    }
+    if (!owner && agent.session.snapshotEvents().some(event => event.type === 'user/message')) return { kind: 'reject' }
     if (!owner) claimant = agent
     try {
-      try {
-        if (pending !== undefined) await ctx.sessions.flush(agent.session)
-      } catch { return { kind: 'reject' } }
+      try { if (pending !== undefined) await ctx.sessions.flush(agent.session) } catch { return { kind: 'reject' } }
       if (expired()) return { kind: 'reject' }
       const decision = await next()
       if (decision.kind === 'reject' || expired() || failure) return { kind: 'reject' }
@@ -319,8 +317,7 @@ export function createSession(ctx, config) {
         owner = agent
       } else if (!owns(agent)) return { kind: 'reject' }
       if (decision.kind === 'enter' && admittedTurn !== turn) {
-        round = { stop: new AbortController(), exited: Promise.resolve(true) }
-        admittedTurn = turn
+        round = { stop: new AbortController(), exited: Promise.resolve(true) }; admittedTurn = turn
       }
       return decision
     } finally {

@@ -164,6 +164,9 @@ operating model reuses one interactive native goal and retained history across
 individual successes and failed experiments. Automatic reuse of useful changed
 work after a settled checkpoint under the same goal is the required behavior;
 its demonstration is [implementation plan 5](../docs/assessment/implementation/05-native-continuation.md).
+Integration controls cover first-owner admission in the native pre-step order,
+stale, wrong-workspace and second-owner rejection, and automatic admission after
+a settled checkpoint; they do not replace the browser-driven demonstration.
 Only envelope exhaustion, operator cancellation, a genuine mission-wide blocker
 or actual mission completion ends work normally. Operational interruptions are
 reported separately. Sustained uninterrupted continuation across many
@@ -417,11 +420,12 @@ The launcher retains sanitized launch facts in the dedicated home's `state/`
 beside the unique stop marker: candidate, branch and starting SHA; validator
 path and commit; minutes, UTC deadline, live authority and permanent ceiling;
 and the evidence, home and sessions locations. The plugin adds the actual owner
-session ID, goal identity and eventual disposition as they become known, never
-inferring them from timestamps or workspace alone. A failed mandatory owner or
-goal-change launch-record write closes admission; an operator pause still
-cancels the active turn, disarms continuation and settles workers even when
-recording fails. Terminal disposition reporting remains best-effort so a
+session ID, goal identity, last confirmed settled candidate commit and eventual
+disposition as they become known, never inferring them from timestamps or
+workspace alone. A failed mandatory owner, goal-change or settlement
+launch-record write closes admission; an operator pause still cancels the active
+turn, disarms continuation and settles workers even when recording fails.
+Terminal disposition reporting remains best-effort so a
 secondary recording error cannot hide the original failure. A pre-submission
 expiry records no goal. Credentials, authenticated URLs, raw environments and
 transcript copies are excluded; native history remains the detailed record.
@@ -438,7 +442,29 @@ shutdown receipt. The services used by the bounded session (subprocess, sandbox,
 sandbox policy and jobs) are required at plugin activation.
 
 A changed round is committed once as an ordinary candidate commit before the
-next round is admitted; unchanged rounds create no commit. The positive
+next round is admitted; unchanged rounds create no commit, including a round
+whose staged and unstaged changes cancel after index normalization. Checkpoint
+staging and validation run inside an exclusive real `index.lock`; a foreign
+lock is refused, and the complete resulting staged change set is validated
+before publication. Remaining unstaged or untracked changes are refused before
+tree construction or commit publication; only a fully staged candidate
+proceeds. The checkpoint writes the tree with `git write-tree`,
+creates an ordinary commit with the expected HEAD as its explicit parent using
+`git commit-tree`, and conditionally updates the bound branch with `git
+update-ref`; branch identity, resulting HEAD and cleanliness are confirmed
+before the normalized index is adopted. Refusals before publication or index
+adoption leave the original index recoverable and unchanged. After publication
+or adoption fails or becomes uncertain, actual repository state may differ from
+the last confirmed checkpoint; inspect Git state, preserve recoverable work and
+never automatically reset, discard, merge or substitute another checkpoint. No
+transactional rollback is promised. The launch record's
+`settled` field holds the last confirmed commit; after an interrupted Git
+operation the actual HEAD can differ from that confirmed SHA and is reported
+separately as uncertain until inspected. The first terminal outcome is retained
+as the launch disposition, distinguishing worker-settlement failure
+(`settlement-failed`) from Git checkpoint failure (`checkpoint-failed`) and
+preventing later expiry or goal edits from replacing it; terminal failure also
+disarms continuation through the stop path. The positive
 allowlist admits candidate `renderer/`, `tools/`, `validation/`, `dsh/`,
 `tests/`, ordinary documentation under `docs/` and `README.md`, plus
 `CMakeLists.txt`, `requirements.txt` and `.gitignore`. The DSH instruction
