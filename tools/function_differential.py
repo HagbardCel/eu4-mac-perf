@@ -18,7 +18,7 @@ from pathlib import Path
 import sys
 
 from renderer.engine import function_experiments as experiments
-from tools import process, research, trace
+from tools import candidate as artifacts, research, trace
 from tools.evidence import admit_output, sha256_file
 from validation import function_compare as fc
 
@@ -188,37 +188,21 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
 
 
 def _build_identity(host: Path) -> dict:
-    identity = {"candidate_host": str(host), "candidate_host_sha256": None,
-                "candidate_commit": None, "candidate_worktree_dirty": None,
-                "candidate_build_association": "unverified",
-                "candidate_build_note": "the host digest and worktree commit are "
-                                        "recorded independently; no build receipt "
-                                        "binds the binary to that source revision"}
+    identity = {"candidate_host": str(host), "candidate_host_sha256": None}
     try:
         if host.is_file():
             identity["candidate_host_sha256"] = sha256_file(host)
     except OSError:
         pass
-    for key, command in (
-            ("candidate_commit", ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"]),
-            ("candidate_worktree_dirty",
-             ["git", "-C", str(REPO_ROOT), "status", "--porcelain"])):
-        try:
-            completed = process.run(command, timeout=10)
-        except (OSError, TimeoutError):
-            continue
-        if completed.returncode == 0:
-            text = (completed.stdout or "").strip()
-            identity[key] = bool(text) if key.endswith("dirty") else text
+    identity.update(artifacts.source(str(REPO_ROOT)))
     return identity
-
 
 
 def _envelope(function: str, identity: dict, original: dict, evidence: dict,
               observation: dict | None, emulated: dict | None) -> dict:
     """The one result contract; callers fill the fields execution establishes."""
     return {
-        "format": FORMAT, "function": function,
+        "diagnostic": True, "format": FORMAT, "function": function,
         "verdict": "error", "execution": "failed",
         "observed": "unobserved", "completeness": "incomplete",
         "failures": [], "uncompared_regions": [],
@@ -382,7 +366,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     (destination / "differential.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps({"format": FORMAT, "function": document["function"],
+    print(json.dumps({"diagnostic": True,
+                      "format": FORMAT, "function": document["function"],
                       "verdict": document["verdict"],
                       "execution": document["execution"],
                       "observed": document["observed"],

@@ -30,9 +30,12 @@ import struct
 import subprocess
 from typing import NamedTuple
 
+from tools import candidate as artifacts
 from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
                             sha256_file, workload_resource)
 from tools.workload_view import view as workload_view
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Metal's vertex attribute, buffer and varying index domain is 0..30; its
 # direct sampler argument table is 0..15.
@@ -76,7 +79,6 @@ _INTERFACE = re.compile(
     r"^\s*(uniform|layout|flat|centroid|smooth|noperspective|sampler\w*|"
     r"in|out|attribute|varying)\b")
 _FRAGMENT_COLOR = re.compile(r"\bgl_FragColor\b")
-_DERIVATIVE = re.compile(r"\b(?:dFdx|dFdy|fwidth)(?:Fine|Coarse)?\s*\(")
 _SPECIALIZED_DERIVATIVE = re.compile(
     r"\b(?:dFdx|dFdy|fwidth)(?:Fine|Coarse)\b")
 _BUILTIN = re.compile(r"\bgl_[A-Za-z_]\w*")
@@ -477,35 +479,6 @@ def _uniform_block(binding: int, block_name: str, members: list[tuple]) -> list[
     lines.append("};")
     return lines
 
-def _read_call(code: str, open_paren: int) -> tuple[str, int]:
-    """Return a call's argument text and the index one past its closing paren."""
-    depth = 1
-    index = open_paren + 1
-    while index < len(code):
-        if code[index] == "(":
-            depth += 1
-        elif code[index] == ")":
-            depth -= 1
-            if depth == 0:
-                return code[open_paren + 1:index], index + 1
-        index += 1
-    raise TranslationError("unbalanced texture2D call in the fragment stage")
-
-def _split_arguments(arguments: str) -> list[str]:
-    result = []
-    depth = 0
-    start = 0
-    for index, character in enumerate(arguments):
-        if character == "(":
-            depth += 1
-        elif character == ")":
-            depth -= 1
-        elif character == "," and depth == 0:
-            result.append(arguments[start:index])
-            start = index + 1
-    result.append(arguments[start:])
-    return [item.strip() for item in result]
-
 def _simple_identifier(text: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z_]\w*", text))
 
@@ -901,7 +874,8 @@ def translate_program(vertex: bytes, fragment: bytes,
                       output: Path, compilers: dict[str, str] | None = None,
                       uniforms: dict[str, Uniform] | None = None,
                       flipped_samplers: set[str] | None = None,
-                      attribute_components: dict[str, int] | None = None) -> dict:
+                      attribute_components: dict[str, int] | None = None,
+                      source_context: dict | None = None) -> dict:
     """Translate one program; `uniforms` carries captured metadata only."""
     output = admit_output(output)
     stages = (("vertex", "vert", "vertex_main", vertex),
@@ -1048,6 +1022,7 @@ def translate_program(vertex: bytes, fragment: bytes,
         "stages": {},
         "tools": tools,
         "commands": [],
+        "source": source_context or artifacts.source(str(REPO_ROOT)),
     }
     for stage, suffix, entry_point, source in stages:
         records = vertex_records if stage == "vertex" else fragment_records
@@ -1253,6 +1228,7 @@ def _prepare(arguments: argparse.Namespace) -> dict:
                  "spirv-cross": arguments.spirv_cross}
     destination = admit_output(destination)
     destination.mkdir(parents=True, exist_ok=True)
+    source_context = artifacts.source(str(REPO_ROOT))
     entries = []
     for index, program in enumerate(programs):
         interface = _program_interface(view, by_program[index])
@@ -1267,10 +1243,12 @@ def _prepare(arguments: argparse.Namespace) -> dict:
             {name: location for name, (location, _width) in attributes.items()},
             samplers, artifact, compilers, uniforms, flipped,
             attribute_components={name: width
-                                  for name, (_location, width) in attributes.items()})
+                                  for name, (_location, width) in attributes.items()},
+            source_context=source_context)
         entries.append({"program": index,
                         "artifact": f"program-{index}/program.json"})
-    index_document = {"format_version": 1, "programs": entries}
+    index_document = {"format_version": 1, "programs": entries,
+                      "source": source_context}
     (destination / "program.json").write_text(
         json.dumps(index_document, indent=2, sort_keys=True) + "\n")
     return index_document

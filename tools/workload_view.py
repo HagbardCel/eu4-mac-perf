@@ -13,11 +13,13 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
+from tools import candidate as artifacts
 from tools.evidence import (EvidenceError, admit_output, page, sha256_bytes,
                             verified_file, workload_record)
 
 MAX_REFERENCES = 64
 CONVERTER = "tools.workload_view.view:1"
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def view(document: dict) -> dict:
@@ -621,7 +623,9 @@ def main(argv: list[str] | None = None) -> int:
     except (EvidenceError, ValueError) as refused:
         print(f"inspect: {refused}")
         return 2
-    print(json.dumps(result, indent=2, sort_keys=True))
+    print(json.dumps({**result, "diagnostic": True,
+                      "source": artifacts.source(str(REPO_ROOT))},
+                     indent=2, sort_keys=True))
     return 0
 
 

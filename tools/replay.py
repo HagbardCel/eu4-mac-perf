@@ -14,8 +14,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tools import process
-from tools.evidence import EvidenceError, admit_output
+from tools import candidate as artifacts, process
+from tools.evidence import EvidenceError, admit_output, sha256_file
 from tools.workload_view import (attribute_manifest,
                                  prepare as prepare_workload)
 
@@ -55,9 +55,13 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
            observations: list[tuple[int, int]] | None = None) -> dict:
     """Run one fresh bounded execution and return its report with the status."""
     out_dir = admit_output(out_dir)
-    binary = binary or executable(backend)
+    binary = (binary or executable(backend)).resolve()
     if not binary.is_file():
         raise EvidenceError(f"host executable not found: {binary}")
+    provenance = {
+        "source": artifacts.source(str(REPO_ROOT)),
+        "host": {"path": str(binary), "sha256": sha256_file(binary)},
+    }
     if program is not None and backend != "metal":
         raise EvidenceError("a derived program artifact applies to the Metal backend only")
     if capture_admission and backend != "gl":
@@ -71,7 +75,7 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             reason = str(invalid)
             report = {"execution": "invalid_input", "reason": reason,
                       "exit_code": 2, "stdout": "", "stderr": reason,
-                      "ok": False}
+                      "ok": False, **provenance}
             (out_dir / "execution.json").write_text(
                 json.dumps(report, indent=2, sort_keys=True))
             return report
@@ -94,6 +98,9 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     report["stdout"] = completed.stdout
     report["stderr"] = completed.stderr.strip()
     report["ok"] = completed.returncode == 0 and report.get("execution") == "completed"
+    report.update(provenance)
+    if report_path.is_file():
+        report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
 
 

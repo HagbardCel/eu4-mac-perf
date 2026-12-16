@@ -351,10 +351,21 @@ def main(argv: list[str] | None = None) -> int:
         if not live or "capture" not in live:
             raise SystemExit(
                 "run: --live-candidate-gl requires the operator-bound live launch envelope")
+        if args.live_capture_mode == "metal-live":
+            raise SystemExit(
+                "run: --live-candidate-gl requires the original GL observer binding, "
+                "not the fixed Metal capture mode")
         artifact, build = candidate_output(paths, args.live_candidate_gl,
                                            "--live-candidate-gl")
         live["candidateGl"] = {"path": str(artifact), "root": str(build),
                                "workspace": str(paths["candidate"])}
+        capture_binding = live["capture"]
+        modes = list(capture_binding.get("modes") or
+                     [capture_binding.get("mode") or "gl"])
+        if "gl-live" not in modes:
+            modes.append("gl-live")
+        capture_binding["modes"] = modes
+        capture_binding.pop("mode", None)
     session = {
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,

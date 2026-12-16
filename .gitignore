@@ -4,3 +4,14 @@ __pycache__/
 *.o
 *.dSYM/
 .DS_Store
+node_modules/
+*.dylib
+*.so
+*.a
+*.dmg
+*.log
+*.tmp
+.env
+.env.*
+*.pem
+*.key

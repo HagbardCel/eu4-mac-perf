@@ -9,6 +9,7 @@ execution path; no second rendering host exists.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -23,13 +24,18 @@ import unittest
 from unittest import mock
 
 from tests import support
-from tools import candidate as artifacts
-from tools import capture, original_process
+from tools import candidate as artifacts, capture, original_process
 from tools.compare import compare_observations
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file, workload_record
 from tools.replay import replay
 
 FIXTURE = support.FIXTURES / "tiny-gl"
+
+
+def all_problems(summary: dict) -> list[str]:
+    return (summary.get("operational", {}).get("problems", []) +
+            summary.get("scientific", {}).get("problems", []) +
+            summary.get("current", {}).get("problems", []))
 
 
 class CaptureTests(unittest.TestCase):
@@ -73,6 +79,44 @@ class CaptureTests(unittest.TestCase):
         self._assert_mutations(directory)
         self._assert_current_verification(directory)
         self._assert_staging(directory)
+        broken = support.scratch(self) / "broken-receipt"
+        shutil.copytree(directory, broken)
+        report = self.report(broken)
+        report["submissions"] = "malformed"
+        report["process"]["sha256"] = capture.target()["sha256"]
+        (broken / "observation.json").write_text(json.dumps(report))
+        request = json.loads((broken / "request.json").read_text())
+        request["executable"]["sha256"] = capture.target()["sha256"]
+        (broken / "request.json").write_text(json.dumps(request))
+        (broken / "launch-receipt.json").unlink(missing_ok=True)
+        verdict = capture.verify(broken)
+        self.assertFalse(verdict["operational"]["ok"], verdict)
+        self.assertIn("launch receipt is missing", " ".join(verdict["operational"]["problems"]))
+        absent = support.scratch(self) / "absent-records"
+        shutil.copytree(directory, absent)
+        request = json.loads((absent / "request.json").read_text())
+        request["executable"]["sha256"] = capture.target()["sha256"]
+        (absent / "request.json").write_text(json.dumps(request))
+        for name in ("observation.json", "launch-receipt.json", "display-restoration.json"):
+            (absent / name).unlink(missing_ok=True)
+        verdict = capture.verify(absent)
+        self.assertFalse(verdict["operational"]["ok"], verdict)
+        self.assertIn("launch receipt is missing", " ".join(verdict["operational"]["problems"]))
+        self.assertTrue(any("observation is missing" in problem
+                            for problem in verdict["scientific"]["problems"]), verdict)
+        for field, value in (("count", 3.9), ("first", False), ("count", 2**32 + 3),
+                             ("extra", 1)):
+            with self.subTest(field=field, value=value):
+                staged = self.prepare()
+                path = staged / "request.json"
+                request = json.loads(path.read_text())
+                request["selection"][field] = value
+                path.write_text(json.dumps(request))
+                injected = self.render(
+                    environment=capture.runtime_environment(staged))
+                self.assertFalse((staged / "observation.json").exists())
+                self.assertEqual((injected / "final.bgra").read_bytes(),
+                                 (plain / "final.bgra").read_bytes())
 
     def test_continuous_indexed_mutation_and_clear(self):
         directory = self.prepare(mode=4, count=3, submissions=3, max_operations=5)
@@ -155,11 +199,11 @@ class CaptureTests(unittest.TestCase):
                     self.assertEqual(mutation["action"], "opaque")
                     mutation["before_submission"] -= 1
                     (directory / "observation.json").write_text(json.dumps(report))
-                    self.assertIn("mutation of an established target", " ".join(capture.verify(directory)["problems"]))
+                    self.assertIn("mutation of an established target", " ".join(all_problems(capture.verify(directory))))
                 else:
                     report["lifecycle"][0]["extra"] = "x" * (16 * 2**20)
                     (directory / "observation.json").write_text(json.dumps(report))
-                    self.assertIn("metadata exceeds its limit", " ".join(capture.verify(directory)["problems"]))
+                    self.assertIn("metadata exceeds its limit", " ".join(all_problems(capture.verify(directory))))
 
     def test_native_consecutive_presentations(self):
         directory = self.prepare(frames=2, skip_presentations=1, max_operations=8)
@@ -261,7 +305,7 @@ class CaptureTests(unittest.TestCase):
                     support.write_workload(scratch, malformed)
                     self._rebind_workload(scratch, report)
                 (scratch / "observation.json").write_text(json.dumps(report))
-                problems = capture.verify(scratch)["problems"]
+                problems = all_problems(capture.verify(scratch))
                 if reason:
                     self.assertIn(reason, " ".join(problems))
                 else:
@@ -462,7 +506,7 @@ class CaptureTests(unittest.TestCase):
                 (root / "observation.json").write_text(json.dumps(report))
                 summary = capture.verify(root)
                 self.assertFalse(summary["ok"], summary)
-                self.assertIn(fragment, " ".join(summary["problems"]))
+                self.assertIn(fragment, " ".join(all_problems(summary)))
 
     def _assert_current_verification(self, directory: Path):
         scratch = support.scratch(self)
@@ -483,7 +527,9 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(capture.verify(retained)["ok"])
         summary = capture.verify(retained, current=True)
         self.assertFalse(summary["ok"])
-        self.assertIn("installed executable", " ".join(summary["problems"]))
+        self.assertTrue(summary["operational"]["ok"])
+        self.assertFalse(summary["current"]["ok"])
+        self.assertIn("installed executable", " ".join(summary["current"]["problems"]))
 
     def _tree(self, directory: Path) -> dict:
         return {str(path.relative_to(directory)): sha256_bytes(path.read_bytes())
@@ -574,6 +620,12 @@ class CaptureTests(unittest.TestCase):
             with self.assertRaisesRegex(error, fragment) if fragment else \
                     self.assertRaises(error):
                 capture.stage_evidence(directory, target, **arguments)
+        invalid = support.scratch(self) / "inadmissible"
+        shutil.copytree(directory, invalid)
+        (invalid / "observation.json").unlink()
+        with self.assertRaisesRegex(capture.CaptureError, "not admissible"):
+            capture.stage_evidence(invalid, support.scratch(self) / "refused-invalid",
+                                   **arguments)
         empty_root = support.scratch(self)
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(empty_root)}), \
                 mock.patch.object(capture, "_verify",
@@ -622,21 +674,6 @@ class CaptureTests(unittest.TestCase):
 
         refusal(seed_alias, "aliases a control artifact")
 
-    def test_malformed_native_request_disables_capture(self):
-        baseline = self.render()
-        for field, value in (("count", 3.9), ("first", False), ("count", 2**32 + 3), ("extra", 1)):
-            with self.subTest(field=field, value=value):
-                directory = self.prepare()
-                path = directory / "request.json"
-                request = capture.load_request(directory)
-                request["selection"][field] = value
-                path.write_text(json.dumps(request))
-                injected = self.render(
-                    environment=capture.runtime_environment(directory))
-                self.assertFalse((directory / "observation.json").exists())
-                self.assertEqual((injected / "final.bgra").read_bytes(),
-                                 (baseline / "final.bgra").read_bytes())
-
     def test_preparation_controls_without_native_builds(self):
         scratch = support.scratch(self, prefix="capture-prepare-",
                                   base=support.REPO_ROOT / ".build")
@@ -648,11 +685,6 @@ class CaptureTests(unittest.TestCase):
         request = capture.prepare(directory, executable=executable,
                                   library=library, mode=4)
         self.assertEqual(request["selection"], {"mode": 4})
-        environment = capture.runtime_environment(directory)
-        self.assertEqual(environment["EU4_GL_CAPTURE_REQUEST"],
-                         str((directory / "request.json").resolve()))
-        self.assertEqual(environment["DYLD_INSERT_LIBRARIES"],
-                         str(library.resolve()))
         self._assert_worker_controls(scratch, directory, request)
 
         def attempt_launch():
@@ -717,7 +749,7 @@ class CaptureTests(unittest.TestCase):
                                 capture._acquire(directory, operator)
                             continue
                         result = capture._acquire(directory, operator)
-                    self.assertIn("capture cancelled", result["problems"])
+                    self.assertIn("capture cancelled", " ".join(all_problems(result)))
                     raw = Path(result["acquisition"])
                     launch = json.loads((raw / "launch-receipt.json").read_bytes())
                     restored = json.loads((raw.parent / "display-restoration.json").read_bytes())
@@ -731,7 +763,9 @@ class CaptureTests(unittest.TestCase):
     def test_gl_process_owner_lifecycle_controls(self):
         """E3-11: run_capture preserves strict placement + loaded-library gates."""
         for scenario in ("before_placement", "missing_lsof", "early_exit",
-                         "cancelled", "clean_success"):
+                         "cancelled", "clean_success", "report_not_object",
+                         "process_not_object", "substituted",
+                         "crash_after_observation", "exit5_after_observation"):
             with self.subTest(scenario=scenario):
                 scratch = support.scratch(self, prefix=f"gl-owner-{scenario}-").resolve()
                 exe, lib, place, iso, target, out, _settings, prepared, request = (
@@ -744,10 +778,21 @@ class CaptureTests(unittest.TestCase):
                             return 0
                         if scenario in ("before_placement", "missing_lsof") and game.polls >= 3:
                             return 0
+                        if scenario in ("crash_after_observation",
+                                        "exit5_after_observation"):
+                            return None if game.polls < 2 else (
+                                -signal.SIGSEGV if scenario.startswith("crash") else 5)
                         return game.code
-                    return support.FakeGame(42424, on_poll=on_poll, on_init=lambda: (
-                        out / "observation.json").write_text(json.dumps({
-                            "pid": 42424, "process": {"library_sha256": lib_sha}})))
+                    def on_init():
+                        body = {"pid": 42424, "process": {"library_sha256": lib_sha}}
+                        if scenario == "substituted":
+                            body["status"] = "unsupported"
+                        if scenario == "report_not_object":
+                            body = []
+                        elif scenario == "process_not_object":
+                            body = {"pid": 42424, "process": "malformed"}
+                        (out / "observation.json").write_text(json.dumps(body))
+                    return support.FakeGame(42424, on_poll=on_poll, on_init=on_init)
 
                 fake_run = support.fake_process_run(
                     lib, place, iso, placed=(scenario != "before_placement"),
@@ -762,11 +807,29 @@ class CaptureTests(unittest.TestCase):
                         lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"},
                         cancelled=(lambda: True) if scenario == "cancelled" else None)
 
-                if scenario == "clean_success":
+                if scenario == "substituted":
+                    self.assertEqual(receipt["observation_sha256"],
+                                     sha256_file(out / "observation.json"))
+                    (out / "observation.json").write_text(json.dumps(
+                        {"pid": 42424, "process": {"library_sha256": lib_sha},
+                         "status": "complete"}))
+                    verdict = capture.verify(out)
+                    self.assertFalse(verdict["ok"])
+                    self.assertTrue(any("does not match its launch receipt" in problem
+                        for problem in verdict["operational"]["problems"]), verdict)
+                if scenario in ("clean_success", "substituted"):
                     self.assertTrue(receipt["ok"])
                     self.assertTrue(receipt["isolated"])
                     self.assertTrue(receipt["loaded"])
                     self.assertTrue(receipt["observed"])
+                elif scenario in ("crash_after_observation", "exit5_after_observation"):
+                    self.assertTrue(receipt["observed"])
+                    self.assertFalse(receipt["ok"])
+                    verdict = capture.verify(out)
+                    self.assertFalse(verdict["ok"])
+                    self.assertFalse(verdict["operational"]["ok"])
+                    expected = "signal 11" if scenario.startswith("crash") else "exit 5"
+                    self.assertIn(expected, " ".join(verdict["operational"]["problems"]))
                 else:
                     self.assertFalse(receipt["ok"])
                     self.assertFalse(receipt["observed"])
@@ -778,139 +841,286 @@ class CaptureTests(unittest.TestCase):
                         self.assertEqual(receipt["failure"], "capture cancelled")
 
 
-class PreparedAssociationClosureTests(unittest.TestCase):
-    """Cold closure verification for the thin runtime association."""
+class CaptureRoleRoutingTests(unittest.TestCase):
+    """O/G/M capture routing, activation, snapshots and operator identities."""
 
-    def fixture(self) -> Path:
-        root = support.scratch(self, prefix="prepared-closure-")
-        observation = root / "observation"
-        observation.mkdir()
-        (observation / "milestone-report.json").write_text("{}")
-        program = root / "program-0"
-        program.mkdir()
-        vertex = b"vertex-source"
-        fragment = b"fragment-source"
-        msl = b"// msl\n"
-        (program / "vertex.metal").write_bytes(msl)
-        (program / "fragment.metal").write_bytes(msl)
-        document = {
-            "format_version": 2,
-            "stages": {
-                "vertex": {"source": "vertex.metal", "entry_point": "vertex_main",
-                           "original_sha256": sha256_bytes(vertex),
-                           "msl_sha256": sha256_bytes(msl)},
-                "fragment": {"source": "fragment.metal", "entry_point": "fragment_main",
-                             "original_sha256": sha256_bytes(fragment),
-                             "msl_sha256": sha256_bytes(msl)},
-            },
-            "attributes": {"in_POSITION": {"location": 0, "components": 3}},
-            "samplers": [],
-        }
-        (program / "program.json").write_text(json.dumps(document))
-        association = {
-            "format_version": 1,
-            "synthetic": False,
-            "observation": {"directory": str(observation),
-                            "report_sha256": sha256_file(
-                                observation / "milestone-report.json")},
-            "programs": [{
-                "program": 0,
-                "artifact": "program-0/program.json",
-                "document_sha256": sha256_file(program / "program.json"),
-                "vertex_sha256": sha256_bytes(vertex),
-                "fragment_sha256": sha256_bytes(fragment),
-                "engine_attributes_sha256": sha256_bytes(b"interface"),
-                "storage_uniform_bound": 0,
-            }],
-        }
-        (root / "association.json").write_text(json.dumps(association))
-        return root
+    def fixture(self, *, gl_live: bool):
+        scratch = support.scratch(self, prefix="capture-route-",
+                                  base=support.REPO_ROOT / ".build").resolve()
+        evidence = scratch / "evidence"
+        (evidence / "research").mkdir(parents=True)
+        workspace = scratch / "candidate"
+        build = workspace / ".build"
+        build.mkdir(parents=True)
+        exe, observer = scratch / "eu4", scratch / "libeu4-gl-capture.dylib"
+        exe.write_bytes(b"pinned")
+        observer.write_bytes(b"observer")
+        candidate = build / "x86_64/libeu4-gl-live.dylib"
+        candidate.parent.mkdir()
+        candidate.write_bytes(b"candidate-a")
+        operator, target, *rest = support.operator_fixture(
+            scratch, {"path": str(exe), "sha256": sha256_file(exe)},
+            {"path": str(observer), "sha256": sha256_file(observer)})
+        operator.update(workspace=str(workspace), modes=["gl", "gl-live", "metal-live"],
+                        candidateGl={"path": str(candidate.resolve()),
+                                     "root": str(build.resolve()),
+                                     "workspace": str(workspace.resolve())})
+        request_dir = scratch / ("gl-live" if gl_live else "original")
+        request = capture.prepare(
+            request_dir, executable=exe, library=candidate if gl_live else observer,
+            gl_live=gl_live, mode=4,
+            **({"site": "vertex_buffers"} if gl_live else {}))
+        host = scratch / "eu4-gl-host"
+        host.write_bytes(b"host")
+        return SimpleNamespace(
+            scratch=scratch, evidence=evidence, workspace=workspace, build=build,
+            exe=exe, observer=observer, candidate=candidate, operator=operator,
+            target=target, request_dir=request_dir, request=request,
+            automation=rest[-1], host=host)
 
-    def verify(self, root: Path) -> None:
-        capture._association_closure(
-            root, sha256_file(root / "association.json"))
+    @contextlib.contextmanager
+    def patched(self, fixture, *, popen=None, runner=None):
+        patches = [
+            mock.patch.object(sys, "path", sys.path.copy()),
+            mock.patch.dict(sys.modules, {"automation": fixture.automation}),
+            mock.patch.object(capture, "TARGET_PATH", fixture.target),
+            mock.patch.object(original_process, "TARGET", fixture.target),
+            mock.patch.object(artifacts, "evidence_root", return_value=fixture.evidence),
+            mock.patch.object(artifacts, "verify_dependencies"),
+            mock.patch.object(original_process, "DEFAULT_SETTINGS",
+                              fixture.scratch / "alternate"),
+            mock.patch.object(original_process, "_library_uuid", return_value="uuid"),
+            mock.patch.object(capture, "replay_executable", return_value=fixture.host),
+        ]
+        if popen is not None:
+            patches.append(mock.patch.object(original_process.subprocess, "Popen",
+                                             side_effect=popen))
+        if runner is not None:
+            patches.append(mock.patch.object(original_process, "run_capture",
+                                             side_effect=runner))
+        with contextlib.ExitStack() as stack:
+            for patch in patches:
+                stack.enter_context(patch)
+            yield
 
-    def test_closure_mutations_are_refused(self):
-        root = self.fixture()
-        self.verify(root)
-        document = root / "program-0" / "program.json"
-        document.write_bytes(document.read_bytes() + b"\n")
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
+    def run_acquire(self, fixture, *, mutate_operator=None, mutate_request=None):
+        if mutate_operator:
+            mutate_operator(fixture.operator)
+        if mutate_request:
+            mutate_request(fixture.request_dir)
+        seen = {}
 
-        root = self.fixture()
-        stage = root / "program-0" / "vertex.metal"
-        stage.write_bytes(stage.read_bytes() + b"\n")
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
+        def runner(_launch, raw, *, executable, library, candidate=None, **_kwargs):
+            raw = Path(raw)
+            effective = json.loads((raw / "request.json").read_text())
+            seen.update(raw=raw, executable=Path(executable), library=Path(library),
+                        candidate=Path(candidate) if candidate else None,
+                        effective=effective)
+            digest = sha256_file(raw / "request.json")
+            observation = {
+                "request_sha256": digest, "status": "incomplete", "pid": 51515,
+                "artifacts": [], "process": {
+                    "architecture": "x86_64", "macos_build": "test",
+                    "main_image_matched": True, "image_base": "0x100000000",
+                    "sha256": sha256_file(fixture.exe),
+                    "library_sha256": sha256_file(fixture.observer),
+                    "candidate_library_sha256": effective["library"]["sha256"],
+                    "candidate_loaded": True}}
+            (raw / "observation.json").write_text(json.dumps(observation) + "\n")
+            receipt = {
+                **effective, "pid": 51515, "request_sha256": digest,
+                "observation_sha256": sha256_file(raw / "observation.json"),
+                "loaded": True,
+                "loaded_paths": [effective["library"]["path"],
+                                 effective["observer"]["path"]],
+                "isolated": True, "observed": True, "failure": None,
+                "settings": {"restored": True},
+                "cleanup": {"started": True, "terminated": True, "reaped": True,
+                            "terminated_by_owner": False, "exit_code": 0,
+                            "signal": None},
+                "window_probes": [{"pid": 51515, "window_count": 1, "ok": True,
+                    "checks": {"foreground": True, "display": True,
+                               "containment": True, "one_window": True}}]}
+            (raw / "launch-receipt.json").write_text(json.dumps(receipt) + "\n")
+            return receipt
 
-        root = self.fixture()
-        association = json.loads((root / "association.json").read_text())
-        association["synthetic"] = True
-        (root / "association.json").write_text(json.dumps(association))
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
+        with self.patched(fixture, runner=runner):
+            result = capture._acquire(fixture.request_dir, fixture.operator)
+        return result, seen
 
-        root = self.fixture()
-        (root / "observation" / "milestone-report.json").unlink()
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
+    def test_gl_live_capture_binds_observer_and_candidate_separately(self):
+        fixture = self.fixture(gl_live=True)
+        result, seen = self.run_acquire(fixture)
+        raw, effective = seen["raw"], seen["effective"]
+        snapshot = raw.parent / "artifacts/libeu4-gl-live.dylib"
+        self.assertEqual((seen["library"], seen["candidate"]),
+                         (fixture.observer.resolve(), snapshot))
+        self.assertEqual(effective["mode"], "gl-live")
+        self.assertEqual(effective["site"], "vertex_buffers")
+        self.assertEqual(effective["library"],
+                         {"path": str(snapshot), "sha256": sha256_file(snapshot)})
+        self.assertEqual(effective["observer"],
+                         {"path": str(fixture.observer.resolve()),
+                          "sha256": sha256_file(fixture.observer)})
+        admission = json.loads((raw.parent / "artifact-admission.json").read_text())
+        self.assertEqual((admission["mode"], admission["observer"]),
+                         ("gl-live", effective["observer"]))
+        self.assertEqual((raw.parent / "submitted-request.json").read_bytes(),
+                         (fixture.request_dir / "request.json").read_bytes())
+        self.assertEqual(result["submitted_request"],
+                         str(raw.parent / "submitted-request.json"))
+        self.assertTrue((raw / "display-restoration.json").is_file())
+        fixture.candidate.write_bytes(b"candidate-b")
+        self.assertEqual(snapshot.read_bytes(), b"candidate-a")
+        problems: list[str] = []
+        capture._verify_admission(raw, effective,
+                                  sha256_bytes((raw / "request.json").read_bytes()),
+                                  problems)
+        self.assertFalse(problems)
 
-        root = self.fixture()
-        (root / "association.json").write_text("[]")
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
+    def test_gl_live_capture_refuses_absent_or_conflicting_bindings(self):
+        for mutate, message in (
+                (lambda op, f: op.pop("candidateGl"), "reconstructed-GL candidate"),
+                (lambda op, f: op.update(modes=["gl"]), "does not authorize gl-live"),
+                (lambda op, f: op["candidateGl"].update(path=str(f.observer)),
+                 "authorized GL candidate")):
+            fixture = self.fixture(gl_live=True)
+            with self.assertRaisesRegex(capture.CaptureError, message):
+                self.run_acquire(fixture, mutate_operator=lambda op: mutate(op, fixture))
+        fixture = self.fixture(gl_live=True)
+        with self.assertRaisesRegex(capture.CaptureError, "does not match the submitted"):
+            self.run_acquire(fixture, mutate_request=lambda directory: (
+                directory / "request.json").write_text(json.dumps(
+                    {**json.loads((directory / "request.json").read_text()),
+                     "library": {"path": str(fixture.candidate), "sha256": "0" * 64}})))
+        fixture = self.fixture(gl_live=True)
+        with mock.patch.object(artifacts, "retained_root",
+                               side_effect=artifacts.Refused("retained root refused")), \
+                self.patched(fixture):
+            with self.assertRaisesRegex(capture.CaptureError, "retained root refused"):
+                capture._acquire(fixture.request_dir, fixture.operator)
+        request = json.loads((fixture.request_dir / "request.json").read_text())
+        with mock.patch.object(capture, "_verify",
+                               return_value=({"ok": True}, request, b"")), \
+                self.assertRaisesRegex(capture.CaptureError, "excluded from protected"):
+            capture.stage_evidence(fixture.request_dir, fixture.scratch / "stage",
+                                   name="gl-live", acquisition_revision="a" * 40)
 
-        root = self.fixture()
-        association = json.loads((root / "association.json").read_text())
-        association["programs"][0]["storage_uniform_bound"] = True
-        (root / "association.json").write_text(json.dumps(association))
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
+    def test_gl_live_capture_identity_mismatch_is_operational(self):
+        fixture = self.fixture(gl_live=True)
+        _result, seen = self.run_acquire(fixture)
+        raw = seen["raw"]
+        observation = json.loads((raw / "observation.json").read_text())
+        summary = capture.verify(raw)
+        self.assertEqual((summary["evidence_tier"], summary["evidence_class"]),
+                         ("candidate", "candidate"))
+        self.assertTrue(summary["operational"]["ok"], summary)
+        self.assertFalse(summary["ok"])
+        for mutate, fragment in (
+                (lambda item: item["process"].update(library_sha256="0" * 64),
+                 "GL observer"),
+                (lambda item: item["process"].update(
+                    candidate_library_sha256="0" * 64), "reconstructed GL candidate")):
+            broken = json.loads(json.dumps(observation))
+            mutate(broken)
+            (raw / "observation.json").write_text(json.dumps(broken) + "\n")
+            verdict = capture.verify(raw)
+            self.assertFalse(verdict["operational"]["ok"], verdict)
+            self.assertTrue(any(fragment in problem
+                                for problem in verdict["operational"]["problems"]), verdict)
+            self.assertFalse(any(fragment in problem
+                                 for problem in verdict["scientific"]["problems"]), verdict)
+        receipt = json.loads((raw / "launch-receipt.json").read_text())
+        for name, document, mutate, fragment in (
+                ("observation.json", observation,
+                 lambda item: item.pop("pid"),
+                 "observation has no positive process identity"),
+                ("launch-receipt.json", receipt, lambda item: item.pop("pid"),
+                 "launch receipt has no positive process identity"),
+                ("launch-receipt.json", receipt,
+                 lambda item: item["window_probes"][0].update(pid=7),
+                 "actual game window isolation failed"),
+                ("launch-receipt.json", receipt, lambda item: item.update(pid=7),
+                 "disagrees with the observed process")):
+            (raw / "observation.json").write_text(json.dumps(observation) + "\n")
+            (raw / "launch-receipt.json").write_text(json.dumps(receipt) + "\n")
+            broken = json.loads(json.dumps(document))
+            mutate(broken)
+            (raw / name).write_text(json.dumps(broken) + "\n")
+            verdict = capture.verify(raw)
+            self.assertFalse(verdict["operational"]["ok"], verdict)
+            self.assertIn(fragment, " ".join(verdict["operational"]["problems"]))
 
-        root = self.fixture()
-        association = json.loads((root / "association.json").read_text())
-        association["programs"][0]["artifact"] = "/tmp/program.json"
-        (root / "association.json").write_text(json.dumps(association))
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
+    def test_capture_pre_launch_refusal_settlement(self):
+        refusal = original_process.LaunchError("identity refused")
+        write_failure = OSError("receipt write failed")
+        for restored, error in ((True, refusal), (False, refusal),
+                                (True, write_failure), (False, write_failure)):
+            fixture = self.fixture(gl_live=True)
+            post_launch = isinstance(error, OSError)
+            def runner(_launch, raw, **kwargs):
+                if post_launch:
+                    (Path(raw) / "game.stdout").write_text("")
+                if not restored:
+                    (fixture.scratch / "primary").write_bytes(b"changed")
+                raise error
+            with self.subTest(restored=restored, error=type(error).__name__), \
+                    self.patched(fixture, runner=runner):
+                if not post_launch and restored:
+                    with self.assertRaisesRegex(capture.CaptureError, "identity refused"):
+                        capture._acquire(fixture.request_dir, fixture.operator)
+                    self.assertEqual(list((fixture.evidence / "research").iterdir()), [])
+                    continue
+                result = capture._acquire(fixture.request_dir, fixture.operator)
+                retained = Path(result["acquisition"])
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["operational"]["process_outcome"],
+                                 "unsettled" if post_launch else "not_started")
+                self.assertTrue((retained / "request.json").is_file())
+                self.assertTrue((retained.parent / "display-restoration.json").is_file())
+                if not restored:
+                    self.assertIn("restoration",
+                                  " ".join(result["operational"]["problems"]))
+        fixture = self.fixture(gl_live=True)
+        with self.patched(fixture, runner=lambda *a, **k: self.fail("launch ran")), \
+                mock.patch.object(capture.live_session, "close_to",
+                                  side_effect=[False, False, False, False, True]):
+            with self.assertRaisesRegex(capture.CaptureError,
+                                        "bounded session closed before launch"):
+                capture._acquire(fixture.request_dir, fixture.operator)
+        self.assertEqual(list((fixture.evidence / "research").iterdir()), [])
 
-        root = self.fixture()
-        document = root / "program-0" / "program.json"
-        program = json.loads(document.read_text())
-        program["stages"]["vertex"]["source"] = 7
-        document.write_text(json.dumps(program))
-        association = json.loads((root / "association.json").read_text())
-        association["programs"][0]["document_sha256"] = sha256_file(document)
-        (root / "association.json").write_text(json.dumps(association))
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
+    def test_gl_live_capture_activation_and_failed_verification(self):
+        for gl_live in (True, False):
+            with self.subTest(gl_live=gl_live):
+                fixture = self.fixture(gl_live=gl_live)
+                seen = {}
 
-        def rewrite_uniforms(value, bound):
-            document = root / "program-0" / "program.json"
-            program = json.loads(document.read_text())
-            program["uniforms"] = value
-            document.write_text(json.dumps(program))
-            association = json.loads((root / "association.json").read_text())
-            association["programs"][0]["document_sha256"] = sha256_file(document)
-            association["programs"][0]["storage_uniform_bound"] = bound
-            (root / "association.json").write_text(json.dumps(association))
+                def refused(command, **options):
+                    seen["env"] = options["env"]
+                    raise OSError("launch refused")
 
-        root = self.fixture()
-        rewrite_uniforms(None, 0)
-        self.verify(root)
-        rewrite_uniforms({}, 0)
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
-        rewrite_uniforms({"members": None}, 0)
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
-        rewrite_uniforms({"members": []}, 0)
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
-        root = self.fixture()
-        association = json.loads((root / "association.json").read_text())
-        association["format_version"] = True
-        (root / "association.json").write_text(json.dumps(association))
-        with self.assertRaises(capture.CaptureError):
-            self.verify(root)
+                with self.patched(fixture, popen=refused):
+                    result = capture._acquire(fixture.request_dir, fixture.operator)
+                    raw = Path(result["acquisition"])
+                    cold = capture.verify(raw, current=True)
+                environment = seen["env"]
+                insert = environment["DYLD_INSERT_LIBRARIES"].split(":")
+                if gl_live:
+                    snapshot = raw.parent / "artifacts/libeu4-gl-live.dylib"
+                    self.assertEqual(insert[-2:], [str(fixture.observer.resolve()),
+                                                   str(snapshot.resolve())])
+                    self.assertEqual(environment["EU4_GL_LIVE_EXECUTABLE_SHA256"],
+                                     sha256_file(fixture.exe))
+                    self.assertEqual(environment["EU4_GL_LIVE_SITE"], "vertex_buffers")
+                else:
+                    self.assertEqual(insert[-1], str(fixture.observer.resolve()))
+                    self.assertNotIn("EU4_GL_LIVE_EXECUTABLE_SHA256", environment)
+                    self.assertNotIn("EU4_GL_LIVE_SITE", environment)
+                self.assertFalse(result["ok"])
+                self.assertFalse(result["operational"]["ok"])
+                self.assertTrue(any("observation is missing" in problem
+                                    for problem in result["scientific"]["problems"]))
+                self.assertEqual(result["ok"], cold["ok"])
+                self.assertEqual(result["operational"], cold["operational"])
+                self.assertEqual(result["scientific"], cold["scientific"])

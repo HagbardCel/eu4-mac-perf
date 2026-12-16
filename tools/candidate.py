@@ -20,6 +20,7 @@ from tools import process as bounded_run
 from tools.evidence import EvidenceError, admitted_output_file, root as evidence_root, sha256_bytes, sha256_file
 
 SYSTEM_DEPENDENCIES = ("/System/Library/", "/usr/lib/", "/Library/Apple/")
+SITE_SELECTOR = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 GIT_OPTIONS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                "-c", "commit.gpgSign=false")
 
@@ -76,6 +77,18 @@ def source(workspace: str) -> dict:
             "head": head if head is not None and re.fullmatch(r"[0-9a-f]{40}", head) else None,
             "worktree_dirty": None if status is None else bool(status),
             "build_association": "unverified"}
+
+
+def gl_live_environment(executable_sha256: str, site: str | None = None) -> dict:
+    """The fixed activation environment for one admitted reconstructed-GL image."""
+    if not isinstance(executable_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", executable_sha256):
+        raise ValueError("the admitted executable digest is missing")
+    environment = {"EU4_GL_LIVE_EXECUTABLE_SHA256": executable_sha256}
+    if site is not None:
+        if not isinstance(site, str) or SITE_SELECTOR.fullmatch(site) is None:
+            raise ValueError("the installation site selector is malformed")
+        environment["EU4_GL_LIVE_SITE"] = site
+    return environment
 
 
 def dependency_closure(dependencies: list[str]) -> None:

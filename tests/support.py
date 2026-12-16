@@ -11,13 +11,35 @@ import json
 from pathlib import Path
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
-from tools.replay import executable  # re-exported for tests
+from tools.evidence import root, sha256_bytes, sha256_file
+from tools.replay import executable, replay  # executable re-exported for tests
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+DEPTH_DESCRIPTOR_ADDRESS = 0x7FFFE0001200
+OBJECT_ADDRESS = 0x7F0000001000
+DEPTH_DESCRIPTOR = bytes.fromhex("01000000010000000300000001000000ff0000000f00000001000000070000000300000005000000")
+
+
+def depth_effect(descriptor: bytes) -> bytes:
+    """The verified original effect for one descriptor, as the CPU contract."""
+    effect, table = bytearray(0x4C), (0, 1, 0x8507, 0x8508, 0x150A, 0x1E02, 0x1E03)
+    effect[0x24:0x4C] = descriptor
+    effect[0x00], effect[0x08] = descriptor[0x00], descriptor[0x0C]
+    effect[0x01] = int.from_bytes(descriptor[0x04:0x08], "little") == 1
+    for target, value in ((0x04, int.from_bytes(descriptor[0x08:0x0C], "little")),
+                          (0x14, int.from_bytes(descriptor[0x24:0x28], "little"))):
+        effect[target:target + 4] = (0x200 + value).to_bytes(4, "little")
+    effect[0x0C:0x10], effect[0x10:0x14] = descriptor[0x10:0x14], descriptor[0x14:0x18]
+    for offset in (0x18, 0x1C, 0x20):
+        op = int.from_bytes(descriptor[offset:offset + 4], "little")
+        effect[offset:offset + 4] = (table[op - 1] if 1 <= op <= 7 else 0x1E00).to_bytes(4, "little")
+    return bytes(effect)
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 TINY_GL_EXPECTED_BGRA = bytes([255, 255, 0, 255]) * 16
 
@@ -41,6 +63,11 @@ def scratch(test, prefix: str = "eu4-test-", *, base: Path | None = None) -> Pat
     directory = Path(tempfile.mkdtemp(prefix=prefix, dir=base))
     test.addCleanup(shutil.rmtree, directory, ignore_errors=True)
     return directory
+
+def hosts(test):
+    host(test, "gl")
+    host(test, "metal")
+
 
 def host(test, backend: str) -> Path:
     path = executable(backend)
@@ -69,7 +96,6 @@ def capture_library(test, architecture: str = "x86_64") -> Path:
 
 def copy(name: str, destination: Path) -> tuple[Path, dict]:
     """Copy a fixture or evidence workload into a fresh owned directory."""
-    from tools.evidence import root
 
     source = (FIXTURES / "tiny-gl" if name == "tiny-gl"
               else root() / "workloads" / name / "input")
@@ -80,7 +106,6 @@ def copy(name: str, destination: Path) -> tuple[Path, dict]:
 def add_resource(directory: Path, document: dict, identity: str,
                  body: bytes) -> str:
     """Declare and write one fixture blob, returning its relative path."""
-    from tools.evidence import sha256_bytes
 
     blob = f"blobs/{identity}.bin"
     (directory / blob).write_bytes(body)
@@ -91,7 +116,6 @@ def add_resource(directory: Path, document: dict, identity: str,
 
 def replace_resource(directory: Path, document: dict, identity: str,
                      body: bytes) -> None:
-    from tools.evidence import sha256_bytes
     record = next(r for r in document["resources"] if r["id"] == identity)
     (directory / record["blob"]).write_bytes(body)
     record["bytes"] = len(body)
@@ -100,9 +124,8 @@ def replace_resource(directory: Path, document: dict, identity: str,
 
 def replay_run(test, backend: str, directory: Path, program: Path | None = None,
                observations=None):
-    from tools.replay import replay as run
     out = scratch(test)
-    report = run(backend, directory, out, program=program,
+    report = replay(backend, directory, out, program=program,
                  observations=observations)
     test.assertTrue(report["ok"], (backend, report))
     manifest = (json.loads((out / "observations.json").read_text())
@@ -130,7 +153,6 @@ def attribute(name: str = "in_POSITION", location: int = 0,
 
 def quad_geometry(x0: float = -1.0, y0: float = -1.0,
                   x1: float = 1.0, y1: float = 1.0) -> bytes:
-    import struct
 
     return struct.pack("<12f", x0, y0, x1, y0, x0, y1,
                        x0, y1, x1, y0, x1, y1)
@@ -199,7 +221,6 @@ def write_workload(directory: Path, document: dict) -> None:
 def assert_refusal(test, backend: str, directory: Path, program, status: str,
                    reason: str) -> dict:
     """Require a discriminating refusal and no rendered result."""
-    from tools.replay import replay
 
     out = scratch(test)
     report = replay(backend, directory, out, program=program)
@@ -225,6 +246,11 @@ def artifact(program: Path) -> dict:
     """One translated program artifact named by the index."""
     index = json.loads(program.read_text())
     return json.loads((program.parent / index["programs"][0]["artifact"]).read_text())
+
+
+def translated(test, directory: Path, document: dict):
+    write_workload(directory, document)
+    return translate(test, directory)
 
 
 def translate(test, directory: Path) -> Path:
@@ -297,6 +323,14 @@ def draw_operation(target: str, program: str, *, attributes=None, uniforms=(),
         "texture_bindings": list(texture_bindings)}
 
 
+def offset_resources(directory: Path, document: dict) -> None:
+    for identity, x, y in (("offset-zero", 0.0, 0.0),
+                           ("offset-right", 1.0, 0.0),
+                           ("offset-top", 0.0, 1.0),
+                           ("offset-corner", 1.0, 1.0)):
+        add_resource(directory, document, identity, struct.pack("<2f", x, y))
+
+
 def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
     """One analytically specified ordered continuity workload.
 
@@ -309,7 +343,6 @@ def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
     Returns the input directory, its document and the canonical top-left RGBA
     reference image.
     """
-    import struct
 
     directory, document = ordered_fixture(destination)
     quad = quad_geometry()
@@ -334,11 +367,7 @@ def ordered_continuity(destination: Path) -> tuple[Path, dict, bytes]:
     red = colour("u-red", 1.0, 0.0, 0.0)
     green = colour("u-green", 0.0, 1.0, 0.0)
     white = colour("u-white", 1.0, 1.0, 1.0)
-    for identity, x, y in (("offset-zero", 0.0, 0.0),
-                           ("offset-right", 1.0, 0.0),
-                           ("offset-top", 0.0, 1.0),
-                           ("offset-corner", 1.0, 1.0)):
-        add_resource(directory, document, identity, struct.pack("<2f", x, y))
+    offset_resources(directory, document)
 
     def state(scissor=None, color_mask=None):
         return render_state(scissor=scissor, color_mask=color_mask)
@@ -428,7 +457,6 @@ def depth_stencil_sequence(destination: Path) -> tuple[Path, dict, bytes]:
     -0.5/0/0.5 map to window depth 0.25/0.5/0.75; equivalence is established at
     separated values, not bit-identically between fixed-point and float depth.
     """
-    import struct
 
     directory, document = ordered_fixture(destination)
     add_resource(directory, document, "fill-vertices",
@@ -443,11 +471,7 @@ def depth_stencil_sequence(destination: Path) -> tuple[Path, dict, bytes]:
                            ("u-yellow", (1.0, 1.0, 0.0, 1.0)),
                            ("u-magenta", (1.0, 0.0, 1.0, 1.0))):
         add_resource(directory, document, identity, struct.pack("<4f", *body))
-    for identity, x, y in (("offset-zero", 0.0, 0.0),
-                           ("offset-right", 1.0, 0.0),
-                           ("offset-top", 0.0, 1.0),
-                           ("offset-corner", 1.0, 1.0)):
-        add_resource(directory, document, identity, struct.pack("<2f", x, y))
+    offset_resources(directory, document)
     for identity, value in (("z-quarter", -0.5), ("z-half", 0.0),
                             ("z-three-quarter", 0.5)):
         add_resource(directory, document, identity, struct.pack("<f", value))
@@ -548,7 +572,6 @@ def blend_transition(destination: Path) -> tuple[Path, dict, bytes]:
     writes alpha zero over the right half: if the previous pipeline's blending
     leaked, the right half would keep the red destination instead.
     """
-    import struct
     directory, document = ordered_fixture(destination)
     add_resource(directory, document, "quad", quad_geometry())
     add_resource(directory, document, "shader-fill-vertex", FILL_VERTEX)
@@ -630,18 +653,50 @@ def set_constant_experiment() -> dict:
                       for name in ("RDI", "RSI", "RCX", "R9")}}
 
 
+def clean_metal_report(**overrides) -> dict:
+    """One identity-bindable native Metal report fixture shared by live and trace tests."""
+    status = overrides.get("status", "stopped")
+    boundary = overrides.get("boundary", "_GfxBuildAndAddVertexShader")
+    boundary_rva = overrides.get("boundary_rva", "0x15eb352")
+    events = [{"kind": kind, "symbol": symbol, "rva": rva} for kind, symbol, rva in (
+        ("shim_installed", "eu4_metal_live", 0), ("window_created", "_SDL_CreateWindow", 0x12cadf0),
+        ("handoff_ok", "_GfxInit", 0x15e8ea0), ("init_success", "_GfxInit", 0x15e8ea0))]
+    if status == "stopped":
+        events.append({"kind": "expected_unsupported_engine_boundary", "symbol": boundary,
+            "rva": int(boundary_rva, 16) if isinstance(boundary_rva, str) else 0})
+    elif status == "shutdown":
+        events.extend([{"kind": kind, "symbol": "_GfxShutdown", "rva": 0x15ea42c}
+                       for kind in ("shutdown_entered", "shutdown_completed")])
+    document = {
+        "schema": "eu4-metal-live-report/v1", "pid": 51515, "status": status,
+        "executable_identity_verified": True, "init_attempted": True, "init_succeeded": True,
+        "handoff_verified": True, "context_active": True, "shutdown_entered": False,
+        "shutdown_completed": False, "phase": "after_init", "boundary": boundary,
+        "boundary_rva": boundary_rva, "gl_trap_count": 0, "prohibited_gl_count": 0,
+        "invariant_failure_count": 0, "premature_stop_count": 0, "terminal_failure": False,
+        "boundary_kind": "expected_unsupported_engine_boundary",
+        "boundary_disposition": "expected_unsupported_engine_boundary", "events": events}
+    document.update(overrides)
+    return document
+
+
+def restoration_document(ok: bool = True, *, primary: bool = True,
+                         alternate: bool = True) -> str:
+    return json.dumps({"restored": ok, "primary": {"restored": primary},
+                       "alternate": {"restored": alternate}})
+
+
 def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
                      mode: str | None = None):
     """Build mocked display/lease/operator fixtures shared across capture/live tests."""
     import time
-    from types import SimpleNamespace
     from unittest import mock
-    from tools.evidence import sha256_bytes
 
     exe = [exe_record["path"], exe_record["sha256"]]
     lib = [lib_record["path"], lib_record["sha256"]]
     target, primary, alternate = (scratch_dir / n for n in ("target", "primary", "alternate"))
-    target.write_text(json.dumps(exe_record))
+    target.write_text(json.dumps({**exe_record, "text_rva": {
+        "start": "0x0", "end": "0x100000000"}}))
     primary.write_bytes(b"settings")
     alternate.write_bytes(b"original")
     display = mock.Mock()
@@ -677,7 +732,6 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
 def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
                          blobs: bool = False):
     """Build synthetic target binaries, display config, and launch request for owner tests."""
-    from tools.evidence import sha256_file
 
     exe, lib, place, iso, probe = (
         scratch_dir / n for n in ("eu4", library_name, "place.dylib", "iso.dylib", "probe"))
@@ -685,7 +739,8 @@ def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
         item.write_bytes(item.name.encode())
     target = scratch_dir / "target.json"
     exe_sha, lib_sha = sha256_file(exe), sha256_file(lib)
-    target.write_text(json.dumps({"sha256": exe_sha}))
+    target.write_text(json.dumps({"sha256": exe_sha,
+        "text_rva": {"start": "0x0", "end": "0x100000000"}}))
     out = scratch_dir / "out"
     out.mkdir()
     settings = scratch_dir / "settings.txt"
@@ -711,7 +766,6 @@ def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
 def fake_process_run(lib: Path, place: Path, iso: Path, *,
                      placed: bool = True, loaded: bool = True):
     """Build a process.run side_effect for mocked lsof and window_probe checks."""
-    from types import SimpleNamespace
 
     def fake_run(cmd, **_kwargs):
         if cmd[0] == "/usr/sbin/lsof":
@@ -749,3 +803,45 @@ class FakeGame:
         if code is None:
             raise subprocess.TimeoutExpired("fake game", timeout)
         return code
+
+
+def prepared_association(root: Path, observation: Path, *, shared: bool = False) -> Path:
+    observation.mkdir(parents=True, exist_ok=True)
+    report = observation / "milestone-report.json"
+    report.write_text("{}")
+    program = root / "program-0"
+    program.mkdir(parents=True)
+    msl = b"// msl\n"
+    vertex = "shared.metal" if shared else "vertex.metal"
+    fragment = "shared.metal" if shared else "fragment.metal"
+    for name in {vertex, fragment}:
+        (program / name).write_bytes(msl)
+    document = {
+        "format_version": 2,
+        "stages": {
+            "vertex": {"source": vertex, "entry_point": "vertex_main",
+                       "original_sha256": sha256_bytes(b"vertex-source"),
+                       "msl_sha256": sha256_bytes(msl)},
+            "fragment": {"source": fragment, "entry_point": "fragment_main",
+                         "original_sha256": sha256_bytes(b"fragment-source"),
+                         "msl_sha256": sha256_bytes(msl)},
+        },
+        "attributes": {"in_POSITION": {"location": 0, "components": 3}},
+        "samplers": [],
+    }
+    (program / "program.json").write_text(json.dumps(document))
+    association = {
+        "format_version": 1, "synthetic": False,
+        "observation": {"directory": str(observation),
+                        "report_sha256": sha256_file(report)},
+        "programs": [{
+            "program": 0, "artifact": "program-0/program.json",
+            "document_sha256": sha256_file(program / "program.json"),
+            "vertex_sha256": sha256_bytes(b"vertex-source"),
+            "fragment_sha256": sha256_bytes(b"fragment-source"),
+            "engine_attributes_sha256": sha256_bytes(b"interface"),
+            "storage_uniform_bound": 0,
+        }],
+    }
+    (root / "association.json").write_text(json.dumps(association))
+    return root

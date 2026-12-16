@@ -78,6 +78,8 @@ class ShaderTranslationTests(unittest.TestCase):
             b"vec4(v_coord, ACTIVE_CHANNEL, 1.0); }\n")
         report, output = self.translate(
             VERTEX, fragment, uniforms={"Color": Uniform(4, 1, False)})
+        self.assertEqual(report["source"]["workspace"], str(support.REPO_ROOT))
+        self.assertRegex(report["source"].get("head") or "", r"^[0-9a-f]{40}$")
         self.assertEqual(report["format_version"], 2)
         self.assertEqual(report["attributes"], {
             "Position": {"location": 3, "components": 2},

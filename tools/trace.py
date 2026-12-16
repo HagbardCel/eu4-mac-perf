@@ -2,7 +2,7 @@
 
 Operator-authorized live tool. One invocation of a declared function is recorded
 against the admitted executable and retained as one acquisition under the
-external research destination; the trusted comparison admits only those
+external research destination; the diagnostic comparison admits only those
 acquisitions. With ``gl-live`` the admitted reconstructed library snapshot is
 executed and the observation is taken at the declared replacement, with the
 patched original entry independently resolved to that address. This is candidate
@@ -13,14 +13,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import sys
-import time
 
-from tools import candidate as artifacts
+from tools import candidate as artifacts, capture
 from tools import live_session
 from tools import original_process
 from tools.evidence import (EvidenceError, admitted_output_file,
@@ -31,29 +29,39 @@ SCRIPT = Path(__file__).resolve().parent / "trace/function_trace.py"
 DEFAULT_REGISTERS = ("rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "rbp",
                      "rsp", "rip")
 MODES = ("gl", "gl-live", "metal-live")
+FAILED_OUTCOMES = ("failed", "timed_out", "interrupted", "launch_failed", "crashed")
 CANDIDATE_ROLES = {"gl-live": "gl", "metal-live": "metal"}
-METAL_FUNCTION = "_GfxCreateDepthStencilState"
-METAL_RVA = "0x15e9d61"
-METAL_REPLACEMENT = "eu4_metal_live_create_depth_stencil_state"
-SETTER_FUNCTION = "_GfxSetVertexBuffers"
-SETTER_RVA = "0x15ebf41"
-SETTER_REPLACEMENT = "eu4_metal_live_set_vertex_buffers"
-# The one admitted (function, rva, replacement) triple set for Metal observation.
-METAL_SCOPES = {
-    (METAL_FUNCTION, 0x15E9D61, METAL_REPLACEMENT): "initialization",
-    (SETTER_FUNCTION, 0x15EBF41, SETTER_REPLACEMENT): "continuation",
-}
-# Admitted reconstructed-GL triples and their installer selection.
-GL_SCOPES = {
-    (METAL_FUNCTION, METAL_RVA, "eu4_gl_live_create_depth_stencil_state"):
-        "depth_state",
-    (SETTER_FUNCTION, SETTER_RVA, "eu4_gl_live_set_vertex_buffers"):
-        "vertex_buffers",
-}
+MAX_REGISTERS = 32
+MAX_SELECTORS = 32
+MAX_INVOCATION = 1000000
+MAX_COUNT = 64
+SELECTOR_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
+REGISTER_NAME = re.compile(r"[a-z][a-z0-9]{0,15}")
+SYMBOL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.$]{0,255}")
 
 
 class TraceError(RuntimeError):
     """The live request is invalid or a prerequisite is missing."""
+
+
+def _memory_selector(selector: object, names: set[str]) -> dict:
+    """Validate one parsed memory selector and its unique identity."""
+    if not isinstance(selector, dict):
+        raise TraceError("a memory selector is malformed")
+    name, source = selector.get("name"), selector.get("source")
+    offset, size = selector.get("offset", 0), selector.get("size")
+    phase = selector.get("phase", "both")
+    if (not isinstance(name, str) or not SELECTOR_NAME.fullmatch(name) or
+            name in names or not isinstance(source, str) or
+            not REGISTER_NAME.fullmatch(source) or
+            not isinstance(offset, int) or isinstance(offset, bool) or
+            not -(1 << 31) <= offset < (1 << 31) or
+            not isinstance(size, int) or isinstance(size, bool) or
+            not 1 <= size <= 0x100000 or phase not in ("both", "exit") or
+            not isinstance(selector.get("indirection", False), bool)):
+        raise TraceError("a memory selector is malformed or out of bounds")
+    names.add(name)
+    return selector
 
 
 def _memory_spec(value: str) -> dict:
@@ -72,18 +80,14 @@ def _memory_spec(value: str) -> dict:
         if phase != "exit":
             raise argparse.ArgumentTypeError("memory selector phase must be @exit")
     parts = selector.split(":")
-    if len(parts) not in (3, 4) or not name:
+    if len(parts) not in (3, 4) or not name or (len(parts) == 4 and parts[3] != "indirect"):
         raise argparse.ArgumentTypeError("memory selector must be name=source:offset:size[:indirect]")
     try:
-        offset = int(parts[1], 0)
-        size = int(parts[2], 0)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError(f"invalid memory selector: {error}") from error
-    if size <= 0 or size > 0x100000:
-        raise argparse.ArgumentTypeError("memory selector size is outside 1..0x100000")
-    return {"name": name, "source": parts[0], "offset": offset, "size": size,
-            "indirection": len(parts) == 4 and parts[3] == "indirect",
-            "phase": phase}
+        return _memory_selector({"name": name, "source": parts[0],
+                                 "offset": int(parts[1], 0), "size": int(parts[2], 0),
+                                 "indirection": len(parts) == 4, "phase": phase}, set())
+    except (ValueError, TraceError) as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 
 
 def _hex_rva(value: str) -> str:
@@ -101,24 +105,13 @@ def _metal_config(submitted: dict, admission: dict) -> dict:
     metal = submitted.get("metal")
     if not isinstance(metal, dict):
         raise TraceError("a Metal request has no configuration binding")
-    report_path = Path(metal["report_path"])
-    try:
-        rva = int(submitted.get("rva"), 16)
-    except (TypeError, ValueError):
-        rva = None
-    scope = METAL_SCOPES.get((submitted.get("function"), rva,
-                              (submitted.get("replacement") or {}).get("symbol")))
-    continuation = scope == "continuation"
     prepared = {
         "executable": {"sha256": submitted["executable_sha256"]},
         "library": {"sha256": admission["library"]["sha256"]},
-        "selection": ({"checkpoint": True, "continue": True} if continuation
-                      else {"initialization_only": True}),
     }
-    if continuation and isinstance(submitted.get("prepared_programs"), dict):
+    if isinstance(submitted.get("prepared_programs"), dict):
         prepared["prepared_programs"] = submitted["prepared_programs"]
-    return original_process._metal_live_config(report_path, prepared,
-                                               report_path.parent)
+    return original_process._metal_live_config(Path(metal["report_path"]), prepared)
 
 
 def _derive_effective(submitted: dict, admission: dict,
@@ -132,8 +125,6 @@ def _derive_effective(submitted: dict, admission: dict,
         environment["DYLD_INSERT_LIBRARIES"] = (
             f"{submitted['environment']['DYLD_INSERT_LIBRARIES']}:{snapshot['path']}")
         if "metal" in submitted:
-            # The Metal library activates only through its admitted native
-            # configuration; the report stays inside this acquisition.
             if metal_config_bytes is None:
                 metal_config_bytes = _request_bytes(_metal_config(submitted, admission))
             environment["EU4_METAL_LIVE_CONFIG"] = submitted["metal"]["config_path"]
@@ -142,74 +133,72 @@ def _derive_effective(submitted: dict, admission: dict,
                 "config_sha256": sha256_bytes(metal_config_bytes),
                 "report_path": submitted["metal"]["report_path"]}
         else:
-            # The reconstructed GL library activates only for the admitted executable
-            # and installs exactly the selected admitted replacement.
-            environment["EU4_GL_LIVE_EXECUTABLE_SHA256"] = submitted["executable_sha256"]
-            symbol = (submitted.get("replacement") or {}).get("symbol")
-            site = GL_SCOPES.get(
-                (submitted.get("function"), submitted.get("rva"), symbol))
-            # Historical depth-state requests carry no site variable; the installer
-            # defaults to depth_state. Only the new intervention is explicit.
-            if site == "vertex_buffers":
-                environment["EU4_GL_LIVE_SITE"] = site
+            environment.update(artifacts.gl_live_environment(
+                submitted["executable_sha256"], submitted.get("site")))
         effective["environment"] = environment
     return effective
 
 
-def _metal_scope_problems(request: dict) -> list[str]:
-    """The admitted Metal replacement triple and its required association."""
+def _candidate_problems(request: dict, mode: str, *,
+                        effective: bool = False) -> list[str]:
+    """The mode, replacement, selector and prepared-input shape of one request."""
+    if mode not in MODES:
+        return [f"mode {mode!r} is not a supported execution configuration"]
+    if "mode" in request and request.get("mode") != mode:
+        return ["the request execution mode conflicts with its observation mode"]
+    if mode == "gl":
+        forbidden = [key for key in ("library", "replacement", "site", "metal",
+                                     "prepared_programs") if key in request]
+        return [f"an original GL observation carries candidate-only fields: {', '.join(forbidden)}"] if forbidden else []
     replacement = request.get("replacement")
-    try:
-        rva = int(request.get("rva"), 16)
-    except (TypeError, ValueError):
-        rva = None
     symbol = replacement.get("symbol") if isinstance(replacement, dict) else None
-    scope = METAL_SCOPES.get((request.get("function"), rva, symbol))
-    if scope is None:
-        return ["the Metal observation scope is limited to the admitted "
-                "depth-state and vertex-buffer replacements"]
-    if scope == "continuation" and "metal" in request:
-        prepared = request.get("prepared_programs")
+    if not isinstance(symbol, str) or not SYMBOL_NAME.fullmatch(symbol):
+        return ["the replacement export name is missing or malformed"]
+    if "site" in request:
+        if mode != "gl-live":
+            return ["the installation site selector applies only to reconstructed-GL execution"]
+        if not isinstance(request["site"], str) or artifacts.SITE_SELECTOR.fullmatch(request["site"]) is None:
+            return ["the installation site selector is malformed"]
+    if "prepared_programs" in request:
+        prepared = request["prepared_programs"]
         if not isinstance(prepared, dict) or \
                 not isinstance(prepared.get("directory"), str) or \
                 not prepared["directory"] or \
                 not isinstance(prepared.get("association_sha256"), str) or \
                 not re.fullmatch(r"[0-9a-f]{64}", prepared["association_sha256"]):
-            return ["the vertex-buffer Metal observation requires an admitted "
-                    "prepared program association"]
-    return []
-
-def _metal_admission_problems(request: dict) -> list[str]:
-    """The admitted Metal replacements and the effective M request shape."""
-    problems = _metal_scope_problems(request)
-    if problems:
-        return problems
-    if "metal" not in request:
-        return []
-    metal = request["metal"]
-    if not isinstance(metal, dict):
-        return ["the M request has no Metal configuration binding"]
-    if any(not isinstance(metal.get(key), str) or not metal[key]
-           for key in ("config_path", "config_sha256", "report_path")):
-        return ["the M request Metal configuration is missing or malformed"]
-    environment = request.get("environment")
-    if not isinstance(environment, dict) or \
-            not isinstance(environment.get("EU4_METAL_LIVE_CONFIG"), str):
-        return ["the M request does not name its Metal configuration"]
+            return ["the prepared program association binding is malformed"]
+    if mode == "gl-live":
+        if "metal" in request:
+            return ["a reconstructed-GL observation carries no Metal configuration"]
+    elif "metal" in request:
+        metal = request["metal"]
+        if not isinstance(metal, dict):
+            return ["the M request has no Metal configuration binding"]
+        if any(not isinstance(metal.get(key), str) or not metal[key]
+               for key in ("config_path", "report_path")):
+            return ["the M request Metal configuration is missing or malformed"]
+        if "config_sha256" in metal and (not isinstance(metal["config_sha256"], str) or
+                                         not metal["config_sha256"]):
+            return ["the M request Metal configuration digest is malformed"]
+        environment = request.get("environment")
+        if environment is not None and (not isinstance(environment, dict) or
+                ("EU4_METAL_LIVE_CONFIG" in environment and
+                 not isinstance(environment["EU4_METAL_LIVE_CONFIG"], str))):
+            return ["the M request does not name its Metal configuration"]
+    if "prepared_programs" in request and mode != "metal-live":
+        return ["prepared program associations apply only to Metal execution"]
     library = request.get("library")
-    if not isinstance(library, dict) or not isinstance(library.get("sha256"), str):
-        return ["the M request has no admitted snapshot identity"]
-    return []
-
-
-def _gl_admission_problems(request: dict) -> list[str]:
-    """The admitted reconstructed-GL replacements and their entry scopes."""
-    replacement = request.get("replacement")
-    symbol = replacement.get("symbol") if isinstance(replacement, dict) else None
-    key = (request.get("function"), request.get("rva"), symbol)
-    if key not in GL_SCOPES:
-        return ["the reconstructed GL observation is limited to the admitted "
-                "depth-state and vertex-buffer replacements"]
+    if library is not None and (not isinstance(library, dict) or
+                                not isinstance(library.get("sha256"), str)):
+        return ["the candidate request has no admitted snapshot identity"]
+    if effective and mode == "metal-live":
+        metal = request.get("metal")
+        if not isinstance(metal, dict) or not isinstance(metal.get("config_sha256"), str):
+            return ["the M request Metal configuration is missing or malformed"]
+        environment = request.get("environment")
+        if not isinstance(environment, dict) or \
+                not isinstance(environment.get("EU4_METAL_LIVE_CONFIG"), str):
+            return ["the M request does not name its Metal configuration"]
     return []
 
 
@@ -223,9 +212,55 @@ def candidate_binding(request: dict) -> dict | None:
             "symbol": replacement.get("symbol"), "uuid": replacement.get("uuid")}
 
 
+def _validate_selectors(function: str, rva: str, registers: list[str],
+                        memory: list[dict], invocation: int, count: int) -> None:
+    if not isinstance(function, str) or not function or len(function) > 256:
+        raise TraceError("the observation function name is missing or unbounded")
+    try:
+        _hex_rva(rva)
+    except argparse.ArgumentTypeError as error:
+        raise TraceError(str(error)) from None
+    target = json.loads(TARGET.read_text(encoding="utf-8"))
+    extent = target.get("text_rva")
+    try:
+        low, high = int(extent["start"], 16), int(extent["end"], 16)
+    except (TypeError, KeyError, ValueError):
+        raise TraceError("the pinned target has no admitted text extent") from None
+    if not 0 <= low < high or not low <= int(rva, 16) < high:
+        raise TraceError("the observation RVA is outside the pinned image text")
+    if not isinstance(registers, list) or not 0 < len(registers) <= MAX_REGISTERS or \
+            any(not isinstance(name, str) or not REGISTER_NAME.fullmatch(name)
+                for name in registers) or len(set(registers)) != len(registers):
+        raise TraceError("the register selectors are missing, duplicated or out of bounds")
+    if not isinstance(memory, list) or len(memory) > MAX_SELECTORS:
+        raise TraceError("the memory selectors are absent or exceed their bound")
+    names = set()
+    for selector in memory:
+        _memory_selector(selector, names)
+    if (not isinstance(invocation, int) or isinstance(invocation, bool) or
+            not 1 <= invocation <= MAX_INVOCATION):
+        raise TraceError("the invocation selector is outside its bounds")
+    if (not isinstance(count, int) or isinstance(count, bool) or
+            not 1 <= count <= MAX_COUNT):
+        raise TraceError("the invocation count is outside its bounds")
+
+
+def _failure_result(root: Path, mode: str, request: dict | None,
+                    problems: list[str], *, outcome: str = "unsettled",
+                    scientific_problems: tuple[str, ...] = ()) -> dict:
+    return {
+        "ok": False, "mode": mode, "status": "failed",
+        "acquisition": str(root), "selectors": _selector_summary(request),
+        "operational": {"ok": False, "problems": problems,
+                        "execution_outcome": outcome},
+        "scientific": {"status": "unestablished",
+                       "problems": list(scientific_problems), "diagnostics": []},
+    }
+
+
 def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             memory: list[dict], mode: str = "gl", candidate: dict | None = None,
-            invocation: int = 1, count: int = 1, out: Path | None = None,
+            invocation: int = 1, count: int = 1,
             prepared_association: Path | None = None) -> dict:
     """Run one operator-enveloped authentic launch and retain one observation."""
     exe = Path(binding["files"]["exe"][0])
@@ -234,10 +269,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         raise TraceError("the operator envelope names no candidate workspace boundary")
     if mode not in MODES:
         raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
-    if prepared_association is not None and not (
-            mode == "metal-live" and function == SETTER_FUNCTION):
-        raise TraceError("--prepared-association is only admitted for the "
-                         "vertex-buffer Metal setter observation")
+    if prepared_association is not None and mode != "metal-live":
+        raise TraceError("--prepared-association applies only to Metal execution")
     if mode == "gl":
         if candidate is not None:
             raise TraceError("an original observation carries no candidate binding")
@@ -246,26 +279,22 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             raise TraceError(f"{mode} requires exactly one operator-bound candidate output")
         if candidate.get("role") != CANDIDATE_ROLES[mode]:
             raise TraceError(f"{mode} requires the operator-bound {CANDIDATE_ROLES[mode]} candidate")
-        if mode == "metal-live" and (problems := _metal_admission_problems({
-                "function": function, "rva": rva,
-                "replacement": {"symbol": candidate["symbol"]}})):
+    _validate_selectors(function, rva, list(registers or []), list(memory or []),
+                        invocation, count)
+    if mode != "gl":
+        shape = {"mode": mode, "function": function, "rva": rva,
+                 "replacement": {"symbol": candidate.get("symbol")}}
+        if candidate.get("site") is not None:
+            shape["site"] = candidate["site"]
+        if problems := _candidate_problems(shape, mode):
             raise TraceError(", ".join(problems))
-        if mode == "gl-live" and (problems := _gl_admission_problems({
-                "function": function, "rva": rva,
-                "replacement": {"symbol": candidate["symbol"]}})):
-            raise TraceError(", ".join(problems))
-    trusted = out is None
-    if trusted:
-        root = artifacts.retained_root("dsh-trace-", workspace)
-    else:
-        root = Path(out).expanduser().resolve()
-        if root.exists() and any(root.iterdir()):
-            raise TraceError("a diagnostic destination must be fresh")
-        root.mkdir(parents=True, exist_ok=True)
-    native = root / "native"
     state = {"started": False, "settled": True}
-    observation = None
+    effective, effective_bytes, run_error = None, None, None
+    session = None
+    root = None
     try:
+        root = artifacts.retained_root("dsh-trace-", workspace)
+        native = root / "native"
         with live_session.bounded(binding, root=root,
                                   terminated=lambda: state["settled"]) as session:
             remaining, _ = live_session.budget(session["deadline"],
@@ -274,8 +303,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 raise TraceError("the bounded session closed before preparation")
             selectors = {"function": function, "rva": rva, "registers": registers,
                          "memory": memory, "timeout": session["limit"],
-                         "invocation": max(1, int(invocation)),
-                         "count": min(64, max(1, int(count)))}
+                         "invocation": invocation, "count": count, "mode": mode}
             if mode in ("gl-live", "metal-live"):
                 source = Path(candidate["path"]).expanduser().resolve()
                 if not source.is_file():
@@ -289,26 +317,21 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                                          "sha256": sha256_file(source)},
                              "replacement": {"symbol": candidate["symbol"],
                                              "uuid": uuid}}
+                if candidate.get("site") is not None:
+                    submitted["site"] = candidate["site"]
                 if mode == "metal-live":
                     submitted["metal"] = {
                         "config_path": str(root / "metal-live-config.json"),
                         "report_path": str(root / "metal-report.json")}
                     if prepared_association is not None:
-                        from tools import capture
+                        association_root, research = capture.authorized_prepared_root(
+                            str(prepared_association), workspace, evidence_root())
                         info = capture.prepared_association(
-                            prepared_association, destination=root / "prepared",
-                            report_root=evidence_root() / "research")
+                            association_root, destination=root / "prepared",
+                            report_root=research)
                         submitted["prepared_programs"] = {
                             "directory": str(root / "prepared"),
                             "association_sha256": info["association_sha256"]}
-                    elif function == SETTER_FUNCTION:
-                        raise TraceError(
-                            "the vertex-buffer Metal observation requires "
-                            "--prepared-association")
-                    if problems := _metal_scope_problems(submitted):
-                        raise TraceError(", ".join(problems))
-                elif mode == "gl-live" and (problems := _gl_admission_problems(submitted)):
-                    raise TraceError(", ".join(problems))
                 submitted_bytes = _request_bytes(submitted)
                 _, admission = artifacts.snapshot(
                     candidate, submitted, submitted_bytes, root, mode=mode)
@@ -330,52 +353,85 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                                                       session["limit"])
             if remaining < 15:
                 raise TraceError("the bounded session closed during preparation")
-            # The execution owner is about to be invoked: attempt is established
-            # and settlement is unknown until an authoritative receipt refines it.
             state["started"] = True
             state["settled"] = False
             try:
-                observation, request, destination = original_process.run(
-                    SCRIPT, effective, exe=exe, timeout=remaining,
-                    out=native, deadline=deadline,
-                    lease_fds=session["lease_fds"])
+                original_process.run(SCRIPT, effective, exe=exe, timeout=remaining,
+                                     out=native, deadline=deadline,
+                                     lease_fds=session["lease_fds"])
+            except Exception as error:
+                run_error = error
             finally:
                 _settlement(native, state)
-            if not state["started"]:
-                raise TraceError("the launch did not start")
-            if not state["settled"]:
-                raise TraceError(
-                    "the original process could not be verified as settled")
-            if (native / "request.json").read_bytes() != effective_bytes:
-                raise TraceError("the executed request is not the retained effective request")
-        if trusted:
-            _retain_acquisition(root, mode)
-            # The trusted boundary is the same admission cold comparison uses.
-            admitted = admit_acquisition(root)["observation"]
-        else:
-            admitted = _admit(observation, request, root)
-            if mode == "metal-live":
-                # A diagnostic observation is still checked against the same
-                # retained report semantics; it is never elevated to evidence.
-                lifecycle = _document(native / "lifecycle.json") or {}
-                record = {
-                    "metal_config_sha256": sha256_file(root / "metal-live-config.json"),
-                    "metal_report_sha256": sha256_file(root / "metal-report.json")}
-                problems: list[str] = []
-                _admit_metal(root, request, record, lifecycle, observation, problems)
-                if problems:
-                    raise TraceError(", ".join(problems))
-        admitted["acquisition"] = str(root)
-        return admitted
+        if not state["started"]:
+            raise TraceError(str(run_error) if run_error else "the launch did not start")
+        try:
+            _retain_acquisition(root, mode, effective_bytes,
+                                scientific=state["settled"])
+        except OSError as error:
+            reason = str(run_error) if run_error else \
+                f"the acquisition record could not be retained: {error}"
+            return _failure_result(root, mode, effective, [reason],
+                                   scientific_problems=(reason,))
+        report = acquisition_report(root)
+        return _public_summary(report, root, mode, effective)
     except (live_session.SessionError, original_process.LaunchError,
-            artifacts.Refused, TraceError) as error:
-        if not state["started"] and trusted:
+            artifacts.Refused, TraceError, capture.CaptureError,
+            EvidenceError, OSError) as error:
+        preserve, outcome, uncertain = live_session.failure_settlement(
+            session, state["started"])
+        if preserve:
+            problems = [str(error)]
+            if state["started"] and run_error is not None and \
+                    str(run_error) not in problems:
+                problems.append(str(run_error))
+            if uncertain:
+                problems.append("display or settings restoration was not verified")
+            return _failure_result(root, mode, effective, problems, outcome=outcome)
+        if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         if isinstance(error, (live_session.SessionError,
                               original_process.LaunchError,
-                              artifacts.Refused)):
+                              artifacts.Refused, capture.CaptureError,
+                              EvidenceError, OSError)):
             raise TraceError(str(error)) from None
         raise
+
+
+def _selector_summary(request: dict | None) -> dict:
+    if not isinstance(request, dict):
+        return {}
+    return {key: request[key] for key in
+            ("function", "rva", "registers", "memory", "invocation", "count",
+             "replacement", "site") if key in request}
+
+
+def _public_summary(report: dict, root: Path, mode: str,
+                    request: dict | None) -> dict:
+    admitted = report.get("admitted")
+    raw = report.get("observation") if isinstance(report.get("observation"), dict) else {}
+    observed = admitted or raw
+    status = report["scientific"].get("status") or "missing"
+    result = {
+        "ok": report["ok"], "mode": report.get("mode", mode), "status": status,
+        "evidence_tier": observed.get("evidence_tier"),
+        "acquisition": str(root),
+        "selectors": _selector_summary(report.get("request") or request),
+        "operational": report["operational"],
+        "scientific": report["scientific"],
+    }
+    if admitted:
+        summary = {key: admitted.get(key) for key in
+                   ("function", "module", "dispatch", "invocation", "returned",
+                    "caller", "return_address", "return_pc", "registers",
+                    "image_base") if key in admitted}
+        summary["admission"] = admitted.get("admission")
+        if isinstance(admitted.get("memory"), dict):
+            summary["memory_regions"] = sorted(
+                set(admitted["memory"].get("entry") or {}) |
+                set(admitted["memory"].get("exit") or {}))
+        result["observation"] = summary
+    return result
 
 
 def _document(path: Path) -> dict | None:
@@ -408,79 +464,29 @@ def _settlement(native: Path, state: dict) -> None:
 
 
 def _settled(lifecycle: dict | None) -> bool:
-    cleanup = (lifecycle or {}).get("cleanup") or {}
+    cleanup = lifecycle.get("cleanup") if isinstance(lifecycle, dict) else None
     # The debugger owns the child in this route; the process owner establishes
     # the acquired identity and verified termination (it does not reap).
-    return (cleanup.get("identity_known") is True
+    return (isinstance(cleanup, dict) and cleanup.get("identity_known") is True
             and cleanup.get("terminated") is True)
 
 
-def _metal_report_problems(report: dict | None, request: dict, pid: int) -> list[str]:
-    """Exclusive-Metal initialization evidence at the observed boundary."""
-    identity = original_process.metal_report_identity(
-        report, pid,
-        {"executable": {"sha256": request["executable_sha256"]},
-         "library": {"sha256": request["library"]["sha256"]}},
-        request["metal"]["config_sha256"])
-    if identity is not None:
-        return [identity]
-    problems = []
-    if (report.get("status"), report.get("phase")) != ("initialized", "after_init"):
-        problems.append("the native Metal report did not establish initialization")
-    for key in ("executable_identity_verified", "init_attempted", "init_succeeded",
-                "handoff_verified", "context_active"):
-        if report.get(key) is not True:
-            problems.append(f"native Metal {key} is not established")
-    if report.get("shutdown_entered") is not False or \
-            report.get("shutdown_completed") is not False or \
-            report.get("terminal_failure") is not False:
-        problems.append("the native Metal report contains a contradictory terminal state")
-    if report.get("boundary_kind") is not None or report.get("boundary") is not None:
-        problems.append("the native Metal session stopped before the observed invocation")
-    for key in ("gl_trap_count", "prohibited_gl_count", "invariant_failure_count",
-                "premature_stop_count"):
-        if type(report.get(key)) is not int or report[key] != 0:
-            problems.append(f"native Metal {key} is not zero")
-    try:
-        rva = int(request.get("rva"), 16)
-    except (TypeError, ValueError):
-        rva = None
-    scope = METAL_SCOPES.get(
-        (request.get("function"), rva,
-         (request.get("replacement") or {}).get("symbol")))
-    if not original_process._metal_events_ok(
-            report, "initialized", None, None,
-            continuation_checkpoint=(scope == "continuation")):
-        problems.append("native Metal milestone order does not witness initialization")
-    if not original_process._init_witness_ok(report.get("init_witness")):
-        problems.append("the native Metal initialization witness is missing or invalid")
-    if scope == "continuation":
-        # The function observer kills the process after the selected return, so
-        # the report is the committed-clear state, not a terminal guard. Verify
-        # the integration clear with the existing evidence predicate.
-        if report.get("checkpoint_reached") is not True:
-            problems.append("the Metal setter observation has no committed clear")
-        else:
-            original_process._checkpoint_evidence(
-                report, Path(request["metal"]["config_path"]).parent, problems,
-                allow_historical=False)
-    return problems
-
-
-def _retain_acquisition(root: Path, mode: str) -> None:
-    """Bind the documents this acquisition retained to one identity."""
+def _retain_acquisition(root: Path, mode: str, effective_request: bytes,
+                        *, scientific: bool = True) -> None:
+    """Bind operational records, and scientific outputs only after settlement."""
     native = root / "native"
-    restoration = root / "display-restoration.json"
-    record = {
-        "format": 1, "kind": "native-trace", "mode": mode,
-        "request_sha256": sha256_bytes((native / "request.json").read_bytes()),
-        "observation_sha256": sha256_file(native / "observation.json"),
-        "lifecycle_sha256": sha256_file(native / "lifecycle.json"),
-        "restoration_sha256": sha256_file(restoration),
-    }
-    if mode == "metal-live":
-        record["metal_config_sha256"] = sha256_file(root / "metal-live-config.json")
-        record["metal_report_sha256"] = sha256_file(root / "metal-report.json")
+    record = {"format": 1, "kind": "native-trace", "mode": mode,
+              "request_sha256": sha256_bytes(effective_request)}
+    paths = [("lifecycle_sha256", native / "lifecycle.json"),
+             ("restoration_sha256", root / "display-restoration.json")]
+    if scientific:
+        paths.extend((
+            ("observation_sha256", native / "observation.json"),
+            ("metal_config_sha256", root / "metal-live-config.json"),
+            ("metal_report_sha256", root / "metal-report.json")))
+    for key, path in paths:
+        if path.is_file():
+            record[key] = sha256_file(path)
     (root / "acquisition.json").write_text(
         json.dumps(record, indent=2, sort_keys=True) + "\n")
 
@@ -550,135 +556,301 @@ def admit_observation(directory: Path, *, invocation: int | None = None
     return _admit(observation, request, root, selected=invocation), request
 
 
-def _admit_metal(directory: Path, request: dict, record: dict, lifecycle: dict,
-                 observation: dict, problems: list[str]) -> None:
-    """The retained native Metal configuration, report and initialization state."""
-    pid = lifecycle.get("pid")
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        problems.append("the M acquisition has no retained process identity")
-        return
-    if observation.get("pid") != pid:
-        problems.append("the M observation and lifecycle disagree on the process")
-        return
-    config_path = Path(request["metal"]["config_path"])
-    report_path = Path(request["metal"]["report_path"])
-    config_bytes = _admitted_bytes(config_path, directory)
-    report_bytes = _admitted_bytes(report_path, directory)
-    if sha256_bytes(config_bytes) != request["metal"]["config_sha256"] or \
-            sha256_bytes(config_bytes) != record.get("metal_config_sha256"):
-        problems.append("the retained Metal configuration does not match its identity")
-    if sha256_bytes(report_bytes) != record.get("metal_report_sha256"):
-        problems.append("the retained Metal report does not match its acquisition digest")
-    config = _parse(config_bytes, "Metal configuration")
-    if config != _metal_config(request, {"library": request["library"]}) or \
-            request["environment"].get("EU4_METAL_LIVE_CONFIG") != str(config_path):
-        problems.append("the retained Metal configuration is not the executed one")
+def _admitted_document(path: Path, directory: Path, record: dict, key: str, *,
+                       required: bool, integrity: list[str],
+                       scientific: list[str], label: str) -> tuple[bytes | None, dict | None, str | None]:
+    """Read, bind and parse one retained document once."""
+    if not path.is_file():
+        (integrity if required or record.get(key) is not None else scientific).append(
+            f"the retained {label} is missing")
+        return None, None, None
+    try:
+        data = admitted_output_file(path, directory).read_bytes()
+    except (EvidenceError, OSError) as error:
+        (integrity if required else scientific).append(
+            f"the retained {label} is unreadable: {error}")
+        return None, None, None
+    if record.get(key) is None:
+        integrity.append(f"the acquisition record does not bind the retained {label}")
+        return None, None, None
+    digest = sha256_bytes(data)
+    if digest != record.get(key):
+        integrity.append(f"the retained {label} does not match its acquisition digest")
+    try:
+        return data, _parse(data, label), digest
+    except TraceError as error:
+        (integrity if required else scientific).append(str(error))
+        return data, None, digest
+
+
+def _process_identity(lifecycle: dict | None, observation: dict | None,
+                      integrity: list[str]) -> int | None:
+    pid = original_process._pos_int(lifecycle.get("pid")) \
+        if isinstance(lifecycle, dict) else None
+    if pid is None:
+        integrity.append("the acquisition has no positive process identity")
+    if isinstance(observation, dict):
+        observed = original_process._pos_int(observation.get("pid"))
+        if observed is None:
+            integrity.append("the native observation has no positive process identity")
+        elif pid is not None and observed != pid:
+            integrity.append("the native observation and lifecycle disagree on the process")
+    return pid
+
+
+def _admit_metal(directory: Path, request: dict, record: dict, pid: int | None,
+                 integrity: list[str], scientific: list[str], diagnostics: list[str]) -> dict:
+    """Verify retained Metal identity/integrity and report its observed boundary."""
+    metal = request.get("metal") if isinstance(request.get("metal"), dict) else {}
+    config_path = Path(str(metal.get("config_path", "")))
+    report_path = Path(str(metal.get("report_path", "")))
+    config_bytes, config, config_digest = _admitted_document(
+        config_path, directory, record, "metal_config_sha256", required=True,
+        integrity=integrity, scientific=scientific, label="Metal configuration")
+    report_bytes, report, _ = _admitted_document(
+        report_path, directory, record, "metal_report_sha256", required=False,
+        integrity=integrity, scientific=scientific, label="Metal report")
+    if config_bytes is None or config_digest is None:
+        return {}
+    if metal.get("config_sha256") != config_digest:
+        integrity.append("the effective request does not bind the retained Metal configuration")
+    if config is not None:
+        try:
+            if config != _metal_config(request, {"library": request["library"]}) or \
+                    (request.get("environment") or {}).get("EU4_METAL_LIVE_CONFIG") != str(config_path):
+                integrity.append("the retained Metal configuration is not the executed one")
+        except (TraceError, KeyError, TypeError, AttributeError) as error:
+            integrity.append(f"the retained Metal configuration is inadmissible: {error}")
     prepared = request.get("prepared_programs")
     if prepared is not None:
-        from tools import capture
         try:
             prepared_dir = Path(prepared["directory"]).resolve(strict=True)
             if directory not in prepared_dir.parents:
-                problems.append("the prepared association snapshot is outside the acquisition")
+                integrity.append("the prepared association snapshot is outside the acquisition")
             elif (info := capture.prepared_association(
                     prepared_dir, report_root=evidence_root() / "research")
                   )["association_sha256"] != prepared["association_sha256"]:
-                problems.append("the prepared association snapshot identity differs")
-        except (capture.CaptureError, KeyError, OSError, EvidenceError) as error:
-            problems.append(f"the prepared association snapshot is inadmissible: {error}")
-    report = _parse(report_bytes, "Metal report")
-    problems.extend(_metal_report_problems(report, request, pid))
+                integrity.append("the prepared association snapshot identity differs")
+        except (capture.CaptureError, KeyError, OSError, EvidenceError, TypeError) as error:
+            integrity.append(f"the prepared association snapshot is inadmissible: {error}")
+    if report_bytes is None or report is None:
+        return {}
+    try:
+        identity = original_process.metal_report_identity(
+            report, pid,
+            {"executable": {"sha256": request["executable_sha256"]},
+             "library": {"sha256": request["library"]["sha256"]}},
+            config_digest)
+    except (KeyError, TypeError, AttributeError) as error:
+        integrity.append(f"the retained Metal report identity inputs are incomplete: {error}")
+        return {}
+    if identity is not None:
+        integrity.append(identity)
+        return {}
+    summary, issues = original_process.metal_report_observation(report)
+    diagnostics.extend(issues)
+    evidence, terminal = original_process.metal_evidence_problems(report)
+    scientific.extend(evidence)
+    scientific.extend(terminal)
+    return summary
+
+
+def acquisition_report(directory: Path | str) -> dict:
+    """Apply one set of checks to a retained acquisition on first return and reread."""
+    directory = Path(directory)
+    result = {
+        "ok": False, "acquisition": str(directory), "mode": None,
+        "operational": {"ok": False, "problems": []},
+        "scientific": {"status": "unavailable", "problems": [], "diagnostics": []},
+    }
+    integrity: list[str] = []
+    scientific: list[str] = []
+    diagnostics: list[str] = []
+    execution_outcome = "unavailable"
+    try:
+        research = evidence_root() / "research"
+        if research.is_symlink() or not research.is_dir():
+            raise TraceError("the retained research destination is not a directory")
+        research = research.resolve(strict=True)
+        if directory.is_symlink():
+            raise TraceError("a retained acquisition is not a symlink")
+        try:
+            directory = directory.resolve(strict=True)
+        except OSError as error:
+            raise TraceError(f"the retained acquisition is unavailable: {error}") from None
+        if not directory.is_dir() or research not in directory.parents:
+            raise TraceError("the acquisition is not retained evidence")
+        result["acquisition"] = str(directory)
+        record = _admitted_json(directory / "acquisition.json", directory)
+        if (not isinstance(record, dict) or record.get("format") != 1
+                or record.get("kind") != "native-trace" or record.get("mode") not in MODES):
+            raise TraceError("the acquisition record is not a supported native trace")
+        native = directory / "native"
+        _, request, _ = _admitted_document(
+            native / "request.json", directory, record, "request_sha256",
+            required=True, integrity=integrity, scientific=scientific, label="request")
+        _, lifecycle, _ = _admitted_document(
+            native / "lifecycle.json", directory, record, "lifecycle_sha256",
+            required=True, integrity=integrity, scientific=scientific, label="lifecycle")
+        _, restoration, _ = _admitted_document(
+            directory / "display-restoration.json", directory, record,
+            "restoration_sha256", required=True, integrity=integrity,
+            scientific=scientific, label="display-restoration.json")
+        _, observation, _ = _admitted_document(
+            native / "observation.json", directory, record, "observation_sha256",
+            required=False, integrity=integrity, scientific=scientific, label="observation")
+        declared = request.get("mode") if isinstance(request, dict) else None
+        mode = declared if declared in MODES else record.get("mode")
+        if request is not None and declared not in MODES:
+            integrity.append("the request has no supported execution mode")
+        elif request is not None and record.get("mode") != declared:
+            integrity.append("the acquisition record mode disagrees with its request")
+        result["mode"] = mode
+        pid = _process_identity(lifecycle, observation, integrity)
+        if isinstance(request, dict):
+            try:
+                target = json.loads(TARGET.read_text(encoding="utf-8"))
+                if request.get("executable_sha256") != target.get("sha256"):
+                    integrity.append(
+                        "the acquisition did not execute the pinned original executable")
+            except (OSError, ValueError):
+                integrity.append("the pinned target identity is unavailable")
+            if isinstance(observation, dict):
+                expected_tier = ("authentic-candidate" if mode != "gl"
+                                 else "authentic-original")
+                if observation.get("evidence_tier") != expected_tier:
+                    integrity.append(f"the observation is not {expected_tier} evidence")
+            try:
+                _validate_selectors(
+                    request.get("function"), request.get("rva"),
+                    request.get("registers", []), request.get("memory", []),
+                    request.get("invocation", 1), request.get("count", 1))
+            except (TraceError, ValueError, TypeError, KeyError, AttributeError) as error:
+                integrity.append(str(error))
+            metal_summary: dict = {}
+            if problems := _candidate_problems(request, mode, effective=True):
+                integrity.extend(problems)
+            if mode in ("gl-live", "metal-live"):
+                try:
+                    if artifacts.verify(directory, request, record.get("request_sha256"),
+                                        integrity, modes=(mode,),
+                                        derive=_derive_effective) is None and not integrity:
+                        integrity.append("the candidate admission record is missing")
+                except Exception as error:
+                    integrity.append(f"the candidate admission record is inadmissible: {error}")
+            elif (directory / "artifact-admission.json").exists():
+                integrity.append("an original acquisition carries a candidate admission record")
+            metal = request.get("metal")
+            if (mode == "metal-live" and isinstance(metal, dict) and
+                    isinstance(metal.get("config_path"), str) and
+                    isinstance(metal.get("report_path"), str) and
+                    isinstance(metal.get("config_sha256"), str)):
+                try:
+                    metal_summary = _admit_metal(
+                        directory, request, record, pid, integrity, scientific, diagnostics)
+                except Exception as error:
+                    integrity.append(f"the retained Metal record is inadmissible: {error}")
+            if metal_summary:
+                result["scientific"]["metal"] = metal_summary
+        if isinstance(lifecycle, dict):
+            disagreement = [key for key in ("debuggee_state", "debuggee_exit_status")
+                            if isinstance(observation, dict) and
+                            lifecycle.get(key) != observation.get(key)]
+            if disagreement:
+                integrity.append("the lifecycle and native observation disagree on " +
+                                 ", ".join(disagreement))
+            debuggee_state = lifecycle.get("debuggee_state")
+            debuggee_exit = lifecycle.get("debuggee_exit_status")
+            lldb_return_code = lifecycle.get("lldb_return_code")
+            outcome, message = next((
+                (outcome, message) for matched, outcome, message in (
+                    (lifecycle.get("interrupted") is True, "interrupted",
+                     "the original execution was interrupted"),
+                    (lifecycle.get("timed_out") is True, "timed_out",
+                     "the original execution exceeded the bounded trace budget"),
+                    (bool(lifecycle.get("failure")), "failed",
+                     f"the original execution failed: {lifecycle.get('failure')}"),
+                    (type(lldb_return_code) is int and lldb_return_code != 0,
+                     "failed", f"LLDB exited with status {lldb_return_code}"),
+                    (type(lldb_return_code) is not int,
+                     "failed", "the trace has no successful LLDB return code"),
+                    (lifecycle.get("launch_failed") is True, "launch_failed",
+                     "the original launch failed"),
+                    (debuggee_state == "crashed", "crashed", "the debuggee crashed"),
+                    (type(debuggee_exit) is int and debuggee_exit != 0, "failed",
+                     f"the debuggee exited with status {debuggee_exit}"),
+                ) if matched), (
+                "completed" if lifecycle.get("launch_possible") is True
+                else "not_started", None))
+            execution_outcome = outcome
+            if message:
+                scientific.append(message)
+            if not _settled(lifecycle) or lifecycle.get("launch_possible") is not True \
+                    or lifecycle.get("launch_failed") is not False:
+                integrity.append("the acquisition did not establish clean process settlement")
+            settings = lifecycle.get("settings") or {}
+            if settings.get("restored") is not True:
+                integrity.append("the acquisition did not restore the original settings")
+        if isinstance(restoration, dict) and not live_session.restoration_ok(restoration):
+            integrity.append("the acquisition did not establish display restoration")
+        admitted = None
+        if isinstance(observation, dict) and isinstance(request, dict):
+            try:
+                admitted = _admit(observation, request, directory,
+                                  verified_artifact=True, operational=integrity)
+            except (TraceError, KeyError, TypeError, ValueError, AttributeError,
+                    IndexError, OSError) as error:
+                scientific.append(str(error) if isinstance(error, TraceError)
+                                   else f"the retained observation is inadmissible: {error}")
+        elif isinstance(observation, dict):
+            scientific.append("the retained observation cannot be admitted without its request")
+        result.update(observation=admitted or observation, admitted=admitted,
+                      request=request, record=record, path=str(directory))
+        status = (admitted or observation or {}).get("status", "missing")
+        incomplete = (admitted is not None and
+                      admitted.get("admission", {}).get("complete") is not True)
+        if incomplete:
+            scientific.append("the retained invocation sequence is incomplete")
+        if execution_outcome in FAILED_OUTCOMES:
+            if status in ("observed", "captured"):
+                status = execution_outcome
+        elif incomplete:
+            status = "incomplete"
+        result["scientific"]["status"] = status
+    except (TraceError, ValueError, TypeError, KeyError, AttributeError,
+            IndexError, OSError) as error:
+        integrity.append(str(error))
+        status = result["scientific"].get("status", "unavailable")
+    result["operational"] = {"ok": not integrity, "problems": integrity,
+                             "execution_outcome": execution_outcome}
+    result["scientific"] = {
+        "status": status, "problems": scientific, "diagnostics": diagnostics,
+        **({"metal": result["scientific"]["metal"]}
+           if "metal" in result.get("scientific", {}) else {})}
+    result["ok"] = (not integrity and not scientific and
+                    status in ("observed", "captured"))
+    return result
 
 
 def admit_acquisition(directory: Path | str) -> dict:
-    """Admit one retained acquisition as a trusted live observation."""
-    research = evidence_root() / "research"
-    if research.is_symlink() or not research.is_dir():
-        raise TraceError("the retained research destination is not a directory")
-    research = research.resolve(strict=True)
-    directory = Path(directory)
-    if directory.is_symlink():
-        raise TraceError("a retained acquisition is not a symlink")
-    try:
-        directory = directory.resolve(strict=True)
-    except OSError as error:
-        raise TraceError(f"the retained acquisition is unavailable: {error}") from None
-    if not directory.is_dir() or research not in directory.parents:
-        raise TraceError("the acquisition is not retained evidence")
-    record = _admitted_json(directory / "acquisition.json", directory)
-    if (not isinstance(record, dict) or record.get("format") != 1
-            or record.get("kind") != "native-trace" or record.get("mode") not in MODES):
-        raise TraceError("the acquisition record is not a supported native trace")
-    native = directory / "native"
-    documents = {
-        "request_sha256": _admitted_bytes(native / "request.json", directory),
-        "observation_sha256": _admitted_bytes(native / "observation.json", directory),
-        "lifecycle_sha256": _admitted_bytes(native / "lifecycle.json", directory),
-        "restoration_sha256": _admitted_bytes(directory / "display-restoration.json",
-                                              directory),
-    }
-    for name, data in documents.items():
-        if sha256_bytes(data) != record.get(name):
-            raise TraceError(f"the retained {name[:-7]} does not match its acquisition digest")
-    request = _parse(documents["request_sha256"], "request")
-    observation = _parse(documents["observation_sha256"], "observation")
-    lifecycle = _parse(documents["lifecycle_sha256"], "lifecycle")
-    restoration = _parse(documents["restoration_sha256"], "restoration")
-    mode = ("metal-live" if "metal" in request
-            else "gl-live" if candidate_binding(request) is not None else "gl")
-    if record.get("mode") != mode:
-        raise TraceError("the acquisition record mode disagrees with its request")
-    target = json.loads(TARGET.read_text(encoding="utf-8"))
-    if request.get("executable_sha256") != target.get("sha256"):
-        raise TraceError("the acquisition did not execute the pinned original executable")
-    expected_tier = ("authentic-candidate" if mode != "gl"
-                     else "authentic-original")
-    if observation.get("evidence_tier") != expected_tier:
-        raise TraceError(f"the observation is not {expected_tier} evidence")
-    problems: list[str] = []
-    if mode == "metal-live":
-        scope = _metal_admission_problems(request)
-        if scope:
-            raise TraceError(", ".join(scope))
-    elif mode == "gl-live":
-        scope = _gl_admission_problems(request)
-        if scope:
-            raise TraceError(", ".join(scope))
-    if mode in ("gl-live", "metal-live"):
-        if artifacts.verify(directory, request, record.get("request_sha256"), problems,
-                            modes=(mode,), derive=_derive_effective) is None \
-                and not problems:
-            problems.append("the candidate admission record is missing")
-        if mode == "metal-live":
-            _admit_metal(directory, request, record, lifecycle, observation, problems)
-    elif (directory / "artifact-admission.json").exists():
-        problems.append("an original acquisition carries a candidate admission record")
-    if not _settled(lifecycle) or lifecycle.get("launch_possible") is not True \
-            or lifecycle.get("launch_failed") is not False:
-        problems.append("the acquisition did not establish clean process settlement")
-    settings = (lifecycle or {}).get("settings") or {}
-    if settings.get("restored") is not True:
-        problems.append("the acquisition did not restore the original settings")
-    if not isinstance(restoration, dict) or restoration.get("restored") is not True \
-            or (restoration.get("primary") or {}).get("restored") is not True \
-            or (restoration.get("alternate") or {}).get("restored") is not True:
-        problems.append("the acquisition did not establish display restoration")
+    """Admit one retained acquisition as a live observation for comparison."""
+    report = acquisition_report(directory)
+    problems = report["operational"]["problems"] + report["scientific"]["problems"]
     if problems:
         raise TraceError(", ".join(problems))
-    return {"observation": _admit(observation, request, directory,
-                                  verified_artifact=True),
-            "request": request, "record": record, "path": str(directory)}
-
-
-def _admitted_bytes(path: Path, directory: Path) -> bytes:
-    try:
-        return admitted_output_file(path, directory).read_bytes()
-    except (EvidenceError, OSError) as error:
-        raise TraceError(f"the required document is inadmissible: {error}") from None
+    if report.get("admitted") is None:
+        raise TraceError("the retained observation is not admitted")
+    return {"observation": report["admitted"],
+            "request": report["request"], "record": report["record"],
+            "path": report["path"]}
 
 
 def _admitted_json(path: Path, directory: Path) -> dict:
-    return _parse(_admitted_bytes(path, directory), path.name)
+    try:
+        data = admitted_output_file(path, directory).read_bytes()
+    except (EvidenceError, OSError) as error:
+        raise TraceError(f"the required document is inadmissible: {error}") from None
+    return _parse(data, path.name)
 
 
 def _parse(data: bytes, name: str) -> dict:
@@ -693,6 +865,8 @@ def _parse(data: bytes, name: str) -> dict:
 
 def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     """Admission checks for one retained invocation of one acquisition."""
+    if not isinstance(record, dict):
+        raise TraceError("a retained invocation is not an object")
     function = record.get("function") or {}
     candidate = candidate_binding(request)
     expected_frame = candidate["symbol"] if candidate else request["function"]
@@ -807,7 +981,6 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
                 memory["exit"][selector["name"]]["address"]):
             raise TraceError(
                 f"the {selector['name']} memory identity changed between entry and exit")
-    _admit_display(record, request)
     return record
 
 
@@ -843,18 +1016,16 @@ def _admit_provenance(observation: dict, request: dict, root: Path,
         raise TraceError("the retained artifact is not the observed module")
 
 
-def _admit_display(record: dict, request: dict) -> None:
+def _admit_display(record: dict, request: dict, pid: int) -> None:
     """Display isolation and placement observations for one admitted record."""
     display = request.get("display") or {}
     loaded = record.get("loaded_libraries")
     if not isinstance(loaded, dict):
         raise TraceError("the trace did not observe the loaded isolation libraries")
-    for role, expected, digest, uuid in (
+    for role, expected, uuid in (
             ("placement", display.get("placement_library"),
-             display.get("placement_library_sha256"),
              display.get("placement_library_uuid")),
             ("isolation", display.get("isolation_library"),
-             display.get("isolation_library_sha256"),
              display.get("isolation_library_uuid"))):
         library = loaded.get(role)
         if (not isinstance(library, dict) or library.get("valid") is not True or
@@ -864,18 +1035,12 @@ def _admit_display(record: dict, request: dict) -> None:
         if uuid is not None and library["uuid"] != uuid:
             raise TraceError(
                 f"the loaded {role} library UUID does not match the approved library")
-        try:
-            observed_digest = sha256_file(Path(library["path"]))
-        except OSError:
-            raise TraceError(
-                f"the loaded {role} library cannot be re-identified") from None
-        if digest is not None and observed_digest != digest:
-            raise TraceError(
-                f"the loaded {role} library does not match the supplied library")
     if display.get("window_probe") is not None:
         window = record.get("window_observation")
         if not isinstance(window, dict):
             raise TraceError("the trace did not observe the window placement")
+        if window.get("pid") != pid:
+            raise TraceError("the window observation does not establish the acquired process")
         if window.get("ok") is not True:
             raise TraceError("the window placement checks did not all hold")
         if window.get("on_display") is not True:
@@ -885,7 +1050,8 @@ def _admit_display(record: dict, request: dict) -> None:
 
 
 def _admit(observation: dict, request: dict, destination: Path,
-           selected: int | None = None, verified_artifact: bool = False) -> dict:
+           selected: int | None = None, verified_artifact: bool = False,
+           operational: list[str] | None = None) -> dict:
     names = [selector["name"] for selector in request["memory"]]
     if len(names) != len(set(names)):
         raise TraceError("the trace declares duplicate memory selector identities")
@@ -897,22 +1063,32 @@ def _admit(observation: dict, request: dict, destination: Path,
         raise TraceError("trace observation does not name the requested executable")
     if observation.get("schema") != "native-function-observation/v3":
         raise TraceError("the trace observation schema is not supported")
+    pid = original_process._pos_int(observation.get("pid"))
+    if pid is None:
+        raise TraceError("the trace observation has no positive process identity")
     _admit_provenance(observation, request, destination, verified_artifact)
     if status in ("incomplete", "no-invocation", "unknown-function",
                   "launch-failed"):
         return observation
     retained = observation.get("invocations")
     if not isinstance(retained, list) or not retained:
-        if isinstance(retained, list):
-            retained = [observation]
-        else:
-            raise TraceError("the trace retains no invocation list")
-    elif (len(retained) == 1 and isinstance(retained[0], dict)
-          and "function" not in retained[0] and "registers" not in retained[0]):
-        retained = [observation]
+        raise TraceError("the trace retains no invocation list")
     image_base = observation.get("image_base")
     if not isinstance(image_base, int):
         raise TraceError("the trace has no loaded image base")
+    requested_first, requested_count = request.get("invocation", 1), request.get("count", 1)
+    if not (type(requested_first) is int and type(requested_count) is int and
+            1 <= requested_first <= MAX_INVOCATION and 1 <= requested_count <= MAX_COUNT):
+        raise TraceError("the invocation selector is outside its bounds")
+    for record in retained:
+        if not isinstance(record, dict):
+            continue
+        try:
+            _admit_display(record, request, pid)
+        except TraceError as error:
+            if operational is None:
+                raise
+            operational.append(str(error))
     admitted = [_admit_invocation(record, request, image_base)
                 for record in retained]
     identities = [record.get("invocation") for record in admitted]
@@ -922,9 +1098,7 @@ def _admit(observation: dict, request: dict, destination: Path,
             raise TraceError("a retained invocation has no positive identity")
     if len(identities) != len(set(identities)):
         raise TraceError("the retained invocations have duplicate identities")
-    requested_first = request.get("invocation", 1)
-    requested_count = request.get("count", 1)
-    interval = set(range(requested_first, requested_first + requested_count))
+    interval = range(requested_first, requested_first + requested_count)
     for identity in identities:
         if identity not in interval:
             raise TraceError(
@@ -938,20 +1112,27 @@ def _admit(observation: dict, request: dict, destination: Path,
         raise TraceError(
             "the requested invocation was not captured or admitted; "
             f"available: {sorted(identities)}")
-    observation.update(chosen)
+    for key in ("schema", "pid", "killed", "evidence_tier", "launch",
+                "image_base", "debuggee_state", "debuggee_exit_status", "status"):
+        if key in chosen and chosen[key] != observation.get(key):
+            raise TraceError(f"the selected invocation contradicts the enclosing {key}")
+    for key in ("function", "module", "dispatch", "invocation", "returned",
+                "caller", "return_address", "return_pc", "thread_id",
+                "return_thread_id", "entry_rsp", "exit_rsp", "registers",
+                "memory", "loaded_libraries", "window_observation",
+                "thread_name", "step_out_error", "return_matched", "stack_matched"):
+        if key in chosen:
+            observation[key] = chosen[key]
     observation["invocations"] = [dict(record) for record in admitted]
-    admitted_identities = {record.get("invocation") for record in admitted}
     observation["admission"] = {
         "requested_invocation": requested_first,
         "requested_count": requested_count,
         "captured": len(retained),
         "admitted": len(admitted),
         "selected": chosen.get("invocation"),
-        "complete": interval <= admitted_identities,
+        "complete": len(identities) == requested_count,
     }
     observation["status"] = "observed"
-    observation["image_base"] = image_base
-    observation["return_address"] = observation.get("return_address")
     return observation
 
 
@@ -971,14 +1152,14 @@ def _parser() -> argparse.ArgumentParser:
                         default=[], metavar="NAME[@exit]=SOURCE:OFFSET:SIZE[:indirect]")
     parser.add_argument("--replacement-symbol",
                         help="replacement symbol in the operator-bound candidate")
+    parser.add_argument("--site",
+                        help="bounded installation selector forwarded in EU4_GL_LIVE_SITE")
     parser.add_argument("--prepared-association", type=Path,
-                        help="admitted prepared program association for the Metal setter")
+                        help="admitted prepared program association for Metal execution")
     parser.add_argument("--invocation", type=int, default=1,
                         help="1-based matching invocation to capture")
     parser.add_argument("--count", type=int, default=1,
                         help="bounded number of consecutive invocations to capture")
-    parser.add_argument("--out", type=Path,
-                        help="fresh diagnostic destination instead of retained evidence")
     return parser
 
 
@@ -1007,7 +1188,10 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         candidate = {**bound, "symbol": symbol,
                      "role": binding.get("candidateRole")}
-    elif bound is not None or arguments.replacement_symbol is not None:
+        if arguments.site is not None:
+            candidate["site"] = arguments.site
+    elif bound is not None or arguments.replacement_symbol is not None or \
+            arguments.site is not None:
         print("trace: a candidate binding requires a candidate mode", file=sys.stderr)
         return 2
     try:
@@ -1016,13 +1200,13 @@ def main(argv: list[str] | None = None) -> int:
             registers=arguments.registers or list(DEFAULT_REGISTERS),
             memory=arguments.observe_memory, mode=arguments.mode,
             candidate=candidate, invocation=arguments.invocation,
-            count=arguments.count, out=arguments.out,
+            count=arguments.count,
             prepared_association=arguments.prepared_association)
     except (TraceError, EvidenceError, OSError, ValueError) as error:
         print(f"trace: {error}", file=sys.stderr)
         return 2
     print(json.dumps(observation, indent=2, sort_keys=True))
-    return 0 if observation["status"] == "observed" else 1
+    return 0 if observation.get("ok") else 1
 
 
 if __name__ == "__main__":

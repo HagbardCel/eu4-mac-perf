@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from tools import process as bounded_run
+from tools import candidate as artifacts
 from tools.evidence import admit_output, sha256_bytes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -487,6 +487,7 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
 # lifecycle admission belong to `tools.trace.admit_acquisition`; this module
 # owns semantic correspondence and effect comparison only.
 
+DEPTH_STATE_FUNCTION = "_GfxCreateDepthStencilState"
 DEPTH_STATE_ENTRY = "0x15e9d61"
 DEPTH_STATE_SIZE = 0x4C
 DEPTH_DESCRIPTOR_SIZE = 0x28
@@ -752,8 +753,9 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
     reconstructed GL reference is admitted only against exclusive Metal, so the
     complete O/G/M set is three ordinary pairwise receipts.
     """
-    if (reference["request"].get("rva") != DEPTH_STATE_ENTRY
-            or candidate["request"].get("rva") != DEPTH_STATE_ENTRY):
+    if any(state["request"].get("function") != DEPTH_STATE_FUNCTION or
+           state["request"].get("rva") != DEPTH_STATE_ENTRY
+           for state in (reference, candidate)):
         return _disposition(
             ["the observations are not of the reconstructed depth-state entry"],
             "unsupported")
@@ -827,18 +829,6 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
     return _disposition(findings, "divergent" if findings else "exact")
 
 
-def _revision() -> str | None:
-    """The trusted checkout revision that produced this disposition, if known."""
-    try:
-        completed = bounded_run.run(
-            ["/usr/bin/git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
-            timeout=5, handle_sigterm=False)
-    except (OSError, TimeoutError):
-        return None
-    value = completed.stdout.strip()
-    return value if completed.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", value) else None
-
-
 def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     """Compare two retained acquisitions through their trusted acquisition admission."""
     from tools import trace
@@ -854,14 +844,27 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
         if "refused" in document:
             return _disposition([f"the {name} acquisition is not admitted: "
                                  f"{document['refused']}"], "incomplete", ())
-    if first["request"].get("function") == SETTER_FUNCTION:
+    first_request, second_request = first["request"], second["request"]
+    if (first_request.get("function"), first_request.get("rva")) != \
+            (second_request.get("function"), second_request.get("rva")):
+        result = _disposition(
+            ["the acquisitions are not of the same function and entry"],
+            "incomparable", ())
+    elif (first_request.get("function") == SETTER_FUNCTION and
+          first_request.get("rva") == SETTER_ENTRY):
         result = compare_set_vertex_buffers(first, second)
-    else:
+    elif (first_request.get("function") == DEPTH_STATE_FUNCTION and
+          first_request.get("rva") == DEPTH_STATE_ENTRY):
         result = compare_depth_state(first, second)
+    else:
+        result = _disposition(
+            [f"no comparison contract covers {first_request.get('function')!r} "
+             f"at {first_request.get('rva')!r}; the observed effects are unsupported"],
+            "unsupported", ())
     result["identity"] = {
         "format": 1,
         "comparator": "validation/function_compare.py",
-        "comparator_revision": _revision(),
+        "comparator_source": artifacts.source(str(REPO_ROOT)),
         "reference": {"acquisition": first["path"],
                       "request_sha256": first["record"].get("request_sha256"),
                       "observation_sha256": first["record"].get("observation_sha256")},
@@ -890,6 +893,8 @@ def main(argv: list[str] | None = None) -> int:
         destination = admit_output(arguments.out)
         destination.mkdir(parents=True, exist_ok=True)
         result = compare_retained(arguments.reference, arguments.candidate)
+        result = {**result, "diagnostic": True, "source": result.get("identity", {}).get(
+            "comparator_source") or artifacts.source(str(REPO_ROOT))}
     except (OSError, ValueError, ObservationError) as error:
         print(json.dumps({"disposition": "error", "findings": [str(error)]},
                          indent=2, sort_keys=True))

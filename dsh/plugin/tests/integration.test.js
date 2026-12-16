@@ -15,6 +15,10 @@ const PYTHON = process.env.EU4_DSH_PYTHON ?? '/usr/bin/python3'
 const VALIDATOR = '/validator'
 const COMMIT = 'a'.repeat(40), SETTLED = 'b'.repeat(40)
 const tick = () => new Promise(resolve => setImmediate(resolve))
+const binding = path => ({ path, root: '/candidate/.build', workspace: '/candidate' })
+const captureFixture = (files = { exe: ['/original', 'exe-sha'] }, candidate) => ({
+  procedure: '/procedure', deadline: 100, limit: 120, workspace: '/candidate',
+  files, ...(candidate ? { candidate } : {}) })
 
 function write(root, relative, value) {
   const target = path.join(root, relative)
@@ -52,8 +56,11 @@ function toolHarness(t, options = {}) {
     } },
     subprocess: { spawn(spec) {
       spawned.push(spec)
-      return { done: Promise.resolve({ exitCode: options.exitCode ?? 0, signal: options.signal ?? null }),
-        collected: { stdout: { readFrom: () => ({ text: options.stdout ?? '{}', lossy: !!options.lossy }) },
+      const option = value => typeof value === 'function' ? value(spec) : value
+      return { done: Promise.resolve({ exitCode: option(options.exitCode) ?? 0,
+          signal: options.signal ?? null }),
+        collected: { stdout: { readFrom: () => ({ text: option(options.stdout) ?? '{}',
+            lossy: !!options.lossy }) },
           stderr: { readFrom: () => ({ text: options.stderr ?? '', lossy: false }) } },
         waitForExit: () => Promise.resolve(true) }
     } },
@@ -63,7 +70,8 @@ function toolHarness(t, options = {}) {
   const session = { owns: () => true, open: () => true,
     signal: () => options.sessionSignal ?? new AbortController().signal,
     qualificationTarget: async () => SETTLED }
-  mountTools(ctx, { python: PYTHON, infra: INFRA, workspace, validator: VALIDATOR,
+  mountTools(ctx, { python: PYTHON,
+    roots: { candidate: workspace, integration: INFRA, validator: VALIDATOR },
     validatorCommit: COMMIT, evidenceRoot: evidence,
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session,
     live: options.live ?? null })
@@ -100,16 +108,12 @@ test('eu4_trace requires the operator-bound launch envelope', async t => {
 })
 
 test('eu4_trace constructs each execution configuration explicitly', async t => {
-  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
-    workspace: '/candidate',
-    files: { exe: ['/original', 'exe-sha'], library: ['/approved', 'lib-sha'],
-      placement: ['/placement.dylib', 'p'], isolate: ['/isolate.dylib', 'i'],
-      window_probe: ['/probe', 'w'] },
-    candidate: { path: '/candidate/.build/metal.dylib', root: '/candidate/.build',
-      workspace: '/candidate' } }
+  const capture = captureFixture({ exe: ['/original', 'exe-sha'],
+    library: ['/approved', 'lib-sha'], placement: ['/placement.dylib', 'p'],
+    isolate: ['/isolate.dylib', 'i'], window_probe: ['/probe', 'w'] },
+  binding('/candidate/.build/metal.dylib'))
   const live = { capture,
-    candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
-      root: '/candidate/.build', workspace: '/candidate' } }
+    candidateGl: binding('/candidate/.build/x86_64/libeu4-gl-live.dylib') }
   const routing = toolHarness(t, { live })
   const traceBase = { ...capture }
   delete traceBase.candidate
@@ -120,85 +124,139 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
   await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
     mode: 'gl', memory: 'not-json' }), /array of strings/)
 
-  await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
-    rva: '0x15e9d61', mode: 'gl',
-    memory: JSON.stringify(['description=rsi:0:40']),
-    registers: JSON.stringify(['rdi', 'rsi', 'rax']) })
-  const original = routing.spawned.at(-1)
-  const originalOperator = JSON.parse(original.argv[original.argv.indexOf('--operator') + 1])
-  assert.equal(originalOperator.candidate, undefined)
-  assert.deepEqual(original.argv.slice(6), [
-    '--operator', JSON.stringify({ ...traceBase, candidate: undefined }),
-    '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61', '--mode', 'gl',
-    '--observe-register', 'rdi', '--observe-register', 'rsi',
-    '--observe-register', 'rax', '--observe-memory', 'description=rsi:0:40'])
-
-  await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
-    rva: '0x15e9d61', mode: 'gl-live',
-    replacement: 'eu4_gl_live_create_depth_stencil_state', registers: ['rsi', 'rax'],
-    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'], invocation: 1, count: 1 })
-  const spawn = routing.spawned.at(-1)
-  assert.equal(spawn.cwd, INFRA)
-  assert.deepEqual(spawn.argv.slice(0, 6),
-    [PYTHON, '-E', '-s', '-B', '-m', 'tools.trace'])
-  assert.deepEqual(spawn.argv.slice(6), [
-    '--operator', JSON.stringify({ ...traceBase, candidate: live.candidateGl,
-      candidateRole: 'gl' }),
-    '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61', '--mode', 'gl-live',
-    '--replacement-symbol', 'eu4_gl_live_create_depth_stencil_state',
-    '--observe-register', 'rsi', '--observe-register', 'rax',
-    '--observe-memory', 'description=rsi:0:40', '--observe-memory', 'object@exit=rax:0:76',
-    '--invocation', '1', '--count', '1'])
+  const association = path.join(routing.evidence, 'research', 'association')
+  fs.mkdirSync(association, { recursive: true })
+  const base = ['--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61']
+  const observe = (registers, memory) => [
+    ...registers.flatMap(register => ['--observe-register', register]),
+    ...memory.flatMap(selector => ['--observe-memory', selector])]
+  const cases = [
+    { input: { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl',
+        memory: JSON.stringify(['description=rsi:0:40']),
+        registers: JSON.stringify(['rdi', 'rsi', 'rax']) },
+      operator: { ...traceBase, candidate: undefined },
+      args: [...base, '--mode', 'gl',
+        ...observe(['rdi', 'rsi', 'rax'], ['description=rsi:0:40'])] },
+    { input: { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl-live',
+        replacement: 'eu4_gl_live_create_depth_stencil_state', registers: ['rsi', 'rax'],
+        memory: ['description=rsi:0:40', 'object@exit=rax:0:76'], invocation: 1, count: 1 },
+      operator: { ...traceBase, candidate: live.candidateGl, candidateRole: 'gl' },
+      args: [...base, '--mode', 'gl-live', '--replacement-symbol',
+        'eu4_gl_live_create_depth_stencil_state',
+        ...observe(['rsi', 'rax'], ['description=rsi:0:40', 'object@exit=rax:0:76']),
+        '--invocation', '1', '--count', '1'] },
+    { input: { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'metal-live',
+        replacement: 'eu4_metal_live_create_depth_stencil_state', registers: ['rsi', 'rax'],
+        memory: ['description=rsi:0:40', 'object@exit=rax:0:76'],
+        prepared_association: 'evidence:association' },
+      operator: { ...traceBase, candidate: capture.candidate, candidateRole: 'metal' },
+      args: [...base, '--mode', 'metal-live', '--replacement-symbol',
+        'eu4_metal_live_create_depth_stencil_state',
+        ...observe(['rsi', 'rax'], ['description=rsi:0:40', 'object@exit=rax:0:76']),
+        '--prepared-association', association] },
+  ]
+  for (const { input, operator, args } of cases) {
+    await routing.execute('eu4_trace', input)
+    const spawn = routing.spawned.at(-1)
+    assert.equal(spawn.cwd, INFRA)
+    assert.deepEqual(spawn.argv.slice(0, 6),
+      [PYTHON, '-E', '-s', '-B', '-m', 'tools.trace'])
+    assert.deepEqual(spawn.argv.slice(6), ['--operator', JSON.stringify(operator), ...args])
+  }
   assert.equal(routing.confined.length, 0)
-
-  await routing.execute('eu4_trace', { function: '_GfxCreateDepthStencilState',
-    rva: '0x15e9d61', mode: 'metal-live',
-    replacement: 'eu4_metal_live_create_depth_stencil_state', registers: ['rsi', 'rax'],
-    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'] })
-  const metal = routing.spawned.at(-1)
-  assert.deepEqual(metal.argv.slice(6), [
-    '--operator', JSON.stringify({ ...traceBase, candidate: capture.candidate,
-      candidateRole: 'metal' }),
-    '--function', '_GfxCreateDepthStencilState', '--rva', '0x15e9d61',
-    '--mode', 'metal-live',
-    '--replacement-symbol', 'eu4_metal_live_create_depth_stencil_state',
-    '--observe-register', 'rsi', '--observe-register', 'rax',
-    '--observe-memory', 'description=rsi:0:40', '--observe-memory', 'object@exit=rax:0:76'])
 })
 
 test('eu4_trace refuses a Metal observation without the authorized candidate', async t => {
-  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
-    workspace: '/candidate', files: { exe: ['/original', 'exe-sha'] } }
+  const capture = captureFixture()
   const routing = toolHarness(t, { live: { capture } })
   await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
     mode: 'metal-live', replacement: 'eu4_metal_live_create_depth_stencil_state' }),
   /no operator-authorized Metal candidate/)
 })
 
-test('the composed O, G and comparison dispatch uses returned acquisition references', async t => {
-  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
-    workspace: '/candidate', files: { exe: ['/original', 'exe-sha'] } }
+test('the composed O, G, guard and comparison dispatch uses returned acquisition references', async t => {
+  const capture = captureFixture(undefined,
+    binding('/candidate/.build/x86_64/libeu4-metal-live.dylib'))
   const live = { capture,
-    candidateGl: { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
-      root: '/candidate/.build', workspace: '/candidate' } }
-  const routing = toolHarness(t, { live, stdout: JSON.stringify({
-    status: 'observed', acquisition: 'evidence/dsh-trace-composed' }) })
-  write(routing.evidence, 'research/dsh-trace-composed/native/request.json', '{}')
-  const original = await routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
-    mode: 'gl', memory: ['description=rsi:0:40'] })
-  const candidate = await routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
-    mode: 'gl-live', replacement: 'eu4_gl_live_create_depth_stencil_state',
-    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'] })
-  assert.equal(original.acquisition, 'evidence/dsh-trace-composed')
-  assert.equal(candidate.acquisition, 'evidence/dsh-trace-composed')
-  await routing.execute('eu4_live_compare', {
-    reference: 'evidence:dsh-trace-composed',
-    candidate: 'evidence:dsh-trace-composed', out: '.build/live' })
+    candidateGl: binding('/candidate/.build/x86_64/libeu4-gl-live.dylib') }
+  const routing = toolHarness(t, { live,
+    stdout: spec => {
+      if (!spec.argv.includes('tools.trace')) return JSON.stringify({
+        disposition: 'divergent', findings: ['vertex buffer slot 0 differs'],
+        diagnostic: true })
+      const option = flag => spec.argv[spec.argv.indexOf(flag) + 1]
+      if (option('--mode') === 'metal-live') return JSON.stringify({
+        ok: true, mode: 'metal-live', status: 'observed',
+        evidence_tier: 'authentic-candidate',
+        acquisition: path.join(routing.evidence, 'research', 'dsh-trace-metal-guard'),
+        selectors: { function: option('--function'), rva: option('--rva'),
+          invocation: 1, count: 1,
+          replacement: { symbol: 'eu4_metal_live_create_depth_stencil_state' } },
+        operational: { ok: true, problems: [], execution_outcome: 'completed' },
+        scientific: { status: 'observed', problems: [], diagnostics: [],
+          metal: { status: 'stopped', boundary: '_GfxNewBoundary',
+            boundary_rva: '0x15ed123',
+            boundary_kind: 'expected_unsupported_engine_boundary',
+            boundary_disposition: 'expected_unsupported_engine_boundary',
+            init_succeeded: true, context_active: true, shutdown_entered: false,
+            shutdown_completed: false } },
+      })
+      const candidate = option('--mode') === 'gl-live'
+      return JSON.stringify({
+        ok: true, mode: option('--mode'), status: 'observed',
+        evidence_tier: candidate ? 'authentic-candidate' : 'authentic-original',
+        acquisition: path.join(routing.evidence, 'research', candidate
+          ? 'dsh-trace-candidate' : 'dsh-trace-reference'),
+        selectors: { function: option('--function'), rva: option('--rva'),
+          invocation: Number(option('--invocation')), count: Number(option('--count')) },
+        operational: { ok: true, problems: [], execution_outcome: 'completed' },
+        scientific: { status: 'observed', problems: [], diagnostics: [] },
+      })
+    },
+    exitCode: spec => spec.argv.includes('validation.function_compare') ? 1 : 0 })
+  for (const name of ['dsh-trace-reference', 'dsh-trace-candidate', 'dsh-trace-metal-guard'])
+    write(routing.evidence, `research/${name}/native/request.json`, '{}')
+  const trace = { function: '_GfxSetVertexBuffers', rva: '0x15ebf41',
+    memory: ['handle=rdi:0:8', 'master=rdi:0x64:0x10d:indirect',
+      'buffer_element=rdx:0:8', 'buffer_header=rdx:0:12:indirect'],
+    invocation: 2, count: 3 }
+  const reference = await routing.execute('eu4_trace', { ...trace, mode: 'gl' })
+  const candidate = await routing.execute('eu4_trace', { ...trace, mode: 'gl-live',
+    replacement: 'eu4_gl_live_set_vertex_buffers', site: 'vertex_buffers' })
+  for (const argv of routing.spawned.slice(0, 2).map(spawn => spawn.argv))
+    assert.deepEqual(['--function', '--rva', '--invocation', '--count'].map(flag =>
+      argv[argv.indexOf(flag) + 1]),
+      ['_GfxSetVertexBuffers', '0x15ebf41', '2', '3'])
+  assert.equal(routing.spawned[1].argv[
+    routing.spawned[1].argv.indexOf('--site') + 1], 'vertex_buffers')
+  assert.notEqual(reference.acquisition, candidate.acquisition)
+  await assert.rejects(routing.execute('eu4_trace', { ...trace, mode: 'gl-live',
+    replacement: 'eu4_gl_live_set_vertex_buffers', site: 'bad site' }),
+  /bounded installation selector/)
+  const research = path.join(routing.evidence, 'research')
+  const retain = acquisition => `evidence:${path.relative(research, acquisition)}`
+  const result = await routing.execute('eu4_live_compare', {
+    reference: retain(reference.acquisition), candidate: retain(candidate.acquisition),
+    out: '.build/live' })
+  assert.deepEqual(result, { disposition: 'divergent',
+    findings: ['vertex buffer slot 0 differs'], diagnostic: true })
   const spawn = routing.spawned.at(-1)
   assert.deepEqual(spawn.argv.slice(6), [
-    '--reference', path.join(routing.evidence, 'research/dsh-trace-composed'),
-    '--candidate', path.join(routing.evidence, 'research/dsh-trace-composed'),
+    '--reference', path.join(research, 'dsh-trace-reference'),
+    '--candidate', path.join(research, 'dsh-trace-candidate'),
     '--out', path.join(routing.workspace, '.build/live')])
+  const guard = await routing.execute('eu4_trace', {
+    function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'metal-live',
+    replacement: 'eu4_metal_live_create_depth_stencil_state',
+    memory: ['description=rsi:0:40', 'object@exit=rax:0:76'] })
+  assert.equal(guard.ok, true)
+  assert.equal(guard.status, 'observed')
+  assert.equal(guard.scientific.status, 'observed')
+  assert.equal(guard.operational.execution_outcome, 'completed')
+  assert.equal(guard.scientific.metal.boundary, '_GfxNewBoundary')
+  assert.equal(guard.acquisition,
+    path.join(research, 'dsh-trace-metal-guard'))
+  assert.ok(fs.existsSync(guard.acquisition))
 })
 
 test('eu4_live_compare admits retained evidence references only', async t => {
@@ -209,7 +267,7 @@ test('eu4_live_compare admits retained evidence references only', async t => {
   await routing.execute('eu4_live_compare', { reference: 'evidence:dsh-trace-a',
     candidate: 'evidence:dsh-trace-b', out: '.build/live' })
   const spawn = routing.spawned.at(-1)
-  assert.equal(spawn.cwd, INFRA)
+  assert.equal(spawn.cwd, routing.workspace)
   const evidence = routing.evidence
   assert.deepEqual(spawn.argv.slice(6), ['--reference', path.join(evidence, 'research/dsh-trace-a'),
     '--candidate', path.join(evidence, 'research/dsh-trace-b'),
@@ -226,13 +284,16 @@ test('eu4_capture confines request selection and forwards only the operator bind
   const capture = { modes: ['gl', 'metal-live'], limit: 50, deadline: 120,
     candidate: { path: '/candidate/.build/x86_64/libeu4-metal-live.dylib', root: '/candidate/.build' },
     files: { library: ['/approved', 'digest'] } }
+  const candidateGl = { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
+    root: '/candidate/.build', workspace: '/candidate' }
   await assert.rejects(toolHarness(t).execute('eu4_capture', { request: 'prepared' }), /configuration is absent/)
-  const routing = toolHarness(t, { live: { capture } })
+  const routing = toolHarness(t, { live: { capture, candidateGl } })
   await assert.rejects(routing.execute('eu4_capture', { request: '/outside' }), /candidate-relative/)
   await routing.execute('eu4_capture', { request: 'prepared', operator: { mode: 'gl', limit: 999 },
     candidate: { path: '/evil' }, modes: ['gl'] })
   assert.deepEqual(routing.spawned[0].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
-    'acquire', path.join(routing.workspace, 'prepared'), JSON.stringify(capture)])
+    'acquire', path.join(routing.workspace, 'prepared'),
+    JSON.stringify({ ...capture, candidateGl })])
 })
 
 test('the four tools route to one module at the correct root', async t => {
@@ -244,18 +305,18 @@ test('the four tools route to one module at the correct root', async t => {
   fs.symlinkSync(p('missing'), p('dangling'))
   for (const [name, args, module, cwd, expected] of [
     ['eu4_research', { operation: 'decompile', target: 'f', offset: 1, limit: 2, timeout: 3, out: 'out/r' },
-      'tools.research', INFRA, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
+      'tools.research', routing.workspace, ['decompile', 'f', '--offset', '1', '--limit', '2', '--timeout', '3', '--out', p('out/r')]],
     ['eu4_replay', { backend: 'metal', input: 'in', out: '.build/out', program: '.build/prog',
       observations: ['5:0', '6:3', '281:5'], timeout: 4 },
       'tools.replay', routing.workspace, ['--backend', 'metal', '--input', p('in'), '--out', p('.build/out'),
         '--program', p('.build/prog'), '--observe', '5:0', '--observe', '6:3', '--observe', '281:5',
         '--timeout', '4']],
-    ['eu4_compare', COMPARE, 'tools.compare', INFRA, ['--reference', p(COMPARE.reference),
+    ['eu4_compare', COMPARE, 'tools.compare', routing.workspace, ['--reference', p(COMPARE.reference),
       '--actual', p(COMPARE.actual), '--width', '16', '--height', '1', '--reference-layout', 'BGRA8',
       '--reference-origin', 'lower_left', '--actual-layout', 'BGRA8', '--actual-origin', 'top_left']],
     ['eu4_translate', { input: 'in', out: '.build/translated' }, 'tools.shader_translate',
       routing.workspace, ['--input', p('in'), '--out', p('.build/translated')]],
-    ['eu4_emulate', { request: 'in', timeout: 5 }, 'tools.emulate', INFRA,
+    ['eu4_emulate', { request: 'in', timeout: 5 }, 'tools.emulate', routing.workspace,
       ['--request', p('in'), '--timeout', '5']],
   ]) {
     await routing.execute(name, args)
@@ -267,6 +328,7 @@ test('the four tools route to one module at the correct root', async t => {
     assert.equal(routing.confined.length, routing.spawned.length)
   }
   await routing.execute('eu4_inspect', {})
+  assert.equal(routing.spawned.at(-1).cwd, routing.workspace)
   assert.deepEqual(routing.spawned.at(-1).argv.slice(0, 6),
     [PYTHON, '-E', '-s', '-B', '-m', 'tools.evidence'])
   assert.deepEqual(routing.spawned.at(-1).argv.slice(6), [])
@@ -391,7 +453,10 @@ function repository(t) {
   const root = scratch(t), repo = path.join(root, 'repo'), workspace = path.join(root, 'candidate')
   fs.mkdirSync(repo)
   git(repo, 'init', '-q')
-  git(repo, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'start')
+  write(repo, '.gitignore', '.build/\nnode_modules/\n*.log\n')
+  write(repo, 'AGENTS.md', 'active instructions\n')
+  git(repo, 'add', '.gitignore', 'AGENTS.md')
+  git(repo, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'start')
   git(repo, 'worktree', 'add', '-qb', 'candidate', workspace)
   const gitDir = git(workspace, 'rev-parse', '--absolute-git-dir')
   const head = git(workspace, 'rev-parse', 'HEAD')
@@ -516,6 +581,86 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /branch-history change/)
 })
 
+test('candidate integration changes persist while proposals leave instructions inactive', async t => {
+  const h = sessionHarness(t)
+  const agent = agentFor(h.workspace, h.cancel)
+  const enter = async () => ({ kind: 'enter' })
+  const admit = h.handlers.get('agent/pre-step')
+  const end = turn => h.handlers.get('session/event')(agent.session,
+    { type: 'turn/end', data: { turn, reason: { kind: 'stop' } } })
+  assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+  end(1)
+  await h.handlers.get('session/flush')(agent.session)
+  const baseline = git(h.workspace, 'rev-parse', 'HEAD')
+  assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'enter')
+
+  write(h.workspace, 'tools/probe.py', 'TOOL = 1\n')
+  write(h.workspace, 'validation/probe.py', 'CHECK = 1\n')
+  write(h.workspace, 'tests/probe.py', 'TEST = 1\n')
+  write(h.workspace, 'dsh/plugin/probe.js', 'export const probe = 1\n')
+  write(h.workspace, 'docs/proposal.md', '# proposal\n')
+  write(h.workspace, 'docs/credentials-policy.md', '# policy\n')
+  write(h.workspace, 'tools/build/feature.py', 'FEATURE = 1\n')
+  write(h.workspace, '.build/diagnostics/result.bin', 'disposable')
+  write(h.workspace, '.build/experiments/log.txt', 'disposable')
+  assert.match(h.guards.at(-1)({ agent, name: 'write',
+    arguments: { file_path: path.join(h.workspace, 'docs/agents.md') } }),
+  /ordinary documentation/)
+  assert.match(h.guards.at(-1)({ agent, name: 'edit',
+    arguments: { file_path: path.join(h.workspace, 'tools/claude.local.md') } }),
+  /ordinary documentation/)
+  assert.equal(h.guards.at(-1)({ agent, name: 'write',
+    arguments: { file_path: path.join(h.workspace, 'docs/proposal.md') } }), undefined)
+  end(2)
+  await h.handlers.get('session/flush')(agent.session)
+  const committed = git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD')
+    .split('\n').filter(Boolean).sort()
+  assert.deepEqual(committed, ['docs/credentials-policy.md', 'docs/proposal.md',
+    'dsh/plugin/probe.js', 'tests/probe.py', 'tools/build/feature.py',
+    'tools/probe.py', 'validation/probe.py'])
+  assert.equal(fs.readFileSync(path.join(h.workspace, 'AGENTS.md'), 'utf8'),
+    'active instructions\n')
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD') !== baseline, true)
+  assert.ok(fs.existsSync(path.join(h.workspace, '.build/diagnostics/result.bin')))
+
+  const before = git(h.workspace, 'rev-parse', 'HEAD')
+  assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'enter')
+  write(h.workspace, 'docs/agents.md', 'proposed policy\n')
+  end(3)
+  await assert.rejects(h.handlers.get('session/flush')(agent.session),
+    /outside the admitted scope/)
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), before)
+  fs.rmSync(path.join(h.workspace, 'docs/agents.md'))
+
+  for (const [staged, rejection] of [
+    ['dsh/plugin/node_modules/pkg/index.js', /outside the admitted scope/],
+    ['tools/é.log', /generated or ignored/]]) {
+    const generated = sessionHarness(t)
+    const generatedAgent = agentFor(generated.workspace, generated.cancel)
+    const generatedAdmit = generated.handlers.get('agent/pre-step')
+    assert.equal((await generatedAdmit({ agent: generatedAgent, turn: 1 }, enter)).kind, 'enter')
+    write(generated.workspace, staged, 'generated\n')
+    git(generated.workspace, 'add', '-f', staged)
+    generated.handlers.get('session/event')(generatedAgent.session,
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
+    await assert.rejects(generated.handlers.get('session/flush')(generatedAgent.session),
+      rejection)
+    assert.equal(git(generated.workspace, 'rev-parse', 'HEAD'), generated.head)
+  }
+
+  const binary = sessionHarness(t)
+  const binaryAgent = agentFor(binary.workspace, binary.cancel)
+  assert.equal((await binary.handlers.get('agent/pre-step')(
+    { agent: binaryAgent, turn: 1 }, enter)).kind, 'enter')
+  write(binary.workspace, 'tools/compiled', Buffer.from([0, 1, 2, 0]))
+  git(binary.workspace, 'add', '-f', 'tools/compiled')
+  binary.handlers.get('session/event')(binaryAgent.session,
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
+  await assert.rejects(binary.handlers.get('session/flush')(binaryAgent.session),
+    /staged binary artifact/)
+  assert.equal(git(binary.workspace, 'rev-parse', 'HEAD'), binary.head)
+})
+
 test('failed worker settlement closes admission', async t => {
   const h = sessionHarness(t, { failSettlement: true })
   const agent = agentFor(h.workspace, h.cancel)
@@ -556,25 +701,4 @@ test('deadline and operator cancellation close admission through one settlement'
     assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'reject')
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
   }
-})
-
-test('eu4_trace exposes the prepared association for the Metal setter', async t => {
-  const capture = { procedure: '/procedure', deadline: 100, limit: 120,
-    workspace: '/candidate',
-    files: { exe: ['/original', 'exe-sha'], placement: ['/p', 'p'],
-      isolate: ['/i', 'i'], window_probe: ['/w', 'w'] },
-    candidate: { path: '/candidate/.build/metal.dylib', root: '/candidate/.build',
-      workspace: '/candidate' } }
-  const routing = toolHarness(t, { live: { capture } })
-  const association = path.join(routing.evidence, 'research', 'association')
-  fs.mkdirSync(association, { recursive: true })
-  await routing.execute('eu4_trace', {
-    function: '_GfxSetVertexBuffers', rva: '0x15ebf41', mode: 'metal-live',
-    replacement: 'eu4_metal_live_set_vertex_buffers',
-    prepared_association: 'evidence:association',
-    memory: ['handle=rdi:0:8'] })
-  const argv = routing.spawned.at(-1).argv
-  const index = argv.indexOf('--prepared-association')
-  assert.ok(index > 0)
-  assert.equal(argv[index + 1], association)
 })

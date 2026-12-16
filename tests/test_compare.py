@@ -44,7 +44,6 @@ class ObservationComparisonTests(unittest.TestCase):
     def compare(self, reference_entries, candidate_entries, *,
                 candidate_execution="completed", first_operation=0,
                 operation_count=None):
-        from tools.compare import compare_observations
         reference_dir = support.scratch(self, prefix="reference-")
         candidate_dir = support.scratch(self, prefix="candidate-")
         reference = self.manifest(reference_dir, reference_entries, "reference")
@@ -136,7 +135,6 @@ class ObservationComparisonTests(unittest.TestCase):
     def test_observation_manifest_identity_and_order_are_enforced(self):
         reference_dir = support.scratch(self, prefix="reference-")
         candidate_dir = support.scratch(self, prefix="candidate-")
-        from tools.compare import compare_observations
         reference = self.manifest(
             reference_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
             "reference")
@@ -199,7 +197,6 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
 
     def test_manifest_workload_correspondence(self):
-        from tools.compare import compare_observations
         a = (10, 20, 30, 255)
         entries = [(0, 0, a, 2, 2, "RGBA8")]
         def run(reference_hash, candidate_hash):
@@ -249,8 +246,7 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertIsNone(same_invalid["verified_prefix"])
 
     def test_replay_manifest_binds_workload_identity(self):
-        support.host(self, "gl")
-        support.host(self, "metal")
+        support.hosts(self)
         directory, _ = support.copy("tiny-gl", support.scratch(self))
         first_out, _report, first = support.replay_run(
             self, "gl", directory, observations=[(0, 0)])
@@ -336,6 +332,7 @@ class ObservationComparisonTests(unittest.TestCase):
                 actual_origin="lower_left")
 
         self.assertTrue(compare(bgra)["exact"])
+        self.assertNotIn("diagnostic", compare(bgra))
         perturbed = bytearray(bgra)
         perturbed[3] ^= 0x01
         statistics = compare(bytes(perturbed))

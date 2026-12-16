@@ -17,7 +17,7 @@ import re
 import sys
 import tempfile
 
-from tools import evidence, process
+from tools import candidate as artifacts, evidence, process
 
 MAX_OFFSET, MAX_ROWS, MAX_TEXT_CHARS = 2**31 - 1, 256, 16_384
 MAX_RESPONSE_BYTES, COLLECTION_LIMIT, DECOMPILE_LIMIT = 256 * 1024, 100, 8_000
@@ -29,6 +29,7 @@ ADDRESS_OPS = ("address", "xrefs", "pcode")
 OPERATIONS = tuple(PAGE_FIELDS) + ("function", "address")
 INCOMING = {"present", "absent", "ambiguous", "unmapped", "unavailable", "timeout"}
 TARGET_PATH = Path(__file__).resolve().parent.parent / "docs/knowledge/target.json"
+REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT_DIR = Path(__file__).resolve().parent / "ghidra"
 SCRIPT = "QueryProgram.java"
 EMULATION_SCRIPT = "EmulateFunction.java"
@@ -599,6 +600,9 @@ def main(argv: list[str] | None = None) -> int:
     except (ResearchError, ValueError) as exc:
         print(f"research: {exc}", file=sys.stderr)
         return 2
+    if isinstance(document, dict):
+        document = {**document, "diagnostic": True,
+                    "source": artifacts.source(str(REPO_ROOT))}
     if destination is not None:
         try:
             destination = evidence.admit_output(destination)

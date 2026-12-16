@@ -16,7 +16,10 @@ from pathlib import Path
 
 import numpy as np
 
+from tools import candidate as artifacts
 from tools.evidence import EvidenceError, verified_file
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def canonical_pixels(data: bytes, *, width: int, height: int, layout: str,
@@ -431,6 +434,7 @@ def main(argv: list[str] | None = None) -> int:
                 first_operation=(arguments.first_operation
                                  if arguments.first_operation is not None else 0),
                 operation_count=arguments.operation_count)
+            result.update(diagnostic=True, source=artifacts.source(str(REPO_ROOT)))
             print(json.dumps(result, indent=2, sort_keys=True))
             return {"exact": 0, "divergent": 1}.get(result["status"], 2)
         if arguments.actual is None:
@@ -448,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
             reference_origin=arguments.reference_origin or "lower_left",
             actual_layout=arguments.actual_layout or "BGRA8",
             actual_origin=arguments.actual_origin or "top_left")
+        result.update(diagnostic=True, source=artifacts.source(str(REPO_ROOT)))
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0 if result["exact"] else 1
     except (EvidenceError, OSError, ValueError) as refused:

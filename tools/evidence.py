@@ -290,9 +290,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=DISCOVERY_LIMIT)
     parser.add_argument("--offset", type=int, default=0)
     arguments = parser.parse_args(argv)
+    from tools import candidate as artifacts
+    source = artifacts.source(str(Path(__file__).resolve().parent.parent))
     try:
-        print(json.dumps(inventory(limit=arguments.limit,
-                                   offset=arguments.offset),
+        print(json.dumps({**inventory(limit=arguments.limit,
+                                      offset=arguments.offset),
+                          "diagnostic": True, "source": source},
                          indent=2, sort_keys=True))
         return 0
     except (EvidenceError, OSError, ValueError) as error:

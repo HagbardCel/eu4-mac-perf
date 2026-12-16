@@ -6,8 +6,8 @@
 import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const run = promisify(execFile)
 const GIT = '/usr/bin/git'
@@ -15,9 +15,14 @@ const GIT_TIMEOUT = 15_000
 const GIT_OPTIONS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
   '-c', 'commit.gpgSign=false']
 const SHA = /^[0-9a-f]{40}$/
-const ADMITTED_TREES = ['renderer/', 'tests/', 'docs/knowledge/']
-const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt',
-  'tools/shader_translate.py'])
+const ADMITTED_TREES = ['renderer/', 'tools/', 'validation/', 'dsh/', 'tests/', 'docs/']
+const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt', '.gitignore',
+  'README.md'])
+const INSTRUCTION_FILES = new Set(['agents.md', 'claude.md', 'agents.local.md',
+  'claude.local.md'])
+const instructionFile = name => typeof name === 'string' &&
+  INSTRUCTION_FILES.has(name.toLowerCase())
+const GENERATED_DIRECTORIES = new Set(['node_modules', '.build'])
 const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 
 const FOREGROUND_TOOLS = new Set([
@@ -47,10 +52,15 @@ export async function checkpoint(config, reason, expectedHead) {
     if (existsSync(join(gitDir, name))) throw new Error(`checkpoint refuses active Git operation: ${name}`)
   }
   const entries = await status(workspace)
+  if (!entries.length) return expectedHead
+  const ignoredPaths = await ignored(workspace, entries.map(entry => entry.path))
   const paths = new Set()
   for (const entry of entries) {
     if (!admitted(entry.path)) {
       throw new Error(`checkpoint refuses a path outside the admitted scope: ${entry.path}`)
+    }
+    if (!entry.code.includes('D') && ignoredPaths.has(entry.path)) {
+      throw new Error(`checkpoint refuses a generated or ignored path: ${entry.path}`)
     }
     paths.add(entry.path)
     if (entry.code.includes('D')) continue
@@ -63,9 +73,11 @@ export async function checkpoint(config, reason, expectedHead) {
     }
     if (info.isSymbolicLink()) throw new Error(`checkpoint refuses a symlink: ${entry.path}`)
   }
-  if (!entries.length) return expectedHead
   const list = [...paths].sort()
   await git(workspace, ['add', '-A', '--', ...list])
+  const binary = (await git(workspace, ['diff', '--cached', '--numstat', '--diff-filter=AM',
+    '--no-renames', '--', ...list])).split('\n').find(line => line.startsWith('-\t-\t'))
+  if (binary) throw new Error(`checkpoint refuses a staged binary artifact: ${binary.split('\t')[2]}`)
   for (const record of (await git(workspace, ['ls-files', '-s', '-z', '--', ...list])).split('\0')) {
     if (record && ['120000', '160000'].includes(record.slice(0, 6))) {
       throw new Error(`checkpoint refuses a staged symlink or gitlink: ${record.slice(6)}`)
@@ -78,12 +90,24 @@ export async function checkpoint(config, reason, expectedHead) {
   return head
 }
 
-async function git(workspace, args) {
-  const { stdout } = await run(GIT, ['-C', workspace, ...GIT_OPTIONS, ...args], {
+async function git(workspace, args, input) {
+  const job = run(GIT, ['-C', workspace, ...GIT_OPTIONS, ...args], {
     cwd: workspace, maxBuffer: 16 * 1024 * 1024, timeout: GIT_TIMEOUT,
     env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', HOME: process.env.HOME ?? '/tmp' },
   })
-  return stdout
+  if (input !== undefined) job.child.stdin.end(input)
+  return (await job).stdout
+}
+
+async function ignored(workspace, paths) {
+  try {
+    const output = await git(workspace, ['check-ignore', '--no-index', '--stdin', '-z'],
+                             paths.map(path => `${path}\0`).join(''))
+    return new Set(output.split('\0').filter(Boolean))
+  } catch (error) {
+    if (error.code === 1) return new Set()
+    throw error
+  }
 }
 
 async function status(workspace) {
@@ -103,7 +127,17 @@ async function status(workspace) {
 
 function admitted(path) {
   if (!path || path.startsWith('/') || path.split('/').includes('..')) return false
+  const parts = path.split('/')
+  if (instructionFile(parts.at(-1))) return false
+  if (parts.some(part => GENERATED_DIRECTORIES.has(part))) return false
   return ADMITTED_FILES.has(path) || ADMITTED_TREES.some(item => path.startsWith(item))
+}
+
+function instructionWrite(exec) {
+  if (exec.name !== 'write' && exec.name !== 'edit') return false
+  const target = exec.arguments?.file_path
+  return typeof target === 'string' &&
+    instructionFile(target.split(/[\\/]/).at(-1))
 }
 
 export function confined(policy, workspace) {
@@ -277,6 +311,9 @@ export function createSession(ctx, config) {
     if (!FOREGROUND_TOOLS.has(exec.name) || args.run_in_background
         || (args.sandbox_permissions && args.sandbox_permissions !== 'workspace-write')) {
       return 'use confined foreground tools for offline diagnostics'
+    }
+    if (instructionWrite(exec)) {
+      return 'policy proposals belong in ordinary documentation, not auto-loaded instruction files'
     }
     return undefined
   }))

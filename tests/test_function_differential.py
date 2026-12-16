@@ -113,8 +113,9 @@ class FunctionDifferentialTests(unittest.TestCase):
     def test_set_constant_roles_and_matching_candidate(self):
         document = self._evaluate(_set_experiment())
         self.assertEqual(document["verdict"], "agree")
-        self.assertEqual(document["identity"]["candidate_build_association"],
-                         "unverified")
+        self.assertEqual(document["identity"]["build_association"], "unverified")
+        self.assertTrue(document["identity"]["workspace"])
+        self.assertEqual(document["diagnostic"], True)
         self.assertEqual(document["normalised_roles"]["slot"], 0)
         self.assertEqual(document["normalised_roles"]["selector"], 0xFFFFFFFF)
 
@@ -525,54 +526,17 @@ class DifferentialIntegrationTests(unittest.TestCase):
 # --- Live reconstructed depth-state differential ------------------------------
 
 REPLACEMENT = "eu4_gl_live_create_depth_stencil_state"
-CANDIDATE = {"library": "/admitted/libeu4-gl-live.dylib", "sha256": "c" * 64,
-             "symbol": REPLACEMENT, "retained": "artifacts/libeu4-gl-live.dylib"}
-DESCRIPTOR_ADDRESS = 0x7FFFE0001200
-OBJECT_ADDRESS = 0x7F0000001000
-
-
-def _depth_effect(descriptor: bytes) -> bytes:
-    """The verified original effect for one descriptor, as the CPU contract."""
-    effect = bytearray(0x4C)
-    effect[0x24:0x4C] = descriptor
-    effect[0x00] = descriptor[0x00]
-    effect[0x01] = 1 if int.from_bytes(descriptor[0x04:0x08], "little") == 1 else 0
-    effect[0x04:0x08] = (0x200 + int.from_bytes(descriptor[0x08:0x0C], "little")).to_bytes(4, "little")
-    effect[0x08] = descriptor[0x0C]
-    effect[0x0C:0x10] = descriptor[0x10:0x14]
-    effect[0x10:0x14] = descriptor[0x14:0x18]
-    effect[0x14:0x18] = (0x200 + int.from_bytes(descriptor[0x24:0x28], "little")).to_bytes(4, "little")
-    for target, source in ((0x18, 0x18), (0x1C, 0x1C), (0x20, 0x20)):
-        op = int.from_bytes(descriptor[source:source + 4], "little")
-        table = (0, 1, 0x8507, 0x8508, 0x150A, 0x1E02, 0x1E03)
-        effect[target:target + 4] = (table[op - 1] if 1 <= op <= 7 else 0x1E00).to_bytes(4, "little")
-    return bytes(effect)
-
-
-def _descriptor() -> bytes:
-    descriptor = bytearray(0x28)
-    descriptor[0x00] = 1
-    descriptor[0x04:0x08] = (1).to_bytes(4, "little")
-    descriptor[0x08:0x0C] = (3).to_bytes(4, "little")
-    descriptor[0x0C] = 1
-    descriptor[0x10:0x14] = (0xFF).to_bytes(4, "little")
-    descriptor[0x14:0x18] = (0x0F).to_bytes(4, "little")
-    descriptor[0x18:0x1C] = (1).to_bytes(4, "little")
-    descriptor[0x1C:0x20] = (7).to_bytes(4, "little")
-    descriptor[0x20:0x24] = (3).to_bytes(4, "little")
-    descriptor[0x24:0x28] = (5).to_bytes(4, "little")
-    return bytes(descriptor)
 
 
 def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
                 caller_rva: int = 0x149AED6, invocation: int = 1,
                 candidate: bool = True, returned: int | None = None,
                 tier: str | None = None, preserved: bool = True,
-                descriptor_address: int = DESCRIPTOR_ADDRESS,
-                object_address: int = OBJECT_ADDRESS,
+                descriptor_address: int = support.DEPTH_DESCRIPTOR_ADDRESS,
+                object_address: int = support.OBJECT_ADDRESS,
                 rva: str = "0x15e9d61", mode: str | None = None):
-    descriptor = _descriptor() if descriptor is None else descriptor
-    effect = _depth_effect(descriptor) if effect is None else effect
+    descriptor = support.DEPTH_DESCRIPTOR if descriptor is None else descriptor
+    effect = support.depth_effect(descriptor) if effect is None else effect
     returned = object_address if returned is None else returned
     mutated = bytearray(descriptor)
     mutated[0x0C] = 0
@@ -621,11 +585,11 @@ class LiveDepthStateDifferentialTests(unittest.TestCase):
                          ["0x2", "0x3", "0x9", "0xa", "0xb"])
 
     def test_c02_equal_effects_different_descriptor_are_incomparable(self):
-        other = bytearray(_descriptor())
+        other = bytearray(support.DEPTH_DESCRIPTOR)
         other[0x08:0x0C] = (4).to_bytes(4, "little")
         result = fc.compare_depth_state(
             _live_state(candidate=False),
-            _live_state(descriptor=bytes(other), effect=_depth_effect(_descriptor())))
+            _live_state(descriptor=bytes(other), effect=support.depth_effect(support.DEPTH_DESCRIPTOR)))
         self.assertEqual(result["disposition"], "incomparable", result)
 
     def test_c03_same_ordinal_different_context_is_incomparable(self):
@@ -642,7 +606,7 @@ class LiveDepthStateDifferentialTests(unittest.TestCase):
         null = _live_state(returned=0)
         self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), null)
                          ["disposition"], "divergent")
-        aliased = _live_state(object_address=DESCRIPTOR_ADDRESS)
+        aliased = _live_state(object_address=support.DEPTH_DESCRIPTOR_ADDRESS)
         self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), aliased)
                          ["disposition"], "divergent")
 
@@ -653,7 +617,7 @@ class LiveDepthStateDifferentialTests(unittest.TestCase):
                          ["disposition"], "incomplete")
 
     def test_c07_one_incorrect_field_is_divergent(self):
-        effect = bytearray(_depth_effect(_descriptor()))
+        effect = bytearray(support.depth_effect(support.DEPTH_DESCRIPTOR))
         effect[0x04] ^= 0x02        # depth comparison function
         result = fc.compare_depth_state(
             _live_state(candidate=False), _live_state(effect=bytes(effect)))
@@ -667,13 +631,13 @@ class LiveDepthStateDifferentialTests(unittest.TestCase):
         self.assertIn("descriptor", " ".join(result["findings"]))
 
     def test_c07c_partial_overlap_is_divergent(self):
-        overlapping = _live_state(object_address=DESCRIPTOR_ADDRESS + 0x10)
+        overlapping = _live_state(object_address=support.DEPTH_DESCRIPTOR_ADDRESS + 0x10)
         self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), overlapping)
                          ["disposition"], "divergent")
 
     def test_c08_wrong_descriptor_register_is_incomplete(self):
         wrong = _live_state()
-        wrong["observation"]["registers"]["entry"]["rsi"] = DESCRIPTOR_ADDRESS + 0x8
+        wrong["observation"]["registers"]["entry"]["rsi"] = support.DEPTH_DESCRIPTOR_ADDRESS + 0x8
         self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), wrong)
                          ["disposition"], "incomplete")
 
