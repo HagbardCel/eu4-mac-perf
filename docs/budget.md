@@ -14,6 +14,8 @@
 
 Report gross additions, removals and net by responsibility against the previous checkpoint and cumulatively against baseline, reconciling to the census. Justify enabling and test growth: changes over 200 net enabling LOC or 500 net total LOC, individually or cumulatively, trigger written justification within the allowance without repeated approval and grant no extra capacity. Only measured savings fund permanent additions. A census correction grants no additional capacity. The agent accounts for changes; DSH preserves them at checkpoints without a census hook or rejecting a recovery checkpoint on an uncertain count. No promotion or merge until verified at or below the applicable approved permanent ceiling (currently 51,740).
 
+**Plan 04 interactive launch reconciliation (2026-12-16).** Against redevelopment `ff1edbda` (51,739 LOC) the final candidate measures **51,740 LOC**, at the current permanent ceiling. Net **+1 LOC**: native agent integration net **0** (`dsh/run.py` -8, `dsh/plugin/session.js` +21, `dsh/plugin/tools.js` -13), acquisition **-6**, live **-8**, workload **-3**, tests **+18**. Enabling savings retire the optional `--headless` branch and its dedicated tests, remove the documented dead shader-digest accessor and unused adapter/macro/map helpers, and consolidate repeated plugin argument construction. No scientific capability or validator changed.
+
 The historical entries below preserve earlier approvals, exceptions, measurements and receipts as statements at their recorded revisions. They are not current capacity or standing authorization.
 
 ## A4.2 `_GfxSetVertexBuffers` census

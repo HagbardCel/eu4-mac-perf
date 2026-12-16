@@ -584,14 +584,6 @@ Eu4Status eu4_live_metal_shader_add_stage(Eu4LiveMetalAdapter *adapter,
     return EU4_OK;
 }
 
-const char *eu4_live_metal_shader_digest(const Eu4LiveMetalAdapter *adapter,
-                                        const void *header, bool vertex) {
-    const ShaderRecord *record = find_shader(adapter, header);
-    if (record == nullptr) return nullptr;
-    const char *digest = vertex ? record->vertex_sha256 : record->fragment_sha256;
-    return digest[0] != '\0' ? digest : nullptr;
-}
-
 bool eu4_live_metal_shader_ready(const Eu4LiveMetalAdapter *adapter,
                                  const void *header) {
     const ShaderRecord *record = find_shader(adapter, header);

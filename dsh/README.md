@@ -46,16 +46,6 @@ python3.14 dsh/run.py \
 
 `--minutes` is 1..120 and defaults to 120. `--port 0` selects an available port.
 
-`--headless "<task>"` remains an optional alternative: the launcher boots the
-shipped `headless` profile with the tracked common
-`dsh/profile/cordis.patch.yml` policy (only the plugin path is substituted) and
-the same admission, locks, binding, deadline, plugin and checkpoint path; it
-changes to the candidate workspace and passes the task as the first user
-message. The agent creates a goal through the native goal tool. Headless
-execution does not replace the canonical interactive route or retained native
-history. The provider credential must be present in the launch environment, as
-for the web profile.
-
 The launcher refuses to start unless:
 
 - the candidate is a clean, registered linked worktree on a named branch;
@@ -66,8 +56,7 @@ The launcher refuses to start unless:
 - trusted components are not inside the candidate, and the candidate is not
   inside the integration checkout or validator;
 - the web profile is provisioned from the tracked patch and `@eu4/dsh`
-  resolves to this checkout, or the headless overlay binds this checkout's
-  plugin and the shipped headless services;
+  resolves to this checkout;
 - the composed profile enables the native goal, goal driver, sandbox and EU4
   rows, disables scheduling, terminals and extra workspace roots, and selects
   the confined `workspace-write`/`never` permission preset;
@@ -105,7 +94,7 @@ or activate permissions in an existing session.
 Start the launcher for the candidate workspace with the desired `--minutes` and
 live bindings. After profile composition and workspace registration it prints
 the resolved candidate and validator, authorized minutes and UTC deadline,
-live-enabled or offline-only authority, the permanent 51,490 LOC ceiling
+live-enabled or offline-only authority, the permanent 51,740 LOC ceiling
 including tests, the evidence root, dedicated home and native `sessions/`
 directory, and the command below. It does not parse or repeat the URL reported
 by DSH. Open that URL, start a fresh session in the configured candidate

@@ -33,11 +33,6 @@ static inline Eu4Status write_named(const char *out_dir, const char *name,
     return EU4_OK;
 }
 
-static inline Eu4Status write_result(const char *out_dir, const void *bytes, size_t size,
-                              char *reason, size_t reason_size) {
-    return write_named(out_dir, "result.bgra", bytes, size, reason, reason_size);
-}
-
 /* Retain one observed payload with its digest, filename and manifest record.
  * The adapters own their readback (synchronous GL, ordered Metal blit); the
  * backend-independent retention is one implementation. */

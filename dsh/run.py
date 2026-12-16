@@ -30,12 +30,11 @@ GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-policy")
 DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverables",
             "ui-sidebar-terminal")
-CEILING = 51490
-GOAL = ("/goal Drive the autonomous native Metal migration of authentic EU4 defined in "
-        "AGENTS.md within the authorized session envelope. Resume from the current "
-        "repository state. Continue autonomously until the envelope is exhausted, a "
-        "genuine blocker prevents further meaningful authorized progress, or the mission "
-        "is achieved.")
+CEILING = 51740
+GOAL = ("/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md "
+        "within the authorized session envelope. Resume from the current repository state. Continue "
+        "autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful "
+        "authorized progress, or the mission is achieved.")
 
 sys.path.insert(0, str(ROOT))
 from tools import process as bounded_run  # noqa: E402
@@ -112,10 +111,7 @@ def register_workspace(home: Path, directory: Path) -> None:
     if workspace_id not in ids:
         ids.append(workspace_id)
     settings.update(initialized=True, defaultWorkspaceId=workspace_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
-    temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    write_json(path, record)
 
 
 def resolve(args) -> dict:
@@ -203,51 +199,26 @@ def admit(paths: dict, args) -> dict:
     return {"branch": branch.removeprefix("refs/heads/"), "head": head}
 
 
-def compose(paths: dict, environment: dict, headless: Path | None = None) -> None:
-    if headless is None:
-        profile = paths["profile"]
-        if not profile.is_dir():
-            raise SystemExit("run: the dedicated profile is absent; run dsh/provision.sh")
-        profile.joinpath("cordis.patch.yml").write_bytes(PATCH.read_bytes())
-        link = profile / "node_modules/@eu4/dsh"
-        if not link.exists() or link.resolve() != PLUGIN:
-            raise SystemExit("run: the EU4 plugin is not linked from the trusted checkout")
-    else:
-        home = paths["home"].resolve()
-        profiles = paths["home"] / "profiles"
-        profile = profiles / "headless"
-        if profile.is_symlink() or home not in profile.resolve().parents:
-            raise SystemExit("run: the headless profile destination escapes the dedicated home")
-        profile = protect(profile, paths["candidate"], writable_roots(), overlap=False)
-        if headless.is_symlink() or home not in headless.resolve().parents:
-            raise SystemExit("run: the headless overlay destination escapes the dedicated home")
-        headless = protect(headless, paths["candidate"], writable_roots(), overlap=False)
-        headless.parent.mkdir(parents=True, exist_ok=True)
-        headless.write_text(PATCH.read_text().replace(
-            "'@eu4/dsh'", json.dumps(str(PLUGIN / "index.js"))))
-        if not profile.is_dir():
-            run_once([str(paths["dsh"]), "--profile", "headless", "--from-default-profile",
-                      "headless", "--dump-config"], env=environment)
+def compose(paths: dict, environment: dict) -> None:
+    profile = paths["profile"]
+    if not profile.is_dir():
+        raise SystemExit("run: the dedicated profile is absent; run dsh/provision.sh")
+    profile.joinpath("cordis.patch.yml").write_bytes(PATCH.read_bytes())
+    link = profile / "node_modules/@eu4/dsh"
+    if not link.exists() or link.resolve() != PLUGIN:
+        raise SystemExit("run: the EU4 plugin is not linked from the trusted checkout")
     if run_once([str(paths["dsh"]), "--version"], env=environment).strip() != DSH:
         raise SystemExit(f"run: install the pinned DSH {DSH}")
-    command = ([str(paths["dsh"]), "--profile", "headless", "--patch", str(headless),
-                "--dump-config"] if headless is not None else
-               [str(paths["dsh"]), "--profile", PROFILE, "--dump-config"])
     rows = dict(re.findall(r"(?ms)^- id: ([^\n]+)\n(.*?)(?=^- id: |\Z)",
-                           run_once(command, env=environment)))
+                           run_once([str(paths["dsh"]), "--profile", PROFILE,
+                                     "--dump-config"], env=environment)))
     for name in REQUIRED:
         row = rows.get(name, "")
         if not row or re.search(r"(?m)^  disabled: (?!false\s*$)", row):
             raise SystemExit(f"run: {name} is unavailable in the composed profile")
     for name in DISABLED:
-        row = rows.get(name)
-        if headless is None:
-            if row is None or "  disabled: true\n" not in row:
-                raise SystemExit(f"run: {name} must be disabled in the composed profile")
-        elif row is not None and "  disabled: true\n" not in row:
-            raise SystemExit(f"run: {name} must be absent or disabled in the headless profile")
-    if headless is not None and (PLUGIN / "index.js").resolve().as_uri() not in rows.get("eu4", ""):
-        raise SystemExit("run: the headless profile does not bind the trusted EU4 plugin")
+        if "  disabled: true\n" not in rows.get(name, ""):
+            raise SystemExit(f"run: {name} must be disabled in the composed profile")
     if "config: !!js JSON.parse(process.env.EU4_DSH_BINDINGS)" not in rows.get("eu4", ""):
         raise SystemExit("run: unexpected EU4 plugin configuration binding")
     if "policy: never" not in rows.get("approval", ""):
@@ -286,8 +257,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validator-commit", required=True, help="approved full validator SHA")
     parser.add_argument("--minutes", type=int, default=120, help="1..120, default 120")
     parser.add_argument("--port", type=int, default=0, help="web port; 0 selects dynamically")
-    parser.add_argument("--headless", metavar="TASK",
-                        help="run one native headless DSH task instead of the web UI")
     parser.add_argument("--live-exe", help="operator-authorized original executable")
     parser.add_argument("--live-placement-lib", help="approved placement library")
     parser.add_argument("--live-isolate-lib", help="approved isolation library")
@@ -304,8 +273,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not 1 <= args.minutes <= 120 or not 0 <= args.port <= 65535:
         raise SystemExit("run: --minutes must be 1..120 and --port 0..65535")
-    if args.headless is not None and not args.headless.strip():
-        raise SystemExit("run: --headless requires a non-empty task")
     paths = resolve(args)
     trusted = validate(paths)
     paths["dsh"] = trusted["dsh"]
@@ -398,51 +365,31 @@ def main(argv: list[str] | None = None) -> int:
                    "DSH_PERMISSION_MODE": "workspace-write",
                    "EU4_DSH_BINDINGS": json.dumps(session),
                    "EU4_EVIDENCE_ROOT": str(paths["evidence"])}
-    headless = (paths["home"] / "state/headless.patch.yml"
-                if args.headless is not None else None)
-    compose(paths, environment, headless)
+    compose(paths, environment)
     register_workspace(paths["home"], paths["candidate"])
     utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(deadline))
     sessions = paths["home"] / "sessions"
-    mode = "live-enabled" if live else "offline-only"
     expired = time.time() >= deadline
     write_json(launch_record(stop), {
         "id": stop.name.removeprefix("stopped-"),
-        "candidate": {"path": str(paths["candidate"]), "branch": identity["branch"],
-                      "head": identity["head"]},
+        "candidate": {"path": str(paths["candidate"]), "branch": identity["branch"], "head": identity["head"]},
         "validator": {"path": str(paths["validator"]), "commit": args.validator_commit},
-        "envelope": {"minutes": args.minutes, "deadline": utc, "live": live is not None,
-                     "ceiling": CEILING},
-        "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]),
-                      "sessions": str(sessions)},
-        "disposition": "expired_before_submission" if expired else "awaiting_submission",
+        "envelope": {"minutes": args.minutes, "deadline": utc, "live": live is not None, "ceiling": CEILING},
+        "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(sessions)},
+        "disposition": "expired" if expired else "awaiting_submission",
     })
-    lines = [
-        f"Candidate {paths['candidate']} on {identity['branch']} at {identity['head']}",
-        f"Validator {paths['validator']} at {args.validator_commit}",
-        f"Envelope {args.minutes} minutes, deadline {utc}, {mode}, "
-        f"{CEILING:,} LOC permanent ceiling including tests",
-        f"Locations evidence {paths['evidence']}, DSH_HOME {paths['home']}, "
-        f"sessions {sessions}",
-    ]
+    summary = (
+        f"Candidate {paths['candidate']} on {identity['branch']} at {identity['head']}\n"
+        f"Validator {paths['validator']} at {args.validator_commit}\n"
+        f"Envelope {args.minutes} minutes, deadline {utc}, {'live-enabled' if live else 'offline-only'}, "
+        f"{CEILING:,} LOC permanent ceiling including tests\n"
+        f"Locations evidence {paths['evidence']}, DSH_HOME {paths['home']}, sessions {sessions}")
     if expired:
-        lines.append("Window expired before launch; no fresh goal is offered.")
-        print("\n".join(lines), flush=True)
+        print(f"{summary}\nWindow expired before launch; no fresh goal is offered.", flush=True)
         raise SystemExit("run: the authorized session window has expired")
-    if headless is None:
-        lines.extend((f"Operator open the URL reported by DSH, start a fresh session in "
-                      f"workspace {paths['candidate'].name} ({paths['candidate']}), and "
-                      "submit once:", GOAL))
-    else:
-        lines.append(f"Headless task {args.headless!r}, overlay {headless}")
-    print("\n".join(lines), flush=True)
-    if headless is not None:
-        os.chdir(paths["candidate"])
-        os.execvpe(str(paths["dsh"]), [str(paths["dsh"]), "--profile", "headless",
-                                      "--patch", str(headless), "--permission-mode",
-                                      "workspace-write", "--approval-policy", "never",
-                                      "--json", args.headless], environment)
-        return 0
+    print(f"{summary}\nOperator open the URL reported by DSH, start a fresh session in "
+          f"workspace {paths['candidate'].name} ({paths['candidate']}), and submit once:"
+          f"\n{GOAL}", flush=True)
     os.execvpe(str(paths["dsh"]), [str(paths["dsh"]), "--profile", PROFILE,
                                   "--port", str(args.port)], environment)
     return 0

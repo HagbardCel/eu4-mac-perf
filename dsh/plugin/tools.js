@@ -144,10 +144,8 @@ const DEFINITIONS = [
         '--out', candidate(args.out, 'out', config),
         ...(args.program === undefined ? [] : ['--program', candidate(args.program, 'program', config)]),
       ]
-      if (args.observations !== undefined) {
-        for (const observation of args.observations) {
-          argv.push('--observe', required(observation, 'observations'))
-        }
+      for (const observation of args.observations ?? []) {
+        argv.push('--observe', required(observation, 'observations'))
       }
       return optional(argv, '--timeout', args.timeout)
     },
@@ -225,14 +223,10 @@ const DEFINITIONS = [
       const argv = ['--function', required(args.function, 'function'),
         '--experiment', candidate(args.experiment, 'experiment', config),
         '--out', candidate(args.out, 'out', config)]
-      if (args.observation !== undefined) {
-        argv.push('--observation', candidate(args.observation, 'observation', config))
+      for (const key of ['observation', 'host']) {
+        if (args[key] !== undefined) argv.push(`--${key}`, candidate(args[key], key, config))
       }
-      if (args.host !== undefined) argv.push('--host', candidate(args.host, 'host', config))
-      if (args.invocation !== undefined) {
-        argv.push('--invocation', String(args.invocation))
-      }
-      return argv
+      return optional(argv, '--invocation', args.invocation)
     },
   },
   {
@@ -338,29 +332,22 @@ const DEFINITIONS = [
         if (args.mode !== 'gl-live') throw new Error('site applies only to gl-live execution')
         argv.push('--site', args.site)
       }
-      if (args.invocation !== undefined &&
-          (!Number.isInteger(args.invocation) || args.invocation < 1 || args.invocation > 1000000)) {
-        throw new Error('invocation is outside its bounds')
+      for (const [key, maximum] of [['invocation', 1000000], ['count', 64]]) {
+        if (args[key] !== undefined &&
+            (!Number.isInteger(args[key]) || args[key] < 1 || args[key] > maximum)) {
+          throw new Error(`${key} is outside its bounds`)
+        }
       }
-      if (args.count !== undefined &&
-          (!Number.isInteger(args.count) || args.count < 1 || args.count > 64)) {
-        throw new Error('count is outside its bounds')
-      }
-      for (const register of args.registers === undefined
-        ? [] : strings(args.registers, 'registers')) {
-        argv.push('--observe-register', register)
-      }
-      for (const memory of args.memory === undefined
-        ? [] : strings(args.memory, 'memory')) {
-        argv.push('--observe-memory', memory)
+      for (const [flag, key] of [['--observe-register', 'registers'], ['--observe-memory', 'memory']]) {
+        for (const item of args[key] === undefined ? [] : strings(args[key], key)) {
+          argv.push(flag, item)
+        }
       }
       if (args.prepared_association !== undefined) {
         argv.push('--prepared-association',
           source(args.prepared_association, 'prepared_association', config, 'directory'))
       }
-      if (args.invocation !== undefined) argv.push('--invocation', String(args.invocation))
-      if (args.count !== undefined) argv.push('--count', String(args.count))
-      return argv
+      return optional(optional(argv, '--invocation', args.invocation), '--count', args.count)
     },
   },
   {

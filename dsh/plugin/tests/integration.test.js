@@ -463,14 +463,23 @@ function repository(t) {
   return { root, workspace, gitDir, head, config: { workspace, branch: 'candidate', gitDir, head } }
 }
 
-function agentFor(workspace, cancel = () => {}) {
-  return { session: { id: 'fixture', header: { cwd: workspace }, snapshotEvents: () => [] },
+function agentFor(workspace, cancel = () => {}, id = 'fixture') {
+  return { session: { id, header: { cwd: workspace }, snapshotEvents: () => [] },
     status: 'running', cancel }
 }
 
-function sessionHarness(t, { seconds = 30, failSettlement = false } = {}) {
-  const repo = repository(t), evidence = path.join(repo.root, 'evidence')
-  fs.mkdirSync(evidence)
+function sessionHarness(t, { seconds = 30, failSettlement = false, goal, repo = repository(t),
+  stopPath = path.join(repo.root, 'stopped') } = {}) {
+  const evidence = path.join(repo.root, 'evidence')
+  fs.mkdirSync(evidence, { recursive: true })
+  const recordPath = path.join(path.dirname(stopPath),
+    `launch-${path.basename(stopPath).replace(/^stopped-/, '')}.json`)
+  const launchFacts = { id: path.basename(stopPath).replace(/^stopped-/, ''),
+    candidate: { path: repo.workspace, branch: 'candidate', head: repo.head },
+    validator: { path: VALIDATOR, commit: COMMIT }, envelope: { minutes: 30, deadline: '2026-12-16T12:00:00Z', live: false, ceiling: 51740 },
+    locations: { evidence, home: repo.root, sessions: path.join(repo.root, 'sessions') }, disposition: 'awaiting_submission' }
+  fs.writeFileSync(recordPath, JSON.stringify(launchFacts, null, 2) + '\n')
+  let currentGoal = goal
   const disposers = [], handlers = new Map(), guards = [], waits = [], spawned = [], jobs = []
   let disarmed = 0, cancelled = 0
   const policy = { mode: 'workspace-write', workspaceRoot: repo.workspace }
@@ -495,15 +504,17 @@ function sessionHarness(t, { seconds = 30, failSettlement = false } = {}) {
   const ctx = { logger: { info() {}, error() {} }, effect: fn => { disposers.push(fn()) },
     get: name => services[name],
     tools: { register: () => () => {}, guard: fn => { guards.push(fn); return () => {} } },
-    goals: { disarm: () => { disarmed += 1 } }, agents: { currentInitiator: () => undefined },
+    goals: { disarm: () => { disarmed += 1 }, get: () => currentGoal },
+    agents: { currentInitiator: () => undefined },
     sessions: { flush: session => handlers.get('session/flush')(session) },
     on: (name, handler) => handlers.set(name, handler) }
   t.after(() => { for (const dispose of disposers.reverse()) dispose?.() })
   const api = apply(ctx, { python: PYTHON, infra: INFRA, validator: VALIDATOR, validatorCommit: COMMIT,
     evidenceRoot: evidence, qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
-      deadline: String(Date.now() / 1000 + seconds), stopPath: path.join(repo.root, 'stopped') } })
-  return { ...repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess,
+      deadline: String(Date.now() / 1000 + seconds), stopPath } })
+  return { ...repo, repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess,
+    recordPath, launchFacts, setGoal: value => { currentGoal = value },
     disarmed: () => disarmed, cancelled: () => cancelled, cancel: () => { cancelled += 1 },
     finishWriters: () => waits.forEach(finish => finish()) }
 }
@@ -517,12 +528,6 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
     { type: 'turn/end', data: { turn, reason: { kind: 'stop' } } })
   assert.equal(await h.api.qualificationTarget(), h.head)
   assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
-  const launch = () => JSON.parse(fs.readFileSync(path.join(h.root, 'launch-stopped.json'), 'utf8'))
-  assert.equal(launch().session, 'fixture')
-  h.handlers.get('goal/changed')({ agent, change: { operation: 'create',
-    ref: { id: 'goal-1', revision: 1 } } })
-  assert.deepEqual(launch().goal, { id: 'goal-1', revision: 1 })
-  assert.equal(launch().disposition, 'active')
   assert.equal((await admit({ agent: agentFor(h.workspace), turn: 1 }, enter)).kind, 'reject')
   h.policy.mode = 'danger-full-access'
   assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
@@ -706,15 +711,33 @@ test('deadline and operator cancellation close admission through one settlement'
     assert.equal(h.api.open(), false)
     assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'reject')
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
-    const launch = JSON.parse(fs.readFileSync(path.join(h.root, 'launch-stopped.json'), 'utf8'))
-    assert.equal(launch.disposition, trigger === 'deadline' ? 'expired' : 'cancelled')
-    assert.equal(launch.session, 'fixture')
-    assert.equal(launch.goal, undefined)
   }
+})
+
+test('launch facts follow the admitted owner, goal and closed window', { timeout: 10_000 }, async t => {
+  const h = sessionHarness(t, { seconds: 0.3, goal: { id: 'goal-1', revision: 1 } })
+  const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
+  const outsider = agentFor(h.workspace, h.cancel, 'outsider')
+  const second = sessionHarness(t, { repo: h.repo, stopPath: path.join(h.root, 'stopped-second') })
+  h.handlers.get('goal/changed')({ agent: outsider, change: { operation: 'create',
+    ref: { id: 'goal-x', revision: 1 } } })
+  assert.deepEqual(launch(), h.launchFacts)
+  const agent = agentFor(h.workspace, h.cancel, 'owner')
+  await h.handlers.get('agent/pre-step')({ agent, turn: 1 }, async () => ({ kind: 'enter' }))
+  assert.deepEqual(launch(), { ...h.launchFacts, session: 'owner', disposition: 'open',
+    goal: { id: 'goal-1', revision: 1 } })
+  assert.deepEqual(JSON.parse(fs.readFileSync(second.recordPath, 'utf8')), second.launchFacts)
+  h.handlers.get('goal/changed')({ agent: outsider, change: { operation: 'edit',
+    ref: { id: 'goal-x', revision: 2 } } })
+  assert.deepEqual(launch().goal, { id: 'goal-1', revision: 1 })
   const expired = sessionHarness(t, { seconds: 0.05 })
-  await new Promise(resolve => setTimeout(resolve, 150))
-  const launch = JSON.parse(fs.readFileSync(path.join(expired.root, 'launch-stopped.json'), 'utf8'))
-  assert.equal(launch.disposition, 'expired')
-  assert.equal(launch.session, undefined)
-  assert.equal(launch.goal, undefined)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual(JSON.parse(fs.readFileSync(expired.recordPath, 'utf8')),
+    { ...expired.launchFacts, disposition: 'expired' })
+  await new Promise(resolve => setTimeout(resolve, 350))
+  assert.equal(launch().disposition, 'expired')
+  h.setGoal({ id: 'goal-resumed', revision: 1 })
+  h.handlers.get('goal/changed')({ agent, change: { operation: 'resume',
+    ref: { id: 'goal-resumed', revision: 1 } } })
+  assert.equal(launch().disposition, 'expired')
 })

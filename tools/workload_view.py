@@ -270,11 +270,8 @@ def _relations(document: dict) -> dict:
                 f"expected exactly one texture {identity!r}, found 2")
         textures[identity] = record
     owners: dict[str, str] = {}
-    colors: dict[str, str] = {}
     for record in targets:
         identity, color = record.get("id"), record.get("color_texture")
-        if isinstance(identity, str) and isinstance(color, str):
-            colors[identity] = color
         if isinstance(color, str):
             if color in owners:
                 raise ValueError(
