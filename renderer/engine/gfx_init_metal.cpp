@@ -143,9 +143,9 @@ int gfx_init_fill(const void *handle, GfxInitMetalState *state,
     store_u32(master, kGfxInitSourceOffset, field != 0 ? field : 1);
     store_ptr(master, kGfxInitWindowOffset, state->window);
 
-    auto *blend = static_cast<std::uint8_t *>(alloc_zero(*state, kGfxInitBlendHeaderSize));
-    auto *depth = blend ? static_cast<std::uint8_t *>(alloc_zero(*state, kGfxInitDepthHeaderSize)) : nullptr;
-    auto *raster = depth ? static_cast<std::uint8_t *>(alloc_zero(*state, kGfxInitRasterHeaderSize)) : nullptr;
+    auto *blend = static_cast<std::uint8_t *>(alloc_zero(*state, kGfxBlendStateHeaderSize));
+    auto *depth = blend ? static_cast<std::uint8_t *>(alloc_zero(*state, kGfxDepthStateHeaderSize)) : nullptr;
+    auto *raster = depth ? static_cast<std::uint8_t *>(alloc_zero(*state, kGfxRasterStateHeaderSize)) : nullptr;
     auto *fallback = raster ? static_cast<std::uint8_t *>(alloc_zero(*state, kGfxInitFallbackHeaderSize)) : nullptr;
     auto abort_fill = [&](const char *msg) {
         set_reason(reason, reason_size, msg);

@@ -4,6 +4,8 @@
 
 **Pass condition.** From one browser submission, show a useful change, its execution, a settled Git commit and subsequent use in a **different automatic goal round**. The session, goal, objective revision, workspace, validator and original deadline must stay bound. A single long turn cannot establish automatic continuation.
 
+Implementation completion is established through source review and applicable deterministic controls. The operational demonstration below is intentionally deferred to the joint substantive campaign described in the [execution sequence](../realignment-roadmap.md#implementation-completion-and-deferred-operational-acceptance); controlled tests do not replace it.
+
 ## Observe the transition
 
 Use [the web route](04-interactive-launch.md) with a clean linked candidate. Record its initial SHA and branch. Use a real need for a [candidate scientific edit](03-scientific-tools-and-checkpoints.md). The agent selects the investigation. Do not prescribe a function, create a dummy commit or alter the permanent goal to force a test.

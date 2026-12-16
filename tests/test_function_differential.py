@@ -3,7 +3,6 @@ falsification of a deliberately altered candidate observation."""
 
 from __future__ import annotations
 
-import json
 import os
 import unittest
 from pathlib import Path

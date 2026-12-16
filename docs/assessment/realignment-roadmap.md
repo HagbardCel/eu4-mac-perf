@@ -46,7 +46,7 @@ Open the URL reported by DSH. In a fresh session in the configured candidate wor
 /goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
 ```
 
-DSH owns goal state, model turns, continuation and history. Automatic rounds require an active goal with continuation armed. Routine scientific work needs no further operator input. The project supplies tools, admission, limits and Git checkpoints. Use no browser automation, simulated input, undocumented APIs, custom goal injection, external continuation loop, second goal engine, scheduler or supervisor. [Headless operation](architecture-and-scope-gaps.md#native-goal-entry-and-continuation) is optional.
+DSH owns goal state, model turns, continuation and history. Automatic rounds require an active goal with continuation armed. Routine scientific work needs no further operator input. The project supplies tools, admission, limits and Git checkpoints. Use no browser automation, simulated input, undocumented APIs, custom goal injection, external continuation loop, second goal engine, scheduler or supervisor. The optional headless launcher route has been retired; [historical headless assessments](architecture-and-scope-gaps.md#native-goal-entry-and-continuation) remain recorded for provenance.
 
 Continue until the envelope is exhausted, the operator cancels, all meaningful authorized work is blocked or the mission is achieved. If one experiment stalls, pursue other useful work. Report unexpected server exit, checkpoint failure, round-limit exhaustion and lost continuation as distinct interruptions. Submission, retries, reconnects, new goals and repeated invocations must never renew the deadline. On closure disarm continuation, close admission, settle registered workers and report cleanup. Retain [native traces](architecture-and-scope-gaps.md#retained-session-traces) across exit paths.
 
@@ -89,6 +89,20 @@ These seven plans specify how to adopt and verify the [amended decisions](decisi
 Adopt **1–2** together, including the [four documentation corrections](implementation/01-mission-and-architecture.md#correct-the-entry-documents-during-adoption). Coordinate **3–4** with the necessary [closure and recovery changes](implementation/06-termination-and-traces.md#exercise-distinct-exit-paths). Include protected G routing in adoption. Prove actual reconstructed rendering when encountered.
 
 Use authorized work and existing controls for **5–7**. An optional offline interactive check can establish continuation and trace recovery before live work. Reuse each observation within its [demonstrated scope](README.md#3-what-approval-establishes). Shader dependency preparation and integration, D6, qualification simplification, consolidation and measured optimization follow actual need. None gates unrelated work. No trace-analysis system is required.
+
+### Implementation completion and deferred operational acceptance
+
+Implementation completion and operational acceptance are distinct states. Plans 4 and 5 are completed and verified through source review and applicable deterministic verification; their browser-driven operational demonstrations are intentionally deferred.
+
+The approved execution sequence is:
+
+1. Complete and merge the Phase 4 and Phase 5 implementations.
+2. Resolve the documented Ghidra tooling and discoverability deficiencies in a separate PR.
+3. Complete the Phase 6 implementation, including termination handling and native behavioral trace recovery.
+4. Perform all applicable inexpensive deterministic verification.
+5. Conduct a substantive autonomous Metal migration campaign that jointly exercises the outstanding operational acceptance requirements.
+
+No dedicated paid autonomous agent run is required solely for the Phase 4 or Phase 5 demonstration. The [Phase 5 pass condition](implementation/05-native-continuation.md) remains unchanged and the [campaign evidence checklist](implementation/07-autonomous-migration.md#campaign-evidence-checklist) records the evidence the substantive campaign must retain. Controlled tests do not establish the native browser-driven transition.
 
 The plans describe future changes against `e251536e`. They record approved limits without activating new permissions, launching a session or establishing acceptance. If an implementation cannot meet a required effect, identify the specific gap, preserve the last supported result and continue other authorized work. Propose a policy change explicitly before relaxing a constraint.
 

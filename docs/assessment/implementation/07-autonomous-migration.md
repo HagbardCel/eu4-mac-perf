@@ -48,6 +48,21 @@ Change provisioning, launcher bindings or permitted build inputs only for demons
 
 Distinguish verified effects, representative multi-frame execution and GL independence over the demonstrated lifecycle. Broader production readiness requires evidence across relevant workloads and an account of outstanding limitations. A loading screen or menu sequence can establish progress while leaving substantial paths unobserved. Continue until the [permanent mission](../realignment-roadmap.md#1-permanent-mission) is supported by evidence or another authorized stopping condition applies.
 
+## Campaign evidence checklist
+
+The joint substantive campaign that follows the Ghidra fixes and Phase 6 implementation retains evidence for each dimension below using native history and existing scientific receipts; no additional instrumentation is required merely to populate every row.
+
+| Dimension | Required evidence |
+| --- | --- |
+| Interactive launch | Actual browser submission, correct session and bound launch facts |
+| Native continuation | Automatic subsequent goal round under unchanged goal identity and revision |
+| Checkpointing | Useful executed change, settled commit, correct ancestry and subsequent reuse |
+| Scientific tool usability | Actual discovery and invocation of required capabilities |
+| Scientific progress | Meaningful reverse-engineering or native Metal migration results |
+| Termination | Actual disposition, worker settlement and applicable cleanup |
+| Trace recovery | Recoverable native behavioral history and correlation with scientific and Git evidence |
+| Execution economics | Native usage, timing and cost information where exposed |
+
 ## Close and learn
 
 Use the [session report](../../../AGENTS.md#autonomous-session-completion) and [retained history](06-termination-and-traces.md#recover-the-behavioral-record). Identify initial and final reach, demonstrated correctness, evidence, retained and replaced behavior, unresolved limitations, Git state, source deltas, decisions needed and termination reason. Preserve incomplete work. Never promote automatically.

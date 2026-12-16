@@ -46,16 +46,6 @@ python3.14 dsh/run.py \
 
 `--minutes` is 1..120 and defaults to 120. `--port 0` selects an available port.
 
-`--headless "<task>"` remains an optional alternative: the launcher boots the
-shipped `headless` profile with the tracked common
-`dsh/profile/cordis.patch.yml` policy (only the plugin path is substituted) and
-the same admission, locks, binding, deadline, plugin and checkpoint path; it
-changes to the candidate workspace and passes the task as the first user
-message. The agent creates a goal through the native goal tool. Headless
-execution does not replace the canonical interactive route or retained native
-history. The provider credential must be present in the launch environment, as
-for the web profile.
-
 The launcher refuses to start unless:
 
 - the candidate is a clean, registered linked worktree on a named branch;
@@ -66,8 +56,7 @@ The launcher refuses to start unless:
 - trusted components are not inside the candidate, and the candidate is not
   inside the integration checkout or validator;
 - the web profile is provisioned from the tracked patch and `@eu4/dsh`
-  resolves to this checkout, or the headless overlay binds this checkout's
-  plugin and the shipped headless services;
+  resolves to this checkout;
 - the composed profile enables the native goal, goal driver, sandbox and EU4
   rows, disables scheduling, terminals and extra workspace roots, and selects
   the confined `workspace-write`/`never` permission preset;
@@ -103,8 +92,13 @@ renew the deadline. Adopting repository policy does not change running bindings
 or activate permissions in an existing session.
 
 Start the launcher for the candidate workspace with the desired `--minutes` and
-live bindings, open the URL reported by DSH, start a fresh session in the
-configured candidate workspace and submit once:
+live bindings. After profile composition and workspace registration it prints
+the resolved candidate and validator, authorized minutes and UTC deadline,
+live-enabled or offline-only authority, the permanent 51,740 LOC ceiling
+including tests, the evidence root, dedicated home and native `sessions/`
+directory, and the command below. It does not parse or repeat the URL reported
+by DSH. Open that URL, start a fresh session in the configured candidate
+workspace and submit once:
 
 ```text
 /goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
@@ -142,16 +136,25 @@ authenticated URLs. The bound launch configuration supplies the candidate
 worktree, validator, authorized duration, deadline, live bindings, persistent
 ceiling, evidence root, dedicated home and session-history location.
 
-`--live-exe` also requires `--live-placement-lib`, `--live-isolate-lib` and
-`--live-window-probe`. Rendering acquisition additionally requires
-`--live-capture-lib`, `--live-display-procedure` and a 15–120 second
-`--live-timeout`. Both candidate outputs are admitted at launch and may be
+A live-enabled session requires `--live-exe`, `--live-placement-lib`,
+`--live-isolate-lib`, `--live-window-probe`, `--live-capture-lib`,
+`--live-display-procedure` and a 15–120 second `--live-timeout`. Both candidate
+outputs are admitted at launch, must resolve to distinct paths, and may be
 rebuilt during the session; `--live-candidate-metal` must not be combined with
-`--live-capture-mode metal-live`.
+`--live-capture-mode metal-live`. A launch without live bindings is offline-only
+and conveys no live authority; incomplete live bindings are refused explicitly.
 
 These are technical session-provisioning requirements, not individual experiment
 approvals. Routine live executions and candidate iterations are authorized within
 the session envelope ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)).
+
+A launch failure after the instructions are printed leaves no established
+session. A late submission receives only the remaining time. Expiry permanently
+closes scientific admission, even before a browser connects. The server may
+stay up for inspection with its home and worktree locks held; terminate it and
+resolve any remaining worker or restoration uncertainty before another
+authorized launch. Never release locks early, renew a window through reconnect
+or resume, automate the browser or add a supervisor.
 
 ## Native continuation
 
@@ -408,7 +411,22 @@ disposition.
 
 The deadline is `launch + minutes`; it is absolute and monotonic and is never
 refreshed by a round, retry, reconnect or tool call. The first eligible session
-in the bound workspace owns the window. At expiry or after an operator
+in the bound workspace owns the window.
+
+The launcher retains sanitized launch facts in the dedicated home's `state/`
+beside the unique stop marker: candidate, branch and starting SHA; validator
+path and commit; minutes, UTC deadline, live authority and permanent ceiling;
+and the evidence, home and sessions locations. The plugin adds the actual owner
+session ID, goal identity and eventual disposition as they become known, never
+inferring them from timestamps or workspace alone. A failed mandatory owner or
+goal-change launch-record write closes admission; an operator pause still
+cancels the active turn, disarms continuation and settles workers even when
+recording fails. Terminal disposition reporting remains best-effort so a
+secondary recording error cannot hide the original failure. A pre-submission
+expiry records no goal. Credentials, authenticated URLs, raw environments and
+transcript copies are excluded; native history remains the detailed record.
+
+At expiry or after an operator
 cancellation the integration closes admission, disarms native continuation,
 cancels the active round, aborts registered workers (including the current
 round's scientific invocations) and waits for observable process-group

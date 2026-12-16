@@ -83,31 +83,10 @@ const COMPARE = { reference: 'evidence/ref.bgra', actual: '.build/result.bgra', 
   height: 1, reference_layout: 'BGRA8', reference_origin: 'lower_left',
   actual_layout: 'BGRA8', actual_origin: 'top_left' }
 
-test('eu4_function_compare routes from the candidate workspace', async t => {
-  const routing = toolHarness(t)
-  const p = value => path.join(routing.workspace, value)
-  fs.writeFileSync(p('in'), '{}')
-  await routing.execute('eu4_function_compare', { function: 'gfx_set_constant_buffer',
-    experiment: 'in', observation: 'in', host: '.build/host', out: '.build/diff' })
-  const spawn = routing.spawned.at(-1)
-  assert.equal(spawn.cwd, routing.workspace)
-  assert.deepEqual(spawn.argv.slice(0, 6),
-    [PYTHON, '-E', '-s', '-B', '-m', 'tools.function_differential'])
-  assert.deepEqual(spawn.argv.slice(6), ['--function', 'gfx_set_constant_buffer',
-    '--experiment', p('in'), '--out', p('.build/diff'), '--observation', p('in'),
-    '--host', p('.build/host')])
-  assert.equal(routing.confined.length, 1)
-})
-
-test('eu4_trace requires the operator-bound launch envelope', async t => {
-  const routing = toolHarness(t)
-  await assert.rejects(
-    routing.execute('eu4_trace', { function: 'GfxCreateDepthStencilState', rva: '0x15e9d61',
-      mode: 'gl' }),
-    /operator-bound live launch envelope is absent/)
-})
-
 test('eu4_trace constructs each execution configuration explicitly', async t => {
+  await assert.rejects(toolHarness(t).execute('eu4_trace', {
+    function: 'GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl' }),
+  /operator-bound live launch envelope is absent/)
   const capture = captureFixture({ exe: ['/original', 'exe-sha'],
     library: ['/approved', 'lib-sha'], placement: ['/placement.dylib', 'p'],
     isolate: ['/isolate.dylib', 'i'], window_probe: ['/probe', 'w'] },
@@ -164,13 +143,9 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
     assert.deepEqual(spawn.argv.slice(6), ['--operator', JSON.stringify(operator), ...args])
   }
   assert.equal(routing.confined.length, 0)
-})
-
-test('eu4_trace refuses a Metal observation without the authorized candidate', async t => {
-  const capture = captureFixture()
-  const routing = toolHarness(t, { live: { capture } })
-  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
-    mode: 'metal-live', replacement: 'eu4_metal_live_create_depth_stencil_state' }),
+  await assert.rejects(toolHarness(t, { live: { capture: captureFixture() } }).execute('eu4_trace', {
+    function: 'f', rva: '0x15e9d61', mode: 'metal-live',
+    replacement: 'eu4_metal_live_create_depth_stencil_state' }),
   /no operator-authorized Metal candidate/)
 })
 
@@ -186,31 +161,15 @@ test('the composed O, G, guard and comparison dispatch uses returned acquisition
         diagnostic: true })
       const option = flag => spec.argv[spec.argv.indexOf(flag) + 1]
       if (option('--mode') === 'metal-live') return JSON.stringify({
-        ok: true, mode: 'metal-live', status: 'observed',
-        evidence_tier: 'authentic-candidate',
+        ok: true, status: 'observed',
         acquisition: path.join(routing.evidence, 'research', 'dsh-trace-metal-guard'),
-        selectors: { function: option('--function'), rva: option('--rva'),
-          invocation: 1, count: 1,
-          replacement: { symbol: 'eu4_metal_live_create_depth_stencil_state' } },
-        operational: { ok: true, problems: [], execution_outcome: 'completed' },
-        scientific: { status: 'observed', problems: [], diagnostics: [],
-          metal: { status: 'stopped', boundary: '_GfxNewBoundary',
-            boundary_rva: '0x15ed123',
-            boundary_kind: 'expected_unsupported_engine_boundary',
-            boundary_disposition: 'expected_unsupported_engine_boundary',
-            init_succeeded: true, context_active: true, shutdown_entered: false,
-            shutdown_completed: false } },
+        operational: { execution_outcome: 'completed' },
+        scientific: { status: 'observed', metal: { boundary: '_GfxNewBoundary' } },
       })
       const candidate = option('--mode') === 'gl-live'
       return JSON.stringify({
-        ok: true, mode: option('--mode'), status: 'observed',
-        evidence_tier: candidate ? 'authentic-candidate' : 'authentic-original',
         acquisition: path.join(routing.evidence, 'research', candidate
           ? 'dsh-trace-candidate' : 'dsh-trace-reference'),
-        selectors: { function: option('--function'), rva: option('--rva'),
-          invocation: Number(option('--invocation')), count: Number(option('--count')) },
-        operational: { ok: true, problems: [], execution_outcome: 'completed' },
-        scientific: { status: 'observed', problems: [], diagnostics: [] },
       })
     },
     exitCode: spec => spec.argv.includes('validation.function_compare') ? 1 : 0 })
@@ -259,7 +218,7 @@ test('the composed O, G, guard and comparison dispatch uses returned acquisition
   assert.ok(fs.existsSync(guard.acquisition))
 })
 
-test('eu4_live_compare admits retained evidence references only', async t => {
+test('eu4_live_compare and eu4_capture enforce their input boundaries', async t => {
   const routing = toolHarness(t)
   for (const name of ['dsh-trace-a', 'dsh-trace-b']) {
     write(routing.evidence, `research/${name}/native/request.json`, '{}')
@@ -278,25 +237,22 @@ test('eu4_live_compare admits retained evidence references only', async t => {
   await assert.rejects(routing.execute('eu4_live_compare',
     { reference: '.build/forged', candidate: 'evidence:a', out: 'out' }),
   /retained acquisition/)
-})
-
-test('eu4_capture confines request selection and forwards only the operator binding', async t => {
   const capture = { modes: ['gl', 'metal-live'], limit: 50, deadline: 120,
     candidate: { path: '/candidate/.build/x86_64/libeu4-metal-live.dylib', root: '/candidate/.build' },
     files: { library: ['/approved', 'digest'] } }
   const candidateGl = { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
     root: '/candidate/.build', workspace: '/candidate' }
   await assert.rejects(toolHarness(t).execute('eu4_capture', { request: 'prepared' }), /configuration is absent/)
-  const routing = toolHarness(t, { live: { capture, candidateGl } })
-  await assert.rejects(routing.execute('eu4_capture', { request: '/outside' }), /candidate-relative/)
-  await routing.execute('eu4_capture', { request: 'prepared', operator: { mode: 'gl', limit: 999 },
+  const captureRouting = toolHarness(t, { live: { capture, candidateGl } })
+  await assert.rejects(captureRouting.execute('eu4_capture', { request: '/outside' }), /candidate-relative/)
+  await captureRouting.execute('eu4_capture', { request: 'prepared', operator: { mode: 'gl', limit: 999 },
     candidate: { path: '/evil' }, modes: ['gl'] })
-  assert.deepEqual(routing.spawned[0].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
-    'acquire', path.join(routing.workspace, 'prepared'),
+  assert.deepEqual(captureRouting.spawned[0].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
+    'acquire', path.join(captureRouting.workspace, 'prepared'),
     JSON.stringify({ ...capture, candidateGl })])
 })
 
-test('the four tools route to one module at the correct root', async t => {
+test('scientific tools route to their execution roots with confinement', async t => {
   setEnv(t, 'G1_SENTINEL', 'leak')
   const routing = toolHarness(t, { stdout: '{"status":"present"}' })
   const p = value => path.join(routing.workspace, value)
@@ -318,6 +274,10 @@ test('the four tools route to one module at the correct root', async t => {
       routing.workspace, ['--input', p('in'), '--out', p('.build/translated')]],
     ['eu4_emulate', { request: 'in', timeout: 5 }, 'tools.emulate', routing.workspace,
       ['--request', p('in'), '--timeout', '5']],
+    ['eu4_function_compare', { function: 'gfx_set_constant_buffer', experiment: 'in',
+      observation: 'in', host: '.build/host', out: '.build/diff' }, 'tools.function_differential',
+      routing.workspace, ['--function', 'gfx_set_constant_buffer', '--experiment', p('in'),
+        '--out', p('.build/diff'), '--observation', p('in'), '--host', p('.build/host')]],
   ]) {
     await routing.execute(name, args)
     const spawn = routing.spawned.at(-1)
@@ -327,28 +287,24 @@ test('the four tools route to one module at the correct root', async t => {
     assert.equal(spawn.env.G1_SENTINEL, undefined)
     assert.equal(routing.confined.length, routing.spawned.length)
   }
-  await routing.execute('eu4_inspect', {})
-  assert.equal(routing.spawned.at(-1).cwd, routing.workspace)
-  assert.deepEqual(routing.spawned.at(-1).argv.slice(0, 6),
-    [PYTHON, '-E', '-s', '-B', '-m', 'tools.evidence'])
-  assert.deepEqual(routing.spawned.at(-1).argv.slice(6), [])
+  for (const [input, module, expected] of [
+    [{}, 'tools.evidence', []],
+    [{ limit: 5, offset: 5 }, 'tools.evidence', ['--limit', '5', '--offset', '5']],
+    [{ input: 'in', limit: 2, offset: 3 }, 'tools.workload_view',
+      ['--input', p('in'), '--limit', '2', '--offset', '3']],
+    [{ input: 'in', operation: 5 }, 'tools.workload_view',
+      ['--input', p('in'), '--operation', '5']],
+    [{ input: 'evidence:workload', resource: 'r' }, 'tools.workload_view',
+      ['--input', path.join(routing.evidence, 'research', 'workload'), '--resource', 'r']]]) {
+    await routing.execute('eu4_inspect', input)
+    const spawn = routing.spawned.at(-1)
+    assert.equal(spawn.cwd, routing.workspace)
+    assert.deepEqual(spawn.argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', module])
+    assert.deepEqual(spawn.argv.slice(6), expected)
+  }
   await routing.execute('eu4_emulate', { request: 'req', out: 'evidence-artifact' })
   assert.deepEqual(routing.spawned.at(-1).argv.slice(6),
     ['--request', p('req'), '--out', p('evidence-artifact')])
-  await routing.execute('eu4_inspect', { limit: 5, offset: 5 })
-  assert.deepEqual(routing.spawned.at(-1).argv.slice(6),
-    ['--limit', '5', '--offset', '5'])
-  await routing.execute('eu4_inspect', { input: 'in', limit: 2, offset: 3 })
-  assert.deepEqual(routing.spawned.at(-1).argv.slice(6),
-    ['--input', p('in'), '--limit', '2', '--offset', '3'])
-  await routing.execute('eu4_inspect', { input: 'in', operation: 5 })
-  assert.deepEqual(routing.spawned.at(-1).argv.slice(0, 6),
-    [PYTHON, '-E', '-s', '-B', '-m', 'tools.workload_view'])
-  assert.deepEqual(routing.spawned.at(-1).argv.slice(6),
-    ['--input', p('in'), '--operation', '5'])
-  await routing.execute('eu4_inspect', { input: 'evidence:workload', resource: 'r' })
-  assert.deepEqual(routing.spawned.at(-1).argv.slice(6),
-    ['--input', path.join(routing.evidence, 'research', 'workload'), '--resource', 'r'])
   await routing.execute('eu4_replay', { backend: 'gl', input: 'evidence:workload',
     out: '.build/evidence-replay' })
   assert.deepEqual(routing.spawned.at(-1).argv.slice(6), [
@@ -383,7 +339,7 @@ test('the four tools route to one module at the correct root', async t => {
   assert.ok(routing.spawned.at(-1).argv.includes('--first-operation'))
   assert.ok(routing.spawned.at(-1).argv.includes(
     path.join(routing.evidence, 'research', 'diagnostic.bgra')))
-  assert.equal(routing.spawned.length, 15)
+  assert.equal(routing.spawned.length, 16)
   for (const [key, value] of [['input', p('in')], ['input', '../evidence'],
     ['input', 'external'], ['out', 'external/absent/output'], ['input', 'dangling']]) {
     await assert.rejects(routing.execute('eu4_replay', {
@@ -398,7 +354,7 @@ test('the four tools route to one module at the correct root', async t => {
     ...COMPARE, reference: 'evidence:../workloads/offscreen' }), /diagnostic reference/)
   await assert.rejects(routing.execute('eu4_inspect', { input: 'evidence:absent.bgra' }),
     /diagnostic reference/)
-  assert.equal(routing.spawned.length, 15)
+  assert.equal(routing.spawned.length, 16)
   setEnv(t, 'JAVA_HOME', '/java')
   const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
   const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',
@@ -463,14 +419,32 @@ function repository(t) {
   return { root, workspace, gitDir, head, config: { workspace, branch: 'candidate', gitDir, head } }
 }
 
-function agentFor(workspace, cancel = () => {}) {
-  return { session: { id: 'fixture', header: { cwd: workspace }, snapshotEvents: () => [] },
+function agentFor(workspace, cancel = () => {}, id = 'fixture', events = []) {
+  return { session: { id, header: { cwd: workspace }, snapshotEvents: () => events },
     status: 'running', cancel }
 }
 
-function sessionHarness(t, { seconds = 30, failSettlement = false } = {}) {
-  const repo = repository(t), evidence = path.join(repo.root, 'evidence')
-  fs.mkdirSync(evidence)
+function flowFor(h, agent = agentFor(h.workspace, h.cancel)) {
+  const enter = async () => ({ kind: 'enter' })
+  return { agent, enter, admit: (turn, decision = enter) => h.handlers.get('agent/pre-step')({ agent, turn }, decision),
+    end: (turn, reason = { kind: 'stop' }) => h.handlers.get('session/event')(agent.session,
+      { type: 'turn/end', data: { turn, reason } }) }
+}
+
+function sessionHarness(t, { seconds = 30, failSettlement = false, goal, repo = repository(t),
+  stopPath = path.join(repo.root, 'stopped') } = {}) {
+  const evidence = path.join(repo.root, 'evidence')
+  fs.mkdirSync(evidence, { recursive: true })
+  const recordPath = path.join(path.dirname(stopPath),
+    `launch-${path.basename(stopPath).replace(/^stopped-/, '')}.json`)
+  const launchFacts = { id: path.basename(stopPath).replace(/^stopped-/, ''),
+    candidate: { path: repo.workspace, branch: 'candidate', head: repo.head },
+    validator: { path: VALIDATOR, commit: COMMIT },
+    envelope: { minutes: 30, deadline: '2026-12-16T12:00:00Z', live: false, ceiling: 51740 },
+    locations: { evidence, home: repo.root, sessions: path.join(repo.root, 'sessions') },
+    disposition: 'awaiting_submission' }
+  fs.writeFileSync(recordPath, JSON.stringify(launchFacts, null, 2) + '\n')
+  let currentGoal = goal
   const disposers = [], handlers = new Map(), guards = [], waits = [], spawned = [], jobs = []
   let disarmed = 0, cancelled = 0
   const policy = { mode: 'workspace-write', workspaceRoot: repo.workspace }
@@ -495,29 +469,28 @@ function sessionHarness(t, { seconds = 30, failSettlement = false } = {}) {
   const ctx = { logger: { info() {}, error() {} }, effect: fn => { disposers.push(fn()) },
     get: name => services[name],
     tools: { register: () => () => {}, guard: fn => { guards.push(fn); return () => {} } },
-    goals: { disarm: () => { disarmed += 1 } }, agents: { currentInitiator: () => undefined },
+    goals: { disarm: () => { disarmed += 1 }, get: () => currentGoal },
+    agents: { currentInitiator: () => undefined },
     sessions: { flush: session => handlers.get('session/flush')(session) },
     on: (name, handler) => handlers.set(name, handler) }
   t.after(() => { for (const dispose of disposers.reverse()) dispose?.() })
   const api = apply(ctx, { python: PYTHON, infra: INFRA, validator: VALIDATOR, validatorCommit: COMMIT,
     evidenceRoot: evidence, qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
-      deadline: String(Date.now() / 1000 + seconds), stopPath: path.join(repo.root, 'stopped') } })
-  return { ...repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess,
+      deadline: String(Date.now() / 1000 + seconds), stopPath } })
+  return { ...repo, repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess,
+    recordPath, launchFacts, setGoal: value => { currentGoal = value },
     disarmed: () => disarmed, cancelled: () => cancelled, cancel: () => { cancelled += 1 },
     finishWriters: () => waits.forEach(finish => finish()) }
 }
 
 test('one changed round settles, checkpoints, admits and exposes the settled target', async t => {
   const h = sessionHarness(t)
-  const agent = agentFor(h.workspace, h.cancel)
-  const enter = async () => ({ kind: 'enter' })
-  const admit = h.handlers.get('agent/pre-step')
-  const end = turn => h.handlers.get('session/event')(agent.session,
-    { type: 'turn/end', data: { turn, reason: { kind: 'stop' } } })
+  const { agent, admit, end } = flowFor(h)
   assert.equal(await h.api.qualificationTarget(), h.head)
-  assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
-  assert.equal((await admit({ agent: agentFor(h.workspace), turn: 1 }, enter)).kind, 'reject')
+  assert.equal((await admit(1)).kind, 'enter')
+  assert.equal((await h.handlers.get('agent/pre-step')({
+    agent: agentFor(h.workspace), turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'reject')
   h.policy.mode = 'danger-full-access'
   assert.match(h.guards.at(-1)({ agent, name: 'bash', arguments: {} }), /confined/)
   h.policy.mode = 'workspace-write'
@@ -537,7 +510,7 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   end(1)
   const flushing = Promise.all([h.handlers.get('session/flush')(agent.session),
     h.handlers.get('session/flush')(agent.session)])
-  const nextRound = admit({ agent, turn: 2 }, enter)
+  const nextRound = admit(2)
   assert.equal(await Promise.race([nextRound.then(() => 'entered'), tick().then(() => 'pending')]), 'pending')
   assert.equal(roundSignal.aborted, true)
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), baseline)
@@ -555,11 +528,11 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   end(2)
   await h.handlers.get('session/flush')(agent.session)
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), checkpointed)
-  assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'enter')
+  assert.equal((await admit(3)).kind, 'enter')
   write(h.workspace, 'excluded.bin', 'refuse')
   end(3)
   await assert.rejects(h.handlers.get('session/flush')(agent.session), /outside the admitted scope/)
-  assert.equal((await admit({ agent, turn: 4 }, enter)).kind, 'reject')
+  assert.equal((await admit(4)).kind, 'reject')
   assert.ok(fs.existsSync(path.join(h.workspace, 'excluded.bin')))
 })
 
@@ -583,16 +556,12 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
 
 test('candidate integration changes persist while proposals leave instructions inactive', async t => {
   const h = sessionHarness(t)
-  const agent = agentFor(h.workspace, h.cancel)
-  const enter = async () => ({ kind: 'enter' })
-  const admit = h.handlers.get('agent/pre-step')
-  const end = turn => h.handlers.get('session/event')(agent.session,
-    { type: 'turn/end', data: { turn, reason: { kind: 'stop' } } })
-  assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+  const { agent, admit, end } = flowFor(h)
+  assert.equal((await admit(1)).kind, 'enter')
   end(1)
   await h.handlers.get('session/flush')(agent.session)
   const baseline = git(h.workspace, 'rev-parse', 'HEAD')
-  assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'enter')
+  assert.equal((await admit(2)).kind, 'enter')
 
   write(h.workspace, 'tools/probe.py', 'TOOL = 1\n')
   write(h.workspace, 'validation/probe.py', 'CHECK = 1\n')
@@ -624,7 +593,7 @@ test('candidate integration changes persist while proposals leave instructions i
   assert.ok(fs.existsSync(path.join(h.workspace, '.build/diagnostics/result.bin')))
 
   const before = git(h.workspace, 'rev-parse', 'HEAD')
-  assert.equal((await admit({ agent, turn: 3 }, enter)).kind, 'enter')
+  assert.equal((await admit(3)).kind, 'enter')
   write(h.workspace, 'docs/agents.md', 'proposed policy\n')
   end(3)
   await assert.rejects(h.handlers.get('session/flush')(agent.session),
@@ -632,73 +601,120 @@ test('candidate integration changes persist while proposals leave instructions i
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), before)
   fs.rmSync(path.join(h.workspace, 'docs/agents.md'))
 
-  for (const [staged, rejection] of [
-    ['dsh/plugin/node_modules/pkg/index.js', /outside the admitted scope/],
-    ['tools/é.log', /generated or ignored/]]) {
-    const generated = sessionHarness(t)
-    const generatedAgent = agentFor(generated.workspace, generated.cancel)
-    const generatedAdmit = generated.handlers.get('agent/pre-step')
-    assert.equal((await generatedAdmit({ agent: generatedAgent, turn: 1 }, enter)).kind, 'enter')
-    write(generated.workspace, staged, 'generated\n')
-    git(generated.workspace, 'add', '-f', staged)
-    generated.handlers.get('session/event')(generatedAgent.session,
-      { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
-    await assert.rejects(generated.handlers.get('session/flush')(generatedAgent.session),
-      rejection)
-    assert.equal(git(generated.workspace, 'rev-parse', 'HEAD'), generated.head)
+  for (const [staged, content, rejection] of [
+    ['dsh/plugin/node_modules/pkg/index.js', 'generated\n', /outside the admitted scope/],
+    ['tools/é.log', 'generated\n', /generated or ignored/],
+    ['tools/compiled', Buffer.from([0, 1, 2, 0]), /staged binary artifact/]]) {
+    const isolated = sessionHarness(t)
+    const { agent: isolatedAgent, admit: isolatedAdmit, end: isolatedEnd } = flowFor(isolated)
+    assert.equal((await isolatedAdmit(1)).kind, 'enter')
+    write(isolated.workspace, staged, content)
+    git(isolated.workspace, 'add', '-f', staged)
+    isolatedEnd(1)
+    await assert.rejects(isolated.handlers.get('session/flush')(isolatedAgent.session), rejection)
+    assert.equal(git(isolated.workspace, 'rev-parse', 'HEAD'), isolated.head)
   }
-
-  const binary = sessionHarness(t)
-  const binaryAgent = agentFor(binary.workspace, binary.cancel)
-  assert.equal((await binary.handlers.get('agent/pre-step')(
-    { agent: binaryAgent, turn: 1 }, enter)).kind, 'enter')
-  write(binary.workspace, 'tools/compiled', Buffer.from([0, 1, 2, 0]))
-  git(binary.workspace, 'add', '-f', 'tools/compiled')
-  binary.handlers.get('session/event')(binaryAgent.session,
-    { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
-  await assert.rejects(binary.handlers.get('session/flush')(binaryAgent.session),
-    /staged binary artifact/)
-  assert.equal(git(binary.workspace, 'rev-parse', 'HEAD'), binary.head)
 })
 
-test('failed worker settlement closes admission', async t => {
-  const h = sessionHarness(t, { failSettlement: true })
-  const agent = agentFor(h.workspace, h.cancel)
-  const admit = h.handlers.get('agent/pre-step')
-  assert.equal((await admit({ agent, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'enter')
-  const baseline = git(h.workspace, 'rev-parse', 'HEAD')
-  write(h.workspace, 'renderer/unstable.c', 'int unstable;')
-  h.runtime.spawn({})
-  h.handlers.get('session/event')(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'stop' } } })
-  const flushing = h.handlers.get('session/flush')(agent.session)
-  h.finishWriters()
-  await assert.rejects(flushing, /did not confirm shutdown/)
-  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), baseline)
-  assert.equal((await admit({ agent, turn: 2 }, async () => ({ kind: 'enter' }))).kind, 'reject')
-})
-
-test('deadline and operator cancellation close admission through one settlement', { timeout: 10_000 }, async t => {
-  for (const trigger of ['deadline', 'operator']) {
-    const h = sessionHarness(t, { seconds: trigger === 'deadline' ? 0.3 : 30 })
+test('settlement, deadline and operator cancellation close admission once', { timeout: 10_000 }, async t => {
+  for (const trigger of ['settlement', 'deadline', 'operator']) {
+    const h = sessionHarness(t, trigger === 'settlement' ? { failSettlement: true }
+      : { seconds: trigger === 'deadline' ? 0.3 : 30 })
     let cancelled
     const cancelledPromise = new Promise(resolve => { cancelled = resolve })
-    const agent = agentFor(h.workspace, () => { h.cancel(); cancelled() })
-    const enter = async () => ({ kind: 'enter' })
-    const admit = h.handlers.get('agent/pre-step')
-    assert.equal((await admit({ agent, turn: 1 }, enter)).kind, 'enter')
+    const { agent, admit, end } = flowFor(h,
+      agentFor(h.workspace, () => { h.cancel(); cancelled() }))
+    assert.equal((await admit(1)).kind, 'enter')
+    if (trigger === 'settlement') write(h.workspace, 'renderer/unstable.c', 'int unstable;')
     h.runtime.spawn({})
     h.jobs.push({ id: 'active' })
     if (trigger === 'deadline') await cancelledPromise
-    else h.handlers.get('session/event')(agent.session,
-      { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+    else end(1, trigger === 'operator' ? { kind: 'aborted', reason: { kind: 'user' } } : undefined)
+    const flushing = trigger === 'settlement'
+      ? h.handlers.get('session/flush')(agent.session) : undefined
     h.finishWriters()
-    await tick()
+    if (trigger === 'settlement') await assert.rejects(flushing, /did not confirm shutdown/)
+    else await tick()
     assert.equal(h.spawned[0].signal.aborted, true)
     assert.equal(h.jobs[0].killed, true)
-    assert.equal(h.disarmed(), 1)
+    assert.equal(h.disarmed(), trigger === 'settlement' ? 0 : 1)
     assert.equal(h.cancelled(), trigger === 'deadline' ? 1 : 0)
     assert.equal(h.api.open(), false)
-    assert.equal((await admit({ agent, turn: 2 }, enter)).kind, 'reject')
+    if (trigger === 'settlement') assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), h.head)
+    assert.equal((await admit(2)).kind, 'reject')
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
   }
+})
+
+test('launch facts follow the admitted owner, goal and closed window', { timeout: 10_000 }, async t => {
+  const h = sessionHarness(t, { seconds: 0.3, goal: { id: 'goal-1', revision: 1 } })
+  const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
+  const outsider = agentFor(h.workspace, h.cancel, 'outsider')
+  const second = sessionHarness(t, { repo: h.repo, stopPath: path.join(h.root, 'stopped-second') })
+  h.handlers.get('goal/changed')({ agent: outsider, change: { operation: 'create',
+    ref: { id: 'goal-x', revision: 1 } } })
+  h.handlers.get('goal/changed')({ agent: outsider, change: { operation: 'pause',
+    ref: { id: 'goal-x', revision: 2 } } })
+  h.handlers.get('session/event')(outsider.session, { type: 'turn/end',
+    data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+  assert.deepEqual(launch(), h.launchFacts)
+  const admit = h.handlers.get('agent/pre-step')
+  const stale = agentFor(h.workspace, h.cancel, 'stale', [{ type: 'user/message' }])
+  assert.equal((await admit({ agent: stale, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'reject')
+  const wrong = agentFor(path.join(h.root, 'wrong'), h.cancel, 'wrong')
+  assert.equal((await admit({ agent: wrong, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'reject')
+  assert.deepEqual(launch(), h.launchFacts)
+  const rejected = agentFor(h.workspace, h.cancel, 'rejected')
+  assert.equal((await admit({ agent: rejected, turn: 1 }, async () => ({ kind: 'reject' }))).kind, 'reject')
+  assert.deepEqual(launch(), h.launchFacts)
+  let release
+  const entered = new Promise(resolve => { release = resolve })
+  const agent = agentFor(h.workspace, h.cancel, 'owner',
+    [{ type: 'goal/change' }, { type: 'turn/start' }])
+  const pending = admit({ agent, turn: 1 }, async () => { await entered; return { kind: 'enter' } })
+  await tick()
+  assert.equal((await admit({ agent: agentFor(h.workspace, h.cancel, 'second'), turn: 1 },
+    async () => ({ kind: 'enter' }))).kind, 'reject')
+  release()
+  assert.equal((await pending).kind, 'enter')
+  assert.deepEqual(launch(), { ...h.launchFacts, session: 'owner', disposition: 'open',
+    goal: { id: 'goal-1', revision: 1 } })
+  assert.deepEqual(JSON.parse(fs.readFileSync(second.recordPath, 'utf8')), second.launchFacts)
+  h.handlers.get('goal/changed')({ agent: outsider, change: { operation: 'edit',
+    ref: { id: 'goal-x', revision: 2 } } })
+  assert.deepEqual(launch().goal, { id: 'goal-1', revision: 1 })
+  h.setGoal({ id: 'goal-2', revision: 2 })
+  h.handlers.get('goal/changed')({ agent, change: { operation: 'edit',
+    ref: { id: 'goal-2', revision: 2 } } })
+  assert.deepEqual(launch().goal, { id: 'goal-2', revision: 2 })
+  h.setGoal(undefined)
+  h.handlers.get('goal/changed')({ agent, change: { operation: 'clear',
+    ref: { id: 'goal-1', revision: 2 } } })
+  assert.deepEqual(launch().goal, { id: 'goal-2', revision: 2 })
+  const expired = sessionHarness(t, { seconds: 0.05 })
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual(JSON.parse(fs.readFileSync(expired.recordPath, 'utf8')),
+    { ...expired.launchFacts, disposition: 'expired' })
+  await new Promise(resolve => setTimeout(resolve, 350))
+  assert.equal(launch().disposition, 'expired')
+  h.setGoal({ id: 'goal-resumed', revision: 1 })
+  h.handlers.get('goal/changed')({ agent, change: { operation: 'resume',
+    ref: { id: 'goal-resumed', revision: 1 } } })
+  assert.equal(launch().disposition, 'expired')
+  assert.deepEqual(launch().goal, { id: 'goal-2', revision: 2 })
+  for (const operation of ['edit', 'pause']) {
+    const lost = sessionHarness(t), flow = flowFor(lost)
+    assert.equal((await flow.admit(1)).kind, 'enter')
+    fs.rmSync(lost.recordPath)
+    lost.setGoal({ id: 'goal-2', revision: 2 })
+    lost.handlers.get('goal/changed')({ agent: flow.agent,
+      change: { operation, ref: { id: 'goal-2', revision: 2 } } })
+    assert.equal((await flow.admit(2)).kind, 'reject')
+    assert.equal(lost.disarmed(), 1)
+    assert.equal(lost.cancelled(), operation === 'pause' ? 1 : 0)
+  }
+  const initial = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } }), initialFlow = flowFor(initial)
+  fs.rmSync(initial.recordPath)
+  assert.equal((await initialFlow.admit(1)).kind, 'reject')
+  assert.equal(initial.disarmed(), 1)
 })

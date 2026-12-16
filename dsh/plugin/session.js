@@ -4,8 +4,8 @@
  * admitted. Qualification consumes the last settled commit; it never commits.
  */
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, lstatSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -153,7 +153,22 @@ export function createSession(ctx, config) {
   const remaining = Number(deadline) * 1000 - Date.now()
   const expires = performance.now() + remaining
   const stopController = new AbortController()
-  let owner, admittedTurn, pending, writing, stopped = false, shutdown, round
+  const recordPath = join(dirname(stopPath),
+    `launch-${basename(stopPath).replace(/^stopped-/, '')}.json`)
+  const goalOf = agent => {
+    const goal = ctx.goals.get(agent)
+    return goal && { id: String(goal.id), revision: Number(goal.revision) }
+  }
+  const updateLaunch = changes => {
+    const record = JSON.parse(readFileSync(recordPath, 'utf8'))
+    for (const [key, value] of Object.entries(changes)) {
+      if (value !== undefined) record[key] = value
+    }
+    const temporary = `${recordPath}.${process.pid}.tmp`
+    writeFileSync(temporary, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
+    renameSync(temporary, recordPath)
+  }
+  let owner, claimant, admittedTurn, pending, writing, stopped = false, shutdown, round
   let lastSettled = head
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
     ? new Error('the EU4 session requires a bound initial commit and deadline') : undefined
@@ -216,13 +231,12 @@ export function createSession(ctx, config) {
     return writing
   }
 
-  function stop(cancelTurn) {
+  function stop(cancelTurn, reason = 'cancelled') {
     if (stopped) return shutdown
     stopped = true
     stopController.abort()
-    if (stopPath) {
-      try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
-    }
+    try { updateLaunch({ disposition: reason }) } catch (error) { ctx.logger.error(error) }
+    try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
     if (!owner) return
     shutdown = (async () => {
       ctx.goals.disarm(owner)
@@ -250,7 +264,7 @@ export function createSession(ctx, config) {
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          await stop(true)
+          await stop(true, 'expired')
           if (owner?.status === 'idle') await ctx.sessions.flush(owner.session)
         } catch (error) { ctx.logger.error(error) }
       })()
@@ -260,20 +274,22 @@ export function createSession(ctx, config) {
 
   ctx.on('session/flush', flush)
   ctx.on('goal/changed', ({ agent, change }) => {
-    if (agent.session.header.cwd === workspace && (!owner || owns(agent))
-        && change.operation === 'pause' && ctx.agents.currentInitiator() !== agent) {
-      Promise.resolve(stop(true)).catch(error => ctx.logger.error(error))
+    if (!owns(agent)) return
+    const pause = change.operation === 'pause' && ctx.agents.currentInitiator() !== agent
+    try { if (!expired() && !failure) updateLaunch({ goal: goalOf(agent) }) }
+    catch (error) {
+      failure ??= error; ctx.logger.error(error)
+      if (!pause) void stop(false, 'launch-record-failed').catch(error => ctx.logger.error(error))
     }
+    if (pause) Promise.resolve(stop(true, 'paused')).catch(error => ctx.logger.error(error))
   })
   ctx.on('session/event', (session, event) => {
-    if (event.type !== 'turn/end' || session.header.cwd !== workspace
-        || (owner && session !== owner.session)) return
+    if (event.type !== 'turn/end' || !owner || session !== owner.session) return
     if (event.data.turn === admittedTurn) {
       pending = admittedTurn
       admittedTurn = undefined
     }
-    if (event.data.reason.kind === 'aborted'
-        && (owner || event.data.reason.reason?.kind === 'user')) {
+    if (event.data.reason.kind === 'aborted') {
       Promise.resolve(stop(false)).catch(error => ctx.logger.error(error))
     }
   })
@@ -284,22 +300,32 @@ export function createSession(ctx, config) {
   })
   ctx.on('agent/pre-step', async ({ agent, turn }, next) => {
     if (expired() || failure || agent.session.header.cwd !== workspace
-        || (owner && !owns(agent))) return { kind: 'reject' }
+        || (owner ? !owns(agent) : claimant && claimant !== agent)) return { kind: 'reject' }
     if (!owner && agent.session.snapshotEvents().some(event => event.type === 'user/message')) {
       return { kind: 'reject' }
     }
-    owner ??= agent
+    if (!owner) claimant = agent
     try {
-      if (pending !== undefined) await ctx.sessions.flush(agent.session)
-    } catch { return { kind: 'reject' } }
-    if (expired()) return { kind: 'reject' }
-    const decision = await next()
-    if (expired() || failure) return { kind: 'reject' }
-    if (decision.kind === 'enter' && admittedTurn !== turn) {
-      round = { stop: new AbortController(), exited: Promise.resolve(true) }
-      admittedTurn = turn
+      try {
+        if (pending !== undefined) await ctx.sessions.flush(agent.session)
+      } catch { return { kind: 'reject' } }
+      if (expired()) return { kind: 'reject' }
+      const decision = await next()
+      if (decision.kind === 'reject' || expired() || failure) return { kind: 'reject' }
+      if (!owner) {
+        if (claimant !== agent) return { kind: 'reject' }
+        try { updateLaunch({ session: String(agent.session.id), disposition: 'open', goal: goalOf(agent) }) }
+        catch (error) { failure ??= error; ctx.goals.disarm(agent); stop(false, 'launch-record-failed'); return { kind: 'reject' } }
+        owner = agent
+      } else if (!owns(agent)) return { kind: 'reject' }
+      if (decision.kind === 'enter' && admittedTurn !== turn) {
+        round = { stop: new AbortController(), exited: Promise.resolve(true) }
+        admittedTurn = turn
+      }
+      return decision
+    } finally {
+      if (claimant === agent) claimant = undefined
     }
-    return decision
   })
 
   ctx.effect(() => ctx.tools.guard(exec => {

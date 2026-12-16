@@ -56,7 +56,6 @@
 #define EU4_GL_MAX_IMAGE_BYTES (128u * 1024u * 1024u)
 #define EU4_GL_MAX_SOURCE_BYTES (4u * 1024u * 1024u)
 #define EU4_GL_MAX_BUFFER_BYTES (64u * 1024u * 1024u)
-#define EU4_GL_MAX_COMPONENTS 16
 
 static Eu4Status fail(Eu4Status status, char *reason, size_t reason_size,
                       const char *format, ...) {

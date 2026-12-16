@@ -429,8 +429,8 @@ normal autonomous model is one interactive native DSH goal per authorized
 session: the operator supplies the bounded envelope and submits the standing
 goal once in a fresh browser session, and DSH owns continuation thereafter.
 Retries, reconnects, submissions or new goals never renew the deadline. The
-browser route is canonical; headless execution is optional and does not replace
-retained history. Continue across individual successes, failed experiments,
+browser route is canonical and retains native history. Continue across
+individual successes, failed experiments,
 guards, reconstructions, rendering milestones, tooling fixes and completed
 consolidations. Only envelope exhaustion, explicit operator cancellation, a
 genuine mission-wide blocker or actual mission completion ends work normally;
