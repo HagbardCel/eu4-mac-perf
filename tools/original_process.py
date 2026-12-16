@@ -246,7 +246,9 @@ def _pos_int(value) -> int | None:
 
 def _probe_placement(sample: dict, pid: int | None, placed: bool) -> bool:
     """Return the next placement state or reject the observation."""
-    if isinstance(sample, dict) and (pid is None or sample.get("pid") == pid):
+    expected = _pos_int(pid)
+    if isinstance(sample, dict) and expected is not None and \
+            _pos_int(sample.get("pid")) == expected:
         checks = sample.get("checks")
         count, ok = sample.get("window_count"), sample.get("ok")
         if isinstance(checks, dict) and checks.get("foreground") is True and checks.get("display") is True:

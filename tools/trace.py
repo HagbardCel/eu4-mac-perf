@@ -861,15 +861,8 @@ def _parse(data: bytes, name: str) -> dict:
     return document
 
 
-def _admit_invocation(record: dict, request: dict, image_base: int, pid: int,
-                      operational: list[str] | None) -> dict:
+def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     """Admission checks for one retained invocation of one acquisition."""
-    try:
-        _admit_display(record, request, pid)
-    except TraceError as error:
-        if operational is None:
-            raise
-        operational.append(str(error))
     function = record.get("function") or {}
     candidate = candidate_binding(request)
     expected_frame = candidate["symbol"] if candidate else request["function"]
@@ -1066,7 +1059,8 @@ def _admit(observation: dict, request: dict, destination: Path,
         raise TraceError("trace observation does not name the requested executable")
     if observation.get("schema") != "native-function-observation/v3":
         raise TraceError("the trace observation schema is not supported")
-    if original_process._pos_int(observation.get("pid")) is None:
+    pid = original_process._pos_int(observation.get("pid"))
+    if pid is None:
         raise TraceError("the trace observation has no positive process identity")
     _admit_provenance(observation, request, destination, verified_artifact)
     if status in ("incomplete", "no-invocation", "unknown-function",
@@ -1078,8 +1072,14 @@ def _admit(observation: dict, request: dict, destination: Path,
     image_base = observation.get("image_base")
     if not isinstance(image_base, int):
         raise TraceError("the trace has no loaded image base")
-    pid = original_process._pos_int(observation.get("pid"))
-    admitted = [_admit_invocation(record, request, image_base, pid, operational)
+    for record in retained:
+        try:
+            _admit_display(record, request, pid)
+        except TraceError as error:
+            if operational is None:
+                raise
+            operational.append(str(error))
+    admitted = [_admit_invocation(record, request, image_base)
                 for record in retained]
     identities = [record.get("invocation") for record in admitted]
     for identity in identities:

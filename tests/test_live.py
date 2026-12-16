@@ -237,6 +237,18 @@ class LiveMetalTests(unittest.TestCase):
                 boundary=None, shutdown_entered=None, shutdown_completed=None),
              dict(exit_after_polls=2), True, False, "incomplete", "exited"),
             ("stopped_shutdown_flags", _clean_report(shutdown_completed="false"), {}, True, False, "incomplete", "exited"),
+            ("contradictory_guard", _clean_report(boundary_disposition="execution_failed"), {}, True, False, "incomplete", "exited"),
+            ("initialized_execution_disposition", _clean_report(
+                status="initialized", boundary_kind=None, boundary_disposition="execution_failed",
+                boundary=None, boundary_rva=None), dict(exit_after_polls=2),
+             True, False, "incomplete", "exited"),
+            ("shutdown_active_context", _clean_report(
+                status="shutdown", context_active=True, shutdown_entered=True, shutdown_completed=True,
+                boundary_kind=None, boundary_disposition=None, boundary=None,
+                boundary_rva=None), {}, True, False, "incomplete", "exited"),
+            ("stopped_completed_shutdown", _clean_report(
+                shutdown_entered=True, shutdown_completed=True), {}, True, False,
+             "incomplete", "exited"),
         ]
         for name, payload, kw, want_operational, want_ok, want_status, want_process in cases:
             with self.subTest(case=name):

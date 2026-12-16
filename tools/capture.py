@@ -1444,8 +1444,6 @@ def _acquire(directory: Path, operator: dict) -> dict:
             effective_bytes = (json.dumps(effective, indent=2, sort_keys=True) + "\n").encode()
         else:
             effective, effective_bytes = prepared, request
-        if problems:
-            raise CaptureError(", ".join(problems))
         if is_metal:
             raw.mkdir(parents=True)
         else:
@@ -1483,7 +1481,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
                     lease_fds=session["lease_fds"],
                     display_env=session["environment"], cancelled=lambda: cancelled)
         (raw / "display-restoration.json").write_text(session["restoration"])
-    except (CaptureError, EvidenceError, OSError, ValueError, TypeError, KeyError) as error:
+    except (CaptureError, EvidenceError, OSError) as error:
         failure = error
     except Exception as error:
         failure = CaptureError(str(error))

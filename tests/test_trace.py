@@ -208,6 +208,19 @@ class TraceRequestTests(unittest.TestCase):
             trace._admit(duplicate, request, Path("/tmp"))
         with self.assertRaisesRegex(trace.TraceError, "outside the requested"):
             trace._admit(document, request, Path("/tmp"), selected=99)
+        request, base = self.admission_fixture(invocation=1, count=2)
+        display = dict(request["display"], window_probe="probe")
+        request = dict(request, display=display)
+        document = observation(dict(base, display=display))
+        second = copy.deepcopy(document["invocations"][0])
+        second["invocation"] = 2
+        document["invocations"].append(second)
+        document["invocations"][0].pop("registers")
+        document["invocations"][1]["window_observation"]["pid"] = 1
+        problems: list[str] = []
+        with self.assertRaisesRegex(trace.TraceError, "register"):
+            trace._admit(document, request, Path("/tmp"), operational=problems)
+        self.assertTrue(any("window observation" in problem for problem in problems))
 
     def sleeper(self):
         child = subprocess.Popen([sys.executable, "-c",
