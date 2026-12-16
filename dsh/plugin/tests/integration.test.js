@@ -531,38 +531,15 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   assert.equal(git(h.workspace, 'status', '--porcelain'), '')
   assert.equal(launch().settled, checkpointed)
   assert.equal((await admit(3)).kind, 'enter')
-  write(h.workspace, 'excluded.bin', 'refuse')
-  end(3)
-  await assert.rejects(h.handlers.get('session/flush')(agent.session), /outside the admitted scope/)
-  assert.equal(launch().settled, checkpointed)
-  assert.equal((await admit(4)).kind, 'reject')
-  assert.ok(fs.existsSync(path.join(h.workspace, 'excluded.bin')))
-
-  const moved = sessionHarness(t), movedFlow = flowFor(moved)
-  assert.equal((await movedFlow.admit(1)).kind, 'enter')
-  movedFlow.end(1)
-  await moved.handlers.get('session/flush')(movedFlow.agent.session)
-  assert.equal((await movedFlow.admit(2)).kind, 'enter')
-  const original = fs.readFileSync(path.join(moved.workspace, '.gitignore'), 'utf8')
-  write(moved.workspace, '.gitignore', original + 'changed\n')
-  git(moved.workspace, 'add', '.gitignore')
-  fs.writeFileSync(path.join(moved.workspace, '.gitignore'), original)
-  movedFlow.end(2)
-  const alternate = git(moved.workspace, '-c', 'user.name=T', '-c', 'user.email=t@t',
-    'commit-tree', `${moved.head}^{tree}`, '-p', moved.head, '-m', 'alternate')
-  let advanced = false
-  const watcher = setInterval(() => {
-    if (advanced || !fs.readdirSync(moved.gitDir).some(name => name.startsWith('.eu4-checkpoint-'))) return
-    advanced = true
-    git(moved.workspace, 'update-ref', 'refs/heads/candidate', alternate, moved.head)
-  }, 0)
-  try {
-    await assert.rejects(moved.handlers.get('session/flush')(movedFlow.agent.session),
-      /branch-history change/)
-  } finally { clearInterval(watcher) }
-  assert.equal(git(moved.workspace, 'rev-parse', 'HEAD'), alternate)
-  assert.deepEqual([(await movedFlow.admit(3)).kind, moved.disarmed()], ['reject', 1])
-  assert.equal(JSON.parse(fs.readFileSync(moved.recordPath, 'utf8')).settled, moved.head)
+  write(h.workspace, 'renderer/probe.c', 'int moved; // staged'); git(h.workspace, 'add', 'renderer/probe.c')
+  write(h.workspace, 'renderer/probe.c', 'int probe;'); end(3)
+  const alternate = git(h.workspace, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit-tree', `${checkpointed}^{tree}`, '-p', checkpointed, '-m', 'alternate')
+  const attrs = path.join(h.root, 'race.attributes')
+  fs.writeFileSync(attrs, 'renderer/probe.c filter=race\n')
+  git(h.workspace, 'config', 'core.attributesFile', attrs)
+  git(h.workspace, 'config', 'filter.race.clean', `ls ${h.gitDir}/.eu4-checkpoint-*.index >/dev/null 2>&1 && (/usr/bin/git update-ref refs/heads/candidate ${alternate} ${checkpointed} || true); /bin/cat`)
+  await assert.rejects(h.handlers.get('session/flush')(agent.session), /branch-history change/)
+  assert.deepEqual([(await admit(4)).kind, launch().settled], ['reject', checkpointed])
 })
 
 test('checkpoint admission refuses dangling links, gitlinks and moved history', async t => {

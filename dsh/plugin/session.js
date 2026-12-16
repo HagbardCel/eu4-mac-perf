@@ -60,10 +60,7 @@ export async function checkpoint(config, reason, expectedHead) {
     await assertCandidateIdentity(config, expectedHead)
     for (const name of CONFLICTS) if (existsSync(join(gitDir, name))) throw new Error(`checkpoint refuses active Git operation: ${name}`)
     const entries = await status(workspace)
-    if (!entries.length) {
-      await assertCandidateIdentity(config, expectedHead)
-      return expectedHead
-    }
+    if (!entries.length) { await assertCandidateIdentity(config, expectedHead); return expectedHead }
     const ignoredPaths = await ignored(workspace, entries.map(entry => entry.path.replace(/\/$/, '')))
     const paths = new Set()
     for (const entry of entries) {
@@ -79,11 +76,7 @@ export async function checkpoint(config, reason, expectedHead) {
     copyFileSync(indexPath, temporaryIndex)
     await git(workspace, ['add', '-A', '--', ...list], undefined, env)
     const normalized = await status(workspace, env)
-    if (!normalized.length) {
-      await assertCandidateIdentity(config, expectedHead)
-      adopt()
-      return expectedHead
-    }
+    if (!normalized.length) { await assertCandidateIdentity(config, expectedHead); adopt(); return expectedHead }
     if (!normalized.every(entry => entry.code[1] === ' ')) throw new Error('checkpoint refuses remaining unstaged or untracked changes')
     const changed = normalized.map(entry => entry.path)
     const unexpected = changed.find(path => !paths.has(path))
