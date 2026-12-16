@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import unittest, unittest.mock as mock
+import unittest
+from unittest import mock
 
 from tests import support
 from tools import evidence

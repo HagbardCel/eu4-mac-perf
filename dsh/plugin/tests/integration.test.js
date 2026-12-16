@@ -179,7 +179,7 @@ test('eu4_trace refuses a Metal observation without the authorized candidate', a
   /no operator-authorized Metal candidate/)
 })
 
-test('the composed O, G and comparison dispatch uses returned acquisition references', async t => {
+test('the composed O, G, guard and comparison dispatch uses returned acquisition references', async t => {
   const capture = { procedure: '/procedure', deadline: 100, limit: 120,
     workspace: '/candidate', files: { exe: ['/original', 'exe-sha'] } }
   const live = { capture,
@@ -188,46 +188,69 @@ test('the composed O, G and comparison dispatch uses returned acquisition refere
   const routing = toolHarness(t, { live,
     stdout: spec => {
       if (!spec.argv.includes('tools.trace')) return JSON.stringify({
-        disposition: 'divergent', findings: ['new unsupported guard changed'],
+        disposition: 'divergent', findings: ['vertex buffer slot 0 differs'],
         diagnostic: true })
-      const option = flag => spec.argv[spec.argv.indexOf(flag) + 1], guard = option('--mode') === 'gl-live'
+      const option = flag => spec.argv[spec.argv.indexOf(flag) + 1]
+      if (option('--function') === '_GfxNewGuard') return JSON.stringify({
+        ok: false, mode: 'gl-live', status: 'unsupported',
+        evidence_tier: 'authentic-candidate',
+        acquisition: path.join(routing.evidence, 'research', 'dsh-trace-guard'),
+        selectors: { function: '_GfxNewGuard', rva: '0x15ed123', invocation: 1,
+          count: 1, site: 'vertex_buffers' },
+        operational: { ok: true, problems: [], execution_outcome: 'settled' },
+        scientific: { status: 'unsupported', problems: ['the new guard is unsupported'],
+          diagnostics: [] },
+      })
+      const candidate = option('--mode') === 'gl-live'
       return JSON.stringify({
-        ok: !guard, mode: option('--mode'), status: guard ? 'unsupported' : 'observed',
-        evidence_tier: guard ? 'authentic-candidate' : 'authentic-original',
-        acquisition: path.join(routing.evidence, 'research', guard ? 'dsh-trace-guard' : 'dsh-trace-original'),
+        ok: true, mode: option('--mode'), status: 'observed',
+        evidence_tier: candidate ? 'authentic-candidate' : 'authentic-original',
+        acquisition: path.join(routing.evidence, 'research', candidate
+          ? 'dsh-trace-candidate' : 'dsh-trace-reference'),
         selectors: { function: option('--function'), rva: option('--rva'),
           invocation: Number(option('--invocation')), count: Number(option('--count')) },
         operational: { ok: true, problems: [], execution_outcome: 'settled' },
-        scientific: { status: guard ? 'unsupported' : 'observed', problems: [], diagnostics: [] },
+        scientific: { status: 'observed', problems: [], diagnostics: [] },
       })
     },
     exitCode: spec => spec.argv.includes('validation.function_compare') ||
-      spec.argv.includes('gl-live') ? 1 : 0 })
-  for (const name of ['dsh-trace-original', 'dsh-trace-guard'])
+      spec.argv.includes('_GfxNewGuard') ? 1 : 0 })
+  for (const name of ['dsh-trace-reference', 'dsh-trace-candidate', 'dsh-trace-guard'])
     write(routing.evidence, `research/${name}/native/request.json`, '{}')
-  const trace = { function: 'GfxSetConstantBuffer', rva: '0x15ec36a',
+  const trace = { function: '_GfxSetVertexBuffers', rva: '0x15ebf41',
     memory: ['description=rsi:0:40'], invocation: 2, count: 3 }
-  const original = await routing.execute('eu4_trace', { ...trace, mode: 'gl' })
+  const reference = await routing.execute('eu4_trace', { ...trace, mode: 'gl' })
   const candidate = await routing.execute('eu4_trace', { ...trace, mode: 'gl-live',
-    replacement: 'new_replacement', site: 'vertex_buffers' })
+    replacement: 'eu4_gl_live_set_vertex_buffers', site: 'vertex_buffers' })
   for (const argv of routing.spawned.slice(0, 2).map(spawn => spawn.argv))
     assert.deepEqual(['--function', '--rva', '--invocation', '--count'].map(flag =>
-      argv[argv.indexOf(flag) + 1]), ['GfxSetConstantBuffer', '0x15ec36a', '2', '3'])
-  assert.deepEqual([original.status, candidate.status], ['observed', 'unsupported'])
-  assert.notEqual(original.acquisition, candidate.acquisition)
+      argv[argv.indexOf(flag) + 1]),
+      ['_GfxSetVertexBuffers', '0x15ebf41', '2', '3'])
+  assert.equal(routing.spawned[1].argv[
+    routing.spawned[1].argv.indexOf('--site') + 1], 'vertex_buffers')
+  assert.notEqual(reference.acquisition, candidate.acquisition)
   await assert.rejects(routing.execute('eu4_trace', { ...trace, mode: 'gl-live',
-    replacement: 'r', site: 'bad site' }), /bounded installation selector/)
+    replacement: 'eu4_gl_live_set_vertex_buffers', site: 'bad site' }),
+  /bounded installation selector/)
   const research = path.join(routing.evidence, 'research')
   const retain = acquisition => `evidence:${path.relative(research, acquisition)}`
   const result = await routing.execute('eu4_live_compare', {
-    reference: retain(original.acquisition), candidate: retain(candidate.acquisition),
+    reference: retain(reference.acquisition), candidate: retain(candidate.acquisition),
     out: '.build/live' })
-  assert.deepEqual(result, { disposition: 'divergent', findings: ['new unsupported guard changed'], diagnostic: true })
+  assert.deepEqual(result, { disposition: 'divergent',
+    findings: ['vertex buffer slot 0 differs'], diagnostic: true })
   const spawn = routing.spawned.at(-1)
   assert.deepEqual(spawn.argv.slice(6), [
-    '--reference', path.join(research, 'dsh-trace-original'),
-    '--candidate', path.join(research, 'dsh-trace-guard'),
+    '--reference', path.join(research, 'dsh-trace-reference'),
+    '--candidate', path.join(research, 'dsh-trace-candidate'),
     '--out', path.join(routing.workspace, '.build/live')])
+  const guard = await routing.execute('eu4_trace', { function: '_GfxNewGuard',
+    rva: '0x15ed123', mode: 'gl-live', replacement: 'eu4_gl_live_new_guard',
+    site: 'vertex_buffers', memory: ['description=rsi:0:40'] })
+  assert.equal(guard.status, 'unsupported')
+  assert.deepEqual(guard.scientific.problems, ['the new guard is unsupported'])
+  assert.equal(guard.acquisition, path.join(research, 'dsh-trace-guard'))
+  assert.ok(fs.existsSync(guard.acquisition))
 })
 
 test('eu4_live_compare admits retained evidence references only', async t => {

@@ -26,7 +26,7 @@ from validation import function_compare as fc
 
 TARGET = json.loads(trace.TARGET.read_text())
 MANIFEST = {"schema": "native-function-observation/v3",
-            "status": "observed", "image_base": 0x100000000,
+            "status": "observed", "pid": 51515, "image_base": 0x100000000,
             "returned": True, "caller": "caller",
             "thread_id": 7, "return_thread_id": 7,
             "return_address": 0x100000FF0, "return_pc": 0x100000FF0,
@@ -58,8 +58,8 @@ def observation(spec: dict, *, status: str = "observed",
     window = None
     if display.get("window_probe"):
         window = {
-            "ok": True, "on_display": True, "frontmost_is_target": False,
-            "frontmost_pid": 1, "windows": [
+            "pid": 51515, "ok": True, "on_display": True,
+            "frontmost_is_target": False, "frontmost_pid": 1, "windows": [
                 {"owner_pid": 7, "onscreen": True, "on_display": True,
                  "bounds": [1755, 28, 1728, 1117]}]}
     if current:
@@ -159,8 +159,12 @@ class TraceRequestTests(unittest.TestCase):
         self.assertEqual(trace._admit(
             observation(dict(base, display=probed["display"])), probed,
             Path("/tmp"))["status"], "observed")
-        for window in ({"ok": True, "on_display": True, "frontmost_is_target": True},
-                       {"ok": True, "on_display": False, "frontmost_is_target": False}):
+        for window in ({"pid": 51515, "ok": True, "on_display": True,
+                        "frontmost_is_target": True},
+                       {"pid": 51515, "ok": True, "on_display": False,
+                        "frontmost_is_target": False},
+                       {"pid": 1, "ok": True, "on_display": True,
+                        "frontmost_is_target": False}):
             refused = observation(dict(base, display=probed["display"]))
             refused["window_observation"] = window
             with self.assertRaises(trace.TraceError):
@@ -467,7 +471,7 @@ def depth_effect(descriptor: bytes) -> bytes:
 
 def simulated_observation(spec: dict, *, effect_offset: int | None = None,
                           entry_padding: int = 0x90, null_return: bool = False,
-                          omit_object: bool = False) -> dict:
+                          omit_object: bool = False, pid: int = 51515) -> dict:
     """The observation the maintained LLDB script would produce for a request."""
     image_base = 0x100000000
     entry = image_base + int(spec["rva"], 16)
@@ -519,7 +523,7 @@ def simulated_observation(spec: dict, *, effect_offset: int | None = None,
             "isolation": {"path": spec["display"]["isolation_library"],
                           "valid": True, "load_address": 0x2000,
                           "uuid": spec["display"]["isolation_library_uuid"]}},
-        "window_observation": {"ok": True, "on_display": True,
+        "window_observation": {"pid": pid, "ok": True, "on_display": True,
                                "frontmost_is_target": False, "frontmost_pid": 1,
                                "windows": [{"owner_pid": 7, "onscreen": True,
                                             "on_display": True,
@@ -528,7 +532,7 @@ def simulated_observation(spec: dict, *, effect_offset: int | None = None,
     return {"schema": "native-function-observation/v3",
             "evidence_tier": ("authentic-candidate" if "replacement" in spec
                               else "authentic-original"),
-            "status": "captured", "pid": 51515, "killed": True,
+            "status": "captured", "pid": pid, "killed": True,
             "image_base": image_base,
             "launch": {"executable": spec["exe"], "environment": {}},
             "invocations": [record]}
@@ -543,7 +547,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             omit_report: bool = False, report_update=None,
             malformed_observation: bool = False, request_tamper: bool = False,
             run_timeout: bool = False, lldb_returncode: int = 0,
-            debuggee_state: str | None = None, count: int = 1):
+            debuggee_state: str | None = None, count: int = 1,
+            prepared_association: Path | None = None):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -562,6 +567,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
                for name, path in (("exe", exe), ("lib", lib))}
     operator, target, _primary, alternate, display, lease, automation = (
         support.operator_fixture(root, records["exe"], records["lib"]))
+    (evidence / "target.json").write_bytes(target.read_bytes())
     if operator_patch:
         operator.update(operator_patch)
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -601,8 +607,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
         else:
             document = simulated_observation(
                 spec, effect_offset=effect_offset, entry_padding=entry_padding,
-                null_return=null_return, omit_object=omit_object)
-            document["pid"] = dead.pid
+                null_return=null_return, omit_object=omit_object, pid=dead.pid)
             if debuggee_state is not None:
                 document["debuggee_state"] = debuggee_state
             Path(spec["out"]).write_text(json.dumps(document))
@@ -633,7 +638,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
                      "size": 0x28, "indirection": False, "phase": "both"},
                     {"name": "object", "source": "rax", "offset": 0,
                      "size": 0x4C, "indirection": False, "phase": "exit"}],
-            mode=mode, candidate=(candidate if mode != "gl" else None), count=count)
+            mode=mode, candidate=(candidate if mode != "gl" else None), count=count,
+            prepared_association=prepared_association)
 
 
 def _acquisition(value) -> Path:
@@ -894,6 +900,68 @@ class ProducerVerifierTests(unittest.TestCase):
                 result = compare_acquisitions(original, candidate, evidence)
                 self.assertNotIn(result["disposition"], ("exact", "divergent"), result)
 
+    def test_retained_process_and_execution_identity_controls(self):
+        cases = (
+            ("window", "native/observation.json", "observation_sha256",
+             lambda d: d["invocations"][0]["window_observation"].update(pid=1),
+             ("gl", "gl-live", "metal-live"), False),
+            ("lifecycle", "native/lifecycle.json", "lifecycle_sha256",
+             lambda d: d.update(pid=1), ("gl",), False),
+            ("crash", "native/observation.json", "observation_sha256",
+             lambda d: d.update(debuggee_state="crashed"), ("gl",), False),
+            ("exit", "native/observation.json", "observation_sha256",
+             lambda d: d.update(debuggee_exit_status=5), ("gl",), False),
+            ("no lldb", "native/lifecycle.json", "lifecycle_sha256",
+             lambda d: d.pop("lldb_return_code"), ("gl",), True),
+        )
+        for name, relative, field, mutate, modes, operational in cases:
+            for mode in modes:
+                with self.subTest(case=name, route=mode):
+                    evidence = self.evidence()
+                    result = produce(self, mode=mode, evidence=evidence)
+                    root = Path(result["acquisition"])
+                    _rewrite_retained(root, relative, field, mutate)
+                    cold = _cold_report(evidence, root)
+                    self.assertFalse(cold["ok"], cold)
+                    self.assertEqual(cold["operational"]["ok"], operational)
+                    if name == "no lldb":
+                        self.assertIn("LLDB return code", " ".join(
+                            cold["scientific"]["problems"]))
+                    original = produce(self, mode="gl", evidence=evidence)
+                    self.assertNotEqual(compare_acquisitions(original, result, evidence)
+                                        ["disposition"], "exact")
+
+    def test_invalid_prepared_association_is_refused_and_cleaned(self):
+        for name, mutate in (
+                ("altered", lambda root: (root / "program-0/shared.metal").write_bytes(
+                    b"// altered\n")),
+                ("missing", lambda root: (root / "association.json").unlink())):
+            with self.subTest(case=name):
+                evidence = self.evidence()
+                researched = evidence / "research"
+                association = support.prepared_association(
+                    researched / "association", researched / "observation", shared=True)
+                mutate(association)
+                before = set(researched.iterdir())
+                with self.assertRaisesRegex(trace.TraceError, "association|prepared"):
+                    produce(self, mode="metal-live", evidence=evidence,
+                            prepared_association=association)
+                self.assertEqual(set(researched.iterdir()), before)
+        evidence = self.evidence()
+        researched = evidence / "research"
+        association = support.prepared_association(
+            researched / "association", researched / "observation", shared=True)
+        before = set(researched.iterdir())
+        with (mock.patch.object(trace.capture, "prepared_association",
+                                side_effect=trace.capture.CaptureError("association refused")),
+              mock.patch.object(trace.live_session, "sha256_file", return_value="0" * 64),
+              self.assertRaisesRegex(trace.TraceError, "association refused")):
+            produce(self, mode="metal-live", evidence=evidence,
+                    prepared_association=association)
+        retained = set(researched.iterdir()) - before
+        self.assertEqual(len(retained), 1)
+        self.assertTrue((next(iter(retained)) / "display-restoration.json").is_file())
+
     def test_the_session_bounds_the_experiment(self):
         deadline = time.time() + 20
         evidence = self.evidence()
@@ -1013,6 +1081,22 @@ class ProducerVerifierTests(unittest.TestCase):
         record = json.loads((retained[0] / "acquisition.json").read_text())
         self.assertTrue("lifecycle_sha256" in record and "observation_sha256" not in record)
 
+
+
+def _cold_report(evidence: Path, root: Path) -> dict:
+    with (mock.patch.object(trace, "evidence_root", return_value=evidence),
+          mock.patch.object(trace, "TARGET", evidence / "target.json")):
+        return trace.acquisition_report(root)
+
+
+def _rewrite_retained(root: Path, relative: str, field: str, mutate) -> None:
+    path = root / relative
+    document = json.loads(path.read_text())
+    mutate(document)
+    path.write_text(json.dumps(document))
+    record = json.loads((root / "acquisition.json").read_text())
+    record[field] = trace.sha256_file(path)
+    (root / "acquisition.json").write_text(json.dumps(record))
 
 
 def mutate_dispatch(root: Path) -> None:

@@ -280,6 +280,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
     native = root / "native"
     state = {"started": False, "settled": True}
     effective, effective_bytes, run_error = None, None, None
+    session = None
     try:
         with live_session.bounded(binding, root=root,
                                   terminated=lambda: state["settled"]) as session:
@@ -310,19 +311,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                         "config_path": str(root / "metal-live-config.json"),
                         "report_path": str(root / "metal-report.json")}
                     if prepared_association is not None:
-                        raw = Path(prepared_association)
-                        research = (evidence_root() / "research").resolve(strict=True)
-                        if raw.is_symlink():
-                            raise TraceError("the prepared association root is a symlink")
-                        try:
-                            association_root = raw.resolve(strict=True)
-                        except OSError as error:
-                            raise TraceError(f"the prepared association is unavailable: {error}") from None
-                        candidate_workspace = Path(workspace).resolve()
-                        if not association_root.is_dir() or not (
-                                candidate_workspace in association_root.parents or
-                                research in association_root.parents):
-                            raise TraceError("the prepared association root is not authorized")
+                        association_root, research = capture.authorized_prepared_root(
+                            str(prepared_association), workspace, evidence_root())
                         info = capture.prepared_association(
                             association_root, destination=root / "prepared",
                             report_root=research)
@@ -382,12 +372,13 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         report = acquisition_report(root)
         return _public_summary(report, root, mode, effective)
     except (live_session.SessionError, original_process.LaunchError,
-            artifacts.Refused, TraceError) as error:
-        if not state["started"]:
+            artifacts.Refused, TraceError, capture.CaptureError, EvidenceError) as error:
+        if not state["started"] and (
+                session is None or session.get("restored") is True):
             shutil.rmtree(root, ignore_errors=True)
         if isinstance(error, (live_session.SessionError,
                               original_process.LaunchError,
-                              artifacts.Refused)):
+                              artifacts.Refused, capture.CaptureError, EvidenceError)):
             raise TraceError(str(error)) from None
         raise
 
@@ -583,16 +574,32 @@ def _parse_optional(data: bytes | None, name: str, problems: list[str]) -> dict 
         return None
 
 
-def _admit_metal(directory: Path, request: dict, record: dict, lifecycle: dict,
-                 observation: dict | None, integrity: list[str],
-                 scientific: list[str], diagnostics: list[str]) -> dict:
+def _process_identity(lifecycle: dict | None, observation: dict | None,
+                      integrity: list[str]) -> int | None:
+    pid = original_process._pos_int(lifecycle.get("pid")) \
+        if isinstance(lifecycle, dict) else None
+    if pid is None:
+        integrity.append("the acquisition has no positive process identity")
+    if isinstance(observation, dict):
+        observed = original_process._pos_int(observation.get("pid"))
+        if observed is None:
+            integrity.append("the native observation has no positive process identity")
+        elif pid is not None and observed != pid:
+            integrity.append("the native observation and lifecycle disagree on the process")
+        records = observation.get("invocations")
+        windows = [record.get("window_observation") for record in records
+                   if isinstance(record, dict)] if isinstance(records, list) else []
+        if "window_observation" in observation:
+            windows.append(observation["window_observation"])
+        for window in windows:
+            if isinstance(window, dict) and window.get("pid") != observed:
+                integrity.append("the window observation does not establish the acquired process")
+    return pid
+
+
+def _admit_metal(directory: Path, request: dict, record: dict, pid: int | None,
+                 integrity: list[str], scientific: list[str], diagnostics: list[str]) -> dict:
     """Verify retained Metal identity/integrity and report its observed boundary."""
-    pid = lifecycle.get("pid") if isinstance(lifecycle, dict) else None
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        integrity.append("the M acquisition has no retained process identity")
-        return {}
-    if isinstance(observation, dict) and observation.get("pid") != pid:
-        integrity.append("the M observation and lifecycle disagree on the process")
     metal = request.get("metal") if isinstance(request.get("metal"), dict) else {}
     config_path = Path(str(metal.get("config_path", "")))
     report_path = Path(str(metal.get("report_path", "")))
@@ -708,6 +715,7 @@ def acquisition_report(directory: Path | str) -> dict:
             if record.get("mode") != mode:
                 integrity.append("the acquisition record mode disagrees with its request")
         result["mode"] = mode
+        pid = _process_identity(lifecycle, observation, integrity)
         if isinstance(request, dict):
             try:
                 target = json.loads(TARGET.read_text(encoding="utf-8"))
@@ -748,14 +756,19 @@ def acquisition_report(directory: Path | str) -> dict:
                     isinstance(metal.get("config_sha256"), str)):
                 try:
                     metal_summary = _admit_metal(
-                        directory, request, record, lifecycle, observation,
-                        integrity, scientific, diagnostics)
+                        directory, request, record, pid, integrity, scientific, diagnostics)
                 except Exception as error:
                     integrity.append(f"the retained Metal record is inadmissible: {error}")
             if metal_summary:
                 result["scientific"]["metal"] = metal_summary
         if isinstance(lifecycle, dict):
             observed = observation if isinstance(observation, dict) else {}
+            disagreement = [key for key in ("debuggee_state", "debuggee_exit_status")
+                            if isinstance(observation, dict) and
+                            lifecycle.get(key) != observation.get(key)]
+            if disagreement:
+                integrity.append("the lifecycle and native observation disagree on " +
+                                 ", ".join(disagreement))
             debuggee_state = lifecycle.get("debuggee_state", observed.get("debuggee_state"))
             debuggee_exit = lifecycle.get("debuggee_exit_status",
                                            observed.get("debuggee_exit_status"))
@@ -770,6 +783,8 @@ def acquisition_report(directory: Path | str) -> dict:
                      f"the original execution failed: {lifecycle.get('failure')}"),
                     (type(lldb_return_code) is int and lldb_return_code != 0,
                      "failed", f"LLDB exited with status {lldb_return_code}"),
+                    (type(lldb_return_code) is not int,
+                     "failed", "the trace has no successful LLDB return code"),
                     (lifecycle.get("launch_failed") is True, "launch_failed",
                      "the original launch failed"),
                     (debuggee_state == "crashed", "crashed", "the debuggee crashed"),
@@ -872,7 +887,7 @@ def _parse(data: bytes, name: str) -> dict:
     return document
 
 
-def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
+def _admit_invocation(record: dict, request: dict, image_base: int, pid: int) -> dict:
     """Admission checks for one retained invocation of one acquisition."""
     function = record.get("function") or {}
     candidate = candidate_binding(request)
@@ -988,7 +1003,7 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
                 memory["exit"][selector["name"]]["address"]):
             raise TraceError(
                 f"the {selector['name']} memory identity changed between entry and exit")
-    _admit_display(record, request)
+    _admit_display(record, request, pid)
     return record
 
 
@@ -1024,7 +1039,7 @@ def _admit_provenance(observation: dict, request: dict, root: Path,
         raise TraceError("the retained artifact is not the observed module")
 
 
-def _admit_display(record: dict, request: dict) -> None:
+def _admit_display(record: dict, request: dict, pid: int) -> None:
     """Display isolation and placement observations for one admitted record."""
     display = request.get("display") or {}
     loaded = record.get("loaded_libraries")
@@ -1047,6 +1062,8 @@ def _admit_display(record: dict, request: dict) -> None:
         window = record.get("window_observation")
         if not isinstance(window, dict):
             raise TraceError("the trace did not observe the window placement")
+        if window.get("pid") != pid:
+            raise TraceError("the window observation does not establish the acquired process")
         if window.get("ok") is not True:
             raise TraceError("the window placement checks did not all hold")
         if window.get("on_display") is not True:
@@ -1068,6 +1085,9 @@ def _admit(observation: dict, request: dict, destination: Path,
         raise TraceError("trace observation does not name the requested executable")
     if observation.get("schema") != "native-function-observation/v3":
         raise TraceError("the trace observation schema is not supported")
+    pid = original_process._pos_int(observation.get("pid"))
+    if pid is None:
+        raise TraceError("the trace observation has no positive process identity")
     _admit_provenance(observation, request, destination, verified_artifact)
     if status in ("incomplete", "no-invocation", "unknown-function",
                   "launch-failed"):
@@ -1084,7 +1104,7 @@ def _admit(observation: dict, request: dict, destination: Path,
     image_base = observation.get("image_base")
     if not isinstance(image_base, int):
         raise TraceError("the trace has no loaded image base")
-    admitted = [_admit_invocation(record, request, image_base)
+    admitted = [_admit_invocation(record, request, image_base, pid)
                 for record in retained]
     identities = [record.get("invocation") for record in admitted]
     for identity in identities:

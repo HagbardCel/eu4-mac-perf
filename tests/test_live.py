@@ -11,7 +11,8 @@ import shutil
 import signal
 import subprocess
 import sys
-import unittest, unittest.mock as mock
+import unittest
+from unittest import mock
 
 from tests import support
 from tools import candidate as artifacts, capture, original_process
@@ -319,7 +320,9 @@ class LiveMetalTests(unittest.TestCase):
                 ("primary-malformed", "display-restoration.json", json.dumps(
                     {"restored": True, "primary": "bad", "alternate": {"restored": True}})),
                 ("receipt", "launch-receipt.json", "[]"),
-                ("cleanup", "launch-receipt.json", json.dumps({**valid_receipt, "cleanup": "bad"}))):
+                ("cleanup", "launch-receipt.json", json.dumps({**valid_receipt, "cleanup": "bad"})),
+                ("observer", "request.json", json.dumps({**json.loads(
+                    (valid_out / "request.json").read_text()), "observer": {}}))):
             restored = support.scratch(self)
             shutil.copytree(valid_out.parent, restored / "x")
             target = restored / "x" / valid_out.name

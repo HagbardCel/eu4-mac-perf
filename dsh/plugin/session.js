@@ -3,7 +3,7 @@
  * A changed round becomes one ordinary commit before the next round is
  * admitted. Qualification consumes the last settled commit; it never commits.
  */
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -53,7 +53,7 @@ export async function checkpoint(config, reason, expectedHead) {
   }
   const entries = await status(workspace)
   if (!entries.length) return expectedHead
-  const ignoredPaths = ignored(workspace, entries.map(entry => entry.path))
+  const ignoredPaths = await ignored(workspace, entries.map(entry => entry.path))
   const paths = new Set()
   for (const entry of entries) {
     if (!admitted(entry.path)) {
@@ -98,17 +98,12 @@ async function git(workspace, args) {
   return stdout
 }
 
-function ignored(workspace, paths) {
+async function ignored(workspace, paths) {
   try {
-    const output = execFileSync(GIT, ['-C', workspace, ...GIT_OPTIONS,
-      'check-ignore', '--no-index', '--stdin', '-z'], {
-      input: paths.map(path => `${path}\0`).join(''), encoding: 'utf8',
-      timeout: GIT_TIMEOUT,
-      env: { PATH: '/usr/bin:/bin', LC_ALL: 'C', HOME: process.env.HOME ?? '/tmp' },
-    })
-    return new Set(output.split('\0').filter(Boolean))
+    const output = await git(workspace, ['check-ignore', '--no-index', '--', ...paths])
+    return new Set(output.split('\n').filter(Boolean))
   } catch (error) {
-    if (error.status === 1) return new Set()
+    if (error.code === 1) return new Set()
     throw error
   }
 }

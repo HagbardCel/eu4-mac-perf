@@ -237,10 +237,11 @@ def _association_closure(root: Path, association_sha256: str, *,
                     not _digest(stage.get("msl_sha256")):
                 raise CaptureError("a prepared program stage is invalid")
             stage_source = Path(_relative(stage.get("source")))
-            source_bytes = admitted_output_file(
-                document.parent / stage_source, document.parent).read_bytes()
-            _retain_bytes(files, str(artifact.parent / stage_source), source_bytes,
-                          stage.get("msl_sha256"))
+            relative = str(artifact.parent / stage_source)
+            if relative not in files:
+                files[relative] = admitted_output_file(
+                    document.parent / stage_source, document.parent).read_bytes()
+            _retain_bytes(files, relative, files[relative], stage.get("msl_sha256"))
         uniforms = program.get("uniforms")
         if uniforms is None:
             members = []
@@ -258,6 +259,25 @@ def _association_closure(root: Path, association_sha256: str, *,
         for relative, data in files.items():
             _write_file(destination / relative, data)
     return {"association_sha256": association_sha256, "programs": programs}
+
+
+def authorized_prepared_root(directory: object, workspace: Path | str,
+                             evidence: Path) -> tuple[Path, Path]:
+    """Resolve one prepared association root authorized by workspace or research."""
+    if not isinstance(directory, str) or not directory:
+        raise CaptureError("the prepared association root is malformed")
+    raw = Path(directory)
+    if raw.is_symlink():
+        raise CaptureError("the prepared association root is a symlink")
+    try:
+        source = raw.resolve(strict=True)
+    except OSError as error:
+        raise CaptureError(f"the prepared association root is unavailable: {error}") from error
+    workspace = Path(workspace).resolve()
+    research = (evidence / "research").resolve(strict=True)
+    if not source.is_dir() or (workspace not in source.parents and research not in source.parents):
+        raise CaptureError("the prepared association root is not authorized")
+    return source, research
 
 
 def prepared_association(root: Path | str, *, destination: Path | None = None,
@@ -354,11 +374,13 @@ def _verify(directory: Path | str, *, current: bool = False
     tier = "candidate" if candidate_mode else "synthetic"
     observation = None
     observation_bytes = b""
+    observation_digest = None
     observation_path = directory / "observation.json"
     if observation_path.is_file() or observation_path.is_symlink():
         try:
             observation_bytes = admitted_output_file(
                 observation_path, directory).read_bytes()
+            observation_digest = sha256_bytes(observation_bytes)
             parsed = json.loads(observation_bytes)
             if isinstance(parsed, dict):
                 observation = parsed
@@ -425,6 +447,8 @@ def _verify(directory: Path | str, *, current: bool = False
                 if "isolated" not in launch:
                     original_process._verify_probe_samples(
                         probes, pid, receipt_problems, placed_required=True)
+                _digest_binding(launch, "observation_sha256", observation_digest,
+                                "observation", operational)
                 if receipt_problems:
                     operational.append(
                         "the acquisition has no matching verified isolation receipt: " +
@@ -580,6 +604,13 @@ def _launch_document(path: Path, directory: Path) -> tuple[dict | None, str | No
         (None, "launch-receipt.json is not an object")
 
 
+def _digest_binding(launch: dict | None, key: str, actual: str | None,
+                    label: str, problems: list[str]) -> None:
+    claimed = launch.get(key) if isinstance(launch, dict) else None
+    if actual != claimed and (actual is not None or claimed is not None):
+        problems.append(f"the retained {label} does not match its launch receipt")
+
+
 def _restoration_ok(path: Path, directory: Path) -> bool:
     try:
         document = json.loads(admitted_output_file(path, directory).read_bytes())
@@ -648,9 +679,7 @@ def _verify_metal(directory: Path, request: dict, retained: str,
     except (CaptureError, EvidenceError, OSError, ValueError, KeyError, TypeError) as error:
         operational.append(f"malformed metal-live record: {type(error).__name__}: {error}")
 
-    claimed = launch.get("metal_report_sha256") if isinstance(launch, dict) else None
-    if report_sha != claimed and (report_sha is not None or claimed is not None):
-        operational.append("the retained Metal report does not match its launch receipt")
+    _digest_binding(launch, "metal_report_sha256", report_sha, "Metal report", operational)
     evaluation = None
     if launch is not None:
         evaluation = original_process.evaluate_metal_observation(
@@ -1286,20 +1315,9 @@ def _retain_prepared(prepared: dict, binding: dict, evidence: Path,
     prepared_binding = prepared.get("prepared_programs")
     if not prepared_binding:
         return prepared, {}
-    directory = prepared_binding.get("directory")
-    if not isinstance(directory, str) or not directory:
-        raise CaptureError("the prepared association root is malformed")
-    raw = Path(directory)
-    if raw.is_symlink():
-        raise CaptureError("the prepared association root is a symlink")
-    try:
-        source = raw.resolve(strict=True)
-    except OSError as error:
-        raise CaptureError(f"the prepared association root is unavailable: {error}") from error
-    workspace = Path(binding.get("workspace") or binding["root"]).resolve()
-    research = (evidence / "research").resolve(strict=True)
-    if not source.is_dir() or (workspace not in source.parents and research not in source.parents):
-        raise CaptureError("the prepared association root is not authorized")
+    source, research = authorized_prepared_root(
+        prepared_binding.get("directory"), binding.get("workspace") or binding["root"],
+        evidence)
     if research in source.parents:
         _association_closure(source, prepared_binding["association_sha256"],
                              report_root=research)

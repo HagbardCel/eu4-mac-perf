@@ -20,7 +20,8 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
-import unittest, unittest.mock as mock
+import unittest
+from unittest import mock
 
 from tests import support
 from tools import candidate as artifacts, capture, original_process
@@ -763,7 +764,7 @@ class CaptureTests(unittest.TestCase):
         """E3-11: run_capture preserves strict placement + loaded-library gates."""
         for scenario in ("before_placement", "missing_lsof", "early_exit",
                          "cancelled", "clean_success", "report_not_object",
-                         "process_not_object"):
+                         "process_not_object", "substituted"):
             with self.subTest(scenario=scenario):
                 scratch = support.scratch(self, prefix=f"gl-owner-{scenario}-").resolve()
                 exe, lib, place, iso, target, out, _settings, prepared, request = (
@@ -779,6 +780,8 @@ class CaptureTests(unittest.TestCase):
                         return game.code
                     def on_init():
                         body = {"pid": 42424, "process": {"library_sha256": lib_sha}}
+                        if scenario == "substituted":
+                            body["status"] = "unsupported"
                         if scenario == "report_not_object":
                             body = []
                         elif scenario == "process_not_object":
@@ -799,7 +802,17 @@ class CaptureTests(unittest.TestCase):
                         lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"},
                         cancelled=(lambda: True) if scenario == "cancelled" else None)
 
-                if scenario == "clean_success":
+                if scenario == "substituted":
+                    self.assertEqual(receipt["observation_sha256"],
+                                     sha256_file(out / "observation.json"))
+                    (out / "observation.json").write_text(json.dumps(
+                        {"pid": 42424, "process": {"library_sha256": lib_sha},
+                         "status": "complete"}))
+                    verdict = capture.verify(out)
+                    self.assertFalse(verdict["ok"])
+                    self.assertTrue(any("does not match its launch receipt" in problem
+                        for problem in verdict["operational"]["problems"]), verdict)
+                if scenario in ("clean_success", "substituted"):
                     self.assertTrue(receipt["ok"])
                     self.assertTrue(receipt["isolated"])
                     self.assertTrue(receipt["loaded"])
@@ -972,7 +985,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                            "candidate_loaded": True}}
         (raw / "observation.json").write_text(json.dumps(observation) + "\n")
         (raw / "launch-receipt.json").write_text(json.dumps({
-            **effective, "pid": 51515, "request_sha256": digest, "loaded": True,
+            **effective, "pid": 51515, "request_sha256": digest,
+            "observation_sha256": sha256_file(raw / "observation.json"), "loaded": True,
             "loaded_paths": [effective["library"]["path"], effective["observer"]["path"]],
             "isolated": True, "observed": True, "failure": None,
             "settings": {"restored": True},

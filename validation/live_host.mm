@@ -1444,10 +1444,23 @@ void control_first_engine_clear_checkpoint() {
         NSData *sentinel = [@"sentinel" dataUsingEncoding:NSUTF8StringEncoding];
         check(saved != nil && [sentinel writeToFile:first_path atomically:YES],
               c, "cannot stage the first-clear image control");
+        uint32_t target_index = EU4_NO_TARGET;
+        char target_reason[160] = "";
+        check(eu4_live_metal_default_target(adapter, &target_index, target_reason,
+                                            sizeof target_reason) == EU4_OK,
+              c, "the clear target was not observable");
+        id<MTLTexture> target_texture = metal_target_texture(eu4_live_metal_resources(adapter), target_index);
+        check(target_texture != nil, c, "the clear target texture was not observable");
+        const uint8_t white[4] = {255, 255, 255, 255};
+        [target_texture replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
+                            withBytes:white bytesPerRow:4];
         reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
             master, 7u, nullptr);
-        check(eu4_live_test_command_completed(adapter), c,
-              "second clear did not submit and complete a GPU command");
+        uint8_t pixel[4] = {};
+        [target_texture getBytes:pixel bytesPerRow:4
+                     fromRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0];
+        check(pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0 && pixel[3] == 255,
+              c, "the second clear did not complete on the render target");
         NSData *after = [NSData dataWithContentsOfFile:first_path];
         check(after != nil && [after isEqualToData:sentinel], c,
               "a second clear overwrote the retained first-clear image");

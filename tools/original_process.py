@@ -12,7 +12,8 @@ import tempfile
 import time
 
 from tools import process
-from tools.evidence import admit_output, admitted_output_file, sha256_bytes, sha256_file
+from tools.evidence import (EvidenceError, admit_output, admitted_output_file,
+                           sha256_bytes, sha256_file)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGET = REPO_ROOT / "docs/knowledge/target.json"
@@ -331,9 +332,12 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
         problems.append("required injected libraries were not verified as loaded")
     if request.get("observer") is not None:
         loaded = launch.get("loaded_paths")
-        required = [request[role]["path"] for role in ("library", "observer")
-                    if isinstance(request.get(role), dict)]
-        if not isinstance(loaded, list) or any(path not in loaded for path in required):
+        entries = [request[role] if isinstance(request.get(role), dict) else {}
+                   for role in ("library", "observer")]
+        required = [entry.get("path") for entry in entries
+                    if isinstance(entry.get("path"), str) and entry["path"]]
+        if len(required) != 2 or not isinstance(loaded, list) or \
+                any(path not in loaded for path in required):
             problems.append("both injected libraries were not retained as loaded")
     if require_observed and launch.get("observed") is not True:
         problems.append("the launch receipt did not record a verified observation")
@@ -511,6 +515,19 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
     def on_incomplete(_receipt: dict, _is_stopped: bool) -> None:
         raise LaunchError("capture did not finalize with verified isolation and loaded libraries")
 
+    def finalize(receipt: dict) -> None:
+        if observation.is_file():
+            try:
+                receipt["observation_sha256"] = sha256_bytes(
+                    admitted_output_file(observation, directory).read_bytes())
+            except (EvidenceError, OSError):
+                pass
+        receipt["ok"] = bool(
+            receipt.get("observed") is True and
+            (receipt.get("cleanup") or {}).get("reaped") is True and
+            (receipt.get("settings") or {}).get("restored") is True and
+            receipt.get("failure") is None)
+
     return _run_monitored(
         prepared, request, directory, executable=executable, library=library,
         candidate=candidate,
@@ -518,7 +535,8 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         cancelled=cancelled, protocol="capture",
         env_var=("EU4_GL_CAPTURE_REQUEST", str(directory / "request.json")),
         receipt_extra={"request_sha256": sha256_bytes(request_bytes), "observed": False},
-        require_placement_for_lsof=True, complete_fn=complete, on_incomplete=on_incomplete)
+        require_placement_for_lsof=True, complete_fn=complete, on_incomplete=on_incomplete,
+        finalize=finalize)
 
 
 def _metal_live_config(report_path: Path, prepared: dict) -> dict:
@@ -590,21 +608,25 @@ def metal_evidence_problems(report: dict) -> tuple[list[str], list[str]]:
     terminal: list[str] = []
     status = report.get("status")
     boundary, disposition = report.get("boundary_kind"), report.get("boundary_disposition")
-    if status not in ("initialized", "stopped", "shutdown"):
-        evidence.append(f"native Metal report status {status!r} is not an admitted observation state")
     entered, completed = report.get("shutdown_entered"), report.get("shutdown_completed")
-    clean = entered is False and completed is False
     guard_ok = (boundary == disposition == "expected_unsupported_engine_boundary" and
                 isinstance(report.get("boundary"), str) and bool(report["boundary"]))
-    state_ok = status in ("initialized", "stopped", "shutdown") and report.get("init_succeeded") is True and {
-        "shutdown": boundary is None and disposition is None and
+    state_ok = None
+    if status == "shutdown":
+        state_ok = (boundary is None and disposition is None and
                     report.get("context_active") is False and
-                    entered is True and completed is True,
-        "initialized": boundary is None and disposition is None and
-                       report.get("context_active") is True and clean,
-        "stopped": guard_ok and report.get("context_active") is True and clean,
-    }.get(status, False)
-    if status in ("initialized", "stopped", "shutdown") and not state_ok:
+                    entered is True and completed is True)
+    elif status == "initialized":
+        state_ok = (boundary is None and disposition is None and
+                    report.get("context_active") is True and
+                    entered is False and completed is False)
+    elif status == "stopped":
+        state_ok = (guard_ok and report.get("context_active") is True and
+                    entered is False and completed is False)
+    else:
+        evidence.append(f"native Metal report status {status!r} is not an admitted observation state")
+    if state_ok is False or (
+            state_ok is not None and report.get("init_succeeded") is not True):
         terminal.append("the native Metal report terminal state is incomplete or contradictory")
     return evidence, terminal
 

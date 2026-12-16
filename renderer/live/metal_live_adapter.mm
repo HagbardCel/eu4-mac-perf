@@ -957,5 +957,4 @@ void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
 #ifdef EU4_LIVE_TESTING
 size_t eu4_live_test_active_adapters(void) { return g_active_adapters; }
 void eu4_live_test_set_fault(int stage) { g_test_fault = stage; }
-bool eu4_live_test_command_completed(const Eu4LiveMetalAdapter *adapter) { return adapter && adapter->command == nil; }
 #endif

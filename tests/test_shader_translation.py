@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import json
 import shutil
-import unittest, unittest.mock as mock
+import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests import support

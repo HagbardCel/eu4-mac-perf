@@ -14,7 +14,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import unittest, unittest.mock as mock
+import unittest
+from unittest import mock
 
 from tests import support
 from tools import capture
