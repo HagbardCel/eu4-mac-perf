@@ -274,11 +274,14 @@ export function createSession(ctx, config) {
 
   ctx.on('session/flush', flush)
   ctx.on('goal/changed', ({ agent, change }) => {
-    if (owns(agent) && !expired()) updateLaunch({ goal: goalOf(agent) })
-    if (owns(agent) && change.operation === 'pause'
-        && ctx.agents.currentInitiator() !== agent) {
-      Promise.resolve(stop(true, 'paused')).catch(error => ctx.logger.error(error))
+    if (!owns(agent)) return
+    const pause = change.operation === 'pause' && ctx.agents.currentInitiator() !== agent
+    try { if (!expired() && !failure) updateLaunch({ goal: goalOf(agent) }) }
+    catch (error) {
+      failure ??= error; ctx.logger.error(error)
+      if (!pause) void stop(false, 'launch-record-failed').catch(error => ctx.logger.error(error))
     }
+    if (pause) Promise.resolve(stop(true, 'paused')).catch(error => ctx.logger.error(error))
   })
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end' || !owner || session !== owner.session) return

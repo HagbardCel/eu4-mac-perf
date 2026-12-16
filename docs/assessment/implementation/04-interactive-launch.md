@@ -32,3 +32,5 @@ A launch failure after printing instructions leaves no established session. A la
 Extend [`LauncherPathTests`](../../../tests/test_launcher.py) at the intercepted exec. Compare resolved summary values and live or offline authority with the actual bindings. Check one verbatim command, no sentinel secret, and unchanged deadline, profile and server arguments. Reuse existing validation tests for unchanged behavior. Check elapsed time before submission in the web demonstration.
 
 During the [authorized web demonstration](05-native-continuation.md), check the server exposes the goal command and bound tools. Recover the actual objective and launch facts without terminal scrollback. Verify the record identifies the right window even when a workspace is reused. Headless activation, repair and removal are outside this acceptance check.
+
+Implementation completion is verified deterministically; the browser-driven demonstration is deferred to the joint substantive campaign described in the [execution sequence](../realignment-roadmap.md#implementation-completion-and-deferred-operational-acceptance).

@@ -90,6 +90,20 @@ Adopt **1–2** together, including the [four documentation corrections](impleme
 
 Use authorized work and existing controls for **5–7**. An optional offline interactive check can establish continuation and trace recovery before live work. Reuse each observation within its [demonstrated scope](README.md#3-what-approval-establishes). Shader dependency preparation and integration, D6, qualification simplification, consolidation and measured optimization follow actual need. None gates unrelated work. No trace-analysis system is required.
 
+### Implementation completion and deferred operational acceptance
+
+Implementation completion and operational acceptance are distinct states. Plans 4 and 5 are completed and verified through source review and applicable deterministic verification; their browser-driven operational demonstrations are intentionally deferred.
+
+The approved execution sequence is:
+
+1. Complete and merge the Phase 4 and Phase 5 implementations.
+2. Resolve the documented Ghidra tooling and discoverability deficiencies in a separate PR.
+3. Complete the Phase 6 implementation, including termination handling and native behavioral trace recovery.
+4. Perform all applicable inexpensive deterministic verification.
+5. Conduct a substantive autonomous Metal migration campaign that jointly exercises the outstanding operational acceptance requirements.
+
+No dedicated paid autonomous agent run is required solely for the Phase 4 or Phase 5 demonstration. The [Phase 5 pass condition](implementation/05-native-continuation.md) remains unchanged and the [campaign evidence checklist](implementation/07-autonomous-migration.md#campaign-evidence-checklist) records the evidence the substantive campaign must retain. Controlled tests do not establish the native browser-driven transition.
+
 The plans describe future changes against `e251536e`. They record approved limits without activating new permissions, launching a session or establishing acceptance. If an implementation cannot meet a required effect, identify the specific gap, preserve the last supported result and continue other authorized work. Propose a policy change explicitly before relaxing a constraint.
 
 ## 3. Approved Operator Decisions (2026-12-12)
