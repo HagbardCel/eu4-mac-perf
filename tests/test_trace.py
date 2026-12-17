@@ -495,13 +495,10 @@ class TraceRequestTests(unittest.TestCase):
                     self.observe(operator)
             self.assertEqual(list((evidence / "research").iterdir()), [])
 
-        def main_display(_mocks, display, _lease):
-            display.find_display.return_value = {
-                "main": True, "hidpi": False, "valid": True,
-                "width": 1920, "height": 1200, "pixel_width": 1920,
-                "pixel_height": 1200, "display_id": 1, "origin_x": 0, "origin_y": 0}
+        def no_display(_mocks, display, _lease):
+            display.find_display.return_value = None
 
-        expect("background display", main_display, "background display")
+        expect("no qualified display", no_display, "background display")
         expect("lease occupied", lambda mocks, _display, _lease:
                mocks.lease.acquire.configure_mock(
                    side_effect=trace.live_session.SessionError("lease occupied")), "lease occupied")
@@ -811,10 +808,49 @@ class ProducerVerifierTests(unittest.TestCase):
     def test_partial_invocation_sequence_is_incomplete(self):
         result = produce(self, mode="gl", count=2)
         self.assertFalse(result["ok"], result)
+        self.assertTrue(result["operational"]["ok"], result)
         self.assertEqual(result["scientific"]["status"], "incomplete")
         self.assertEqual(result["status"], "incomplete")
         self.assertIn("incomplete", " ".join(result["scientific"]["problems"]))
         self.assertTrue(Path(result["acquisition"]).is_dir())
+
+    def test_failed_window_isolation_is_operational_when_reopened(self):
+        evidence = self.evidence()
+        result = produce(self, mode="gl", evidence=evidence)
+        root = Path(result["acquisition"])
+
+        def failed_window(document):
+            document["status"] = "incomplete"
+            record = document["invocations"][0]
+            record["status"] = "incomplete"
+            record["window_observation"].update(
+                ok=False, error="the window placement checks did not all hold")
+
+        _rewrite_retained(root, "native/observation.json",
+                          "observation_sha256", failed_window)
+        reopened = _cold_report(evidence, root)
+        self.assertFalse(reopened["ok"])
+        self.assertFalse(reopened["operational"]["ok"], reopened)
+        self.assertEqual(reopened["scientific"]["status"], "incomplete")
+        self.assertIn("window placement checks did not all hold",
+                      " ".join(reopened["operational"]["problems"]))
+
+    def test_observation_without_an_invocation_remains_operational(self):
+        evidence = self.evidence()
+        result = produce(self, mode="gl", evidence=evidence)
+        root = Path(result["acquisition"])
+
+        def no_invocation(document):
+            document["status"] = "no-invocation"
+            document.pop("invocations")
+
+        _rewrite_retained(root, "native/observation.json",
+                          "observation_sha256", no_invocation)
+        reopened = _cold_report(evidence, root)
+        self.assertTrue(reopened["operational"]["ok"], reopened)
+        self.assertFalse(reopened["ok"])
+        self.assertFalse(any("window" in problem
+                             for problem in reopened["operational"]["problems"]))
 
     def test_new_metal_boundary_is_admitted_with_diagnostics(self):
         evidence = self.evidence()

@@ -456,7 +456,7 @@ def _document(path: Path) -> dict | None:
     return document if isinstance(document, dict) else None
 
 
-def llbd_launch_state(lifecycle: dict | None) -> str:
+def lldb_launch_state(lifecycle: dict | None) -> str:
     """Classify an LLDB launch from one consistent lifecycle fact set."""
     if not isinstance(lifecycle, dict):
         return "uncertain"
@@ -478,11 +478,11 @@ def llbd_launch_state(lifecycle: dict | None) -> str:
 
 
 def _launch_state(native: Path) -> str:
-    return llbd_launch_state(_document(native / "lifecycle.json"))
+    return lldb_launch_state(_document(native / "lifecycle.json"))
 
 
 def _settled(lifecycle: dict | None) -> bool:
-    return llbd_launch_state(lifecycle) == "terminated"
+    return lldb_launch_state(lifecycle) == "terminated"
 
 
 def _retain_acquisition(root: Path, mode: str, effective_request: bytes,
@@ -790,7 +790,7 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
             execution_outcome = outcome
             if message:
                 scientific.append(message)
-            if llbd_launch_state(lifecycle) != "terminated":
+            if lldb_launch_state(lifecycle) != "terminated":
                 integrity.append("the acquisition did not establish clean process settlement")
         if isinstance(restoration, dict):
             if not live_session.restoration_ok(restoration):
@@ -1085,6 +1085,21 @@ def _admit(observation: dict, request: dict, destination: Path,
     _admit_provenance(observation, request, destination, verified_artifact)
     if status in ("incomplete", "no-invocation", "unknown-function",
                   "launch-failed"):
+        retained = observation.get("invocations")
+        if isinstance(retained, list):
+            for record in retained:
+                if not isinstance(record, dict):
+                    continue
+                sample = record.get("window_observation")
+                if sample is None:
+                    continue
+                try:
+                    original_process.verify_window_observation(
+                        sample, pid, request.get("display"))
+                except original_process.LaunchError as error:
+                    if operational is None:
+                        raise TraceError(str(error)) from None
+                    operational.append(str(error))
         return observation
     retained = observation.get("invocations")
     if not isinstance(retained, list) or not retained:

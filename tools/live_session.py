@@ -665,17 +665,6 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
                               deadline=helper_deadline)
         if not screen:
             raise SessionError("the qualified background display is unavailable")
-        try:
-            original_process.qualified_display_values(
-                screen.get("display_id"), screen.get("main_display_id"),
-                screen.get("width"), screen.get("height"),
-                screen.get("pixel_width"), screen.get("pixel_height"),
-                screen.get("origin_x"), screen.get("origin_y"),
-                mode_width=screen.get("mode_width"), mode_height=screen.get("mode_height"),
-                main=screen.get("main"), hidpi=screen.get("hidpi"),
-                valid=screen.get("valid"))
-        except (KeyError, TypeError, original_process.LaunchError):
-            raise SessionError("the qualified background display is unavailable") from None
         launch_request = original_process.prepare(
             **{key: value for key, value in paths.items() if key != "library"},
             window_pos=f"{int(screen['origin_x'] + DEFAULT_MARGIN)},"

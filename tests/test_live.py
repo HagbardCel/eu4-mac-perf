@@ -912,6 +912,17 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 returncode=0, stdout='{"display_id": 7}', stderr="")):
             with self.assertRaisesRegex(live_session.SessionError, "display_observation_incomplete"):
                 live_session._display(probe, 7)
+        for change in ({"main": True}, {"hidpi": True}, {"valid": False},
+                       {"main_display_id": 7}, {"width": 3840},
+                       {"mode_height": 1080}, {"pixel_height": 2400},
+                       {"origin_x": float("nan")}):
+            with self.subTest(change=change), mock.patch.object(
+                    live_session, "_run", return_value=mock.Mock(
+                        returncode=0, stdout=json.dumps(dict(record, **change)),
+                        stderr="")):
+                with self.assertRaisesRegex(
+                        live_session.SessionError, "display_observation_incomplete"):
+                    live_session._display(probe, 7)
 
     def test_windowed_settings_parser_and_restoration_contract(self):
         root = support.scratch(self, prefix="settings-").resolve()
