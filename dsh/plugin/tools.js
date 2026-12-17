@@ -51,7 +51,7 @@ function source(value, name, config, kind = 'file') {
   const relativePath = value.slice(prefix.length)
   const base = resolve(config.evidenceRoot, 'research')
   const refused = () => new Error(
-    `${name} must name an admitted diagnostic reference under evidence:research/`)
+    `${name} must name an admitted diagnostic reference under evidence:<path>`)
   if (!relativePath || isAbsolute(relativePath) ||
       relativePath.split(/[\\/]/).some(part => part === '..')) throw refused()
   const path = resolve(base, relativePath)
@@ -68,7 +68,7 @@ function source(value, name, config, kind = 'file') {
 }
 function retained(value, name, config) {
   if (typeof value !== 'string' || !value.startsWith('evidence:')) {
-    throw new Error(`${name} must name a retained acquisition under evidence:research/`)
+    throw new Error(`${name} must name a retained acquisition under evidence:<path>`)
   }
   return source(value, name, config, 'directory')
 }
@@ -216,8 +216,8 @@ const DEFINITIONS = [
       function: { type: 'string', required: true },
       experiment: { type: 'string', required: true },
       observation: { type: 'string',
-        description: 'Retained authentic trace acquisition under evidence:research/<id>, '
-          + 'mode gl (for example evidence:dsh-trace-yx6oh_le); omit to use the emulated original.' },
+        description: 'Retained authentic trace acquisition under evidence:<id> in gl mode; '
+          + 'omit to use the emulated original.' },
       invocation: { type: 'integer' },
       host: { type: 'string' },
       out: { type: 'string', required: true },

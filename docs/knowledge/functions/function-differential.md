@@ -5,13 +5,15 @@ function experiment. The original-side reference is primary and is acquired
 independently of candidate execution:
 
 An admitted authentic observation (`--observation`) is a retained trace
-acquisition root under `evidence:research/<id>` (for example
-`evidence:dsh-trace-yx6oh_le`), in original `gl` mode. Its frame, entry and
-return boundary identify the original invocation; the optional `--invocation`
+acquisition root under `evidence:<id>`, in original `gl` mode. Its frame, entry
+and return boundary identify the original invocation; the optional `--invocation`
 selector chooses an admitted invocation from that acquisition. No Ghidra
 emulation is invoked and the static project is not consulted. The observation is
 admitted through `trace.acquisition_report`, normalized by the shared observation
-parser, and never changes candidate execution or comparison.
+parser, and never changes candidate execution or comparison. Acquisition
+admission requires the current request, lifecycle and display-continuity fields;
+older retained traces that lack them remain historical evidence and must be
+reacquired before use.
 
 Otherwise the declared instruction window or whole invocation is executed as
 supplementary **emulated-original** evidence through `tools.research.emulate`.
