@@ -69,7 +69,8 @@ function toolHarness(t, options = {}) {
     tools: { register: definition => { mounted.set(definition.name, definition); return () => {} } } }
   const session = { owns: () => true, open: () => true,
     signal: () => options.sessionSignal ?? new AbortController().signal,
-    qualificationTarget: async () => SETTLED }
+    qualificationTarget: async () => SETTLED,
+    trackLive: options.trackLive ?? (() => {}) }
   mountTools(ctx, { python: PYTHON,
     roots: { candidate: workspace, integration: INFRA, validator: VALIDATOR },
     validatorCommit: COMMIT, evidenceRoot: evidence,
@@ -471,7 +472,8 @@ const wrapupMessage = kind => ({ role: 'user', source: { kind: 'tool-goal', form
   summary: 'complete: test' }, content: [{ type: 'text', text: `<${kind}>\nObjective: "test"\n` }] })
 
 function sessionHarness(t, { seconds = 30, failSettlement = false, goal, terminals = [],
-  repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false } = {}) {
+  repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false,
+  live, worker } = {}) {
   const evidence = path.join(repo.root, 'evidence')
   fs.mkdirSync(evidence, { recursive: true })
   if (lockRef) fs.writeFileSync(path.resolve(repo.gitDir, '../../refs/heads/candidate.lock'), '')
@@ -486,6 +488,7 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
   fs.writeFileSync(recordPath, JSON.stringify(launchFacts, null, 2) + '\n')
   let currentGoal = goal
   const disposers = [], handlers = new Map(), guards = [], waits = [], spawned = [], jobs = []
+  const mounted = new Map()
   let disarmed = 0, cancelled = 0, initiator
   const policy = { mode: 'workspace-write', workspaceRoot: repo.workspace }
   const services = {
@@ -496,8 +499,11 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
       let finish
       const exit = new Promise(resolve => { finish = resolve })
       waits.push(() => finish(!failSettlement))
-      return { done: Promise.resolve({ exitCode: 0, signal: null }), collected: {},
+      const stream = text => ({ readFrom: () => ({ text: text ?? '', lossy: false }) })
+      const handle = { done: Promise.resolve({ exitCode: 0, signal: null }),
+        collected: { stdout: stream('{}'), stderr: stream('') },
         waitForExit: () => { spec.called = (spec.called ?? 0) + 1; return exit } }
+      return worker ? { ...handle, ...worker(spec) } : handle
     } },
     jobs: {
       list: () => jobs.filter(job => job.finishedAt === undefined),
@@ -521,7 +527,8 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
   } }
   const ctx = { logger: { info() {}, error() {} }, effect: fn => { disposers.push(fn()) },
     get: name => services[name],
-    tools: { register: () => () => {}, guard: fn => { guards.push(fn); return () => {} } },
+    tools: { register: definition => { mounted.set(definition.name, definition); return () => {} },
+      guard: fn => { guards.push(fn); return () => {} } },
     goals: { disarm: () => { disarmed += 1 }, get: () => currentGoal },
     agents: { currentInitiator: () => initiator },
     sessions,
@@ -529,9 +536,10 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
   t.after(() => { for (const dispose of disposers.reverse()) dispose?.() })
   const api = apply(ctx, { python: PYTHON, infra: INFRA, validator: VALIDATOR, validatorCommit: COMMIT,
     evidenceRoot: evidence, qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
+    ...(live ? { live } : {}),
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
       deadline: String(Date.now() / 1000 + seconds), stopPath } })
-  return { ...repo, repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess,
+  return { ...repo, repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess, mounted,
     sessions, pluginFlush: () => pluginFlush,
     flushes: () => flushes, recordPath, launchFacts, stopPath,
     setGoal: value => { currentGoal = value }, setInitiator: value => { initiator = value },
@@ -540,6 +548,87 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     disarmed: () => disarmed, cancelled: () => cancelled, cancel: () => { cancelled += 1 },
     finishWriters: () => waits.forEach(finish => finish()) }
 }
+
+test('live acquisition settlement is joined before checkpointing', { timeout: 15_000 }, async t => {
+  const live = () => ({ capture: captureFixture() })
+  const stream = text => ({ readFrom: () => ({ text, lossy: false }) })
+  const result = (value, outcome = { exitCode: 1, signal: null }) => () => ({
+    done: Promise.resolve(outcome),
+    collected: { stdout: stream(typeof value === 'string' ? value : JSON.stringify(value)),
+      stderr: stream('') },
+    waitForExit: () => Promise.resolve(true),
+  })
+  const setup = options => {
+    const h = sessionHarness(t, { live: live(), ...options })
+    const flow = flowFor(h)
+    return { h, flow }
+  }
+  const capture = (h, flow, signal) => h.mounted.get('eu4_capture').execute(
+    { request: 'prepared' }, { agent: flow.agent, signal: signal ?? new AbortController().signal })
+  const opened = async options => {
+    const { h, flow } = setup(options)
+    assert.equal((await flow.admit(1)).kind, 'enter')
+    write(h.workspace, 'renderer/live.c', 'int live;')
+    return { h, ...flow }
+  }
+
+  const scientific = await opened({ worker: result({ ok: false, status: 'failed',
+    operational: { ok: false, settled: true }, scientific: { status: 'incomplete' } }) })
+  const scientificResult = await capture(scientific.h, scientific)
+  assert.deepEqual(scientificResult.operational, { ok: false, settled: true })
+  scientific.end(1)
+  await scientific.h.handlers.get('session/flush')(scientific.agent.session)
+  assert.notEqual(git(scientific.h.workspace, 'rev-parse', 'HEAD'), scientific.h.head)
+  assert.equal(git(scientific.h.workspace, 'status', '--porcelain'), '')
+
+  for (const [name, value, outcome] of [
+    ['restoration failed', { ok: false, operational: { ok: false, settled: false } }],
+    ['termination uncertain', { ok: false, operational: { ok: false, settled: false,
+      problems: ['the original execution did not establish termination'] } }],
+    ['missing settlement evidence', { ok: false, operational: { ok: false } }],
+    ['interrupted without result', '', { exitCode: null, signal: 'SIGTERM' }],
+  ]) {
+    await t.test(name, async () => {
+      const { h, agent, admit, end } = await opened({ worker: result(value, outcome) })
+      const pending = capture(h, { agent })
+      if (name === 'interrupted without result') await assert.rejects(pending)
+      else await pending
+      await tick(); await tick()
+      assert.equal((await admit(2)).kind, 'reject')
+      assert.equal(h.disarmed(), 1)
+      end(1)
+      await assert.rejects(h.sessions.flush(agent.session),
+        /live acquisition settlement|interrupted/)
+      assert.equal(h.flushes(), 1)
+      assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), h.head)
+      assert.ok(fs.existsSync(path.join(h.workspace, 'renderer/live.c')))
+      assert.equal(JSON.parse(fs.readFileSync(h.recordPath, 'utf8')).disposition,
+        'settlement-failed')
+    })
+  }
+
+  let finish
+  const done = new Promise(resolve => { finish = resolve })
+  const cancelled = await opened({
+    worker: () => ({ done,
+      collected: { stdout: stream(JSON.stringify({ ok: false,
+        operational: { ok: false, settled: true } })), stderr: stream('') },
+      waitForExit: () => Promise.resolve(true) }),
+  })
+  const controller = new AbortController()
+  const pending = capture(cancelled.h, cancelled, controller.signal)
+  await tick()
+  controller.abort()
+  finish({ exitCode: 1, signal: null })
+  await assert.rejects(pending)
+  await tick()
+  assert.equal(await cancelled.h.api.open(), true)
+  cancelled.end(1)
+  await cancelled.h.handlers.get('session/flush')(cancelled.agent.session)
+  assert.notEqual(git(cancelled.h.workspace, 'rev-parse', 'HEAD'), cancelled.h.head)
+  assert.equal(JSON.parse(fs.readFileSync(cancelled.h.recordPath, 'utf8')).settled,
+    git(cancelled.h.workspace, 'rev-parse', 'HEAD'))
+})
 
 test('one changed round settles, checkpoints, admits and exposes the settled target', async t => {
   const h = sessionHarness(t)

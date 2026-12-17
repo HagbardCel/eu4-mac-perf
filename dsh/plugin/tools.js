@@ -252,6 +252,7 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_capture',
+    live: true,
     description: 'Acquire a prepared original-OpenGL, reconstructed-GL or candidate-Metal '
       + 'rendering request using the operator-bound display and launch lease. Candidate '
       + 'resources come only from the separate operator bindings.',
@@ -268,6 +269,7 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_trace',
+    live: true,
     description: 'Acquire one function observation within the operator-authorized bounded '
       + 'session, in the execution configuration the operator bound: `gl` observes the '
       + 'authentic original entry, `gl-live` observes the operator-bound reconstructed-GL '
@@ -418,6 +420,26 @@ export function mountTools(ctx, config) {
   ctx.logger.info(`Mounted ${DEFINITIONS.length} EU4 scientific tools with ${config.python}`)
 }
 
+function decodeWorker(definition, worker, outcome) {
+  const stdout = worker.collected.stdout.readFrom(0)
+  const stderr = worker.collected.stderr.readFrom(0).text
+  if (stdout.lossy) throw new Error('scientific tool output exceeded its response limit')
+  if (!stdout.text.trim()) {
+    throw new Error(`${definition.name} produced no result (exit ${outcome.exitCode}): ${stderr.trim()}`)
+  }
+  let value
+  try { value = JSON.parse(stdout.text) } catch {
+    throw new Error(`${definition.name} produced malformed JSON (exit ${outcome.exitCode}): ${stderr.trim()}`)
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${definition.name} returned a non-object JSON result`)
+  }
+  if (outcome.exitCode !== 0 && outcome.exitCode !== 1) {
+    throw new Error(`${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`)
+  }
+  return value
+}
+
 async function invoke(ctx, config, definition, args, exec) {
   const { session } = config
   if (!session.owns(exec.agent)) throw new Error('scientific tools are not available to this session')
@@ -441,24 +463,31 @@ async function invoke(ctx, config, definition, args, exec) {
     graceMs: 12_000,
     stdio: { stdin: 'ignore', stdout: { maxBytes: 512_000 }, stderr: { maxBytes: 8_000 } },
   })
-  const outcome = await worker.done
+  if (!definition.live) {
+    const outcome = await worker.done
+    signal.throwIfAborted()
+    if (outcome.signal) throw new Error(`${definition.name} was interrupted by ${outcome.signal}`)
+    return decodeWorker(definition, worker, outcome)
+  }
+  const processed = (async () => {
+    try {
+      const outcome = await worker.done
+      try {
+        return { value: decodeWorker(definition, worker, outcome), outcome }
+      } catch (failure) {
+        return { failure, outcome }
+      }
+    } catch (failure) {
+      return { failure }
+    }
+  })()
+  session.trackLive(processed.then(result =>
+    !result.failure && result.value?.operational?.settled === true))
+  const result = await processed
   signal.throwIfAborted()
-  if (outcome.signal) throw new Error(`${definition.name} was interrupted by ${outcome.signal}`)
-  const stdout = worker.collected.stdout.readFrom(0)
-  const stderr = worker.collected.stderr.readFrom(0).text
-  if (stdout.lossy) throw new Error('scientific tool output exceeded its response limit')
-  if (!stdout.text.trim()) {
-    throw new Error(`${definition.name} produced no result (exit ${outcome.exitCode}): ${stderr.trim()}`)
+  if (result.outcome?.signal) {
+    throw new Error(`${definition.name} was interrupted by ${result.outcome.signal}`)
   }
-  let value
-  try { value = JSON.parse(stdout.text) } catch {
-    throw new Error(`${definition.name} produced malformed JSON (exit ${outcome.exitCode}): ${stderr.trim()}`)
-  }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`${definition.name} returned a non-object JSON result`)
-  }
-  if (outcome.exitCode !== 0 && outcome.exitCode !== 1) {
-    throw new Error(`${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`)
-  }
-  return value
+  if (result.failure) throw result.failure
+  return result.value
 }

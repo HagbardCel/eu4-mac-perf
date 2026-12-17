@@ -226,8 +226,38 @@ export function createSession(ctx, config) {
       if (!await Promise.race([current.exited, delay(15_000, false, { ref: false })])) {
         throw new Error('native shell processes did not confirm shutdown')
       }
+      if (!await Promise.race([current.live, delay(15_000, false, { ref: false })])) {
+        throw new Error('live acquisition settlement was not established')
+      }
     })().catch(error => { failure ??= error; throw error })
     return current.settling
+  }
+
+  function trackLive(settlement) {
+    const current = round
+    const checked = Promise.resolve(settlement).then(
+      value => {
+        if (value !== true) throw new Error('live acquisition settlement was not established')
+        return true
+      },
+      () => { throw new Error('live acquisition settlement evidence was not retained') })
+    if (!current) {
+      if (!failure) {
+        failure = new Error('live acquisition occurred outside an admitted round')
+        void stop(false, 'settlement-failed').catch(error => ctx.logger.error(error))
+      }
+      void checked.catch(() => {})
+      return
+    }
+    current.live = Promise.all([
+      current.live,
+      checked.then(() => true, () => false),
+    ]).then(([prior, next]) => prior && next)
+    void checked.catch(error => {
+      if (failure) return
+      failure = error
+      void stop(false, 'settlement-failed').catch(error => ctx.logger.error(error))
+    })
   }
 
   async function flush(session) {
@@ -397,7 +427,8 @@ export function createSession(ctx, config) {
         trackedGoal = goalOf(agent)
       } else if (!owns(agent)) return { kind: 'reject' }
       if (decision.kind === 'enter' && admittedTurn !== turn) {
-        round = { stop: new AbortController(), exited: Promise.resolve(true) }; admittedTurn = turn
+        round = { stop: new AbortController(), exited: Promise.resolve(true),
+          live: Promise.resolve(true) }; admittedTurn = turn
       }
       return decision
     } finally {
@@ -432,6 +463,7 @@ export function createSession(ctx, config) {
       return AbortSignal.any(signals)
     },
     qualificationTarget,
+    trackLive,
   }
 
   function remainingMs() {

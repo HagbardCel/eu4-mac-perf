@@ -194,6 +194,8 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
                           for name, value in exit_regs.items()},
         }
         declared = [record["address"] for record in entry_mem.values()]
+        declared += [record["address"] for name, record in exit_mem.items()
+                     if name not in entry_mem]
     except (KeyError, TypeError, AttributeError):
         raise DifferentialError(
             "the authentic observation's register or memory effect is malformed") from None

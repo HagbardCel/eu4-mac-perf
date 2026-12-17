@@ -229,6 +229,24 @@ class FunctionDifferentialTests(unittest.TestCase):
         self.assertEqual(document["execution"], "not-run")
         self.assertEqual(document["missing_observation"]["status"], "incomplete")
 
+    def test_authentic_exit_only_region_is_uncompared(self):
+        observation = self._authentic_observation()
+        observation["memory"]["exit"]["created"] = {
+            "address": 0x101DE4400, "bytes": "00" * 16}
+        with mock.patch.object(fd.research, "emulate") as emulate, \
+                mock.patch.object(fd.fc, "run_host",
+                                  return_value=(_candidate_set_constant(), None)):
+            document = fd.evaluate(
+                "gfx_set_constant_buffer", _set_experiment(), Path(SONAME),
+                Path("/tmp"), authentic=_authentic_acquisition(observation))
+        self.assertNotEqual(document["verdict"], "agree")
+        self.assertEqual((document["verdict"], document["completeness"]),
+                         ("incomplete", "incomplete"))
+        self.assertIn("0x101de4400", document["uncompared_regions"])
+        self.assertNotIn("created",
+                         document["original_observation"]["memory"]["entry"])
+        emulate.assert_not_called()
+
     def test_uncompared_declared_region_is_incomplete(self):
         experiment = _set_experiment()
         experiment["regions"].append(
