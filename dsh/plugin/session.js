@@ -276,6 +276,13 @@ export function createSession(ctx, config) {
     return shutdown
   }
 
+  function flushFailure(error) {
+    ctx.logger.error(error)
+    if (failure) return
+    failure = error
+    void stop(wrapup, 'persistence-failed').catch(error => ctx.logger.error(error))
+  }
+
   async function qualificationTarget() {
     if (failure) throw failure
     if (expired()) throw new Error('the bounded scientific session has closed admission')
@@ -290,7 +297,7 @@ export function createSession(ctx, config) {
         try { await stop(true, 'expired') } catch (error) { ctx.logger.error(error) }
         try {
           if (owner?.status === 'idle') await ctx.sessions.flush(owner.session)
-        } catch (error) { ctx.logger.error(error) }
+        } catch (error) { flushFailure(error) }
       })()
     }, Number.isFinite(remaining) ? Math.max(0, remaining) : 0)
     return () => clearTimeout(timer)
@@ -302,9 +309,9 @@ export function createSession(ctx, config) {
     const inTurn = ctx.agents.currentInitiator() === agent
     const pause = change.operation === 'pause' && !inTurn
     const terminal = ['complete', 'block', 'clear'].includes(change.operation)
+    const current = goalOf(agent)
     try {
-      if (!expired() && !failure) updateLaunch({ goal: goalOf(agent) })
-      const current = goalOf(agent)
+      if (!expired() && !failure) updateLaunch({ goal: current })
       if (current) trackedGoal = current
     } catch (error) {
       failure ??= error; ctx.logger.error(error)
@@ -327,19 +334,21 @@ export function createSession(ctx, config) {
   })
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'idle' && owns(agent) && pending !== undefined)
-      void ctx.sessions.flush(agent.session).catch(error => ctx.logger.error(error))
+      return ctx.sessions.flush(agent.session).catch(flushFailure)
   })
   ctx.on('agent/pre-step', async ({ agent, turn, messages }, next) => {
-    const wrapping = wrapupStep(agent, turn, messages)
-    if ((expired() && !wrapping) || failure || agent.session.header.cwd !== workspace
+    const closed = () => failure || (expired() && !wrapupStep(agent, turn, messages))
+    if (closed() || agent.session.header.cwd !== workspace
         || (owner ? !owns(agent) : claimant && claimant !== agent)) return { kind: 'reject' }
     if (!owner && agent.session.snapshotEvents().some(event => event.type === 'user/message')) return { kind: 'reject' }
     if (!owner) claimant = agent
     try {
-      try { if (pending !== undefined) await ctx.sessions.flush(agent.session) } catch { return { kind: 'reject' } }
-      if ((expired() && !wrapupStep(agent, turn, messages)) || failure) return { kind: 'reject' }
+      try { if (pending !== undefined) await ctx.sessions.flush(agent.session) } catch (error) {
+        flushFailure(error); return { kind: 'reject' }
+      }
+      if (closed()) return { kind: 'reject' }
       const decision = await next()
-      if (decision.kind === 'reject' || (expired() && !wrapupStep(agent, turn, messages)) || failure) return { kind: 'reject' }
+      if (decision.kind === 'reject' || closed()) return { kind: 'reject' }
       if (!owner) {
         if (claimant !== agent) return { kind: 'reject' }
         try { updateLaunch({ session: String(agent.session.id), disposition: 'open', goal: goalOf(agent) }) }

@@ -503,7 +503,9 @@ terminal stop. Settlement starts without waiting for a model response, and a
 flush joins both the round settlement and any in-flight checkpoint. If
 settlement is uncertain or the checkpoint fails, work stays uncommitted or
 unconfirmed and admission remains closed; native persistence runs independently
-of worker and Git success. At expiry or after an operator
+of worker and Git success. A rejected native persistence flush also closes
+admission, disarms continuation, cancels any outstanding wrap-up and records
+`persistence-failed` unless an earlier terminal disposition already stands. At expiry or after an operator
 cancellation the integration closes admission, disarms native continuation,
 cancels the active round, aborts registered workers (including the current
 round's scientific invocations) and waits for observable process-group
@@ -535,8 +537,9 @@ transactional rollback is promised. The launch record's
 operation the actual HEAD can differ from that confirmed SHA and is reported
 separately as uncertain until inspected. The first terminal outcome is retained
 as the launch disposition, distinguishing worker-settlement failure
-(`settlement-failed`) from Git checkpoint failure (`checkpoint-failed`) and
-preventing later expiry or goal edits from replacing it; terminal failure also
+(`settlement-failed`), Git checkpoint failure (`checkpoint-failed`) and native
+persistence failure (`persistence-failed`) and preventing later expiry or goal
+edits from replacing it; terminal failure also
 disarms continuation through the stop path. The positive
 allowlist admits candidate `renderer/`, `tools/`, `validation/`, `dsh/`,
 `tests/`, ordinary documentation under `docs/` and `README.md`, plus
