@@ -487,11 +487,12 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     },
     terminals: { list: () => terminals },
   }
-  let nativeFlushFailure, flushes = 0
+  let nativeFlushFailure, nativeFlushGate, flushes = 0
   const sessions = { flush: async session => {
     flushes += 1
     const results = await Promise.allSettled([
-      (async () => { if (nativeFlushFailure) throw nativeFlushFailure })(),
+      (async () => { if (nativeFlushGate) await nativeFlushGate
+        if (nativeFlushFailure) throw nativeFlushFailure })(),
       Promise.resolve().then(() => handlers.get('session/flush')(session))])
     const failed = results.find(result => result.status === 'rejected')
     if (failed) throw failed.reason
@@ -513,6 +514,7 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     flushes: () => flushes, recordPath, launchFacts, stopPath,
     setGoal: value => { currentGoal = value }, setInitiator: value => { initiator = value },
     setNativeFlushFailure: error => { nativeFlushFailure = error },
+    setNativeFlushGate: gate => { nativeFlushGate = gate },
     disarmed: () => disarmed, cancelled: () => cancelled, cancel: () => { cancelled += 1 },
     finishWriters: () => waits.forEach(finish => finish()) }
 }
@@ -934,7 +936,15 @@ test('native persistence failure closes admission and preserves an earlier termi
   assert.equal((await freshFlow.admit(1)).kind, 'enter')
   fresh.setNativeFlushFailure(new Error('native storage failed'))
   freshFlow.end(1)
-  await fresh.handlers.get('agent/status')({ agent: freshFlow.agent, status: 'idle' })
+  let release
+  fresh.setNativeFlushGate(new Promise(resolve => { release = resolve }))
+  const idle = fresh.handlers.get('agent/status')({ agent: freshFlow.agent, status: 'idle' })
+  const next = fresh.handlers.get('agent/pre-step')({ agent: freshFlow.agent, turn: 2 },
+    async () => ({ kind: 'enter' }))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  release()
+  await idle
+  assert.equal((await next).kind, 'reject')
   assert.equal(JSON.parse(fs.readFileSync(fresh.recordPath, 'utf8')).disposition, 'persistence-failed')
   assert.ok(fs.existsSync(fresh.stopPath))
   assert.equal(fresh.disarmed(), 1)

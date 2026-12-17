@@ -176,7 +176,7 @@ export function createSession(ctx, config) {
     writeFileSync(temporary, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
     renameSync(temporary, recordPath)
   }
-  let owner, claimant, admittedTurn, pending, writing, stopped = false, shutdown, round
+  let owner, claimant, admittedTurn, pending, writing, idleFlush, stopped = false, shutdown, round
   let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
     ? new Error('the EU4 session requires a bound initial commit and deadline') : undefined
@@ -334,7 +334,7 @@ export function createSession(ctx, config) {
   })
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'idle' && owns(agent) && pending !== undefined)
-      return ctx.sessions.flush(agent.session).catch(flushFailure)
+      return (idleFlush = ctx.sessions.flush(agent.session).catch(flushFailure))
   })
   ctx.on('agent/pre-step', async ({ agent, turn, messages }, next) => {
     const closed = () => failure || (expired() && !wrapupStep(agent, turn, messages))
@@ -343,7 +343,10 @@ export function createSession(ctx, config) {
     if (!owner && agent.session.snapshotEvents().some(event => event.type === 'user/message')) return { kind: 'reject' }
     if (!owner) claimant = agent
     try {
-      try { if (pending !== undefined) await ctx.sessions.flush(agent.session) } catch (error) {
+      try {
+        if (pending !== undefined) await ctx.sessions.flush(agent.session)
+        if (idleFlush) await idleFlush
+      } catch (error) {
         flushFailure(error); return { kind: 'reject' }
       }
       if (closed()) return { kind: 'reject' }
