@@ -155,7 +155,7 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
     if status not in ("observed", "captured"):
         return None, None, {"status": status,
                             "detail": observation.get("detail"),
-                            "reason": "the admitted authentic observation is incomplete"}
+                            "reason": "the admitted authentic observation is incomplete"}, []
     registers = observation.get("registers") or {}
     entry_regs = registers.get("entry") or {}
     exit_regs = registers.get("exit") or {}
@@ -164,7 +164,7 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
     exit_mem = memory.get("exit") or {}
     if not entry_regs or not exit_regs or not entry_mem:
         return None, None, {
-            "reason": "the observation has no complete register or memory effect"}
+            "reason": "the observation has no complete register or memory effect"}, []
     adapter = experiments.REGISTRY[experiment["function"]]
     observed = {name.upper() for name in entry_regs}
     observed_exit = {name.upper() for name in exit_regs}
@@ -176,12 +176,12 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
         return None, None, {
             "reason": "the observation is missing required registers",
             "missing_entry_registers": missing_entry,
-            "missing_exit_registers": missing_exit}
+            "missing_exit_registers": missing_exit}, []
     missing_memory = [name for name in entry_mem if name not in exit_mem]
     if missing_memory:
         return None, None, {
             "reason": "the observation is missing a required memory effect",
-            "missing_memory_roles": missing_memory}
+            "missing_memory_roles": missing_memory}, []
     try:
         result = {
             "regions": [{"address": hex(record["address"]),
@@ -194,12 +194,32 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
                           for name, value in exit_regs.items()},
         }
         declared = [record["address"] for record in entry_mem.values()]
-        declared += [record["address"] for name, record in exit_mem.items()
-                     if name not in entry_mem]
+        unaccounted = []
+        for name in sorted(set(exit_mem) - set(entry_mem)):
+            record = exit_mem[name]
+            if not isinstance(record, dict):
+                raise DifferentialError(
+                    f"the exit-only memory observation {name!r} is malformed")
+            entry = {"name": name,
+                     "reason": "exit-only memory observation is not compared"}
+            address = record.get("address")
+            if isinstance(address, int) and not isinstance(address, bool):
+                entry["address"] = hex(address)
+            payload = record.get("bytes")
+            if isinstance(payload, str):
+                try:
+                    entry["length"] = len(bytes.fromhex(payload))
+                except ValueError:
+                    raise DifferentialError(
+                        f"the exit-only memory observation {name!r} is malformed") from None
+            elif payload is not None:
+                raise DifferentialError(
+                    f"the exit-only memory observation {name!r} is malformed")
+            unaccounted.append(entry)
     except (KeyError, TypeError, AttributeError):
         raise DifferentialError(
             "the authentic observation's register or memory effect is malformed") from None
-    return result, declared, None
+    return result, declared, None, unaccounted
 
 
 def _build_identity(host: Path) -> dict:
@@ -264,13 +284,15 @@ def evaluate(function: str, experiment: dict, host: Path,
 
     emulated = None
     incomplete = None
+    authentic_unaccounted = []
     if authentic_data is None:
         result, declared, emulated = _emulated_original(experiment, original)
         evidence = {"tier": "emulated-original",
                     "emulation_scope": experiment.get("scope", "instruction_window")}
         executable_sha256 = (emulated.get("identity") or {}).get("executable_sha256")
     else:
-        result, declared, incomplete = _authentic_original(experiment, observation)
+        result, declared, incomplete, authentic_unaccounted = _authentic_original(
+            experiment, observation)
         executable_sha256 = (
             (authentic_data["request"] or {}).get("executable_sha256")
             or (observation.get("launch") or {}).get("executable_sha256"))
@@ -332,7 +354,8 @@ def evaluate(function: str, experiment: dict, host: Path,
     compared = {entry["region"] for entry in spec.get("compared", ())}
     uncompared = sorted(hex(address) for address in original_state["declared"]
                         if address not in compared)
-    unaccounted = spec.get("unaccounted_effects") or []
+    unaccounted = list(authentic_unaccounted) + list(
+        spec.get("unaccounted_effects") or [])
     execution = "failed" if error is not None or observed is None else "completed"
     observed_state = ("unobserved" if execution == "failed"
                       else "agree" if not failures else "diverge")
