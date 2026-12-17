@@ -191,7 +191,6 @@ export function createSession(ctx, config) {
     && messages[0].source.form === 'notice'
     && typeof messages[0].source.summary === 'string'
     && messages[0].content?.length === 1 && messages[0].content[0]?.type === 'text'
-    && typeof messages[0].content[0].text === 'string'
     && /^<(?:goal_complete|goal_blocked)>\n/.test(messages[0].content[0].text)
   const wrapupStep = (agent, turn, messages) => wrapup && !failure && !timeExpired()
     && owns(agent) && admittedTurn === turn && nativeWrapup(messages)
@@ -232,8 +231,8 @@ export function createSession(ctx, config) {
 
   async function flush(session) {
     if (session !== owner?.session || pending === undefined) return
+    if (writing) return writing
     if (failure) throw failure
-    if (writing) { await shutdown; return writing }
     const turn = pending
     let stage = 'settlement-failed'
     writing = (async () => {
@@ -245,7 +244,6 @@ export function createSession(ctx, config) {
       updateLaunch({ settled })
       lastSettled = settled
       await shutdown
-      await settleRound(round)
       pending = undefined; round = undefined
       ctx.logger.info(`candidate checkpoint ${lastSettled}`)
     })().catch(error => {
@@ -304,17 +302,15 @@ export function createSession(ctx, config) {
     const inTurn = ctx.agents.currentInitiator() === agent
     const pause = change.operation === 'pause' && !inTurn
     const terminal = ['complete', 'block', 'clear'].includes(change.operation)
-    const matches = !trackedGoal || change.ref?.id === trackedGoal.id
     try {
       if (!expired() && !failure) updateLaunch({ goal: goalOf(agent) })
       const current = goalOf(agent)
       if (current) trackedGoal = current
     } catch (error) {
       failure ??= error; ctx.logger.error(error)
-      if (terminal && matches) { void stop(false, 'launch-record-failed').catch(error => ctx.logger.error(error)); return }
       if (!pause) { void stop(false, 'launch-record-failed').catch(error => ctx.logger.error(error)); return }
     }
-    if (terminal && matches) {
+    if (terminal && (!trackedGoal || change.ref?.id === trackedGoal.id)) {
       const reason = change.operation === 'complete' ? 'completed' : change.operation === 'block' ? 'blocked' : 'cleared'
       if (change.operation !== 'clear' && inTurn && !stopped && !failure) wrapup = true
       void Promise.resolve(stop(change.operation === 'clear' || !inTurn, reason))

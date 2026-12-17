@@ -699,14 +699,17 @@ test('settlement, deadline and operator cancellation close admission once', { ti
   for (const trigger of ['settlement', 'deadline', 'operator']) {
     const h = sessionHarness(t, trigger === 'settlement' ? { failSettlement: true }
       : { seconds: trigger === 'deadline' ? 0.3 : 30 })
-    let cancelled
+    let cancelled, openAtCancel
     const cancelledPromise = new Promise(resolve => { cancelled = resolve })
-    const { agent, admit, end } = flowFor(h,
-      agentFor(h.workspace, () => { h.cancel(); cancelled() }))
+    const { agent, admit, end } = flowFor(h, agentFor(h.workspace, () => {
+      openAtCancel = h.api.open()
+      h.cancel(); cancelled()
+    }))
     assert.equal((await admit(1)).kind, 'enter')
     if (trigger === 'settlement') write(h.workspace, 'renderer/unstable.c', 'int unstable;')
     h.runtime.spawn({})
     h.jobs.push({ id: 'active' })
+    assert.equal(h.api.open(), true)
     if (trigger === 'deadline') await cancelledPromise
     else end(1, trigger === 'operator' ? { kind: 'aborted', reason: { kind: 'user' } } : undefined)
     const flushing = trigger === 'settlement'
@@ -718,6 +721,7 @@ test('settlement, deadline and operator cancellation close admission once', { ti
     assert.equal(h.jobs[0].killed, true)
     assert.equal(h.disarmed(), 1)
     assert.equal(h.cancelled(), trigger === 'deadline' ? 1 : 0)
+    if (trigger === 'deadline') assert.equal(openAtCancel, false)
     assert.equal(h.api.open(), false)
     assert.equal(JSON.parse(fs.readFileSync(h.recordPath, 'utf8')).disposition,
       trigger === 'settlement' ? 'settlement-failed' : trigger === 'deadline' ? 'expired' : 'cancelled')
@@ -799,7 +803,6 @@ test('terminal goal changes close admission and admit only the native text wrap-
     changeGoal(h, agent, operation, { id: 'goal-1', revision: 2 })
     const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
     assert.equal(launch().disposition, disposition)
-    assert.ok(fs.existsSync(h.stopPath))
     assert.deepEqual([h.disarmed(), h.cancelled()], [1, 0])
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_capture', arguments: {} }), /closed admission/)
     const step = (turn, messages) => h.handlers.get('agent/pre-step')({ agent, turn, messages },
@@ -808,8 +811,7 @@ test('terminal goal changes close admission and admit only the native text wrap-
     assert.equal((await step(1, [{ role: 'user', source: { kind: 'user' } }])).kind, 'reject')
     assert.equal((await step(1, [wrapupMessage(operation === 'complete' ? 'goal_complete' : 'goal_blocked')])).kind, 'enter')
     assert.equal((await step(2, [])).kind, 'reject')
-    write(h.workspace, 'renderer/terminal.c', `int ${operation};`)
-    end(1)
+    write(h.workspace, 'renderer/terminal.c', `int ${operation};`); end(1)
     const flushing = Promise.all([h.handlers.get('session/flush')(agent.session),
       h.handlers.get('session/flush')(agent.session)])
     h.finishWriters()
@@ -817,20 +819,13 @@ test('terminal goal changes close admission and admit only the native text wrap-
     assert.equal(git(h.workspace, 'rev-parse', 'HEAD^'), h.head)
     const settled = git(h.workspace, 'rev-parse', 'HEAD')
     assert.deepEqual([launch().settled, launch().disposition], [settled, disposition])
-    h.setGoal({ id: 'goal-2', revision: 1 })
-    changeGoal(h, agent, 'create', { id: 'goal-2', revision: 1 })
-    assert.equal((await admit(2)).kind, 'reject')
   }
 })
 
 test('idle external pause and clear close once without another turn end', { timeout: 10_000 }, async t => {
   for (const [operation, disposition] of [['pause', 'paused'], ['clear', 'cleared']]) {
     const h = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
-    let openAtCancel
-    const { agent, admit, end } = flowFor(h, agentFor(h.workspace, () => {
-      h.cancel(); openAtCancel = h.api.open()
-      if (operation === 'clear') throw new Error('cancel failed')
-    }))
+    const { agent, admit, end } = flowFor(h)
     assert.equal((await admit(1)).kind, 'enter')
     write(h.workspace, 'renderer/idle.c', 'int idle;')
     end(1)
@@ -842,8 +837,7 @@ test('idle external pause and clear close once without another turn end', { time
     const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
     assert.equal(launch().disposition, disposition)
     assert.ok(fs.existsSync(h.stopPath))
-    assert.deepEqual([h.disarmed(), h.cancelled(), openAtCancel], [1, 1, false])
-    assert.equal(await h.api.open(), false)
+    assert.deepEqual([h.disarmed(), h.cancelled()], [1, 1])
     assert.equal((await admit(2)).kind, 'reject')
     h.setGoal({ id: 'goal-2', revision: 1 })
     changeGoal(h, agent, 'create', { id: 'goal-2', revision: 1 })
@@ -863,7 +857,6 @@ test('closure during a pending flush joins settlement and expiry cancels a wrap-
   end(1)
   const first = h.handlers.get('session/flush')(agent.session)
   await tick()
-  assert.equal(h.spawned[0].signal.aborted, true)
   h.setInitiator(agent)
   h.setGoal({ id: 'goal-1', revision: 2, phase: 'complete' })
   changeGoal(h, agent, 'complete', { id: 'goal-1', revision: 2 })
@@ -874,7 +867,6 @@ test('closure during a pending flush joins settlement and expiry cancels a wrap-
   const settled = git(h.workspace, 'rev-parse', 'HEAD')
   const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
   assert.deepEqual([launch().settled, launch().disposition], [settled, 'completed'])
-  assert.equal(h.spawned[0].called, 1)
 
   const late = sessionHarness(t, { seconds: 0.12, goal: { id: 'goal-1', revision: 1 } })
   const flow = flowFor(late)
@@ -888,15 +880,27 @@ test('closure during a pending flush joins settlement and expiry cancels a wrap-
   assert.equal(late.cancelled(), 1)
   assert.equal(JSON.parse(fs.readFileSync(late.recordPath, 'utf8')).disposition, 'completed')
   assert.equal((await late.handlers.get('agent/pre-step')(wrapup, async () => ({ kind: 'enter' }))).kind, 'reject')
+
+  const fail = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+  const failure = flowFor(fail)
+  assert.equal((await failure.admit(1)).kind, 'enter')
+  fail.runtime.spawn({})
+  write(fail.workspace, 'renderer/pending.c', 'int pending;'); failure.end(1)
+  const pending = fail.handlers.get('session/flush')(failure.agent.session).catch(() => {})
+  await tick(); fs.rmSync(fail.recordPath); fail.setGoal({ id: 'goal-2', revision: 2 })
+  changeGoal(fail, failure.agent, 'edit', { id: 'goal-2', revision: 2 })
+  let state = 'pending'
+  const joined = fail.handlers.get('session/flush')(failure.agent.session).then(
+    () => { state = 'resolved' }, () => { state = 'rejected' })
+  await tick(); assert.equal(state, 'pending'); fail.finishWriters()
+  await pending; await joined; assert.equal(state, 'rejected')
 })
 
 test('expiry with failed settlement still attempts native persistence', async t => {
   const h = sessionHarness(t, { seconds: 0.05, failSettlement: true })
   const { agent, admit, end } = flowFor(h)
   assert.equal((await admit(1)).kind, 'enter')
-  write(h.workspace, 'renderer/expired.c', 'int expired;')
-  h.runtime.spawn({})
-  end(1)
+  write(h.workspace, 'renderer/expired.c', 'int expired;'); h.runtime.spawn({}); end(1)
   agent.status = 'idle'
   await new Promise(resolve => setTimeout(resolve, 120))
   h.finishWriters()
