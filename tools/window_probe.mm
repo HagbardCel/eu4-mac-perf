@@ -39,7 +39,41 @@ static NSDictionary *window_record(NSDictionary *window) {
     return record;
 }
 
+static int emit_displays(void) {
+    @autoreleasepool {
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess) return 2;
+    CGDirectDisplayID ids[64];
+    if (count > 64) count = 64;
+    if (CGGetActiveDisplayList(count, ids, &count) != kCGErrorSuccess) return 2;
+    NSMutableArray *displays = [NSMutableArray array];
+    for (uint32_t index = 0; index < count; index++) {
+        CGRect bounds = CGDisplayBounds(ids[index]);
+        size_t pixel_width = CGDisplayPixelsWide(ids[index]);
+        size_t pixel_height = CGDisplayPixelsHigh(ids[index]);
+        [displays addObject:@{
+            @"display_id": @(ids[index]),
+            @"main": @(CGDisplayIsMain(ids[index]) != 0),
+            @"origin_x": @(bounds.origin.x), @"origin_y": @(bounds.origin.y),
+            @"width": @(bounds.size.width), @"height": @(bounds.size.height),
+            @"pixel_width": @(pixel_width), @"pixel_height": @(pixel_height),
+            @"hidpi": @(pixel_width != 0 && bounds.size.width != 0 &&
+                        pixel_width != bounds.size.width),
+        }];
+    }
+    NSDictionary *payload = @{@"main_display_id": @(CGMainDisplayID()),
+                             @"displays": displays};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+    if (data == nil || fwrite(data.bytes, 1, data.length, stdout) != data.length ||
+        fputc('\n', stdout) == EOF) return 3;
+    return 0;
+    }
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "displays") == 0) {
+        return emit_displays();
+    }
     @autoreleasepool {
         int pid = -1;
         double wx = 0, wy = 0, ww = 0, wh = 0;

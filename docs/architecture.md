@@ -120,7 +120,7 @@ live equivalence.
 | Incremental seed admission and runtime allocation lifecycle | `renderer/gl/backend.c`, `renderer/metal/backend.mm`, `eu4_workload_admit_seed`/`eu4_workload_admit_texture` in `renderer/workload.mm` |
 | Context, submission and readback     | `renderer/adapter_*.mm` |
 | Live execution configurations, replacement tables and patching | `renderer/live/` |
-| Live process ownership, settings, display isolation and shared host lease identity | `tools/original_process.py` (with the operator-pinned `automation/gfx_display.py` procedure); shared lease identity remains required while any independent launch path can own the installation |
+| Live process ownership, settings, display isolation and shared host lease identity | `tools/original_process.py` and `tools/live_session.py`; shared lease identity remains required while any independent launch path can own the installation |
 | Autonomous session, continuation and tool dispatch | DSH runtime; `dsh/` supplies only the bound session and CLI mappings |
 | Observation comparison               | `tools/compare.py`, `validation/function_compare.py` |
 | Faithful OpenGL execution            | `renderer/gl/`       |

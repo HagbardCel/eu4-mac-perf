@@ -433,20 +433,20 @@ class TraceRequestTests(unittest.TestCase):
         lib.write_bytes(b"library")
         records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
                    for name, path in (("exe", exe), ("lib", lib))}
-        operator, target, primary, alternate, display, lease, automation = (
+        operator, target, primary, alternate, display, lease, mocks = (
             support.operator_fixture(root, records["exe"], records["lib"]))
-        return root, exe, operator, target, primary, alternate, display, automation
+        return root, exe, operator, target, primary, alternate, display, mocks
 
     def test_the_envelope_refuses_before_any_launch(self):
         def expect(name, prepare, message):
-            root, _exe, operator, target, _primary, alternate, display, automation = (
+            root, _exe, operator, target, _primary, alternate, display, mocks = (
                 self.envelope())
             evidence = support.scratch(self, prefix="trace-evidence-",
                                        base=support.REPO_ROOT / ".build").resolve()
             (evidence / "research").mkdir()
-            lease = automation.launch_lease.acquire.return_value
-            prepare(automation, display, lease)
-            with (mock.patch.dict(sys.modules, {"automation": automation}),
+            lease = mocks.lease.acquire.return_value
+            prepare(mocks, display, lease)
+            with (support.patch_live(mocks),
                   mock.patch.object(trace.original_process, "TARGET", target),
                   mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
                   mock.patch.object(trace.original_process, "_library_uuid", return_value="U"),
@@ -457,22 +457,22 @@ class TraceRequestTests(unittest.TestCase):
                     self.observe(operator)
             self.assertEqual(list((evidence / "research").iterdir()), [])
 
-        def main_display(_automation, display, _lease):
+        def main_display(_mocks, display, _lease):
             display.find_display.return_value = SimpleNamespace(main=True, hidpi=False,
                 width=1920, height=1200, pixel_width=1920, pixel_height=1200,
                 name="Primary", display_id=1, origin_x=0, origin_y=0)
 
         expect("background display", main_display, "background display")
-        expect("lease occupied", lambda automation, _display, _lease:
-               automation.launch_lease.acquire.configure_mock(
-                   side_effect=RuntimeError("lease occupied")), "lease occupied")
-        expect("manual game", lambda _automation, _display, lease:
+        expect("lease occupied", lambda mocks, _display, _lease:
+               mocks.lease.acquire.configure_mock(
+                   side_effect=trace.live_session.SessionError("lease occupied")), "lease occupied")
+        expect("manual game", lambda _mocks, _display, lease:
                lease.check_manual_game.configure_mock(
-                   side_effect=RuntimeError("manual game detected")), "manual game detected")
-        expect("display failure", lambda _automation, display, _lease:
+                   side_effect=trace.live_session.SessionError("manual game detected")), "manual game detected")
+        expect("display failure", lambda _mocks, display, _lease:
                display.find_display.configure_mock(
-                   side_effect=RuntimeError("display procedure failed")),
-               "display procedure failed")
+                   side_effect=trace.live_session.SessionError("display probe failed")),
+               "display probe failed")
         with mock.patch.object(trace.artifacts, "retained_root",
                                side_effect=trace.artifacts.Refused("retained root refused")):
             with self.assertRaisesRegex(trace.TraceError, "retained root refused"):
@@ -594,7 +594,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
-    display/lease procedure. Request construction, artifact admission, the
+    display/lease envelope. Request construction, artifact admission, the
     process owner, the lifecycle and restoration receipts, retention and
     admission are the maintained implementation.
     """
@@ -607,7 +607,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
     lib.write_bytes(b"library")
     records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
                for name, path in (("exe", exe), ("lib", lib))}
-    operator, target, _primary, alternate, display, lease, automation = (
+    operator, target, _primary, alternate, display, lease, mocks = (
         support.operator_fixture(root, records["exe"], records["lib"]))
     (evidence / "target.json").write_bytes(target.read_bytes())
     if operator_patch:
@@ -661,7 +661,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             raise TimeoutError("test LLDB timeout")
         return subprocess.CompletedProcess(command, lldb_returncode, "", "")
 
-    with (mock.patch.dict(sys.modules, {"automation": automation}),
+    with (support.patch_live(mocks),
           mock.patch.object(trace.original_process, "TARGET", target),
           mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
           mock.patch.object(trace.original_process, "_library_uuid",
@@ -1151,7 +1151,7 @@ class ProducerVerifierTests(unittest.TestCase):
                             trace.capture, "prepared_association", side_effect=error))
                         if restore_failure:
                             stack.enter_context(mock.patch.object(
-                                trace.live_session, "sha256_file", return_value="0" * 64))
+                                trace.live_session, "_restored_settings", return_value=False))
                             result = produce(self, mode="metal-live", evidence=evidence,
                                              prepared_association=association)
                         else:

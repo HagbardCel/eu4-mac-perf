@@ -8,6 +8,7 @@ EU4_GL_HOST / EU4_METAL_HOST are respected.
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import signal
@@ -710,24 +711,34 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
     display.prepare_windowed_settings.return_value = dict(
         path=str(primary), original_sha256=sha256_bytes(b"settings"))
     display.restore_settings.return_value = {"restored": True}
-    display.DisplayError = RuntimeError
     lease = mock.MagicMock()
     lease.__enter__.return_value = lease
     lease.child_fds.return_value = (1,)
-    automation = SimpleNamespace(
-        gfx_display=display,
-        campaign_guard=SimpleNamespace(CampaignRefusal=RuntimeError),
-        launch_lease=SimpleNamespace(acquire=mock.Mock(return_value=lease),
-                                     LeaseError=RuntimeError))
+    mocks = SimpleNamespace(display=display,
+                            lease=SimpleNamespace(acquire=mock.Mock(return_value=lease)))
     workspace = Path(scratch_dir) / "candidate"
     workspace.mkdir(parents=True, exist_ok=True)
     operator = dict(
-        procedure=str(scratch_dir), deadline=time.time() + 100, limit=30,
-        workspace=str(workspace),
+        deadline=time.time() + 100, limit=30, workspace=str(workspace),
         files=dict(exe=exe, library=lib, placement=lib, isolate=lib, window_probe=lib))
     if mode is not None:
         operator["mode"] = mode
-    return operator, target, primary, alternate, display, lease, automation
+    return operator, target, primary, alternate, display, lease, mocks
+
+
+@contextmanager
+def patch_live(mocks):
+    """Patch the maintained launch envelope with the shared display and lease fixture."""
+    from unittest import mock
+    from tools import live_session
+    display, lease = mocks.display, mocks.lease
+    with mock.patch.multiple(live_session,
+            find_display=display.find_display,
+            launch_environment=display.launch_environment,
+            prepare_windowed_settings=display.prepare_windowed_settings,
+            restore_settings=display.restore_settings,
+            acquire=lease.acquire):
+        yield
 
 
 def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",

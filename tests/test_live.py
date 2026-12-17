@@ -3,6 +3,7 @@ traps, semantic stop dispositions, process-owner settlement, and cold verify."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from contextlib import contextmanager
@@ -11,11 +12,12 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import unittest
 from unittest import mock
 
 from tests import support
-from tools import candidate as artifacts, capture, original_process
+from tools import candidate as artifacts, capture, live_session, original_process
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file
 
 HOST_CONTROLS = ("adapter_and_fallback_lifecycle", "init_abi_witness_and_state_refusals",
@@ -62,9 +64,8 @@ def _update_json(path, **fields):
 
 
 @contextmanager
-def _acquire_context(scratch, evidence, target, automation, runner=_fake_metal_runner):
-    with (mock.patch.object(sys, "path", sys.path.copy()),
-          mock.patch.dict(sys.modules, {"automation": automation}),
+def _acquire_context(scratch, evidence, target, mocks, runner=_fake_metal_runner):
+    with (support.patch_live(mocks),
           mock.patch.object(capture, "TARGET_PATH", target),
           mock.patch.object(artifacts, "evidence_root", return_value=evidence),
           mock.patch.object(original_process, "TARGET", target),
@@ -348,7 +349,7 @@ class LiveMetalTests(unittest.TestCase):
         with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
             capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
         capture.prepare(gl_dir, executable=exe, library=lib, mode=4)
-        operator, target_file, _pri, _alt, _disp, lease, automation = (
+        operator, target_file, _pri, _alt, _disp, lease, mocks = (
             support.operator_fixture(scratch, req["executable"], req["library"]))
         with self.assertRaisesRegex(original_process.LaunchError, "executable identity changed"):
             original_process.run_metal_live(
@@ -361,7 +362,7 @@ class LiveMetalTests(unittest.TestCase):
                 display_env={"EU4_DISPLAY_MODE": "background"})
 
         (scratch / "research").mkdir()
-        with _acquire_context(scratch, scratch, target_file, automation) as runner:
+        with _acquire_context(scratch, scratch, target_file, mocks) as runner:
             with self.assertRaisesRegex(capture.CaptureError, "does not authorize metal-live"):
                 capture._acquire(req_dir, operator)
             lease.__enter__.assert_not_called()
@@ -422,7 +423,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         output.write_bytes(b"candidate-a")
         request_dir = scratch / "req-a"
         request = capture.prepare(request_dir, executable=exe, library=output, metal=True)
-        operator, target_file, _primary, _alternate, _display, _lease, automation = (
+        operator, target_file, _primary, _alternate, _display, _lease, mocks = (
             support.operator_fixture(scratch, request["executable"],
                                      {"path": str(gl), "sha256": sha256_file(gl)}))
         operator.update(modes=["gl", "metal-live"],
@@ -437,7 +438,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                 indent=2, sort_keys=True) + "\n")
             return directory
 
-        with _acquire_context(scratch, scratch, target_file, automation) as runner:
+        with _acquire_context(scratch, scratch, target_file, mocks) as runner:
             first = capture._acquire(request_dir, operator)
             raw_a = Path(first["acquisition"])
             snapshot_a = raw_a.parent / "artifacts/libeu4-metal-live.dylib"
@@ -686,10 +687,10 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             mutate(mutation)
             with self.assertRaises(capture.CaptureError):
                 capture._association_closure(mutation, sha256_file(mutation / "association.json"))
-        operator, target_file, _pri, _alt, _disp, _lease, automation = (
+        operator, target_file, _pri, _alt, _disp, _lease, mocks = (
             support.operator_fixture(scratch, prepared["executable"], prepared["library"]))
         operator.update(modes=["metal-live"], candidate=binding)
-        with _acquire_context(scratch, evidence, target_file, automation):
+        with _acquire_context(scratch, evidence, target_file, mocks):
             result = capture._acquire(request_dir, operator)
         raw = Path(result["acquisition"])
         root = raw.parent
@@ -811,6 +812,190 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                                   sha256_bytes(effective_bytes), problems)
         self.assertTrue(any("outside the acquisition artifacts" in problem
                             for problem in problems))
+
+
+class LiveLaunchEnvelopeTests(unittest.TestCase):
+    """Host lease, display and settings contract without an external procedure."""
+
+    def _hold(self, path, mode):
+        code = ("import fcntl, os, sys, time; "
+                "f = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); "
+                "fcntl.flock(f, getattr(fcntl, 'LOCK_' + sys.argv[2])); "
+                "print('held', flush=True); time.sleep(60)")
+        process = subprocess.Popen([sys.executable, "-c", code, str(path), mode],
+                                   stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (process.kill(), process.wait(timeout=5), process.stdout.close()))
+        self.assertEqual(process.stdout.readline().strip(), "held")
+        return process
+
+    def _lock(self, path, mode):
+        code = ("import fcntl, os, sys; "
+                "f = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); "
+                "fcntl.flock(f, getattr(fcntl, 'LOCK_' + sys.argv[2]) | fcntl.LOCK_NB)")
+        return subprocess.run([sys.executable, "-c", code, str(path), mode],
+                              timeout=5, stderr=subprocess.DEVNULL).returncode == 0
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS process enumeration")
+    def test_process_enumeration_identifies_the_current_python(self):
+        entries = dict(live_session._process_executables())
+        self.assertIn(os.getpid(), entries)
+        self.assertIn(os.getpid(), live_session.manual_game_pids(Path(entries[os.getpid()])))
+
+    def test_lease_mutual_exclusion_manual_game_and_inherited_descriptors(self):
+        root = support.scratch(self, prefix="lease-").resolve()
+        exe = root / "eu4"
+        exe.write_bytes(b"exe")
+        lease_dir, marker = root / "lease", root / "state/native-window.json"
+        with (mock.patch.object(live_session, "DEFAULT_LEASE_DIR", lease_dir),
+              mock.patch.object(live_session, "marker_path", return_value=marker)):
+            path = live_session.lease_path(exe)
+            identity = live_session.lease_identity(exe)
+            key = f"{identity['device']}-{identity['inode']}-{identity['path']}"
+            self.assertEqual(path.name, "eu4-eu4-" + hashlib.sha256(key.encode()).hexdigest()[:24]
+                             + ".lease")
+            old = self._hold(path, "EX")
+            with self.assertRaisesRegex(live_session.SessionError, "busy"):
+                live_session.acquire(exe, check_manual=False)
+            old.kill(); old.wait(timeout=5)
+            with live_session.acquire(exe, check_manual=False) as lease:
+                self.assertFalse(self._lock(path, "EX"))
+                self.assertFalse(self._lock(marker.with_suffix(".lock"), "EX"))
+                child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                         pass_fds=lease.child_fds())
+                self.addCleanup(lambda: (child.kill(), child.wait(timeout=5)))
+                lease.release()
+                with self.assertRaisesRegex(live_session.SessionError, "busy"):
+                    live_session.acquire(exe, check_manual=False)
+                child.kill(); child.wait(timeout=5)
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text("{}")
+            with self.assertRaisesRegex(live_session.SessionError, "offline window"):
+                live_session.acquire(exe, check_manual=False)
+            marker.unlink()
+            for legacy in (marker.with_name("active-campaign.json"),
+                           lease_dir / "active-campaign.json"):
+                legacy.write_text("{}")
+                with self.assertRaisesRegex(live_session.SessionError, "offline window"):
+                    live_session.acquire(exe, check_manual=False)
+                legacy.unlink()
+            offline = self._hold(marker.with_suffix(".lock"), "EX")
+            with self.assertRaisesRegex(live_session.SessionError, "offline window"):
+                live_session.acquire(exe, check_manual=False)
+            offline.kill(); offline.wait(timeout=5)
+            with mock.patch.object(live_session, "_process_executables",
+                                   return_value=[(4242, str(exe))]):
+                with self.assertRaisesRegex(live_session.SessionError, "manual"):
+                    live_session.acquire(exe)
+            with live_session.acquire(exe, check_manual=False) as lease:
+                self.assertEqual(len(lease.child_fds()), 2)
+
+    def test_display_selection_and_windowed_settings_restoration(self):
+        root = support.scratch(self, prefix="display-").resolve()
+        records = [{"display_id": 7, "main": False, "hidpi": False, "origin_x": 1728,
+                    "origin_y": 0, "width": 1920, "height": 1200,
+                    "pixel_width": 1920, "pixel_height": 1200}]
+        probe = root / "probe"
+        with (mock.patch.object(live_session, "_identifiers", return_value=[
+                {"deviceType": "VirtualScreen", "name": "EU4 Test", "displayID": "7"},
+                {"deviceType": "Display", "name": "Built-in", "displayID": "1"}]),
+              mock.patch.object(live_session, "_displays", return_value=records)):
+            display = live_session.find_display(probe)
+            environment = live_session.launch_environment(display)
+            self.assertEqual(environment["SDL_VIDEO_WINDOW_POS"], "1755,27")
+            self.assertEqual(environment["EU4_DISPLAY_ID"], "7")
+            self.assertEqual(environment["EU4_DISPLAY_WINDOW_SIZE"], "1728x1117")
+        with mock.patch.object(live_session, "_identifiers", return_value=[]):
+            self.assertIsNone(live_session.find_display(probe))
+        with self.assertRaisesRegex(live_session.SessionError, "window_too_large"):
+            live_session.launch_environment(
+                live_session.Display(1, "x", 0, 0, 100, 100, 100, 100, False, False))
+
+        user = root / "Europa Universalis IV"
+        user.mkdir()
+        settings = user / "settings.txt"
+        original = (b"graphics={\n    fullScreen=yes\n    size={\n        x=0\n"
+                    b"        y=0\n    }\n}\nlanguage=english\n")
+        settings.write_bytes(original)
+        record = live_session.prepare_windowed_settings(user, run_dir=root / "run")
+        self.assertTrue(record["changed"])
+        self.assertEqual((root / "run/display/settings.txt.original").read_bytes(), original)
+        self.assertIn(b"fullScreen=no", settings.read_bytes())
+        settings.write_bytes(settings.read_bytes().replace(b"language=english", b"language=german"))
+        restored = live_session.restore_settings(record)
+        self.assertEqual(restored["reason"], "controlled_fields_restored")
+        self.assertTrue(restored["preserved_unrelated_changes"])
+        self.assertIn(b"fullScreen=yes", settings.read_bytes())
+        self.assertIn(b"language=german", settings.read_bytes())
+        settings.write_bytes(b"graphics={\n    fullScreen=no\n    size={\n        x=1280\n"
+                             b"        y=720\n    }\n}\n")
+        conflict = live_session.restore_settings(record)
+        self.assertEqual((conflict["restored"], conflict["conflict"]), (False, True))
+        self.assertIn(b"x=1280", settings.read_bytes())
+        self.assertTrue(Path(record["backup"]).is_file())
+        record = live_session.prepare_windowed_settings(user, run_dir=root / "run2")
+        Path(record["backup"]).write_bytes(b"tampered")
+        with self.assertRaisesRegex(live_session.SessionError, "settings_backup_corrupt"):
+            live_session.restore_settings(record)
+        missing = root / "missing"
+        missing.mkdir()
+        with self.assertRaisesRegex(live_session.SessionError, "settings_missing"):
+            live_session.prepare_windowed_settings(missing, run_dir=root / "run")
+        already = (b"graphics={\n    fullScreen=no\n    size={\n        x=1728\n"
+                   b"        y=1117\n    }\n}\nlanguage=english\n")
+        settings.write_bytes(already)
+        record = live_session.prepare_windowed_settings(user, run_dir=root / "run3")
+        self.assertFalse(record["changed"])
+        self.assertEqual(settings.read_bytes(), already)
+        self.assertFalse((root / "run3").exists())
+        malformed = b"graphics={\n    fullScreen=yes\n}\n"
+        settings.write_bytes(malformed)
+        with self.assertRaisesRegex(live_session.SessionError, "settings_malformed"):
+            live_session.prepare_windowed_settings(user, run_dir=root / "run4")
+        self.assertEqual(settings.read_bytes(), malformed)
+
+    def test_bounded_preserves_controlled_restoration_through_envelope(self):
+        root = support.scratch(self, prefix="bounded-settings-").resolve()
+        gog = root / "GOG"
+        gog.mkdir()
+        alternate = gog / "settings.txt"
+        alternate.write_bytes(b"gog-original")
+        user = root / "Europa Universalis IV"
+        user.mkdir()
+        settings = user / "settings.txt"
+        settings.write_bytes(b"graphics={\n    fullScreen=yes\n    size={\n        x=0\n"
+                             b"        y=0\n    }\n}\nlanguage=english\n")
+        exe, lib, place, iso, probe = (root / n for n in ("eu4", "lib", "place", "iso", "probe"))
+        for path in (exe, lib, place, iso, probe):
+            path.write_bytes(path.name.encode())
+        files = {key: [str(path), sha256_file(path)] for key, path in dict(
+            exe=exe, library=lib, placement=place, isolate=iso, window_probe=probe).items()}
+        (root / "candidate").mkdir()
+        binding = {"deadline": time.time() + 100, "limit": 30,
+                   "workspace": str(root / "candidate"), "files": files}
+        lease = mock.MagicMock()
+        lease.__enter__.return_value = lease
+        lease.child_fds.return_value = (1, 2)
+        display = live_session.Display(7, "EU4 Test", 1728, 0, 1920, 1200, 1920, 1200, False, False)
+        prepared = {"display": {"placement_library_sha256": files["placement"][1],
+                                "isolation_library_sha256": files["isolate"][1],
+                                "window_probe_sha256": files["window_probe"][1]}}
+        with (mock.patch.object(live_session, "DEFAULT_LEASE_DIR", root / "lease"),
+              mock.patch.object(live_session, "marker_path",
+                                return_value=root / "state/native-window.json"),
+              mock.patch.object(live_session, "_process_executables", return_value=[]),
+              mock.patch.object(live_session, "find_display", return_value=display),
+              mock.patch.object(live_session, "acquire", return_value=lease),
+              mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
+              mock.patch.object(original_process, "prepare", return_value=prepared)):
+            with live_session.bounded(binding, root=root / "run", terminated=lambda: True):
+                settings.write_bytes(settings.read_bytes().replace(
+                    b"language=english", b"language=german"))
+            restoration = json.loads((root / "run/display-restoration.json").read_text())
+            self.assertTrue(restoration["restored"])
+            self.assertEqual(restoration["primary"]["reason"], "controlled_fields_restored")
+            self.assertIn(b"language=german", settings.read_bytes())
+            self.assertIn(b"fullScreen=yes", settings.read_bytes())
+            self.assertEqual(alternate.read_bytes(), b"gog-original")
 
 
 if __name__ == "__main__":

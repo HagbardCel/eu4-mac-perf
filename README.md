@@ -90,8 +90,8 @@ execution. `stage` requires verified original provenance and writes separate
 candidate input, validator references and an import record marked
 `verified: false`.
 
-An authentic launch uses the authorized session configuration and the qualified
-BetterDisplay background procedure; routine launches within that session are
+An authentic launch uses the authorized session configuration and the maintained
+BetterDisplay background isolation; routine launches within that session are
 pre-authorized ([AGENTS.md](AGENTS.md#12-agent-integration-and-autonomy)). [Evidence and staging](docs/evidence.md#raw-acquisition-artifacts)
 and [demonstrated acquisition scope](docs/status.md#continuous-rendering-acquisition).
 
@@ -164,8 +164,8 @@ Ghidra emulation; that is not part of routine retrieval.
 Continuous autonomous Metal migration runs through native DSH: provision once
 with `./dsh/provision.sh`, then start one bounded session over a clean linked
 worktree and an approved validator checkout. The canonical live-enabled
-invocation, including the pinned executable, observer, display procedure and
-evolving candidate bindings, is in
+invocation, including the pinned executable, observer and evolving candidate
+bindings, is in
 [dsh/README.md](dsh/README.md#canonical-live-enabled-session).
 
 The minimal invocation below is **offline-only** because it provides no live

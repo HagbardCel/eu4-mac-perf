@@ -565,7 +565,7 @@ If BetterDisplay isolation cannot be established or maintained, refuse or termin
 
 These requirements are automatic operational constraints on every live experiment. They are not reasons to request individual operator approval when a launch satisfies the established session contract.
 
-Live capture runs inside an operator-authorized bounded session: the operator-bound configuration supplies the pinned executable, approved libraries, display procedure, permitted scope, per-experiment duration, remaining session deadline and admitted output location; the agent supplies scientific selectors. The pinned external procedure is `automation/gfx_display.py` at historical revision `23e8b99c79231fe5b9de7844d152edcbfd51bc9a`; it is an operator-side dependency (or extracted minimal maintained behaviour), not part of the maintained build.
+Live capture runs inside an operator-authorized bounded session: the operator-bound configuration supplies the pinned executable, approved libraries, permitted scope, per-experiment duration, remaining session deadline and admitted output location; the agent supplies scientific selectors. The maintained launch envelope in `tools/live_session.py` owns the host-wide installation lease, legacy lease path and offline-window markers, BetterDisplay display selection, focus/placement constraints and windowed settings restoration without an external procedure checkout.
 
 ## 15. Completion requirements
 

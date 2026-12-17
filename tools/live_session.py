@@ -10,13 +10,28 @@ stays with its existing owner.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import ctypes
+from dataclasses import dataclass
+import errno
+import fcntl
 import json
+import os
 from pathlib import Path
+import pwd
+import re
+import shutil
+import subprocess
 import sys
 import time
 
 from tools import original_process
-from tools.evidence import sha256_file
+from tools.evidence import sha256_bytes
+
+DEFAULT_LEASE_DIR = Path("/tmp") / f"eu4-mac-perf-launch-lease-{os.getuid()}"
+DEFAULT_DISPLAY = "EU4 Test"
+QUALIFIED_DISPLAY = (1920, 1200)
+DEFAULT_WINDOW = (1728, 1117)
+DEFAULT_MARGIN = 27
 
 
 class SessionError(RuntimeError):
@@ -59,65 +74,520 @@ def close_to(deadline: float, limit: float, reserve: float) -> bool:
     return budget(deadline, limit)[0] < reserve
 
 
+# ---------------------------------------------------------------------------
+# Host-wide installation lease and offline-window admission
+# ---------------------------------------------------------------------------
+
+def marker_path() -> Path:
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    return home / ".local/state/eu4-mac-perf/native-window.json"
+
+
+def legacy_markers() -> tuple[Path, Path]:
+    return (marker_path().with_name("active-campaign.json"),
+            DEFAULT_LEASE_DIR / "active-campaign.json")
+
+
+def require_live_campaign() -> None:
+    if marker_path().exists() or any(path.exists() for path in legacy_markers()):
+        raise SessionError("live_capture_disabled: an offline window owns the host")
+
+
+def lease_identity(executable: Path | str) -> dict:
+    path = Path(executable).expanduser().resolve(strict=False)
+    try:
+        status = path.stat()
+        device, inode = status.st_dev, status.st_ino
+    except OSError:
+        device, inode = 0, 0
+    return {"path": str(path), "device": int(device), "inode": int(inode)}
+
+
+def lease_path(executable: Path | str) -> Path:
+    directory = DEFAULT_LEASE_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        directory.chmod(0o700)
+    except OSError:
+        pass
+    identity = lease_identity(executable)
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(identity["path"]).name)
+    key = f"{identity['device']}-{identity['inode']}-{identity['path']}"
+    return directory / f"eu4-{safe or 'game'}-{sha256_bytes(key.encode())[:24]}.lease"
+
+
+def _process_executables() -> list[tuple[int, str]]:
+    if sys.platform != "darwin":
+        return []
+    libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+    libproc.proc_listpids.argtypes = [ctypes.c_uint32, ctypes.c_uint32,
+                                      ctypes.c_void_p, ctypes.c_int]
+    libproc.proc_listpids.restype = ctypes.c_int
+    libproc.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    libproc.proc_pidpath.restype = ctypes.c_int
+    buffer = (ctypes.c_int * 8192)()
+    used = libproc.proc_listpids(1, 0, buffer, ctypes.sizeof(buffer))
+    if used <= 0:
+        return []
+    found = []
+    for pid in list(buffer)[: used // ctypes.sizeof(ctypes.c_int)]:
+        if pid <= 0:
+            continue
+        path = ctypes.create_string_buffer(4096)
+        if libproc.proc_pidpath(pid, path, len(path)) > 0:
+            found.append((pid, path.value.decode(errors="replace")))
+    return found
+
+
+def manual_game_pids(executable: Path | str) -> list[int]:
+    wanted = str(Path(executable).expanduser().resolve(strict=False))
+    return [pid for pid, path in _process_executables()
+            if str(Path(path).resolve(strict=False)) == wanted]
+
+
+class Lease:
+    """One acquired host-wide lease with inherited installation and window descriptors."""
+
+    def __init__(self, executable: Path | str, fd: int, live_fd: int):
+        self.executable = Path(executable).expanduser().resolve(strict=False)
+        self._fd: int | None = fd
+        self._live_fd: int | None = live_fd
+
+    def child_fds(self) -> tuple[int, ...]:
+        if self._fd is None or self._live_fd is None:
+            raise SessionError("released: lease descriptor is closed")
+        return self._fd, self._live_fd
+
+    def check_manual_game(self) -> None:
+        pids = manual_game_pids(self.executable)
+        if pids:
+            raise SessionError(
+                "manual: an EU4 process is already running (pid "
+                + ", ".join(map(str, pids)) + ")")
+
+    def release(self) -> None:
+        descriptors, self._fd, self._live_fd = (self._fd, self._live_fd), None, None
+        # Never unlock: the child inherited the same open file descriptions.
+        for descriptor in descriptors:
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+
+    def __enter__(self) -> "Lease":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.release()
+
+
+def acquire(executable: Path | str, *, check_manual: bool = True) -> Lease:
+    """Acquire the host-wide installation lease and shared native-window lock."""
+    require_live_campaign()
+    path = lease_path(executable)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        os.close(fd)
+        if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+            raise SessionError("busy: another launcher holds the EU4 lease") from exc
+        raise SessionError(f"unavailable: {exc}") from exc
+    live_fd = None
+    try:
+        host_lock = marker_path().with_suffix(".lock")
+        host_lock.parent.mkdir(parents=True, exist_ok=True)
+        live_fd = os.open(host_lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(live_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise SessionError("live_capture_disabled: an offline window owns the host") from exc
+        require_live_campaign()
+        lease = Lease(executable, fd, live_fd)
+    except BaseException:
+        if live_fd is not None:
+            os.close(live_fd)
+        os.close(fd)
+        raise
+    try:
+        if check_manual:
+            lease.check_manual_game()
+    except BaseException:
+        lease.release()
+        raise
+    return lease
+
+
+# ---------------------------------------------------------------------------
+# Qualified virtual display and windowed settings
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Display:
+    display_id: int
+    name: str
+    origin_x: float
+    origin_y: float
+    width: float
+    height: float
+    pixel_width: int
+    pixel_height: int
+    hidpi: bool
+    main: bool
+
+
+def _run(command: list, timeout: float = 30) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run([str(item) for item in command], capture_output=True,
+                              text=True, check=False, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SessionError(f"display_probe_failed: {command[0]}: {exc}") from exc
+
+
+def _identifiers() -> list[dict]:
+    executable = shutil.which("betterdisplaycli")
+    if not executable:
+        raise SessionError(
+            "betterdisplay_missing: betterdisplaycli is not installed; "
+            "background EU4 mode needs BetterDisplay")
+    ran = _run([executable, "get", "-identifiers"])
+    output, error = (ran.stdout or "").strip(), (ran.stderr or "").strip()
+    if ran.returncode != 0 or "Failed." in output or "Failed." in error:
+        raise SessionError(
+            f"betterdisplay_failed: get -identifiers: {(error or output)[-600:]}")
+    try:
+        value = json.loads(output)
+    except json.JSONDecodeError:
+        try:
+            value = json.loads("[" + output + "]")
+        except json.JSONDecodeError as exc:
+            raise SessionError(f"betterdisplay_output: unreadable identifiers: {exc}") from exc
+    if isinstance(value, dict):
+        value = [value]
+    if not isinstance(value, list):
+        raise SessionError("betterdisplay_output: identifiers are not a list")
+    return [item for item in value if isinstance(item, dict)]
+
+
+def _displays(probe: Path) -> list[dict]:
+    ran = _run([probe, "displays"], 15)
+    if ran.returncode != 0:
+        raise SessionError(
+            f"probe_failed: displays exited {ran.returncode}: "
+            f"{(ran.stderr or '').strip()[-500:]}")
+    try:
+        value = json.loads(ran.stdout or "")
+    except json.JSONDecodeError as exc:
+        raise SessionError(f"probe_output: invalid JSON: {exc}") from exc
+    if not isinstance(value, dict):
+        raise SessionError("probe_output: probe did not return an object") from None
+    return [item for item in value.get("displays") or [] if isinstance(item, dict)]
+
+
+def find_display(probe: Path, name: str = DEFAULT_DISPLAY) -> Display | None:
+    wanted = name.strip().casefold()
+    identifier = next((item for item in _identifiers()
+                       if str(item.get("deviceType") or "").casefold() == "virtualscreen"
+                       and str(item.get("name") or "").strip().casefold() == wanted), None)
+    if identifier is None:
+        return None
+    try:
+        display_id = int(identifier.get("displayID"))
+    except (TypeError, ValueError):
+        return None
+    record = next((item for item in _displays(probe)
+                   if int(item.get("display_id") or 0) == display_id), None)
+    if record is None:
+        return None
+    return Display(
+        display_id=display_id, name=name,
+        origin_x=float(record.get("origin_x") or 0), origin_y=float(record.get("origin_y") or 0),
+        width=float(record.get("width") or 0), height=float(record.get("height") or 0),
+        pixel_width=int(record.get("pixel_width") or 0),
+        pixel_height=int(record.get("pixel_height") or 0),
+        hidpi=bool(record.get("hidpi")), main=bool(record.get("main")))
+
+
+def launch_environment(display: Display) -> dict:
+    width, height = DEFAULT_WINDOW
+    if (width + 2 * DEFAULT_MARGIN > display.width
+            or height + 28 + 2 * DEFAULT_MARGIN > display.height):
+        raise SessionError(
+            f"window_too_large: {width}x{height} does not fit "
+            f"{int(display.width)}x{int(display.height)}")
+    return {
+        "SDL_VIDEO_WINDOW_POS": f"{int(display.origin_x + DEFAULT_MARGIN)},"
+                                f"{int(display.origin_y + DEFAULT_MARGIN)}",
+        "EU4_DISPLAY_MODE": "background",
+        "EU4_DISPLAY_NAME": display.name,
+        "EU4_DISPLAY_ID": str(display.display_id),
+        "EU4_DISPLAY_WINDOW_SIZE": f"{width}x{height}",
+        "EU4_DISPLAY_MARGIN": str(DEFAULT_MARGIN),
+    }
+
+
+def _atomic_write(path: Path, payload: bytes) -> None:
+    temporary = path.with_name(path.name + ".harness-tmp")
+    with temporary.open("wb") as handle:
+        handle.write(payload)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+    try:
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except OSError:
+        pass
+
+
+_CONTROLLED = ("fullScreen", "x", "y")
+
+
+def _graphics_fields(text: str) -> tuple[list[str], dict[str, tuple[int, str]]]:
+    """Locate the controlled fields within the graphics and size blocks."""
+    lines, fields = text.splitlines(keepends=True), {}
+    in_graphics = in_size = False
+    depth = size_outer = 0
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if re.match(r"^graphics\s*=\s*\{", stripped):
+            in_graphics = True
+            depth = stripped.count("{") - stripped.count("}")
+            continue
+        if not in_graphics:
+            continue
+        delta = stripped.count("{") - stripped.count("}")
+        if not in_size and re.match(r"^size\s*=\s*\{", stripped):
+            in_size, size_outer, depth = True, depth, depth + delta
+            continue
+        field = None
+        if in_size and re.match(r"^x\s*=", stripped):
+            field = "x"
+        elif in_size and re.match(r"^y\s*=", stripped):
+            field = "y"
+        elif not in_size and re.match(r"^fullScreen\s*=", stripped):
+            field = "fullScreen"
+        if field is not None:
+            if field in fields:
+                raise SessionError(f"settings_malformed: duplicate {field}")
+            fields[field] = (index, stripped)
+        depth += delta
+        if in_size and depth <= size_outer:
+            in_size = False
+        if depth <= 0:
+            in_graphics = False
+    return lines, fields
+
+
+def _graphics_values(text: str) -> dict[str, str]:
+    _, fields = _graphics_fields(text)
+    missing = [key for key in _CONTROLLED if key not in fields]
+    if missing:
+        raise SessionError("settings_malformed: missing " + ", ".join(missing))
+    return {key: fields[key][1].split("=", 1)[1].strip() for key in _CONTROLLED}
+
+
+def _windowed(width: int = DEFAULT_WINDOW[0], height: int = DEFAULT_WINDOW[1]) -> dict[str, str]:
+    return {"fullScreen": "no", "x": str(width), "y": str(height)}
+
+
+def _set_graphics_fields(text: str, values: dict[str, str]) -> str:
+    lines, fields = _graphics_fields(text)
+    if any(key not in fields for key in _CONTROLLED):
+        raise SessionError("settings_malformed: missing controlled graphics field")
+    for key in _CONTROLLED:
+        index, _ = fields[key]
+        body = lines[index].rstrip("\r\n")
+        lines[index] = re.sub(rf"^(\s*{re.escape(key)}\s*=\s*).*$",
+                              lambda match, key=key: match.group(1) + values[key], body) \
+            + lines[index][len(body):]
+    return "".join(lines)
+
+
+def _restored_settings(record: dict) -> bool:
+    """Independently verify actual settings bytes or controlled fields."""
+    path = Path(record["path"])
+    try:
+        current = path.read_bytes()
+    except OSError:
+        return False
+    if not record.get("changed"):
+        return sha256_bytes(current) == record.get("original_sha256")
+    backup = record.get("backup")
+    if not backup:
+        return False
+    try:
+        original = Path(backup).read_bytes()
+    except OSError:
+        return False
+    if sha256_bytes(original) != record.get("original_sha256"):
+        return False
+    if current == original:
+        return True
+    try:
+        return (_graphics_values(current.decode("utf-8", errors="surrogateescape"))
+                == _graphics_values(original.decode("utf-8", errors="surrogateescape")))
+    except (SessionError, UnicodeError):
+        return False
+
+
+def prepare_windowed_settings(user_data: Path | str, *, width: int = DEFAULT_WINDOW[0],
+                              height: int = DEFAULT_WINDOW[1],
+                              run_dir: Path | str | None = None) -> dict:
+    path = Path(user_data) / "settings.txt"
+    if not path.is_file():
+        raise SessionError(f"settings_missing: no settings.txt under {user_data}")
+    original = path.read_bytes()
+    text = original.decode("utf-8", errors="surrogateescape")
+    wanted = _windowed(width, height)
+    if _graphics_values(text) == wanted:
+        return {"changed": False, "path": str(path),
+                "original_sha256": sha256_bytes(original),
+                "settings_sha256": sha256_bytes(original)}
+    if run_dir is None:
+        raise SessionError(
+            "settings_backup_required: a session run directory is required to modify "
+            "the shared settings")
+    rewritten = _set_graphics_fields(text, wanted)
+    if _graphics_values(rewritten) != wanted:
+        raise SessionError("settings_malformed: controlled fields were not applied")
+    backup = Path(run_dir) / "display" / "settings.txt.original"
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write(backup, original)
+    _atomic_write(path, rewritten.encode("utf-8", errors="surrogateescape"))
+    try:
+        actual = path.read_bytes()
+        applied = _graphics_values(actual.decode("utf-8", errors="surrogateescape"))
+    except (OSError, SessionError, UnicodeError) as exc:
+        raise SessionError(f"settings_apply_failed: {exc}") from exc
+    if applied != wanted:
+        raise SessionError("settings_apply_failed: controlled fields were not applied")
+    return {"changed": True, "path": str(path), "backup": str(backup),
+            "original_sha256": sha256_bytes(original),
+            "settings_sha256": sha256_bytes(actual),
+            "windowed": {"width": width, "height": height}}
+
+
+def restore_settings(record: dict) -> dict:
+    """Restore and independently verify the controlled settings fields."""
+    path = Path(record["path"])
+    if not record.get("changed"):
+        restored = _restored_settings(record)
+        return {"restored": restored, "reason": "unchanged" if restored else "changed_since_preparation",
+                "path": str(path)}
+    backup = record.get("backup")
+    if not backup or not Path(backup).is_file():
+        raise SessionError(f"settings_backup_missing: cannot restore {path}")
+    original = Path(backup).read_bytes()
+    if sha256_bytes(original) != record.get("original_sha256"):
+        raise SessionError(f"settings_backup_corrupt: backup digest mismatch for {path}")
+    try:
+        current = path.read_bytes()
+    except OSError as exc:
+        raise SessionError(f"settings_unreadable: {exc}") from exc
+    if current == original:
+        return {"restored": _restored_settings(record), "reason": "already_original",
+                "path": str(path), "sha256": sha256_bytes(original)}
+    if sha256_bytes(current) != record.get("settings_sha256"):
+        try:
+            current_values = _graphics_values(current.decode("utf-8", errors="surrogateescape"))
+            original_values = _graphics_values(original.decode("utf-8", errors="surrogateescape"))
+        except (SessionError, UnicodeError):
+            current_values = original_values = None
+        if current_values is not None and current_values == original_values:
+            return {"restored": _restored_settings(record),
+                    "reason": "controlled_fields_already_original",
+                    "preserved_unrelated_changes": current != original,
+                    "path": str(path), "sha256": sha256_bytes(current),
+                    "original_sha256": sha256_bytes(original)}
+        windowed = record.get("windowed") or {}
+        intended = (_windowed(windowed.get("width"), windowed.get("height"))
+                    if isinstance(windowed.get("width"), int)
+                    and isinstance(windowed.get("height"), int) else None)
+        if intended is None or current_values != intended:
+            return {"restored": False, "conflict": True, "path": str(path),
+                    "backup": str(Path(backup)),
+                    "expected_sha256": record.get("settings_sha256"),
+                    "current_sha256": sha256_bytes(current),
+                    "original_sha256": sha256_bytes(original)}
+        merged = _set_graphics_fields(
+            current.decode("utf-8", errors="surrogateescape"), original_values)
+        _atomic_write(path, merged.encode("utf-8", errors="surrogateescape"))
+        actual = path.read_bytes()
+        return {"restored": _restored_settings(record),
+                "reason": "controlled_fields_restored",
+                "preserved_unrelated_changes": actual != original, "path": str(path),
+                "sha256": sha256_bytes(actual), "original_sha256": sha256_bytes(original)}
+    _atomic_write(path, original)
+    return {"restored": _restored_settings(record), "reason": "restored",
+            "path": str(path), "sha256": sha256_bytes(original)}
+
+
 @contextmanager
 def bounded(binding: dict, *, root: Path, terminated, cancelled=lambda: False):
     """Yield the verified launch request and display environment for one run."""
     deadline, limit = binding["deadline"], min(120, binding["limit"])
     paths = {key: Path(pair[0]) for key, pair in binding["files"].items()}
-    sys.path.insert(0, binding["procedure"])
-    from automation import campaign_guard, gfx_display, launch_lease
-
     session = {"deadline": deadline, "limit": limit, "root": Path(root),
                "restored": False, "terminated": terminated}
-    try:
-        with launch_lease.acquire(paths["exe"], output=root) as lease:
-            screen = gfx_display.find_display()
-            if not screen or screen.main or screen.hidpi or (
-                    screen.width, screen.height, screen.pixel_width,
-                    screen.pixel_height) != (1920, 1200, 1920, 1200):
-                raise SessionError("the qualified background display is unavailable")
-            environment = gfx_display.launch_environment(screen)
-            launch_request = original_process.prepare(
-                **{key: value for key, value in paths.items() if key != "library"},
-                window_pos=environment["SDL_VIDEO_WINDOW_POS"], display_name=screen.name,
-                display_id=str(screen.display_id), window_size="1728x1117", margin="27",
-                display_origin=f"{int(screen.origin_x)},{int(screen.origin_y)}",
-                display_size="1920x1200")
-            if any(launch_request["display"][f"{key}_sha256"] != binding["files"][role][1]
-                   for key, role in (("placement_library", "placement"),
-                                     ("isolation_library", "isolate"),
-                                     ("window_probe", "window_probe"))):
-                raise SessionError("the display launch identities differ from the operator binding")
-            lease.check_manual_game()
-            alternate = original_process.DEFAULT_SETTINGS
-            prior = alternate.read_bytes() if alternate.is_file() else None
-            if cancelled() or close_to(deadline, limit, 15):
-                raise SessionError("the bounded session closed before settings preparation")
-            user_data = alternate.parent.with_name("Europa Universalis IV")
-            settings = gfx_display.prepare_windowed_settings(user_data, run_dir=root)
-            launch_request["settings_path"] = settings["path"]
-            session.update(environment=environment, launch_request=launch_request,
-                           lease_fds=lease.child_fds(), settings=settings)
-            try:
-                yield session
-            finally:
-                safe = bool(terminated())
-                primary = secondary = {"restored": False,
-                                       "reason": "termination unestablished"}
-                if safe:
-                    try:
-                        primary = gfx_display.restore_settings(settings)
-                        primary["restored"] = sha256_file(
-                            Path(settings["path"])) == settings["original_sha256"]
-                    except (OSError, gfx_display.DisplayError) as error:
-                        primary = {"restored": False, "error": str(error)}
+    with acquire(paths["exe"]) as lease:
+        try:
+            probe_digest = sha256_bytes(paths["window_probe"].read_bytes())
+        except OSError as error:
+            raise SessionError(f"display probe identity unavailable: {error}") from error
+        if probe_digest != binding["files"]["window_probe"][1]:
+            raise SessionError("the display probe differs from the operator binding")
+        screen = find_display(paths["window_probe"])
+        if not screen or screen.main or screen.hidpi or (
+                screen.width, screen.height, screen.pixel_width,
+                screen.pixel_height) != (*QUALIFIED_DISPLAY, *QUALIFIED_DISPLAY):
+            raise SessionError("the qualified background display is unavailable")
+        environment = launch_environment(screen)
+        launch_request = original_process.prepare(
+            **{key: value for key, value in paths.items() if key != "library"},
+            window_pos=environment["SDL_VIDEO_WINDOW_POS"], display_name=screen.name,
+            display_id=str(screen.display_id),
+            window_size=f"{DEFAULT_WINDOW[0]}x{DEFAULT_WINDOW[1]}",
+            margin=str(DEFAULT_MARGIN),
+            display_origin=f"{int(screen.origin_x)},{int(screen.origin_y)}",
+            display_size=f"{QUALIFIED_DISPLAY[0]}x{QUALIFIED_DISPLAY[1]}")
+        if any(launch_request["display"][f"{key}_sha256"] != binding["files"][role][1]
+               for key, role in (("placement_library", "placement"),
+                                 ("isolation_library", "isolate"),
+                                 ("window_probe", "window_probe"))):
+            raise SessionError("the display launch identities differ from the operator binding")
+        lease.check_manual_game()
+        alternate = original_process.DEFAULT_SETTINGS
+        prior = alternate.read_bytes() if alternate.is_file() else None
+        if cancelled() or close_to(deadline, limit, 15):
+            raise SessionError("the bounded session closed before settings preparation")
+        user_data = alternate.parent.with_name("Europa Universalis IV")
+        settings = prepare_windowed_settings(user_data, run_dir=root)
+        launch_request["settings_path"] = settings["path"]
+        session.update(environment=environment, launch_request=launch_request,
+                       lease_fds=lease.child_fds(), settings=settings)
+        try:
+            yield session
+        finally:
+            safe = bool(terminated())
+            primary = secondary = {"restored": False, "reason": "termination unestablished"}
+            if safe:
+                try:
+                    primary = restore_settings(settings)
+                    primary["restored"] = _restored_settings(settings)
+                except (OSError, SessionError) as error:
+                    primary = {"restored": False, "error": str(error)}
+                try:
                     secondary = original_process._restore_settings(alternate, prior)
-                restored = bool(primary.get("restored") is True and
-                                secondary.get("restored") is True)
-                payload = json.dumps(dict(restored=restored, primary=primary,
-                                          alternate=secondary))
-                (Path(root) / "display-restoration.json").write_text(payload)
-                session.update(restored=restored, restoration=payload)
-    except (launch_lease.LeaseError, campaign_guard.CampaignRefusal,
-            gfx_display.DisplayError) as error:
-        raise SessionError(str(error)) from error
+                except OSError as error:
+                    secondary = {"restored": False, "error": str(error)}
+            restored = bool(primary.get("restored") is True
+                            and secondary.get("restored") is True)
+            payload = json.dumps(dict(restored=restored, primary=primary,
+                                      alternate=secondary))
+            (Path(root) / "display-restoration.json").write_text(payload)
+            session.update(restored=restored, restoration=payload)

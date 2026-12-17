@@ -706,7 +706,7 @@ class CaptureTests(unittest.TestCase):
 
     def _assert_worker_controls(self, scratch, directory, request):
         exe = [request["executable"]["path"], request["executable"]["sha256"]]
-        operator, target, primary, alternate, display, lease, automation = (
+        operator, target, primary, alternate, display, lease, mocks = (
             support.operator_fixture(scratch, request["executable"], request["library"]))
 
         def settings(_user_data, *, run_dir):
@@ -719,8 +719,7 @@ class CaptureTests(unittest.TestCase):
             os.kill(os.getpid(), signal.SIGTERM)
             return owner(*args, **kwargs)
 
-        with (mock.patch.object(sys, "path", sys.path.copy()),
-              mock.patch.dict(sys.modules, {"automation": automation}),
+        with (support.patch_live(mocks),
               mock.patch.object(capture, "replay_executable", return_value=Path(exe[0])),
               mock.patch.object(original_process, "TARGET", target),
               mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
@@ -731,9 +730,9 @@ class CaptureTests(unittest.TestCase):
                                  (dict(operator, files=dict(operator["files"], library=exe)), "operator binding")):
                 with self.assertRaisesRegex(capture.CaptureError, refusal):
                     capture._acquire(directory, bad)
-            automation.launch_lease.acquire.assert_not_called()
+            mocks.lease.acquire.assert_not_called()
             display.prepare_windowed_settings.side_effect = settings
-            for phase in ("preparation", "handoff", "restore_failure"):
+            for phase in ("preparation", "handoff", "restore_failure", "false_claim"):
                 with self.subTest(phase=phase):
                     owned = scratch / phase
                     (owned / "research").mkdir(parents=True)
@@ -741,7 +740,11 @@ class CaptureTests(unittest.TestCase):
                     alternate.write_bytes(b"original")
                     lease.check_manual_game.side_effect = (
                         lambda: os.kill(os.getpid(), signal.SIGTERM)) if phase == "preparation" else None
-                    display.restore_settings.side_effect = primary.unlink if phase == "restore_failure" else None
+                    display.restore_settings.side_effect = (
+                        (lambda _record: (primary.unlink(), {"restored": True})[1])
+                        if phase == "restore_failure" else
+                        (lambda _record: (primary.write_bytes(b"changed"), {"restored": True})[1])
+                        if phase == "false_claim" else None)
                     display.restore_settings.return_value = {"restored": False, "reason": "unchanged"}
                     with mock.patch.object(artifacts, "evidence_root", return_value=owned):
                         if phase == "preparation":
@@ -757,7 +760,7 @@ class CaptureTests(unittest.TestCase):
                     self.assertEqual(restored["primary"]["restored"], phase == "handoff")
                     self.assertTrue(restored["alternate"]["restored"])
                     self.assertEqual(alternate.read_bytes(), b"original")
-            self.assertEqual(lease.__exit__.call_count, 3)
+            self.assertEqual(lease.__exit__.call_count, 4)
             spawn.assert_not_called()
 
     def test_gl_process_owner_lifecycle_controls(self):
@@ -876,13 +879,12 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             scratch=scratch, evidence=evidence, workspace=workspace, build=build,
             exe=exe, observer=observer, candidate=candidate, operator=operator,
             target=target, request_dir=request_dir, request=request,
-            automation=rest[-1], host=host)
+            mocks=rest[-1], host=host)
 
     @contextlib.contextmanager
     def patched(self, fixture, *, popen=None, runner=None):
         patches = [
-            mock.patch.object(sys, "path", sys.path.copy()),
-            mock.patch.dict(sys.modules, {"automation": fixture.automation}),
+            support.patch_live(fixture.mocks),
             mock.patch.object(capture, "TARGET_PATH", fixture.target),
             mock.patch.object(original_process, "TARGET", fixture.target),
             mock.patch.object(artifacts, "evidence_root", return_value=fixture.evidence),

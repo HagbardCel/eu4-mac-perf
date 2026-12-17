@@ -125,7 +125,6 @@ python3.14 dsh/run.py \
     --live-isolate-lib <approved-isolation.dylib> \
     --live-window-probe <approved-window-probe> \
     --live-capture-lib <pinned-original-gl-observer.dylib> \
-    --live-display-procedure <pinned-display-procedure-checkout> \
     --live-candidate-gl .build/x86_64/libeu4-gl-live.dylib \
     --live-candidate-metal .build/x86_64/libeu4-metal-live.dylib \
     --live-timeout 60
@@ -137,8 +136,8 @@ worktree, validator, authorized duration, deadline, live bindings, persistent
 ceiling, evidence root, dedicated home and session-history location.
 
 A live-enabled session requires `--live-exe`, `--live-placement-lib`,
-`--live-isolate-lib`, `--live-window-probe`, `--live-capture-lib`,
-`--live-display-procedure` and a 15–120 second `--live-timeout`. Both candidate
+`--live-isolate-lib`, `--live-window-probe`, `--live-capture-lib` and a 15–120
+second `--live-timeout`. Both candidate
 outputs are admitted at launch, must resolve to distinct paths, and may be
 rebuilt during the session; `--live-candidate-metal` must not be combined with
 `--live-capture-mode metal-live`. A launch without live bindings is offline-only
@@ -374,8 +373,8 @@ CPU-side invocation and boundary in an exclusive-Metal execution, not Metal
 rendering output or GPU application of effects.
 
 Rendering acquisition is configured when the session is launched, not authorized
-per acquisition. The operator adds `--live-capture-lib`,
-`--live-display-procedure`, and optionally `--live-capture-mode` (`gl` default,
+per acquisition. The operator adds `--live-capture-lib` and optionally
+`--live-capture-mode` (`gl` default,
 or `metal-live` when binding a fixed `libeu4-metal-live.dylib`) to the existing
 live bindings. Provisioning is part of ordinary session setup unless the operator
 deliberately requests an offline-only session; it is a launcher configuration,
@@ -384,13 +383,12 @@ for `gl`; the legacy fixed Metal mode pairs it with the one approved Metal
 library. A G function experiment additionally binds
 `--live-candidate-gl .build/x86_64/libeu4-gl-live.dylib` (candidate-relative and
 strictly inside `.build`, with the live identities required); it requires the
-same launch envelope as rendering capture (`--live-capture-lib`,
-`--live-display-procedure` and a 15–120 second limit) and does not change the
-original observer binding. A `gl` trace never inherits a rendering candidate
-binding. The procedure takes a separate clean checkout at
-`23e8b99c79231fe5b9de7844d152edcbfd51bc9a`. The trusted integration checkout
-needs the normal arm64 GL host for GL capture admission. The operator approves
-the executable, observer, window probe and display libraries by digest.
+same launch envelope as rendering capture (`--live-capture-lib` and a 15–120
+second limit) and does not change the original observer binding. A `gl` trace
+never inherits a rendering candidate binding. The operator approves the
+executable, observer, window probe and display libraries by digest. The window
+probe is built from the maintained `tools/window_probe.mm` and reports both
+active displays and the per-window placement and focus checks.
 `--live-timeout` bounds one launch to 15–120 seconds and the DSH session
 deadline can shorten it.
 
@@ -464,9 +462,11 @@ association, program documents and MSL files under
 digests. A closure already under retained `research/` is reused. The effective
 request names the retained closure and the verifier checks it again on reread.
 
-The worker acquires the host-wide lease, checks the established BetterDisplay,
-and invokes the existing direct owner. It refuses an unqualified display
-without configuring it. It returns the retained acquisition path, the observed
+The worker acquires the host-wide installation lease and shared offline-window
+lock through the maintained `tools/live_session.py`, checks the established
+BetterDisplay, and invokes the existing direct owner. It refuses an unqualified
+display without configuring it and retains the legacy lease path, marker
+locations and descriptor-inheritance contract. It returns the retained acquisition path, the observed
 boundary and scientific status separately from operational identity, integrity
 and cleanup, and `evidence_class` (`original` or `candidate`); a candidate
 acquisition is never qualified or staged as original evidence. Each call

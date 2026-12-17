@@ -286,7 +286,6 @@ def main(argv: list[str] | None = None) -> int:
                         help="candidate-relative authorized Metal output for evolving artifacts")
     parser.add_argument("--live-candidate-gl", type=Path,
                         help="candidate-relative authorized reconstructed-GL output")
-    parser.add_argument("--live-display-procedure", type=Path, help="pinned operator procedure checkout")
     args = parser.parse_args(argv)
     if not 1 <= args.minutes <= 120 or not 0 <= args.port <= 65535:
         raise SystemExit("run: --minutes must be 1..120 and --port 0..65535")
@@ -303,7 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     stop = paths["home"] / "state" / f"stopped-{uuid.uuid4().hex}"
     live = None
     live_required = ("--live-exe", "--live-placement-lib", "--live-isolate-lib",
-                     "--live-window-probe", "--live-capture-lib", "--live-display-procedure")
+                     "--live-window-probe", "--live-capture-lib")
     live_requested = (any(getattr(args, flag[2:].replace("-", "_")) for flag in live_required)
                       or args.live_capture_mode != "gl" or args.live_timeout != 120
                       or args.live_candidate_metal is not None or args.live_candidate_gl is not None)
@@ -326,15 +325,11 @@ def main(argv: list[str] | None = None) -> int:
             executable_digest = None
         if executable_digest != json.loads(TARGET.read_text())["sha256"]:
             raise SystemExit("run: --live-exe is not the pinned original executable")
-        procedure = protect(args.live_display_procedure, paths["candidate"], writable_roots(), overlap=True)
-        if (git(procedure, "rev-parse", "HEAD").strip() != "23e8b99c79231fe5b9de7844d152edcbfd51bc9a"
-                or git(procedure, "status", "--porcelain", "--untracked-files=all").strip()):
-            raise SystemExit("run: live display procedure must be the clean pinned revision")
         bound = {key: protect(Path(value), paths["candidate"], writable_roots(), overlap=False)
                  for key, value in dict(exe=executable, library=args.live_capture_lib,
                      placement=args.live_placement_lib, isolate=args.live_isolate_lib,
                      window_probe=args.live_window_probe).items()}
-        capture = dict(procedure=str(procedure), deadline=deadline, limit=args.live_timeout,
+        capture = dict(deadline=deadline, limit=args.live_timeout,
                        workspace=str(paths["candidate"]),
                        files={key: [str(path), sha256_file(path)] for key, path in bound.items()},
                        mode=args.live_capture_mode)
