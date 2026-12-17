@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -21,6 +22,9 @@ LLDB = Path("/usr/bin/lldb")
 DEFAULT_SETTINGS = (Path.home() / "Documents/Paradox Interactive/Europa Universalis IV GOG"
                     / "settings.txt")
 TERMINATION_GRACE = 5.0
+QUALIFIED_DISPLAY = (1920, 1200)
+DEFAULT_WINDOW = (1728, 1117)
+DEFAULT_MARGIN = 27
 
 
 class LaunchError(RuntimeError):
@@ -256,32 +260,101 @@ def _pos_int(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
-def verify_display_observation(observed: object, display: dict) -> None:
-    """Require every sample to preserve the qualified display's primary and mode."""
+def _display_int(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValueError
+    result = int(value, 10) if isinstance(value, str) else value
+    if result <= 0:
+        raise ValueError
+    return result
+
+
+def _display_dimensions(text: object) -> tuple[float, float]:
+    parts = str(text).lower().split("x")
+    if len(parts) != 2:
+        raise ValueError
+    values = (float(parts[0]), float(parts[1]))
+    if not all(math.isfinite(value) and value > 0 for value in values):
+        raise ValueError
+    return values
+
+
+def qualified_display_values(display_id, main_display_id, width, height,
+                             pixel_width, pixel_height, origin_x, origin_y,
+                             *, mode_width=None, mode_height=None,
+                             main=False, hidpi=False, valid=True) -> dict:
+    """The one constraint check for qualified logical, mode and pixel extents."""
     try:
-        exact = (int(display["id"]), int(display["main_display_id"]),
-                 int(display["pixel_width"]), int(display["pixel_height"]))
-        origin = [float(part) for part in str(display["origin"]).split(",")]
-        size = [float(part) for part in str(display["size"]).lower().split("x")]
-        if len(origin) != 2 or len(size) != 2 or min(origin + size) < 0:
+        target = _display_int(display_id)
+        primary = _display_int(main_display_id)
+        if (target == primary or main is not False or hidpi is not False
+                or valid is not True):
             raise ValueError
+        mode = (width, height) if mode_width is None and mode_height is None else (mode_width, mode_height)
+        values = (float(width), float(height), float(mode[0]), float(mode[1]),
+                  float(pixel_width), float(pixel_height),
+                  float(origin_x), float(origin_y))
+        if (not all(math.isfinite(value) for value in values)
+                or values[:6] != (*QUALIFIED_DISPLAY,) * 3):
+            raise ValueError
+    except (TypeError, ValueError, IndexError):
+        raise LaunchError("the window probe has no qualified display expectation") from None
+    return {"display_id": target, "main_display_id": primary,
+            "pixel_width": _display_int(pixel_width),
+            "pixel_height": _display_int(pixel_height),
+            "main": main, "hidpi": hidpi, "valid": valid,
+            "origin_x": values[6], "origin_y": values[7],
+            "width": values[0], "height": values[1],
+            "mode_width": values[2], "mode_height": values[3]}
+
+
+def qualified_display_expectation(display: object) -> dict:
+    """Parse one request display and apply the single qualification constraints."""
+    try:
+        if not isinstance(display, dict):
+            raise ValueError
+        origin = [float(part) for part in str(display["origin"]).split(",")]
+        size = _display_dimensions(display["size"])
+        if len(origin) != 2:
+            raise ValueError
+        return qualified_display_values(
+            display["id"], display["main_display_id"], size[0], size[1],
+            display["pixel_width"], display["pixel_height"], origin[0], origin[1])
     except (KeyError, TypeError, ValueError):
         raise LaunchError("the window probe has no qualified display expectation") from None
+
+
+def verify_display_observation(observed: object, display: dict) -> None:
+    """Require every sample to preserve the qualified display's primary and mode."""
+    expected = qualified_display_expectation(display)
     if not isinstance(observed, dict):
         raise LaunchError("the window probe has no display observation")
-    actual = tuple(observed.get(key) for key in (
-        "display_id", "main_display_id", "pixel_width", "pixel_height"))
-    if (any(type(value) is not int for value in actual) or actual != exact
-            or any(observed.get(key) is not value for key, value in (
-                ("main", False), ("hidpi", False), ("valid", True)))):
-        raise LaunchError("the window probe display continuity changed")
-    for key, expected in (("origin_x", origin[0]), ("origin_y", origin[1]),
-                          ("width", size[0]), ("height", size[1]),
-                          ("mode_width", size[0]), ("mode_height", size[1])):
+    for key in ("display_id", "main_display_id", "pixel_width", "pixel_height"):
+        if type(observed.get(key)) is not int or observed[key] != expected[key]:
+            raise LaunchError("the window probe display continuity changed")
+    for key in ("main", "hidpi", "valid"):
+        if observed.get(key) is not expected[key]:
+            raise LaunchError("the window probe display continuity changed")
+    for key in ("origin_x", "origin_y", "width", "height", "mode_width", "mode_height"):
         actual = observed.get(key)
         if (isinstance(actual, bool) or not isinstance(actual, (int, float))
-                or abs(actual - expected) > 0.5):
+                or not math.isfinite(actual) or abs(actual - expected[key]) > 0.5):
             raise LaunchError("the window probe display continuity changed")
+
+
+def verify_window_observation(sample: object, pid: int, display: dict) -> None:
+    """Require one acquired window sample to satisfy placement and continuity."""
+    if not isinstance(sample, dict):
+        raise LaunchError("the window observation is missing")
+    if sample.get("pid") != pid:
+        raise LaunchError("the window observation does not establish the acquired process")
+    if sample.get("ok") is not True:
+        raise LaunchError("the window placement checks did not all hold")
+    if sample.get("on_display") is not True:
+        raise LaunchError("the game window is not on the qualified display")
+    if sample.get("frontmost_is_target") is not False:
+        raise LaunchError("the game window is frontmost during acquisition")
+    verify_display_observation(sample.get("display"), display)
 
 def _probe_placement(sample: dict, pid: int | None, placed: bool,
                      display: dict | None = None) -> bool:
@@ -393,6 +466,8 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
         problems.append("the launch receipt did not record a verified observation")
     if launch.get("failure") is not None:
         problems.append(f"launch failure recorded: {launch['failure']}")
+    if direct_launch_state(launch) != "terminated":
+        problems.append("the direct launch did not establish consistent owned termination")
     if launch.get("isolated") is not True:
         problems.append("window placement/isolation was not established")
     expected_display = request.get("display")
@@ -401,21 +476,28 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
             and expected_display != carried_display):
         problems.append("the launch receipt display expectation differs")
     display = expected_display if isinstance(expected_display, dict) else carried_display
-    if launch_pid is not None:
+    if not isinstance(display, dict):
+        problems.append("the launch receipt has no qualified display expectation")
+    elif launch_pid is not None:
         _verify_probe_samples(launch.get("window_probes") or [], launch_pid, problems,
-                              display if isinstance(display, dict) else None)
+                              display)
 
 
 def direct_launch_state(receipt: dict | None) -> str:
-    """Classify the direct child from its own explicit receipt facts."""
+    """Classify the direct child from one consistent receipt fact set."""
     cleanup = receipt.get("cleanup") if isinstance(receipt, dict) else None
     if not isinstance(cleanup, dict):
         return "uncertain"
-    started, pid = cleanup.get("started"), _pos_int(receipt.get("pid"))
+    started = cleanup.get("started")
+    terminated = cleanup.get("terminated")
+    reaped = cleanup.get("reaped")
+    pid = _pos_int(receipt.get("pid"))
+    if (type(started) is not bool or type(terminated) is not bool
+            or type(reaped) is not bool or cleanup.get("identity_mismatch") is True):
+        return "uncertain"
     if started is False:
-        return "uncertain" if pid is not None else "not_started"
-    if (started is True and pid is not None and cleanup.get("terminated") is True
-            and cleanup.get("reaped") is True):
+        return "not_started" if pid is None and terminated is True and reaped is False else "uncertain"
+    if pid is not None and terminated is True and reaped is True:
         return "terminated"
     return "uncertain"
 
@@ -425,7 +507,8 @@ def _settle(directory: Path, game, receipt: dict, stopped, failure: str | None,
             wait_for_native_exit: bool = False) -> dict:
     """The one cleanup owner: terminate, reap, record exit status, run the
     protocol evaluator (if supplied) and write launch-receipt.json."""
-    cleanup = {"started": game is not None, "terminated": False, "reaped": False}
+    cleanup = {"started": game is not None, "identity_mismatch": False,
+               "terminated": False, "reaped": False}
     try:
         if game:
             rc = game.poll()
@@ -482,6 +565,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
                 or environment.get("EU4_DISPLAY_MODE") != "background"):
             raise LaunchError(f"{protocol} requires the bounded background display session")
         _verify_identities(request, prepared, executable, library, display, protocol, candidate)
+        qualified_display_expectation(display)
         command = _display_command(display)
         env = dict(os.environ)
         env.update(environment)
@@ -733,6 +817,8 @@ def launch_process_outcome(launch: dict) -> tuple[str, list[str]]:
     cleanup = launch.get("cleanup")
     if not isinstance(cleanup, dict):
         return "failed", ["the launch cleanup record is missing or malformed"]
+    if direct_launch_state(launch) != "terminated":
+        return "failed", ["the launch termination record is not consistent"]
     if cleanup.get("terminated") is not True or cleanup.get("reaped") is not True:
         return "failed", ["process termination or reaping was not verified"]
     by_owner = cleanup.get("terminated_by_owner") is True
@@ -927,13 +1013,16 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     caller owns the experiment budget; otherwise the historical timeout plus a
     fixed reserve is used.
     """
-    destination = admit_output(out)
-    destination.mkdir(parents=True, exist_ok=True)
-    request = dict(request)
-    (destination / "request.json").write_text(
-        json.dumps(request, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    observation_path = destination / "observation.json"
-    pid_path = destination / "game.pid"
+    try:
+        destination = admit_output(out)
+        destination.mkdir(parents=True, exist_ok=True)
+        request = dict(request)
+        (destination / "request.json").write_text(
+            json.dumps(request, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        observation_path = destination / "observation.json"
+        pid_path = destination / "game.pid"
+    except Exception as error:
+        raise PrelaunchRefusal(str(error)) from error
     started = time.monotonic()
     deadline = (time.monotonic() + timeout + 60 if deadline is None
                 else float(deadline))

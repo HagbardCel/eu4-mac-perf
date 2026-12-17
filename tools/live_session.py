@@ -14,6 +14,7 @@ import ctypes
 import errno
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import pwd
@@ -28,9 +29,9 @@ from tools.evidence import sha256_bytes
 
 DEFAULT_LEASE_DIR = Path("/tmp") / f"eu4-mac-perf-launch-lease-{os.getuid()}"
 DEFAULT_DISPLAY = "EU4 Test"
-QUALIFIED_DISPLAY = (1920, 1200)
-DEFAULT_WINDOW = (1728, 1117)
-DEFAULT_MARGIN = 27
+QUALIFIED_DISPLAY = original_process.QUALIFIED_DISPLAY
+DEFAULT_WINDOW = original_process.DEFAULT_WINDOW
+DEFAULT_MARGIN = original_process.DEFAULT_MARGIN
 
 
 class SessionError(RuntimeError):
@@ -51,11 +52,14 @@ def restoration_ok(document: object) -> bool:
 CANCELLED_OUTCOME = "the outer launch envelope was cancelled"
 
 
-def failure_settlement(session: dict | None, launch_possible: bool
-                       ) -> tuple[bool, str, bool]:
-    """Shared pre/post-launch failure decision: preserve recovery, outcome, uncertain."""
-    uncertain = (isinstance(session, dict) and session.get("settings_owned") is True
-                 and session.get("restored") is not True)
+def failure_settlement(session: dict | None) -> tuple[bool, str, bool]:
+    """Shared failure decision, deriving launch possibility once from the session."""
+    if not isinstance(session, dict):
+        return False, "not_started", False
+    launch_possible = session.get("launch_state", "not_started") != "not_started"
+    owned = (session.get("settings_owned") is True
+             and isinstance(session.get("settings"), dict))
+    uncertain = owned and session.get("restored") is not True
     return (launch_possible or uncertain,
             "unsettled" if launch_possible else "not_started", uncertain)
 
@@ -251,7 +255,8 @@ def _identifier(*, cancelled=None, deadline=None) -> int | None:
 
 
 def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
 
 
 def _display(probe: Path, display_id: int, *, cancelled=None, deadline=None) -> dict:
@@ -275,6 +280,15 @@ def _display(probe: Path, display_id: int, *, cancelled=None, deadline=None) -> 
             or any(type(record.get(key)) is not bool for key in booleans)
             or record["display_id"] != display_id):
         raise SessionError("display_observation_incomplete")
+    try:
+        original_process.qualified_display_values(
+            record["display_id"], record["main_display_id"], record["width"],
+            record["height"], record["pixel_width"], record["pixel_height"],
+            record["origin_x"], record["origin_y"], mode_width=record["mode_width"],
+            mode_height=record["mode_height"], main=record["main"],
+            hidpi=record["hidpi"], valid=record["valid"])
+    except original_process.LaunchError:
+        raise SessionError("display_observation_incomplete") from None
     return record
 
 
@@ -556,14 +570,23 @@ def _read_optional(path: Path) -> bytes | None:
         return None
 
 
-def _restore_exact(path: Path, before: bytes | None) -> dict:
+def _restore_exact(path: Path, before: bytes | None, *,
+                   current: object = _UNCHECKED) -> dict:
     record = {"path": str(path), "existed": before is not None,
               "created": False, "changed": False, "restored": True}
     try:
-        current = _read_optional(path)
+        if current is _UNCHECKED:
+            current = _read_optional(path)
         if current == before:
+            if _read_optional(path) != current:
+                record.update(restored=False, conflict=True,
+                              reason="concurrent_change")
             return record
         if before is None:
+            if _read_optional(path) != current:
+                record.update(restored=False, conflict=True,
+                              reason="concurrent_change")
+                return record
             path.unlink()
             record["changed"] = record["created"] = True
             record["restored"] = not path.exists()
@@ -571,6 +594,8 @@ def _restore_exact(path: Path, before: bytes | None) -> dict:
             record["changed"] = True
             _atomic_write(path, before, expected=current)
             record["restored"] = path.read_bytes() == before
+    except _SettingsChanged:
+        record.update(restored=False, conflict=True, reason="concurrent_change")
     except (OSError, SessionError) as error:
         record["restored"], record["blocked"] = False, str(error)
     return record
@@ -614,7 +639,7 @@ def _settle_alternate(snapshot: dict, before_launch: bool) -> dict:
     if before_launch:
         return {**snapshot, "restored": False, "conflict": True,
                 "reason": "concurrent_change"}
-    return {**snapshot, **_restore_exact(path, original)}
+    return {**snapshot, **_restore_exact(path, original, current=current)}
 
 
 @contextmanager
@@ -638,15 +663,19 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
             raise SessionError("the display probe differs from the operator binding")
         screen = find_display(paths["window_probe"], cancelled=cancelled,
                               deadline=helper_deadline)
-        if (not screen or screen["main"] or screen["hidpi"]
-                or screen["valid"] is not True
-                or screen["main_display_id"] <= 0
-                or screen["main_display_id"] == screen["display_id"]
-                or (screen["mode_width"], screen["mode_height"]) != (screen["width"],
-                                                                      screen["height"])
-                or (screen["width"], screen["height"], screen["pixel_width"],
-                    screen["pixel_height"]) != (*QUALIFIED_DISPLAY, *QUALIFIED_DISPLAY)):
+        if not screen:
             raise SessionError("the qualified background display is unavailable")
+        try:
+            original_process.qualified_display_values(
+                screen.get("display_id"), screen.get("main_display_id"),
+                screen.get("width"), screen.get("height"),
+                screen.get("pixel_width"), screen.get("pixel_height"),
+                screen.get("origin_x"), screen.get("origin_y"),
+                mode_width=screen.get("mode_width"), mode_height=screen.get("mode_height"),
+                main=screen.get("main"), hidpi=screen.get("hidpi"),
+                valid=screen.get("valid"))
+        except (KeyError, TypeError, original_process.LaunchError):
+            raise SessionError("the qualified background display is unavailable") from None
         launch_request = original_process.prepare(
             **{key: value for key, value in paths.items() if key != "library"},
             window_pos=f"{int(screen['origin_x'] + DEFAULT_MARGIN)},"

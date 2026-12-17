@@ -19,6 +19,7 @@ import lldb
 if os.environ.get("EU4_REPO_ROOT") not in (None, *sys.path):
     sys.path.insert(0, os.environ["EU4_REPO_ROOT"])
 from tools.trace import resolve_dispatch
+from tools import original_process
 
 
 def _register_value(frame, name):
@@ -134,6 +135,8 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
     }
     display = spec.get("display") or {}
     window_probe = display.get("window_probe")
+    failure = None
+    sample = None
     if window_probe:
         try:
             repo = os.environ.get("EU4_REPO_ROOT")
@@ -141,29 +144,29 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
                 sys.path.insert(0, repo)
             from tools import process as process_owner
             remaining = deadline - time.monotonic()
-            command = [
-                window_probe, "--pid", str(process.GetProcessID()),
-                "--window-pos", str(display.get("window_pos", "")),
-                "--window-size", str(display.get("window_size", "")),
-                "--display-id", str(display.get("id", "")),
-                "--display-origin", str(display.get("origin", "")),
-                "--display-size", str(display.get("size", "")),
-            ]
-            for flag, key in (("--main-display-id", "main_display_id"),
-                              ("--display-pixel-width", "pixel_width"),
-                              ("--display-pixel-height", "pixel_height")):
-                if display.get(key) is not None:
-                    command += [flag, str(display[key])]
+            command = original_process._display_command(display)
+            command[1:1] = ["--pid", str(process.GetProcessID())]
             probed = process_owner.run(
                 command, timeout=min(10.0, max(0.1, remaining)))
-            if probed.returncode == 0:
-                record["window_observation"] = json.loads(probed.stdout)
-            else:
-                record["window_observation"] = {
-                    "error": f"window probe exited {probed.returncode}",
-                    "stderr": (probed.stderr or "")[-500:]}
-        except (OSError, TimeoutError, ValueError) as exc:
-            record["window_observation"] = {"error": str(exc)}
+            if probed.returncode != 0:
+                raise ValueError(
+                    f"window probe exited {probed.returncode}: "
+                    f"{(probed.stderr or '').strip()[-300:]}")
+            sample = json.loads(probed.stdout)
+            original_process.verify_window_observation(
+                sample, process.GetProcessID(), display)
+        except (OSError, TimeoutError, ValueError, KeyError,
+                original_process.LaunchError) as exc:
+            failure = str(exc)
+    if failure is not None:
+        record["window_observation"] = ({**sample, "error": failure}
+                                        if isinstance(sample, dict)
+                                        else {"error": failure})
+        record["status"] = "incomplete"
+        record["detail"] = failure
+        return record, failure
+    if window_probe:
+        record["window_observation"] = sample
     entry_addresses = _addresses(process, frame, spec["memory"],
                                  ("entry", "both"), error)
     record["memory"] = {
@@ -194,7 +197,7 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
         isinstance(entry_rsp, int) and isinstance(exit_rsp, int)
         and exit_rsp == entry_rsp + 8)
     record["status"] = "captured"
-    return record
+    return record, None
 
 
 def _wait_for_breakpoint(process, breakpoint, deadline):
@@ -317,17 +320,23 @@ def main(debugger):
         process.Continue()
         thread = _wait_for_breakpoint(process, breakpoint, deadline)
         index = invocation
+        aborted = None
         while thread is not None and len(captured) < count:
-            record = _capture(debugger, spec, process, target, thread, deadline, error,
-                              candidate, image_base)
+            record, failure = _capture(debugger, spec, process, target, thread,
+                                       deadline, error, candidate, image_base)
             record["invocation"] = index
             captured.append(record)
             index += 1
+            if failure is not None:
+                aborted = failure
+                observation["status"] = "incomplete"
+                observation["detail"] = failure
+                break
             if len(captured) < count:
                 debugger.SetAsync(True)
                 process.Continue()
                 thread = _wait_for_breakpoint(process, breakpoint, deadline)
-        if not captured:
+        if not captured and aborted is None:
             observation["status"] = "no-invocation"
     finally:
         killed = False
@@ -350,7 +359,7 @@ def main(debugger):
             killed = False
         observation["killed"] = killed
         observation["invocations"] = captured
-        if captured:
+        if captured and observation.get("status") not in ("incomplete", "unknown-function"):
             observation["status"] = "captured"
         _write(spec, observation)
 

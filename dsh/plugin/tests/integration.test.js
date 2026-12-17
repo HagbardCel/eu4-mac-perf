@@ -428,15 +428,13 @@ test('scientific results survive disagreement but not malformed execution', { ti
     if (error) await assert.rejects(harness.execute('eu4_compare', COMPARE), error)
     else assert.deepEqual(await harness.execute('eu4_compare', COMPARE), JSON.parse(options.stdout))
   }
-  let release, prepared
-  const gate = new Promise(resolve => { release = resolve })
-  const preparation = new Promise(resolve => { prepared = resolve })
+  const gate = deferred(), preparation = deferred()
   const controller = new AbortController()
-  const delayed = toolHarness(t, { sessionSignal: controller.signal, confineGate: gate,
-    onConfine: prepared })
+  const delayed = toolHarness(t, { sessionSignal: controller.signal, confineGate: gate.promise,
+    onConfine: preparation.resolve })
   const pending = delayed.execute('eu4_compare', COMPARE)
-  await preparation
-  controller.abort(); release()
+  await preparation.promise
+  controller.abort(); gate.resolve()
   await assert.rejects(pending)
   assert.equal(delayed.spawned.length, 0)
 })
@@ -501,13 +499,12 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     sandbox: { confine: async argv => ({ argv }) },
     subprocess: { spawn(spec) {
       spawned.push(spec)
-      let finish
-      const exit = new Promise(resolve => { finish = resolve })
-      waits.push(() => finish(!failSettlement))
+      const exit = deferred()
+      waits.push(() => exit.resolve(!failSettlement))
       const stream = text => ({ readFrom: () => ({ text: text ?? '', lossy: false }) })
       const handle = { done: Promise.resolve({ exitCode: 0, signal: null }),
         collected: { stdout: stream('{}'), stderr: stream('') },
-        waitForExit: () => { spec.called = (spec.called ?? 0) + 1; return exit } }
+        waitForExit: () => { spec.called = (spec.called ?? 0) + 1; return exit.promise } }
       return worker ? { ...handle, ...worker(spec) } : handle
     } },
     jobs: {
@@ -824,19 +821,19 @@ test('settlement, deadline and operator cancellation close admission once', { ti
     const h = sessionHarness(t, trigger === 'settlement' ? { failSettlement: true }
       : trigger === 'deadline' ? { seconds: 0.3 }
       : { seconds: 30, ...(trigger === 'pause' ? { goal: { id: 'goal-1', revision: 1 } } : {}) })
-    let cancelled, workerAbortedAtCancel, disarmedAtCancel
-    const cancelledPromise = new Promise(resolve => { cancelled = resolve })
+    let workerAbortedAtCancel, disarmedAtCancel
+    const cancelled = deferred()
     const { agent, admit, end } = flowFor(h, agentFor(h.workspace, () => {
       workerAbortedAtCancel = h.spawned[0].signal.aborted
       disarmedAtCancel = h.disarmed()
-      h.cancel(); cancelled()
+      h.cancel(); cancelled.resolve()
     }))
     assert.equal((await admit(1)).kind, 'enter')
     if (trigger === 'settlement') write(h.workspace, 'renderer/unstable.c', 'int unstable;')
     h.runtime.spawn({})
     h.jobs.push({ id: 'active' })
     assert.equal(h.api.open(), true)
-    if (trigger === 'deadline') await cancelledPromise
+    if (trigger === 'deadline') await cancelled.promise
     else if (trigger === 'pause') {
       h.setGoal({ id: 'goal-1', revision: 2, phase: 'paused' })
       changeGoal(h, agent, 'pause', { id: 'goal-1', revision: 2 })
@@ -879,15 +876,14 @@ test('settlement, deadline and operator cancellation close admission once', { ti
   const rejected = agentFor(h.workspace, h.cancel, 'rejected')
   assert.equal((await admit({ agent: rejected, turn: 1 }, async () => ({ kind: 'reject' }))).kind, 'reject')
   assert.deepEqual(launch(), h.launchFacts)
-  let release
-  const entered = new Promise(resolve => { release = resolve })
+  const entered = deferred()
   const agent = agentFor(h.workspace, h.cancel, 'owner',
     [{ type: 'goal/change' }, { type: 'turn/start' }])
-  const pending = admit({ agent, turn: 1 }, async () => { await entered; return { kind: 'enter' } })
+  const pending = admit({ agent, turn: 1 }, async () => { await entered.promise; return { kind: 'enter' } })
   await tick()
   assert.equal((await admit({ agent: agentFor(h.workspace, h.cancel, 'second'), turn: 1 },
     async () => ({ kind: 'enter' }))).kind, 'reject')
-  release()
+  entered.resolve()
   assert.equal((await pending).kind, 'enter')
   assert.deepEqual(launch(), { ...h.launchFacts, session: 'owner', disposition: 'open',
     goal: { id: 'goal-1', revision: 1 } })

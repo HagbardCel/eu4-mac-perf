@@ -107,7 +107,7 @@ class TraceRequestTests(unittest.TestCase):
                 "placement_library_sha256": trace.sha256_file(placement),
                 "isolation_library_sha256": trace.sha256_file(isolate),
                 "placement_library_uuid": "U",
-                "isolation_library_uuid": "U",
+                "isolation_library_uuid": "U", "window_probe": str(libs / "probe"),
                 "id": "8", "origin": "0,0", "size": "1920x1200",
                 "main_display_id": "1", "pixel_width": 1920,
                 "pixel_height": 1200}
@@ -186,6 +186,36 @@ class TraceRequestTests(unittest.TestCase):
             mutate(document)
             with self.assertRaises(trace.TraceError):
                 trace._admit(document, probed, Path("/tmp"))
+        no_probe = dict(probed, display={
+            key: value for key, value in probed["display"].items()
+            if key != "window_probe"})
+        with self.assertRaisesRegex(trace.TraceError, "window probe"):
+            trace._admit(observation(dict(base, display=no_probe["display"])),
+                         no_probe, Path("/tmp"))
+        for name, mutate_request, mutate_document in (
+                ("missing sample display", lambda display: None,
+                 lambda document: document["invocations"][0]["window_observation"].pop("display")),
+                ("same primary id", lambda display: display.update(id="1"),
+                 lambda document: document["invocations"][0]["window_observation"]["display"].update(
+                     display_id=1)),
+                ("doubled pixel extent", lambda display: display.update(
+                    pixel_width=3840, pixel_height=2400),
+                 lambda document: document["invocations"][0]["window_observation"]["display"].update(
+                     pixel_width=3840, pixel_height=2400)),
+                ("non-finite width", lambda display: None,
+                 lambda document: document["invocations"][0]["window_observation"]["display"].update(
+                     width=float("nan")))):
+            with self.subTest(case=name):
+                display = dict(probed["display"])
+                mutate_request(display)
+                refused = observation(dict(base, display=display))
+                mutate_document(refused)
+                with self.assertRaises(trace.TraceError):
+                    trace._admit(refused, dict(probed, display=display), Path("/tmp"))
+        negative = dict(probed["display"], origin="-100,0")
+        self.assertEqual(trace._admit(
+            observation(dict(base, display=negative)),
+            dict(probed, display=negative), Path("/tmp"))["status"], "observed")
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
@@ -269,6 +299,16 @@ class TraceRequestTests(unittest.TestCase):
         record = trace.live_session._restore_exact(settings, None)
         self.assertTrue(record["restored"], record)
         self.assertFalse(settings.exists())
+        settings.write_bytes(b"newer")
+        record = trace.live_session._restore_exact(settings, b"before",
+                                                   current=b"after")
+        self.assertFalse(record["restored"])
+        self.assertTrue(record["conflict"])
+        self.assertEqual(settings.read_bytes(), b"newer")
+        record = trace.live_session._restore_exact(settings, None, current=None)
+        self.assertFalse(record["restored"])
+        self.assertTrue(record["conflict"])
+        self.assertEqual(settings.read_bytes(), b"newer")
 
     def test_termination_owner_precedence(self):
         self.require_process_state()
@@ -884,19 +924,68 @@ class ProducerVerifierTests(unittest.TestCase):
             memory=memory)
         root = Path(produced["acquisition"])
 
-        def run(source, out, patch):
+        def run(source, out, patch, *extra):
+            argv = ["--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
+                    "--host", str(host), "--out", str(out)]
+            if source is not None:
+                argv += ["--observation", str(source)]
             with (mock.patch.object(trace, "evidence_root", return_value=evidence),
                   mock.patch.object(trace, "TARGET", evidence / "target.json"), patch,
                   contextlib.redirect_stdout(io.StringIO())):
-                return fd.main([
-                    "--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
-                    "--host", str(host), "--observation", str(source), "--out", str(out)])
+                return fd.main(argv + list(extra))
 
         out = scratch / "out"
         self.assertEqual(run(root, out, contextlib.nullcontext()), 0)
         document = json.loads((out / "differential.json").read_text())
         self.assertEqual((document["verdict"], document["execution"], document["evidence"]["tier"]),
                          ("agree", "completed", "authentic-original"))
+        incomplete = produce(self, mode="gl", evidence=evidence, count=2,
+                             function="_GfxSetConstantBuffer", rva="0x15ec36a",
+                             registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
+                             memory=memory)
+        incomplete_out = scratch / "incomplete-out"
+        denied = mock.patch.object(fd.fc, "run_host",
+                                   side_effect=AssertionError("host ran on incomplete acquisition"))
+        self.assertEqual(run(incomplete["acquisition"], incomplete_out, denied), 0)
+        incomplete_doc = json.loads((incomplete_out / "differential.json").read_text())
+        self.assertEqual((incomplete_doc["verdict"], incomplete_doc["execution"]),
+                         ("incomplete", "not-run"))
+        failed = produce(self, mode="gl", evidence=evidence, lldb_returncode=1,
+                         function="_GfxSetConstantBuffer", rva="0x15ec36a",
+                         registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
+                         memory=memory)
+        failed_out = scratch / "failed-out"
+        self.assertEqual(run(failed["acquisition"], failed_out, denied), 0)
+        failed_doc = json.loads((failed_out / "differential.json").read_text())
+        self.assertEqual((failed_doc["verdict"], failed_doc["execution"]),
+                         ("incomplete", "not-run"))
+        selected = produce(self, mode="gl", evidence=evidence, count=2,
+                           function="_GfxSetConstantBuffer", rva="0x15ec36a",
+                           registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
+                           memory=memory)
+        selected_root = Path(selected["acquisition"])
+        observation_path = selected_root / "native/observation.json"
+        observation = json.loads(observation_path.read_text())
+        second = copy.deepcopy(observation["invocations"][0])
+        second["invocation"] = 2
+        data = bytearray.fromhex(second["memory"]["exit"]["context"]["bytes"])
+        data[0] ^= 1
+        second["memory"]["exit"]["context"]["bytes"] = data.hex()
+        observation["invocations"].append(second)
+        observation["status"] = "captured"
+        observation_path.write_text(json.dumps(observation) + "\n")
+        record = json.loads((selected_root / "acquisition.json").read_text())
+        record["observation_sha256"] = trace.sha256_file(observation_path)
+        (selected_root / "acquisition.json").write_text(json.dumps(record) + "\n")
+        selected_out = scratch / "selected-out"
+        self.assertEqual(run(selected_root, selected_out, contextlib.nullcontext(),
+                             "--invocation", "2"), 0)
+        selected_doc = json.loads((selected_out / "differential.json").read_text())
+        self.assertEqual(selected_doc["verdict"], "differ")
+        refused_invocation = mock.patch.object(
+            fd.fc, "run_host", side_effect=AssertionError("host ran without observation"))
+        self.assertEqual(run(None, scratch / "no-observation",
+                             refused_invocation, "--invocation", "2"), 2)
         loose = scratch / "loose/native"
         loose.mkdir(parents=True)
         for name in ("request.json", "observation.json"):
@@ -1034,6 +1123,12 @@ class ProducerVerifierTests(unittest.TestCase):
              "disagree on debuggee_exit_status"),
             ("no lldb", "native/lifecycle.json", "lifecycle_sha256",
              lambda d: d.pop("lldb_return_code"), ("gl",), True, "LLDB return code"),
+            ("no start", "native/lifecycle.json", "lifecycle_sha256",
+             lambda d: d["cleanup"].update(started=False), ("gl",), False,
+             "clean process settlement"),
+            ("identity mismatch", "native/lifecycle.json", "lifecycle_sha256",
+             lambda d: d["cleanup"].update(identity_mismatch=True), ("gl",), False,
+             "clean process settlement"),
         )
         for name, relative, field, mutate, modes, operational, reason in cases:
             for mode in modes:
@@ -1056,6 +1151,42 @@ class ProducerVerifierTests(unittest.TestCase):
                         comparison = compare_acquisitions(
                             produce(self, mode="gl", evidence=evidence), result, evidence)
                     self.assertNotEqual(comparison["disposition"], "exact")
+
+    def test_lldb_cleanup_mutations_refuse_restoration_and_verification(self):
+        for name, mutate in (
+                ("no start", lambda cleanup: cleanup.update(started=False)),
+                ("identity mismatch", lambda cleanup: cleanup.update(
+                    identity_mismatch=True))):
+            with self.subTest(case=name):
+                evidence = self.evidence()
+                real_run = trace.original_process.run
+
+                def altered_run(*args, **kwargs):
+                    result = real_run(*args, **kwargs)
+                    destination = Path(result[2])
+                    lifecycle = json.loads(
+                        (destination / "lifecycle.json").read_text())
+                    mutate(lifecycle["cleanup"])
+                    (destination / "lifecycle.json").write_text(
+                        json.dumps(lifecycle) + "\n")
+                    return result
+
+                with mock.patch.object(trace.original_process, "run",
+                                       side_effect=altered_run):
+                    result = produce(self, mode="gl", evidence=evidence)
+                root = Path(result["acquisition"])
+                self.assertFalse(result["ok"])
+                restoration = json.loads(
+                    (root / "display-restoration.json").read_text())
+                self.assertFalse(restoration["restored"])
+                primary = Path(restoration["primary"]["path"])
+                self.assertNotEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
+                fresh = _cold_report(evidence, root)
+                reopened = _cold_report(evidence, root)
+                self.assertFalse(fresh["ok"])
+                self.assertEqual(fresh["operational"], reopened["operational"])
+                self.assertIn("clean process settlement",
+                              " ".join(fresh["operational"]["problems"]))
 
     def test_invalid_prepared_association_is_refused_and_cleaned(self):
         def prepared():
@@ -1348,6 +1479,39 @@ class ProducerVerifierTests(unittest.TestCase):
                     cold = trace.acquisition_report(retained[0])
                 self.assertFalse(cold["ok"])
                 self.assertFalse(cold["operational"]["ok"])
+    def test_request_write_failure_restores_settings_before_spawn(self):
+        evidence = self.evidence()
+        seen = {}
+        real_prepare = trace.live_session.prepare_windowed_settings
+        real_write = Path.write_text
+
+        def capture_prepare(*args, **kwargs):
+            record = real_prepare(*args, **kwargs)
+            seen["primary"] = Path(record["path"])
+            seen["alternate"] = trace.original_process.DEFAULT_SETTINGS
+            return record
+
+        def fail_native_request(path, data, *args, **kwargs):
+            if path.name == "request.json" and path.parent.name == "native":
+                raise OSError("simulated commit request write failure")
+            return real_write(path, data, *args, **kwargs)
+
+        @contextlib.contextmanager
+        def faults():
+            with (mock.patch.object(
+                    trace.live_session, "prepare_windowed_settings",
+                    side_effect=capture_prepare),
+                  mock.patch.object(Path, "write_text", fail_native_request),
+                  mock.patch.object(
+                      trace.original_process.process, "run",
+                      side_effect=AssertionError("LLDB spawned after setup refusal"))):
+                yield
+
+        with self.assertRaisesRegex(trace.TraceError, "simulated commit request"):
+            produce(self, mode="gl", evidence=evidence, patch=faults())
+        self.assertEqual(seen["primary"].read_bytes(), support.SETTINGS_ORIGINAL)
+        self.assertEqual(seen["alternate"].read_bytes(), b"original")
+
     def test_a_pre_launch_failure_retains_nothing(self):
         evidence = self.evidence()
         researched = evidence / "research"
@@ -1425,7 +1589,11 @@ class CandidateObservationTests(unittest.TestCase):
             "library": {"path": str(library), "sha256": trace.sha256_file(library)},
             "replacement": {"symbol": REPLACEMENT, "uuid": MODULE_UUID},
             "display": {"placement_library": str(root / "placement.dylib"),
-                        "isolation_library": str(root / "isolate.dylib")},
+                        "isolation_library": str(root / "isolate.dylib"),
+                        "window_probe": str(root / "probe"),
+                        "id": "8", "origin": "0,0", "size": "1920x1200",
+                        "main_display_id": "1", "pixel_width": 1920,
+                        "pixel_height": 1200},
         }
         for role, path in (("placement", root / "placement.dylib"),
                            ("isolation", root / "isolate.dylib")):
@@ -1436,7 +1604,6 @@ class CandidateObservationTests(unittest.TestCase):
             "exe": request["executable"], "rva": request["rva"],
             "function": request["function"], "library": request["library"],
             "replacement": request["replacement"], "display": request["display"]})
-        document["invocations"][0]["window_observation"] = None
         return request, document, root
 
     def admit(self, request, document, root):
@@ -1589,7 +1756,8 @@ class NativeObserverTests(unittest.TestCase):
     exit-phase read of the returned object. It does not observe EU4.
     """
 
-    def observe(self, *, candidate: bool, variant: str = ""):
+    def observe(self, *, candidate: bool, variant: str = "", window_probe: bool = False,
+                count: int = 1):
         if trace.original_process._process_state(os.getpid()) is None:
             self.skipTest("the host process state is unavailable in this environment")
         build = support.build("x86_64")
@@ -1609,6 +1777,11 @@ class NativeObserverTests(unittest.TestCase):
             retained = root / "artifacts" / fixture.name
             shutil.copyfile(fixture, retained)
             fixture = retained
+        probe = root / "window-probe"
+        probe.write_text("#!/bin/sh\npid=0\nwhile [ $# -gt 0 ]; do case \"$1\" in "
+                         "--pid) pid=$2; shift 2;; *) shift;; esac; done\n"
+                         "printf '{\"pid\": %s, \"window_count\": 0, \"ok\": false}' \"$pid\"\n")
+        probe.chmod(0o755)
         display_record = {
             "placement_library": str(display),
             "placement_library_sha256": trace.sha256_file(display),
@@ -1616,7 +1789,12 @@ class NativeObserverTests(unittest.TestCase):
             "isolation_library": str(display),
             "isolation_library_sha256": trace.sha256_file(display),
             "isolation_library_uuid": trace.original_process._library_uuid(display),
-            "window_probe": None}
+            "window_probe": str(probe) if window_probe else None}
+        if window_probe:
+            display_record.update({
+                "id": "8", "origin": "0,0", "size": "1920x1200",
+                "main_display_id": "1", "pixel_width": 1920, "pixel_height": 1200,
+                "window_pos": "1755,27", "window_size": "1728x1117", "margin": "27"})
         memory = [{"name": "description", "source": "rsi", "offset": 0, "size": 0x28,
                    "indirection": False, "phase": "both"}]
         if candidate:
@@ -1630,7 +1808,7 @@ class NativeObserverTests(unittest.TestCase):
                    "display": display_record,
                    "function": "eu4_trace_fixture_entry", "rva": f"0x{int(rva, 16):x}",
                    "registers": ["rdi", "rsi", "rax"], "memory": memory,
-                   "timeout": 90, "invocation": 1, "count": 1}
+                   "timeout": 90, "invocation": 1, "count": count}
         if candidate:
             environment["EU4_TRACE_FIXTURE_ACTIVE"] = "1"
             request["library"] = {"path": str(fixture),
@@ -1647,9 +1825,12 @@ class NativeObserverTests(unittest.TestCase):
             with self.subTest(variant=variant or "release"):
                 observation, request, destination = self.observe(
                     candidate=True, variant=variant)
-                admitted = trace._admit(observation, request, destination)
-                self.assertEqual(admitted["status"], "observed")
-                self.assertEqual(admitted["evidence_tier"], "authentic-candidate")
+                trace._admit_provenance(observation, request, destination,
+                                        verified_artifact=True)
+                admitted = trace._admit_invocation(
+                    observation["invocations"][0], request, observation["image_base"])
+                self.assertEqual(observation["status"], "captured")
+                self.assertEqual(observation["evidence_tier"], "authentic-candidate")
                 self.assertEqual(admitted["function"]["symbol_name"],
                                  "eu4_trace_fixture_replacement")
                 self.assertEqual(admitted["dispatch"]["target"],
@@ -1659,12 +1840,28 @@ class NativeObserverTests(unittest.TestCase):
 
     def test_original_observation_is_admitted(self):
         observation, request, destination = self.observe(candidate=False)
-        admitted = trace._admit(observation, request, destination)
-        self.assertEqual(admitted["status"], "observed")
-        self.assertEqual(admitted["evidence_tier"], "authentic-original")
+        trace._admit_provenance(observation, request, destination,
+                                verified_artifact=True)
+        admitted = trace._admit_invocation(
+            observation["invocations"][0], request, observation["image_base"])
+        self.assertEqual(observation["status"], "captured")
+        self.assertEqual(observation["evidence_tier"], "authentic-original")
         self.assertEqual(admitted["function"]["symbol_name"], "eu4_trace_fixture_entry")
-        self.assertEqual(admitted["function"]["frame_pc"] - admitted["image_base"],
+        self.assertEqual(admitted["function"]["frame_pc"] - observation["image_base"],
                          int(request["rva"], 16))
+
+    def test_failed_window_isolation_stops_before_return_or_second_invocation(self):
+        observation, request, _destination = self.observe(
+            candidate=False, window_probe=True, count=2)
+        self.assertEqual(observation["status"], "incomplete")
+        self.assertEqual(len(observation["invocations"]), 1)
+        record = observation["invocations"][0]
+        self.assertEqual(record["status"], "incomplete")
+        self.assertFalse(record["window_observation"]["ok"])
+        self.assertIn("error", record["window_observation"])
+        for key in ("returned", "return_pc", "exit_rsp", "step_out_error",
+                    "return_matched", "stack_matched"):
+            self.assertNotIn(key, record)
 
 
 class SetterTrustedPathTests(unittest.TestCase):

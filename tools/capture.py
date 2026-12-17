@@ -1481,8 +1481,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     finally:
         restore_signal()
     if failure is not None:
-        possible = session.get("launch_state", "not_started") != "not_started"
-        preserve, outcome, uncertain = live_session.failure_settlement(session, possible)
+        preserve, outcome, uncertain = live_session.failure_settlement(session)
         if root is not None and preserve:
             problems = [str(failure)]
             if uncertain:

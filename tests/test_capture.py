@@ -750,7 +750,8 @@ class CaptureTests(unittest.TestCase):
                     raw = Path(result["acquisition"])
                     launch = json.loads((raw / "launch-receipt.json").read_bytes())
                     restored = json.loads((raw / "display-restoration.json").read_bytes())
-                    self.assertEqual(launch["cleanup"], dict(started=False, terminated=True, reaped=False))
+                    self.assertEqual(launch["cleanup"], dict(started=False, identity_mismatch=False,
+                                                             terminated=True, reaped=False))
                     self.assertEqual(restored["primary"]["restored"], phase == "handoff")
                     self.assertTrue(restored["alternate"]["restored"])
                     self.assertEqual(alternate.read_bytes(), b"original")
@@ -1048,6 +1049,22 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                  lambda item: item["window_probes"][0]["display"].update(
                      pixel_width=3840, pixel_height=2400),
                  "display continuity"),
+                ("launch-receipt.json", receipt,
+                 lambda item: (item.pop("display"),
+                               item["window_probes"][0].pop("display")),
+                 "display"),
+                ("launch-receipt.json", receipt,
+                 lambda item: (item["display"].update(id="1"),
+                               item["window_probes"][0]["display"].update(display_id=1)),
+                 "qualified display expectation"),
+                ("launch-receipt.json", receipt,
+                 lambda item: (item["display"].update(pixel_width=3840, pixel_height=2400),
+                               item["window_probes"][0]["display"].update(
+                                   pixel_width=3840, pixel_height=2400)),
+                 "qualified display expectation"),
+                ("launch-receipt.json", receipt,
+                 lambda item: item["window_probes"][0]["display"].update(width=float("nan")),
+                 "display continuity"),
                 ("launch-receipt.json", receipt, lambda item: item.update(pid=7),
                  "disagrees with the observed process")):
             (raw / "observation.json").write_text(json.dumps(observation) + "\n")
@@ -1058,6 +1075,17 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             verdict = capture.verify(raw)
             self.assertFalse(verdict["operational"]["ok"], verdict)
             self.assertIn(fragment, " ".join(verdict["operational"]["problems"]))
+
+    def test_direct_display_negative_desktop_origin_is_qualified(self):
+        fixture = self.fixture(gl_live=True)
+        _result, seen = self.run_acquire(fixture)
+        raw = seen["raw"]
+        receipt = json.loads((raw / "launch-receipt.json").read_text())
+        receipt["display"].update(origin="-100,0")
+        receipt["window_probes"][0]["display"].update(origin_x=-100.0, origin_y=0)
+        (raw / "launch-receipt.json").write_text(json.dumps(receipt) + "\n")
+        verdict = capture.verify(raw)
+        self.assertTrue(verdict["operational"]["ok"], verdict)
 
     def test_settings_failure_after_replacement(self):
         for restore_failure in (False, True):
@@ -1121,6 +1149,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 "started": True, "terminated": True, "reaped": True}}, True),
             ("uncertain exit", {"pid": 51515, "cleanup": {
                 "started": True, "terminated": True, "reaped": False}}, False),
+            ("contradictory cleanup", {"pid": 51515, "cleanup": {
+                "started": False, "terminated": True, "reaped": True}}, False),
         )
         for name, receipt, restored in cases:
             with self.subTest(case=name):
@@ -1148,6 +1178,20 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     self.assertEqual((restoration["primary"]["reason"],
                                       restoration["alternate"]["reason"]),
                                      ("termination unestablished",) * 2)
+
+    def test_direct_cleanup_mutation_is_refused_on_fresh_and_reopened_verify(self):
+        fixture = self.fixture(gl_live=True)
+        _result, seen = self.run_acquire(fixture)
+        raw = seen["raw"]
+        receipt = json.loads((raw / "launch-receipt.json").read_text())
+        receipt["cleanup"].update(started=False)
+        (raw / "launch-receipt.json").write_text(json.dumps(receipt) + "\n")
+        fresh = capture.verify(raw)
+        reopened = capture.verify(raw)
+        self.assertFalse(fresh["operational"]["ok"], fresh)
+        self.assertEqual(fresh["operational"], reopened["operational"])
+        self.assertIn("consistent owned termination",
+                      " ".join(fresh["operational"]["problems"]))
 
     def test_direct_pre_launch_refusal_restores_settings(self):
         fixture = self.fixture(gl_live=True)

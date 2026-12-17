@@ -367,12 +367,17 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                         SCRIPT, effective, exe=exe, timeout=remaining,
                         out=native, deadline=deadline,
                         lease_fds=session["lease_fds"], cancelled=cancelled)
+                except original_process.PrelaunchRefusal as error:
+                    session["launch_state"] = "not_started"
+                    run_error = error
+                    raise
                 except SystemExit as error:
                     run_error = error
                 except Exception as error:
                     run_error = error
                 finally:
-                    session["launch_state"] = _launch_state(native)
+                    if session["launch_state"] != "not_started":
+                        session["launch_state"] = _launch_state(native)
         if session["launch_state"] == "not_started":
             raise TraceError(
                 "the bounded session was cancelled before launch" if cancelled()
@@ -390,9 +395,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, TraceError, capture.CaptureError,
             EvidenceError, OSError) as error:
+        preserve, outcome, uncertain = live_session.failure_settlement(session)
         attempted = session.get("launch_state", "not_started") != "not_started"
-        preserve, outcome, uncertain = live_session.failure_settlement(
-            session, attempted)
         if preserve:
             problems = [str(error)]
             if attempted and run_error is not None and \
@@ -452,27 +456,33 @@ def _document(path: Path) -> dict | None:
     return document if isinstance(document, dict) else None
 
 
-def _launch_state(native: Path) -> str:
-    """Classify an LLDB launch from its authoritative lifecycle facts."""
-    lifecycle = _document(native / "lifecycle.json")
-    if not isinstance(lifecycle, dict) or not _settled(lifecycle):
+def llbd_launch_state(lifecycle: dict | None) -> str:
+    """Classify an LLDB launch from one consistent lifecycle fact set."""
+    if not isinstance(lifecycle, dict):
         return "uncertain"
+    cleanup = lifecycle.get("cleanup")
     possible = lifecycle.get("launch_possible")
     failed = lifecycle.get("launch_failed")
+    if (not isinstance(cleanup, dict) or type(possible) is not bool
+            or type(failed) is not bool or cleanup.get("identity_mismatch") is True
+            or cleanup.get("identity_known") is not True
+            or type(cleanup.get("started")) is not bool
+            or type(cleanup.get("terminated")) is not bool):
+        return "uncertain"
     pid = original_process._pos_int(lifecycle.get("pid"))
     if possible is False and failed is True and pid is None:
-        return "not_started"
+        return "not_started" if cleanup["started"] is False and cleanup["terminated"] is True else "uncertain"
     if possible is True and failed is False and pid is not None:
-        return "terminated"
+        return "terminated" if cleanup["started"] is True and cleanup["terminated"] is True else "uncertain"
     return "uncertain"
 
 
+def _launch_state(native: Path) -> str:
+    return llbd_launch_state(_document(native / "lifecycle.json"))
+
+
 def _settled(lifecycle: dict | None) -> bool:
-    cleanup = lifecycle.get("cleanup") if isinstance(lifecycle, dict) else None
-    # The debugger owns the child in this route; the process owner establishes
-    # the acquired identity and verified termination (it does not reap).
-    return (isinstance(cleanup, dict) and cleanup.get("identity_known") is True
-            and cleanup.get("terminated") is True)
+    return llbd_launch_state(lifecycle) == "terminated"
 
 
 def _retain_acquisition(root: Path, mode: str, effective_request: bytes,
@@ -780,8 +790,7 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
             execution_outcome = outcome
             if message:
                 scientific.append(message)
-            if not _settled(lifecycle) or lifecycle.get("launch_possible") is not True \
-                    or lifecycle.get("launch_failed") is not False:
+            if llbd_launch_state(lifecycle) != "terminated":
                 integrity.append("the acquisition did not establish clean process settlement")
         if isinstance(restoration, dict):
             if not live_session.restoration_ok(restoration):
@@ -1028,7 +1037,9 @@ def _admit_provenance(observation: dict, request: dict, root: Path,
 
 def _admit_display(record: dict, request: dict, pid: int) -> None:
     """Display isolation and placement observations for one admitted record."""
-    display = request.get("display") or {}
+    display = request.get("display")
+    if not isinstance(display, dict):
+        raise TraceError("the trace did not retain the required display expectation")
     loaded = record.get("loaded_libraries")
     if not isinstance(loaded, dict):
         raise TraceError("the trace did not observe the loaded isolation libraries")
@@ -1045,23 +1056,13 @@ def _admit_display(record: dict, request: dict, pid: int) -> None:
         if uuid is not None and library["uuid"] != uuid:
             raise TraceError(
                 f"the loaded {role} library UUID does not match the approved library")
-    if display.get("window_probe") is not None:
-        window = record.get("window_observation")
-        if not isinstance(window, dict):
-            raise TraceError("the trace did not observe the window placement")
-        if window.get("pid") != pid:
-            raise TraceError("the window observation does not establish the acquired process")
-        if window.get("ok") is not True:
-            raise TraceError("the window placement checks did not all hold")
-        if window.get("on_display") is not True:
-            raise TraceError("the game window is not on the qualified display")
-        if window.get("frontmost_is_target") is not False:
-            raise TraceError("the game window is frontmost during acquisition")
-        try:
-            original_process.verify_display_observation(
-                window.get("display"), display)
-        except original_process.LaunchError as error:
-            raise TraceError(str(error)) from None
+    if not isinstance(display.get("window_probe"), str) or not display["window_probe"]:
+        raise TraceError("the trace did not retain the required window probe")
+    try:
+        original_process.verify_window_observation(
+            record.get("window_observation"), pid, display)
+    except original_process.LaunchError as error:
+        raise TraceError(str(error)) from None
 
 
 def _admit(observation: dict, request: dict, destination: Path,
