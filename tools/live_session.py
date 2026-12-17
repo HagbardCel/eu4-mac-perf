@@ -64,6 +64,21 @@ def failure_settlement(session: dict | None) -> tuple[bool, str, bool]:
             "unsettled" if launch_possible else "not_started", uncertain)
 
 
+def session_settled(session: dict | None) -> bool:
+    """Whether the owned process and settings facts establish live settlement."""
+    if not isinstance(session, dict):
+        return False
+    state = session.get("launch_state")
+    owned = (session.get("settings_owned") is True
+             and isinstance(session.get("settings"), dict))
+    restored = session.get("restored") is True
+    if state == "terminated":
+        return owned and restored
+    if state == "not_started":
+        return not owned or restored
+    return False
+
+
 def budget(deadline: float, limit: float) -> tuple[float, float]:
     """The remaining experiment seconds and its absolute monotonic deadline.
 

@@ -1017,6 +1017,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertEqual((summary["evidence_tier"], summary["evidence_class"]),
                          ("candidate", "candidate"))
         self.assertTrue(summary["operational"]["ok"], summary)
+        self.assertTrue(summary["operational"]["settled"], summary)
         self.assertFalse(summary["ok"])
         for mutate, fragment in (
                 (lambda item: item["process"].update(library_sha256="0" * 64),
@@ -1189,6 +1190,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         fresh = capture.verify(raw)
         reopened = capture.verify(raw)
         self.assertFalse(fresh["operational"]["ok"], fresh)
+        self.assertFalse(fresh["operational"]["settled"], fresh)
         self.assertEqual(fresh["operational"], reopened["operational"])
         self.assertIn("consistent owned termination",
                       " ".join(fresh["operational"]["problems"]))
@@ -1208,8 +1210,11 @@ class CaptureRoleRoutingTests(unittest.TestCase):
 
         with mock.patch.object(original_process, "_verify_identities", side_effect=refuse), \
                 self.patched(fixture):
-            with self.assertRaisesRegex(capture.CaptureError, "executable identity changed"):
-                capture._acquire(fixture.request_dir, fixture.operator)
+            result = capture._acquire(fixture.request_dir, fixture.operator)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["operational"]["settled"])
+        self.assertIn("executable identity changed",
+                      " ".join(result["operational"]["problems"]))
         self.assertNotEqual(observed["primary"], support.SETTINGS_ORIGINAL)
         self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
         self.assertEqual(fixture.alternate.read_bytes(), observed["alternate"])

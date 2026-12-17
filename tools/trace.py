@@ -247,12 +247,13 @@ def _validate_selectors(function: str, rva: str, registers: list[str],
 
 def _failure_result(root: Path, mode: str, request: dict | None,
                     problems: list[str], *, outcome: str = "unsettled",
+                    settled: bool = False,
                     scientific_problems: tuple[str, ...] = ()) -> dict:
     return {
         "ok": False, "mode": mode, "status": "failed",
         "acquisition": str(root), "selectors": _selector_summary(request),
         "operational": {"ok": False, "problems": problems,
-                        "execution_outcome": outcome},
+                        "execution_outcome": outcome, "settled": settled},
         "scientific": {"status": "unestablished",
                        "problems": list(scientific_problems), "diagnostics": []},
     }
@@ -289,6 +290,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         if problems := _candidate_problems(shape, mode):
             raise TraceError(", ".join(problems))
     cancelled, restore_signal = live_session.watch_sigterm()
+    prelaunch_refusal = False
     effective, effective_bytes, run_error = None, None, None
     session = {}
     root = None
@@ -370,6 +372,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 except original_process.PrelaunchRefusal as error:
                     session["launch_state"] = "not_started"
                     run_error = error
+                    prelaunch_refusal = True
                     raise
                 except SystemExit as error:
                     run_error = error
@@ -389,6 +392,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             reason = str(run_error) if run_error else \
                 f"the acquisition record could not be retained: {error}"
             return _failure_result(root, mode, effective, [reason],
+                                   settled=live_session.session_settled(session),
                                    scientific_problems=(reason,))
         report = acquisition_report(root)
         return _public_summary(report, root, mode, effective)
@@ -396,6 +400,10 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             artifacts.Refused, TraceError, capture.CaptureError,
             EvidenceError, OSError) as error:
         preserve, outcome, uncertain = live_session.failure_settlement(session)
+        settled = live_session.session_settled(session)
+        if prelaunch_refusal and settled:
+            return _failure_result(root, mode, effective, [str(error)],
+                                   outcome="not_started", settled=True)
         attempted = session.get("launch_state", "not_started") != "not_started"
         if preserve:
             problems = [str(error)]
@@ -404,7 +412,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 problems.append(str(run_error))
             if uncertain:
                 problems.append("display or settings restoration was not verified")
-            return _failure_result(root, mode, effective, problems, outcome=outcome)
+            return _failure_result(root, mode, effective, problems, outcome=outcome,
+                                   settled=settled)
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise TraceError(str(error)) from None
@@ -672,6 +681,7 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
     scientific: list[str] = []
     diagnostics: list[str] = []
     execution_outcome = "unavailable"
+    settled = False
     try:
         research = evidence_root() / "research"
         if research.is_symlink() or not research.is_dir():
@@ -797,6 +807,9 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
                 integrity.append("the acquisition did not establish display restoration")
             if restoration.get("cancelled") is True:
                 integrity.append(live_session.CANCELLED_OUTCOME)
+        settled = (isinstance(lifecycle, dict)
+                   and lldb_launch_state(lifecycle) in ("terminated", "not_started")
+                   and live_session.restoration_ok(restoration))
         admitted = None
         if isinstance(observation, dict) and isinstance(request, dict):
             try:
@@ -827,7 +840,8 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         integrity.append(str(error))
         status = result["scientific"].get("status", "unavailable")
     result["operational"] = {"ok": not integrity, "problems": integrity,
-                             "execution_outcome": execution_outcome}
+                             "execution_outcome": execution_outcome,
+                             "settled": settled}
     result["scientific"] = {
         "status": status, "problems": scientific, "diagnostics": diagnostics,
         **({"metal": result["scientific"]["metal"]}
@@ -874,14 +888,13 @@ def normalized_function_name(value: object) -> str | None:
 
 
 def observed_function_identity(function: object) -> str | None:
-    """The LLDB symbol identity, refusing a conflicting frame name."""
+    """The LLDB symbol identity; frame display text is only a legacy fallback."""
     if not isinstance(function, dict):
         return None
     symbol = normalized_function_name(function.get("symbol_name"))
-    frame = normalized_function_name(function.get("frame"))
-    if symbol is not None and frame is not None and symbol != frame:
-        raise TraceError("the observed function symbol and frame identities disagree")
-    return symbol if symbol is not None else frame
+    if symbol is not None:
+        return symbol
+    return normalized_function_name(function.get("frame"))
 
 
 def same_function_identity(observed: object, expected: object) -> bool:
@@ -898,8 +911,15 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     expected_frame = candidate["symbol"] if candidate else request["function"]
     if not same_function_identity(observed_function_identity(function), expected_frame):
         raise TraceError("the observed frame is not the declared function")
-    if function.get("entry_rva") != request["rva"]:
-        raise TraceError("the observation does not describe the declared RVA")
+    try:
+        requested_entry = int(request["rva"], 16)
+        observed_entry = int(function.get("entry_rva"), 16) \
+            if isinstance(function.get("entry_rva"), str) else None
+    except ValueError:
+        raise TraceError("the resolved function entry is not an RVA") from None
+    if observed_entry is None or observed_entry != requested_entry:
+        raise TraceError(
+            "the resolved function entry does not match the declared RVA")
     if candidate is not None:
         # The replacement is observed in its own module, and the retained
         # patched-entry bytes must independently resolve to that address.
@@ -929,8 +949,9 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
             raise TraceError(
                 "the retained entry bytes do not resolve to the observed replacement")
     elif (not isinstance(function.get("frame_pc"), int)
-          or function["frame_pc"] - image_base != int(request["rva"], 16)):
-        raise TraceError("the observed entry does not match the declared RVA")
+          or function["frame_pc"] - image_base != observed_entry):
+        raise TraceError(
+            "the observed PC does not match the resolved function entry")
     registers = record.get("registers") or {}
     if (not isinstance(registers.get("entry"), dict)
             or not isinstance(registers.get("exit"), dict)):

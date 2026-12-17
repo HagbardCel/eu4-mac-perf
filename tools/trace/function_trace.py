@@ -97,14 +97,26 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
         module_record = target.FindModule(lldb.SBFileSpec(candidate["library"]))
         symbol = (module_record.FindSymbol(candidate["symbol"])
                   if module_record.IsValid() else None)
+        entry_rva = spec["rva"]
     else:
         symbol = frame.GetSymbol()
+        resolved_entry = None
+        if symbol is not None and symbol.IsValid():
+            module_record = target.FindModule(lldb.SBFileSpec(spec["exe"]))
+            start = _resolved_symbol(target, module_record, symbol.GetName())
+            if start is None:
+                address = symbol.GetStartAddress().GetLoadAddress(target)
+                start = address if address else None
+            if isinstance(start, int) and not isinstance(start, bool) \
+                    and start >= image_base:
+                resolved_entry = f"0x{start - image_base:x}"
+        entry_rva = resolved_entry
     record["function"] = {
         "declared": spec["function"],
         "frame": frame.GetFunctionName(),
         "symbol_name": (symbol.GetName() if symbol is not None and symbol.IsValid()
                         else None),
-        "entry_rva": spec["rva"],
+        "entry_rva": entry_rva,
         "frame_pc": frame.GetPC(),
     }
     if candidate:
@@ -221,7 +233,7 @@ def _wait_for_breakpoint(process, breakpoint, deadline):
 
 
 def _resolved_symbol(target, module, name):
-    """The exact exported replacement entry inside the admitted module."""
+    """The exact resolved symbol entry inside the admitted module."""
     if module is None or not module.IsValid():
         return None
     symbol = module.FindSymbol(name)

@@ -149,6 +149,8 @@ class TraceRequestTests(unittest.TestCase):
         for name, mutate in (
                 ("schema", lambda item: item.update(schema="native-function-observation/v1")),
                 ("function frame", lambda item: item["invocations"][0]["function"].update(frame="other")),
+                ("function entry", lambda item: item["invocations"][0]["function"].update(
+                    entry_rva="0x15ec36b")),
                 ("function frame pc", lambda item: item["invocations"][0]["function"].update(frame_pc=0x100000000)),
                 ("memory identity", lambda item: item["invocations"][0]["memory"]["exit"]["context"].update(address=0x3000)),
                 ("register unavailable", lambda item: item["invocations"][0]["registers"]["exit"].update(rdi=None)),
@@ -831,6 +833,7 @@ class ProducerVerifierTests(unittest.TestCase):
         reopened = _cold_report(evidence, root)
         self.assertFalse(reopened["ok"])
         self.assertFalse(reopened["operational"]["ok"], reopened)
+        self.assertTrue(reopened["operational"]["settled"], reopened)
         self.assertEqual(reopened["scientific"]["status"], "incomplete")
         self.assertIn("window placement checks did not all hold",
                       " ".join(reopened["operational"]["problems"]))
@@ -1543,8 +1546,11 @@ class ProducerVerifierTests(unittest.TestCase):
                       side_effect=AssertionError("LLDB spawned after setup refusal"))):
                 yield
 
-        with self.assertRaisesRegex(trace.TraceError, "simulated commit request"):
-            produce(self, mode="gl", evidence=evidence, patch=faults())
+        result = produce(self, mode="gl", evidence=evidence, patch=faults())
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["operational"]["settled"])
+        self.assertIn("simulated commit request",
+                      " ".join(result["operational"]["problems"]))
         self.assertEqual(seen["primary"].read_bytes(), support.SETTINGS_ORIGINAL)
         self.assertEqual(seen["alternate"].read_bytes(), b"original")
 
@@ -1793,7 +1799,7 @@ class NativeObserverTests(unittest.TestCase):
     """
 
     def observe(self, *, candidate: bool, variant: str = "", window_probe: bool = False,
-                count: int = 1):
+                count: int = 1, interior: bool = False):
         if trace.original_process._process_state(os.getpid()) is None:
             self.skipTest("the host process state is unavailable in this environment")
         build = support.build("x86_64")
@@ -1838,11 +1844,12 @@ class NativeObserverTests(unittest.TestCase):
                            "size": 0x4C, "indirection": False, "phase": "exit"})
         environment = {"DYLD_INSERT_LIBRARIES": (f"{fixture}:{display}" if candidate
                                                  else str(display))}
+        requested = int(rva, 16) + (0x12 if interior else 0)
         request = {"executable": str(host),
                    "executable_sha256": trace.sha256_file(host),
                    "environment": environment,
                    "display": display_record,
-                   "function": "eu4_trace_fixture_entry", "rva": f"0x{int(rva, 16):x}",
+                   "function": "eu4_trace_fixture_entry", "rva": f"0x{requested:x}",
                    "registers": ["rdi", "rsi", "rax"], "memory": memory,
                    "timeout": 90, "invocation": 1, "count": count}
         if candidate:
@@ -1885,6 +1892,21 @@ class NativeObserverTests(unittest.TestCase):
         self.assertEqual(admitted["function"]["symbol_name"], "eu4_trace_fixture_entry")
         self.assertEqual(admitted["function"]["frame_pc"] - observation["image_base"],
                          int(request["rva"], 16))
+
+    def test_interior_breakpoint_cannot_satisfy_whole_function_entry(self):
+        observation, request, destination = self.observe(candidate=False, interior=True)
+        self.assertEqual(observation["status"], "captured")
+        record = observation["invocations"][0]
+        self.assertTrue(record.get("returned"))
+        self.assertTrue(record.get("return_matched"))
+        self.assertTrue(record.get("stack_matched"))
+        entry = int(record["function"]["entry_rva"], 16)
+        self.assertNotEqual(record["function"]["frame_pc"] - observation["image_base"],
+                            entry)
+        with self.assertRaisesRegex(trace.TraceError, "resolved function entry"):
+            trace._admit_provenance(observation, request, destination,
+                                    verified_artifact=True)
+            trace._admit_invocation(record, request, observation["image_base"])
 
     def test_failed_window_isolation_stops_before_return_or_second_invocation(self):
         observation, request, _destination = self.observe(

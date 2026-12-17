@@ -354,6 +354,9 @@ def _verify(directory: Path | str, *, current: bool = False
     operational: list[str] = []
     scientific: list[str] = []
     current_problems: list[str] = []
+    launch = None
+    restoration_seen = False
+    restoration_ok = False
     mode = request.get("mode")
     candidate_mode = mode in ("gl-live", "metal-live")
     try:
@@ -461,7 +464,22 @@ def _verify(directory: Path | str, *, current: bool = False
                         f"the retained drawable witness is malformed: {error}")
         restoration_path = directory / "display-restoration.json"
         if require_launch or restoration_path.is_file():
-            operational.extend(_restoration_problems(restoration_path, directory))
+            restoration_problems = _restoration_problems(
+                restoration_path, directory)
+            restoration_seen = True
+            restoration_ok = not restoration_problems
+            operational.extend(restoration_problems)
+    if isinstance(launch, dict):
+        state = original_process.direct_launch_state(launch)
+        if state == "terminated":
+            settled = restoration_seen and restoration_ok
+        elif state == "not_started":
+            settled = not restoration_seen or restoration_ok
+        else:
+            settled = False
+    else:
+        settled = (not require_launch and not launch_path.exists()
+                   and not restoration_seen)
     problems = operational + scientific
     prefix_admitted = prefix and not problems
     if observation is not None and status != "complete":
@@ -474,7 +492,7 @@ def _verify(directory: Path | str, *, current: bool = False
         "evidence_class": ("candidate" if candidate_mode else
                            "original" if tier == "original-eu4" else "synthetic"),
         "operational": {"ok": not operational, "problems": operational,
-                        "process_outcome": process_outcome},
+                        "process_outcome": process_outcome, "settled": settled},
         "scientific": {"status": status, "problems": scientific},
         "current": {"checked": current, "ok": not current_problems,
                     "problems": current_problems},
@@ -601,13 +619,13 @@ def _restoration_problems(path: Path, directory: Path) -> list[str]:
 
 
 def _capture_failure(acquisition: Path, mode: str | None, problems: list[str], *,
-                     outcome: str) -> dict:
+                     outcome: str, settled: bool = False) -> dict:
     """Structured negative result retaining the canonical capture or recovery location."""
     return {
         "ok": False, "status": "failed", "mode": mode or "gl",
         "acquisition": str(acquisition),
         "operational": {"ok": False, "problems": list(problems),
-                        "process_outcome": outcome},
+                        "process_outcome": outcome, "settled": settled},
         "scientific": {"status": "unestablished", "problems": [], "diagnostics": []},
         "current": {"checked": False, "ok": True, "problems": []},
         "artifacts": 0,
@@ -630,6 +648,7 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                 operational.append(
                     "the retained prepared association is outside the authorized roots")
     launch = None
+    restoration_ok = False
     report = None
     report_sha = None
     config_sha = None
@@ -654,8 +673,10 @@ def _verify_metal(directory: Path, request: dict, retained: str,
         launch, launch_error = _launch_document(directory / "launch-receipt.json", directory)
         if launch_error:
             raise ValueError(launch_error)
-        operational.extend(_restoration_problems(
-            directory / "display-restoration.json", directory))
+        restoration_problems = _restoration_problems(
+            directory / "display-restoration.json", directory)
+        restoration_ok = not restoration_problems
+        operational.extend(restoration_problems)
         report_file = directory / "milestone-report.json"
         if report_file.exists():
             admitted_output_file(report_file, directory)
@@ -682,12 +703,16 @@ def _verify_metal(directory: Path, request: dict, retained: str,
     scientific_status = evaluation["scientific"]["status"] if evaluation else "missing_receipt"
     process_outcome = evaluation["operational"].get("process_outcome") if evaluation else None
     observed = evaluation["observed"] if evaluation else {}
+    launch_state = (original_process.direct_launch_state(launch)
+                    if isinstance(launch, dict) else "uncertain")
+    settled = (launch_state in ("terminated", "not_started")
+               and restoration_ok)
     ok = bool(evaluation and evaluation["ok"] and not operational and not scientific)
     return {
         "ok": ok, "status": (report or {}).get("status", "missing"),
         "mode": "metal-live", "prefix_admitted": False,
         "operational": {"ok": not operational, "problems": operational,
-                        "process_outcome": process_outcome},
+                        "process_outcome": process_outcome, "settled": settled},
         "scientific": {"status": scientific_status, "problems": scientific,
                        "diagnostics": diagnostics, "observed_boundary": observed},
         "artifacts": 0, "evidence_tier": "candidate", "evidence_class": "candidate",
@@ -1367,6 +1392,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     session = {}
     launch = None
     failure = None
+    prelaunch_refusal = False
     try:
         if live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session deadline closed before artifact preparation")
@@ -1469,6 +1495,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
                             lease_fds=session["lease_fds"], cancelled=cancelled)
                 except original_process.PrelaunchRefusal:
                     session["launch_state"] = "not_started"
+                    prelaunch_refusal = True
                     raise
                 finally:
                     if launch is not None:
@@ -1482,12 +1509,14 @@ def _acquire(directory: Path, operator: dict) -> dict:
         restore_signal()
     if failure is not None:
         preserve, outcome, uncertain = live_session.failure_settlement(session)
-        if root is not None and preserve:
+        settled = live_session.session_settled(session)
+        if root is not None and (preserve or (prelaunch_refusal and settled)):
             problems = [str(failure)]
             if uncertain:
                 problems.append("display or settings restoration was not verified")
             acquisition = raw if raw is not None and raw.is_dir() else root
-            return _capture_failure(acquisition, mode, problems, outcome=outcome)
+            return _capture_failure(acquisition, mode, problems, outcome=outcome,
+                                    settled=settled)
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise failure
