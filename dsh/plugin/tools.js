@@ -51,7 +51,7 @@ function source(value, name, config, kind = 'file') {
   const relativePath = value.slice(prefix.length)
   const base = resolve(config.evidenceRoot, 'research')
   const refused = () => new Error(
-    `${name} must name an admitted diagnostic reference under evidence:research/`)
+    `${name} must name an admitted diagnostic reference under evidence:<path>`)
   if (!relativePath || isAbsolute(relativePath) ||
       relativePath.split(/[\\/]/).some(part => part === '..')) throw refused()
   const path = resolve(base, relativePath)
@@ -65,6 +65,12 @@ function source(value, name, config, kind = 'file') {
     throw refused()
   }
   return path
+}
+function retained(value, name, config) {
+  if (typeof value !== 'string' || !value.startsWith('evidence:')) {
+    throw new Error(`${name} must name a retained acquisition under evidence:<path>`)
+  }
+  return source(value, name, config, 'directory')
 }
 /** Reject symlinks and entries resolving outside the admitted diagnostic class. */
 function verifyEvidenceTree(root, base, refused) {
@@ -209,7 +215,9 @@ const DEFINITIONS = [
     parameters: {
       function: { type: 'string', required: true },
       experiment: { type: 'string', required: true },
-      observation: { type: 'string' },
+      observation: { type: 'string',
+        description: 'Retained authentic trace acquisition under evidence:<id> in gl mode; '
+          + 'omit to use the emulated original.' },
       invocation: { type: 'integer' },
       host: { type: 'string' },
       out: { type: 'string', required: true },
@@ -219,9 +227,9 @@ const DEFINITIONS = [
       const argv = ['--function', required(args.function, 'function'),
         '--experiment', candidate(args.experiment, 'experiment', config),
         '--out', candidate(args.out, 'out', config)]
-      for (const key of ['observation', 'host']) {
-        if (args[key] !== undefined) argv.push(`--${key}`, candidate(args[key], key, config))
-      }
+      if (args.observation !== undefined)
+        argv.push('--observation', retained(args.observation, 'observation', config))
+      if (args.host !== undefined) argv.push('--host', candidate(args.host, 'host', config))
       return optional(argv, '--invocation', args.invocation)
     },
   },
@@ -238,20 +246,13 @@ const DEFINITIONS = [
       out: { type: 'string', required: true },
     },
     module: 'validation.function_compare',
-    argv: (args, config) => {
-      const retained = (value, name) => {
-        if (typeof value !== 'string' || !value.startsWith('evidence:')) {
-          throw new Error(`${name} must name a retained acquisition under evidence:research/`)
-        }
-        return source(value, name, config, 'directory')
-      }
-      return ['--reference', retained(args.reference, 'reference'),
-        '--candidate', retained(args.candidate, 'candidate'),
-        '--out', candidate(args.out, 'out', config)]
-    },
+    argv: (args, config) => ['--reference', retained(args.reference, 'reference', config),
+      '--candidate', retained(args.candidate, 'candidate', config),
+      '--out', candidate(args.out, 'out', config)],
   },
   {
     name: 'eu4_capture',
+    live: true,
     description: 'Acquire a prepared original-OpenGL, reconstructed-GL or candidate-Metal '
       + 'rendering request using the operator-bound display and launch lease. Candidate '
       + 'resources come only from the separate operator bindings.',
@@ -268,6 +269,7 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_trace',
+    live: true,
     description: 'Acquire one function observation within the operator-authorized bounded '
       + 'session, in the execution configuration the operator bound: `gl` observes the '
       + 'authentic original entry, `gl-live` observes the operator-bound reconstructed-GL '
@@ -418,6 +420,26 @@ export function mountTools(ctx, config) {
   ctx.logger.info(`Mounted ${DEFINITIONS.length} EU4 scientific tools with ${config.python}`)
 }
 
+function decodeWorker(definition, worker, outcome) {
+  const stdout = worker.collected.stdout.readFrom(0)
+  const stderr = worker.collected.stderr.readFrom(0).text
+  if (stdout.lossy) throw new Error('scientific tool output exceeded its response limit')
+  if (!stdout.text.trim()) {
+    throw new Error(`${definition.name} produced no result (exit ${outcome.exitCode}): ${stderr.trim()}`)
+  }
+  let value
+  try { value = JSON.parse(stdout.text) } catch {
+    throw new Error(`${definition.name} produced malformed JSON (exit ${outcome.exitCode}): ${stderr.trim()}`)
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${definition.name} returned a non-object JSON result`)
+  }
+  if (outcome.exitCode !== 0 && outcome.exitCode !== 1) {
+    throw new Error(`${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`)
+  }
+  return value
+}
+
 async function invoke(ctx, config, definition, args, exec) {
   const { session } = config
   if (!session.owns(exec.agent)) throw new Error('scientific tools are not available to this session')
@@ -441,24 +463,31 @@ async function invoke(ctx, config, definition, args, exec) {
     graceMs: 12_000,
     stdio: { stdin: 'ignore', stdout: { maxBytes: 512_000 }, stderr: { maxBytes: 8_000 } },
   })
-  const outcome = await worker.done
+  if (!definition.live) {
+    const outcome = await worker.done
+    signal.throwIfAborted()
+    if (outcome.signal) throw new Error(`${definition.name} was interrupted by ${outcome.signal}`)
+    return decodeWorker(definition, worker, outcome)
+  }
+  const processed = (async () => {
+    try {
+      const outcome = await worker.done
+      try {
+        return { value: decodeWorker(definition, worker, outcome), outcome }
+      } catch (failure) {
+        return { failure, outcome }
+      }
+    } catch (failure) {
+      return { failure }
+    }
+  })()
+  session.trackLive(processed.then(result =>
+    !result.failure && result.value?.operational?.settled === true))
+  const result = await processed
   signal.throwIfAborted()
-  if (outcome.signal) throw new Error(`${definition.name} was interrupted by ${outcome.signal}`)
-  const stdout = worker.collected.stdout.readFrom(0)
-  const stderr = worker.collected.stderr.readFrom(0).text
-  if (stdout.lossy) throw new Error('scientific tool output exceeded its response limit')
-  if (!stdout.text.trim()) {
-    throw new Error(`${definition.name} produced no result (exit ${outcome.exitCode}): ${stderr.trim()}`)
+  if (result.outcome?.signal) {
+    throw new Error(`${definition.name} was interrupted by ${result.outcome.signal}`)
   }
-  let value
-  try { value = JSON.parse(stdout.text) } catch {
-    throw new Error(`${definition.name} produced malformed JSON (exit ${outcome.exitCode}): ${stderr.trim()}`)
-  }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`${definition.name} returned a non-object JSON result`)
-  }
-  if (outcome.exitCode !== 0 && outcome.exitCode !== 1) {
-    throw new Error(`${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`)
-  }
-  return value
+  if (result.failure) throw result.failure
+  return result.value
 }

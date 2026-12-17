@@ -4,12 +4,19 @@
 function experiment. The original-side reference is primary and is acquired
 independently of candidate execution:
 
-1. An admitted authentic observation (`--observation`) is the original reference.
-   Its frame, entry and return boundary identify the original invocation; no
-   Ghidra emulation is invoked and the static project is not consulted.
-2. Otherwise the declared instruction window or whole invocation is executed as
-   supplementary **emulated-original** evidence through `tools/research.emulate`.
+An admitted authentic observation (`--observation`) is a retained trace
+acquisition root under `evidence:<id>`, in original `gl` mode. Its frame, entry
+and return boundary identify the original invocation; the optional `--invocation`
+selector chooses an admitted invocation from that acquisition. No Ghidra
+emulation is invoked and the static project is not consulted. The observation is
+admitted through `trace.acquisition_report`, normalized by the shared observation
+parser, and never changes candidate execution or comparison. Acquisition
+admission requires the current request, lifecycle and display-continuity fields;
+older retained traces that lack them remain historical evidence and must be
+reacquired before use.
 
+Otherwise the declared instruction window or whole invocation is executed as
+supplementary **emulated-original** evidence through `tools.research.emulate`.
 Both sources are normalized by the shared observation parser, so acquisition
 never changes candidate execution or comparison. The reconstructed function is
 executed through the trusted generic host with its typed ABI adapter.
@@ -51,8 +58,8 @@ so agreement is not presented as equivalence of arbitrary pointer topology.
 
 Results distinguish agreement, divergence, incomplete observation (uncompared
 declared region or unaccounted original-only effect), execution failure and
-incomparable input/identity. An unverified frozen corpus is refused before
-execution.
+incomparable input/identity. Candidate and unbound evidence cannot invoke the
+host as an original reference.
 
 ## Retained results
 

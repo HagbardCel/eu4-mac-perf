@@ -18,12 +18,6 @@ from validation import function_compare as fc
 SONAME = "eu4-function-host"
 
 
-def _address(name: str, entry: str, end: str) -> dict:
-    return {"status": "present", "result": {
-        "name": name, "entry_rva": entry, "external": False, "no_body": False,
-        "body": [{"start_rva": entry, "end_rva": end}]}}
-
-
 def _emulation_set_constant() -> dict:
     handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
     pre = bytes(0x200)
@@ -44,7 +38,9 @@ def _emulation_set_constant() -> dict:
         "registers": {"RAX": hex(context), "RBP": "0x306fe0180"},
         "initial_registers": {"RDI": hex(handle), "RSI": hex(buffer),
                               "RCX": "0x0", "R9": "0xffffffff",
-                              "RBP": "0x306fe0180"}}}
+                              "RBP": "0x306fe0180"},
+        "function": {"name": "_GfxSetConstantBuffer", "entry_rva": "0x15ec36a",
+                     "body": [{"start_rva": "0x15ec36a", "end_rva": "0x15ec3b5"}]}}}
 
 
 def _candidate_set_constant() -> dict:
@@ -61,6 +57,18 @@ def _candidate_set_constant() -> dict:
 
 def _set_experiment() -> dict:
     return support.set_constant_experiment()
+
+
+def _authentic_acquisition(observation: dict) -> tuple[Path, dict]:
+    status = observation.get("status")
+    source = Path("/tmp/observation").resolve()
+    return source, {
+        "mode": "gl", "acquisition": str(source),
+        "operational": {"ok": True, "problems": []},
+        "scientific": {"status": status, "problems": []},
+        "ok": status in ("observed", "captured"),
+        "request": {"executable_sha256": "a" * 64},
+        "admitted": observation}
 
 
 def _wireframe_case(*, offset: int = 0, size: int = 0x1A0,
@@ -82,7 +90,9 @@ def _wireframe_case(*, offset: int = 0, size: int = 0x1A0,
              "pre": pattern.hex(), "post": bytes(post).hex()}],
         "registers": {"RAX": "0xdeadbeef", "RBP": "0xfeedface"},
         "initial_registers": {"RDI": hex(0x101de4000 + offset),
-                              "RSI": "0x7f", "RBP": "0xfeedface"}}}
+                              "RSI": "0x7f", "RBP": "0xfeedface"},
+        "function": {"name": "_GfxForceWireframe", "entry_rva": "0x15ed175",
+                     "body": [{"start_rva": "0x15ed175", "end_rva": "0x15ed182"}]}}}
     candidate = {"function": "gfx_force_wireframe", "object_size": size - offset,
                  "value": 0x7F, "pre": pattern[offset:].hex(),
                  "post": bytes(post)[offset:].hex()}
@@ -91,30 +101,24 @@ def _wireframe_case(*, offset: int = 0, size: int = 0x1A0,
 
 class FunctionDifferentialTests(unittest.TestCase):
     def _evaluate(self, experiment, *, function="gfx_set_constant_buffer",
-                  emulated=None, candidate=None, error=None, query=None,
+                  emulated=None, candidate=None, error=None,
                   observation=None):
         if emulated is None:
             emulated = _emulation_set_constant()
         if candidate is None:
             candidate = _candidate_set_constant()
-        if query is None:
-            query = _address(experiment["original"]["name"],
-                             experiment["entry_rva"], experiment["end_rva"])
-        with mock.patch.object(fd.research, "function_body", return_value=query), \
-                mock.patch.object(fd.research, "emulate", return_value=emulated), \
-                mock.patch.object(fd.fc, "run_host",
-                                  return_value=(candidate, error)):
+        authentic = _authentic_acquisition(observation) if observation is not None else None
+        with mock.patch.object(fd.research, "emulate", return_value=emulated), \
+                mock.patch.object(fd.fc, "run_host", return_value=(candidate, error)):
             return fd.evaluate(function, experiment, Path(SONAME), Path("/tmp"),
-                               observation=observation,
-                               observation_source=(Path("/tmp/observation")
-                                                   if observation else None))
+                               authentic=authentic)
 
     def test_set_constant_roles_and_matching_candidate(self):
         document = self._evaluate(_set_experiment())
         self.assertEqual(document["verdict"], "agree")
         self.assertEqual(document["identity"]["build_association"], "unverified")
         self.assertTrue(document["identity"]["workspace"])
-        self.assertEqual(document["diagnostic"], True)
+        self.assertTrue(document["diagnostic"])
         self.assertEqual(document["normalised_roles"]["slot"], 0)
         self.assertEqual(document["normalised_roles"]["selector"], 0xFFFFFFFF)
 
@@ -142,18 +146,11 @@ class FunctionDifferentialTests(unittest.TestCase):
 
     def test_scope_and_execution_dimensions(self):
         experiment = _set_experiment()
-        experiment["end_rva"] = "0x15ec38c"
-        with self.assertRaisesRegex(fd.DifferentialError,
-                                    "whole resolved function"):
-            self._evaluate(experiment, query=_address(
-                "_GfxSetConstantBuffer", "0x15ec36a", "0x15ec3b5"))
-        experiment = _set_experiment()
         experiment["scope"] = "instruction_window"
         experiment.pop("return_rva")
         experiment["original"]["scope"] = "instruction_window"
         with self.assertRaisesRegex(fd.DifferentialError, "semantic scope"):
-            self._evaluate(experiment, query=_address(
-                "_GfxSetConstantBuffer", "0x15ec36a", "0x15ec3b5"))
+            self._evaluate(experiment)
         document = self._evaluate(_set_experiment(), error="host failed")
         self.assertEqual((document["execution"], document["observed"],
                           document["completeness"], document["verdict"]),
@@ -187,6 +184,7 @@ class FunctionDifferentialTests(unittest.TestCase):
                   "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12}
         return {
             "status": "observed", "returned": True,
+            "evidence_tier": "authentic-original",
             "function": {"frame": "_GfxSetConstantBuffer",
                          "entry_rva": "0x15ec36a"},
             "registers": {
@@ -213,15 +211,14 @@ class FunctionDifferentialTests(unittest.TestCase):
                          ["RAX", "RBP"])
 
     def test_authentic_reference_needs_no_ghidra_emulation(self):
-        with mock.patch.object(fd.research, "function_body") as query, \
-                mock.patch.object(fd.research, "emulate") as emulate, \
+        with mock.patch.object(fd.research, "emulate") as emulate, \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(_candidate_set_constant(), None)):
             document = fd.evaluate(
                 "gfx_set_constant_buffer", _set_experiment(), Path(SONAME),
-                Path("/tmp"), observation=self._authentic_observation())
+                Path("/tmp"), authentic=_authentic_acquisition(
+                    self._authentic_observation()))
         self.assertEqual(document["verdict"], "agree", document["failures"])
-        query.assert_not_called()
         emulate.assert_not_called()
 
     def test_incomplete_authentic_observation_is_not_run(self):
@@ -231,6 +228,32 @@ class FunctionDifferentialTests(unittest.TestCase):
         self.assertEqual(document["verdict"], "incomplete")
         self.assertEqual(document["execution"], "not-run")
         self.assertEqual(document["missing_observation"]["status"], "incomplete")
+
+    def test_authentic_exit_only_region_is_unaccounted(self):
+        for name, address, size in (
+                ("created", 0x101DE4400, 0x10),
+                ("extended", 0x101DE4100, 0x200)):
+            with self.subTest(name=name):
+                observation = self._authentic_observation()
+                observation["memory"]["exit"][name] = {
+                    "address": address, "bytes": "00" * size}
+                with mock.patch.object(fd.research, "emulate") as emulate, \
+                        mock.patch.object(fd.fc, "run_host",
+                                          return_value=(_candidate_set_constant(), None)):
+                    document = fd.evaluate(
+                        "gfx_set_constant_buffer", _set_experiment(), Path(SONAME),
+                        Path("/tmp"), authentic=_authentic_acquisition(observation))
+                self.assertNotEqual(document["verdict"], "agree")
+                self.assertEqual((document["verdict"], document["completeness"]),
+                                 ("incomplete", "incomplete"))
+                effects = [item for item in document["unaccounted_effects"]
+                           if item.get("name") == name]
+                self.assertEqual(len(effects), 1, document["unaccounted_effects"])
+                self.assertEqual((effects[0].get("address"), effects[0].get("length")),
+                                 (hex(address), size))
+                self.assertNotIn(name,
+                                 document["original_observation"]["memory"]["entry"])
+                emulate.assert_not_called()
 
     def test_uncompared_declared_region_is_incomplete(self):
         experiment = _set_experiment()
@@ -242,10 +265,7 @@ class FunctionDifferentialTests(unittest.TestCase):
 
     def _evaluate_force(self, **case):
         experiment, emulated, candidate, pattern = _wireframe_case(**case)
-        with mock.patch.object(fd.research, "function_body",
-                               return_value=_address("_GfxForceWireframe",
-                                                     "0x15ed175", "0x15ed182")), \
-                mock.patch.object(fd.research, "emulate", return_value=emulated), \
+        with mock.patch.object(fd.research, "emulate", return_value=emulated), \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(candidate, None)) as host_run:
             document = fd.evaluate("gfx_force_wireframe", experiment,
@@ -266,37 +286,66 @@ class FunctionDifferentialTests(unittest.TestCase):
 
     def test_original_scope_binding(self):
         experiment = _set_experiment()
-        experiment["original"] = {"name": "_GfxSetConstantBuffer",
-                                  "scope": "function"}
+        experiment["original"] = {"name": "_GfxSetConstantBuffer", "scope": "function"}
         experiment["scope"] = "function_invocation"
         experiment["return_rva"] = "0x15ec3c0"
         document = self._evaluate(experiment)
         self.assertEqual(document["verdict"], "agree")
         self.assertEqual(document["identity"]["original_scope"], "function")
-        with mock.patch.object(fd.research, "function_body",
-                               return_value=_address("_GfxSetConstantBuffer",
-                                                     "0x15ec36a", "0x15ec3b5")), \
-                mock.patch.object(fd.research, "emulate",
-                                  return_value=_emulation_set_constant()), \
-                mock.patch.object(fd.fc, "run_host",
-                                  return_value=(_candidate_set_constant(), None)):
-            for change, message in (
-                    ({"original": {"name": "_GfxSetConstantBuffer",
-                                   "scope": "instruction_window"}},
-                     "instruction-window comparison"),
-                    ({"original": {"name": "_Other",
-                                   "scope": "instruction_window"}},
-                     "identity does not match"),
-                    ({"original": {"name": "_GfxSetConstantBuffer",
-                                   "scope": "function"},
-                      "scope": "instruction_window"},
-                     "whole-function comparison")):
-                with self.subTest(change=change):
-                    with self.assertRaises(fd.DifferentialError) as refused:
-                        fd.evaluate("gfx_set_constant_buffer",
-                                    dict(experiment, **change),
-                                    Path(SONAME), Path("/tmp"))
-                    self.assertIn(message, str(refused.exception))
+        self.assertEqual(document["original"]["body"],
+                         [{"start_rva": "0x15ec36a", "end_rva": "0x15ec3b5"}])
+        for change, message in (
+                ({"original": {"name": "_GfxSetConstantBuffer",
+                               "scope": "instruction_window"}},
+                 "instruction-window comparison"),
+                ({"original": {"name": "_Other", "scope": "function"}},
+                 "incomparable"),
+                ({"original": {"name": "_GfxSetConstantBuffer", "scope": "function"},
+                  "scope": "instruction_window"},
+                 "whole-function comparison")):
+            with self.subTest(change=change):
+                with self.assertRaises(fd.DifferentialError) as refused:
+                    self._evaluate(dict(experiment, **change))
+                self.assertIn(message, str(refused.exception))
+
+    def test_original_scope_and_frame_binding(self):
+        observation = self._authentic_observation()
+        observation["function"]["frame"] = "_Other"
+        with self.assertRaisesRegex(fd.DifferentialError,
+                                    "declared original function"):
+            self._evaluate(_set_experiment(), observation=observation)
+        experiment = _set_experiment()
+        experiment["entry_rva"] = "0x15ed175"
+        experiment["original"] = {"name": "_GfxForceWireframe",
+                                  "scope": "function"}
+        observation = self._authentic_observation()
+        observation["function"] = {"frame": "_GfxForceWireframe",
+                                   "entry_rva": "0x15ed175"}
+        with self.assertRaisesRegex(fd.DifferentialError, "incomparable"):
+            self._evaluate(experiment, observation=observation)
+
+    def test_wireframe_interior_pointer_scope_and_host_input(self):
+        size, offset, value = 0x1B0, 0x10, 0x7F
+        pattern = bytes((index * 13 + 5) & 0xFF for index in range(size))
+        post = bytearray(pattern)
+        post[offset + fc.FORCE_WIREFRAME_OFFSET] = value
+        base = 0x101DE4000
+        spec = fe.force_wireframe_observation({
+            "regions": [{"address": base, "pre": pattern, "post": bytes(post)}],
+            "registers": {"RDI": base + offset, "RSI": value, "RBP": 0xFEEDFACE},
+            "exit_registers": {"RBP": 0xFEEDFACE}})
+        self.assertEqual((spec["extent"], spec["host"], spec["unaccounted_effects"]),
+                         (0x1A0, {"value": value, "size": 0x1A0}, []))
+        self.assertEqual((spec["pre"], spec["post"]),
+                         (pattern[offset:], bytes(post)[offset:]))
+        self.assertEqual(spec["compared"], (
+            {"region": base, "offset": offset, "length": 0x1A0, "kind": "object"},))
+        self.assertEqual(spec["guards"], [{"region": hex(base), "offset": 0,
+                                           "length": offset,
+                                           "kind": "original-only unchanged"}])
+        lines = fc.protocol_text(spec).splitlines()
+        self.assertEqual(lines[:3], ["gfx_force_wireframe", "7f", "416"])
+        self.assertEqual(lines[3], pattern[offset:].hex())
 
     def test_pointer_role_is_normalised_and_checked(self):
         candidate = _candidate_set_constant()
@@ -326,10 +375,7 @@ class FunctionDifferentialTests(unittest.TestCase):
                                   "scope": "function"}
         experiment["entry_rva"] = "0x15ed175"
         experiment["end_rva"] = "0x15ed182"
-        with mock.patch.object(fd.research, "function_body",
-                               return_value=_address("_GfxForceWireframe",
-                                                     "0x15ed175", "0x15ed182")), \
-                mock.patch.object(fd.research, "emulate") as emulated, \
+        with mock.patch.object(fd.research, "emulate") as emulated, \
                 mock.patch.object(fd.fc, "run_host") as host_run:
             with self.assertRaises(fd.DifferentialError) as refused:
                 fd.evaluate("gfx_set_constant_buffer", experiment,
@@ -520,155 +566,3 @@ class DifferentialIntegrationTests(unittest.TestCase):
              result["initial_registers"]["RBP"], result["registers"]["RIP"]),
             ("0x101de4000", "0xdeadbeef", "0xfeedface",
              hex(int(research.load_target()["image_base"]) + 0x15ED182)))
-
-
-# --- Live reconstructed depth-state differential ------------------------------
-
-REPLACEMENT = "eu4_gl_live_create_depth_stencil_state"
-
-
-def _live_state(*, descriptor: bytes | None = None, effect: bytes | None = None,
-                caller_rva: int = 0x149AED6, invocation: int = 1,
-                candidate: bool = True, returned: int | None = None,
-                tier: str | None = None, preserved: bool = True,
-                descriptor_address: int = support.DEPTH_DESCRIPTOR_ADDRESS,
-                object_address: int = support.OBJECT_ADDRESS,
-                rva: str = "0x15e9d61", mode: str | None = None):
-    descriptor = support.DEPTH_DESCRIPTOR if descriptor is None else descriptor
-    effect = support.depth_effect(descriptor) if effect is None else effect
-    returned = object_address if returned is None else returned
-    mutated = bytearray(descriptor)
-    mutated[0x0C] = 0
-    exit_descriptor = descriptor if preserved else bytes(mutated)
-    memory = {
-        "entry": {"description": {"address": descriptor_address,
-                                  "bytes": descriptor.hex()}},
-        "exit": {"description": {"address": descriptor_address,
-                                 "bytes": exit_descriptor.hex()},
-                 "object": {"address": returned or None,
-                            "bytes": effect.hex() if returned else None}},
-    }
-    observation = {
-        "status": "observed",
-        "evidence_tier": tier or ("authentic-candidate" if candidate else "authentic-original"),
-        "admission": {"complete": True, "selected": invocation},
-        "image_base": 0x100000000,
-        "return_address": 0x100000000 + caller_rva,
-        "invocation": invocation,
-        "registers": {"entry": {"rdi": 0x101DE4000, "rsi": descriptor_address},
-                      "exit": {"rax": returned}},
-        "memory": memory,
-        "function": {"frame": REPLACEMENT if candidate else "_GfxCreateDepthStencilState",
-                     "entry_rva": rva, "frame_pc": 0x7FFF00001000},
-    }
-    request = {"function": "_GfxCreateDepthStencilState", "rva": rva,
-               "executable_sha256": "b" * 64,
-               "replacement": ({"symbol": REPLACEMENT, "uuid": "c" * 32}
-                               if candidate else None)}
-    mode = mode or ("gl-live" if candidate else "gl")
-    return {"observation": observation, "request": request, "record": {"mode": mode}}
-
-
-class LiveDepthStateDifferentialTests(unittest.TestCase):
-    """Correspondence precedes effects; no candidate assertion is consulted.
-
-    Execution provenance and replacement dispatch are admitted before this
-    comparison (controls A08-A10 in `test_trace`); this suite covers the
-    semantic contract and the dispositions it can produce.
-    """
-
-    def test_c01_corresponding_inputs_and_effects_are_exact(self):
-        result = fc.compare_depth_state(_live_state(candidate=False), _live_state())
-        self.assertEqual(result["disposition"], "exact", result)
-        self.assertEqual(result["excluded_offsets"],
-                         ["0x2", "0x3", "0x9", "0xa", "0xb"])
-
-    def test_c02_equal_effects_different_descriptor_are_incomparable(self):
-        other = bytearray(support.DEPTH_DESCRIPTOR)
-        other[0x08:0x0C] = (4).to_bytes(4, "little")
-        result = fc.compare_depth_state(
-            _live_state(candidate=False),
-            _live_state(descriptor=bytes(other), effect=support.depth_effect(support.DEPTH_DESCRIPTOR)))
-        self.assertEqual(result["disposition"], "incomparable", result)
-
-    def test_c03_same_ordinal_different_context_is_incomparable(self):
-        result = fc.compare_depth_state(_live_state(candidate=False),
-                                        _live_state(caller_rva=0x149AEEF))
-        self.assertEqual(result["disposition"], "incomparable", result)
-
-    def test_c04_distinct_addresses_with_equal_roles_are_comparable(self):
-        moved = _live_state(object_address=0x7F0000099000)
-        result = fc.compare_depth_state(_live_state(candidate=False), moved)
-        self.assertEqual(result["disposition"], "exact", result)
-
-    def test_c05_wrong_return_identity_is_divergent(self):
-        null = _live_state(returned=0)
-        self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), null)
-                         ["disposition"], "divergent")
-        aliased = _live_state(object_address=support.DEPTH_DESCRIPTOR_ADDRESS)
-        self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), aliased)
-                         ["disposition"], "divergent")
-
-    def test_c06_missing_output_region_is_incomplete(self):
-        missing = _live_state()
-        missing["observation"]["memory"]["exit"].pop("object")
-        self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), missing)
-                         ["disposition"], "incomplete")
-
-    def test_c07_one_incorrect_field_is_divergent(self):
-        effect = bytearray(support.depth_effect(support.DEPTH_DESCRIPTOR))
-        effect[0x04] ^= 0x02        # depth comparison function
-        result = fc.compare_depth_state(
-            _live_state(candidate=False), _live_state(effect=bytes(effect)))
-        self.assertEqual(result["disposition"], "divergent", result)
-        self.assertTrue(any("0x4" in finding for finding in result["findings"]), result)
-
-    def test_c07b_descriptor_mutation_is_divergent(self):
-        mutated = _live_state(preserved=False)
-        result = fc.compare_depth_state(_live_state(candidate=False), mutated)
-        self.assertEqual(result["disposition"], "divergent", result)
-        self.assertIn("descriptor", " ".join(result["findings"]))
-
-    def test_c07c_partial_overlap_is_divergent(self):
-        overlapping = _live_state(object_address=support.DEPTH_DESCRIPTOR_ADDRESS + 0x10)
-        self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), overlapping)
-                         ["disposition"], "divergent")
-
-    def test_c08_wrong_descriptor_register_is_incomplete(self):
-        wrong = _live_state()
-        wrong["observation"]["registers"]["entry"]["rsi"] = support.DEPTH_DESCRIPTOR_ADDRESS + 0x8
-        self.assertEqual(fc.compare_depth_state(_live_state(candidate=False), wrong)
-                         ["disposition"], "incomplete")
-
-    def test_c09_candidate_provenance_is_required_for_the_pair(self):
-        unlabelled = _live_state(tier="authentic-original")
-        result = fc.compare_depth_state(_live_state(candidate=False), unlabelled)
-        self.assertEqual(result["disposition"], "unsupported", result)
-
-    def test_g12_supported_comparison_pairs_are_explicit(self):
-        allowed = (("gl", "gl-live"), ("gl", "metal-live"), ("gl-live", "metal-live"))
-        refused = (("gl", "gl"), ("gl-live", "gl"), ("metal-live", "gl"),
-                   ("metal-live", "gl-live"), ("gl-live", "gl-live"),
-                   ("metal-live", "metal-live"))
-        for pair in allowed + refused:
-            with self.subTest(pair=pair):
-                def state(mode):
-                    return (_live_state(candidate=False) if mode == "gl"
-                            else _live_state(mode=mode))
-                result = fc.compare_depth_state(state(pair[0]), state(pair[1]))
-                self.assertEqual(
-                    result["disposition"],
-                    "exact" if pair in allowed else "unsupported", result)
-
-    def test_g13_mode_and_evidence_tier_must_agree(self):
-        candidate = _live_state(mode="metal-live")
-        for reference in (_live_state(mode="gl-live", tier="authentic-original"),
-                          _live_state(candidate=False, tier="authentic-candidate")):
-            with self.subTest(reference=reference["record"]["mode"]):
-                result = fc.compare_depth_state(reference, candidate)
-                self.assertEqual(result["disposition"], "unsupported", result)
-
-    def test_a_different_semantic_entry_is_unsupported(self):
-        result = fc.compare_depth_state(_live_state(candidate=False),
-                                        _live_state(rva="0x15ec36a"))
-        self.assertEqual(result["disposition"], "unsupported", result)

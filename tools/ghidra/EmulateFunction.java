@@ -120,17 +120,9 @@ public class EmulateFunction extends GhidraScript {
         imageBase = currentProgram.getImageBase().getOffset();
         JsonObject out = identity();
         try {
-            if ("function_body".equals(request.has("op")
-                    ? request.get("op").getAsString() : "")) {
-                JsonObject result = functionBody(request);
-                out.addProperty("status", result.get("status").getAsString());
-                if (result.has("result")) out.add("result", result.get("result"));
-                if (result.has("detail")) out.addProperty("detail", result.get("detail").getAsString());
-            } else {
-                JsonObject result = emulate(request);
-                out.addProperty("status", result.get("status").getAsString());
-                out.add("result", result);
-            }
+            JsonObject result = emulate(request);
+            out.addProperty("status", result.get("status").getAsString());
+            out.add("result", result);
         } catch (IllegalArgumentException exception) {
             out.addProperty("status", "invalid_request");
             out.addProperty("detail", exception.getMessage());
@@ -175,6 +167,54 @@ public class EmulateFunction extends GhidraScript {
         Address end = toAddr(imageBase + endRva);
         if (!executable(entry) || !executable(end)) {
             throw new IllegalArgumentException("the declared window is not executable");
+        }
+        JsonObject witness = null;
+        if (request.has("original")) {
+            JsonObject original = request.getAsJsonObject("original");
+            JsonObject lookup = functionBody(request);
+            if (!"present".equals(lookup.get("status").getAsString())) {
+                throw new IllegalArgumentException(
+                        "the original function at " + hex(entryRva) + " is not resolved: "
+                                + lookup.get("status").getAsString());
+            }
+            JsonObject resolved = lookup.getAsJsonObject("result");
+            if (!original.get("name").getAsString().equals(resolved.get("name").getAsString())) {
+                throw new IllegalArgumentException(
+                        "the declared original function identity does not match the resolved function");
+            }
+            if (!hex(entryRva).equals(resolved.get("entry_rva").getAsString())) {
+                throw new IllegalArgumentException(
+                        "the resolved original function does not match the declared entry");
+            }
+            JsonArray body = resolved.getAsJsonArray("body");
+            if (body == null || body.size() == 0) {
+                throw new IllegalArgumentException("the resolved original function has no body");
+            }
+            boolean inside = false;
+            boolean exact = body.size() == 1;
+            for (JsonElement element : body) {
+                JsonObject range = element.getAsJsonObject();
+                long start = rva(range, "start_rva");
+                long stop = rva(range, "end_rva");
+                if (start <= entryRva && endRva <= stop) inside = true;
+                if (start != entryRva || stop != endRva) exact = false;
+            }
+            if (!inside) {
+                throw new IllegalArgumentException(
+                        "the declared window is not inside the resolved original function");
+            }
+            boolean functionScope = "function".equals(original.get("scope").getAsString());
+            if (functionScope && (!"function_invocation".equals(request.get("scope").getAsString())
+                    || !exact)) {
+                throw new IllegalArgumentException(
+                        "the declared window is not the whole resolved function");
+            }
+            if (!functionScope && !"instruction_window".equals(
+                    request.get("scope").getAsString())) {
+                throw new IllegalArgumentException(
+                        "an instruction-window comparison cannot use the function_invocation emulation scope");
+            }
+            witness = resolved;
         }
         boolean invocation = "function_invocation".equals(
                 request.get("scope").getAsString());
@@ -347,6 +387,9 @@ public class EmulateFunction extends GhidraScript {
         result.add("regions", regionResults);
         result.add("initial_registers", initialRegisters);
         result.add("registers", finalRegisters);
+        if (witness != null) {
+            result.add("function", witness);
+        }
         result.add("supported", obj("registers", new TreeSet<>(REGISTERS),
                 "engine_registers", List.of("RSP", "RIP"),
                 "excluded_state", List.of("RFLAGS", "XMM"),

@@ -7,6 +7,8 @@ exercise the request validation and result admission with a fake LLDB process.
 from __future__ import annotations
 
 import contextlib
+import copy
+import io
 import json
 import os
 import shutil
@@ -170,20 +172,13 @@ class TraceRequestTests(unittest.TestCase):
             refused["invocations"][0]["window_observation"] = window
             with self.assertRaises(trace.TraceError):
                 trace._admit(refused, probed, Path("/tmp"))
-        root = support.scratch(self)
-        (root / "request.json").write_text(json.dumps(probed))
-        (root / "observation.json").write_text(json.dumps(
-            observation(dict(base, display=probed["display"]))))
-        admitted, loaded = trace.admit_observation(root)
-        self.assertEqual((admitted["status"], loaded), ("observed", probed))
         for mutate in (lambda item: item["invocations"][0]["window_observation"].update(pid=1),
                        lambda item: item["invocations"][0]["window_observation"].update(frontmost_is_target=True),
                        lambda item: item["invocations"][0].pop("loaded_libraries")):
             document = observation(dict(base, display=probed["display"]))
             mutate(document)
-            (root / "observation.json").write_text(json.dumps(document))
             with self.assertRaises(trace.TraceError):
-                trace.admit_observation(root)
+                trace._admit(document, probed, Path("/tmp"))
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
@@ -500,6 +495,45 @@ def simulated_observation(spec: dict, *, effect_offset: int | None = None,
     """The observation the maintained LLDB script would produce for a request."""
     image_base = 0x100000000
     entry = image_base + int(spec["rva"], 16)
+    if spec["function"] == "_GfxSetConstantBuffer":
+        handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
+        pre = bytes(0x130)
+        post = bytearray(pre)
+        post[0xC8:0xCC] = (4).to_bytes(4, "little")
+        post[0xD0:0xD8] = buffer.to_bytes(8, "little")
+        post[0x128] = 1
+        memory = {
+            "entry": {
+                "handle": {"address": handle,
+                           "bytes": context.to_bytes(8, "little").hex()},
+                "context": {"address": context, "bytes": pre.hex()},
+                "buffer": {"address": buffer,
+                           "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12},
+            },
+            "exit": {
+                "handle": {"address": handle,
+                           "bytes": context.to_bytes(8, "little").hex()},
+                "context": {"address": context, "bytes": bytes(post).hex()},
+                "buffer": {"address": buffer,
+                           "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12},
+            },
+        }
+        registers = {
+            "entry": {"rdi": handle, "rsi": buffer, "rcx": 0, "r9": 0xFFFFFFFF,
+                      "rbp": 0x306FE0180, "rax": 0},
+            "exit": {"rdi": handle, "rsi": buffer, "rcx": 0, "r9": 0xFFFFFFFF,
+                     "rbp": 0x306FE0180, "rax": context},
+        }
+        record = _observation_record(
+            spec, pid, registers=registers, memory=memory,
+            function={"declared": spec["function"], "frame": "_GfxSetConstantBuffer",
+                      "entry_rva": spec["rva"], "frame_pc": entry,
+                      "symbol_name": "_GfxSetConstantBuffer"})
+        record.update(return_address=image_base + 0x149AED6,
+                      return_pc=image_base + 0x149AED6)
+        return _observation_envelope(
+            spec, record, status="captured", pid=pid, killed=True,
+            evidence_tier="authentic-original")
     effect = bytearray(depth_effect(DESCRIPTOR))
     if effect_offset is not None:
         effect[effect_offset] ^= 0x01
@@ -555,7 +589,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             malformed_observation: bool = False, request_tamper: bool = False,
             run_timeout: bool = False, lldb_returncode: int = 0,
             debuggee_state: str | None = None, count: int = 1,
-            prepared_association: Path | None = None):
+            prepared_association: Path | None = None,
+            registers: list[str] | None = None, memory: list[dict] | None = None):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -639,11 +674,11 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
           patch or contextlib.nullcontext()):
         return trace.observe(
             operator, function, rva,
-            registers=["rdi", "rsi", "rax"],
-            memory=[{"name": "description", "source": "rsi", "offset": 0,
-                     "size": 0x28, "indirection": False, "phase": "both"},
-                    {"name": "object", "source": "rax", "offset": 0,
-                     "size": 0x4C, "indirection": False, "phase": "exit"}],
+            registers=registers or ["rdi", "rsi", "rax"],
+            memory=memory or [{"name": "description", "source": "rsi", "offset": 0,
+                               "size": 0x28, "indirection": False, "phase": "both"},
+                              {"name": "object", "source": "rax", "offset": 0,
+                               "size": 0x4C, "indirection": False, "phase": "exit"}],
             mode=mode, candidate=(candidate if mode != "gl" else None), count=count,
             prepared_association=prepared_association)
 
@@ -822,6 +857,78 @@ class ProducerVerifierTests(unittest.TestCase):
                         self.assertRaisesRegex(trace.TraceError, pattern):
                     trace.admit_acquisition(root)
 
+    def test_function_differential_cli_uses_admitted_gl_acquisition(self):
+        from tools import function_differential as fd
+        host = support.REPO_ROOT / ".build/arm64/eu4-function-host"
+        if not host.is_file():
+            self.skipTest("function host is not built")
+        memory = [
+            {"name": "handle", "source": "rdi", "offset": 0, "size": 8,
+             "indirection": False, "phase": "both"},
+            {"name": "context", "source": "rdi", "offset": 0, "size": 0x130,
+             "indirection": True, "phase": "both"},
+            {"name": "buffer", "source": "rsi", "offset": 0, "size": 16,
+             "indirection": False, "phase": "both"},
+        ]
+        evidence = self.evidence()
+        produced = produce(self, mode="gl", evidence=evidence,
+                           function="_GfxSetConstantBuffer", rva="0x15ec36a",
+                           registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
+                           memory=memory)
+        root = Path(produced["acquisition"])
+        scratch = support.scratch(self)
+        experiment = scratch / "experiment.json"
+        experiment.write_text(json.dumps(support.set_constant_experiment()))
+        out = scratch / "out"
+        output = io.StringIO()
+        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                mock.patch.object(trace, "TARGET", evidence / "target.json"), \
+                contextlib.redirect_stdout(output):
+            code = fd.main([
+                "--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
+                "--host", str(host), "--observation", str(root), "--invocation", "1",
+                "--out", str(out)])
+        self.assertEqual(code, 0, output.getvalue())
+        document = json.loads((out / "differential.json").read_text())
+        self.assertEqual((document["verdict"], document["execution"],
+                          document["evidence"]["tier"]),
+                         ("agree", "completed", "authentic-original"))
+        failed = produce(self, mode="gl", evidence=evidence, lldb_returncode=1,
+                         function="_GfxSetConstantBuffer", rva="0x15ec36a",
+                         registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
+                         memory=memory)
+        failed_out = scratch / "failed-out"
+        with mock.patch.object(fd.fc, "run_host",
+                               side_effect=AssertionError("host ran on a failed acquisition")), \
+                mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                mock.patch.object(trace, "TARGET", evidence / "target.json"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            failed_code = fd.main([
+                "--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
+                "--host", str(host), "--observation", str(failed["acquisition"]),
+                "--out", str(failed_out)])
+        self.assertEqual(failed_code, 0)
+        failed_document = json.loads((failed_out / "differential.json").read_text())
+        self.assertEqual((failed_document["verdict"], failed_document["execution"]),
+                         ("incomplete", "not-run"))
+        loose = scratch / "loose/native"
+        loose.mkdir(parents=True)
+        for name in ("request.json", "observation.json"):
+            shutil.copyfile(root / "native" / name, loose / name)
+        candidate = produce(self, mode="gl-live", evidence=evidence)
+        with mock.patch.object(fd.fc, "run_host",
+                               side_effect=AssertionError("host ran on unverified evidence")):
+            for name, source, out in (
+                    ("loose pair", scratch / "loose", scratch / "loose-out"),
+                    ("candidate acquisition", Path(candidate["acquisition"]),
+                     scratch / "candidate-out")):
+                with self.subTest(name=name), contextlib.redirect_stdout(io.StringIO()):
+                    code = fd.main([
+                        "--function", "gfx_set_constant_buffer", "--experiment",
+                        str(experiment), "--host", str(host), "--observation",
+                        str(source), "--out", str(out)])
+                self.assertEqual(code, 2)
+
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
         result = compare_acquisitions(original, candidate, evidence)
@@ -857,6 +964,94 @@ class ProducerVerifierTests(unittest.TestCase):
                                  metal_result)
                 self.assertTrue(any(finding in item for item
                                     in metal_result["findings"]), metal_result)
+
+    def test_depth_state_semantics_are_compared_from_admitted_states(self):
+        evidence, original, candidate = self.pair()
+        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                mock.patch.object(trace, "TARGET", evidence / "target.json"), \
+                mock.patch.object(trace.original_process, "_library_uuid",
+                                  return_value=MODULE_UUID):
+            reference = trace.admit_acquisition(original["acquisition"])
+            replacement = trace.admit_acquisition(candidate["acquisition"])
+
+        def changed(state, mutate):
+            out = copy.deepcopy(state)
+            mutate(out)
+            return out
+
+        def descriptor_address(observation):
+            return observation["memory"]["entry"]["description"]["address"]
+
+        def relocate(observation):
+            shift = 0x100000
+            for phase in ("entry", "exit"):
+                observation["memory"][phase]["description"]["address"] += shift
+            observation["memory"]["exit"]["object"]["address"] += shift
+            observation["registers"]["entry"]["rsi"] += shift
+            observation["registers"]["exit"]["rax"] += shift
+
+        def other_descriptor(observation):
+            data = bytearray.fromhex(
+                observation["memory"]["entry"]["description"]["bytes"])
+            data[-1] ^= 1
+            for phase in ("entry", "exit"):
+                observation["memory"][phase]["description"]["bytes"] = bytes(data).hex()
+
+        def changed_exit_descriptor(observation):
+            data = bytearray.fromhex(
+                observation["memory"]["exit"]["description"]["bytes"])
+            data[0] ^= 1
+            observation["memory"]["exit"]["description"]["bytes"] = bytes(data).hex()
+
+        def alias_object(observation):
+            address = descriptor_address(observation)
+            observation["registers"]["exit"]["rax"] = address
+            observation["memory"]["exit"]["object"]["address"] = address
+
+        def overlap_object(observation):
+            address = descriptor_address(observation) + 0x10
+            observation["registers"]["exit"]["rax"] = address
+            observation["memory"]["exit"]["object"]["address"] = address
+
+        def wrong_register(observation):
+            observation["registers"]["entry"]["rsi"] = (
+                descriptor_address(observation) + 8)
+
+        cases = (
+            ("different caller ordinal", reference,
+             changed(replacement, lambda state: state["observation"].update(
+                 return_address=state["observation"]["return_address"] + 8)),
+             "incomparable"),
+            ("different input descriptor", reference,
+             changed(replacement, lambda state: other_descriptor(state["observation"])),
+             "incomparable"),
+            ("reconstructed descriptor changed", reference,
+             changed(replacement, lambda state: changed_exit_descriptor(state["observation"])),
+             "divergent"),
+            ("aliased returned object", reference,
+             changed(replacement, lambda state: alias_object(state["observation"])),
+             "divergent"),
+            ("overlapping returned object", reference,
+             changed(replacement, lambda state: overlap_object(state["observation"])),
+             "divergent"),
+            ("descriptor register disagrees", reference,
+             changed(replacement, lambda state: wrong_register(state["observation"])),
+             "incomplete"),
+            ("relocated pointer roles", reference,
+             changed(replacement, lambda state: relocate(state["observation"])),
+             "exact"),
+            ("unsupported pair direction", replacement, reference, "unsupported"),
+            ("inconsistent provenance", reference,
+             changed(replacement, lambda state: state["observation"].update(
+                 evidence_tier="authentic-original")), "unsupported"),
+            ("wrong depth-state entry", reference,
+             changed(replacement, lambda state: state["request"].update(
+                 rva="0x15ec36a")), "unsupported"),
+        )
+        for name, first, second, disposition in cases:
+            with self.subTest(case=name):
+                self.assertEqual(fc.compare_depth_state(first, second)["disposition"],
+                                 disposition)
 
     def test_a_candidate_created_directory_is_not_trusted(self):
         evidence, original, candidate = self.pair()

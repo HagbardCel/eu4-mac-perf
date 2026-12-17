@@ -646,12 +646,12 @@ def set_constant_experiment() -> dict:
         "function": "gfx_set_constant_buffer",
         "entry_rva": request["entry_rva"],
         "end_rva": request["end_rva"],
+        "max_steps": request["max_steps"],
         "scope": "function_invocation",
         "return_rva": request["end_rva"],
         "original": {"name": "_GfxSetConstantBuffer", "scope": "function"},
         "regions": request["regions"],
-        "registers": {name: request["registers"][name]
-                      for name in ("RDI", "RSI", "RCX", "R9")}}
+        "registers": request["registers"]}
 
 
 def clean_metal_report(**overrides) -> dict:

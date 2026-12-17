@@ -69,7 +69,8 @@ function toolHarness(t, options = {}) {
     tools: { register: definition => { mounted.set(definition.name, definition); return () => {} } } }
   const session = { owns: () => true, open: () => true,
     signal: () => options.sessionSignal ?? new AbortController().signal,
-    qualificationTarget: async () => SETTLED }
+    qualificationTarget: async () => SETTLED,
+    trackLive: options.trackLive ?? (() => {}) }
   mountTools(ctx, { python: PYTHON,
     roots: { candidate: workspace, integration: INFRA, validator: VALIDATOR },
     validatorCommit: COMMIT, evidenceRoot: evidence,
@@ -252,10 +253,13 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
 
 test('scientific tools route to their execution roots with confinement', async t => {
   setEnv(t, 'G1_SENTINEL', 'leak')
+  setEnv(t, 'JAVA_HOME', '/java')
+  setEnv(t, 'GHIDRA_INSTALL', '/ghidra')
   const routing = toolHarness(t, { stdout: '{"status":"present"}' })
   const p = value => path.join(routing.workspace, value)
   const lastArgv = () => routing.spawned.at(-1).argv.slice(6)
   fs.writeFileSync(p('in'), '{}')
+  fs.mkdirSync(path.join(routing.evidence, 'research', 'trace-acquisition'), { recursive: true })
   fs.symlinkSync(routing.evidence, p('external'))
   fs.symlinkSync(p('missing'), p('dangling'))
   for (const [name, args, module, cwd, expected] of [
@@ -275,9 +279,12 @@ test('scientific tools route to their execution roots with confinement', async t
     ['eu4_emulate', { request: 'in', timeout: 5 }, 'tools.emulate', routing.workspace,
       ['--request', p('in'), '--timeout', '5']],
     ['eu4_function_compare', { function: 'gfx_set_constant_buffer', experiment: 'in',
-      observation: 'in', host: '.build/host', out: '.build/diff' }, 'tools.function_differential',
-      routing.workspace, ['--function', 'gfx_set_constant_buffer', '--experiment', p('in'),
-        '--out', p('.build/diff'), '--observation', p('in'), '--host', p('.build/host')]],
+      observation: 'evidence:trace-acquisition', host: '.build/host', out: '.build/diff' },
+      'tools.function_differential', routing.workspace,
+      ['--function', 'gfx_set_constant_buffer', '--experiment', p('in'),
+        '--out', p('.build/diff'),
+        '--observation', path.join(routing.evidence, 'research', 'trace-acquisition'),
+        '--host', p('.build/host')]],
   ]) {
     await routing.execute(name, args)
     const spawn = routing.spawned.at(-1)
@@ -285,6 +292,10 @@ test('scientific tools route to their execution roots with confinement', async t
     assert.deepEqual(spawn.argv.slice(6), expected)
     assert.equal(spawn.cwd, cwd)
     assert.equal(spawn.env.G1_SENTINEL, undefined)
+    if (name === 'eu4_emulate') {
+      assert.equal(spawn.env.JAVA_HOME, '/java')
+      assert.equal(spawn.env.GHIDRA_INSTALL, '/ghidra')
+    }
     assert.equal(routing.confined.length, routing.spawned.length)
   }
   for (const [input, module, expected] of [
@@ -302,8 +313,17 @@ test('scientific tools route to their execution roots with confinement', async t
     assert.deepEqual(spawn.argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', module])
     assert.deepEqual(spawn.argv.slice(6), expected)
   }
+  await assert.rejects(routing.execute('eu4_function_compare', {
+    function: 'gfx_set_constant_buffer', experiment: 'in', observation: 'in', out: '.build/diff',
+  }), /retained acquisition/)
+  await assert.rejects(routing.execute('eu4_function_compare', {
+    function: 'gfx_set_constant_buffer', experiment: 'in',
+    observation: 'evidence:../outside', out: '.build/diff',
+  }), /admitted diagnostic reference/)
   await routing.execute('eu4_emulate', { request: 'req', out: 'evidence-artifact' })
   assert.deepEqual(lastArgv(), ['--request', p('req'), '--out', p('evidence-artifact')])
+  assert.equal(routing.spawned.at(-1).env.JAVA_HOME, '/java')
+  assert.equal(routing.spawned.at(-1).env.GHIDRA_INSTALL, '/ghidra')
   await routing.execute('eu4_replay', { backend: 'gl', input: 'evidence:workload',
     out: '.build/evidence-replay' })
   assert.deepEqual(lastArgv(), ['--backend', 'gl', '--input',
@@ -448,9 +468,12 @@ function flowFor(h, agent = agentFor(h.workspace, h.cancel)) {
 }
 
 const changeGoal = (h, agent, operation, ref) => h.handlers.get('goal/changed')({ agent, change: { operation, ref } })
+const wrapupMessage = kind => ({ role: 'user', source: { kind: 'tool-goal', form: 'notice',
+  summary: 'complete: test' }, content: [{ type: 'text', text: `<${kind}>\nObjective: "test"\n` }] })
 
 function sessionHarness(t, { seconds = 30, failSettlement = false, goal, terminals = [],
-  repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false } = {}) {
+  repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false,
+  live, worker } = {}) {
   const evidence = path.join(repo.root, 'evidence')
   fs.mkdirSync(evidence, { recursive: true })
   if (lockRef) fs.writeFileSync(path.resolve(repo.gitDir, '../../refs/heads/candidate.lock'), '')
@@ -459,13 +482,14 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
   const launchFacts = { id: path.basename(stopPath).replace(/^stopped-/, ''),
     candidate: { path: repo.workspace, branch: 'candidate', head: repo.head },
     validator: { path: VALIDATOR, commit: COMMIT },
-    envelope: { minutes: 30, deadline: '2026-12-16T12:00:00Z', live: false, ceiling: 51740 },
+    envelope: { minutes: 30, deadline: '2026-12-16T12:00:00Z', live: false, ceiling: 54448 },
     locations: { evidence, home: repo.root, sessions: path.join(repo.root, 'sessions') },
     disposition: 'awaiting_submission' }
   fs.writeFileSync(recordPath, JSON.stringify(launchFacts, null, 2) + '\n')
   let currentGoal = goal
   const disposers = [], handlers = new Map(), guards = [], waits = [], spawned = [], jobs = []
-  let disarmed = 0, cancelled = 0
+  const mounted = new Map()
+  let disarmed = 0, cancelled = 0, initiator
   const policy = { mode: 'workspace-write', workspaceRoot: repo.workspace }
   const services = {
     sandboxPolicy: { resolve: () => policy },
@@ -475,8 +499,11 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
       let finish
       const exit = new Promise(resolve => { finish = resolve })
       waits.push(() => finish(!failSettlement))
-      return { done: Promise.resolve({ exitCode: 0, signal: null }), collected: {},
+      const stream = text => ({ readFrom: () => ({ text: text ?? '', lossy: false }) })
+      const handle = { done: Promise.resolve({ exitCode: 0, signal: null }),
+        collected: { stdout: stream('{}'), stderr: stream('') },
         waitForExit: () => { spec.called = (spec.called ?? 0) + 1; return exit } }
+      return worker ? { ...handle, ...worker(spec) } : handle
     } },
     jobs: {
       list: () => jobs.filter(job => job.finishedAt === undefined),
@@ -485,23 +512,123 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     },
     terminals: { list: () => terminals },
   }
+  let nativeFlushFailure, nativeFlushGate, pluginFlush, flushes = 0
+  const sessions = { flush: async session => {
+    flushes += 1
+    const plugin = Promise.resolve().then(() => handlers.get('session/flush')(session))
+    pluginFlush = plugin
+    const results = await Promise.allSettled([
+      (async () => { if (nativeFlushGate) await nativeFlushGate
+        if (nativeFlushFailure) throw nativeFlushFailure })(),
+      plugin])
+    const failed = results.find(result => result.status === 'rejected')
+    if (failed) throw failed.reason
+    return true
+  } }
   const ctx = { logger: { info() {}, error() {} }, effect: fn => { disposers.push(fn()) },
     get: name => services[name],
-    tools: { register: () => () => {}, guard: fn => { guards.push(fn); return () => {} } },
+    tools: { register: definition => { mounted.set(definition.name, definition); return () => {} },
+      guard: fn => { guards.push(fn); return () => {} } },
     goals: { disarm: () => { disarmed += 1 }, get: () => currentGoal },
-    agents: { currentInitiator: () => undefined },
-    sessions: { flush: session => handlers.get('session/flush')(session) },
+    agents: { currentInitiator: () => initiator },
+    sessions,
     on: (name, handler) => handlers.set(name, handler) }
   t.after(() => { for (const dispose of disposers.reverse()) dispose?.() })
   const api = apply(ctx, { python: PYTHON, infra: INFRA, validator: VALIDATOR, validatorCommit: COMMIT,
     evidenceRoot: evidence, qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
+    ...(live ? { live } : {}),
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
       deadline: String(Date.now() / 1000 + seconds), stopPath } })
-  return { ...repo, repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess,
-    recordPath, launchFacts, setGoal: value => { currentGoal = value },
+  return { ...repo, repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess, mounted,
+    sessions, pluginFlush: () => pluginFlush,
+    flushes: () => flushes, recordPath, launchFacts, stopPath,
+    setGoal: value => { currentGoal = value }, setInitiator: value => { initiator = value },
+    setNativeFlushFailure: error => { nativeFlushFailure = error },
+    setNativeFlushGate: gate => { nativeFlushGate = gate },
     disarmed: () => disarmed, cancelled: () => cancelled, cancel: () => { cancelled += 1 },
     finishWriters: () => waits.forEach(finish => finish()) }
 }
+
+test('live acquisition settlement is joined before checkpointing', { timeout: 15_000 }, async t => {
+  const live = () => ({ capture: captureFixture() })
+  const stream = text => ({ readFrom: () => ({ text, lossy: false }) })
+  const result = (value, outcome = { exitCode: 1, signal: null }) => () => ({
+    done: Promise.resolve(outcome),
+    collected: { stdout: stream(typeof value === 'string' ? value : JSON.stringify(value)),
+      stderr: stream('') },
+    waitForExit: () => Promise.resolve(true),
+  })
+  const setup = options => {
+    const h = sessionHarness(t, { live: live(), ...options })
+    const flow = flowFor(h)
+    return { h, flow }
+  }
+  const capture = (h, flow, signal) => h.mounted.get('eu4_capture').execute(
+    { request: 'prepared' }, { agent: flow.agent, signal: signal ?? new AbortController().signal })
+  const opened = async options => {
+    const { h, flow } = setup(options)
+    assert.equal((await flow.admit(1)).kind, 'enter')
+    write(h.workspace, 'renderer/live.c', 'int live;')
+    return { h, ...flow }
+  }
+
+  const scientific = await opened({ worker: result({ ok: false, status: 'failed',
+    operational: { ok: false, settled: true }, scientific: { status: 'incomplete' } }) })
+  const scientificResult = await capture(scientific.h, scientific)
+  assert.deepEqual(scientificResult.operational, { ok: false, settled: true })
+  scientific.end(1)
+  await scientific.h.handlers.get('session/flush')(scientific.agent.session)
+  assert.notEqual(git(scientific.h.workspace, 'rev-parse', 'HEAD'), scientific.h.head)
+  assert.equal(git(scientific.h.workspace, 'status', '--porcelain'), '')
+
+  for (const [name, value, outcome] of [
+    ['restoration failed', { ok: false, operational: { ok: false, settled: false } }],
+    ['termination uncertain', { ok: false, operational: { ok: false, settled: false,
+      problems: ['the original execution did not establish termination'] } }],
+    ['missing settlement evidence', { ok: false, operational: { ok: false } }],
+    ['interrupted without result', '', { exitCode: null, signal: 'SIGTERM' }],
+  ]) {
+    await t.test(name, async () => {
+      const { h, agent, admit, end } = await opened({ worker: result(value, outcome) })
+      const pending = capture(h, { agent })
+      if (name === 'interrupted without result') await assert.rejects(pending)
+      else await pending
+      await tick(); await tick()
+      assert.equal((await admit(2)).kind, 'reject')
+      assert.equal(h.disarmed(), 1)
+      end(1)
+      await assert.rejects(h.sessions.flush(agent.session),
+        /live acquisition settlement|interrupted/)
+      assert.equal(h.flushes(), 1)
+      assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), h.head)
+      assert.ok(fs.existsSync(path.join(h.workspace, 'renderer/live.c')))
+      assert.equal(JSON.parse(fs.readFileSync(h.recordPath, 'utf8')).disposition,
+        'settlement-failed')
+    })
+  }
+
+  let finish
+  const done = new Promise(resolve => { finish = resolve })
+  const cancelled = await opened({
+    worker: () => ({ done,
+      collected: { stdout: stream(JSON.stringify({ ok: false,
+        operational: { ok: false, settled: true } })), stderr: stream('') },
+      waitForExit: () => Promise.resolve(true) }),
+  })
+  const controller = new AbortController()
+  const pending = capture(cancelled.h, cancelled, controller.signal)
+  await tick()
+  controller.abort()
+  finish({ exitCode: 1, signal: null })
+  await assert.rejects(pending)
+  await tick()
+  assert.equal(await cancelled.h.api.open(), true)
+  cancelled.end(1)
+  await cancelled.h.handlers.get('session/flush')(cancelled.agent.session)
+  assert.notEqual(git(cancelled.h.workspace, 'rev-parse', 'HEAD'), cancelled.h.head)
+  assert.equal(JSON.parse(fs.readFileSync(cancelled.h.recordPath, 'utf8')).settled,
+    git(cancelled.h.workspace, 'rev-parse', 'HEAD'))
+})
 
 test('one changed round settles, checkpoints, admits and exposes the settled target', async t => {
   const h = sessionHarness(t)
@@ -688,19 +815,27 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
 })
 
 test('settlement, deadline and operator cancellation close admission once', { timeout: 10_000 }, async t => {
-  for (const trigger of ['settlement', 'deadline', 'operator']) {
+  for (const trigger of ['settlement', 'deadline', 'pause', 'operator']) {
     const h = sessionHarness(t, trigger === 'settlement' ? { failSettlement: true }
-      : { seconds: trigger === 'deadline' ? 0.3 : 30 })
-    let cancelled
+      : trigger === 'deadline' ? { seconds: 0.3 }
+      : { seconds: 30, ...(trigger === 'pause' ? { goal: { id: 'goal-1', revision: 1 } } : {}) })
+    let cancelled, workerAbortedAtCancel, disarmedAtCancel
     const cancelledPromise = new Promise(resolve => { cancelled = resolve })
-    const { agent, admit, end } = flowFor(h,
-      agentFor(h.workspace, () => { h.cancel(); cancelled() }))
+    const { agent, admit, end } = flowFor(h, agentFor(h.workspace, () => {
+      workerAbortedAtCancel = h.spawned[0].signal.aborted
+      disarmedAtCancel = h.disarmed()
+      h.cancel(); cancelled()
+    }))
     assert.equal((await admit(1)).kind, 'enter')
     if (trigger === 'settlement') write(h.workspace, 'renderer/unstable.c', 'int unstable;')
     h.runtime.spawn({})
     h.jobs.push({ id: 'active' })
+    assert.equal(h.api.open(), true)
     if (trigger === 'deadline') await cancelledPromise
-    else end(1, trigger === 'operator' ? { kind: 'aborted', reason: { kind: 'user' } } : undefined)
+    else if (trigger === 'pause') {
+      h.setGoal({ id: 'goal-1', revision: 2, phase: 'paused' })
+      changeGoal(h, agent, 'pause', { id: 'goal-1', revision: 2 })
+    } else end(1, trigger === 'operator' ? { kind: 'aborted', reason: { kind: 'user' } } : undefined)
     const flushing = trigger === 'settlement'
       ? h.handlers.get('session/flush')(agent.session) : undefined
     h.finishWriters()
@@ -709,10 +844,13 @@ test('settlement, deadline and operator cancellation close admission once', { ti
     assert.equal(h.spawned[0].signal.aborted, true)
     assert.equal(h.jobs[0].killed, true)
     assert.equal(h.disarmed(), 1)
-    assert.equal(h.cancelled(), trigger === 'deadline' ? 1 : 0)
+    assert.equal(h.cancelled(), trigger === 'deadline' || trigger === 'pause' ? 1 : 0)
+    if (trigger === 'deadline' || trigger === 'pause')
+      assert.deepEqual([workerAbortedAtCancel, disarmedAtCancel], [true, 1])
     assert.equal(h.api.open(), false)
     assert.equal(JSON.parse(fs.readFileSync(h.recordPath, 'utf8')).disposition,
-      trigger === 'settlement' ? 'settlement-failed' : trigger === 'deadline' ? 'expired' : 'cancelled')
+      trigger === 'settlement' ? 'settlement-failed' : trigger === 'deadline' ? 'expired'
+        : trigger === 'pause' ? 'paused' : 'cancelled')
     if (trigger === 'settlement') assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), h.head)
     assert.equal((await admit(2)).kind, 'reject')
     assert.match(h.guards.at(-1)({ agent, name: 'eu4_qualify', arguments: {} }), /closed admission/)
@@ -779,4 +917,244 @@ test('settlement, deadline and operator cancellation close admission once', { ti
   fs.rmSync(lost.recordPath)
   for (const turn of [1, 2]) assert.equal((await lostAdmit(turn)).kind, 'reject')
   assert.equal(lost.disarmed(), 1)
+})
+
+test('terminal goal changes close admission and admit only the native text wrap-up', { timeout: 10_000 }, async t => {
+  for (const [operation, disposition] of [['complete', 'completed'], ['block', 'blocked']]) {
+    const h = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+    const { agent, admit, end } = flowFor(h)
+    assert.equal((await admit(1)).kind, 'enter')
+    h.setInitiator(agent)
+    h.setGoal({ id: 'goal-1', revision: 2, phase: operation === 'complete' ? 'complete' : 'blocked' })
+    changeGoal(h, agent, operation, { id: 'goal-1', revision: 2 })
+    const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
+    assert.equal(launch().disposition, disposition)
+    assert.deepEqual([h.disarmed(), h.cancelled()], [1, 0])
+    assert.match(h.guards.at(-1)({ agent, name: 'eu4_capture', arguments: {} }), /closed admission/)
+    const step = (turn, messages) => h.handlers.get('agent/pre-step')({ agent, turn, messages },
+      async () => ({ kind: 'enter' }))
+    assert.equal((await step(1, [])).kind, 'reject')
+    assert.equal((await step(1, [{ role: 'user', source: { kind: 'user' } }])).kind, 'reject')
+    assert.equal((await step(1, [wrapupMessage(operation === 'complete' ? 'goal_complete' : 'goal_blocked')])).kind, 'enter')
+    assert.equal((await step(2, [])).kind, 'reject')
+    write(h.workspace, 'renderer/terminal.c', `int ${operation};`); end(1)
+    const flushing = Promise.all([h.handlers.get('session/flush')(agent.session),
+      h.handlers.get('session/flush')(agent.session)])
+    h.finishWriters()
+    await flushing
+    assert.equal(git(h.workspace, 'rev-parse', 'HEAD^'), h.head)
+    const settled = git(h.workspace, 'rev-parse', 'HEAD')
+    assert.deepEqual([launch().settled, launch().disposition], [settled, disposition])
+  }
+})
+
+test('idle external pause and clear close once without another turn end', { timeout: 10_000 }, async t => {
+  for (const [operation, disposition] of [['pause', 'paused'], ['clear', 'cleared']]) {
+    const h = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+    const { agent, admit, end } = flowFor(h)
+    assert.equal((await admit(1)).kind, 'enter')
+    write(h.workspace, 'renderer/idle.c', 'int idle;')
+    end(1)
+    await h.handlers.get('session/flush')(agent.session)
+    const head = git(h.workspace, 'rev-parse', 'HEAD')
+    h.setInitiator(undefined)
+    h.setGoal(operation === 'pause' ? { id: 'goal-1', revision: 2, phase: 'paused' } : undefined)
+    changeGoal(h, agent, operation, { id: 'goal-1', revision: 2 })
+    const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
+    assert.equal(launch().disposition, disposition)
+    assert.ok(fs.existsSync(h.stopPath))
+    assert.deepEqual([h.disarmed(), h.cancelled()], [1, 1])
+    assert.equal((await admit(2)).kind, 'reject')
+    h.setGoal({ id: 'goal-2', revision: 1 })
+    changeGoal(h, agent, 'create', { id: 'goal-2', revision: 1 })
+    changeGoal(h, agent, 'resume', { id: 'goal-2', revision: 1 })
+    assert.equal(await h.api.open(), false)
+    assert.equal(launch().disposition, disposition)
+    assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), head)
+  }
+})
+
+test('closure during a pending flush joins settlement and expiry cancels a wrap-up', { timeout: 10_000 }, async t => {
+  const h = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+  const { agent, admit, end } = flowFor(h)
+  assert.equal((await admit(1)).kind, 'enter')
+  h.runtime.spawn({})
+  write(h.workspace, 'renderer/pending.c', 'int pending;')
+  end(1)
+  const first = h.handlers.get('session/flush')(agent.session)
+  await tick()
+  h.setInitiator(agent)
+  h.setGoal({ id: 'goal-1', revision: 2, phase: 'complete' })
+  changeGoal(h, agent, 'complete', { id: 'goal-1', revision: 2 })
+  const second = h.handlers.get('session/flush')(agent.session)
+  h.finishWriters()
+  await Promise.all([first, second])
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD^'), h.head)
+  const settled = git(h.workspace, 'rev-parse', 'HEAD')
+  const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
+  assert.deepEqual([launch().settled, launch().disposition], [settled, 'completed'])
+
+  const late = sessionHarness(t, { seconds: 0.12, goal: { id: 'goal-1', revision: 1 } })
+  const flow = flowFor(late)
+  assert.equal((await flow.admit(1)).kind, 'enter')
+  late.setInitiator(flow.agent)
+  late.setGoal({ id: 'goal-1', revision: 2, phase: 'complete' })
+  changeGoal(late, flow.agent, 'complete', { id: 'goal-1', revision: 2 })
+  const wrapup = { agent: flow.agent, turn: 1, messages: [wrapupMessage('goal_complete')] }
+  assert.equal((await late.handlers.get('agent/pre-step')(wrapup, async () => ({ kind: 'enter' }))).kind, 'enter')
+  await new Promise(resolve => setTimeout(resolve, 300))
+  assert.equal(late.cancelled(), 1)
+  assert.equal(JSON.parse(fs.readFileSync(late.recordPath, 'utf8')).disposition, 'completed')
+  assert.equal((await late.handlers.get('agent/pre-step')(wrapup, async () => ({ kind: 'enter' }))).kind, 'reject')
+
+  const fail = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+  const failure = flowFor(fail)
+  assert.equal((await failure.admit(1)).kind, 'enter')
+  fail.runtime.spawn({})
+  write(fail.workspace, 'renderer/pending.c', 'int pending;'); failure.end(1)
+  const pending = fail.handlers.get('session/flush')(failure.agent.session).catch(() => {})
+  await tick(); fs.rmSync(fail.recordPath); fail.setGoal({ id: 'goal-2', revision: 2 })
+  changeGoal(fail, failure.agent, 'edit', { id: 'goal-2', revision: 2 })
+  let state = 'pending'
+  const joined = fail.handlers.get('session/flush')(failure.agent.session).then(
+    () => { state = 'resolved' }, () => { state = 'rejected' })
+  await tick(); assert.equal(state, 'pending'); fail.finishWriters()
+  await pending; await joined; assert.equal(state, 'rejected')
+})
+
+test('native persistence failure closes admission and preserves an earlier terminal event', async t => {
+  const h = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+  const { agent, admit, end } = flowFor(h)
+  assert.equal((await admit(1)).kind, 'enter')
+  h.setInitiator(agent)
+  h.setGoal({ id: 'goal-1', revision: 2, phase: 'complete' })
+  changeGoal(h, agent, 'complete', { id: 'goal-1', revision: 2 })
+  const launch = () => JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
+  assert.equal(launch().disposition, 'completed')
+  h.setNativeFlushFailure(new Error('native storage failed'))
+  end(1)
+  await h.handlers.get('agent/status')({ agent, status: 'idle' })
+  assert.ok(fs.existsSync(h.stopPath))
+  assert.equal(launch().disposition, 'completed')
+  assert.deepEqual([h.disarmed(), h.cancelled()], [1, 1])
+  assert.equal(await h.api.open(), false)
+  await assert.rejects(h.api.qualificationTarget(), /native storage failed/)
+  h.setNativeFlushFailure(null)
+  assert.equal((await admit(2)).kind, 'reject')
+
+  for (const failure of [true, false])
+    for (const external of [false, true]) {
+      const fresh = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+      const freshFlow = flowFor(fresh)
+      assert.equal((await freshFlow.admit(1)).kind, 'enter')
+      if (failure) fresh.setNativeFlushFailure(new Error('native storage failed'))
+      freshFlow.end(1)
+      let release
+      fresh.setNativeFlushGate(new Promise(resolve => { release = resolve }))
+      const initiated = external
+        ? fresh.sessions.flush(freshFlow.agent.session).catch(() => {})
+        : fresh.handlers.get('agent/status')({ agent: freshFlow.agent, status: 'idle' })
+      await fresh.pluginFlush()
+      const next = fresh.handlers.get('agent/pre-step')({ agent: freshFlow.agent, turn: 2 },
+        async () => ({ kind: 'enter' }))
+      const state = await Promise.race([
+        next.then(result => result.kind, () => 'rejected'),
+        tick().then(() => 'pending')])
+      assert.equal(state, 'pending')
+      release()
+      await initiated
+      assert.equal((await next).kind, failure ? 'reject' : 'enter')
+      if (failure) {
+        assert.equal(JSON.parse(fs.readFileSync(fresh.recordPath, 'utf8')).disposition, 'persistence-failed')
+        assert.ok(fs.existsSync(fresh.stopPath))
+        assert.equal(fresh.disarmed(), 1)
+      }
+    }
+
+  const unrelated = sessionHarness(t)
+  const unrelatedFlow = flowFor(unrelated)
+  const unrelatedSession = { id: 'unrelated', header: { cwd: unrelated.workspace } }
+  unrelated.setNativeFlushFailure(new Error('unrelated storage failed'))
+  await assert.rejects(unrelated.sessions.flush(unrelatedSession), /unrelated storage failed/)
+  unrelated.setNativeFlushFailure(null)
+  assert.equal((await unrelatedFlow.admit(1)).kind, 'enter')
+  unrelated.setNativeFlushFailure(new Error('unrelated storage failed'))
+  await assert.rejects(unrelated.sessions.flush(unrelatedSession), /unrelated storage failed/)
+  unrelated.setNativeFlushFailure(null)
+  assert.equal(await unrelated.api.open(), true)
+
+  const claiming = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+  const claimFlow = flowFor(claiming)
+  let releaseNext, enteredNext
+  const nextGate = new Promise(resolve => { releaseNext = resolve })
+  const entered = new Promise(resolve => { enteredNext = resolve })
+  const claimRun = claimFlow.admit(1, async () => {
+    enteredNext()
+    await nextGate
+    return { kind: 'enter' }
+  })
+  await entered
+  claiming.setNativeFlushFailure(new Error('claimant storage failed'))
+  await assert.rejects(claiming.sessions.flush(claimFlow.agent.session), /claimant storage failed/)
+  assert.equal(JSON.parse(fs.readFileSync(claiming.recordPath, 'utf8')).disposition, 'persistence-failed')
+  assert.ok(fs.existsSync(claiming.stopPath))
+  assert.equal(claiming.disarmed(), 1)
+  releaseNext()
+  assert.equal((await claimRun).kind, 'reject')
+
+  const downstream = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+  const downstreamFlow = flowFor(downstream)
+  let releasePersistence, startedDownstream
+  downstream.setNativeFlushGate(new Promise(resolve => { releasePersistence = resolve }))
+  const downstreamStarted = new Promise(resolve => { startedDownstream = resolve })
+  const downstreamRun = downstreamFlow.admit(1, async () => {
+    const flushing = downstream.sessions.flush(downstreamFlow.agent.session)
+    flushing.catch(() => {})
+    startedDownstream()
+    return { kind: 'enter' }
+  })
+  await downstreamStarted
+  assert.equal(await Promise.race([
+    downstreamRun.then(result => result.kind),
+    tick().then(() => 'pending')]), 'pending')
+  releasePersistence()
+  assert.equal((await downstreamRun).kind, 'enter')
+
+  const external = sessionHarness(t)
+  const externalFlow = flowFor(external)
+  assert.equal((await externalFlow.admit(1)).kind, 'enter')
+  write(external.workspace, 'renderer/recovered.c', 'int recovered;')
+  external.setNativeFlushFailure(new Error('native storage offline'))
+  await assert.rejects(external.sessions.flush(externalFlow.agent.session), /native storage offline/)
+  assert.equal(await external.api.open(), false)
+  external.setNativeFlushFailure(null)
+  externalFlow.end(1)
+  const first = external.sessions.flush(externalFlow.agent.session)
+  const second = external.sessions.flush(externalFlow.agent.session)
+  await Promise.all([first, second])
+  const externalLaunch = () => JSON.parse(fs.readFileSync(external.recordPath, 'utf8'))
+  const settled = git(external.workspace, 'rev-parse', 'HEAD')
+  assert.equal(git(external.workspace, 'rev-parse', 'HEAD^'), external.head)
+  assert.notEqual(settled, external.head)
+  assert.equal(git(external.workspace, 'status', '--porcelain'), '')
+  assert.equal(fs.readFileSync(path.join(external.workspace, 'renderer/recovered.c'), 'utf8'),
+    'int recovered;')
+  assert.deepEqual([externalLaunch().settled, externalLaunch().disposition], [settled, 'persistence-failed'])
+  assert.equal((await externalFlow.admit(2)).kind, 'reject')
+})
+
+test('expiry with failed settlement still attempts native persistence', async t => {
+  const h = sessionHarness(t, { seconds: 0.05, failSettlement: true })
+  const { agent, admit, end } = flowFor(h)
+  assert.equal((await admit(1)).kind, 'enter')
+  write(h.workspace, 'renderer/expired.c', 'int expired;'); h.runtime.spawn({}); end(1)
+  agent.status = 'idle'
+  await new Promise(resolve => setTimeout(resolve, 120))
+  h.finishWriters()
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(h.flushes(), 1)
+  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), h.head)
+  assert.equal(JSON.parse(fs.readFileSync(h.recordPath, 'utf8')).disposition, 'expired')
+  assert.ok(fs.existsSync(path.join(h.workspace, 'renderer/expired.c')))
+  assert.equal((await admit(2)).kind, 'reject')
 })

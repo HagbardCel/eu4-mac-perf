@@ -16,6 +16,7 @@ import re
 import sqlite3
 import sys
 import tempfile
+import time
 
 from tools import candidate as artifacts, evidence, process
 
@@ -35,7 +36,7 @@ EMULATION_REGISTERS = frozenset({
     "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"})
 EMULATION_KEYS = frozenset({
     "entry_rva", "end_rva", "max_steps", "registers", "regions", "scope",
-    "return_rva"})
+    "return_rva", "original"})
 PROVENANCE_KEYS = ("binary_sha256", "baseline_revision", "inventory_digest",
                    "inventory_bundle_digest")
 REQUIRED_TABLES = frozenset({
@@ -501,22 +502,60 @@ def _headless() -> Path:
     return path
 
 
+def _diagnostic(completed) -> str:
+    """One short useful line from a failed Ghidra invocation."""
+    lines = [line.strip() for text in (completed.stderr, completed.stdout)
+             for line in (text or "").splitlines() if line.strip()]
+    for line in lines:
+        lowered = line.lower()
+        if ("error" in lowered or "could not" in lowered or "unable to" in lowered
+                or "exception:" in lowered or "read-only" in lowered
+                or "refused" in lowered):
+            return line[:300]
+    return lines[-1][:300] if lines else ""
+
+
+def _remaining(deadline: float, timeout: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError(f"Ghidra exceeded {timeout}s")
+    return remaining
+
+
 def _invoke(project: dict, headless: Path, request: dict, timeout: float,
             max_bytes: int) -> dict:
     with tempfile.TemporaryDirectory(prefix="eu4-research-") as temporary:
         folder = Path(temporary)
+        deadline = time.monotonic() + timeout
         ask, answer = folder / "request.json", folder / "response.json"
         ask.write_text(json.dumps(request), encoding="utf-8")
+        staged = folder / "project"
+        staged.mkdir()
+        for suffix in (".gpr", ".rep"):
+            source = project["dir"] / f"{project['name']}{suffix}"
+            copied = process.run(
+                ["/bin/cp", "-cR", str(source), str(staged / source.name)],
+                timeout=_remaining(deadline, timeout), cwd=folder)
+            if copied.returncode != 0:
+                raise ResearchError(
+                    f"could not stage Ghidra project: {_diagnostic(copied)}")
+        home, scratch = folder / "home", folder / "tmp"
+        home.mkdir()
+        scratch.mkdir()
+        child_env = dict(os.environ)
+        options = child_env.get("JAVA_TOOL_OPTIONS", "").strip()
+        options = (options + " " if options else "") + (
+            f"-Duser.home={home} -Djava.io.tmpdir={scratch}")
+        child_env["JAVA_TOOL_OPTIONS"] = options
         completed = process.run([
-            headless, project["dir"], project["name"], "-process",
+            headless, staged, project["name"], "-process",
             project["program"], "-noanalysis", "-readOnly", "-scriptPath",
             SCRIPT_DIR, "-postScript", EMULATION_SCRIPT, ask, answer,
-        ], timeout=timeout, cwd=folder)
+        ], timeout=_remaining(deadline, timeout), cwd=folder, env=child_env)
         if completed.returncode != 0:
-            tail = (completed.stderr or completed.stdout or "").strip()
-            last = tail.splitlines()[-1] if tail else ""
+            detail = _diagnostic(completed)
             raise ResearchError(f"Ghidra exited with status {completed.returncode}"
-                                + (f": {last[:300]}" if last else ""))
+                                + (f": {detail}" if detail else ""))
         if not answer.is_file():
             raise ResearchError("Ghidra produced no response")
         if answer.stat().st_size > max_bytes:
@@ -573,41 +612,6 @@ def _execute(document: dict, request: dict, target: dict, metadata: Path,
                         detail=f"Ghidra identity does not match: {exc}")
         return None
     return raw
-
-
-def function_body(target: str, *, project_metadata: Path | None = None,
-                  timeout: float = 180) -> dict:
-    """Retrieve exact function-body ranges from Ghidra for emulation scope."""
-    document = {"operation": "function_body", "query": None, "status": "unavailable",
-                "evidence_tier": "static-analysis", "identity": None, "result": None}
-    try:
-        target_document, image_base = _target()
-    except ResearchError as exc:
-        return _status(document, "unavailable", str(exc))
-    try:
-        kind, normalized = _normalize(target, image_base)
-    except ResearchError as exc:
-        return _status(document, "invalid", str(exc))
-    document["query"] = {"kind": kind, "value": normalized}
-    if kind != "rva":
-        return _status(document, "invalid", "function_body requires an RVA")
-    raw = _execute(document, {"op": "function_body", "entry_rva": normalized},
-                   target_document, _metadata_path(project_metadata), timeout,
-                   max_bytes=MAX_RESPONSE_BYTES)
-    if raw is None:
-        return document
-    state, result = raw.get("status"), raw.get("result")
-    if (state == "present" and isinstance(result, dict)
-            and result.get("entry_rva") == normalized
-            and isinstance(result.get("name"), str)
-            and isinstance(result.get("body"), list)):
-        document.update(status="present", result=result)
-    elif state == "absent":
-        document.update(status="absent", result=None)
-    else:
-        document.update(status="unavailable", result=None,
-                        detail="malformed Ghidra function body response")
-    return document
 
 
 def _emulation_rva(value: object, key: str, pattern: re.Pattern) -> int:
@@ -700,6 +704,19 @@ def _emulation_request(request: object) -> dict:
         regions.append(entry_record)
     regions.sort(key=lambda record: int(record["address"], 16))
     normalized["regions"] = regions
+    if "original" in request:
+        original = request["original"]
+        if not isinstance(original, dict) or set(original) != {"name", "scope"}:
+            raise ResearchError("original must declare exactly name and scope")
+        if not isinstance(original.get("name"), str) or not original["name"]:
+            raise ResearchError("original.name must be non-empty")
+        if original.get("scope") not in ("function", "instruction_window"):
+            raise ResearchError("original.scope must be function or instruction_window")
+        if original["scope"] == "function" and scope != "function_invocation":
+            raise ResearchError("whole-function comparison requires function_invocation scope")
+        if original["scope"] == "instruction_window" and scope != "instruction_window":
+            raise ResearchError("instruction-window comparison requires instruction_window scope")
+        normalized["original"] = {"name": original["name"], "scope": original["scope"]}
     return normalized
 
 
@@ -817,7 +834,33 @@ def _admit_emulation(raw: dict, request: dict) -> dict:
     unsupported = result.get("unsupported", [])
     if not isinstance(unsupported, list):
         raise ResearchError("emulation result has an invalid unsupported list")
+    if "original" in request:
+        witness = result.get("function")
+        expected = request["original"]
+        if not isinstance(witness, dict) or witness.get("name") != expected["name"]:
+            raise ResearchError("the declared original function identity does not match the resolved function")
+        if witness.get("entry_rva") != request["entry_rva"]:
+            raise ResearchError("the resolved original function does not match the declared entry")
+        body = witness.get("body")
+        if not isinstance(body, list) or not body:
+            raise ResearchError("the resolved original function has no body")
+        try:
+            ranges = [(int(item["start_rva"], 16), int(item["end_rva"], 16)) for item in body]
+        except (KeyError, TypeError, ValueError):
+            raise ResearchError("the resolved original function body is malformed") from None
+        entry, end = int(request["entry_rva"], 16), int(request["end_rva"], 16)
+        if not any(start <= entry and end <= stop for start, stop in ranges):
+            raise ResearchError("the declared window is not inside the resolved original function")
+        if expected["scope"] == "function" and ranges != [(entry, end)]:
+            raise ResearchError("the declared window is not the whole resolved function")
+        admitted_function = {"name": witness["name"], "entry_rva": witness["entry_rva"],
+                             "body": [{"start_rva": f"0x{start:x}", "end_rva": f"0x{stop:x}"}
+                                      for start, stop in ranges]}
+    else:
+        admitted_function = None
     admitted = dict(result)
+    if admitted_function is not None:
+        admitted["function"] = admitted_function
     admitted["status"] = {"step_limit": "incomplete"}.get(status, status)
     admitted["regions"] = regions
     return admitted
@@ -841,6 +884,10 @@ def emulate(request: object, *, project_metadata: Path | None = None,
                    _metadata_path(project_metadata), timeout,
                    max_bytes=MAX_EMULATION_BYTES)
     if raw is None:
+        return document
+    if raw.get("status") in ("invalid_request", "unavailable") and isinstance(raw.get("detail"), str):
+        document.update(status="invalid" if raw["status"] == "invalid_request" else "unavailable",
+                        detail=raw["detail"])
         return document
     try:
         document["result"] = _admit_emulation(raw, normalized)
