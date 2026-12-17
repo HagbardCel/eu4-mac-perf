@@ -13,7 +13,6 @@ import json
 from pathlib import Path
 import re
 import shutil
-import signal
 import sys
 from tempfile import TemporaryDirectory
 
@@ -1357,16 +1356,10 @@ def _acquire(directory: Path, operator: dict) -> dict:
     authorized = operator.get("modes") or [operator.get("mode") or "gl"]
     problems: list[str] = []
 
-    cancelled = False
-
-    def cancel(_signum, _frame):
-        nonlocal cancelled
-        cancelled = True
-
-    previous = signal.signal(signal.SIGTERM, cancel)
+    cancelled, restore_signal = live_session.watch_sigterm()
     root = None
     raw = None
-    session = None
+    session = {}
     launch = None
     failure = None
     try:
@@ -1412,7 +1405,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             problems.append("the trusted GL host or approved file identity is unavailable")
         if problems:
             raise CaptureError(", ".join(problems))
-        if cancelled or live_session.close_to(deadline, limit, 15):
+        if cancelled() or live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session closed before artifact preparation")
         workspace = (operator.get("workspace") or (binding or {}).get("workspace"))
         if not workspace:
@@ -1447,15 +1440,15 @@ def _acquire(directory: Path, operator: dict) -> dict:
             (root / "artifact-admission.json").write_text(
                 json.dumps(admission, indent=2, sort_keys=True) + "\n")
         (raw / "request.json").write_bytes(effective_bytes)
-        if cancelled or live_session.close_to(deadline, limit, 15):
+        if cancelled() or live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session closed during artifact preparation")
         with live_session.bounded(
                 operator, root=root,
                 terminated=lambda: (
                     not (raw / "game.stdout").exists() or
                     bool(launch and launch["cleanup"]["terminated"])),
-                cancelled=lambda: cancelled) as session:
-            if cancelled or live_session.close_to(deadline, limit, 15):
+                cancelled=cancelled, state=session):
+            if cancelled() or live_session.close_to(deadline, limit, 15):
                 raise CaptureError("the bounded session closed before launch")
             launch_request = session["launch_request"]
             if is_metal:
@@ -1464,7 +1457,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
                     library=Path(effective["library"]["path"]),
                     duration=live_session.budget(deadline, limit)[0],
                     lease_fds=session["lease_fds"],
-                    display_env=session["environment"], cancelled=lambda: cancelled)
+                    cancelled=cancelled, manage_settings=False)
             else:
                 launch = original_process.run_capture(
                     launch_request, raw, executable=paths["exe"],
@@ -1473,15 +1466,17 @@ def _acquire(directory: Path, operator: dict) -> dict:
                                if is_gl_live else None),
                     duration=live_session.budget(deadline, limit)[0],
                     lease_fds=session["lease_fds"],
-                    display_env=session["environment"], cancelled=lambda: cancelled)
+                    cancelled=cancelled, manage_settings=False)
         (raw / "display-restoration.json").write_text(session["restoration"])
+        if cancelled():
+            raise CaptureError("capture cancelled")
     except (CaptureError, EvidenceError, OSError) as error:
         failure = error
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, ValueError, TypeError, KeyError) as error:
         failure = CaptureError(str(error))
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        restore_signal()
     if failure is not None:
         possible = bool(
             launch is not None or (raw is not None and (

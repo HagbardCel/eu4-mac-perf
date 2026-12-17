@@ -49,16 +49,24 @@ static int emit_displays(void) {
     NSMutableArray *displays = [NSMutableArray array];
     for (uint32_t index = 0; index < count; index++) {
         CGRect bounds = CGDisplayBounds(ids[index]);
-        size_t pixel_width = CGDisplayPixelsWide(ids[index]);
-        size_t pixel_height = CGDisplayPixelsHigh(ids[index]);
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(ids[index]);
+        size_t pixel_width = 0, pixel_height = 0, point_width = 0, point_height = 0;
+        if (mode != NULL) {
+            pixel_width = CGDisplayModeGetPixelWidth(mode);
+            pixel_height = CGDisplayModeGetPixelHeight(mode);
+            point_width = CGDisplayModeGetWidth(mode);
+            point_height = CGDisplayModeGetHeight(mode);
+            CGDisplayModeRelease(mode);
+        }
         [displays addObject:@{
             @"display_id": @(ids[index]),
             @"main": @(CGDisplayIsMain(ids[index]) != 0),
             @"origin_x": @(bounds.origin.x), @"origin_y": @(bounds.origin.y),
             @"width": @(bounds.size.width), @"height": @(bounds.size.height),
             @"pixel_width": @(pixel_width), @"pixel_height": @(pixel_height),
-            @"hidpi": @(pixel_width != 0 && bounds.size.width != 0 &&
-                        pixel_width != bounds.size.width),
+            @"mode_width": @(point_width), @"mode_height": @(point_height),
+            @"hidpi": @(pixel_width != 0 && point_width != 0 &&
+                        pixel_width != point_width),
         }];
     }
     NSDictionary *payload = @{@"main_display_id": @(CGMainDisplayID()),

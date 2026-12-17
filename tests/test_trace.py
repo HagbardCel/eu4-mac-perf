@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -590,7 +591,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             run_timeout: bool = False, lldb_returncode: int = 0,
             debuggee_state: str | None = None, count: int = 1,
             prepared_association: Path | None = None,
-            registers: list[str] | None = None, memory: list[dict] | None = None):
+            registers: list[str] | None = None, memory: list[dict] | None = None,
+            settings_change=None, cancel_during_run: bool = False):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -654,9 +656,15 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             Path(spec["out"]).write_text(json.dumps(document))
         if write_pid:
             Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
+        if settings_change is not None:
+            settings_change(alternate.parent.with_name("Europa Universalis IV")
+                            / "settings.txt")
         if request_tamper:
             tail = Path(spec["out"]).with_name("request.json")
             tail.write_text(tail.read_text() + " ")
+        if cancel_during_run:
+            os.kill(os.getpid(), signal.SIGTERM)
+            raise SystemExit(128 + signal.SIGTERM)
         if run_timeout:
             raise TimeoutError("test LLDB timeout")
         return subprocess.CompletedProcess(command, lldb_returncode, "", "")
@@ -1151,7 +1159,8 @@ class ProducerVerifierTests(unittest.TestCase):
                             trace.capture, "prepared_association", side_effect=error))
                         if restore_failure:
                             stack.enter_context(mock.patch.object(
-                                trace.live_session, "_restored_settings", return_value=False))
+                                trace.live_session, "restore_settings",
+                                side_effect=OSError("restore failed")))
                             result = produce(self, mode="metal-live", evidence=evidence,
                                              prepared_association=association)
                         else:
@@ -1181,6 +1190,148 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(Path(result["acquisition"]).is_dir())
         self.assertIn("restoration record failed",
                       " ".join(result["operational"]["problems"]))
+
+    def test_settings_failure_after_replacement_restores_or_retains_recovery(self):
+        evidence = self.evidence()
+        real_write = trace.live_session._atomic_write
+        failed = {"path": None}
+
+        def fault(path, payload):
+            real_write(path, payload)
+            if (failed["path"] is None and Path(path).name == "settings.txt"
+                    and Path(path).parent.name == "Europa Universalis IV"):
+                failed["path"] = Path(path)
+                raise OSError("readback failed")
+
+        with mock.patch.object(trace.live_session, "_atomic_write", side_effect=fault):
+            with self.assertRaisesRegex(trace.TraceError, "readback failed"):
+                produce(self, mode="gl", evidence=evidence)
+        self.assertEqual(failed["path"].read_bytes(), support.SETTINGS_ORIGINAL)
+
+        evidence = self.evidence()
+        failed = {"path": None}
+        with mock.patch.object(trace.live_session, "_atomic_write", side_effect=fault), \
+                mock.patch.object(trace.live_session, "restore_settings",
+                                  side_effect=OSError("restore unavailable")):
+            result = produce(self, mode="gl", evidence=evidence)
+        self.assertFalse(result["ok"])
+        root = Path(result["acquisition"])
+        self.assertTrue((root / "display/settings.txt.original").is_file())
+        restoration = json.loads((root / "display-restoration.json").read_text())
+        self.assertFalse(restoration["restored"])
+        problems = " ".join(result["operational"]["problems"])
+        self.assertIn("readback failed", problems)
+        self.assertIn("restoration", problems)
+
+    def test_envelope_owner_controls_lldb_settings_restoration(self):
+        for case in ("unrelated", "conflict"):
+            with self.subTest(case=case):
+                seen = {"path": None}
+
+                def change(path, case=case):
+                    seen["path"] = path
+                    text = path.read_bytes()
+                    path.write_bytes(
+                        text.replace(b"language=english", b"language=german")
+                        if case == "unrelated" else
+                        text.replace(b"x=1728", b"x=1280"))
+
+                result = produce(self, mode="gl", evidence=self.evidence(),
+                                 settings_change=change)
+                root = Path(result["acquisition"])
+                primary = seen["path"]
+                restoration = json.loads(
+                    (root / "display-restoration.json").read_text())
+                if case == "unrelated":
+                    self.assertTrue(result["ok"], result)
+                    self.assertTrue(restoration["restored"])
+                    self.assertEqual(restoration["primary"]["reason"],
+                                     "controlled_fields_restored")
+                    self.assertIn(b"language=german", primary.read_bytes())
+                    self.assertIn(b"fullScreen=yes", primary.read_bytes())
+                else:
+                    self.assertFalse(result["ok"])
+                    self.assertFalse(restoration["restored"])
+                    self.assertTrue(restoration["primary"]["conflict"])
+                    self.assertIn(b"x=1280", primary.read_bytes())
+
+    def test_sigterm_after_settings_mutation_restores_without_launch(self):
+        real_prepare = trace.live_session.prepare_windowed_settings
+        record = {"path": None}
+
+        def prepare_then_cancel(*args, **kwargs):
+            result = real_prepare(*args, **kwargs)
+            record["path"] = Path(result["path"])
+            os.kill(os.getpid(), signal.SIGTERM)
+            return result
+
+        with mock.patch.object(trace.live_session, "prepare_windowed_settings",
+                               side_effect=prepare_then_cancel):
+            with self.assertRaisesRegex(trace.TraceError, "cancelled before launch"):
+                produce(self, mode="gl", evidence=self.evidence())
+        self.assertEqual(record["path"].read_bytes(), support.SETTINGS_ORIGINAL)
+
+    def test_sigterm_during_candidate_preparation_restores_without_launch(self):
+        real_snapshot = trace.artifacts.snapshot
+        real_prepare = trace.live_session.prepare_windowed_settings
+        seen = {"path": None}
+
+        def prepare(*args, **kwargs):
+            result = real_prepare(*args, **kwargs)
+            seen["path"] = Path(result["path"])
+            return result
+
+        def snapshot(*args, **kwargs):
+            result = real_snapshot(*args, **kwargs)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return result
+
+        with mock.patch.object(trace.live_session, "prepare_windowed_settings",
+                               side_effect=prepare), \
+                mock.patch.object(trace.artifacts, "snapshot", side_effect=snapshot):
+            with self.assertRaisesRegex(trace.TraceError, "cancelled before launch"):
+                produce(self, mode="gl-live", evidence=self.evidence())
+        self.assertEqual(seen["path"].read_bytes(), support.SETTINGS_ORIGINAL)
+
+    def test_sigterm_during_lldb_settles_and_restores(self):
+        seen = {"path": None}
+
+        def change(path):
+            seen["path"] = path
+            path.write_bytes(path.read_bytes().replace(
+                b"language=english", b"language=german"))
+
+        result = produce(self, mode="gl", evidence=self.evidence(),
+                         settings_change=change, cancel_during_run=True)
+        root = Path(result["acquisition"])
+        primary = seen["path"]
+        lifecycle = json.loads((root / "native/lifecycle.json").read_text())
+        restoration = json.loads((root / "display-restoration.json").read_text())
+        self.assertTrue(lifecycle["interrupted"])
+        self.assertTrue(restoration["restored"])
+        self.assertIn(b"language=german", primary.read_bytes())
+        self.assertIn(b"fullScreen=yes", primary.read_bytes())
+        self.assertFalse(result["ok"])
+        self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
+
+    def test_sigterm_during_restoration_settles_and_is_visible(self):
+        real_restore = trace.live_session.restore_settings
+        seen = {"path": None}
+
+        def restore_then_cancel(record):
+            result = real_restore(record)
+            seen["path"] = Path(record["path"])
+            os.kill(os.getpid(), signal.SIGTERM)
+            return result
+
+        with mock.patch.object(trace.live_session, "restore_settings",
+                               side_effect=restore_then_cancel):
+            result = produce(self, mode="gl", evidence=self.evidence())
+        root = Path(result["acquisition"])
+        self.assertTrue((root / "display-restoration.json").is_file())
+        self.assertIn(b"fullScreen=yes", seen["path"].read_bytes())
+        self.assertFalse(result["ok"])
+        self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
 
     def test_the_session_bounds_the_experiment(self):
         deadline = time.time() + 20

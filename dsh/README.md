@@ -472,8 +472,8 @@ and cleanup, and `evidence_class` (`original` or `candidate`); a candidate
 acquisition is never qualified or staged as original evidence. Each call
 obtains the lease within the same authorized session. Cancellation is shared
 with the process owner. Cleanup receipts distinguish refused launches, confirmed
-reaping and unestablished termination, and record each settings path's
-disposition.
+reaping and unestablished termination, and record the display and shared
+settings restoration disposition.
 
 ## Deadline, cancellation, checkpoints
 

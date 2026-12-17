@@ -289,17 +289,19 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         if problems := _candidate_problems(shape, mode):
             raise TraceError(", ".join(problems))
     state = {"started": False, "settled": True}
+    cancelled, restore_signal = live_session.watch_sigterm()
     effective, effective_bytes, run_error = None, None, None
-    session = None
+    session = {}
     root = None
     try:
         root = artifacts.retained_root("dsh-trace-", workspace)
         native = root / "native"
         with live_session.bounded(binding, root=root,
-                                  terminated=lambda: state["settled"]) as session:
+                                  terminated=lambda: state["settled"],
+                                  cancelled=cancelled, state=session):
             remaining, _ = live_session.budget(session["deadline"],
                                                session["limit"])
-            if remaining < 15:
+            if cancelled() or remaining < 15:
                 raise TraceError("the bounded session closed before preparation")
             selectors = {"function": function, "rva": rva, "registers": registers,
                          "memory": memory, "timeout": session["limit"],
@@ -351,14 +353,19 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 effective_bytes = _request_bytes(effective)
             remaining, deadline = live_session.budget(session["deadline"],
                                                       session["limit"])
-            if remaining < 15:
-                raise TraceError("the bounded session closed during preparation")
+            if cancelled() or remaining < 15:
+                raise TraceError("the bounded session was cancelled before launch"
+                                 if cancelled() else
+                                 "the bounded session closed during preparation")
             state["started"] = True
             state["settled"] = False
             try:
                 original_process.run(SCRIPT, effective, exe=exe, timeout=remaining,
                                      out=native, deadline=deadline,
-                                     lease_fds=session["lease_fds"])
+                                     lease_fds=session["lease_fds"],
+                                     manage_settings=False, cancelled=cancelled)
+            except SystemExit as error:
+                run_error = error
             except Exception as error:
                 run_error = error
             finally:
@@ -374,6 +381,12 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             return _failure_result(root, mode, effective, [reason],
                                    scientific_problems=(reason,))
         report = acquisition_report(root)
+        if cancelled() and not any(
+                "cancelled" in problem.lower()
+                for problem in report["operational"]["problems"]):
+            report["operational"]["problems"].append("the bounded session was cancelled")
+            report["operational"]["ok"] = False
+            report["ok"] = False
         return _public_summary(report, root, mode, effective)
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, TraceError, capture.CaptureError,
@@ -391,6 +404,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise TraceError(str(error)) from None
+    finally:
+        restore_signal()
 
 
 def _selector_summary(request: dict | None) -> dict:
@@ -774,9 +789,10 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
             if not _settled(lifecycle) or lifecycle.get("launch_possible") is not True \
                     or lifecycle.get("launch_failed") is not False:
                 integrity.append("the acquisition did not establish clean process settlement")
-            settings = lifecycle.get("settings") or {}
-            if settings.get("restored") is not True:
-                integrity.append("the acquisition did not restore the original settings")
+            if "settings" in lifecycle:
+                settings = lifecycle.get("settings")
+                if not isinstance(settings, dict) or settings.get("restored") is not True:
+                    integrity.append("the acquisition did not restore the original settings")
         if isinstance(restoration, dict) and not live_session.restoration_ok(restoration):
             integrity.append("the acquisition did not establish display restoration")
         admitted = None

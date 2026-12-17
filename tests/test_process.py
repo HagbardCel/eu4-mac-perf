@@ -46,6 +46,16 @@ def kill(pid: int) -> None:
             pass
 
 
+CALLBACK_SUPERVISOR = """
+import sys
+from pathlib import Path
+from tools.process import run
+flag = Path(sys.argv[3])
+run([sys.executable, '-c', {child!r}, sys.argv[1], sys.argv[2], "sigterm"],
+    timeout=600, cancelled=flag.exists)
+"""
+
+
 class ProcessSupervision(unittest.TestCase):
     def observe(self, pids: list[int]) -> None:
         deadline = time.monotonic() + 15
@@ -94,3 +104,37 @@ class ProcessSupervision(unittest.TestCase):
                                         ("sigterm", 600, 128 + signal.SIGTERM)):
             with self.subTest(mode=mode):
                 self.run_case(mode, timeout, expected)
+
+    def test_external_cancellation_terminates_group(self):
+        scratch = support.scratch(self, prefix="eu4-process-cancel-")
+        sleep_pid, child_pid = scratch / "sleep.pid", scratch / "child.pid"
+        flag = scratch / "cancel"
+        supervisor = subprocess.Popen(
+            [sys.executable, "-c", CALLBACK_SUPERVISOR.format(child=CHILD),
+             str(sleep_pid), str(child_pid), str(flag)], cwd=support.REPO_ROOT)
+        pids = []
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and not (
+                    sleep_pid.is_file() and child_pid.is_file()):
+                time.sleep(0.05)
+            self.assertTrue(sleep_pid.is_file() and child_pid.is_file(),
+                            "workers did not start")
+            pids = [int(sleep_pid.read_text()), int(child_pid.read_text())]
+            self.assertTrue(all(alive(pid) for pid in pids), "workers are not alive")
+            flag.write_text("cancel")
+            self.assertEqual(supervisor.wait(timeout=15), 128 + signal.SIGTERM)
+            self.observe(pids)
+        finally:
+            if supervisor.poll() is None:
+                supervisor.terminate()
+                try:
+                    supervisor.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    supervisor.kill()
+                    supervisor.wait()
+            for pid in pids:
+                kill(pid)
+            for path in (child_pid, sleep_pid):
+                if path.is_file():
+                    kill(int(path.read_text()))

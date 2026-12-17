@@ -43,6 +43,8 @@ def depth_effect(descriptor: bytes) -> bytes:
         effect[offset:offset + 4] = (table[op - 1] if 1 <= op <= 7 else 0x1E00).to_bytes(4, "little")
     return bytes(effect)
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+SETTINGS_ORIGINAL = (b"graphics={\n    fullScreen=yes\n    size={\n        x=0\n"
+                     b"        y=0\n    }\n}\nlanguage=english\n")
 TINY_GL_EXPECTED_BGRA = bytes([255, 255, 0, 255]) * 16
 
 SAMPLE_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
@@ -696,26 +698,27 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
 
     exe = [exe_record["path"], exe_record["sha256"]]
     lib = [lib_record["path"], lib_record["sha256"]]
-    target, primary, alternate = (scratch_dir / n for n in ("target", "primary", "alternate"))
+    target = scratch_dir / "target"
+    user = scratch_dir / "Europa Universalis IV"
+    gog = scratch_dir / "Europa Universalis IV GOG"
+    user.mkdir(parents=True, exist_ok=True)
+    gog.mkdir(parents=True, exist_ok=True)
+    primary, alternate = user / "settings.txt", gog / "settings.txt"
     target.write_text(json.dumps({**exe_record, "text_rva": {
         "start": "0x0", "end": "0x100000000"}}))
-    primary.write_bytes(b"settings")
+    primary.write_bytes(SETTINGS_ORIGINAL)
     alternate.write_bytes(b"original")
     display = mock.Mock()
     display.find_display.return_value = SimpleNamespace(
         main=False, hidpi=False, width=1920, height=1200,
         pixel_width=1920, pixel_height=1200, name="EU4 Test",
         display_id=8, origin_x=1728, origin_y=0)
-    display.launch_environment.return_value = {
-        "SDL_VIDEO_WINDOW_POS": "1755,27", "EU4_DISPLAY_MODE": "background"}
-    display.prepare_windowed_settings.return_value = dict(
-        path=str(primary), original_sha256=sha256_bytes(b"settings"))
-    display.restore_settings.return_value = {"restored": True}
     lease = mock.MagicMock()
     lease.__enter__.return_value = lease
     lease.child_fds.return_value = (1,)
     mocks = SimpleNamespace(display=display,
-                            lease=SimpleNamespace(acquire=mock.Mock(return_value=lease)))
+                            lease=SimpleNamespace(acquire=mock.Mock(return_value=lease)),
+                            primary=primary, alternate=alternate)
     workspace = Path(scratch_dir) / "candidate"
     workspace.mkdir(parents=True, exist_ok=True)
     operator = dict(
@@ -734,9 +737,6 @@ def patch_live(mocks):
     display, lease = mocks.display, mocks.lease
     with mock.patch.multiple(live_session,
             find_display=display.find_display,
-            launch_environment=display.launch_environment,
-            prepare_windowed_settings=display.prepare_windowed_settings,
-            restore_settings=display.restore_settings,
             acquire=lease.acquire):
         yield
 
@@ -770,7 +770,8 @@ def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
         "id": 1, "origin": "0,0", "size": "1920x1080",
     }
     request = {"executable_sha256": exe_sha, "display": display,
-               "environment": {"DYLD_INSERT_LIBRARIES": str(place)},
+               "environment": {"DYLD_INSERT_LIBRARIES": str(place),
+                               "EU4_DISPLAY_MODE": "background"},
                "settings_path": str(settings)}
     return exe, lib, place, iso, target, out, settings, prepared, request
 
