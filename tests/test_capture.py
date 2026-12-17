@@ -732,8 +732,8 @@ class CaptureTests(unittest.TestCase):
                     (owned / "research").mkdir(parents=True)
                     primary.write_bytes(support.SETTINGS_ORIGINAL)
                     alternate.write_bytes(b"original")
-                    lease.check_manual_game.side_effect = (
-                        lambda: os.kill(os.getpid(), signal.SIGTERM)) if phase == "preparation" else None
+                    mocks.check_manual_game.side_effect = (
+                        lambda *_args: os.kill(os.getpid(), signal.SIGTERM)) if phase == "preparation" else None
                     with mock.patch.object(artifacts, "evidence_root", return_value=owned):
                         if phase == "preparation":
                             with self.assertRaisesRegex(capture.CaptureError, "closed before settings"):
@@ -804,12 +804,12 @@ class CaptureTests(unittest.TestCase):
                                         side_effect=make_game),
                       mock.patch.object(original_process.process, "run", side_effect=fake_run),
                       mock.patch.object(original_process.time, "sleep")):
-                    with live_session.bounded(operator, root=root,
-                                              terminated=lambda: True) as session:
-                        receipt = original_process.run_capture(
-                            session["launch_request"], raw, executable=exe, library=lib,
-                            duration=30, lease_fds=session["lease_fds"],
-                            manage_settings=False)
+                    with live_session.bounded(operator, root=root) as session:
+                        with live_session.settings(session):
+                            receipt = original_process.run_capture(
+                                session["launch_request"], raw, executable=exe, library=lib,
+                                duration=30, lease_fds=session["lease_fds"])
+                            session["launch_state"] = "terminated"
                 self.assertTrue(receipt["cleanup"]["terminated"])
                 self.assertNotIn("settings", receipt)
                 restoration = json.loads((root / "display-restoration.json").read_text())

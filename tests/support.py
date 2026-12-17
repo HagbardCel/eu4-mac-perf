@@ -703,8 +703,8 @@ def settings_readback_failure():
     state = {"path": None}
     real_write = live_session._atomic_write
 
-    def fault(path, payload):
-        real_write(path, payload)
+    def fault(path, payload, **options):
+        real_write(path, payload, **options)
         if state["path"] is None and Path(path).name == "settings.txt":
             state["path"] = Path(path)
             raise OSError("readback failed")
@@ -738,15 +738,15 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
     primary.write_bytes(SETTINGS_ORIGINAL)
     alternate.write_bytes(b"original")
     display = mock.Mock()
-    display.find_display.return_value = SimpleNamespace(
-        main=False, hidpi=False, width=1920, height=1200,
-        pixel_width=1920, pixel_height=1200, name="EU4 Test",
-        display_id=8, origin_x=1728, origin_y=0)
+    display.find_display.return_value = {
+        "display_id": 8, "main": False, "hidpi": False, "valid": True,
+        "origin_x": 1728, "origin_y": 0, "width": 1920, "height": 1200,
+        "pixel_width": 1920, "pixel_height": 1200}
     lease = mock.MagicMock()
-    lease.__enter__.return_value = lease
-    lease.child_fds.return_value = (1,)
+    lease.__enter__.return_value = (11, 12)
     mocks = SimpleNamespace(display=display,
                             lease=SimpleNamespace(acquire=mock.Mock(return_value=lease)),
+                            check_manual_game=mock.Mock(),
                             primary=primary, alternate=alternate)
     workspace = Path(scratch_dir) / "candidate"
     workspace.mkdir(parents=True, exist_ok=True)
@@ -766,7 +766,8 @@ def patch_live(mocks):
     display, lease = mocks.display, mocks.lease
     with mock.patch.multiple(live_session,
             find_display=display.find_display,
-            acquire=lease.acquire):
+            acquire=lease.acquire,
+            check_manual_game=mocks.check_manual_game):
         yield
 
 

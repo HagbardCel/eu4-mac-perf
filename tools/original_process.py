@@ -27,7 +27,8 @@ class LaunchError(RuntimeError):
     """The original-process launch or its identity prerequisites failed."""
 
 
-def _library_uuid(path: Path, *, handle_sigterm: bool = True) -> str | None:
+def _library_uuid(path: Path, *, handle_sigterm: bool = True,
+                  cancelled=None) -> str | None:
     """The Mach-O UUID of one supplied library for the executing x86-64 slice.
 
     A universal artifact has one UUID per slice; the executing identity is the
@@ -36,9 +37,14 @@ def _library_uuid(path: Path, *, handle_sigterm: bool = True) -> str | None:
     """
     try:
         completed = process.run(["dwarfdump", "--uuid", str(path)], timeout=10,
-                                handle_sigterm=handle_sigterm)
+                                handle_sigterm=handle_sigterm,
+                                cancelled=cancelled)
     except (OSError, TimeoutError):
         return None
+    except SystemExit as error:
+        if cancelled is not None and cancelled():
+            raise TimeoutError("library UUID query cancelled") from error
+        raise
     if completed.returncode != 0:
         return None
     candidates = []
@@ -57,7 +63,8 @@ def _library_uuid(path: Path, *, handle_sigterm: bool = True) -> str | None:
 def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
             display_name: str, display_id: str, window_size: str, margin: str,
             display_origin: str, display_size: str,
-            window_probe: Path | None, handle_sigterm: bool = True) -> dict:
+            window_probe: Path | None, handle_sigterm: bool = True,
+            cancelled=None) -> dict:
     """Admit the identities and build the shared launch request."""
     exe = Path(exe).expanduser().resolve()
     if not exe.is_file():
@@ -68,8 +75,10 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
         raise LaunchError("executable identity does not match the pinned target")
     if not placement.is_file() or not isolate.is_file():
         raise LaunchError("display isolation libraries are absent")
-    placement_uuid = _library_uuid(placement, handle_sigterm=handle_sigterm)
-    isolate_uuid = _library_uuid(isolate, handle_sigterm=handle_sigterm)
+    placement_uuid = _library_uuid(placement, handle_sigterm=handle_sigterm,
+                                   cancelled=cancelled)
+    isolate_uuid = _library_uuid(isolate, handle_sigterm=handle_sigterm,
+                                 cancelled=cancelled)
     if not placement_uuid or not isolate_uuid:
         raise LaunchError("display library UUIDs are unavailable")
     if window_probe is not None:
@@ -108,10 +117,11 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
     }
 
 
-def _process_state(pid: int, *, handle_sigterm: bool = True) -> str | None:
+def _process_state(pid: int, *, handle_sigterm: bool = True,
+                   timeout: float = 2) -> str | None:
     """The simple process state of an acquired pid, or None when unobservable."""
     try:
-        completed = process.run(["ps", "-o", "stat=", "-p", str(pid)], timeout=2,
+        completed = process.run(["ps", "-o", "stat=", "-p", str(pid)], timeout=timeout,
                                 handle_sigterm=handle_sigterm)
     except (OSError, TimeoutError):
         return None
@@ -123,9 +133,10 @@ def _process_state(pid: int, *, handle_sigterm: bool = True) -> str | None:
     return state or None
 
 
-def _alive(pid: int, *, handle_sigterm: bool = True) -> bool | None:
+def _alive(pid: int, *, handle_sigterm: bool = True,
+           timeout: float = 2) -> bool | None:
     """Whether the acquired pid is running; None when the state is unavailable."""
-    state = _process_state(pid, handle_sigterm=handle_sigterm)
+    state = _process_state(pid, handle_sigterm=handle_sigterm, timeout=timeout)
     if state is None:
         return None
     if not state:
@@ -153,7 +164,14 @@ def _stop_game(pid: int | None, *, owner_exited: bool, deadline: float,
         # The owning debugger killed the debuggee as it exited; do not signal again.
         record["terminated"] = True
         return record
-    alive = _alive(pid, handle_sigterm=handle_sigterm)
+    def query():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        return _alive(pid, handle_sigterm=handle_sigterm,
+                      timeout=max(0.01, min(2.0, remaining)))
+
+    alive = query()
     if alive is None:
         record["reason"] = "the acquired process state is unavailable"
         return record
@@ -171,14 +189,14 @@ def _stop_game(pid: int | None, *, owner_exited: bool, deadline: float,
     for forced in (False, True):
         stop = min(time.monotonic() + TERMINATION_GRACE, deadline)
         while time.monotonic() < stop:
-            alive = _alive(pid, handle_sigterm=handle_sigterm)
+            alive = query()
             if alive is None:
                 record["reason"] = "the acquired process state became unavailable"
                 return record
             if not alive:
                 record["terminated"] = True
                 return record
-            time.sleep(0.1)
+            time.sleep(min(0.1, max(0.0, stop - time.monotonic())))
         if forced:
             break
         try:
@@ -189,29 +207,6 @@ def _stop_game(pid: int | None, *, owner_exited: bool, deadline: float,
             return record
     record["reason"] = "the acquired process did not exit within the cleanup budget"
     return record
-
-
-def _restore_settings(path: Path, before: bytes | None) -> dict:
-    record = {"path": str(path), "existed": before is not None,
-              "created": False, "changed": False, "restored": True}
-    try:
-        after = path.read_bytes() if path.is_file() else None
-        if before is None:
-            if after is None:
-                return record
-            record["changed"] = record["created"] = True
-            path.unlink()
-            record["restored"] = not path.exists()
-            return record
-        if after == before:
-            return record
-        record["changed"] = True
-        path.write_bytes(before)
-        record["restored"] = path.is_file() and path.read_bytes() == before
-        return record
-    except OSError:
-        record["restored"] = False
-        return record
 
 
 def _display_command(display: dict) -> list[str]:
@@ -352,19 +347,15 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
         problems.append("the launch receipt did not record a verified observation")
     if launch.get("failure") is not None:
         problems.append(f"launch failure recorded: {launch['failure']}")
-    if "settings" in launch:
-        settings = launch.get("settings")
-        if not isinstance(settings, dict) or settings.get("restored") is not True:
-            problems.append("settings restoration was not verified")
     if launch.get("isolated") is not True:
         problems.append("window placement/isolation was not established")
     if launch_pid is not None:
         _verify_probe_samples(launch.get("window_probes") or [], launch_pid, problems)
 
 
-def _settle(directory: Path, game, settings: Path | None, before: bytes | None,
-            receipt: dict, stopped, failure: str | None, deadline: float,
-            protocol: str, *, finalize, wait_for_native_exit: bool = False) -> dict:
+def _settle(directory: Path, game, receipt: dict, stopped, failure: str | None,
+            deadline: float, protocol: str, *, finalize,
+            wait_for_native_exit: bool = False) -> dict:
     """The one cleanup owner: terminate, reap, record exit status, restore
     settings, run protocol evaluator (if supplied) and write launch-receipt.json."""
     cleanup = {"started": game is not None, "terminated": False, "reaped": False}
@@ -394,8 +385,6 @@ def _settle(directory: Path, game, settings: Path | None, before: bytes | None,
             cleanup["reaped"] = cleanup["terminated"]
         else:
             cleanup["terminated"] = True
-        if cleanup["terminated"] and settings is not None:
-            receipt["settings"] = _restore_settings(settings, before)
     except (OSError, subprocess.TimeoutExpired) as error:
         cleanup["reason"] = str(error)
     receipt.update(cleanup=cleanup,
@@ -412,7 +401,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
                    env_var: tuple[str, str], receipt_extra: dict,
                    require_placement_for_lsof: bool, complete_fn,
                    on_incomplete=None, finalize, native_exit: bool = False,
-                   candidate: Path | None = None, manage_settings: bool = True) -> dict:
+                   candidate: Path | None = None) -> dict:
     """Shared direct-launch monitor/cleanup lifecycle for GL capture & Metal live."""
     deadline = time.monotonic() + duration
     executable = executable.resolve()
@@ -435,12 +424,8 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
     libraries = [library] + ([candidate] if candidate is not None else [])
     env["DYLD_INSERT_LIBRARIES"] += ":" + ":".join(str(path) for path in libraries)
     env[env_var[0]] = env_var[1]
-    settings = Path(request["settings_path"]) if manage_settings else None
-    before = settings.read_bytes() if settings is not None and settings.is_file() else None
     receipt = dict(prepared, window_probes=[], isolated=False, loaded=False,
                    stopping_reason="not_started", **receipt_extra)
-    if manage_settings:
-        receipt["settings"] = None
     complete = lambda placed: complete_fn(receipt, placed)
     stopping = False
 
@@ -473,7 +458,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
         receipt["stopping_reason"] = "failed"
     finally:
         try:
-            _settle(directory, game, settings, before, receipt, stopped, failure,
+            _settle(directory, game, receipt, stopped, failure,
                     deadline, protocol, finalize=finalize,
                     wait_for_native_exit=native_exit and done and failure is None)
         finally:
@@ -484,8 +469,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
 
 def run_capture(request: dict, directory: Path, *, executable: Path, library: Path,
                 candidate: Path | None = None, duration: float,
-                lease_fds: tuple[int, ...], cancelled=None,
-                manage_settings: bool = True) -> dict:
+                lease_fds: tuple[int, ...], cancelled=None) -> dict:
     """Run one prepared rendering acquisition inside an operator-held display lease."""
     directory = Path(directory).resolve(strict=True)
     admit_output(directory / "launch-receipt.json")
@@ -538,10 +522,7 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         _, outcome_problems = launch_process_outcome(receipt)
         receipt["ok"] = bool(
             receipt.get("observed") is True and digest is not None
-            and not outcome_problems and
-            (not manage_settings or
-             (receipt.get("settings") or {}).get("restored") is True) and
-            receipt.get("failure") is None)
+            and not outcome_problems and receipt.get("failure") is None)
 
     return _run_monitored(
         prepared, request, directory, executable=executable, library=library,
@@ -551,7 +532,7 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         env_var=("EU4_GL_CAPTURE_REQUEST", str(directory / "request.json")),
         receipt_extra={"request_sha256": sha256_bytes(request_bytes), "observed": False},
         require_placement_for_lsof=True, complete_fn=complete, on_incomplete=on_incomplete,
-        finalize=finalize, manage_settings=manage_settings)
+        finalize=finalize)
 
 
 def _metal_live_config(report_path: Path, prepared: dict) -> dict:
@@ -760,7 +741,7 @@ def evaluate_metal_observation(prepared: dict, launch: dict,
 
 def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable: Path,
                    library: Path, duration: float, lease_fds: tuple[int, ...],
-                   cancelled=None, manage_settings: bool = True) -> dict:
+                   cancelled=None) -> dict:
     """Run one bounded exclusive-Metal live session (`mode == 'metal-live'`),
     retaining request, native config, report, and launch receipt."""
     directory = Path(directory).resolve(strict=True)
@@ -826,7 +807,7 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
                        "observed_boundary": {},
                        "problems": []},
         require_placement_for_lsof=False, complete_fn=complete, finalize=settle_metal,
-        native_exit=True, manage_settings=manage_settings)
+        native_exit=True)
 
 
 def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:
@@ -863,8 +844,7 @@ def _launch_evidence(pid_path: Path, observation_path: Path) -> tuple:
 
 def run(script: Path, request: dict, *, exe: Path, timeout: float,
         out: Path, deadline: float | None = None,
-        lease_fds: tuple[int, ...] = (), manage_settings: bool = True,
-        cancelled=None) -> tuple[dict, dict, Path]:
+        lease_fds: tuple[int, ...] = (), cancelled=None) -> tuple[dict, dict, Path]:
     """Run one LLDB script under the single deadline and unconditional owner.
 
     ``deadline`` is an absolute monotonic bound for the whole operation when the
@@ -878,9 +858,6 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
         json.dumps(request, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     observation_path = destination / "observation.json"
     pid_path = destination / "game.pid"
-    settings_path = Path(request.get("settings_path") or DEFAULT_SETTINGS).expanduser()
-    settings_before = (settings_path.read_bytes()
-                       if manage_settings and settings_path.is_file() else None)
     started = time.monotonic()
     deadline = (time.monotonic() + timeout + 60 if deadline is None
                 else float(deadline))
@@ -890,7 +867,6 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     timed_out = False
     interrupted = None
     receipt_error = None
-    settings = None
     spawned = [False]
     try:
         with tempfile.TemporaryDirectory(prefix="eu4-original-") as temporary:
@@ -926,9 +902,9 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                           if completed else ("", ""))
         pid, source, possible, launch_failed, observation, conflict = (
             _launch_evidence(pid_path, observation_path))
-        if (isinstance(interrupted, SystemExit) and cancelled is not None
-                and not spawned[0] and pid is None and observation is None
-                and conflict is None):
+        if (completed is None and not spawned[0] and pid is None
+                and observation is None and conflict is None
+                and (interrupted is not None or failure is not None)):
             possible, launch_failed = False, True
         observed = observation if isinstance(observation, dict) else {}
         owner_exited = observed.get("killed") is True
@@ -951,19 +927,6 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
             cleanup.update(identity_known=False, terminated=False,
                            reason="a launch was possible but no process "
                                   "identity was captured")
-        if manage_settings:
-            if cleanup.get("terminated"):
-                try:
-                    settings = _restore_settings(settings_path, settings_before)
-                except BaseException as error:
-                    settings = {"path": str(settings_path), "restored": False,
-                                "blocked": f"settings restoration raised: {error}"}
-            else:
-                settings = {"path": str(settings_path),
-                            "existed": settings_before is not None,
-                            "restored": False,
-                            "blocked": "the acquired process may still be using "
-                                       "the settings"}
         lifecycle = {"deadline_s": round(max(0.0, deadline - started), 3),
                      "cleanup_reserve_s": cleanup_reserve,
                      "failure": failure,
@@ -976,8 +939,6 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                      "cleanup_error": cleanup_error,
                      "observation_status": observed.get("status"),
                      "cleanup": cleanup}
-        if manage_settings:
-            lifecycle["settings"] = settings
         try:
             (destination / "lifecycle.json").write_text(
                 json.dumps(lifecycle, indent=2, sort_keys=True) + "\n",
@@ -998,9 +959,6 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     if not cleanup["terminated"]:
         raise LaunchError(
             "the original game process could not be verified as terminated")
-    if manage_settings and not settings["restored"]:
-        raise LaunchError(
-            "the original process changed settings that could not be restored")
     if receipt_error is not None:
         raise LaunchError(
             f"lifecycle receipt retention failed: {receipt_error}")

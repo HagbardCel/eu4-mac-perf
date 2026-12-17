@@ -9,6 +9,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,48 +40,53 @@ static NSDictionary *window_record(NSDictionary *window) {
     return record;
 }
 
-static int emit_displays(void) {
-    @autoreleasepool {
-    uint32_t count = 0;
-    if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess) return 2;
-    CGDirectDisplayID ids[64];
-    if (count > 64) count = 64;
-    if (CGGetActiveDisplayList(count, ids, &count) != kCGErrorSuccess) return 2;
-    NSMutableArray *displays = [NSMutableArray array];
-    for (uint32_t index = 0; index < count; index++) {
-        CGRect bounds = CGDisplayBounds(ids[index]);
-        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(ids[index]);
-        size_t pixel_width = 0, pixel_height = 0, point_width = 0, point_height = 0;
-        if (mode != NULL) {
-            pixel_width = CGDisplayModeGetPixelWidth(mode);
-            pixel_height = CGDisplayModeGetPixelHeight(mode);
-            point_width = CGDisplayModeGetWidth(mode);
-            point_height = CGDisplayModeGetHeight(mode);
-            CGDisplayModeRelease(mode);
-        }
-        [displays addObject:@{
-            @"display_id": @(ids[index]),
-            @"main": @(CGDisplayIsMain(ids[index]) != 0),
-            @"origin_x": @(bounds.origin.x), @"origin_y": @(bounds.origin.y),
-            @"width": @(bounds.size.width), @"height": @(bounds.size.height),
-            @"pixel_width": @(pixel_width), @"pixel_height": @(pixel_height),
-            @"mode_width": @(point_width), @"mode_height": @(point_height),
-            @"hidpi": @(pixel_width != 0 && point_width != 0 &&
-                        pixel_width != point_width),
-        }];
+static BOOL display_valid(CGDirectDisplayID display_id) {
+    return CGDisplayIsActive(display_id) &&
+           CGDisplayIsOnline(display_id) &&
+           !CGDisplayIsAsleep(display_id) &&
+           !CGDisplayIsMain(display_id);
+}
+
+static NSDictionary *display_record(CGDirectDisplayID display_id) {
+    CGRect bounds = CGDisplayBounds(display_id);
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display_id);
+    size_t pixel_width = 0, pixel_height = 0, point_width = 0, point_height = 0;
+    if (mode != NULL) {
+        pixel_width = CGDisplayModeGetPixelWidth(mode);
+        pixel_height = CGDisplayModeGetPixelHeight(mode);
+        point_width = CGDisplayModeGetWidth(mode);
+        point_height = CGDisplayModeGetHeight(mode);
+        CGDisplayModeRelease(mode);
     }
-    NSDictionary *payload = @{@"main_display_id": @(CGMainDisplayID()),
-                             @"displays": displays};
-    NSData *data = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
-    if (data == nil || fwrite(data.bytes, 1, data.length, stdout) != data.length ||
-        fputc('\n', stdout) == EOF) return 3;
-    return 0;
+    return @{
+        @"display_id": @(display_id),
+        @"main": @(CGDisplayIsMain(display_id) != 0),
+        @"origin_x": @(bounds.origin.x), @"origin_y": @(bounds.origin.y),
+        @"width": @(bounds.size.width), @"height": @(bounds.size.height),
+        @"pixel_width": @(pixel_width), @"pixel_height": @(pixel_height),
+        @"mode_width": @(point_width), @"mode_height": @(point_height),
+        @"hidpi": @(pixel_width != 0 && point_width != 0 && pixel_width != point_width),
+        @"valid": @(display_valid(display_id)),
+    };
+}
+
+static int emit_display(CGDirectDisplayID display_id) {
+    @autoreleasepool {
+        NSDictionary *record = display_record(display_id);
+        NSData *data = [NSJSONSerialization dataWithJSONObject:record
+                                                       options:0 error:nil];
+        if (data == nil || fwrite(data.bytes, 1, data.length, stdout) != data.length ||
+            fputc('\n', stdout) == EOF) return 3;
+        return 0;
     }
 }
 
 int main(int argc, char **argv) {
-    if (argc == 2 && strcmp(argv[1], "displays") == 0) {
-        return emit_displays();
+    if (argc == 3 && strcmp(argv[1], "display") == 0) {
+        char *end = NULL;
+        unsigned long parsed = strtoul(argv[2], &end, 10);
+        if (end == argv[2] || *end != '\0' || parsed == 0 || parsed > UINT32_MAX) return 2;
+        return emit_display((CGDirectDisplayID)parsed);
     }
     @autoreleasepool {
         int pid = -1;
@@ -115,9 +121,7 @@ int main(int argc, char **argv) {
             return 2;
         }
         CGRect actual = CGDisplayBounds(display_id);
-        BOOL display_valid = CGDisplayIsActive(display_id) != 0 &&
-                             CGDisplayIsOnline(display_id) != 0 &&
-                             CGDisplayIsAsleep(display_id) == 0 && CGDisplayIsMain(display_id) == 0;
+        BOOL valid_display = display_valid(display_id);
         BOOL display_matches = fabs(actual.origin.x - dx) < 0.5 &&
                                fabs(actual.origin.y - dy) < 0.5 &&
                                fabs(actual.size.width - dw) < 0.5 &&
@@ -166,7 +170,7 @@ int main(int argc, char **argv) {
         BOOL foreground = frontmost != nil &&
                           frontmost.processIdentifier != pid;
         BOOL one_window = game_windows.count == 1;
-        BOOL ok = display_valid && display_matches && one_window &&
+        BOOL ok = valid_display && display_matches && one_window &&
                   on_display && contained && geometry && foreground;
         NSDictionary *result = @{
             @"pid": @(pid),
@@ -175,7 +179,7 @@ int main(int argc, char **argv) {
                           @"size": @[@(actual.size.width), @(actual.size.height)],
                           @"declared_origin": @[@(dx), @(dy)],
                           @"declared_size": @[@(dw), @(dh)],
-                          @"valid": @(display_valid),
+                          @"valid": @(valid_display),
                           @"matches": @(display_matches)},
             @"expected": @{@"origin": @[@(wx), @(wy)],
                            @"size": @[@(ww), @(wh)],
@@ -192,7 +196,7 @@ int main(int argc, char **argv) {
             @"frontmost_name": frontmost.localizedName ?: [NSNull null],
             @"frontmost_is_target": @(frontmost != nil &&
                                       frontmost.processIdentifier == pid),
-            @"checks": @{@"display": @(display_valid && display_matches),
+            @"checks": @{@"display": @(valid_display && display_matches),
                          @"one_window": @(one_window),
                          @"containment": @(on_display && contained),
                          @"geometry": @(geometry),

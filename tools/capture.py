@@ -1325,10 +1325,11 @@ def _retain_prepared(prepared: dict, binding: dict, evidence: Path,
 
 
 def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
-                        root: Path, mode: str, *,
-                        observer: dict | None = None) -> tuple[dict, bytes, dict]:
+                        root: Path, mode: str, *, observer: dict | None = None,
+                        cancelled=None) -> tuple[dict, bytes, dict]:
     """Admit one authorized candidate output and closure as a per-run artifact."""
-    _, admission = artifacts.snapshot(binding, prepared, submitted, root, mode=mode)
+    _, admission = artifacts.snapshot(binding, prepared, submitted, root, mode=mode,
+                                      cancelled=cancelled)
     if mode == "metal-live" and prepared.get("prepared_programs"):
         admission["prepared_programs"] = _retain_prepared(
             prepared, binding, artifacts.evidence_root(), root)
@@ -1337,6 +1338,15 @@ def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
     effective = _derive_effective(prepared, admission)
     effective_bytes = (json.dumps(effective, indent=2, sort_keys=True) + "\n").encode()
     return effective, effective_bytes, artifacts.finalize(admission, effective_bytes)
+
+
+def _launch_state(launch: dict | None, raw: Path) -> str:
+    if launch is None:
+        return "not_started" if not (raw / "game.stdout").exists() else "uncertain"
+    cleanup = launch.get("cleanup")
+    if isinstance(cleanup, dict) and cleanup.get("terminated") is True:
+        return "terminated" if cleanup.get("started") is True else "not_started"
+    return "uncertain"
 
 
 def _acquire(directory: Path, operator: dict) -> dict:
@@ -1423,7 +1433,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
             try:
                 effective, effective_bytes, admission = _candidate_snapshot(
                     prepared, binding, request, root, mode,
-                    observer=observer if is_gl_live else None)
+                    observer=observer if is_gl_live else None,
+                    cancelled=cancelled)
             except artifacts.Refused as error:
                 raise CaptureError(str(error)) from None
         elif is_metal and prepared.get("prepared_programs"):
@@ -1446,31 +1457,30 @@ def _acquire(directory: Path, operator: dict) -> dict:
         (raw / "request.json").write_bytes(effective_bytes)
         if cancelled() or live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session closed during artifact preparation")
-        with live_session.bounded(
-                operator, root=root,
-                terminated=lambda: (
-                    not (raw / "game.stdout").exists() or
-                    bool(launch and launch["cleanup"]["terminated"])),
-                cancelled=cancelled, state=session):
+        with live_session.bounded(operator, root=root,
+                                  cancelled=cancelled, state=session):
             if cancelled() or live_session.close_to(deadline, limit, 15):
                 raise CaptureError("the bounded session closed before launch")
             launch_request = session["launch_request"]
-            if is_metal:
-                launch = original_process.run_metal_live(
-                    effective, launch_request, raw, executable=paths["exe"],
-                    library=Path(effective["library"]["path"]),
-                    duration=live_session.budget(deadline, limit)[0],
-                    lease_fds=session["lease_fds"],
-                    cancelled=cancelled, manage_settings=False)
-            else:
-                launch = original_process.run_capture(
-                    launch_request, raw, executable=paths["exe"],
-                    library=paths["library"],
-                    candidate=(Path(effective["library"]["path"])
-                               if is_gl_live else None),
-                    duration=live_session.budget(deadline, limit)[0],
-                    lease_fds=session["lease_fds"],
-                    cancelled=cancelled, manage_settings=False)
+            with live_session.settings(session, cancelled=cancelled):
+                session["launch_state"] = "uncertain"
+                try:
+                    if is_metal:
+                        launch = original_process.run_metal_live(
+                            effective, launch_request, raw, executable=paths["exe"],
+                            library=Path(effective["library"]["path"]),
+                            duration=live_session.budget(deadline, limit)[0],
+                            lease_fds=session["lease_fds"], cancelled=cancelled)
+                    else:
+                        launch = original_process.run_capture(
+                            launch_request, raw, executable=paths["exe"],
+                            library=paths["library"],
+                            candidate=(Path(effective["library"]["path"])
+                                       if is_gl_live else None),
+                            duration=live_session.budget(deadline, limit)[0],
+                            lease_fds=session["lease_fds"], cancelled=cancelled)
+                finally:
+                    session["launch_state"] = _launch_state(launch, raw)
         (raw / "display-restoration.json").write_text(session["restoration"])
     except (CaptureError, EvidenceError, OSError) as error:
         failure = error

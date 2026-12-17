@@ -288,7 +288,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             shape["site"] = candidate["site"]
         if problems := _candidate_problems(shape, mode):
             raise TraceError(", ".join(problems))
-    state = {"started": False, "settled": True}
+    state = {"started": False, "settled": True, "launch_state": "not_started"}
     cancelled, restore_signal = live_session.watch_sigterm()
     effective, effective_bytes, run_error = None, None, None
     session = {}
@@ -297,7 +297,6 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         root = artifacts.retained_root("dsh-trace-", workspace)
         native = root / "native"
         with live_session.bounded(binding, root=root,
-                                  terminated=lambda: state["settled"],
                                   cancelled=cancelled, state=session):
             remaining, _ = live_session.budget(session["deadline"],
                                                session["limit"])
@@ -310,7 +309,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 source = Path(candidate["path"]).expanduser().resolve()
                 if not source.is_file():
                     raise TraceError("the candidate library is not a file")
-                uuid = original_process._library_uuid(source, handle_sigterm=False)
+                uuid = original_process._library_uuid(
+                    source, handle_sigterm=False, cancelled=cancelled)
                 if not uuid:
                     raise TraceError(
                         "the candidate artifact has no executable-architecture UUID")
@@ -336,7 +336,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                             "association_sha256": info["association_sha256"]}
                 submitted_bytes = _request_bytes(submitted)
                 _, admission = artifacts.snapshot(
-                    candidate, submitted, submitted_bytes, root, mode=mode)
+                    candidate, submitted, submitted_bytes, root, mode=mode,
+                    cancelled=cancelled)
                 config_bytes = None
                 if mode == "metal-live":
                     config_bytes = _request_bytes(_metal_config(submitted, admission))
@@ -351,25 +352,32 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             else:
                 effective = {**session["launch_request"], **selectors}
                 effective_bytes = _request_bytes(effective)
-            remaining, deadline = live_session.budget(session["deadline"],
-                                                      session["limit"])
+            remaining, _ = live_session.budget(session["deadline"], session["limit"])
             if cancelled() or remaining < 15:
                 raise TraceError("the bounded session was cancelled before launch"
                                  if cancelled() else
                                  "the bounded session closed during preparation")
-            state["started"] = True
-            state["settled"] = False
-            try:
-                original_process.run(SCRIPT, effective, exe=exe, timeout=remaining,
-                                     out=native, deadline=deadline,
-                                     lease_fds=session["lease_fds"],
-                                     manage_settings=False, cancelled=cancelled)
-            except SystemExit as error:
-                run_error = error
-            except Exception as error:
-                run_error = error
-            finally:
-                _settlement(native, state)
+            with live_session.settings(session, cancelled=cancelled):
+                remaining, deadline = live_session.budget(session["deadline"],
+                                                          session["limit"])
+                if cancelled() or remaining < 15:
+                    raise TraceError("the bounded session closed before launch")
+                state["started"] = True
+                state["settled"] = False
+                state["launch_state"] = "uncertain"
+                session["launch_state"] = "uncertain"
+                try:
+                    original_process.run(
+                        SCRIPT, effective, exe=exe, timeout=remaining,
+                        out=native, deadline=deadline,
+                        lease_fds=session["lease_fds"], cancelled=cancelled)
+                except SystemExit as error:
+                    run_error = error
+                except Exception as error:
+                    run_error = error
+                finally:
+                    _settlement(native, state)
+                    session["launch_state"] = state["launch_state"]
         if not state["started"]:
             raise TraceError(
                 "the bounded session was cancelled before launch" if cancelled()
@@ -458,15 +466,20 @@ def _settlement(native: Path, state: dict) -> None:
     """
     lifecycle = _document(native / "lifecycle.json")
     if lifecycle is None:
+        state["launch_state"] = "uncertain"
         return
     possible = lifecycle.get("launch_possible")
     failed = lifecycle.get("launch_failed")
     if possible is True and failed is False:
         state["settled"] = _settled(lifecycle)
+        state["launch_state"] = "terminated" if state["settled"] else "uncertain"
     elif (possible is False and failed is True
           and lifecycle.get("pid") is None and _settled(lifecycle)):
         state["started"] = False
         state["settled"] = True
+        state["launch_state"] = "not_started"
+    else:
+        state["launch_state"] = "uncertain"
 
 
 def _settled(lifecycle: dict | None) -> bool:
@@ -785,10 +798,6 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
             if not _settled(lifecycle) or lifecycle.get("launch_possible") is not True \
                     or lifecycle.get("launch_failed") is not False:
                 integrity.append("the acquisition did not establish clean process settlement")
-            if "settings" in lifecycle:
-                settings = lifecycle.get("settings")
-                if not isinstance(settings, dict) or settings.get("restored") is not True:
-                    integrity.append("the acquisition did not restore the original settings")
         if isinstance(restoration, dict):
             if not live_session.restoration_ok(restoration):
                 integrity.append("the acquisition did not establish display restoration")

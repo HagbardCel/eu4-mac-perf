@@ -840,6 +840,10 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         entries = dict(live_session._process_executables())
         self.assertIn(os.getpid(), entries)
         self.assertIn(os.getpid(), live_session.manual_game_pids(Path(entries[os.getpid()])))
+        with mock.patch.object(live_session.sys, "platform", "linux"):
+            with self.assertRaisesRegex(live_session.SessionError,
+                                        "process_enumeration_unavailable"):
+                live_session.manual_game_pids("/eu4")
 
     def test_lease_mutual_exclusion_manual_game_and_inherited_descriptors(self):
         root = support.scratch(self, prefix="lease-").resolve()
@@ -853,58 +857,65 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             key = f"{identity['device']}-{identity['inode']}-{identity['path']}"
             self.assertEqual(path.name, "eu4-eu4-" + hashlib.sha256(key.encode()).hexdigest()[:24]
                              + ".lease")
+            def refused(message, *, manual=False):
+                with self.assertRaisesRegex(live_session.SessionError, message):
+                    with live_session.acquire(exe, check_manual=manual):
+                        pass
+
             old = self._hold(path, "EX")
-            with self.assertRaisesRegex(live_session.SessionError, "busy"):
-                live_session.acquire(exe, check_manual=False)
+            refused("busy")
             old.kill(); old.wait(timeout=5)
-            with live_session.acquire(exe, check_manual=False) as lease:
+            with live_session.acquire(exe, check_manual=False) as descriptors:
                 self.assertFalse(self._lock(path, "EX"))
                 self.assertFalse(self._lock(marker.with_suffix(".lock"), "EX"))
                 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
-                                         pass_fds=lease.child_fds())
+                                         pass_fds=descriptors)
                 self.addCleanup(lambda: (child.kill(), child.wait(timeout=5)))
-                lease.release()
-                with self.assertRaisesRegex(live_session.SessionError, "busy"):
-                    live_session.acquire(exe, check_manual=False)
+                for descriptor in descriptors:
+                    os.close(descriptor)
+                refused("busy")
                 child.kill(); child.wait(timeout=5)
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text("{}")
-            with self.assertRaisesRegex(live_session.SessionError, "offline window"):
-                live_session.acquire(exe, check_manual=False)
+            refused("offline window")
             marker.unlink()
             for legacy in (marker.with_name("active-campaign.json"),
                            lease_dir / "active-campaign.json"):
                 legacy.write_text("{}")
-                with self.assertRaisesRegex(live_session.SessionError, "offline window"):
-                    live_session.acquire(exe, check_manual=False)
+                refused("offline window")
                 legacy.unlink()
             offline = self._hold(marker.with_suffix(".lock"), "EX")
-            with self.assertRaisesRegex(live_session.SessionError, "offline window"):
-                live_session.acquire(exe, check_manual=False)
+            refused("offline window")
             offline.kill(); offline.wait(timeout=5)
             with mock.patch.object(live_session, "_process_executables",
                                    return_value=[(4242, str(exe))]):
-                with self.assertRaisesRegex(live_session.SessionError, "manual"):
-                    live_session.acquire(exe)
-            with live_session.acquire(exe, check_manual=False) as lease:
-                self.assertEqual(len(lease.child_fds()), 2)
+                refused("manual", manual=True)
+            with live_session.acquire(exe, check_manual=False) as descriptors:
+                self.assertEqual(len(descriptors), 2)
 
     def test_display_selection(self):
         root = support.scratch(self, prefix="display-").resolve()
-        records = [{"display_id": 7, "main": False, "hidpi": False, "origin_x": 1728,
-                    "origin_y": 0, "width": 1920, "height": 1200,
-                    "pixel_width": 1920, "pixel_height": 1200}]
+        record = {"display_id": 7, "main": False, "hidpi": False, "valid": True,
+                  "origin_x": 1728, "origin_y": 0, "width": 1920, "height": 1200,
+                  "pixel_width": 1920, "pixel_height": 1200}
         probe = root / "probe"
-        with (mock.patch.object(live_session, "_identifiers", return_value=[
-                {"deviceType": "VirtualScreen", "name": "EU4 Test", "displayID": "7"},
-                {"deviceType": "Display", "name": "Built-in", "displayID": "1"}]),
-              mock.patch.object(live_session, "_displays", return_value=records)):
+        with (mock.patch.object(live_session, "_identifier", return_value=7),
+              mock.patch.object(live_session, "_display", return_value=record)):
             display = live_session.find_display(probe)
-            self.assertEqual((display.display_id, display.name, display.origin_x,
-                              display.width, display.pixel_width, display.hidpi),
-                             (7, "EU4 Test", 1728.0, 1920.0, 1920, False))
-        with mock.patch.object(live_session, "_identifiers", return_value=[]):
+            self.assertEqual((display["display_id"], display["origin_x"], display["width"],
+                              display["pixel_width"], display["hidpi"]),
+                             (7, 1728.0, 1920.0, 1920, False))
+        with mock.patch.object(live_session, "_identifier", return_value=None):
             self.assertIsNone(live_session.find_display(probe))
+        with (mock.patch.object(live_session, "_identifier", return_value=7),
+              mock.patch.object(live_session, "_display",
+                                return_value={**record, "valid": False})):
+            self.assertIsNone(live_session.find_display(probe))
+        with mock.patch.object(live_session, "_run", return_value=mock.Mock(
+                returncode=0, stdout='{"display_id": 7}', stderr="")):
+            with self.assertRaisesRegex(live_session.SessionError,
+                                        "display_observation_incomplete"):
+                live_session._display(probe, 7)
 
     def test_windowed_settings_parser_and_restoration_contract(self):
         root = support.scratch(self, prefix="settings-").resolve()
@@ -952,6 +963,10 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             ("missing", b"graphics={\n    size={\n        x=1\n        y=2\n    }\n}\n"),
             ("duplicate", b"graphics={\n    fullScreen=yes\n    fullScreen=no\n"
                           b"    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("duplicate case", b"graphics={\n    fullScreen=yes\n    fullscreen=no\n"
+                               b"    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("duplicate field", b"graphics={\n    fullScreen=yes\n    size={\n"
+                                b"        x=1\n        x=2\n        y=3\n    }\n}\n"),
             ("nested", b"graphics={\n    size={\n        x=1\n        y=2\n"
                        b"        fullScreen=no\n    }\n}\n"),
             ("unbalanced", b"graphics={\n    fullScreen=yes\n    size={\n"
@@ -976,6 +991,21 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         snapshot = live_session._snapshot_alternate(root / "absent", root / "absence")
         self.assertFalse(snapshot["existed"])
         self.assertTrue(Path(snapshot["absence_marker"]).is_file())
+        user_edit = inline.replace(b"language=english", b"language=german")
+        real_write = live_session._atomic_write
+        def racing_prepare(path, payload, **options):
+            if Path(path) == settings and b"fullScreen=no" in payload:
+                settings.write_bytes(user_edit)
+            real_write(path, payload, **options)
+        settings.write_bytes(inline)
+        raced = {}
+        with mock.patch.object(live_session, "_atomic_write",
+                               side_effect=racing_prepare):
+            with self.assertRaisesRegex(live_session.SessionError, "settings_changed"):
+                live_session.prepare_windowed_settings(
+                    user, run_dir=root / "raced-run", state=raced)
+        self.assertEqual(settings.read_bytes(), user_edit)
+        self.assertFalse(raced.get("settings_owned"))
         settings.write_bytes(inline)
         record = live_session.prepare_windowed_settings(user, run_dir=root / "corrupt-run")
         Path(record["backup"]).write_bytes(b"tampered")
@@ -987,8 +1017,8 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             b"language=english", b"language=german"))
         real_write = live_session._atomic_write
 
-        def concurrent(path, payload):
-            real_write(path, payload)
+        def concurrent(path, payload, **options):
+            real_write(path, payload, **options)
             if Path(path) == settings and b"language=german" in payload:
                 path.write_bytes(payload.replace(
                     b"language=german", b"language=french"))
@@ -1025,12 +1055,13 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(
                 original_process, "prepare", return_value=prepared))
             with self.assertRaisesRegex(live_session.SessionError, "unverified"):
-                with live_session.bounded(operator, root=root / "run",
-                                          terminated=lambda: False):
-                    primary.write_bytes(primary.read_bytes().replace(
-                        b"language=english", b"language=german"))
-                    alternate.write_bytes(b"gog-changed")
-                    raise live_session.SessionError("unverified termination")
+                with live_session.bounded(operator, root=root / "run") as session:
+                    with live_session.settings(session):
+                        primary.write_bytes(primary.read_bytes().replace(
+                            b"language=english", b"language=german"))
+                        alternate.write_bytes(b"gog-changed")
+                        session["launch_state"] = "uncertain"
+                        raise live_session.SessionError("unverified termination")
         restoration = json.loads(
             (root / "run/display-restoration.json").read_text())
         self.assertFalse(restoration["restored"])
@@ -1044,6 +1075,29 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         self.assertEqual(alternate.read_bytes(), b"gog-changed")
         self.assertTrue(secondary["existed"])
         self.assertEqual(Path(secondary["backup"]).read_bytes(), original_alternate)
+
+    def test_not_started_restores_primary_without_erasing_independent_gog_edit(self):
+        root, operator, primary, alternate, mocks, prepared = (
+            self._bounded_fixture("bounded-not-started-"))
+        original_primary = primary.read_bytes()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(support.patch_live(mocks))
+            stack.enter_context(mock.patch.object(
+                original_process, "DEFAULT_SETTINGS", alternate))
+            stack.enter_context(mock.patch.object(
+                original_process, "prepare", return_value=prepared))
+            with live_session.bounded(operator, root=root / "run") as session:
+                with live_session.settings(session):
+                    alternate.write_bytes(b"independent-gog")
+                    session["launch_state"] = "not_started"
+        restoration = json.loads(
+            (root / "run/display-restoration.json").read_text())
+        self.assertFalse(restoration["restored"])
+        self.assertTrue(restoration["primary"]["restored"])
+        self.assertEqual(primary.read_bytes(), original_primary)
+        self.assertFalse(restoration["alternate"]["restored"])
+        self.assertTrue(restoration["alternate"]["conflict"])
+        self.assertEqual(alternate.read_bytes(), b"independent-gog")
 
 
 if __name__ == "__main__":

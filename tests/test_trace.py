@@ -252,16 +252,16 @@ class TraceRequestTests(unittest.TestCase):
         settings = root / "settings.txt"
         settings.write_bytes(b"before")
         settings.write_bytes(b"after")
-        record = trace.original_process._restore_settings(settings, b"before")
+        record = trace.live_session._restore_exact(settings, b"before")
         self.assertTrue(record["restored"], record)
         self.assertEqual(settings.read_bytes(), b"before")
         settings.unlink()
-        record = trace.original_process._restore_settings(settings, b"before")
+        record = trace.live_session._restore_exact(settings, b"before")
         self.assertTrue(record["restored"], record)
         self.assertEqual(settings.read_bytes(), b"before")
         settings.unlink()
         settings.write_bytes(b"created")
-        record = trace.original_process._restore_settings(settings, None)
+        record = trace.live_session._restore_exact(settings, None)
         self.assertTrue(record["restored"], record)
         self.assertFalse(settings.exists())
 
@@ -283,7 +283,7 @@ class TraceRequestTests(unittest.TestCase):
                 self.assertEqual(record.get("owner"), owner)
                 self.assertEqual(kill.call_count, 0)
 
-    def _lifecycle_fixture(self, settings: bool = True) -> tuple:
+    def _lifecycle_fixture(self) -> tuple:
         root = support.scratch(self)
         exe = Path(sys.executable).resolve()
         placement = root / "placement.dylib"
@@ -304,15 +304,11 @@ class TraceRequestTests(unittest.TestCase):
                 display_size="1920x1200", window_probe=None)
         request.update(function="GfxSetConstantBuffer", rva="0x15ec36a",
                        registers=["rdi"], memory=[{"name": "context", "size": 304}])
-        settings_path = root / "settings.txt"
-        if settings:
-            settings_path.write_bytes(b"before")
-        request["settings_path"] = str(settings_path)
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
-        return root, exe, request, settings_path, dead.pid
+        return root, exe, request, dead.pid
 
-    def _launch(self, outcome, root, settings, *, child=None, pid=None):
+    def _launch(self, outcome, root, *, child=None, pid=None):
         real_run = trace.original_process.process.run
         def spawn(command, **options):
             if Path(command[0]).name == "ps":
@@ -321,7 +317,6 @@ class TraceRequestTests(unittest.TestCase):
             target_pid = pid if pid is not None else (child.pid if child else None)
             pid_path = Path(spec["out"]).with_name("game.pid")
             if outcome == "cancelled":
-                settings.write_bytes(b"mutated")
                 pid_path.write_text(str(target_pid))
                 raise SystemExit(143)
             if outcome == "timeout":
@@ -339,9 +334,9 @@ class TraceRequestTests(unittest.TestCase):
 
     def test_acquisition_lifecycle(self):
         self.require_process_state()
-        root, exe, request, settings, dead = self._lifecycle_fixture()
+        root, exe, request, dead = self._lifecycle_fixture()
         def run(outcome, *, child=None, pid=None):
-            spawn = self._launch(outcome, root, settings, child=child, pid=pid)
+            spawn = self._launch(outcome, root, child=child, pid=pid)
             output = root / ("out-" + outcome + ("-child" if child else ""))
             with mock.patch.object(trace.original_process.process, "run",
                                    side_effect=spawn):
@@ -351,7 +346,6 @@ class TraceRequestTests(unittest.TestCase):
         lifecycle = json.loads((root / "out-captured/lifecycle.json").read_text())
         self.assertEqual(lifecycle["cleanup"]["owner"], "emergency")
         self.assertTrue(lifecycle["cleanup"]["terminated"])
-        self.assertTrue(lifecycle["settings"]["restored"])
 
         with self.assertRaisesRegex(trace.original_process.LaunchError, "identity"):
             run("missing", pid=dead)
@@ -370,8 +364,6 @@ class TraceRequestTests(unittest.TestCase):
         lifecycle = json.loads((root / "out-cancelled-child/lifecycle.json").read_text())
         self.assertTrue(lifecycle["interrupted"])
         self.assertTrue(lifecycle["cleanup"]["terminated"])
-        self.assertTrue(lifecycle["settings"]["restored"])
-        self.assertEqual(settings.read_bytes(), b"before")
         child.wait(timeout=5)
 
         child = self.sleeper()
@@ -381,10 +373,9 @@ class TraceRequestTests(unittest.TestCase):
         lifecycle = json.loads((root / "out-timeout-child/lifecycle.json").read_text())
         self.assertTrue(lifecycle["timed_out"])
         self.assertTrue(lifecycle["cleanup"]["terminated"])
-        self.assertTrue(lifecycle["settings"]["restored"])
         child.wait(timeout=5)
 
-        spawn = self._launch("captured", root, settings, pid=dead)
+        spawn = self._launch("captured", root, pid=dead)
         with mock.patch.object(trace.original_process.process, "run",
                                side_effect=spawn), \
                 mock.patch.object(trace.original_process, "_stop_game",
@@ -394,9 +385,9 @@ class TraceRequestTests(unittest.TestCase):
                                            timeout=2, out=root / "out-exception")
         lifecycle = json.loads((root / "out-exception/lifecycle.json").read_text())
         self.assertIn("cleanup boom", lifecycle["cleanup_error"])
-        self.assertFalse(lifecycle["settings"]["restored"])
+        self.assertNotIn("settings", lifecycle)
 
-        spawn = self._launch("captured", root, settings, pid=dead)
+        spawn = self._launch("captured", root, pid=dead)
         real_write = Path.write_text
         def write(self, *args, **kwargs):
             if self.name in ("lifecycle.json", "lldb.log"):
@@ -460,17 +451,19 @@ class TraceRequestTests(unittest.TestCase):
             self.assertEqual(list((evidence / "research").iterdir()), [])
 
         def main_display(_mocks, display, _lease):
-            display.find_display.return_value = SimpleNamespace(main=True, hidpi=False,
-                width=1920, height=1200, pixel_width=1920, pixel_height=1200,
-                name="Primary", display_id=1, origin_x=0, origin_y=0)
+            display.find_display.return_value = {
+                "main": True, "hidpi": False, "valid": True,
+                "width": 1920, "height": 1200, "pixel_width": 1920,
+                "pixel_height": 1200, "display_id": 1, "origin_x": 0, "origin_y": 0}
 
         expect("background display", main_display, "background display")
         expect("lease occupied", lambda mocks, _display, _lease:
                mocks.lease.acquire.configure_mock(
                    side_effect=trace.live_session.SessionError("lease occupied")), "lease occupied")
-        expect("manual game", lambda _mocks, _display, lease:
-               lease.check_manual_game.configure_mock(
-                   side_effect=trace.live_session.SessionError("manual game detected")), "manual game detected")
+        expect("manual game", lambda mocks, _display, _lease:
+               mocks.check_manual_game.configure_mock(
+                   side_effect=trace.live_session.SessionError("manual game detected")),
+               "manual game detected")
         expect("display failure", lambda _mocks, display, _lease:
                display.find_display.configure_mock(
                    side_effect=trace.live_session.SessionError("display probe failed")),
@@ -1161,32 +1154,14 @@ class ProducerVerifierTests(unittest.TestCase):
                             prepared_association=association)
                 self.assertEqual(set(researched.iterdir()), before)
         for error in (trace.capture.CaptureError("association refused"), OSError("read failed")):
-            for restore_failure in (False, True):
-                with self.subTest(error=type(error).__name__,
-                                  restore_failure=restore_failure):
-                    evidence, researched, association, before = prepared()
-                    with contextlib.ExitStack() as stack:
-                        stack.enter_context(mock.patch.object(
-                            trace.capture, "prepared_association", side_effect=error))
-                        if restore_failure:
-                            stack.enter_context(mock.patch.object(
-                                trace.live_session, "restore_settings",
-                                side_effect=OSError("restore failed")))
-                            result = produce(self, mode="metal-live", evidence=evidence,
-                                             prepared_association=association)
-                        else:
-                            with self.assertRaisesRegex(trace.TraceError, str(error)):
-                                produce(self, mode="metal-live", evidence=evidence,
-                                        prepared_association=association)
-                    if restore_failure:
-                        acquisition, = set(researched.iterdir()) - before
-                        self.assertEqual(Path(result["acquisition"]), acquisition)
-                        self.assertTrue((acquisition / "display-restoration.json").is_file())
-                        self.assertFalse(result["operational"]["ok"])
-                        problems = " ".join(result["operational"]["problems"])
-                        self.assertTrue(str(error) in problems and "restoration" in problems)
-                    else:
-                        self.assertEqual(set(researched.iterdir()), before)
+            with self.subTest(error=type(error).__name__):
+                evidence, researched, association, before = prepared()
+                with mock.patch.object(trace.capture, "prepared_association",
+                                       side_effect=error):
+                    with self.assertRaisesRegex(trace.TraceError, str(error)):
+                        produce(self, mode="metal-live", evidence=evidence,
+                                prepared_association=association)
+                self.assertEqual(set(researched.iterdir()), before)
 
         evidence = self.evidence()
         real_write = Path.write_text
@@ -1261,7 +1236,7 @@ class ProducerVerifierTests(unittest.TestCase):
         real_prepare = trace.live_session.prepare_windowed_settings
         real_snapshot = trace.artifacts.snapshot
         real_run = trace.original_process.process.run
-        for case in ("mutation", "candidate", "spawn"):
+        for case in ("mutation", "candidate", "spawn", "spawn_failure"):
             with self.subTest(case=case):
                 seen = {"path": None}
 
@@ -1284,15 +1259,24 @@ class ProducerVerifierTests(unittest.TestCase):
                         stack.enter_context(mock.patch.object(
                             trace.artifacts, "snapshot",
                             side_effect=support.cancel_on_return(real_snapshot)))
-                    with self.assertRaisesRegex(trace.TraceError,
-                                                "cancelled before launch"):
+                    with self.assertRaisesRegex(
+                            trace.TraceError,
+                            "LLDB spawn failed" if case == "spawn_failure"
+                            else "cancelled before launch"):
                         produce(self, mode="gl-live" if case == "candidate" else "gl",
                                 evidence=self.evidence(),
                                 patch=(mock.patch.object(
                                     trace.original_process.process, "run",
                                     side_effect=cancel_before_spawn)
-                                       if case == "spawn" else None))
-                self.assertEqual(seen["path"].read_bytes(), support.SETTINGS_ORIGINAL)
+                                       if case == "spawn" else
+                                       mock.patch.object(
+                                           trace.original_process.process, "run",
+                                           side_effect=OSError("LLDB spawn failed"))
+                                       if case == "spawn_failure" else None))
+                if case == "candidate":
+                    self.assertIsNone(seen["path"])
+                else:
+                    self.assertEqual(seen["path"].read_bytes(), support.SETTINGS_ORIGINAL)
 
     def test_sigterm_during_cleanup_query_preserves_outer_cancellation(self):
         evidence = self.evidence()
