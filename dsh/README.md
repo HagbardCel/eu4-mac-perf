@@ -177,7 +177,6 @@ capabilities has not yet been demonstrated and is not claimed.
 | Tool | Implementation | Execution root | Role |
 | --- | --- | --- | --- |
 | `eu4_research` | `tools.research` | candidate worktree | confined diagnostic |
-| `eu4_emulate` | `tools.emulate` | candidate worktree | confined diagnostic |
 | `eu4_replay` | `tools.replay` | candidate worktree | confined candidate diagnostic |
 | `eu4_compare` | `tools.compare` | candidate worktree | confined diagnostic |
 | `eu4_translate` | `tools.shader_translate` | candidate worktree | confined candidate diagnostic |
@@ -276,14 +275,6 @@ historical qualification limits in
 [docs/evidence.md](../docs/evidence.md#static-reverse-engineering-corpus));
 it is a static-analysis lead, not verified native behavior.
 
-`eu4_emulate` runs one bounded emulated-original function experiment through the
-pinned Ghidra project. It requires `GHIDRA_INSTALL` and `JAVA_HOME` in the bound
-environment; the request describes the instruction window, initial registers
-and explicit memory regions with access modes, and the result is
-emulated-original evidence. Ghidra is also used by the supplementary function
-differential's exact function-body scope check; neither is part of routine
-indexed retrieval.
-
 `eu4_inspect` summarizes a workload, operation, resource or program from declared
 metadata without reading payloads; with no input it enumerates admitted evidence.
 Reference inputs may name the agent-readable diagnostic class as
@@ -301,8 +292,10 @@ relative to `research/`.
 decides whether they select image or manifest comparison. `eu4_translate`
 translates the used programs of a retained workload into derived Metal artifacts.
 `eu4_replay` executes the candidate checkout and its development hosts.
-`eu4_function_compare` records the executing workspace, HEAD, dirty status and
-host digest as candidate source context; build association remains unverified.
+`eu4_function_compare` compares one candidate function with an admitted authentic
+original-function observation and records the executing workspace, HEAD, dirty
+status and host digest as candidate source context; build association remains
+unverified.
 These are development diagnostics, not independent qualification, which runs
 from the approved validator checkout with its own compilation and observation.
 

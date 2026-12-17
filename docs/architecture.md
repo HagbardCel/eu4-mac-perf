@@ -128,7 +128,7 @@ live equivalence.
 | Shader translation                   | Metal owns dynamic translation during authentic execution; `tools/shader_translate.py` is the current offline preparation path until replaced |
 | Evidence discovery and inspection    | `tools/evidence.py`, `tools/workload_view.py` |
 | Evidence and offline execution       | `tools/`             |
-| Static reverse engineering           | `tools/research.py` (indexed retrieval and bounded emulation), `tools/ghidra/` |
+| Static reverse engineering           | `tools/research.py` (indexed retrieval) |
 | Independent qualification            | Approved clean validator revision (`validation/` in that checkout); candidate copies are diagnostics |
 
 One owner per recovered semantic rule. Live execution and retained replay share
@@ -351,14 +351,11 @@ review and publication remain outside candidate execution.
 - Resource-coordinate conversions are derived from the native resource representation and the executable interface, never from a case identity or an expected image. A render-target texture sampled as a shader input carries its required orientation in the derived program interface and is validated against the actual binding.
 - Shared mathematical draw semantics live in `renderer/draw_semantics.h`: index decoding, signed base-vertex addition, accessed-vertex and attribute ranges, topology mapping and colour-write masks. There are no separate capture, GL, Metal and replay variants.
 - Shared helpers live with their natural functional owner. There is no `common/`, `core/`, `utils/` or `framework/` layer.
-- Ghidra is an external research dependency, not part of the rendering or
-  qualification runtime. Routine static research is indexed read-only retrieval
-  from the retained corpus through `tools/research.py` and requires neither
-  Java nor Ghidra. The persistent project stays outside the repository and the
-  evidence root; `tools/ghidra/EmulateFunction.java` both supplies exact body
-  ranges for the supplementary emulation scope check and performs the bounded
-  emulation. No renderer, adapter, validator or DSH tool reimplements either
-  path.
+- Static research is indexed read-only retrieval from the retained corpus
+  through `tools/research.py` and requires neither Java nor Ghidra. The
+  persistent historical project and retained emulated-original evidence stay
+  outside the repository and evidence root; maintained renderer, adapter,
+  validator and DSH tooling do not invoke Ghidra.
 
 ## Incremental execution
 

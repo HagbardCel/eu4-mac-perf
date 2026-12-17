@@ -182,34 +182,15 @@ const DEFINITIONS = [
     },
   },
   {
-    name: 'eu4_emulate',
-    description: 'Run one bounded emulated-original function experiment through the pinned '
-      + 'Ghidra project. The request describes the instruction window, initial registers and '
-      + 'explicit memory regions; the result is emulated-original evidence, not native execution. '
-      + 'Write disposable results under .build/diagnostics/ or .build/experiments/.',
-    parameters: {
-      request: { type: 'string', required: true },
-      out: { type: 'string', required: true },
-      timeout: { type: 'number' },
-    },
-    module: 'tools.emulate',
-    argv: (args, config) => {
-      const argv = ['--request', candidate(args.request, 'request', config)]
-      if (args.out !== undefined) argv.push('--out', candidate(args.out, 'out', config))
-      return optional(argv, '--timeout', args.timeout)
-    },
-  },
-  {
     name: 'eu4_function_compare',
     description: 'Diagnostically compare one reconstructed candidate function against an admitted authentic '
-      + 'original-function observation, or against the emulated original when no observation '
-      + 'is supplied. Runs from the candidate workspace so the candidate registry and '
+      + 'original-function observation. Runs from the candidate workspace so the candidate registry and '
       + 'implementation are loaded; the evidence tier is explicit in the result. Write '
       + 'disposable results under .build/diagnostics/ or .build/experiments/.',
     parameters: {
       function: { type: 'string', required: true },
       experiment: { type: 'string', required: true },
-      observation: { type: 'string' },
+      observation: { type: 'string', required: true },
       invocation: { type: 'integer' },
       host: { type: 'string' },
       out: { type: 'string', required: true },
@@ -218,10 +199,9 @@ const DEFINITIONS = [
     argv: (args, config) => {
       const argv = ['--function', required(args.function, 'function'),
         '--experiment', candidate(args.experiment, 'experiment', config),
-        '--out', candidate(args.out, 'out', config)]
-      for (const key of ['observation', 'host']) {
-        if (args[key] !== undefined) argv.push(`--${key}`, candidate(args[key], key, config))
-      }
+        '--out', candidate(args.out, 'out', config),
+        '--observation', candidate(required(args.observation, 'observation'), 'observation', config)]
+      if (args.host !== undefined) argv.push('--host', candidate(args.host, 'host', config))
       return optional(argv, '--invocation', args.invocation)
     },
   },

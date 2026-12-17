@@ -149,19 +149,19 @@ The retained evidence collections and their identities are owned by
 | --- | --- | --- | --- | --- | --- |
 | Original live rendering acquisition (interposer, state/resource observation, serialization) | `23e8b99c`: `benchmark/eu4_gfx_gl_interpose.c`, `tools/capture/` | `tools/capture/`, `tools/original_process.py` | Original-live `offscreen-isolated-capture`; qualified | Implemented and demonstrated on the loading-screen path | REUSE |
 | Native original-function tracing | `23e8b99c`: `oracle/`, `analysis/reconstruction/_GfxSetConstantBuffer/` | `tools/trace.py`, `tools/trace/function_trace.py` | Six authentic `_GfxSetConstantBuffer` observations | Implemented; operator-bound launches only | REUSE |
-| Emulated original execution | `23e8b99c`: `automation/`, Ghidra scripts | `tools/emulate.py`, `tools/ghidra/` | 414-row corpus; force-wireframe control | Implemented; supplementary tier only | REUSE |
+| Emulated original execution | `23e8b99c`: `automation/`, Ghidra scripts | none (retired; historical evidence retained) | 414-row corpus; force-wireframe control | Retired after native-host and authentic-observation consumers resolved | RETIRE |
 | Function differential | `23e8b99c`: oracle differential | `tools/function_differential.py`, `validation/function_compare.py`, `renderer/engine/function_experiments.py` | Authentic differential `agree`/`complete` | Implemented for two functions; this is the CPU-side comparison owner to extend for live | REUSE |
 | Pixel and ordered-observation comparison | `23e8b99c`: analysis comparisons | `tools/compare.py` | Exact single image and ordered manifests; screened by qualification | Implemented; reuse for live O/G/M rather than a new framework | REUSE |
 | Shader translation | `23e8b99c`: `automation/gfx_shader_translate.py` | `tools/shader_translate.py` | 15/17 authentic programs | Implemented; offline preparation only | REUSE |
 | Independent qualification | `23e8b99c`: historical qualification | `validation/` | Current receipt `stage-e3b-v-5aa9c4b1`, validator `951c4e45` | Implemented; 14 mandatory cases | REUSE |
-| Historical `oracle/` recorder/certify/replay stack | `23e8b99c`: `oracle/` | current `tools/emulate.py`, `tools/function_differential.py`, `validation/` | Historical evidence only | Duplicate replay engine and certificate workflow; not restored | RETIRE |
+| Historical `oracle/` recorder/certify/replay stack | `23e8b99c`: `oracle/` | `tools/function_differential.py`, `validation/` | Historical evidence only | Duplicate replay engine and certificate workflow; not restored | RETIRE |
 | Per-function campaign wrappers (case identity as execution boundary) | `23e8b99c`: `campaigns/`, `research/r4-faithful-opengl` | none | Historical experiment only | Violates functionality-driven development; not restored | RETIRE |
 
 ### E. Autonomous operation
 
 | Capability | Current owner | Verified state | Smallest missing capability |
 | --- | --- | --- | --- |
-| Native scientific tool dispatch (research, emulate, replay, compare, translate, inspect, capture, qualify, trace, function compare) | `dsh/plugin/tools.js` mapping to `tools/` CLIs | Implemented; 10 DSH integration tests pass | Nothing for the existing operations |
+| Native scientific tool dispatch (research, replay, compare, translate, inspect, capture, qualify, trace, function compare) | `dsh/plugin/tools.js` mapping to `tools/` CLIs | Implemented; 14 DSH integration tests pass | Nothing for the existing operations |
 | Model continuation, sessions, goals, checkpoints | DSH runtime + `dsh/run.py`, `dsh/plugin/session.js` | Implemented; bounded session and per-round Git checkpoint | Nothing; do not build a parallel runtime |
 | Candidate artifact admission across rebuild cycles | `dsh/run.py` `--live-capture-lib` / `--live-capture-mode`; `tools/capture.py` `_acquire` | **Confirmed limitation**: the operator binding fixes one capture mode and one `(library path, SHA-256)` at launch; a rebuilt library or a second configuration is refused | Per-run candidate binding and multiple authorized execution configurations (A1) |
 | Multiple live execution configurations (O, G, M) | `tools/capture.py`, `renderer/live/` | Only original capture (`gl`) and exclusive Metal (`metal-live`) exist; **no live reconstructed-GL configuration** | A minimal live GL replacement and its admission (A2) |

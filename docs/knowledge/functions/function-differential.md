@@ -4,13 +4,10 @@
 function experiment. The original-side reference is primary and is acquired
 independently of candidate execution:
 
-1. An admitted authentic observation (`--observation`) is the original reference.
-   Its frame, entry and return boundary identify the original invocation; no
-   Ghidra emulation is invoked and the static project is not consulted.
-2. Otherwise the declared instruction window or whole invocation is executed as
-   supplementary **emulated-original** evidence through `tools/research.emulate`.
-
-Both sources are normalized by the shared observation parser, so acquisition
+An admitted authentic observation (`--observation`) is the original reference.
+Its frame, entry and return boundary identify the original invocation; no
+Ghidra emulation is invoked and the static project is not consulted. The
+observation is normalized by the shared observation parser, so acquisition
 never changes candidate execution or comparison. The reconstructed function is
 executed through the trusted generic host with its typed ABI adapter.
 
@@ -21,7 +18,7 @@ executed through the trusted generic host with its typed ABI adapter.
 | Mechanism | Owner |
 | --- | --- |
 | Host-input serialization | `protocol_text` over the declared per-function protocol fields |
-| Observation parsing | `host_observation` (candidate) and `original_observation` (emulated or authentic-translated), including function identity, payload decoding, memory extents and completion checks |
+| Observation parsing | `host_observation` (candidate) and `original_observation` (authentic-translated), including function identity, payload decoding, memory extents and completion checks |
 | Effect comparison | `compare_observation`: normalized pre-state, post-state, return values and pointer roles, plus declared-change containment |
 
 `renderer/engine/function_experiments.py` declares only the function-specific
@@ -70,8 +67,8 @@ output of the current revision.
 - Two functions are wired. A new function needs its declared roles, a typed C++
   ABI adapter and a regression; it does not add another serializer, parser or
   comparator.
-- Emulated-original plus candidate execution is not native/live evidence and not
-  independent qualification.
+- The differential executes a candidate against an admitted authentic
+  observation; it is not independent qualification.
 - Independent qualification compiles `validation/function_compare.py` and the
   typed host from the trusted validator revision; candidate edits to the
   candidate-side adapters cannot change its acceptance criteria.

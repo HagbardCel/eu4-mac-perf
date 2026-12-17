@@ -272,8 +272,6 @@ test('scientific tools route to their execution roots with confinement', async t
       '--reference-origin', 'lower_left', '--actual-layout', 'BGRA8', '--actual-origin', 'top_left']],
     ['eu4_translate', { input: 'in', out: '.build/translated' }, 'tools.shader_translate',
       routing.workspace, ['--input', p('in'), '--out', p('.build/translated')]],
-    ['eu4_emulate', { request: 'in', timeout: 5 }, 'tools.emulate', routing.workspace,
-      ['--request', p('in'), '--timeout', '5']],
     ['eu4_function_compare', { function: 'gfx_set_constant_buffer', experiment: 'in',
       observation: 'in', host: '.build/host', out: '.build/diff' }, 'tools.function_differential',
       routing.workspace, ['--function', 'gfx_set_constant_buffer', '--experiment', p('in'),
@@ -302,8 +300,6 @@ test('scientific tools route to their execution roots with confinement', async t
     assert.deepEqual(spawn.argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', module])
     assert.deepEqual(spawn.argv.slice(6), expected)
   }
-  await routing.execute('eu4_emulate', { request: 'req', out: 'evidence-artifact' })
-  assert.deepEqual(lastArgv(), ['--request', p('req'), '--out', p('evidence-artifact')])
   await routing.execute('eu4_replay', { backend: 'gl', input: 'evidence:workload',
     out: '.build/evidence-replay' })
   assert.deepEqual(lastArgv(), ['--backend', 'gl', '--input',
@@ -333,7 +329,7 @@ test('scientific tools route to their execution roots with confinement', async t
     first_operation: 0 })
   assert.ok(lastArgv().includes('--first-operation'))
   assert.ok(lastArgv().includes(path.join(routing.evidence, 'research', 'diagnostic.bgra')))
-  assert.equal(routing.spawned.length, 16)
+  assert.equal(routing.spawned.length, 14)
   for (const [key, value] of [['input', p('in')], ['input', '../evidence'],
     ['input', 'external'], ['out', 'external/absent/output'], ['input', 'dangling']]) {
     await assert.rejects(routing.execute('eu4_replay', {
@@ -348,7 +344,7 @@ test('scientific tools route to their execution roots with confinement', async t
     ...COMPARE, reference: 'evidence:../workloads/offscreen' }), /diagnostic reference/)
   await assert.rejects(routing.execute('eu4_inspect', { input: 'evidence:absent.bgra' }),
     /diagnostic reference/)
-  assert.equal(routing.spawned.length, 16)
+  assert.equal(routing.spawned.length, 14)
   setEnv(t, 'JAVA_HOME', '/java')
   const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
   const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',
