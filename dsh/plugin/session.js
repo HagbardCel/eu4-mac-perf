@@ -344,8 +344,8 @@ export function createSession(ctx, config) {
     if (!owner) claimant = agent
     try {
       try {
-        if (pending !== undefined) await ctx.sessions.flush(agent.session)
         if (idleFlush) await idleFlush
+        if (pending !== undefined) await ctx.sessions.flush(agent.session)
       } catch (error) {
         flushFailure(error); return { kind: 'reject' }
       }

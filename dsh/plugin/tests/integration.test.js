@@ -931,23 +931,32 @@ test('native persistence failure closes admission and preserves an earlier termi
   h.setNativeFlushFailure(null)
   assert.equal((await admit(2)).kind, 'reject')
 
-  const fresh = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
-  const freshFlow = flowFor(fresh)
-  assert.equal((await freshFlow.admit(1)).kind, 'enter')
-  fresh.setNativeFlushFailure(new Error('native storage failed'))
-  freshFlow.end(1)
-  let release
-  fresh.setNativeFlushGate(new Promise(resolve => { release = resolve }))
-  const idle = fresh.handlers.get('agent/status')({ agent: freshFlow.agent, status: 'idle' })
-  const next = fresh.handlers.get('agent/pre-step')({ agent: freshFlow.agent, turn: 2 },
-    async () => ({ kind: 'enter' }))
-  await new Promise(resolve => setTimeout(resolve, 20))
-  release()
-  await idle
-  assert.equal((await next).kind, 'reject')
-  assert.equal(JSON.parse(fs.readFileSync(fresh.recordPath, 'utf8')).disposition, 'persistence-failed')
-  assert.ok(fs.existsSync(fresh.stopPath))
-  assert.equal(fresh.disarmed(), 1)
+  for (const failure of [true, false]) {
+    const fresh = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+    const freshFlow = flowFor(fresh)
+    assert.equal((await freshFlow.admit(1)).kind, 'enter')
+    if (failure) fresh.setNativeFlushFailure(new Error('native storage failed'))
+    freshFlow.end(1)
+    let release
+    fresh.setNativeFlushGate(new Promise(resolve => { release = resolve }))
+    const idle = fresh.handlers.get('agent/status')({ agent: freshFlow.agent, status: 'idle' })
+    while (!('settled' in JSON.parse(fs.readFileSync(fresh.recordPath, 'utf8'))))
+      await new Promise(resolve => setTimeout(resolve, 5))
+    const next = fresh.handlers.get('agent/pre-step')({ agent: freshFlow.agent, turn: 2 },
+      async () => ({ kind: 'enter' }))
+    let state = 'pending'
+    next.then(result => { state = result.kind }, () => { state = 'rejected' })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(state, 'pending')
+    release()
+    await idle
+    assert.equal((await next).kind, failure ? 'reject' : 'enter')
+    if (failure) {
+      assert.equal(JSON.parse(fs.readFileSync(fresh.recordPath, 'utf8')).disposition, 'persistence-failed')
+      assert.ok(fs.existsSync(fresh.stopPath))
+      assert.equal(fresh.disarmed(), 1)
+    }
+  }
 })
 
 test('expiry with failed settlement still attempts native persistence', async t => {
