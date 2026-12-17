@@ -459,14 +459,35 @@ class ResearchEmulationTests(unittest.TestCase):
         self.assertEqual(document["result"]["function"]["name"], "_GfxSetConstantBuffer")
         self.assertEqual(self.request["original"], {"name": "_GfxSetConstantBuffer",
                                                      "scope": "function"})
-        bad = self._emulation_response()
-        bad["result"].update(response["result"])
-        bad["result"]["function"] = {"name": "_Other", "entry_rva": "0x15ed175",
-                                     "body": [{"start_rva": "0x15ed175",
-                                               "end_rva": "0x15ed182"}]}
-        refused = self._run_emulate(with_original, bad)
-        self.assertEqual(refused["status"], "invalid")
-        self.assertIn("identity does not match", refused["detail"])
+        for name, witness, detail in (
+                ("function identity", {"name": "_Other", "entry_rva": "0x15ed175",
+                  "body": [{"start_rva": "0x15ed175", "end_rva": "0x15ed182"}]},
+                 "identity does not match"),
+                ("function entry", {"name": "_GfxSetConstantBuffer",
+                  "entry_rva": "0x15ed176",
+                  "body": [{"start_rva": "0x15ed175", "end_rva": "0x15ed182"}]},
+                 "declared entry"),
+                ("body outside window", {"name": "_GfxSetConstantBuffer",
+                  "entry_rva": "0x15ed175",
+                  "body": [{"start_rva": "0x15ed176", "end_rva": "0x15ed182"}]},
+                 "not inside"),
+                ("partial whole-function body", {"name": "_GfxSetConstantBuffer",
+                  "entry_rva": "0x15ed175",
+                  "body": [{"start_rva": "0x15ed174", "end_rva": "0x15ed183"}]},
+                 "whole resolved function"),
+                ("empty body", {"name": "_GfxSetConstantBuffer",
+                  "entry_rva": "0x15ed175", "body": []}, "has no body"),
+                ("malformed body", {"name": "_GfxSetConstantBuffer",
+                  "entry_rva": "0x15ed175",
+                  "body": [{"start_rva": "not-an-rva", "end_rva": "0x15ed182"}]},
+                 "body is malformed")):
+            with self.subTest(case=name):
+                bad = self._emulation_response()
+                bad["result"].update(response["result"])
+                bad["result"]["function"] = witness
+                refused = self._run_emulate(with_original, bad)
+                self.assertEqual(refused["status"], "invalid")
+                self.assertIn(detail, refused["detail"])
         diagnostic = self._run_emulate(
             EMULATION, exit_code=1,
             stdout="ERROR: Could not open project read-only\n",

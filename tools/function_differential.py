@@ -94,36 +94,6 @@ def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
             "emulation_scope": emulation_scope, "body": [], "authentic": False}
 
 
-def _scope_witness(original: dict, result: dict) -> list[dict]:
-    """Verify the returned function-body witness against the declared scope."""
-    witness = result.get("function")
-    if (not isinstance(witness, dict)
-            or witness.get("name") != original["name"]):
-        raise DifferentialError(
-            "the declared original function identity does not match the resolved "
-            "function")
-    if witness.get("entry_rva") != original["entry_rva"]:
-        raise DifferentialError(
-            "the resolved original function does not match the declared entry")
-    body = witness.get("body")
-    if not isinstance(body, list) or not body:
-        raise DifferentialError("the resolved original function has no body")
-    try:
-        ranges = [(int(item["start_rva"], 16), int(item["end_rva"], 16))
-                  for item in body]
-    except (KeyError, TypeError, ValueError):
-        raise DifferentialError("the resolved original function body is malformed") from None
-    entry, end = int(original["entry_rva"], 16), int(original["end_rva"], 16)
-    if not any(start <= entry and end <= stop for start, stop in ranges):
-        raise DifferentialError(
-            "the declared window is not inside the resolved original function")
-    if original["scope"] == "function" and ranges != [(entry, end)]:
-        raise DifferentialError(
-            "the declared window is not the whole resolved function")
-    return [{"start_rva": f"0x{start:x}", "end_rva": f"0x{stop:x}"}
-            for start, stop in ranges]
-
-
 def _authentic_reference(authentic: tuple[Path, dict] | None) -> dict | None:
     """Derive the authentic reference from one retained report and path."""
     if authentic is None:
@@ -167,7 +137,10 @@ def _emulated_original(experiment: dict, original: dict
             f"the original experiment did not complete: {emulated.get('status')}"
             + (f": {detail}" if detail else ""))
     result = emulated["result"]
-    original["body"] = _scope_witness(original, result)
+    try:
+        original["body"] = result["function"]["body"]
+    except (KeyError, TypeError):
+        raise DifferentialError("the admitted emulation result has no function witness") from None
     declared = [record["address"] for record in experiment.get("regions", [])]
     return result, declared, emulated
 def _authentic_original(experiment: dict, observation: dict) -> tuple:

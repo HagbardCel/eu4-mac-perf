@@ -18,12 +18,6 @@ from validation import function_compare as fc
 SONAME = "eu4-function-host"
 
 
-def _address(name: str, entry: str, end: str) -> dict:
-    return {"status": "present", "result": {
-        "name": name, "entry_rva": entry, "external": False, "no_body": False,
-        "body": [{"start_rva": entry, "end_rva": end}]}}
-
-
 def _emulation_set_constant() -> dict:
     handle, context, buffer = 0x101DE4000, 0x101DE4100, 0x101DE4300
     pre = bytes(0x200)
@@ -107,17 +101,12 @@ def _wireframe_case(*, offset: int = 0, size: int = 0x1A0,
 
 class FunctionDifferentialTests(unittest.TestCase):
     def _evaluate(self, experiment, *, function="gfx_set_constant_buffer",
-                  emulated=None, candidate=None, error=None, query=None,
+                  emulated=None, candidate=None, error=None,
                   observation=None):
         if emulated is None:
             emulated = _emulation_set_constant()
         if candidate is None:
             candidate = _candidate_set_constant()
-        if query is not None:
-            emulated["result"]["function"] = {
-                "name": query["result"]["name"],
-                "entry_rva": query["result"]["entry_rva"],
-                "body": query["result"]["body"]}
         authentic = _authentic_acquisition(observation) if observation is not None else None
         with mock.patch.object(fd.research, "emulate", return_value=emulated), \
                 mock.patch.object(fd.fc, "run_host", return_value=(candidate, error)):
@@ -157,18 +146,11 @@ class FunctionDifferentialTests(unittest.TestCase):
 
     def test_scope_and_execution_dimensions(self):
         experiment = _set_experiment()
-        experiment["end_rva"] = "0x15ec38c"
-        with self.assertRaisesRegex(fd.DifferentialError,
-                                    "whole resolved function"):
-            self._evaluate(experiment, query=_address(
-                "_GfxSetConstantBuffer", "0x15ec36a", "0x15ec3b5"))
-        experiment = _set_experiment()
         experiment["scope"] = "instruction_window"
         experiment.pop("return_rva")
         experiment["original"]["scope"] = "instruction_window"
         with self.assertRaisesRegex(fd.DifferentialError, "semantic scope"):
-            self._evaluate(experiment, query=_address(
-                "_GfxSetConstantBuffer", "0x15ec36a", "0x15ec3b5"))
+            self._evaluate(experiment)
         document = self._evaluate(_set_experiment(), error="host failed")
         self.assertEqual((document["execution"], document["observed"],
                           document["completeness"], document["verdict"]),
@@ -284,6 +266,8 @@ class FunctionDifferentialTests(unittest.TestCase):
         document = self._evaluate(experiment)
         self.assertEqual(document["verdict"], "agree")
         self.assertEqual(document["identity"]["original_scope"], "function")
+        self.assertEqual(document["original"]["body"],
+                         [{"start_rva": "0x15ec36a", "end_rva": "0x15ec3b5"}])
         for change, message in (
                 ({"original": {"name": "_GfxSetConstantBuffer",
                                "scope": "instruction_window"}},
@@ -297,15 +281,6 @@ class FunctionDifferentialTests(unittest.TestCase):
                 with self.assertRaises(fd.DifferentialError) as refused:
                     self._evaluate(dict(experiment, **change))
                 self.assertIn(message, str(refused.exception))
-        bad = _emulation_set_constant()
-        bad["result"]["function"]["name"] = "_Other"
-        with self.assertRaisesRegex(fd.DifferentialError, "identity does not match"):
-            self._evaluate(experiment, emulated=bad)
-        bad = _emulation_set_constant()
-        bad["result"]["function"]["body"] = [{"start_rva": "0x15ec36a",
-                                               "end_rva": "0x15ec3c0"}]
-        with self.assertRaisesRegex(fd.DifferentialError, "whole resolved function"):
-            self._evaluate(experiment, emulated=bad)
 
     def test_original_scope_and_frame_binding(self):
         observation = self._authentic_observation()
