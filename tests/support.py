@@ -742,6 +742,7 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
     display = mock.Mock()
     display.find_display.return_value = {
         "display_id": 8, "main": False, "hidpi": False, "valid": True,
+        "main_display_id": 1, "mode_width": 1920, "mode_height": 1200,
         "origin_x": 1728, "origin_y": 0, "width": 1920, "height": 1200,
         "pixel_width": 1920, "pixel_height": 1200}
     lease = mock.MagicMock()
@@ -800,12 +801,28 @@ def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
         "isolation_library": str(iso), "isolation_library_sha256": sha256_file(iso),
         "window_pos": "0,0", "window_size": "800x600",
         "id": 1, "origin": "0,0", "size": "1920x1080",
+        "main_display_id": "2", "pixel_width": 1920, "pixel_height": 1080,
     }
     request = {"executable_sha256": exe_sha, "display": display,
                "environment": {"DYLD_INSERT_LIBRARIES": str(place),
-                               "EU4_DISPLAY_MODE": "background"},
-               "settings_path": str(settings)}
+                               "EU4_DISPLAY_MODE": "background"}}
     return exe, lib, place, iso, target, out, settings, prepared, request
+
+
+def display_observation(display: dict) -> dict:
+    """Build the native probe display observation matching one request display."""
+    origin = tuple(float(part) for part in str(display.get("origin", "0,0")).split(","))
+    size = tuple(float(part) for part in str(display.get("size", "1920x1200")).lower().split("x"))
+    return {
+        "display_id": int(display.get("id", 1)),
+        "main_display_id": int(display.get("main_display_id", 2)),
+        "main": False, "hidpi": False, "valid": True,
+        "origin_x": origin[0], "origin_y": origin[1],
+        "width": size[0], "height": size[1],
+        "mode_width": size[0], "mode_height": size[1],
+        "pixel_width": int(display.get("pixel_width", size[0])),
+        "pixel_height": int(display.get("pixel_height", size[1])),
+    }
 
 
 def fake_process_run(lib: Path, place: Path, iso: Path, *,
@@ -817,13 +834,27 @@ def fake_process_run(lib: Path, place: Path, iso: Path, *,
             paths = (lib, place, iso) if loaded else (lib, place)
             return SimpleNamespace(stdout="".join(f"n{p}\n" for p in paths))
         pid = int(cmd[cmd.index("--pid") + 1]) if "--pid" in cmd else None
+        value = lambda flag, default: (cmd[cmd.index(flag) + 1]
+                                       if flag in cmd else default)
+        origin = tuple(float(part) for part in value("--display-origin", "0,0").split(","))
+        size = tuple(float(part) for part in value("--display-size", "1920x1080").lower().split("x"))
+        display = {
+            "display_id": int(value("--display-id", "1")),
+            "main_display_id": int(value("--main-display-id", "2")),
+            "main": False, "hidpi": False, "valid": True,
+            "origin_x": origin[0], "origin_y": origin[1],
+            "width": size[0], "height": size[1],
+            "mode_width": size[0], "mode_height": size[1],
+            "pixel_width": int(value("--display-pixel-width", str(int(size[0])))),
+            "pixel_height": int(value("--display-pixel-height", str(int(size[1])))),
+        }
         if placed:
             return SimpleNamespace(stdout=json.dumps({
-                "ok": True, "pid": pid, "window_count": 1,
+                "ok": True, "pid": pid, "window_count": 1, "display": display,
                 "checks": {"foreground": True, "display": True,
                            "containment": True, "one_window": True}}))
         return SimpleNamespace(stdout=json.dumps({
-            "ok": False, "pid": pid, "window_count": 0,
+            "ok": False, "pid": pid, "window_count": 0, "display": display,
             "checks": {"foreground": True, "display": True}}))
 
     return fake_run

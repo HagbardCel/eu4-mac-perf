@@ -1340,15 +1340,6 @@ def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
     return effective, effective_bytes, artifacts.finalize(admission, effective_bytes)
 
 
-def _launch_state(launch: dict | None, raw: Path) -> str:
-    if launch is None:
-        return "not_started" if not (raw / "game.stdout").exists() else "uncertain"
-    cleanup = launch.get("cleanup")
-    if isinstance(cleanup, dict) and cleanup.get("terminated") is True:
-        return "terminated" if cleanup.get("started") is True else "not_started"
-    return "uncertain"
-
-
 def _acquire(directory: Path, operator: dict) -> dict:
     from tools import original_process
 
@@ -1459,10 +1450,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
             raise CaptureError("the bounded session closed during artifact preparation")
         with live_session.bounded(operator, root=root,
                                   cancelled=cancelled, state=session):
-            if cancelled() or live_session.close_to(deadline, limit, 15):
-                raise CaptureError("the bounded session closed before launch")
             launch_request = session["launch_request"]
-            with live_session.settings(session, cancelled=cancelled):
+            with live_session.settings(session, cancelled=cancelled, receipt_root=raw):
                 session["launch_state"] = "uncertain"
                 try:
                     if is_metal:
@@ -1480,8 +1469,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
                             duration=live_session.budget(deadline, limit)[0],
                             lease_fds=session["lease_fds"], cancelled=cancelled)
                 finally:
-                    session["launch_state"] = _launch_state(launch, raw)
-        (raw / "display-restoration.json").write_text(session["restoration"])
+                    session["launch_state"] = original_process.direct_launch_state(launch)
     except (CaptureError, EvidenceError, OSError) as error:
         failure = error
     except (live_session.SessionError, original_process.LaunchError,
@@ -1490,10 +1478,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
     finally:
         restore_signal()
     if failure is not None:
-        possible = bool(
-            launch is not None or (raw is not None and (
-                (raw / "game.stdout").exists() or
-                (raw / "launch-receipt.json").is_file())))
+        possible = session.get("launch_state", "not_started") != "not_started"
         preserve, outcome, uncertain = live_session.failure_settlement(session, possible)
         if root is not None and preserve:
             problems = [str(failure)]

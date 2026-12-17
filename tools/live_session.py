@@ -209,7 +209,9 @@ def acquire(executable: Path | str, *, check_manual: bool = True):
 # Qualified virtual display
 # ---------------------------------------------------------------------------
 
-def _run(command: list, timeout: float = 30, *, cancelled=None):
+def _run(command: list, timeout: float = 30, *, cancelled=None, deadline=None):
+    if deadline is not None:
+        timeout = min(timeout, max(0.001, deadline - time.monotonic()))
     try:
         return process.run([str(item) for item in command], timeout=timeout,
                            handle_sigterm=False, cancelled=cancelled)
@@ -221,14 +223,14 @@ def _run(command: list, timeout: float = 30, *, cancelled=None):
         raise
 
 
-def _identifier(*, cancelled=None) -> int | None:
+def _identifier(*, cancelled=None, deadline=None) -> int | None:
     executable = shutil.which("betterdisplaycli")
     if not executable:
         raise SessionError(
             "betterdisplay_missing: betterdisplaycli is not installed; "
             "background EU4 mode needs BetterDisplay")
     ran = _run([executable, "get", f"-name={DEFAULT_DISPLAY}", "-identifiers"],
-               cancelled=cancelled)
+               cancelled=cancelled, deadline=deadline)
     output = (ran.stdout or "").strip()
     error = (ran.stderr or "").strip()
     if ran.returncode != 0 or "Failed." in output or "Failed." in error:
@@ -254,8 +256,9 @@ def _number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _display(probe: Path, display_id: int, *, cancelled=None) -> dict:
-    ran = _run([probe, "display", str(display_id)], 15, cancelled=cancelled)
+def _display(probe: Path, display_id: int, *, cancelled=None, deadline=None) -> dict:
+    ran = _run([probe, "display", str(display_id)], 15, cancelled=cancelled,
+               deadline=deadline)
     if ran.returncode != 0:
         raise SessionError(
             f"probe_failed: display exited {ran.returncode}: "
@@ -266,8 +269,8 @@ def _display(probe: Path, display_id: int, *, cancelled=None) -> dict:
         raise SessionError(f"probe_output: invalid JSON: {exc}") from exc
     if not isinstance(record, dict):
         raise SessionError("probe_output: display observation is not an object")
-    numeric = ("origin_x", "origin_y", "width", "height")
-    integers = ("display_id", "pixel_width", "pixel_height")
+    numeric = ("origin_x", "origin_y", "width", "height", "mode_width", "mode_height")
+    integers = ("display_id", "main_display_id", "pixel_width", "pixel_height")
     booleans = ("main", "hidpi", "valid")
     if (any(not _number(record.get(key)) for key in numeric)
             or any(type(record.get(key)) is not int for key in integers)
@@ -277,11 +280,11 @@ def _display(probe: Path, display_id: int, *, cancelled=None) -> dict:
     return record
 
 
-def find_display(probe: Path, *, cancelled=None) -> dict | None:
-    display_id = _identifier(cancelled=cancelled)
+def find_display(probe: Path, *, cancelled=None, deadline=None) -> dict | None:
+    display_id = _identifier(cancelled=cancelled, deadline=deadline)
     if display_id is None:
         return None
-    record = _display(probe, display_id, cancelled=cancelled)
+    record = _display(probe, display_id, cancelled=cancelled, deadline=deadline)
     return record if record["valid"] else None
 
 
@@ -323,106 +326,122 @@ def _atomic_write(path: Path, payload: bytes, *, expected=_UNCHECKED) -> None:
         pass
 
 
-_CONTROLLED = ("fullScreen", "x", "y")
-_CONTROL_KEYS = {"fullscreen": "fullScreen", "x": "x", "y": "y"}
-_FIELD_SCOPE = {"fullScreen": ("graphics",), "x": ("graphics", "size"),
-                "y": ("graphics", "size")}
+_CONTROLLED = {
+    "fullscreen": ("fullScreen", ("graphics",), "no"),
+    "x": ("x", ("graphics", "size"), str(DEFAULT_WINDOW[0])),
+    "y": ("y", ("graphics", "size"), str(DEFAULT_WINDOW[1])),
+}
+_BLOCKS = {"graphics": (), "size": ("graphics",)}
 
 
-def _scan_graphics(text: str) -> tuple[list[str], dict[str, tuple[int, str]]]:
-    """Locate the controlled fields within one scanned settings document."""
+def _scan_graphics(text: str) -> tuple[list[str], dict[str, tuple[int, int, int, str]]]:
+    """Locate the controlled fields and their value spans in one settings scan."""
     lines = text.splitlines(keepends=True)
-    fields: dict[str, tuple[int, str]] = {}
+    fields: dict[str, tuple[int, int, int, str]] = {}
     stack: list[str] = []
     pending = None
     blocks = {"graphics": 0, "size": 0}
 
     def count_block(key):
-        if ((key == "graphics" and not stack)
-                or (key == "size" and stack == ["graphics"])):
+        scope = _BLOCKS.get(key)
+        if scope is not None and tuple(stack) == scope:
             blocks[key] += 1
             if blocks[key] > 1:
                 raise SessionError(f"settings_malformed: duplicate {key} block")
 
     for index, line in enumerate(lines):
-        body = line.partition("#")[0].strip()
-        if not body:
+        before = line.partition("#")[0]
+        content = before.strip()
+        if not content:
             continue
         if pending is not None:
-            if body != "{":
+            if content != "{":
                 raise SessionError("settings_malformed: incomplete block opening")
             count_block(pending)
             stack.append(pending)
             pending = None
             continue
-        if body.startswith("}"):
-            if any(character != "}" for character in body):
+        if content.startswith("}"):
+            if any(character != "}" for character in content):
                 raise SessionError("settings_malformed: trailing closing-brace content")
-            for _ in body:
+            for _ in content:
                 if not stack:
                     raise SessionError("settings_malformed: unbalanced closing brace")
                 stack.pop()
             continue
-        match = re.match(r"^([A-Za-z0-9_]+)\s*=\s*(.*)$", body)
+        match = re.match(r"^([A-Za-z0-9_]+)\s*=\s*(.*)$", content)
         if match is None:
             raise SessionError("settings_malformed: unrecognised line")
-        key, value = match.group(1).casefold(), match.group(2).strip()
+        key, raw_value = match.group(1).casefold(), match.group(2)
+        value = raw_value.strip()
+        value_start = line.index(content) + match.start(2) + (
+            len(raw_value) - len(raw_value.lstrip()))
+        value_end = value_start + len(value)
+        block_scope = _BLOCKS.get(key)
+        if block_scope is not None and tuple(stack) == block_scope:
+            if value == "":
+                pending = key
+                continue
+            if value == "{":
+                count_block(key)
+                stack.append(key)
+                continue
+            if value == "{}":
+                count_block(key)
+                continue
+            raise SessionError(f"settings_malformed: invalid {key} block")
+        control = _CONTROLLED.get(key)
+        if control is not None:
+            name, scope, _ = control
+            if tuple(stack) == scope:
+                if not value or "{" in value or "}" in value:
+                    raise SessionError(f"settings_malformed: invalid {name} field")
+                if name in fields:
+                    raise SessionError(f"settings_malformed: duplicate {name}")
+                if name == "fullScreen" and value not in ("yes", "no"):
+                    raise SessionError("settings_malformed: invalid fullScreen")
+                if name in ("x", "y") and re.fullmatch(r"\d+", value) is None:
+                    raise SessionError(f"settings_malformed: invalid {name}")
+                fields[name] = (index, value_start, value_end, value)
+                continue
+            if "graphics" in stack:
+                raise SessionError(
+                    f"settings_malformed: improperly nested {name}")
         if value == "":
             pending = key
             continue
         if value == "{":
-            count_block(key)
             stack.append(key)
             continue
         if value == "{}":
-            count_block(key)
             continue
         if "{" in value or "}" in value:
             raise SessionError("settings_malformed: unsupported block syntax")
-        controlled = _CONTROL_KEYS.get(key)
-        if controlled:
-            if tuple(stack) == _FIELD_SCOPE[controlled]:
-                if controlled in fields:
-                    raise SessionError(f"settings_malformed: duplicate {controlled}")
-                if controlled == "fullScreen" and value not in ("yes", "no"):
-                    raise SessionError("settings_malformed: invalid fullScreen")
-                if controlled in ("x", "y") and re.fullmatch(r"\d+", value) is None:
-                    raise SessionError(f"settings_malformed: invalid {controlled}")
-                fields[controlled] = (index, value)
-            elif "graphics" in stack:
-                raise SessionError(
-                    f"settings_malformed: improperly nested {controlled}")
     if pending is not None or stack:
         raise SessionError("settings_malformed: unbalanced graphics block")
-    missing = [key for key in _CONTROLLED if key not in fields]
+    missing = [name for name, _, _ in _CONTROLLED.values() if name not in fields]
     if missing:
         raise SessionError("settings_malformed: missing " + ", ".join(missing))
     return lines, fields
 
 
-def _values(fields: dict[str, tuple[int, str]]) -> dict[str, str]:
-    return {key: fields[key][1] for key in _CONTROLLED}
+def _values(fields: dict[str, tuple[int, int, int, str]]) -> dict[str, str]:
+    return {name: fields[name][3] for name, _, _ in _CONTROLLED.values()}
 
 
 def _windowed() -> dict[str, str]:
-    return {"fullScreen": "no", "x": str(DEFAULT_WINDOW[0]), "y": str(DEFAULT_WINDOW[1])}
+    return {name: value for name, _, value in _CONTROLLED.values()}
 
 
-def _replace_graphics_fields(lines: list[str], fields: dict[str, tuple[int, str]],
+def _replace_graphics_fields(lines: list[str],
+                             fields: dict[str, tuple[int, int, int, str]],
                              values: dict[str, str]) -> str:
     output = list(lines)
-    for key in _CONTROLLED:
-        index, _ = fields[key]
+    for name, _, _ in _CONTROLLED.values():
+        index, start, end, _ = fields[name]
         line = output[index]
-        ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
-        raw = line[:-len(ending)] if ending else line
-        body, marker, comment = raw.partition("#")
-        match = re.match(r"^(\s*[^=]*=\s*)(.*?)(\s*)$", body)
-        if match is None:
-            raise SessionError(f"settings_malformed: invalid {key} line")
-        output[index] = match.group(1) + values[key] + match.group(3) + marker + comment + ending
+        output[index] = line[:start] + values[name] + line[end:]
     return "".join(output)
-
 
 def prepare_windowed_settings(user_data: Path | str, *, run_dir: Path | str,
                               state: dict | None = None) -> dict:
@@ -444,7 +463,8 @@ def prepare_windowed_settings(user_data: Path | str, *, run_dir: Path | str,
     backup.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write(backup, original)
     record = {"changed": changed, "written": False, "path": str(path),
-              "backup": str(backup), "original_sha256": sha256_bytes(original),
+              "backup": str(backup), "prepared": rewritten,
+              "original_sha256": sha256_bytes(original),
               "prepared_sha256": sha256_bytes(rewritten),
               "original_values": original_values}
     if state is not None:
@@ -454,22 +474,13 @@ def prepare_windowed_settings(user_data: Path | str, *, run_dir: Path | str,
         try:
             _atomic_write(path, rewritten, expected=original)
         except _SettingsChanged:
-            if state is not None:
-                state["settings_owned"] = False
-                state.pop("settings", None)
+            record["conflict"] = {"primary": "changed before replacement"}
             raise
         except BaseException:
             # The replacement boundary may have been crossed before this error.
-            # Retain recovery ownership until conflict-aware restoration decides.
             record["written"] = True
             raise
         record["written"] = True
-        try:
-            actual = path.read_bytes()
-        except OSError as error:
-            raise SessionError(f"settings_apply_failed: {error}") from error
-        if actual != rewritten:
-            raise SessionError("settings_apply_failed: replacement bytes were not retained")
     return record
 
 
@@ -493,8 +504,7 @@ def restore_settings(record: dict) -> dict:
         raise SessionError(f"settings_backup_corrupt: backup digest mismatch for {path}")
     original_values = record.get("original_values")
     if not isinstance(original_values, dict):
-        _, fields = _scan_graphics(original.decode("utf-8", errors="surrogateescape"))
-        original_values = _values(fields)
+        raise SessionError(f"settings_record_malformed: no original values for {path}")
     try:
         current = path.read_bytes()
     except FileNotFoundError:
@@ -541,11 +551,18 @@ def restore_settings(record: dict) -> dict:
             "original_sha256": sha256_bytes(original)}
 
 
+def _read_optional(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
 def _restore_exact(path: Path, before: bytes | None) -> dict:
     record = {"path": str(path), "existed": before is not None,
               "created": False, "changed": False, "restored": True}
     try:
-        current = path.read_bytes() if path.is_file() else None
+        current = _read_optional(path)
         if before is None:
             if current is None:
                 return record
@@ -564,13 +581,12 @@ def _restore_exact(path: Path, before: bytes | None) -> dict:
         record["blocked"] = str(error)
         return record
 
-
 def _snapshot_alternate(path: Path, run_dir: Path | str) -> dict:
     """Retain the alternate GOG settings bytes or prior absence before launch."""
     directory = Path(run_dir) / "display"
     directory.mkdir(parents=True, exist_ok=True)
-    if path.is_file():
-        original = path.read_bytes()
+    original = _read_optional(path)
+    if original is not None:
         backup = directory / "settings.txt.alternate.original"
         _atomic_write(backup, original)
         return {"path": str(path), "existed": True, "backup": str(backup),
@@ -579,7 +595,6 @@ def _snapshot_alternate(path: Path, run_dir: Path | str) -> dict:
     _atomic_write(marker, b"")
     return {"path": str(path), "existed": False, "backup": None,
             "absence_marker": str(marker), "original_sha256": None}
-
 
 def _alternate_original(snapshot: dict) -> bytes | None:
     if not snapshot.get("existed"):
@@ -604,12 +619,7 @@ def _alternate_not_started(snapshot: dict) -> dict:
     path = Path(snapshot["path"])
     try:
         original = _alternate_original(snapshot)
-        if original is None:
-            if path.exists():
-                return {**snapshot, "restored": False, "conflict": True,
-                        "reason": "concurrent_change"}
-            return {**snapshot, "restored": True, "reason": "not_started"}
-        current = path.read_bytes() if path.is_file() else None
+        current = _read_optional(path)
     except (OSError, SessionError) as error:
         return {**snapshot, "restored": False, "blocked": str(error)}
     if current == original:
@@ -627,6 +637,9 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
     session = state if state is not None else {}
     session.update(deadline=deadline, limit=limit, root=Path(root), restored=False,
                    settings_owned=False, launch_state="not_started")
+    remaining, helper_deadline = budget(deadline, limit)
+    if cancelled() or remaining < 15:
+        raise SessionError("the bounded session closed before preparation")
     with acquire(paths["exe"], check_manual=False) as (lease_fd, live_fd):
         try:
             probe_digest = sha256_bytes(paths["window_probe"].read_bytes())
@@ -634,9 +647,14 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
             raise SessionError(f"display probe identity unavailable: {error}") from error
         if probe_digest != binding["files"]["window_probe"][1]:
             raise SessionError("the display probe differs from the operator binding")
-        screen = find_display(paths["window_probe"], cancelled=cancelled)
+        screen = find_display(paths["window_probe"], cancelled=cancelled,
+                              deadline=helper_deadline)
         if (not screen or screen["main"] or screen["hidpi"]
                 or screen["valid"] is not True
+                or screen["main_display_id"] <= 0
+                or screen["main_display_id"] == screen["display_id"]
+                or (screen["mode_width"], screen["mode_height"]) != (screen["width"],
+                                                                      screen["height"])
                 or (screen["width"], screen["height"], screen["pixel_width"],
                     screen["pixel_height"]) != (*QUALIFIED_DISPLAY, *QUALIFIED_DISPLAY)):
             raise SessionError("the qualified background display is unavailable")
@@ -649,7 +667,10 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
             margin=str(DEFAULT_MARGIN),
             display_origin=f"{int(screen['origin_x'])},{int(screen['origin_y'])}",
             display_size=f"{QUALIFIED_DISPLAY[0]}x{QUALIFIED_DISPLAY[1]}",
-            handle_sigterm=False, cancelled=cancelled)
+            main_display_id=str(screen["main_display_id"]),
+            pixel_width=int(screen["pixel_width"]),
+            pixel_height=int(screen["pixel_height"]),
+            handle_sigterm=False, cancelled=cancelled, deadline=helper_deadline)
         if any(launch_request["display"][f"{key}_sha256"] != binding["files"][role][1]
                for key, role in (("placement_library", "placement"),
                                  ("isolation_library", "isolate"),
@@ -661,10 +682,32 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
         yield session
 
 
+def _handoff_conflict(record: dict, snapshot: dict) -> dict:
+    conflict = {}
+    try:
+        current = _read_optional(Path(record["path"]))
+    except OSError as error:
+        conflict["primary"] = f"settings_unreadable: {error}"
+    else:
+        if current != record.get("prepared"):
+            conflict["primary"] = "primary settings changed before launch"
+    try:
+        original = _alternate_original(snapshot)
+        current = _read_optional(Path(snapshot["path"]))
+    except (OSError, SessionError) as error:
+        conflict["alternate"] = str(error)
+    else:
+        if current != original:
+            conflict["alternate"] = "alternate settings changed before launch"
+    return conflict
+
+
 @contextmanager
-def settings(session: dict, *, cancelled=lambda: False):
+def settings(session: dict, *, cancelled=lambda: False,
+             receipt_root: Path | None = None):
     """Own shared settings for the short launch interval and retain restoration."""
     root = Path(session["root"])
+    destination = Path(receipt_root) if receipt_root is not None else root
     alternate = original_process.DEFAULT_SETTINGS
     user_data = alternate.parent.with_name("Europa Universalis IV")
     if cancelled():
@@ -678,42 +721,50 @@ def settings(session: dict, *, cancelled=lambda: False):
         record = prepare_windowed_settings(user_data, run_dir=root, state=session)
         if cancelled():
             raise SessionError("the bounded session was cancelled before launch")
+        if conflict := _handoff_conflict(record, alternate_snapshot):
+            record["conflict"] = {**(record.get("conflict") or {}), **conflict}
+            raise SessionError("settings_changed: shared settings changed before launch")
         yield session
     finally:
         record = session.get("settings")
         if record:
             launch_state = session.get("launch_state", "uncertain")
+            conflict = record.get("conflict") if isinstance(record.get("conflict"), dict) else {}
             primary = {"restored": False, "reason": "termination unestablished",
                        "path": record["path"], "backup": record["backup"]}
             secondary = {**alternate_snapshot, "restored": False,
                          "reason": "termination unestablished"}
-            if launch_state == "not_started":
-                if record.get("written"):
-                    try:
-                        primary = restore_settings(record)
-                    except (OSError, SessionError) as error:
-                        primary = {"restored": False, "error": str(error),
-                                   "path": record["path"], "backup": record["backup"]}
-                else:
-                    primary = {"restored": True, "reason": "not_started",
-                               "path": record["path"]}
-                try:
-                    secondary = _alternate_not_started(alternate_snapshot)
-                except OSError as error:
-                    secondary = {**alternate_snapshot, "restored": False,
-                                 "blocked": str(error)}
-            elif launch_state == "terminated":
+            if launch_state == "terminated" or (
+                    launch_state == "not_started" and record.get("written")):
                 try:
                     primary = restore_settings(record)
                 except (OSError, SessionError) as error:
                     primary = {"restored": False, "error": str(error),
                                "path": record["path"], "backup": record["backup"]}
+            elif launch_state == "not_started":
+                primary = {"restored": True, "reason": "not_started",
+                           "path": record["path"], "backup": record["backup"]}
+            if launch_state == "not_started":
+                if conflict.get("primary"):
+                    primary = {**primary, "restored": False, "conflict": True,
+                               "reason": "settings_changed_before_launch",
+                               "path": record["path"], "backup": record["backup"]}
+                try:
+                    secondary = _alternate_not_started(alternate_snapshot)
+                except (OSError, SessionError) as error:
+                    secondary = {**alternate_snapshot, "restored": False,
+                                 "blocked": str(error)}
+                if conflict.get("alternate"):
+                    secondary = {**secondary, "restored": False, "conflict": True,
+                                 "reason": "settings_changed_before_launch"}
+            elif launch_state == "terminated":
                 secondary = _restore_alternate(alternate_snapshot)
             restored = bool(primary.get("restored") is True
-                            and secondary.get("restored") is True)
-            payload = json.dumps(dict(restored=restored, primary=primary,
-                                      alternate=secondary,
-                                      cancelled=bool(cancelled())))
-            (root / "display-restoration.json").write_text(payload)
-            session.update(restored=restored, restoration=payload)
+                            and secondary.get("restored") is True
+                            and not conflict)
+            destination.mkdir(parents=True, exist_ok=True)
+            (destination / "display-restoration.json").write_text(json.dumps(
+                dict(restored=restored, primary=primary, alternate=secondary,
+                     cancelled=bool(cancelled()))))
+            session["restored"] = restored
 

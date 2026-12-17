@@ -47,8 +47,21 @@ def _loaded_window(spec: dict, pid: int) -> tuple[dict, dict]:
         "isolation": {"path": display.get("isolation_library"),
                       "valid": True, "load_address": 0x2000,
                       "uuid": display.get("isolation_library_uuid") or "isolation-uuid"}}
+    origin = tuple(float(part) for part in str(display.get("origin", "0,0")).split(","))
+    size = tuple(float(part) for part in str(display.get("size", "1920x1200")).lower().split("x"))
+    observed = {
+        "display_id": int(display.get("id", 8)),
+        "main_display_id": int(display.get("main_display_id", 1)),
+        "main": False, "hidpi": False, "valid": True,
+        "origin_x": origin[0], "origin_y": origin[1],
+        "width": size[0], "height": size[1],
+        "mode_width": size[0], "mode_height": size[1],
+        "pixel_width": int(display.get("pixel_width", size[0])),
+        "pixel_height": int(display.get("pixel_height", size[1])),
+    }
     window = {"pid": pid, "ok": True, "on_display": True,
-              "frontmost_is_target": False, "frontmost_pid": 1, "windows": [
+              "frontmost_is_target": False, "frontmost_pid": 1, "display": observed,
+              "windows": [
                   {"owner_pid": 7, "onscreen": True, "on_display": True,
                    "bounds": [1755, 28, 1728, 1117]}]}
     return loaded, window
@@ -105,7 +118,10 @@ class TraceRequestTests(unittest.TestCase):
                 "placement_library_sha256": trace.sha256_file(placement),
                 "isolation_library_sha256": trace.sha256_file(isolate),
                 "placement_library_uuid": "U",
-                "isolation_library_uuid": "U"}
+                "isolation_library_uuid": "U",
+                "id": "8", "origin": "0,0", "size": "1920x1200",
+                "main_display_id": "1", "pixel_width": 1920,
+                "pixel_height": 1200}
 
     def test_memory_selector_parsing(self):
         self.assertEqual(trace._memory_spec("context=rdi:0:304:indirect"),
@@ -174,6 +190,15 @@ class TraceRequestTests(unittest.TestCase):
             refused["invocations"][0]["window_observation"] = window
             with self.assertRaises(trace.TraceError):
                 trace._admit(refused, probed, Path("/tmp"))
+        for change in (
+                lambda observed: observed.update(main_display_id=9),
+                lambda observed: observed.update(pixel_width=3840, pixel_height=2400),
+                lambda observed: observed.update(hidpi=True)):
+            with self.subTest(display=change):
+                refused = observation(dict(base, display=probed["display"]))
+                change(refused["invocations"][0]["window_observation"]["display"])
+                with self.assertRaisesRegex(trace.TraceError, "display"):
+                    trace._admit(refused, probed, Path("/tmp"))
         for mutate in (lambda item: item["invocations"][0]["window_observation"].update(pid=1),
                        lambda item: item["invocations"][0]["window_observation"].update(frontmost_is_target=True),
                        lambda item: item["invocations"][0].pop("loaded_libraries")):
@@ -1338,9 +1363,15 @@ class ProducerVerifierTests(unittest.TestCase):
         evidence = self.evidence()
         researched = evidence / "research"
         researched.mkdir(parents=True, exist_ok=True)
-        with self.assertRaisesRegex(trace.TraceError, "closed"):
-            produce(self, mode="gl", evidence=evidence,
-                    operator_patch={"deadline": time.time() + 5})
+        with mock.patch.object(trace.live_session, "acquire",
+                               side_effect=AssertionError("lease acquired")), \
+                mock.patch.object(trace.live_session, "find_display",
+                                  side_effect=AssertionError("display probed")), \
+                mock.patch.object(trace.original_process, "prepare",
+                                  side_effect=AssertionError("request prepared")):
+            with self.assertRaisesRegex(trace.TraceError, "closed"):
+                produce(self, mode="gl", evidence=evidence,
+                        operator_patch={"deadline": time.time() + 5})
         self.assertEqual(list(researched.iterdir()), [])
 
     def test_failed_execution_with_cleanup_is_structured(self):
@@ -1405,6 +1436,10 @@ class ProducerVerifierTests(unittest.TestCase):
                 restore = json.loads(
                     (retained[0] / "display-restoration.json").read_text())
                 self.assertIs(restore["restored"], False)
+                primary = Path(restore["primary"]["path"])
+                backup = Path(restore["primary"]["backup"])
+                self.assertEqual(backup.read_bytes(), support.SETTINGS_ORIGINAL)
+                self.assertNotEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
                 with mock.patch.object(trace, "evidence_root", return_value=evidence):
                     cold = trace.acquisition_report(retained[0])
                 self.assertFalse(cold["ok"])
@@ -1687,7 +1722,7 @@ class NativeObserverTests(unittest.TestCase):
                                                  else str(display))}
         request = {"executable": str(host),
                    "executable_sha256": trace.sha256_file(host),
-                   "environment": environment, "settings_path": str(settings),
+                   "environment": environment,
                    "display": display_record,
                    "function": "eu4_trace_fixture_entry", "rva": f"0x{int(rva, 16):x}",
                    "registers": ["rdi", "rsi", "rax"], "memory": memory,

@@ -141,14 +141,21 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
                 sys.path.insert(0, repo)
             from tools import process as process_owner
             remaining = deadline - time.monotonic()
+            command = [
+                window_probe, "--pid", str(process.GetProcessID()),
+                "--window-pos", str(display.get("window_pos", "")),
+                "--window-size", str(display.get("window_size", "")),
+                "--display-id", str(display.get("id", "")),
+                "--display-origin", str(display.get("origin", "")),
+                "--display-size", str(display.get("size", "")),
+            ]
+            for flag, key in (("--main-display-id", "main_display_id"),
+                              ("--display-pixel-width", "pixel_width"),
+                              ("--display-pixel-height", "pixel_height")):
+                if display.get(key) is not None:
+                    command += [flag, str(display[key])]
             probed = process_owner.run(
-                [window_probe, "--pid", str(process.GetProcessID()),
-                 "--window-pos", str(display.get("window_pos", "")),
-                 "--window-size", str(display.get("window_size", "")),
-                 "--display-id", str(display.get("id", "")),
-                 "--display-origin", str(display.get("origin", "")),
-                 "--display-size", str(display.get("size", ""))],
-                timeout=min(10.0, max(0.1, remaining)))
+                command, timeout=min(10.0, max(0.1, remaining)))
             if probed.returncode == 0:
                 record["window_observation"] = json.loads(probed.stdout)
             else:

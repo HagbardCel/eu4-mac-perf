@@ -60,6 +60,7 @@ static NSDictionary *display_record(CGDirectDisplayID display_id) {
     }
     return @{
         @"display_id": @(display_id),
+        @"main_display_id": @(CGMainDisplayID()),
         @"main": @(CGDisplayIsMain(display_id) != 0),
         @"origin_x": @(bounds.origin.x), @"origin_y": @(bounds.origin.y),
         @"width": @(bounds.size.width), @"height": @(bounds.size.height),
@@ -93,7 +94,10 @@ int main(int argc, char **argv) {
         double wx = 0, wy = 0, ww = 0, wh = 0;
         double dx = 0, dy = 0, dw = 0, dh = 0;
         CGDirectDisplayID display_id = kCGNullDirectDisplay;
+        CGDirectDisplayID main_display_id = kCGNullDirectDisplay;
+        long expected_pixel_width = -1, expected_pixel_height = -1;
         BOOL have_window = NO, have_display = NO, have_origin = NO, have_size = NO;
+        BOOL have_main = NO, have_pixel = NO;
         for (int index = 1; index < argc; index++) {
             if (strcmp(argv[index], "--pid") == 0 && index + 1 < argc) {
                 pid = atoi(argv[++index]);
@@ -107,6 +111,14 @@ int main(int argc, char **argv) {
                 have_display = parse_rect(argv[++index], &dx, &dy);
             } else if (strcmp(argv[index], "--display-size") == 0 && index + 1 < argc) {
                 have_display = have_display && parse_size(argv[++index], &dw, &dh);
+            } else if (strcmp(argv[index], "--main-display-id") == 0 && index + 1 < argc) {
+                main_display_id = (CGDirectDisplayID)strtoul(argv[++index], NULL, 0);
+                have_main = main_display_id != kCGNullDirectDisplay;
+            } else if (strcmp(argv[index], "--display-pixel-width") == 0 && index + 1 < argc) {
+                expected_pixel_width = strtol(argv[++index], NULL, 0);
+            } else if (strcmp(argv[index], "--display-pixel-height") == 0 && index + 1 < argc) {
+                expected_pixel_height = strtol(argv[++index], NULL, 0);
+                have_pixel = expected_pixel_width > 0 && expected_pixel_height > 0;
             } else {
                 fprintf(stderr, "usage: %s --pid <pid> --window-pos x,y "
                         "--window-size wxh --display-id <id> --display-origin x,y "
@@ -126,6 +138,31 @@ int main(int argc, char **argv) {
                                fabs(actual.origin.y - dy) < 0.5 &&
                                fabs(actual.size.width - dw) < 0.5 &&
                                fabs(actual.size.height - dh) < 0.5;
+        NSMutableDictionary *observed_display =
+            [display_record(display_id) mutableCopy];
+        BOOL primary_ok = !have_main ||
+            (CGMainDisplayID() == main_display_id &&
+             CGDisplayIsMain(main_display_id) != 0);
+        BOOL mode_ok = YES;
+        if (have_pixel || expected_pixel_width >= 0 || expected_pixel_height >= 0) {
+            mode_ok = have_pixel &&
+                [observed_display[@"hidpi"] boolValue] == NO &&
+                [observed_display[@"pixel_width"] longValue] == expected_pixel_width &&
+                [observed_display[@"pixel_height"] longValue] == expected_pixel_height &&
+                fabs([observed_display[@"mode_width"] doubleValue] - dw) < 0.5 &&
+                fabs([observed_display[@"mode_height"] doubleValue] - dh) < 0.5;
+        }
+        BOOL continuity = primary_ok && mode_ok && valid_display && display_matches;
+        [observed_display addEntriesFromDictionary:@{
+            @"origin": @[@(actual.origin.x), @(actual.origin.y)],
+            @"size": @[@(actual.size.width), @(actual.size.height)],
+            @"declared_origin": @[@(dx), @(dy)],
+            @"declared_size": @[@(dw), @(dh)],
+            @"valid": @(valid_display),
+            @"matches": @(display_matches),
+            @"primary_ok": @(primary_ok),
+            @"mode_ok": @(mode_ok),
+        }];
         NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
             kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
             kCGNullWindowID));
@@ -170,17 +207,12 @@ int main(int argc, char **argv) {
         BOOL foreground = frontmost != nil &&
                           frontmost.processIdentifier != pid;
         BOOL one_window = game_windows.count == 1;
-        BOOL ok = valid_display && display_matches && one_window &&
+        BOOL ok = valid_display && display_matches && continuity && one_window &&
                   on_display && contained && geometry && foreground;
         NSDictionary *result = @{
             @"pid": @(pid),
             @"display_id": @(display_id),
-            @"display": @{@"origin": @[@(actual.origin.x), @(actual.origin.y)],
-                          @"size": @[@(actual.size.width), @(actual.size.height)],
-                          @"declared_origin": @[@(dx), @(dy)],
-                          @"declared_size": @[@(dw), @(dh)],
-                          @"valid": @(valid_display),
-                          @"matches": @(display_matches)},
+            @"display": observed_display,
             @"expected": @{@"origin": @[@(wx), @(wy)],
                            @"size": @[@(ww), @(wh)],
                            @"title_bar_allowance": @64},
@@ -196,7 +228,7 @@ int main(int argc, char **argv) {
             @"frontmost_name": frontmost.localizedName ?: [NSNull null],
             @"frontmost_is_target": @(frontmost != nil &&
                                       frontmost.processIdentifier == pid),
-            @"checks": @{@"display": @(valid_display && display_matches),
+            @"checks": @{@"display": @(valid_display && display_matches && continuity),
                          @"one_window": @(one_window),
                          @"containment": @(on_display && contained),
                          @"geometry": @(geometry),

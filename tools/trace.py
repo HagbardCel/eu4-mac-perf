@@ -288,7 +288,6 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             shape["site"] = candidate["site"]
         if problems := _candidate_problems(shape, mode):
             raise TraceError(", ".join(problems))
-    state = {"started": False, "settled": True, "launch_state": "not_started"}
     cancelled, restore_signal = live_session.watch_sigterm()
     effective, effective_bytes, run_error = None, None, None
     session = {}
@@ -362,9 +361,6 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                                                           session["limit"])
                 if cancelled() or remaining < 15:
                     raise TraceError("the bounded session closed before launch")
-                state["started"] = True
-                state["settled"] = False
-                state["launch_state"] = "uncertain"
                 session["launch_state"] = "uncertain"
                 try:
                     original_process.run(
@@ -376,15 +372,14 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 except Exception as error:
                     run_error = error
                 finally:
-                    _settlement(native, state)
-                    session["launch_state"] = state["launch_state"]
-        if not state["started"]:
+                    session["launch_state"] = _launch_state(native)
+        if session["launch_state"] == "not_started":
             raise TraceError(
                 "the bounded session was cancelled before launch" if cancelled()
                 else str(run_error) if run_error else "the launch did not start")
         try:
             _retain_acquisition(root, mode, effective_bytes,
-                                scientific=state["settled"])
+                                scientific=session["launch_state"] == "terminated")
         except OSError as error:
             reason = str(run_error) if run_error else \
                 f"the acquisition record could not be retained: {error}"
@@ -396,10 +391,10 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             artifacts.Refused, TraceError, capture.CaptureError,
             EvidenceError, OSError) as error:
         preserve, outcome, uncertain = live_session.failure_settlement(
-            session, state["started"])
+            session, session.get("launch_state", "not_started") != "not_started")
         if preserve:
             problems = [str(error)]
-            if state["started"] and run_error is not None and \
+            if session.get("launch_state", "not_started") != "not_started" and run_error is not None and \
                     str(run_error) not in problems:
                 problems.append(str(run_error))
             if uncertain:
@@ -456,30 +451,20 @@ def _document(path: Path) -> dict | None:
     return document if isinstance(document, dict) else None
 
 
-def _settlement(native: Path, state: dict) -> None:
-    """Refine an attempted launch from the authoritative lifecycle receipt.
-
-    The attempt is already recorded conservatively. Only an explicit
-    pre-launch result establishes that no process ran; a missing, malformed or
-    incomplete receipt leaves settlement unestablished, which preserves the
-    evidence and forbids settings restoration.
-    """
+def _launch_state(native: Path) -> str:
+    """Classify an LLDB launch from its authoritative lifecycle facts."""
     lifecycle = _document(native / "lifecycle.json")
-    if lifecycle is None:
-        state["launch_state"] = "uncertain"
-        return
+    if not isinstance(lifecycle, dict):
+        return "uncertain"
     possible = lifecycle.get("launch_possible")
     failed = lifecycle.get("launch_failed")
-    if possible is True and failed is False:
-        state["settled"] = _settled(lifecycle)
-        state["launch_state"] = "terminated" if state["settled"] else "uncertain"
-    elif (possible is False and failed is True
-          and lifecycle.get("pid") is None and _settled(lifecycle)):
-        state["started"] = False
-        state["settled"] = True
-        state["launch_state"] = "not_started"
-    else:
-        state["launch_state"] = "uncertain"
+    pid = original_process._pos_int(lifecycle.get("pid"))
+    settled = _settled(lifecycle)
+    if possible is False and failed is True and pid is None and settled:
+        return "not_started"
+    if possible is True and failed is False and pid is not None and settled:
+        return "terminated"
+    return "uncertain"
 
 
 def _settled(lifecycle: dict | None) -> bool:
@@ -1072,6 +1057,11 @@ def _admit_display(record: dict, request: dict, pid: int) -> None:
             raise TraceError("the game window is not on the qualified display")
         if window.get("frontmost_is_target") is not False:
             raise TraceError("the game window is frontmost during acquisition")
+        try:
+            original_process.verify_display_observation(
+                window.get("display"), display)
+        except original_process.LaunchError as error:
+            raise TraceError(str(error)) from None
 
 
 def _admit(observation: dict, request: dict, destination: Path,
