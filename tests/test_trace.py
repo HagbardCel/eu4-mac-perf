@@ -1466,6 +1466,29 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(19 <= remaining <= 20.5 and now + 19 <= converted <= now + 21)
         self.assertLess(live_session.budget(time.time() - 5, 120)[0], 0)
 
+    def test_invalid_cli_selectors_are_structured_settled_refusals(self):
+        for label, extra, message in (
+                ("invalid RVA", ["--rva", "15ec36a",
+                                 "--observe-memory", "context=rdi:0:304"],
+                 "RVA must be 0x-prefixed hexadecimal"),
+                ("invalid memory selector", ["--rva", "0x15ec36a",
+                                             "--observe-memory", "bad"],
+                 "memory selector must be")):
+            with self.subTest(case=label):
+                output = io.StringIO()
+                with mock.patch.object(
+                        trace, "observe",
+                        side_effect=AssertionError("acquisition started")), \
+                        contextlib.redirect_stdout(output):
+                    code = trace.main(["--operator", "{}", "--function",
+                                       "GfxSetConstantBuffer", *extra])
+                self.assertEqual(code, 1)
+                document = json.loads(output.getvalue())
+                self.assertFalse(document["ok"])
+                self.assertTrue(document["operational"]["settled"])
+                self.assertIsNone(document["acquisition"])
+                self.assertIn(message, " ".join(document["operational"]["problems"]))
+
     def test_a_closed_session_is_refused_before_preparation(self):
         evidence = self.evidence()
         researched = evidence / "research"
@@ -1600,6 +1623,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 side_effect=trace.artifacts.Refused("unadmitted dependency")))
         self.assertFalse(refused["ok"])
         self.assertTrue(refused["operational"]["settled"])
+        self.assertIsNone(refused["acquisition"])
         self.assertIn("unadmitted dependency",
                       " ".join(refused["operational"]["problems"]))
         self.assertEqual(list(researched.iterdir()), [])

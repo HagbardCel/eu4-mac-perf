@@ -1214,6 +1214,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             result = capture._acquire(fixture.request_dir, fixture.operator)
         self.assertFalse(result["ok"])
         self.assertTrue(result["operational"]["settled"])
+        self.assertIsNone(result["acquisition"])
         self.assertIn("mode is not supported", " ".join(all_problems(result)))
         self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
 

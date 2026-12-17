@@ -618,12 +618,13 @@ def _restoration_state(path: Path, directory: Path) -> tuple[bool, list[str]]:
     return restored, problems
 
 
-def _capture_failure(acquisition: Path, mode: str | None, problems: list[str], *,
-                     outcome: str, settled: bool = False) -> dict:
+def _capture_failure(acquisition: Path | None, mode: str | None,
+                     problems: list[str], *, outcome: str,
+                     settled: bool = False) -> dict:
     """Structured negative result retaining the canonical capture or recovery location."""
     return {
         "ok": False, "status": "failed", "mode": mode or "gl",
-        "acquisition": str(acquisition),
+        "acquisition": str(acquisition) if acquisition is not None else None,
         "operational": {"ok": False, "problems": list(problems),
                         "process_outcome": outcome, "settled": settled},
         "scientific": {"status": "unestablished", "problems": [], "diagnostics": []},
@@ -1378,7 +1379,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
         if not isinstance(prepared, dict):
             raise CaptureError("capture request is not an object")
     except (CaptureError, EvidenceError, OSError, ValueError, TypeError, KeyError) as error:
-        return _capture_failure(directory, None, [str(error)], outcome="not_started",
+        return _capture_failure(None, None, [str(error)], outcome="not_started",
                                 settled=True)
     mode = prepared.get("mode")
     is_metal = mode == "metal-live"
@@ -1516,8 +1517,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
             problems = [str(failure)]
             if uncertain:
                 problems.append("display or settings restoration was not verified")
-            acquisition = raw if raw is not None and raw.is_dir() else (
-                root if root is not None else directory)
+            acquisition = (raw if raw is not None and raw.is_dir() else root
+                           if preserve else None)
             result = _capture_failure(acquisition, mode, problems, outcome=outcome,
                                       settled=settled)
             if root is not None and settled and not preserve:

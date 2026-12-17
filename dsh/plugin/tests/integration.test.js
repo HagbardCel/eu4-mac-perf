@@ -574,8 +574,6 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
     return { h, ...flow }
   }
 
-  const scientific = await opened({ worker: result({ ok: false, status: 'failed',
-    operational: { ok: false, settled: true }, scientific: { status: 'incomplete' } }) })
   for (const failure of [
     { ok: false, status: 'failed', operational: { ok: false, settled: true },
       scientific: { status: 'incomplete' } },

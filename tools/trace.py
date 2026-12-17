@@ -245,13 +245,14 @@ def _validate_selectors(function: str, rva: str, registers: list[str],
         raise TraceError("the invocation count is outside its bounds")
 
 
-def _failure_result(root: Path, mode: str, request: dict | None,
+def _failure_result(root: Path | None, mode: str, request: dict | None,
                     problems: list[str], *, outcome: str = "unsettled",
                     settled: bool = False,
                     scientific_problems: tuple[str, ...] = ()) -> dict:
     return {
         "ok": False, "mode": mode, "status": "failed",
-        "acquisition": str(root), "selectors": _selector_summary(request),
+        "acquisition": str(root) if root is not None else None,
+        "selectors": _selector_summary(request),
         "operational": {"ok": False, "problems": problems,
                         "execution_outcome": outcome, "settled": settled},
         "scientific": {"status": "unestablished",
@@ -293,7 +294,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 raise TraceError(", ".join(problems))
     except (TraceError, ValueError, TypeError, KeyError, OSError) as error:
         return _failure_result(
-            Path(str(workspace or ".")), mode if isinstance(mode, str) else "gl",
+            None, mode if isinstance(mode, str) else "gl",
             None, [str(error)], outcome="not_started", settled=True)
     cancelled, restore_signal = live_session.watch_sigterm()
     effective, effective_bytes, run_error = None, None, None
@@ -414,9 +415,9 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 problems.append(str(run_error))
             if uncertain:
                 problems.append("display or settings restoration was not verified")
-            base = root if root is not None else Path(str(workspace or "."))
-            result = _failure_result(base, mode, effective, problems, outcome=outcome,
-                                     settled=settled)
+            retained = root if preserve else None
+            result = _failure_result(retained, mode, effective, problems,
+                                     outcome=outcome, settled=settled)
             if root is not None and settled and not preserve:
                 shutil.rmtree(root, ignore_errors=True)
             return result
@@ -1227,17 +1228,23 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _cli_refusal(mode: str, message: str, binding: object = None) -> int:
-    workspace = binding.get("workspace") if isinstance(binding, dict) else None
+def _cli_refusal(mode: str, message: str) -> int:
     result = _failure_result(
-        Path(str(workspace or ".")), mode if isinstance(mode, str) else "gl",
-        None, [message], outcome="not_started", settled=True)
+        None, mode if isinstance(mode, str) else "gl", None, [message],
+        outcome="not_started", settled=True)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1
 
 
 def main(argv: list[str] | None = None) -> int:
-    arguments = _parser().parse_args(argv)
+    parser = _parser()
+    parser.exit_on_error = False
+    try:
+        arguments = parser.parse_args(argv)
+    except argparse.ArgumentError as error:
+        raw = list(sys.argv[1:] if argv is None else argv)
+        mode = raw[raw.index("--mode") + 1] if "--mode" in raw[:-1] else "gl"
+        return _cli_refusal(mode, str(error))
     if not arguments.observe_memory:
         return _cli_refusal(arguments.mode,
                             "at least one --observe-memory selector is required")
@@ -1257,7 +1264,7 @@ def main(argv: list[str] | None = None) -> int:
             return _cli_refusal(
                 arguments.mode,
                 f"{arguments.mode} requires the operator-bound candidate output and "
-                "--replacement-symbol", binding)
+                "--replacement-symbol")
         candidate = {**bound, "symbol": symbol,
                      "role": binding.get("candidateRole")}
         if arguments.site is not None:
@@ -1265,7 +1272,7 @@ def main(argv: list[str] | None = None) -> int:
     elif bound is not None or arguments.replacement_symbol is not None or \
             arguments.site is not None:
         return _cli_refusal(arguments.mode,
-                            "a candidate binding requires a candidate mode", binding)
+                            "a candidate binding requires a candidate mode")
     try:
         observation = observe(
             binding, arguments.function, arguments.rva,
