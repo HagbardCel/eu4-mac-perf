@@ -1090,6 +1090,14 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             verdict = capture.verify(raw)
             self.assertFalse(verdict["operational"]["ok"], verdict)
             self.assertIn(fragment, " ".join(verdict["operational"]["problems"]))
+        restoration_path = raw / "display-restoration.json"
+        restoration = json.loads(restoration_path.read_text())
+        restoration["cancelled"] = True
+        restoration_path.write_text(json.dumps(restoration) + "\n")
+        cancelled = capture.verify(raw)
+        self.assertFalse(cancelled["operational"]["ok"], cancelled)
+        self.assertTrue(cancelled["operational"]["settled"], cancelled)
+        self.assertIn("cancelled", " ".join(cancelled["operational"]["problems"]))
 
     def test_direct_display_negative_desktop_origin_is_qualified(self):
         fixture = self.fixture(gl_live=True)
