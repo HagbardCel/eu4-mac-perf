@@ -1055,6 +1055,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 descriptor_address(observation) + 8)
 
         cases = (
+            ("corresponding roles", reference, copy.deepcopy(replacement), "exact"),
             ("different caller ordinal", reference,
              changed(replacement, lambda state: state["observation"].update(
                  return_address=state["observation"]["return_address"] + 8)),

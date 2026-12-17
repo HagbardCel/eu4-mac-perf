@@ -514,7 +514,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
 
             with mock.patch.object(capture.shutil, "copyfile", side_effect=cancel_copy):
                 with self.assertRaisesRegex(capture.CaptureError,
-                                            "closed during artifact preparation"):
+                                            "closed before preparation"):
                     capture._acquire(cancel_request, operator)
             self.assertEqual(primary.read_bytes(), before_settings)
             self.assertEqual(runner.call_count, 2)

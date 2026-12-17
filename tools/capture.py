@@ -1446,8 +1446,6 @@ def _acquire(directory: Path, operator: dict) -> dict:
             (root / "artifact-admission.json").write_text(
                 json.dumps(admission, indent=2, sort_keys=True) + "\n")
         (raw / "request.json").write_bytes(effective_bytes)
-        if cancelled() or live_session.close_to(deadline, limit, 15):
-            raise CaptureError("the bounded session closed during artifact preparation")
         with live_session.bounded(operator, root=root,
                                   cancelled=cancelled, state=session):
             launch_request = session["launch_request"]
