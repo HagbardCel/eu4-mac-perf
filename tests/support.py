@@ -8,6 +8,7 @@ EU4_GL_HOST / EU4_METAL_HOST are respected.
 from __future__ import annotations
 
 import json
+import os
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
@@ -682,6 +683,34 @@ def clean_metal_report(**overrides) -> dict:
         "boundary_disposition": "expected_unsupported_engine_boundary", "events": events}
     document.update(overrides)
     return document
+
+
+def cancel_on_return(function):
+    """Return a callback that signal-cancels the process after completing."""
+    def cancel(*args, **kwargs):
+        result = function(*args, **kwargs)
+        os.kill(os.getpid(), signal.SIGTERM)
+        return result
+    return cancel
+
+
+@contextmanager
+def settings_readback_failure():
+    """Raise once immediately after the primary settings replacement is written."""
+    from unittest import mock
+    from tools import live_session
+
+    state = {"path": None}
+    real_write = live_session._atomic_write
+
+    def fault(path, payload):
+        real_write(path, payload)
+        if state["path"] is None and Path(path).name == "settings.txt":
+            state["path"] = Path(path)
+            raise OSError("readback failed")
+
+    with mock.patch.object(live_session, "_atomic_write", side_effect=fault):
+        yield state
 
 
 def restoration_document(ok: bool = True, *, primary: bool = True,

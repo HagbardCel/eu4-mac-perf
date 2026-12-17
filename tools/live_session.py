@@ -46,16 +46,14 @@ def restoration_ok(document: object) -> bool:
         for role in ("primary", "alternate")))
 
 
-def restoration_uncertain(session: dict | None) -> bool:
-    """Whether an owned settings interval failed to establish verified restoration."""
-    return (isinstance(session, dict) and session.get("settings_owned") is True
-            and session.get("restored") is not True)
+CANCELLED_OUTCOME = "the outer launch envelope was cancelled"
 
 
 def failure_settlement(session: dict | None, launch_possible: bool
                        ) -> tuple[bool, str, bool]:
     """Shared pre/post-launch failure decision: preserve recovery, outcome, uncertain."""
-    uncertain = restoration_uncertain(session)
+    uncertain = (isinstance(session, dict) and session.get("settings_owned") is True
+                 and session.get("restored") is not True)
     return (launch_possible or uncertain,
             "unsettled" if launch_possible else "not_started", uncertain)
 
@@ -354,6 +352,14 @@ def _graphics_fields(text: str) -> tuple[list[str], dict[str, tuple[int, str]]]:
     fields: dict[str, tuple[int, str]] = {}
     stack: list[str] = []
     pending = None
+    blocks = {"graphics": 0, "size": 0}
+
+    def count_block(key):
+        if ((key == "graphics" and not stack)
+                or (key == "size" and stack == ["graphics"])):
+            blocks[key] += 1
+            if blocks[key] > 1:
+                raise SessionError(f"settings_malformed: duplicate {key} block")
     for index, line in enumerate(lines):
         body = line.partition("#")[0].strip()
         if not body:
@@ -361,6 +367,7 @@ def _graphics_fields(text: str) -> tuple[list[str], dict[str, tuple[int, str]]]:
         if pending is not None:
             if body != "{":
                 raise SessionError("settings_malformed: incomplete block opening")
+            count_block(pending)
             stack.append(pending)
             pending = None
             continue
@@ -380,9 +387,11 @@ def _graphics_fields(text: str) -> tuple[list[str], dict[str, tuple[int, str]]]:
             pending = key
             continue
         if value == "{":
+            count_block(key)
             stack.append(key)
             continue
         if value == "{}":
+            count_block(key)
             continue
         if "{" in value or "}" in value:
             raise SessionError("settings_malformed: unsupported block syntax")
@@ -512,15 +521,12 @@ def restore_settings(record: dict) -> dict:
                     "reason": "restored" if actual == original else "restore_unverified",
                     "preserved_unrelated_changes": False, "path": str(path),
                     "sha256": sha256_bytes(actual)}
-        merged = _set_graphics_fields(
-            current.decode("utf-8", errors="surrogateescape"), original_values)
-        _atomic_write(path, merged.encode("utf-8", errors="surrogateescape"))
+        expected = _set_graphics_fields(
+            current.decode("utf-8", errors="surrogateescape"),
+            original_values).encode("utf-8", errors="surrogateescape")
+        _atomic_write(path, expected)
         actual = path.read_bytes()
-        try:
-            verified = _graphics_values(
-                actual.decode("utf-8", errors="surrogateescape")) == original_values
-        except (SessionError, UnicodeError):
-            verified = False
+        verified = actual == expected
         return {"restored": verified,
                 "reason": "controlled_fields_restored" if verified else "restore_unverified",
                 "preserved_unrelated_changes": actual != original, "path": str(path),
@@ -531,6 +537,42 @@ def restore_settings(record: dict) -> dict:
             "original_sha256": sha256_bytes(original)}
 
 
+def _snapshot_alternate(path: Path, run_dir: Path | str) -> dict:
+    """Retain the alternate GOG settings bytes or prior absence before launch."""
+    directory = Path(run_dir) / "display"
+    directory.mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        original = path.read_bytes()
+        backup = directory / "settings.txt.alternate.original"
+        _atomic_write(backup, original)
+        return {"path": str(path), "existed": True, "backup": str(backup),
+                "absence_marker": None, "original_sha256": sha256_bytes(original)}
+    marker = directory / "settings.txt.alternate.absent"
+    _atomic_write(marker, b"")
+    return {"path": str(path), "existed": False, "backup": None,
+            "absence_marker": str(marker), "original_sha256": None}
+
+
+def _restore_alternate(snapshot: dict) -> dict:
+    """Restore one alternate settings snapshot through the process-owner helper."""
+    try:
+        if snapshot.get("existed"):
+            original = Path(snapshot["backup"]).read_bytes()
+            if sha256_bytes(original) != snapshot.get("original_sha256"):
+                return {**snapshot, "restored": False,
+                        "blocked": "the alternate settings backup is corrupt"}
+        else:
+            if not Path(snapshot["absence_marker"]).is_file():
+                return {**snapshot, "restored": False,
+                        "blocked": "the alternate settings absence record is missing"}
+            original = None
+        return {**snapshot, **original_process._restore_settings(
+            Path(snapshot["path"]), original)}
+    except OSError as error:
+        return {**snapshot, "restored": False,
+                "blocked": f"the alternate settings restoration failed: {error}"}
+
+
 @contextmanager
 def bounded(binding: dict, *, root: Path, terminated, cancelled=lambda: False,
             state: dict | None = None):
@@ -538,8 +580,7 @@ def bounded(binding: dict, *, root: Path, terminated, cancelled=lambda: False,
     deadline, limit = binding["deadline"], min(120, binding["limit"])
     paths = {key: Path(pair[0]) for key, pair in binding["files"].items()}
     session = state if state is not None else {}
-    session.update(deadline=deadline, limit=limit, root=Path(root), restored=False,
-                   settings_owned=False, terminated=terminated)
+    session.update(deadline=deadline, limit=limit, restored=False, settings_owned=False)
     with acquire(paths["exe"]) as lease:
         try:
             probe_digest = sha256_bytes(paths["window_probe"].read_bytes())
@@ -568,10 +609,10 @@ def bounded(binding: dict, *, root: Path, terminated, cancelled=lambda: False,
             raise SessionError("the display launch identities differ from the operator binding")
         lease.check_manual_game()
         alternate = original_process.DEFAULT_SETTINGS
-        prior = alternate.read_bytes() if alternate.is_file() else None
         if cancelled() or close_to(deadline, limit, 15):
             raise SessionError("the bounded session closed before settings preparation")
         user_data = alternate.parent.with_name("Europa Universalis IV")
+        alternate_snapshot = _snapshot_alternate(alternate, root)
         try:
             settings = prepare_windowed_settings(user_data, run_dir=root, state=session)
             launch_request["settings_path"] = settings["path"]
@@ -582,19 +623,19 @@ def bounded(binding: dict, *, root: Path, terminated, cancelled=lambda: False,
         finally:
             if session.get("settings_owned"):
                 safe = bool(terminated())
-                primary = secondary = {"restored": False, "reason": "termination unestablished"}
+                primary = {"restored": False, "reason": "termination unestablished"}
+                secondary = {**alternate_snapshot, "restored": False,
+                             "reason": "termination unestablished"}
                 if safe:
                     try:
                         primary = restore_settings(session["settings"])
                     except (OSError, SessionError) as error:
                         primary = {"restored": False, "error": str(error)}
-                    try:
-                        secondary = original_process._restore_settings(alternate, prior)
-                    except OSError as error:
-                        secondary = {"restored": False, "error": str(error)}
+                    secondary = _restore_alternate(alternate_snapshot)
                 restored = bool(primary.get("restored") is True
                                 and secondary.get("restored") is True)
                 payload = json.dumps(dict(restored=restored, primary=primary,
-                                          alternate=secondary))
+                                          alternate=secondary,
+                                          cancelled=bool(cancelled())))
                 (Path(root) / "display-restoration.json").write_text(payload)
                 session.update(restored=restored, restoration=payload)

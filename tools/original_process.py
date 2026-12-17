@@ -888,6 +888,7 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
     interrupted = None
     receipt_error = None
     settings = None
+    spawned = [False]
     try:
         with tempfile.TemporaryDirectory(prefix="eu4-original-") as temporary:
             spec_path = Path(temporary) / "spec.json"
@@ -906,7 +907,8 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                     command, timeout=budget,
                     cwd=str(Path(exe).resolve().parent), env=environment,
                     pass_fds=lease_fds, handle_sigterm=cancelled is None,
-                    cancelled=cancelled)
+                    cancelled=cancelled,
+                    on_spawn=lambda: spawned.__setitem__(0, True))
             except TimeoutError:
                 timed_out = True
                 failure = "LLDB exceeded the bounded trace budget"
@@ -921,6 +923,10 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
                           if completed else ("", ""))
         pid, source, possible, launch_failed, observation, conflict = (
             _launch_evidence(pid_path, observation_path))
+        if (isinstance(interrupted, SystemExit) and cancelled is not None
+                and not spawned[0] and pid is None and observation is None
+                and conflict is None):
+            possible, launch_failed = False, True
         observed = observation if isinstance(observation, dict) else {}
         owner_exited = observed.get("killed") is True
         cleanup_error = None

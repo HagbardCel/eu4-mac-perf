@@ -20,7 +20,8 @@ INTERVAL = 0.25
 
 def run(command, *, timeout: float, cwd=None, env=None,
         stdin_text: str | None = None, handle_sigterm: bool = True,
-        pass_fds: tuple[int, ...] = (), cancelled=None) -> subprocess.CompletedProcess:
+        pass_fds: tuple[int, ...] = (), cancelled=None,
+        on_spawn=None) -> subprocess.CompletedProcess:
     """Run one command in its own process group and always clean it up.
 
     Cancellation or the deadline kills the whole group, so descendants of the
@@ -52,6 +53,8 @@ def run(command, *, timeout: float, cwd=None, env=None,
                 stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 start_new_session=True, text=True, pass_fds=pass_fds) as child:
+            if on_spawn is not None:
+                on_spawn()
             try:
                 first = stdin_text
                 while True:

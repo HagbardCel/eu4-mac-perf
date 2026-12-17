@@ -371,7 +371,9 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             finally:
                 _settlement(native, state)
         if not state["started"]:
-            raise TraceError(str(run_error) if run_error else "the launch did not start")
+            raise TraceError(
+                "the bounded session was cancelled before launch" if cancelled()
+                else str(run_error) if run_error else "the launch did not start")
         try:
             _retain_acquisition(root, mode, effective_bytes,
                                 scientific=state["settled"])
@@ -381,12 +383,6 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             return _failure_result(root, mode, effective, [reason],
                                    scientific_problems=(reason,))
         report = acquisition_report(root)
-        if cancelled() and not any(
-                "cancelled" in problem.lower()
-                for problem in report["operational"]["problems"]):
-            report["operational"]["problems"].append("the bounded session was cancelled")
-            report["operational"]["ok"] = False
-            report["ok"] = False
         return _public_summary(report, root, mode, effective)
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, TraceError, capture.CaptureError,
@@ -793,8 +789,11 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
                 settings = lifecycle.get("settings")
                 if not isinstance(settings, dict) or settings.get("restored") is not True:
                     integrity.append("the acquisition did not restore the original settings")
-        if isinstance(restoration, dict) and not live_session.restoration_ok(restoration):
-            integrity.append("the acquisition did not establish display restoration")
+        if isinstance(restoration, dict):
+            if not live_session.restoration_ok(restoration):
+                integrity.append("the acquisition did not establish display restoration")
+            if restoration.get("cancelled") is True:
+                integrity.append(live_session.CANCELLED_OUTCOME)
         admitted = None
         if isinstance(observation, dict) and isinstance(request, dict):
             try:

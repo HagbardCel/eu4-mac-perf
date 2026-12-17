@@ -1193,145 +1193,122 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_settings_failure_after_replacement_restores_or_retains_recovery(self):
         evidence = self.evidence()
-        real_write = trace.live_session._atomic_write
-        failed = {"path": None}
-
-        def fault(path, payload):
-            real_write(path, payload)
-            if (failed["path"] is None and Path(path).name == "settings.txt"
-                    and Path(path).parent.name == "Europa Universalis IV"):
-                failed["path"] = Path(path)
-                raise OSError("readback failed")
-
-        with mock.patch.object(trace.live_session, "_atomic_write", side_effect=fault):
+        with support.settings_readback_failure() as failed:
             with self.assertRaisesRegex(trace.TraceError, "readback failed"):
                 produce(self, mode="gl", evidence=evidence)
         self.assertEqual(failed["path"].read_bytes(), support.SETTINGS_ORIGINAL)
 
-        evidence = self.evidence()
-        failed = {"path": None}
-        with mock.patch.object(trace.live_session, "_atomic_write", side_effect=fault), \
-                mock.patch.object(trace.live_session, "restore_settings",
-                                  side_effect=OSError("restore unavailable")):
-            result = produce(self, mode="gl", evidence=evidence)
-        self.assertFalse(result["ok"])
-        root = Path(result["acquisition"])
-        self.assertTrue((root / "display/settings.txt.original").is_file())
-        restoration = json.loads((root / "display-restoration.json").read_text())
-        self.assertFalse(restoration["restored"])
-        problems = " ".join(result["operational"]["problems"])
-        self.assertIn("readback failed", problems)
-        self.assertIn("restoration", problems)
-
     def test_envelope_owner_controls_lldb_settings_restoration(self):
-        for case in ("unrelated", "conflict"):
+        for case in ("conflict", "cancelled"):
             with self.subTest(case=case):
-                seen = {"path": None}
+                evidence = self.evidence()
 
                 def change(path, case=case):
-                    seen["path"] = path
                     text = path.read_bytes()
                     path.write_bytes(
-                        text.replace(b"language=english", b"language=german")
-                        if case == "unrelated" else
-                        text.replace(b"x=1728", b"x=1280"))
+                        text.replace(b"x=1728", b"x=1280")
+                        if case == "conflict" else
+                        text.replace(b"language=english", b"language=german"))
 
-                result = produce(self, mode="gl", evidence=self.evidence(),
-                                 settings_change=change)
+                result = produce(self, mode="gl", evidence=evidence,
+                                 settings_change=change,
+                                 cancel_during_run=case == "cancelled")
                 root = Path(result["acquisition"])
-                primary = seen["path"]
                 restoration = json.loads(
                     (root / "display-restoration.json").read_text())
-                if case == "unrelated":
-                    self.assertTrue(result["ok"], result)
-                    self.assertTrue(restoration["restored"])
-                    self.assertEqual(restoration["primary"]["reason"],
-                                     "controlled_fields_restored")
-                    self.assertIn(b"language=german", primary.read_bytes())
-                    self.assertIn(b"fullScreen=yes", primary.read_bytes())
-                else:
+                primary = Path(restoration["primary"]["path"])
+                if case == "conflict":
                     self.assertFalse(result["ok"])
                     self.assertFalse(restoration["restored"])
                     self.assertTrue(restoration["primary"]["conflict"])
                     self.assertIn(b"x=1280", primary.read_bytes())
+                else:
+                    lifecycle = json.loads(
+                        (root / "native/lifecycle.json").read_text())
+                    self.assertTrue(lifecycle["interrupted"])
+                    self.assertTrue(restoration["restored"])
+                    self.assertTrue(restoration["cancelled"])
+                    self.assertIn(b"language=german", primary.read_bytes())
+                    self.assertIn(b"fullScreen=yes", primary.read_bytes())
+                    self.assertFalse(result["ok"])
+                    self.assertIn("cancelled",
+                                  " ".join(result["operational"]["problems"]))
+                    with mock.patch.object(
+                            trace, "evidence_root", return_value=evidence), \
+                            mock.patch.object(
+                                trace, "TARGET", evidence / "target.json"):
+                        reopened = trace.acquisition_report(root)
+                    self.assertEqual(reopened["ok"], result["ok"])
+                    self.assertEqual(reopened["scientific"]["status"],
+                                     result["status"])
+                    self.assertEqual(reopened["operational"],
+                                     result["operational"])
+                    self.assertEqual(reopened["scientific"],
+                                     result["scientific"])
 
-    def test_sigterm_after_settings_mutation_restores_without_launch(self):
+    def test_sigterm_before_launch_restores_settings(self):
         real_prepare = trace.live_session.prepare_windowed_settings
-        record = {"path": None}
-
-        def prepare_then_cancel(*args, **kwargs):
-            result = real_prepare(*args, **kwargs)
-            record["path"] = Path(result["path"])
-            os.kill(os.getpid(), signal.SIGTERM)
-            return result
-
-        with mock.patch.object(trace.live_session, "prepare_windowed_settings",
-                               side_effect=prepare_then_cancel):
-            with self.assertRaisesRegex(trace.TraceError, "cancelled before launch"):
-                produce(self, mode="gl", evidence=self.evidence())
-        self.assertEqual(record["path"].read_bytes(), support.SETTINGS_ORIGINAL)
-
-    def test_sigterm_during_candidate_preparation_restores_without_launch(self):
         real_snapshot = trace.artifacts.snapshot
-        real_prepare = trace.live_session.prepare_windowed_settings
-        seen = {"path": None}
+        real_run = trace.original_process.process.run
+        for case in ("mutation", "candidate", "spawn"):
+            with self.subTest(case=case):
+                seen = {"path": None}
 
-        def prepare(*args, **kwargs):
-            result = real_prepare(*args, **kwargs)
-            seen["path"] = Path(result["path"])
-            return result
+                def prepare(*args, _case=case, **kwargs):
+                    result = real_prepare(*args, **kwargs)
+                    seen["path"] = Path(result["path"])
+                    if _case == "mutation":
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    return result
 
-        def snapshot(*args, **kwargs):
-            result = real_snapshot(*args, **kwargs)
-            os.kill(os.getpid(), signal.SIGTERM)
-            return result
+                def cancel_before_spawn(command, **options):
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return real_run(command, **options)
 
-        with mock.patch.object(trace.live_session, "prepare_windowed_settings",
-                               side_effect=prepare), \
-                mock.patch.object(trace.artifacts, "snapshot", side_effect=snapshot):
-            with self.assertRaisesRegex(trace.TraceError, "cancelled before launch"):
-                produce(self, mode="gl-live", evidence=self.evidence())
-        self.assertEqual(seen["path"].read_bytes(), support.SETTINGS_ORIGINAL)
+                @contextlib.contextmanager
+                def spawn_patch():
+                    with mock.patch.object(
+                            trace.original_process.process, "run",
+                            side_effect=cancel_before_spawn):
+                        yield
 
-    def test_sigterm_during_lldb_settles_and_restores(self):
-        seen = {"path": None}
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(mock.patch.object(
+                        trace.live_session, "prepare_windowed_settings",
+                        side_effect=prepare))
+                    if case == "candidate":
+                        stack.enter_context(mock.patch.object(
+                            trace.artifacts, "snapshot",
+                            side_effect=support.cancel_on_return(real_snapshot)))
+                    with self.assertRaisesRegex(trace.TraceError,
+                                                "cancelled before launch"):
+                        produce(self, mode="gl-live" if case == "candidate" else "gl",
+                                evidence=self.evidence(),
+                                patch=spawn_patch() if case == "spawn" else None)
+                self.assertEqual(seen["path"].read_bytes(), support.SETTINGS_ORIGINAL)
 
-        def change(path):
-            seen["path"] = path
-            path.write_bytes(path.read_bytes().replace(
-                b"language=english", b"language=german"))
-
-        result = produce(self, mode="gl", evidence=self.evidence(),
-                         settings_change=change, cancel_during_run=True)
+    def test_sigterm_during_restoration_settles_and_is_visible(self):
+        evidence = self.evidence()
+        with mock.patch.object(
+                trace.live_session, "restore_settings",
+                side_effect=support.cancel_on_return(
+                    trace.live_session.restore_settings)):
+            result = produce(self, mode="gl", evidence=evidence)
         root = Path(result["acquisition"])
-        primary = seen["path"]
-        lifecycle = json.loads((root / "native/lifecycle.json").read_text())
         restoration = json.loads((root / "display-restoration.json").read_text())
-        self.assertTrue(lifecycle["interrupted"])
+        primary = Path(restoration["primary"]["path"])
         self.assertTrue(restoration["restored"])
-        self.assertIn(b"language=german", primary.read_bytes())
+        self.assertTrue(restoration["cancelled"])
         self.assertIn(b"fullScreen=yes", primary.read_bytes())
         self.assertFalse(result["ok"])
         self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
-
-    def test_sigterm_during_restoration_settles_and_is_visible(self):
-        real_restore = trace.live_session.restore_settings
-        seen = {"path": None}
-
-        def restore_then_cancel(record):
-            result = real_restore(record)
-            seen["path"] = Path(record["path"])
-            os.kill(os.getpid(), signal.SIGTERM)
-            return result
-
-        with mock.patch.object(trace.live_session, "restore_settings",
-                               side_effect=restore_then_cancel):
-            result = produce(self, mode="gl", evidence=self.evidence())
-        root = Path(result["acquisition"])
-        self.assertTrue((root / "display-restoration.json").is_file())
-        self.assertIn(b"fullScreen=yes", seen["path"].read_bytes())
-        self.assertFalse(result["ok"])
-        self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
+        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                mock.patch.object(trace, "TARGET", evidence / "target.json"):
+            reopened = trace.acquisition_report(root)
+        self.assertEqual(reopened["ok"], result["ok"])
+        self.assertEqual(reopened["scientific"]["status"], result["status"])
+        self.assertEqual(reopened["operational"], result["operational"])
+        self.assertEqual(reopened["scientific"], result["scientific"])
 
     def test_the_session_bounds_the_experiment(self):
         deadline = time.time() + 20

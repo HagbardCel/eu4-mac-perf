@@ -461,8 +461,7 @@ def _verify(directory: Path | str, *, current: bool = False
                         f"the retained drawable witness is malformed: {error}")
         restoration_path = directory / "display-restoration.json"
         if require_launch or restoration_path.is_file():
-            if not _restoration_ok(restoration_path, directory):
-                operational.append("display or settings restoration was not verified")
+            operational.extend(_restoration_problems(restoration_path, directory))
     problems = operational + scientific
     prefix_admitted = prefix and not problems
     if observation is not None and status != "complete":
@@ -588,12 +587,16 @@ def _digest_binding(launch: dict | None, key: str, actual: str | None,
         problems.append(f"the retained {label} does not match its launch receipt")
 
 
-def _restoration_ok(path: Path, directory: Path) -> bool:
+def _restoration_problems(path: Path, directory: Path) -> list[str]:
     try:
         document = json.loads(admitted_output_file(path, directory).read_bytes())
     except (EvidenceError, OSError, ValueError, AttributeError):
-        return False
-    return live_session.restoration_ok(document)
+        return ["display or settings restoration was not verified"]
+    if not live_session.restoration_ok(document):
+        return ["display or settings restoration was not verified"]
+    if isinstance(document, dict) and document.get("cancelled") is True:
+        return [live_session.CANCELLED_OUTCOME]
+    return []
 
 
 def _capture_failure(acquisition: Path, mode: str | None, problems: list[str], *,
@@ -650,8 +653,8 @@ def _verify_metal(directory: Path, request: dict, retained: str,
         launch, launch_error = _launch_document(directory / "launch-receipt.json", directory)
         if launch_error:
             raise ValueError(launch_error)
-        if not _restoration_ok(directory / "display-restoration.json", directory):
-            operational.append("display or settings restoration was not verified")
+        operational.extend(_restoration_problems(
+            directory / "display-restoration.json", directory))
         report_file = directory / "milestone-report.json"
         if report_file.exists():
             admitted_output_file(report_file, directory)
@@ -1468,8 +1471,6 @@ def _acquire(directory: Path, operator: dict) -> dict:
                     lease_fds=session["lease_fds"],
                     cancelled=cancelled, manage_settings=False)
         (raw / "display-restoration.json").write_text(session["restoration"])
-        if cancelled():
-            raise CaptureError("capture cancelled")
     except (CaptureError, EvidenceError, OSError) as error:
         failure = error
     except (live_session.SessionError, original_process.LaunchError,

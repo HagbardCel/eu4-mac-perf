@@ -1113,83 +1113,53 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             self.assertFalse(verdict["operational"]["ok"], verdict)
             self.assertIn(fragment, " ".join(verdict["operational"]["problems"]))
 
-    def test_settings_failure_after_replacement_restores_original(self):
-        fixture = self.fixture(gl_live=True)
-        real_write = live_session._atomic_write
-        failed = {"write": False}
-
-        def fault(path, payload):
-            real_write(path, payload)
-            if Path(path) == fixture.primary and not failed["write"]:
-                failed["write"] = True
-                raise OSError("readback failed")
-
-        with self.patched(fixture, runner=lambda *a, **k: self.fail("launch ran")), \
-                mock.patch.object(live_session, "_atomic_write", side_effect=fault):
-            with self.assertRaisesRegex(OSError, "readback failed"):
-                capture._acquire(fixture.request_dir, fixture.operator)
-        self.assertTrue(failed["write"])
-        self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
-
-    def test_settings_failure_retains_recovery_when_restoration_unverified(self):
-        fixture = self.fixture(gl_live=True)
-        real_write = live_session._atomic_write
-        failed = {"write": False}
-
-        def fault(path, payload):
-            real_write(path, payload)
-            if Path(path) == fixture.primary and not failed["write"]:
-                failed["write"] = True
-                raise OSError("readback failed")
-
-        with self.patched(fixture, runner=lambda *a, **k: self.fail("launch ran")), \
-                mock.patch.object(live_session, "_atomic_write", side_effect=fault), \
-                mock.patch.object(live_session, "restore_settings",
-                                  side_effect=OSError("restore unavailable")):
-            result = capture._acquire(fixture.request_dir, fixture.operator)
-        self.assertFalse(result["ok"])
-        acquisition = Path(result["acquisition"])
-        root = acquisition if (acquisition / "display").is_dir() else acquisition.parent
-        self.assertTrue((root / "display/settings.txt.original").is_file())
-        self.assertTrue((root / "display-restoration.json").is_file())
-        restoration = json.loads((root / "display-restoration.json").read_text())
-        self.assertFalse(restoration["restored"])
-        problems = " ".join(all_problems(result))
-        self.assertIn("readback failed", problems)
-        self.assertIn("restoration", problems)
-
-    def test_sigterm_after_settings_mutation_restores_without_launch(self):
-        fixture = self.fixture(gl_live=True)
-        real_prepare = live_session.prepare_windowed_settings
-
-        def prepare_then_cancel(*args, **kwargs):
-            record = real_prepare(*args, **kwargs)
-            os.kill(os.getpid(), signal.SIGTERM)
-            return record
-
-        with self.patched(fixture, runner=lambda *a, **k: self.fail("launch ran")), \
-                mock.patch.object(live_session, "prepare_windowed_settings",
-                                  side_effect=prepare_then_cancel):
-            with self.assertRaisesRegex(capture.CaptureError, "cancelled before launch"):
-                capture._acquire(fixture.request_dir, fixture.operator)
-        self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
+    def test_settings_failure_after_replacement(self):
+        for restore_failure in (False, True):
+            with self.subTest(restore_failure=restore_failure):
+                fixture = self.fixture(gl_live=True)
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(self.patched(
+                        fixture, runner=lambda *a, **k: self.fail("launch ran")))
+                    failed = stack.enter_context(
+                        support.settings_readback_failure())
+                    if restore_failure:
+                        stack.enter_context(mock.patch.object(
+                            live_session, "restore_settings",
+                            side_effect=OSError("restore unavailable")))
+                        result = capture._acquire(fixture.request_dir, fixture.operator)
+                    else:
+                        with self.assertRaisesRegex(OSError, "readback failed"):
+                            capture._acquire(fixture.request_dir, fixture.operator)
+                self.assertTrue(failed["path"])
+                if not restore_failure:
+                    self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
+                    continue
+                self.assertFalse(result["ok"])
+                acquisition = Path(result["acquisition"])
+                root = acquisition if (acquisition / "display").is_dir() else acquisition.parent
+                self.assertTrue((root / "display/settings.txt.original").is_file())
+                self.assertTrue((root / "display-restoration.json").is_file())
+                restoration = json.loads((root / "display-restoration.json").read_text())
+                self.assertFalse(restoration["restored"])
+                problems = " ".join(all_problems(result))
+                self.assertIn("readback failed", problems)
+                self.assertIn("restoration", problems)
 
     def test_sigterm_during_restoration_settles_and_is_visible(self):
         fixture = self.fixture(gl_live=True)
-        real_restore = live_session.restore_settings
-
-        def restore_then_cancel(record):
-            result = real_restore(record)
-            os.kill(os.getpid(), signal.SIGTERM)
-            return result
-
         with self.patched(fixture, runner=lambda *a, **k: {
                 "cleanup": {"terminated": True}}), \
-                mock.patch.object(live_session, "restore_settings",
-                                  side_effect=restore_then_cancel):
+                mock.patch.object(
+                    live_session, "restore_settings",
+                    side_effect=support.cancel_on_return(
+                        live_session.restore_settings)):
             result = capture._acquire(fixture.request_dir, fixture.operator)
         self.assertFalse(result["ok"])
-        self.assertIn("capture cancelled", " ".join(all_problems(result)))
+        self.assertIn("outer launch envelope was cancelled",
+                      " ".join(all_problems(result)))
+        reopened = capture.verify(result["acquisition"])
+        self.assertEqual(reopened["ok"], result["ok"])
+        self.assertEqual(reopened["operational"], result["operational"])
         self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
         acquisition = Path(result["acquisition"])
         root = acquisition if (acquisition / "display").is_dir() else acquisition.parent

@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import contextlib
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
@@ -955,6 +956,12 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                        b"        fullScreen=no\n    }\n}\n"),
             ("unbalanced", b"graphics={\n    fullScreen=yes\n    size={\n"
                            b"        x=1\n        y=2\n    }\n"),
+            ("duplicate size", b"graphics={\n    fullScreen=yes\n    size={\n"
+                               b"        x=1920\n    }\n    size={\n"
+                               b"        y=1200\n    }\n}\n"),
+            ("duplicate graphics", b"graphics={\n    fullScreen=yes\n}\n"
+                                   b"graphics={\n    size={\n        x=1\n"
+                                   b"        y=2\n    }\n}\n"),
         )
         for name, document in malformed:
             with self.subTest(malformed=name):
@@ -966,103 +973,77 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         missing.mkdir()
         with self.assertRaisesRegex(live_session.SessionError, "settings_missing"):
             live_session.prepare_windowed_settings(missing, run_dir=root / "missing-run")
+        snapshot = live_session._snapshot_alternate(root / "absent", root / "absence")
+        self.assertFalse(snapshot["existed"])
+        self.assertTrue(Path(snapshot["absence_marker"]).is_file())
         settings.write_bytes(inline)
         record = live_session.prepare_windowed_settings(user, run_dir=root / "corrupt-run")
         Path(record["backup"]).write_bytes(b"tampered")
         with self.assertRaisesRegex(live_session.SessionError, "settings_backup_corrupt"):
             live_session.restore_settings(record)
+        settings.write_bytes(inline)
+        record = live_session.prepare_windowed_settings(user, run_dir=root / "merge-run")
+        settings.write_bytes(settings.read_bytes().replace(
+            b"language=english", b"language=german"))
+        real_write = live_session._atomic_write
 
-    def test_bounded_preserves_controlled_restoration_through_envelope(self):
-        root = support.scratch(self, prefix="bounded-settings-").resolve()
-        gog = root / "GOG"
-        gog.mkdir()
-        alternate = gog / "settings.txt"
-        alternate.write_bytes(b"gog-original")
-        user = root / "Europa Universalis IV"
-        user.mkdir()
-        settings = user / "settings.txt"
-        settings.write_bytes(b"graphics={\n    fullScreen=yes\n    size={\n        x=0\n"
-                             b"        y=0\n    }\n}\nlanguage=english\n")
-        exe, lib, place, iso, probe = (root / n for n in ("eu4", "lib", "place", "iso", "probe"))
-        for path in (exe, lib, place, iso, probe):
-            path.write_bytes(path.name.encode())
-        files = {key: [str(path), sha256_file(path)] for key, path in dict(
-            exe=exe, library=lib, placement=place, isolate=iso, window_probe=probe).items()}
-        (root / "candidate").mkdir()
-        binding = {"deadline": time.time() + 100, "limit": 30,
-                   "workspace": str(root / "candidate"), "files": files}
-        lease = mock.MagicMock()
-        lease.__enter__.return_value = lease
-        lease.child_fds.return_value = (1, 2)
-        display = live_session.Display(7, "EU4 Test", 1728, 0, 1920, 1200, 1920, 1200, False, False)
-        prepared = {"display": {"placement_library_sha256": files["placement"][1],
-                                "isolation_library_sha256": files["isolate"][1],
-                                "window_probe_sha256": files["window_probe"][1]}}
-        with (mock.patch.object(live_session, "DEFAULT_LEASE_DIR", root / "lease"),
-              mock.patch.object(live_session, "marker_path",
-                                return_value=root / "state/native-window.json"),
-              mock.patch.object(live_session, "_process_executables", return_value=[]),
-              mock.patch.object(live_session, "find_display", return_value=display),
-              mock.patch.object(live_session, "acquire", return_value=lease),
-              mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
-              mock.patch.object(original_process, "prepare", return_value=prepared)):
-            with live_session.bounded(binding, root=root / "run", terminated=lambda: True):
-                settings.write_bytes(settings.read_bytes().replace(
-                    b"language=english", b"language=german"))
-            restoration = json.loads((root / "run/display-restoration.json").read_text())
-            self.assertTrue(restoration["restored"])
-            self.assertEqual(restoration["primary"]["reason"], "controlled_fields_restored")
-            self.assertIn(b"language=german", settings.read_bytes())
-            self.assertIn(b"fullScreen=yes", settings.read_bytes())
-            self.assertEqual(alternate.read_bytes(), b"gog-original")
+        def concurrent(path, payload):
+            real_write(path, payload)
+            if Path(path) == settings and b"language=german" in payload:
+                path.write_bytes(payload.replace(
+                    b"language=german", b"language=french"))
 
+        with mock.patch.object(live_session, "_atomic_write", side_effect=concurrent):
+            unverified = live_session.restore_settings(record)
+        self.assertEqual((unverified["restored"], unverified["reason"]),
+                         (False, "restore_unverified"))
+        self.assertIn(b"language=french", settings.read_bytes())
+        self.assertTrue(Path(record["backup"]).is_file())
 
-    def test_bounded_skips_restoration_when_termination_is_unverified(self):
-        root = support.scratch(self, prefix="bounded-unverified-").resolve()
-        gog = root / "Europa Universalis IV GOG"
-        gog.mkdir()
-        alternate = gog / "settings.txt"
-        alternate.write_bytes(b"gog-original")
-        user = root / "Europa Universalis IV"
-        user.mkdir()
-        settings = user / "settings.txt"
-        settings.write_bytes(support.SETTINGS_ORIGINAL)
-        exe, lib, place, iso, probe = (root / n for n in (
-            "eu4", "lib", "place", "iso", "probe"))
-        for path in (exe, lib, place, iso, probe):
-            path.write_bytes(path.name.encode())
-        files = {key: [str(path), sha256_file(path)] for key, path in dict(
-            exe=exe, library=lib, placement=place, isolate=iso,
-            window_probe=probe).items()}
-        (root / "candidate").mkdir()
-        binding = {"deadline": time.time() + 100, "limit": 30,
-                   "workspace": str(root / "candidate"), "files": files}
-        lease = mock.MagicMock()
-        lease.__enter__.return_value = lease
-        lease.child_fds.return_value = (1, 2)
-        display = live_session.Display(7, "EU4 Test", 1728, 0, 1920, 1200,
-                                       1920, 1200, False, False)
+    def _bounded_fixture(self, prefix):
+        root = support.scratch(self, prefix=prefix).resolve()
+        exe, lib = root / "eu4", root / "lib"
+        exe.write_bytes(b"exe")
+        lib.write_bytes(b"lib")
+        records = {name: {"path": str(path), "sha256": sha256_file(path)}
+                   for name, path in (("exe", exe), ("lib", lib))}
+        operator, _target, primary, alternate, _display, _lease, mocks = (
+            support.operator_fixture(root, records["exe"], records["lib"]))
         prepared = {"display": {
-            "placement_library_sha256": files["placement"][1],
-            "isolation_library_sha256": files["isolate"][1],
-            "window_probe_sha256": files["window_probe"][1]}}
-        with (mock.patch.object(live_session, "DEFAULT_LEASE_DIR", root / "lease"),
-              mock.patch.object(live_session, "marker_path",
-                                return_value=root / "state/native-window.json"),
-              mock.patch.object(live_session, "_process_executables", return_value=[]),
-              mock.patch.object(live_session, "find_display", return_value=display),
-              mock.patch.object(live_session, "acquire", return_value=lease),
-              mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
-              mock.patch.object(original_process, "prepare", return_value=prepared)):
+            f"{role}_sha256": records["lib"]["sha256"] for role in
+            ("placement_library", "isolation_library", "window_probe")}}
+        return root, operator, primary, alternate, mocks, prepared
+
+    def test_bounded_retains_alternate_recovery_data(self):
+        root, operator, primary, alternate, mocks, prepared = (
+            self._bounded_fixture("bounded-unverified-"))
+        original_alternate = alternate.read_bytes()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(support.patch_live(mocks))
+            stack.enter_context(mock.patch.object(
+                original_process, "DEFAULT_SETTINGS", alternate))
+            stack.enter_context(mock.patch.object(
+                original_process, "prepare", return_value=prepared))
             with self.assertRaisesRegex(live_session.SessionError, "unverified"):
-                with live_session.bounded(binding, root=root / "run",
+                with live_session.bounded(operator, root=root / "run",
                                           terminated=lambda: False):
+                    primary.write_bytes(primary.read_bytes().replace(
+                        b"language=english", b"language=german"))
+                    alternate.write_bytes(b"gog-changed")
                     raise live_session.SessionError("unverified termination")
-        self.assertIn(b"fullScreen=no", settings.read_bytes())
-        restoration = json.loads((root / "run/display-restoration.json").read_text())
+        restoration = json.loads(
+            (root / "run/display-restoration.json").read_text())
         self.assertFalse(restoration["restored"])
-        self.assertEqual(restoration["primary"]["reason"], "termination unestablished")
+        self.assertEqual(restoration["primary"]["reason"],
+                         "termination unestablished")
+        self.assertEqual(restoration["alternate"]["reason"],
+                         "termination unestablished")
         self.assertTrue((root / "run/display/settings.txt.original").is_file())
+        self.assertIn(b"fullScreen=no", primary.read_bytes())
+        secondary = restoration["alternate"]
+        self.assertEqual(alternate.read_bytes(), b"gog-changed")
+        self.assertTrue(secondary["existed"])
+        self.assertEqual(Path(secondary["backup"]).read_bytes(), original_alternate)
 
 
 if __name__ == "__main__":
