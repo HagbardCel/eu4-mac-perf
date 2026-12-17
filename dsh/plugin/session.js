@@ -261,8 +261,9 @@ export function createSession(ctx, config) {
       stopController.abort()
       try { updateLaunch({ disposition: reason }) } catch (error) { ctx.logger.error(error) }
       try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
-      if (owner) shutdown = (async () => {
-        try { ctx.goals.disarm(owner) } catch (error) { ctx.logger.error(error) }
+      const subject = owner ?? claimant
+      if (subject) shutdown = (async () => {
+        try { ctx.goals.disarm(subject) } catch (error) { ctx.logger.error(error) }
         await settleRound(round)
       })()
     }
@@ -273,7 +274,7 @@ export function createSession(ctx, config) {
         try { owner.cancel({ kind: 'user' }) } catch (error) { ctx.logger.error(error) }
       }
     }
-    return shutdown
+    return shutdown ?? Promise.resolve()
   }
 
   function flushFailure(error) {
@@ -384,11 +385,12 @@ export function createSession(ctx, config) {
       }
       if (closed()) return { kind: 'reject' }
       const decision = await next()
+      await awaitFlushes()
       if (decision.kind === 'reject' || closed()) return { kind: 'reject' }
       if (!owner) {
         if (claimant !== agent) return { kind: 'reject' }
         try { updateLaunch({ session: String(agent.session.id), disposition: 'open', goal: goalOf(agent) }) }
-        catch (error) { failure ??= error; ctx.goals.disarm(agent); stop(false, 'launch-record-failed'); return { kind: 'reject' } }
+        catch (error) { failure ??= error; stop(false, 'launch-record-failed'); return { kind: 'reject' } }
         owner = agent
         trackedGoal = goalOf(agent)
       } else if (!owns(agent)) return { kind: 'reject' }

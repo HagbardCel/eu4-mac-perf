@@ -971,6 +971,43 @@ test('native persistence failure closes admission and preserves an earlier termi
   unrelated.setNativeFlushFailure(null)
   assert.equal(await unrelated.api.open(), true)
 
+  const claiming = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+  const claimFlow = flowFor(claiming)
+  let releaseNext, enteredNext
+  const nextGate = new Promise(resolve => { releaseNext = resolve })
+  const entered = new Promise(resolve => { enteredNext = resolve })
+  const claimRun = claimFlow.admit(1, async () => {
+    enteredNext()
+    await nextGate
+    return { kind: 'enter' }
+  })
+  await entered
+  claiming.setNativeFlushFailure(new Error('claimant storage failed'))
+  await assert.rejects(claiming.sessions.flush(claimFlow.agent.session), /claimant storage failed/)
+  assert.equal(JSON.parse(fs.readFileSync(claiming.recordPath, 'utf8')).disposition, 'persistence-failed')
+  assert.ok(fs.existsSync(claiming.stopPath))
+  assert.equal(claiming.disarmed(), 1)
+  releaseNext()
+  assert.equal((await claimRun).kind, 'reject')
+
+  const downstream = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+  const downstreamFlow = flowFor(downstream)
+  let releasePersistence, startedDownstream
+  downstream.setNativeFlushGate(new Promise(resolve => { releasePersistence = resolve }))
+  const downstreamStarted = new Promise(resolve => { startedDownstream = resolve })
+  const downstreamRun = downstreamFlow.admit(1, async () => {
+    const flushing = downstream.sessions.flush(downstreamFlow.agent.session)
+    flushing.catch(() => {})
+    startedDownstream()
+    return { kind: 'enter' }
+  })
+  await downstreamStarted
+  assert.equal(await Promise.race([
+    downstreamRun.then(result => result.kind),
+    tick().then(() => 'pending')]), 'pending')
+  releasePersistence()
+  assert.equal((await downstreamRun).kind, 'enter')
+
   const external = sessionHarness(t)
   const externalFlow = flowFor(external)
   assert.equal((await externalFlow.admit(1)).kind, 'enter')
