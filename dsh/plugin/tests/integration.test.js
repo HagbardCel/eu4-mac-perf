@@ -487,13 +487,15 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     },
     terminals: { list: () => terminals },
   }
-  let nativeFlushFailure, nativeFlushGate, flushes = 0
+  let nativeFlushFailure, nativeFlushGate, pluginFlush, flushes = 0
   const sessions = { flush: async session => {
     flushes += 1
+    const plugin = Promise.resolve().then(() => handlers.get('session/flush')(session))
+    pluginFlush = plugin
     const results = await Promise.allSettled([
       (async () => { if (nativeFlushGate) await nativeFlushGate
         if (nativeFlushFailure) throw nativeFlushFailure })(),
-      Promise.resolve().then(() => handlers.get('session/flush')(session))])
+      plugin])
     const failed = results.find(result => result.status === 'rejected')
     if (failed) throw failed.reason
     return true
@@ -511,6 +513,7 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
       deadline: String(Date.now() / 1000 + seconds), stopPath } })
   return { ...repo, repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess,
+    sessions, pluginFlush: () => pluginFlush,
     flushes: () => flushes, recordPath, launchFacts, stopPath,
     setGoal: value => { currentGoal = value }, setInitiator: value => { initiator = value },
     setNativeFlushFailure: error => { nativeFlushFailure = error },
@@ -940,13 +943,12 @@ test('native persistence failure closes admission and preserves an earlier termi
     let release
     fresh.setNativeFlushGate(new Promise(resolve => { release = resolve }))
     const idle = fresh.handlers.get('agent/status')({ agent: freshFlow.agent, status: 'idle' })
-    while (!('settled' in JSON.parse(fs.readFileSync(fresh.recordPath, 'utf8'))))
-      await new Promise(resolve => setTimeout(resolve, 5))
+    await fresh.pluginFlush()
     const next = fresh.handlers.get('agent/pre-step')({ agent: freshFlow.agent, turn: 2 },
       async () => ({ kind: 'enter' }))
-    let state = 'pending'
-    next.then(result => { state = result.kind }, () => { state = 'rejected' })
-    await new Promise(resolve => setTimeout(resolve, 20))
+    const state = await Promise.race([
+      next.then(result => result.kind, () => 'rejected'),
+      tick().then(() => 'pending')])
     assert.equal(state, 'pending')
     release()
     await idle
@@ -957,6 +959,16 @@ test('native persistence failure closes admission and preserves an earlier termi
       assert.equal(fresh.disarmed(), 1)
     }
   }
+
+  const external = sessionHarness(t)
+  const externalFlow = flowFor(external)
+  assert.equal((await externalFlow.admit(1)).kind, 'enter')
+  external.setNativeFlushFailure(new Error('native storage offline'))
+  await assert.rejects(external.sessions.flush(externalFlow.agent.session), /native storage offline/)
+  assert.equal(await external.api.open(), false)
+  external.setNativeFlushFailure(null)
+  externalFlow.end(1)
+  assert.equal((await externalFlow.admit(2)).kind, 'reject')
 })
 
 test('expiry with failed settlement still attempts native persistence', async t => {

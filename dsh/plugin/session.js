@@ -277,11 +277,29 @@ export function createSession(ctx, config) {
   }
 
   function flushFailure(error) {
-    ctx.logger.error(error)
     if (failure) return
+    ctx.logger.error(error)
     failure = error
     void stop(wrapup, 'persistence-failed').catch(error => ctx.logger.error(error))
   }
+
+  ctx.effect(() => {
+    const sessions = ctx.sessions
+    const nativeFlush = sessions.flush
+    sessions.flush = session => {
+      const relevant = owner ? session === owner.session : session?.header?.cwd === workspace
+      let pending
+      try { pending = nativeFlush.call(sessions, session) } catch (error) {
+        if (relevant) flushFailure(error)
+        throw error
+      }
+      return Promise.resolve(pending).catch(error => {
+        if (relevant) flushFailure(error)
+        throw error
+      })
+    }
+    return () => { sessions.flush = nativeFlush }
+  })
 
   async function qualificationTarget() {
     if (failure) throw failure
