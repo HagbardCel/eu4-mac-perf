@@ -390,11 +390,12 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, TraceError, capture.CaptureError,
             EvidenceError, OSError) as error:
+        attempted = session.get("launch_state", "not_started") != "not_started"
         preserve, outcome, uncertain = live_session.failure_settlement(
-            session, session.get("launch_state", "not_started") != "not_started")
+            session, attempted)
         if preserve:
             problems = [str(error)]
-            if session.get("launch_state", "not_started") != "not_started" and run_error is not None and \
+            if attempted and run_error is not None and \
                     str(run_error) not in problems:
                 problems.append(str(run_error))
             if uncertain:
@@ -454,15 +455,14 @@ def _document(path: Path) -> dict | None:
 def _launch_state(native: Path) -> str:
     """Classify an LLDB launch from its authoritative lifecycle facts."""
     lifecycle = _document(native / "lifecycle.json")
-    if not isinstance(lifecycle, dict):
+    if not isinstance(lifecycle, dict) or not _settled(lifecycle):
         return "uncertain"
     possible = lifecycle.get("launch_possible")
     failed = lifecycle.get("launch_failed")
     pid = original_process._pos_int(lifecycle.get("pid"))
-    settled = _settled(lifecycle)
-    if possible is False and failed is True and pid is None and settled:
+    if possible is False and failed is True and pid is None:
         return "not_started"
-    if possible is True and failed is False and pid is not None and settled:
+    if possible is True and failed is False and pid is not None:
         return "terminated"
     return "uncertain"
 

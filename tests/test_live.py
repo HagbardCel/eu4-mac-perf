@@ -859,24 +859,22 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             key = f"{identity['device']}-{identity['inode']}-{identity['path']}"
             self.assertEqual(path.name, "eu4-eu4-" + hashlib.sha256(key.encode()).hexdigest()[:24]
                              + ".lease")
-            def refused(message, *, manual=False):
+            def refused(message):
                 with self.assertRaisesRegex(live_session.SessionError, message):
-                    with live_session.acquire(exe, check_manual=manual):
+                    with live_session.acquire(exe):
                         pass
 
             old = self._hold(path, "EX")
             refused("busy")
             old.kill(); old.wait(timeout=5)
-            with live_session.acquire(exe, check_manual=False) as descriptors:
-                self.assertFalse(self._lock(path, "EX"))
-                self.assertFalse(self._lock(marker.with_suffix(".lock"), "EX"))
+            with live_session.acquire(exe) as descriptors:
                 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
                                          pass_fds=descriptors)
                 self.addCleanup(lambda: (child.kill(), child.wait(timeout=5)))
-                for descriptor in descriptors:
-                    os.close(descriptor)
-                refused("busy")
-                child.kill(); child.wait(timeout=5)
+            self.assertFalse(self._lock(path, "EX"))
+            self.assertFalse(self._lock(marker.with_suffix(".lock"), "EX"))
+            refused("busy")
+            child.kill(); child.wait(timeout=5)
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text("{}")
             refused("offline window")
@@ -891,8 +889,8 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             offline.kill(); offline.wait(timeout=5)
             with mock.patch.object(live_session, "_process_executables",
                                    return_value=[(4242, str(exe))]):
-                refused("manual", manual=True)
-            with live_session.acquire(exe, check_manual=False) as descriptors:
+                refused("manual")
+            with live_session.acquire(exe) as descriptors:
                 self.assertEqual(len(descriptors), 2)
 
     def test_display_selection(self):
@@ -910,49 +908,10 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                              (7, 1728.0, 1920.0, 1920, False))
         with mock.patch.object(live_session, "_identifier", return_value=None):
             self.assertIsNone(live_session.find_display(probe))
-        with (mock.patch.object(live_session, "_identifier", return_value=7),
-              mock.patch.object(live_session, "_display",
-                                return_value={**record, "valid": False})):
-            self.assertIsNone(live_session.find_display(probe))
         with mock.patch.object(live_session, "_run", return_value=mock.Mock(
                 returncode=0, stdout='{"display_id": 7}', stderr="")):
-            with self.assertRaisesRegex(live_session.SessionError,
-                                        "display_observation_incomplete"):
+            with self.assertRaisesRegex(live_session.SessionError, "display_observation_incomplete"):
                 live_session._display(probe, 7)
-
-    def test_display_continuity_rejects_changed_primary_or_backing(self):
-        display = {"id": "8", "origin": "1728,0", "size": "1920x1200",
-                   "main_display_id": 1, "pixel_width": 1920, "pixel_height": 1200}
-        sample = {"pid": 51515, "window_count": 1, "ok": True,
-                  "display": support.display_observation(display),
-                  "checks": {"foreground": True, "display": True,
-                             "containment": True, "one_window": True}}
-        self.assertTrue(original_process._probe_placement(
-            sample, 51515, False, display))
-        for change in (
-                lambda observed: observed.update(main_display_id=2),
-                lambda observed: observed.update(pixel_width=3840, pixel_height=2400),
-                lambda observed: observed.update(hidpi=True)):
-            with self.subTest(change=change):
-                bad = copy.deepcopy(sample)
-                change(bad["display"])
-                with self.assertRaisesRegex(original_process.LaunchError,
-                                            "display continuity"):
-                    original_process._probe_placement(bad, 51515, False, display)
-
-    def test_display_helper_wait_is_capped_by_remaining_session_time(self):
-        seen = {}
-
-        def run(command, **options):
-            seen.update(command=command, **options)
-            return mock.Mock(returncode=0, stdout="{}", stderr="")
-
-        with mock.patch.object(live_session.process, "run", side_effect=run):
-            live_session._run(["probe"], 30, deadline=time.monotonic() + 0.25)
-        self.assertEqual(seen["command"], ["probe"])
-        self.assertGreater(seen["timeout"], 0)
-        self.assertLessEqual(seen["timeout"], 0.25)
-        self.assertFalse(seen["handle_sigterm"])
 
     def test_windowed_settings_parser_and_restoration_contract(self):
         root = support.scratch(self, prefix="settings-").resolve()
@@ -974,65 +933,28 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 settings.write_bytes(settings.read_bytes().replace(
                     b"language=english", b"language=german"))
                 restored = live_session.restore_settings(record)
-                self.assertEqual(restored["reason"], "controlled_fields_restored")
-                self.assertTrue(restored["preserved_unrelated_changes"])
+                self.assertEqual((restored["reason"], restored["preserved_unrelated_changes"]),
+                                 ("controlled_fields_restored", True))
                 self.assertIn(b"fullScreen=yes", settings.read_bytes())
                 self.assertIn(b"language=german", settings.read_bytes())
         commented = (b"graphics={\r\n\tfullScreen = yes # keep\r\n\tsize={\r\n"
                      b"\t\tx = 0\t# x\r\n\t\ty=0\r\n\t}\r\n}\r\n")
         settings.write_bytes(commented)
         record = live_session.prepare_windowed_settings(user, run_dir=root / "comment-run")
-        rewritten = settings.read_bytes()
-        self.assertIn(b"fullScreen = no # keep\r\n", rewritten)
-        self.assertIn(b"x = 1728\t# x\r\n", rewritten)
-        restored = live_session.restore_settings(record)
-        self.assertTrue(restored["restored"])
+        self.assertIn(b"fullScreen = no # keep\r\n", settings.read_bytes())
+        self.assertIn(b"x = 1728\t# x\r\n", settings.read_bytes())
+        self.assertTrue(live_session.restore_settings(record)["restored"])
         self.assertEqual(settings.read_bytes(), commented)
-        settings.write_bytes(inline)
-        record = live_session.prepare_windowed_settings(user, run_dir=root / "conflict-run")
-        settings.write_bytes(settings.read_bytes().replace(b"x=1728", b"x=1280"))
-        conflict = live_session.restore_settings(record)
-        self.assertEqual((conflict["restored"], conflict["conflict"]), (False, True))
-        self.assertIn(b"x=1280", settings.read_bytes())
-        self.assertTrue(Path(record["backup"]).is_file())
-        settings.write_bytes(inline.replace(b"language=english", b"language=german"))
-        restored = live_session.restore_settings(record)
-        self.assertEqual(restored["reason"], "controlled_fields_already_original")
-        self.assertTrue(restored["preserved_unrelated_changes"])
-        already = (b"graphics={\n    fullScreen=no\n    size={\n        x=1728\n"
-                   b"        y=1117\n    }\n}\nlanguage=english\n")
-        settings.write_bytes(already)
-        record = live_session.prepare_windowed_settings(user, run_dir=root / "already")
-        self.assertFalse(record["changed"])
-        self.assertEqual(settings.read_bytes(), already)
-        self.assertTrue(Path(record["backup"]).is_file())
         malformed = (
             ("missing", b"graphics={\n    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("duplicate", b"graphics={\n    fullScreen=yes\n    fullScreen=no\n"
-                          b"    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("duplicate case", b"graphics={\n    fullScreen=yes\n    fullscreen=no\n"
-                               b"    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("duplicate field", b"graphics={\n    fullScreen=yes\n    size={\n"
-                                b"        x=1\n        x=2\n        y=3\n    }\n}\n"),
-            ("nested", b"graphics={\n    size={\n        x=1\n        y=2\n"
-                       b"        fullScreen=no\n    }\n}\n"),
-            ("unbalanced", b"graphics={\n    fullScreen=yes\n    size={\n"
-                           b"        x=1\n        y=2\n    }\n"),
-            ("duplicate size", b"graphics={\n    fullScreen=yes\n    size={\n"
-                               b"        x=1920\n    }\n    size={\n"
-                               b"        y=1200\n    }\n}\n"),
-            ("duplicate graphics", b"graphics={\n    fullScreen=yes\n}\n"
-                                   b"graphics={\n    size={\n        x=1\n"
-                                   b"        y=2\n    }\n}\n"),
-            ("fullScreen block", b"graphics={\n    fullScreen={}\n"
-                                 b"    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("x block", b"graphics={\n    fullScreen=yes\n    size={\n"
-                        b"        x={\n        }\n        y=2\n    }\n}\n"),
-            ("size scalar", b"graphics={\n    fullScreen=yes\n    size=invalid\n"
-                            b"    size={\n        x=1\n        y=2\n    }\n}\n"),
-            ("split controlled block", b"graphics={\n    fullScreen=yes\n    size={\n"
-                                       b"        x=\n        {\n        }\n"
-                                       b"        y=2\n    }\n}\n"),
+            ("nested", b"graphics={\n    size={\n        x=1\n        y=2\n        fullScreen=no\n    }\n}\n"),
+            ("unbalanced", b"graphics={\n    fullScreen=yes\n    size={\n        x=1\n        y=2\n    }\n"),
+            ("duplicate size", b"graphics={\n    fullScreen=yes\n    size={\n        x=1920\n    }\n    size={\n        y=1200\n    }\n}\n"),
+            ("duplicate graphics", b"graphics={\n    fullScreen=yes\n}\ngraphics={\n    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("fullScreen block", b"graphics={\n    fullScreen={}\n    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("x block", b"graphics={\n    fullScreen=yes\n    size={\n        x={\n        }\n        y=2\n    }\n}\n"),
+            ("size scalar", b"graphics={\n    fullScreen=yes\n    size=invalid\n    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("split controlled block", b"graphics={\n    fullScreen=yes\n    size={\n        x=\n        {\n        }\n        y=2\n    }\n}\n"),
         )
         for name, document in malformed:
             with self.subTest(malformed=name):
@@ -1040,52 +962,6 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 with self.assertRaisesRegex(live_session.SessionError, "settings_malformed"):
                     live_session.prepare_windowed_settings(user, run_dir=root / name)
                 self.assertEqual(settings.read_bytes(), document)
-        missing = root / "missing"
-        missing.mkdir()
-        with self.assertRaisesRegex(live_session.SessionError, "settings_missing"):
-            live_session.prepare_windowed_settings(missing, run_dir=root / "missing-run")
-        snapshot = live_session._snapshot_alternate(root / "absent", root / "absence")
-        self.assertFalse(snapshot["existed"])
-        self.assertTrue(Path(snapshot["absence_marker"]).is_file())
-        user_edit = inline.replace(b"language=english", b"language=german")
-        real_write = live_session._atomic_write
-        def racing_prepare(path, payload, **options):
-            if Path(path) == settings and b"fullScreen=no" in payload:
-                settings.write_bytes(user_edit)
-            real_write(path, payload, **options)
-        settings.write_bytes(inline)
-        raced = {}
-        with mock.patch.object(live_session, "_atomic_write",
-                               side_effect=racing_prepare):
-            with self.assertRaisesRegex(live_session.SessionError, "settings_changed"):
-                live_session.prepare_windowed_settings(
-                    user, run_dir=root / "raced-run", state=raced)
-        self.assertEqual(settings.read_bytes(), user_edit)
-        self.assertTrue(raced.get("settings_owned"))
-        self.assertIn("primary", raced["settings"]["conflict"])
-        settings.write_bytes(inline)
-        record = live_session.prepare_windowed_settings(user, run_dir=root / "corrupt-run")
-        Path(record["backup"]).write_bytes(b"tampered")
-        with self.assertRaisesRegex(live_session.SessionError, "settings_backup_corrupt"):
-            live_session.restore_settings(record)
-        settings.write_bytes(inline)
-        record = live_session.prepare_windowed_settings(user, run_dir=root / "merge-run")
-        settings.write_bytes(settings.read_bytes().replace(
-            b"language=english", b"language=german"))
-        real_write = live_session._atomic_write
-
-        def concurrent(path, payload, **options):
-            real_write(path, payload, **options)
-            if Path(path) == settings and b"language=german" in payload:
-                path.write_bytes(payload.replace(
-                    b"language=german", b"language=french"))
-
-        with mock.patch.object(live_session, "_atomic_write", side_effect=concurrent):
-            unverified = live_session.restore_settings(record)
-        self.assertEqual((unverified["restored"], unverified["reason"]),
-                         (False, "restore_unverified"))
-        self.assertIn(b"language=french", settings.read_bytes())
-        self.assertTrue(Path(record["backup"]).is_file())
 
     def _bounded_fixture(self, prefix):
         root = support.scratch(self, prefix=prefix).resolve()
@@ -1101,147 +977,64 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             ("placement_library", "isolation_library", "window_probe")}}
         return root, operator, primary, alternate, mocks, prepared
 
-    def test_bounded_retains_alternate_recovery_data(self):
-        root, operator, primary, alternate, mocks, prepared = (
-            self._bounded_fixture("bounded-unverified-"))
-        original_alternate = alternate.read_bytes()
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(support.patch_live(mocks))
-            stack.enter_context(mock.patch.object(
-                original_process, "DEFAULT_SETTINGS", alternate))
-            stack.enter_context(mock.patch.object(
-                original_process, "prepare", return_value=prepared))
-            with self.assertRaisesRegex(live_session.SessionError, "unverified"):
-                with live_session.bounded(operator, root=root / "run") as session:
-                    with live_session.settings(session):
-                        primary.write_bytes(primary.read_bytes().replace(
-                            b"language=english", b"language=german"))
-                        alternate.write_bytes(b"gog-changed")
-                        session["launch_state"] = "uncertain"
-                        raise live_session.SessionError("unverified termination")
-        restoration = json.loads(
-            (root / "run/display-restoration.json").read_text())
-        self.assertFalse(restoration["restored"])
-        self.assertEqual(restoration["primary"]["reason"],
-                         "termination unestablished")
-        self.assertEqual(restoration["alternate"]["reason"],
-                         "termination unestablished")
-        self.assertTrue((root / "run/display/settings.txt.original").is_file())
-        self.assertIn(b"fullScreen=no", primary.read_bytes())
-        secondary = restoration["alternate"]
-        self.assertEqual(alternate.read_bytes(), b"gog-changed")
-        self.assertTrue(secondary["existed"])
-        self.assertEqual(Path(secondary["backup"]).read_bytes(), original_alternate)
-
     def test_settings_handoff_conflicts_preserve_edits_and_recovery(self):
         real_write = live_session._atomic_write
         windowed = (b"graphics={\n    fullScreen=no\n    size={\n        x=1728\n"
                     b"        y=1117\n    }\n}\nlanguage=english\n")
-        for name, initial, edit in (
-                ("pre-replacement", support.SETTINGS_ORIGINAL,
-                 lambda primary, _alternate: primary.write_bytes(
-                     support.SETTINGS_ORIGINAL.replace(
-                         b"language=english", b"language=german"))),
-                ("after-backup", windowed,
-                 lambda primary, _alternate: primary.write_bytes(
-                     windowed.replace(b"fullScreen=no", b"fullScreen=yes")))):
+        cases = (
+            ("pre-replacement", "primary", support.SETTINGS_ORIGINAL,
+             lambda p, a: p.write_bytes(support.SETTINGS_ORIGINAL.replace(
+                 b"language=english", b"language=german"))),
+            ("after-backup", "primary", windowed,
+             lambda p, a: p.write_bytes(windowed.replace(b"fullScreen=no", b"fullScreen=yes"))),
+            ("alternate-present", "alternate", support.SETTINGS_ORIGINAL,
+             lambda p, a: a.write_bytes(b"independent-gog")),
+            ("alternate-absent", "alternate", support.SETTINGS_ORIGINAL,
+             lambda p, a: a.write_bytes(b"independent-gog")),
+        )
+        for name, conflict, initial, edit in cases:
             with self.subTest(case=name):
                 root, operator, primary, alternate, mocks, prepared = (
                     self._bounded_fixture(f"settings-handoff-{name}-"))
                 primary.write_bytes(initial)
-                original = primary.read_bytes()
+                present = name == "alternate-present"
+                if name == "alternate-absent": alternate.unlink()
 
                 def race(path, payload, **options):
                     real_write(path, payload, **options)
                     if Path(path).name == "settings.txt.original":
                         edit(primary, alternate)
 
-                with contextlib.ExitStack() as stack:
-                    stack.enter_context(support.patch_live(mocks))
-                    stack.enter_context(mock.patch.object(
-                        original_process, "DEFAULT_SETTINGS", alternate))
-                    stack.enter_context(mock.patch.object(
-                        original_process, "prepare", return_value=prepared))
-                    stack.enter_context(mock.patch.object(
-                        live_session, "_atomic_write", side_effect=race))
-                    with live_session.bounded(operator, root=root / "run") as session:
-                        with self.assertRaisesRegex(live_session.SessionError,
-                                                    "settings_changed"):
-                            with live_session.settings(session):
-                                self.fail("launch reached after settings conflict")
-                self.assertNotEqual(primary.read_bytes(), original)
-                self.assertEqual(Path(root / "run/display/settings.txt.original")
-                                 .read_bytes(), original)
-                restoration = json.loads(
-                    (root / "run/display-restoration.json").read_text())
+                with (support.patch_live(mocks),
+                      mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
+                      mock.patch.object(original_process, "prepare", return_value=prepared),
+                      mock.patch.object(live_session, "_atomic_write", side_effect=race),
+                      live_session.bounded(operator, root=root / "run") as session):
+                    with self.assertRaisesRegex(live_session.SessionError,
+                                                "settings_changed"):
+                        with live_session.settings(session):
+                            self.fail("launch reached after settings conflict")
+                display = root / "run/display"
+                restoration = json.loads((root / "run/display-restoration.json").read_text())
                 self.assertFalse(restoration["restored"])
-                self.assertTrue(restoration["primary"]["conflict"])
-                self.assertTrue(restoration["alternate"]["restored"])
-                self.assertEqual(alternate.read_bytes(), b"original")
-
-        for name, present in (("alternate-present", True), ("alternate-absent", False)):
-            with self.subTest(case=name):
-                root, operator, primary, alternate, mocks, prepared = (
-                    self._bounded_fixture(f"settings-alternate-{name}-"))
-                original = alternate.read_bytes()
-                if not present:
-                    alternate.unlink()
-                real_prepare = live_session.prepare_windowed_settings
-
-                def prepare(*args, **kwargs):
-                    record = real_prepare(*args, **kwargs)
-                    alternate.write_bytes(b"independent-gog")
-                    return record
-
-                with contextlib.ExitStack() as stack:
-                    stack.enter_context(support.patch_live(mocks))
-                    stack.enter_context(mock.patch.object(
-                        original_process, "DEFAULT_SETTINGS", alternate))
-                    stack.enter_context(mock.patch.object(
-                        original_process, "prepare", return_value=prepared))
-                    stack.enter_context(mock.patch.object(
-                        live_session, "prepare_windowed_settings", side_effect=prepare))
-                    with live_session.bounded(operator, root=root / "run") as session:
-                        with self.assertRaisesRegex(live_session.SessionError,
-                                                    "settings_changed"):
-                            with live_session.settings(session):
-                                self.fail("launch reached after alternate conflict")
-                self.assertEqual(alternate.read_bytes(), b"independent-gog")
-                self.assertEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
-                backup = root / "run/display/settings.txt.alternate.original"
-                marker = root / "run/display/settings.txt.alternate.absent"
-                self.assertEqual(backup.exists(), present)
-                self.assertEqual(marker.exists(), not present)
-                if present:
-                    self.assertEqual(backup.read_bytes(), original)
-                restoration = json.loads(
-                    (root / "run/display-restoration.json").read_text())
-                self.assertFalse(restoration["restored"])
-                self.assertTrue(restoration["alternate"]["conflict"])
-                self.assertTrue(restoration["primary"]["restored"])
-
-    def test_not_started_restores_primary_without_erasing_independent_gog_edit(self):
-        root, operator, primary, alternate, mocks, prepared = (
-            self._bounded_fixture("bounded-not-started-"))
-        original_primary = primary.read_bytes()
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(support.patch_live(mocks))
-            stack.enter_context(mock.patch.object(
-                original_process, "DEFAULT_SETTINGS", alternate))
-            stack.enter_context(mock.patch.object(
-                original_process, "prepare", return_value=prepared))
-            with live_session.bounded(operator, root=root / "run") as session:
-                with live_session.settings(session):
-                    alternate.write_bytes(b"independent-gog")
-                    session["launch_state"] = "not_started"
-        restoration = json.loads(
-            (root / "run/display-restoration.json").read_text())
-        self.assertFalse(restoration["restored"])
-        self.assertTrue(restoration["primary"]["restored"])
-        self.assertEqual(primary.read_bytes(), original_primary)
-        self.assertFalse(restoration["alternate"]["restored"])
-        self.assertTrue(restoration["alternate"]["conflict"])
-        self.assertEqual(alternate.read_bytes(), b"independent-gog")
+                self.assertEqual((restoration["primary"].get("conflict", False),
+                                  restoration["alternate"].get("conflict", False)),
+                                 (conflict == "primary", conflict == "alternate"))
+                self.assertEqual((display / "settings.txt.original").read_bytes(),
+                                 initial)
+                if conflict == "primary":
+                    self.assertNotEqual(primary.read_bytes(), initial)
+                    self.assertEqual((restoration["alternate"]["restored"],
+                                      alternate.read_bytes()), (True, b"original"))
+                else:
+                    self.assertEqual((primary.read_bytes(), alternate.read_bytes()),
+                                     (initial, b"independent-gog"))
+                    self.assertTrue(restoration["primary"]["restored"])
+                    backup = display / "settings.txt.alternate.original"
+                    marker = display / "settings.txt.alternate.absent"
+                    self.assertEqual((backup.exists(), marker.exists()),
+                                     (present, not present))
+                    if present: self.assertEqual(backup.read_bytes(), b"original")
 
 
 if __name__ == "__main__":

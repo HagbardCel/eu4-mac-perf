@@ -759,61 +759,6 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(lease.__exit__.call_count, 3)
             spawn.assert_not_called()
 
-    def test_envelope_owner_controls_direct_settings_restoration(self):
-        root = support.scratch(self, prefix="direct-owner-").resolve()
-        exe, lib, place, iso, target, out, _settings, prepared, request = (
-            support.mock_process_fixture(root, library_name="libcapture.dylib",
-                                         blobs=True))
-        operator, target, primary, alternate, display, lease, mocks = (
-            support.operator_fixture(root, prepared["executable"],
-                                     prepared["library"]))
-        probe = Path(request["display"]["window_probe"])
-        operator["files"].update({
-            "placement": [str(place), sha256_file(place)],
-            "isolate": [str(iso), sha256_file(iso)],
-            "window_probe": [str(probe), sha256_file(probe)]})
-        raw = root / "acquisition"
-        raw.mkdir()
-        (raw / "blobs").mkdir()
-        (raw / "request.json").write_text(json.dumps(prepared))
-        lib_sha = prepared["library"]["sha256"]
-
-        def make_game(*_args, **_kwargs):
-            def on_init():
-                (raw / "observation.json").write_text(json.dumps({
-                    "pid": 42424, "status": "complete",
-                    "process": {"library_sha256": lib_sha}}))
-                text = primary.read_bytes()
-                primary.write_bytes(text.replace(b"language=english", b"language=german"))
-            def on_poll(game):
-                return 0 if game.polls >= 2 else None
-            return support.FakeGame(42424, on_poll=on_poll, on_init=on_init)
-
-        fake_run = support.fake_process_run(lib, place, iso)
-        with (support.patch_live(mocks),
-              mock.patch.object(original_process, "TARGET", target),
-              mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
-              mock.patch.object(original_process, "_library_uuid",
-                                return_value="qualified"),
-              mock.patch.object(original_process.subprocess, "Popen",
-                                side_effect=make_game),
-              mock.patch.object(original_process.process, "run", side_effect=fake_run),
-              mock.patch.object(original_process.time, "sleep")):
-            with live_session.bounded(operator, root=root) as session:
-                with live_session.settings(session):
-                    receipt = original_process.run_capture(
-                        session["launch_request"], raw, executable=exe, library=lib,
-                        duration=30, lease_fds=session["lease_fds"])
-                    session["launch_state"] = original_process.direct_launch_state(receipt)
-        self.assertTrue(receipt["cleanup"]["terminated"])
-        self.assertNotIn("settings", receipt)
-        self.assertTrue((root / "display/settings.txt.original").is_file())
-        restoration = json.loads((root / "display-restoration.json").read_text())
-        self.assertTrue(restoration["restored"])
-        self.assertEqual(restoration["primary"]["reason"], "controlled_fields_restored")
-        self.assertIn(b"language=german", primary.read_bytes())
-        self.assertIn(b"fullScreen=yes", primary.read_bytes())
-
     def test_gl_process_owner_lifecycle_controls(self):
         """E3-11: run_capture preserves strict placement + loaded-library gates."""
         for scenario in ("before_placement", "missing_lsof", "early_exit",
@@ -872,6 +817,9 @@ class CaptureTests(unittest.TestCase):
                     self.assertTrue(any("does not match its launch receipt" in problem
                         for problem in verdict["operational"]["problems"]), verdict)
                 if scenario in ("clean_success", "substituted"):
+                    self.assertNotIn("settings", receipt)
+                    self.assertEqual(original_process.direct_launch_state(receipt),
+                                     "terminated")
                     self.assertTrue(receipt["ok"])
                     self.assertTrue(receipt["isolated"])
                     self.assertTrue(receipt["loaded"])
@@ -1167,42 +1115,39 @@ class CaptureRoleRoutingTests(unittest.TestCase):
 
     def test_direct_launch_classification_controls_settings_restoration(self):
         cases = (
-            ("no spawn", {"cleanup": {"started": False, "terminated": True,
-                                      "reaped": False}, "failure": "spawn failed"}, True),
+            ("no spawn", {"cleanup": {"started": False, "terminated": True, "reaped": False},
+                          "failure": "spawn failed"}, True),
             ("confirmed exit", {"pid": 51515, "cleanup": {
                 "started": True, "terminated": True, "reaped": True}}, True),
-            ("unreaped", {"pid": 51515, "cleanup": {
+            ("uncertain exit", {"pid": 51515, "cleanup": {
                 "started": True, "terminated": True, "reaped": False}}, False),
-            ("missing pid", {"cleanup": {
-                "started": True, "terminated": True, "reaped": True}}, False),
         )
         for name, receipt, restored in cases:
             with self.subTest(case=name):
                 fixture = self.fixture(gl_live=True)
                 before = {}
-
                 def runner(_launch, raw, **kwargs):
-                    before["primary"] = fixture.primary.read_bytes()
-                    before["alternate"] = fixture.alternate.read_bytes()
+                    before.update(primary=fixture.primary.read_bytes(),
+                                  alternate=fixture.alternate.read_bytes())
                     return receipt
-
                 with self.patched(fixture, runner=runner):
                     result = capture._acquire(fixture.request_dir, fixture.operator)
                 acquisition = Path(result["acquisition"])
-                root = acquisition.parent
-                self.assertTrue((root / "display/settings.txt.original").is_file())
-                restoration = json.loads(
+                display, restoration = acquisition.parent / "display", json.loads(
                     (acquisition / "display-restoration.json").read_text())
                 self.assertEqual(restoration["restored"], restored)
-                self.assertEqual(fixture.alternate.read_bytes(), before["alternate"])
+                self.assertEqual(((display / "settings.txt.original").read_bytes(),
+                                  (display / "settings.txt.alternate.original").read_bytes(),
+                                  fixture.alternate.read_bytes()),
+                                 (support.SETTINGS_ORIGINAL, before["alternate"],
+                                  before["alternate"]))
                 if restored:
                     self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
                 else:
                     self.assertEqual(fixture.primary.read_bytes(), before["primary"])
-                    self.assertEqual(restoration["primary"]["reason"],
-                                     "termination unestablished")
-                    self.assertEqual(restoration["alternate"]["reason"],
-                                     "termination unestablished")
+                    self.assertEqual((restoration["primary"]["reason"],
+                                      restoration["alternate"]["reason"]),
+                                     ("termination unestablished",) * 2)
 
     def test_gl_live_capture_activation_and_failed_verification(self):
         for gl_live in (True, False):

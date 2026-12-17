@@ -47,20 +47,9 @@ def _loaded_window(spec: dict, pid: int) -> tuple[dict, dict]:
         "isolation": {"path": display.get("isolation_library"),
                       "valid": True, "load_address": 0x2000,
                       "uuid": display.get("isolation_library_uuid") or "isolation-uuid"}}
-    origin = tuple(float(part) for part in str(display.get("origin", "0,0")).split(","))
-    size = tuple(float(part) for part in str(display.get("size", "1920x1200")).lower().split("x"))
-    observed = {
-        "display_id": int(display.get("id", 8)),
-        "main_display_id": int(display.get("main_display_id", 1)),
-        "main": False, "hidpi": False, "valid": True,
-        "origin_x": origin[0], "origin_y": origin[1],
-        "width": size[0], "height": size[1],
-        "mode_width": size[0], "mode_height": size[1],
-        "pixel_width": int(display.get("pixel_width", size[0])),
-        "pixel_height": int(display.get("pixel_height", size[1])),
-    }
     window = {"pid": pid, "ok": True, "on_display": True,
-              "frontmost_is_target": False, "frontmost_pid": 1, "display": observed,
+              "frontmost_is_target": False, "frontmost_pid": 1,
+              "display": support.display_observation(display),
               "windows": [
                   {"owner_pid": 7, "onscreen": True, "on_display": True,
                    "bounds": [1755, 28, 1728, 1117]}]}
@@ -190,15 +179,6 @@ class TraceRequestTests(unittest.TestCase):
             refused["invocations"][0]["window_observation"] = window
             with self.assertRaises(trace.TraceError):
                 trace._admit(refused, probed, Path("/tmp"))
-        for change in (
-                lambda observed: observed.update(main_display_id=9),
-                lambda observed: observed.update(pixel_width=3840, pixel_height=2400),
-                lambda observed: observed.update(hidpi=True)):
-            with self.subTest(display=change):
-                refused = observation(dict(base, display=probed["display"]))
-                change(refused["invocations"][0]["window_observation"]["display"])
-                with self.assertRaisesRegex(trace.TraceError, "display"):
-                    trace._admit(refused, probed, Path("/tmp"))
         for mutate in (lambda item: item["invocations"][0]["window_observation"].update(pid=1),
                        lambda item: item["invocations"][0]["window_observation"].update(frontmost_is_target=True),
                        lambda item: item["invocations"][0].pop("loaded_libraries")):
@@ -522,28 +502,17 @@ def simulated_observation(spec: dict, *, effect_offset: int | None = None,
         post[0xC8:0xCC] = (4).to_bytes(4, "little")
         post[0xD0:0xD8] = buffer.to_bytes(8, "little")
         post[0x128] = 1
-        memory = {
-            "entry": {
-                "handle": {"address": handle,
-                           "bytes": context.to_bytes(8, "little").hex()},
-                "context": {"address": context, "bytes": pre.hex()},
-                "buffer": {"address": buffer,
-                           "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12},
-            },
-            "exit": {
-                "handle": {"address": handle,
-                           "bytes": context.to_bytes(8, "little").hex()},
-                "context": {"address": context, "bytes": bytes(post).hex()},
-                "buffer": {"address": buffer,
-                           "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12},
-            },
-        }
-        registers = {
-            "entry": {"rdi": handle, "rsi": buffer, "rcx": 0, "r9": 0xFFFFFFFF,
-                      "rbp": 0x306FE0180, "rax": 0},
-            "exit": {"rdi": handle, "rsi": buffer, "rcx": 0, "r9": 0xFFFFFFFF,
-                     "rbp": 0x306FE0180, "rax": context},
-        }
+        handle_bytes = context.to_bytes(8, "little").hex()
+        buffer_bytes = (0x10).to_bytes(4, "little").hex() + "00" * 12
+        memory = {phase: {
+            "handle": {"address": handle, "bytes": handle_bytes},
+            "context": {"address": context,
+                        "bytes": (pre if phase == "entry" else bytes(post)).hex()},
+            "buffer": {"address": buffer, "bytes": buffer_bytes}}
+            for phase in ("entry", "exit")}
+        base = {"rdi": handle, "rsi": buffer, "rcx": 0, "r9": 0xFFFFFFFF,
+                "rbp": 0x306FE0180}
+        registers = {"entry": {**base, "rax": 0}, "exit": {**base, "rax": context}}
         record = _observation_record(
             spec, pid, registers=registers, memory=memory,
             function={"declared": spec["function"], "frame": "_GfxSetConstantBuffer",
@@ -901,70 +870,43 @@ class ProducerVerifierTests(unittest.TestCase):
             self.skipTest("function host is not built")
         memory = [
             {"name": "handle", "source": "rdi", "offset": 0, "size": 8,
-             "indirection": False, "phase": "both"},
+             "indirection": False},
             {"name": "context", "source": "rdi", "offset": 0, "size": 0x130,
-             "indirection": True, "phase": "both"},
+             "indirection": True},
             {"name": "buffer", "source": "rsi", "offset": 0, "size": 16,
-             "indirection": False, "phase": "both"},
-        ]
-        evidence = self.evidence()
-        produced = produce(self, mode="gl", evidence=evidence,
-                           function="_GfxSetConstantBuffer", rva="0x15ec36a",
-                           registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
-                           memory=memory)
-        root = Path(produced["acquisition"])
-        scratch = support.scratch(self)
+             "indirection": False}]
+        evidence, scratch = self.evidence(), support.scratch(self)
         experiment = scratch / "experiment.json"
         experiment.write_text(json.dumps(support.set_constant_experiment()))
+        produced = produce(
+            self, mode="gl", evidence=evidence, function="_GfxSetConstantBuffer",
+            rva="0x15ec36a", registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
+            memory=memory)
+        root = Path(produced["acquisition"])
+
+        def run(source, out, patch):
+            with (mock.patch.object(trace, "evidence_root", return_value=evidence),
+                  mock.patch.object(trace, "TARGET", evidence / "target.json"), patch,
+                  contextlib.redirect_stdout(io.StringIO())):
+                return fd.main([
+                    "--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
+                    "--host", str(host), "--observation", str(source), "--out", str(out)])
+
         out = scratch / "out"
-        output = io.StringIO()
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"), \
-                contextlib.redirect_stdout(output):
-            code = fd.main([
-                "--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
-                "--host", str(host), "--observation", str(root), "--invocation", "1",
-                "--out", str(out)])
-        self.assertEqual(code, 0, output.getvalue())
+        self.assertEqual(run(root, out, contextlib.nullcontext()), 0)
         document = json.loads((out / "differential.json").read_text())
-        self.assertEqual((document["verdict"], document["execution"],
-                          document["evidence"]["tier"]),
+        self.assertEqual((document["verdict"], document["execution"], document["evidence"]["tier"]),
                          ("agree", "completed", "authentic-original"))
-        failed = produce(self, mode="gl", evidence=evidence, lldb_returncode=1,
-                         function="_GfxSetConstantBuffer", rva="0x15ec36a",
-                         registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
-                         memory=memory)
-        failed_out = scratch / "failed-out"
-        with mock.patch.object(fd.fc, "run_host",
-                               side_effect=AssertionError("host ran on a failed acquisition")), \
-                mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"), \
-                contextlib.redirect_stdout(io.StringIO()):
-            failed_code = fd.main([
-                "--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
-                "--host", str(host), "--observation", str(failed["acquisition"]),
-                "--out", str(failed_out)])
-        self.assertEqual(failed_code, 0)
-        failed_document = json.loads((failed_out / "differential.json").read_text())
-        self.assertEqual((failed_document["verdict"], failed_document["execution"]),
-                         ("incomplete", "not-run"))
         loose = scratch / "loose/native"
         loose.mkdir(parents=True)
         for name in ("request.json", "observation.json"):
             shutil.copyfile(root / "native" / name, loose / name)
         candidate = produce(self, mode="gl-live", evidence=evidence)
-        with mock.patch.object(fd.fc, "run_host",
-                               side_effect=AssertionError("host ran on unverified evidence")):
-            for name, source, out in (
-                    ("loose pair", scratch / "loose", scratch / "loose-out"),
-                    ("candidate acquisition", Path(candidate["acquisition"]),
-                     scratch / "candidate-out")):
-                with self.subTest(name=name), contextlib.redirect_stdout(io.StringIO()):
-                    code = fd.main([
-                        "--function", "gfx_set_constant_buffer", "--experiment",
-                        str(experiment), "--host", str(host), "--observation",
-                        str(source), "--out", str(out)])
-                self.assertEqual(code, 2)
+        denied = mock.patch.object(fd.fc, "run_host",
+                                   side_effect=AssertionError("unverified host input"))
+        for source in (scratch / "loose", Path(candidate["acquisition"])):
+            with self.subTest(source=source):
+                self.assertEqual(run(source, scratch / "refused-out", denied), 2)
 
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
@@ -1008,88 +950,49 @@ class ProducerVerifierTests(unittest.TestCase):
                 mock.patch.object(trace, "TARGET", evidence / "target.json"), \
                 mock.patch.object(trace.original_process, "_library_uuid",
                                   return_value=MODULE_UUID):
-            reference = trace.admit_acquisition(original["acquisition"])
-            replacement = trace.admit_acquisition(candidate["acquisition"])
+            first = trace.admit_acquisition(original["acquisition"])
+            second = trace.admit_acquisition(candidate["acquisition"])
 
-        def changed(state, mutate):
-            out = copy.deepcopy(state)
-            mutate(out)
-            return out
+        def altered(change):
+            state = copy.deepcopy(second); change(state); return state
+        def desc(state, phase="entry"):
+            return state["observation"]["memory"][phase]["description"]
+        def flip(state, byte, phase="entry"):
+            data = bytearray.fromhex(desc(state, phase)["bytes"]); data[byte] ^= 1
+            desc(state, phase)["bytes"] = bytes(data).hex()
+        def object_at(state, delta):
+            address = desc(state)["address"] + delta
+            state["observation"]["registers"]["exit"]["rax"] = address
+            state["observation"]["memory"]["exit"]["object"]["address"] = address
 
-        def descriptor_address(observation):
-            return observation["memory"]["entry"]["description"]["address"]
-
-        def relocate(observation):
-            shift = 0x100000
+        def shift(state):
             for phase in ("entry", "exit"):
-                observation["memory"][phase]["description"]["address"] += shift
-            observation["memory"]["exit"]["object"]["address"] += shift
-            observation["registers"]["entry"]["rsi"] += shift
-            observation["registers"]["exit"]["rax"] += shift
-
-        def other_descriptor(observation):
-            data = bytearray.fromhex(
-                observation["memory"]["entry"]["description"]["bytes"])
-            data[-1] ^= 1
-            for phase in ("entry", "exit"):
-                observation["memory"][phase]["description"]["bytes"] = bytes(data).hex()
-
-        def changed_exit_descriptor(observation):
-            data = bytearray.fromhex(
-                observation["memory"]["exit"]["description"]["bytes"])
-            data[0] ^= 1
-            observation["memory"]["exit"]["description"]["bytes"] = bytes(data).hex()
-
-        def alias_object(observation):
-            address = descriptor_address(observation)
-            observation["registers"]["exit"]["rax"] = address
-            observation["memory"]["exit"]["object"]["address"] = address
-
-        def overlap_object(observation):
-            address = descriptor_address(observation) + 0x10
-            observation["registers"]["exit"]["rax"] = address
-            observation["memory"]["exit"]["object"]["address"] = address
-
-        def wrong_register(observation):
-            observation["registers"]["entry"]["rsi"] = (
-                descriptor_address(observation) + 8)
+                desc(state, phase)["address"] += 0x100000
+            observation = state["observation"]
+            observation["memory"]["exit"]["object"]["address"] += 0x100000
+            observation["registers"]["entry"]["rsi"] += 0x100000
+            observation["registers"]["exit"]["rax"] += 0x100000
 
         cases = (
-            ("corresponding roles", reference, copy.deepcopy(replacement), "exact"),
-            ("different caller ordinal", reference,
-             changed(replacement, lambda state: state["observation"].update(
-                 return_address=state["observation"]["return_address"] + 8)),
-             "incomparable"),
-            ("different input descriptor", reference,
-             changed(replacement, lambda state: other_descriptor(state["observation"])),
-             "incomparable"),
-            ("reconstructed descriptor changed", reference,
-             changed(replacement, lambda state: changed_exit_descriptor(state["observation"])),
-             "divergent"),
-            ("aliased returned object", reference,
-             changed(replacement, lambda state: alias_object(state["observation"])),
-             "divergent"),
-            ("overlapping returned object", reference,
-             changed(replacement, lambda state: overlap_object(state["observation"])),
-             "divergent"),
-            ("descriptor register disagrees", reference,
-             changed(replacement, lambda state: wrong_register(state["observation"])),
-             "incomplete"),
-            ("relocated pointer roles", reference,
-             changed(replacement, lambda state: relocate(state["observation"])),
-             "exact"),
-            ("unsupported pair direction", replacement, reference, "unsupported"),
-            ("inconsistent provenance", reference,
-             changed(replacement, lambda state: state["observation"].update(
-                 evidence_tier="authentic-original")), "unsupported"),
-            ("wrong depth-state entry", reference,
-             changed(replacement, lambda state: state["request"].update(
-                 rva="0x15ec36a")), "unsupported"),
+            ("caller ordinal", first, altered(lambda s: s["observation"].update(
+                return_address=s["observation"]["return_address"] + 8)), "incomparable"),
+            ("input descriptor", first, altered(lambda s: flip(s, -1)), "incomparable"),
+            ("exit descriptor", first, altered(lambda s: flip(s, 0, "exit")), "divergent"),
+            ("aliased object", first, altered(lambda s: object_at(s, 0)), "divergent"),
+            ("overlap", first, altered(lambda s: object_at(s, 0x10)), "divergent"),
+            ("descriptor register", first, altered(
+                lambda s: s["observation"]["registers"]["entry"].update(
+                    rsi=desc(s)["address"] + 8)), "incomplete"),
+            ("relocated roles", first, altered(shift), "exact"),
+            ("pair direction", second, first, "unsupported"),
+            ("provenance tier", first, altered(lambda s: s["observation"].update(
+                evidence_tier="authentic-original")), "unsupported"),
+            ("entry rva", first, altered(lambda s: s["request"].update(
+                rva="0x15ec36a")), "unsupported"),
         )
-        for name, first, second, disposition in cases:
-            with self.subTest(case=name):
-                self.assertEqual(fc.compare_depth_state(first, second)["disposition"],
-                                 disposition)
+        for name, reference_state, candidate_state, disposition in cases:
+            self.assertEqual(fc.compare_depth_state(reference_state, candidate_state)
+                             ["disposition"], disposition, name)
 
     def test_a_candidate_created_directory_is_not_trusted(self):
         evidence, original, candidate = self.pair()

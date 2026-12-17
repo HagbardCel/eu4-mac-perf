@@ -255,32 +255,28 @@ def _pos_int(value) -> int | None:
 def verify_display_observation(observed: object, display: dict) -> None:
     """Require every sample to preserve the qualified display's primary and mode."""
     try:
-        expected_id = int(display["id"])
-        expected_main = int(display["main_display_id"])
-        expected_pixel = (int(display["pixel_width"]), int(display["pixel_height"]))
-        origin = tuple(float(part) for part in str(display["origin"]).split(","))
-        size = tuple(float(part) for part in str(display["size"]).lower().split("x"))
+        exact = (int(display["id"]), int(display["main_display_id"]),
+                 int(display["pixel_width"]), int(display["pixel_height"]))
+        origin = [float(part) for part in str(display["origin"]).split(",")]
+        size = [float(part) for part in str(display["size"]).lower().split("x")]
         if len(origin) != 2 or len(size) != 2 or min(origin + size) < 0:
             raise ValueError
     except (KeyError, TypeError, ValueError):
         raise LaunchError("the window probe has no qualified display expectation") from None
     if not isinstance(observed, dict):
         raise LaunchError("the window probe has no display observation")
-    if (observed.get("display_id") != expected_id
-            or observed.get("main_display_id") != expected_main
-            or observed.get("main") is not False
-            or observed.get("hidpi") is not False
-            or observed.get("valid") is not True
-            or type(observed.get("pixel_width")) is not int
-            or type(observed.get("pixel_height")) is not int
-            or (observed["pixel_width"], observed["pixel_height"]) != expected_pixel):
+    actual = tuple(observed.get(key) for key in (
+        "display_id", "main_display_id", "pixel_width", "pixel_height"))
+    if (any(type(value) is not int for value in actual) or actual != exact
+            or any(observed.get(key) is not value for key, value in (
+                ("main", False), ("hidpi", False), ("valid", True)))):
         raise LaunchError("the window probe display continuity changed")
     for key, expected in (("origin_x", origin[0]), ("origin_y", origin[1]),
                           ("width", size[0]), ("height", size[1]),
                           ("mode_width", size[0]), ("mode_height", size[1])):
-        value = observed.get(key)
-        if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or abs(value - expected) > 0.5):
+        actual = observed.get(key)
+        if (isinstance(actual, bool) or not isinstance(actual, (int, float))
+                or abs(actual - expected) > 0.5):
             raise LaunchError("the window probe display continuity changed")
 
 def _probe_placement(sample: dict, pid: int | None, placed: bool,
@@ -408,18 +404,15 @@ def verify_launch_receipt(launch: dict, request: dict, request_sha256: str,
 
 def direct_launch_state(receipt: dict | None) -> str:
     """Classify the direct child from its own explicit receipt facts."""
-    if not isinstance(receipt, dict):
-        return "uncertain"
-    cleanup = receipt.get("cleanup")
+    cleanup = receipt.get("cleanup") if isinstance(receipt, dict) else None
     if not isinstance(cleanup, dict):
         return "uncertain"
-    started = cleanup.get("started")
-    pid = _pos_int(receipt.get("pid"))
+    started, pid = cleanup.get("started"), _pos_int(receipt.get("pid"))
     if started is False:
         return "uncertain" if pid is not None else "not_started"
-    if started is True and pid is not None:
-        if cleanup.get("terminated") is True and cleanup.get("reaped") is True:
-            return "terminated"
+    if (started is True and pid is not None and cleanup.get("terminated") is True
+            and cleanup.get("reaped") is True):
+        return "terminated"
     return "uncertain"
 
 

@@ -93,11 +93,10 @@ int main(int argc, char **argv) {
         int pid = -1;
         double wx = 0, wy = 0, ww = 0, wh = 0;
         double dx = 0, dy = 0, dw = 0, dh = 0;
-        CGDirectDisplayID display_id = kCGNullDirectDisplay;
-        CGDirectDisplayID main_display_id = kCGNullDirectDisplay;
+        CGDirectDisplayID display_id = kCGNullDirectDisplay, main_display_id = kCGNullDirectDisplay;
         long expected_pixel_width = -1, expected_pixel_height = -1;
-        BOOL have_window = NO, have_display = NO, have_origin = NO, have_size = NO;
-        BOOL have_main = NO, have_pixel = NO;
+        BOOL have_window = NO, have_display = NO, have_origin = NO, have_size = NO,
+             have_main = NO, have_pixel = NO;
         for (int index = 1; index < argc; index++) {
             if (strcmp(argv[index], "--pid") == 0 && index + 1 < argc) {
                 pid = atoi(argv[++index]);
@@ -143,15 +142,13 @@ int main(int argc, char **argv) {
         BOOL primary_ok = !have_main ||
             (CGMainDisplayID() == main_display_id &&
              CGDisplayIsMain(main_display_id) != 0);
-        BOOL mode_ok = YES;
-        if (have_pixel || expected_pixel_width >= 0 || expected_pixel_height >= 0) {
-            mode_ok = have_pixel &&
-                [observed_display[@"hidpi"] boolValue] == NO &&
-                [observed_display[@"pixel_width"] longValue] == expected_pixel_width &&
-                [observed_display[@"pixel_height"] longValue] == expected_pixel_height &&
-                fabs([observed_display[@"mode_width"] doubleValue] - dw) < 0.5 &&
-                fabs([observed_display[@"mode_height"] doubleValue] - dh) < 0.5;
-        }
+        BOOL mode_ok = have_pixel
+            ? (![observed_display[@"hidpi"] boolValue] &&
+               [observed_display[@"pixel_width"] longValue] == expected_pixel_width &&
+               [observed_display[@"pixel_height"] longValue] == expected_pixel_height &&
+               fabs([observed_display[@"mode_width"] doubleValue] - dw) < 0.5 &&
+               fabs([observed_display[@"mode_height"] doubleValue] - dh) < 0.5)
+            : expected_pixel_width < 0 && expected_pixel_height < 0;
         BOOL continuity = primary_ok && mode_ok && valid_display && display_matches;
         [observed_display addEntriesFromDictionary:@{
             @"origin": @[@(actual.origin.x), @(actual.origin.y)],
@@ -160,8 +157,6 @@ int main(int argc, char **argv) {
             @"declared_size": @[@(dw), @(dh)],
             @"valid": @(valid_display),
             @"matches": @(display_matches),
-            @"primary_ok": @(primary_ok),
-            @"mode_ok": @(mode_ok),
         }];
         NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
             kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,

@@ -15,9 +15,14 @@ const PYTHON = process.env.EU4_DSH_PYTHON ?? '/usr/bin/python3'
 const VALIDATOR = '/validator'
 const COMMIT = 'a'.repeat(40), SETTLED = 'b'.repeat(40)
 const tick = () => new Promise(resolve => setImmediate(resolve))
+const deferred = () => {
+  let resolve
+  const promise = new Promise(done => { resolve = done })
+  return { promise, resolve }
+}
 const binding = path => ({ path, root: '/candidate/.build', workspace: '/candidate' })
 const captureFixture = (files = { exe: ['/original', 'exe-sha'] }, candidate) => ({
-  procedure: '/procedure', deadline: 100, limit: 120, workspace: '/candidate',
+  deadline: 100, limit: 120, workspace: '/candidate',
   files, ...(candidate ? { candidate } : {}) })
 
 function write(root, relative, value) {
@@ -1049,8 +1054,8 @@ test('native persistence failure closes admission and preserves an earlier termi
       assert.equal((await freshFlow.admit(1)).kind, 'enter')
       if (failure) fresh.setNativeFlushFailure(new Error('native storage failed'))
       freshFlow.end(1)
-      let release
-      fresh.setNativeFlushGate(new Promise(resolve => { release = resolve }))
+      const gate = deferred()
+      fresh.setNativeFlushGate(gate.promise)
       const initiated = external
         ? fresh.sessions.flush(freshFlow.agent.session).catch(() => {})
         : fresh.handlers.get('agent/status')({ agent: freshFlow.agent, status: 'idle' })
@@ -1061,7 +1066,7 @@ test('native persistence failure closes admission and preserves an earlier termi
         next.then(result => result.kind, () => 'rejected'),
         tick().then(() => 'pending')])
       assert.equal(state, 'pending')
-      release()
+      gate.resolve()
       await initiated
       assert.equal((await next).kind, failure ? 'reject' : 'enter')
       if (failure) {
@@ -1085,39 +1090,36 @@ test('native persistence failure closes admission and preserves an earlier termi
 
   const claiming = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
   const claimFlow = flowFor(claiming)
-  let releaseNext, enteredNext
-  const nextGate = new Promise(resolve => { releaseNext = resolve })
-  const entered = new Promise(resolve => { enteredNext = resolve })
+  const nextGate = deferred(), entered = deferred()
   const claimRun = claimFlow.admit(1, async () => {
-    enteredNext()
-    await nextGate
+    entered.resolve()
+    await nextGate.promise
     return { kind: 'enter' }
   })
-  await entered
+  await entered.promise
   claiming.setNativeFlushFailure(new Error('claimant storage failed'))
   await assert.rejects(claiming.sessions.flush(claimFlow.agent.session), /claimant storage failed/)
   assert.equal(JSON.parse(fs.readFileSync(claiming.recordPath, 'utf8')).disposition, 'persistence-failed')
   assert.ok(fs.existsSync(claiming.stopPath))
   assert.equal(claiming.disarmed(), 1)
-  releaseNext()
+  nextGate.resolve()
   assert.equal((await claimRun).kind, 'reject')
 
   const downstream = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
   const downstreamFlow = flowFor(downstream)
-  let releasePersistence, startedDownstream
-  downstream.setNativeFlushGate(new Promise(resolve => { releasePersistence = resolve }))
-  const downstreamStarted = new Promise(resolve => { startedDownstream = resolve })
+  const flushGate = deferred(), downstreamStarted = deferred()
+  downstream.setNativeFlushGate(flushGate.promise)
   const downstreamRun = downstreamFlow.admit(1, async () => {
     const flushing = downstream.sessions.flush(downstreamFlow.agent.session)
     flushing.catch(() => {})
-    startedDownstream()
+    downstreamStarted.resolve()
     return { kind: 'enter' }
   })
-  await downstreamStarted
+  await downstreamStarted.promise
   assert.equal(await Promise.race([
     downstreamRun.then(result => result.kind),
     tick().then(() => 'pending')]), 'pending')
-  releasePersistence()
+  flushGate.resolve()
   assert.equal((await downstreamRun).kind, 'enter')
 
   const external = sessionHarness(t)
@@ -1129,16 +1131,15 @@ test('native persistence failure closes admission and preserves an earlier termi
   assert.equal(await external.api.open(), false)
   external.setNativeFlushFailure(null)
   externalFlow.end(1)
-  const first = external.sessions.flush(externalFlow.agent.session)
-  const second = external.sessions.flush(externalFlow.agent.session)
-  await Promise.all([first, second])
+  await Promise.all([external.sessions.flush(externalFlow.agent.session),
+    external.sessions.flush(externalFlow.agent.session)])
   const externalLaunch = () => JSON.parse(fs.readFileSync(external.recordPath, 'utf8'))
   const settled = git(external.workspace, 'rev-parse', 'HEAD')
   assert.equal(git(external.workspace, 'rev-parse', 'HEAD^'), external.head)
   assert.notEqual(settled, external.head)
-  assert.equal(git(external.workspace, 'status', '--porcelain'), '')
-  assert.equal(fs.readFileSync(path.join(external.workspace, 'renderer/recovered.c'), 'utf8'),
-    'int recovered;')
+  assert.deepEqual([git(external.workspace, 'status', '--porcelain'),
+    fs.readFileSync(path.join(external.workspace, 'renderer/recovered.c'), 'utf8')],
+  ['', 'int recovered;'])
   assert.deepEqual([externalLaunch().settled, externalLaunch().disposition], [settled, 'persistence-failed'])
   assert.equal((await externalFlow.admit(2)).kind, 'reject')
 })
