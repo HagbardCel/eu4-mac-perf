@@ -1039,7 +1039,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                    for name, path in (("exe", exe), ("lib", lib))}
         operator, _target, primary, alternate, _display, _lease, mocks = (
             support.operator_fixture(root, records["exe"], records["lib"]))
-        prepared = {"display": {
+        prepared = {"executable": str(exe), "display": {
             f"{role}_sha256": records["lib"]["sha256"] for role in
             ("placement_library", "isolation_library", "window_probe")}}
         return root, operator, primary, alternate, mocks, prepared

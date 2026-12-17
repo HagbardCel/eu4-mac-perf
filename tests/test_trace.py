@@ -1178,11 +1178,18 @@ class ProducerVerifierTests(unittest.TestCase):
                       " ".join(result["operational"]["problems"]))
 
     def test_settings_failure_after_replacement_restores_or_retains_recovery(self):
-        evidence = self.evidence()
-        with support.settings_readback_failure() as failed:
-            with self.assertRaisesRegex(trace.TraceError, "readback failed"):
-                produce(self, mode="gl", evidence=evidence)
-        self.assertEqual(failed["path"].read_bytes(), support.SETTINGS_ORIGINAL)
+        change = lambda text: text.replace(b"language=english", b"language=german")
+        for edit in (None, change):
+            with self.subTest(changed=edit is not None):
+                with support.settings_readback_failure(edit) as failed:
+                    with self.assertRaisesRegex(trace.TraceError, "readback failed"):
+                        produce(self, mode="gl", evidence=self.evidence())
+                restored = failed["path"].read_bytes()
+                self.assertIn(b"fullScreen=yes", restored)
+                if edit is None:
+                    self.assertEqual(restored, support.SETTINGS_ORIGINAL)
+                else:
+                    self.assertIn(b"language=german", restored)
 
     def test_envelope_owner_controls_lldb_settings_restoration(self):
         for case in ("conflict", "cancelled"):

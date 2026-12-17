@@ -695,7 +695,7 @@ def cancel_on_return(function):
 
 
 @contextmanager
-def settings_readback_failure():
+def settings_readback_failure(change=None):
     """Raise once immediately after the primary settings replacement is written."""
     from unittest import mock
     from tools import live_session
@@ -707,6 +707,8 @@ def settings_readback_failure():
         real_write(path, payload, **options)
         if state["path"] is None and Path(path).name == "settings.txt":
             state["path"] = Path(path)
+            if change is not None:
+                path.write_bytes(change(path.read_bytes()))
             raise OSError("readback failed")
 
     with mock.patch.object(live_session, "_atomic_write", side_effect=fault):

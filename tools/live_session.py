@@ -37,6 +37,10 @@ class SessionError(RuntimeError):
     """The bounded launch conditions are not established."""
 
 
+class _SettingsChanged(SessionError):
+    """The expected settings bytes changed before replacement occurred."""
+
+
 def restoration_ok(document: object) -> bool:
     """Whether one restoration document records successful primary and alternate restore."""
     return (isinstance(document, dict) and document.get("restored") is True and all(
@@ -301,7 +305,7 @@ def _atomic_write(path: Path, payload: bytes, *, expected=_UNCHECKED) -> None:
             except FileNotFoundError:
                 current = None
             if current != expected:
-                raise SessionError("settings_changed: source changed before replacement")
+                raise _SettingsChanged("settings_changed: source changed before replacement")
         os.replace(temporary, path)
     except BaseException:
         try:
@@ -449,17 +453,15 @@ def prepare_windowed_settings(user_data: Path | str, *, run_dir: Path | str,
     if changed:
         try:
             _atomic_write(path, rewritten, expected=original)
-        except BaseException:
+        except _SettingsChanged:
             if state is not None:
-                try:
-                    replaced = path.read_bytes() == rewritten
-                except OSError:
-                    replaced = True
-                if replaced:
-                    record["written"] = True
-                else:
-                    state["settings_owned"] = False
-                    state.pop("settings", None)
+                state["settings_owned"] = False
+                state.pop("settings", None)
+            raise
+        except BaseException:
+            # The replacement boundary may have been crossed before this error.
+            # Retain recovery ownership until conflict-aware restoration decides.
+            record["written"] = True
             raise
         record["written"] = True
         try:
@@ -521,10 +523,8 @@ def restore_settings(record: dict) -> dict:
                     "original_sha256": sha256_bytes(original)}
         if current_values != wanted:
             return _conflict(record, path, backup, original, current)
-        expected = (original if sha256_bytes(current) == record.get("prepared_sha256")
-                    else _replace_graphics_fields(
-                        lines, fields, original_values).encode("utf-8",
-                                                               errors="surrogateescape"))
+        expected = _replace_graphics_fields(
+            lines, fields, original_values).encode("utf-8", errors="surrogateescape")
     try:
         _atomic_write(path, expected, expected=current)
         actual = path.read_bytes()
@@ -581,37 +581,38 @@ def _snapshot_alternate(path: Path, run_dir: Path | str) -> dict:
             "absence_marker": str(marker), "original_sha256": None}
 
 
+def _alternate_original(snapshot: dict) -> bytes | None:
+    if not snapshot.get("existed"):
+        if not Path(snapshot["absence_marker"]).is_file():
+            raise SessionError("the alternate settings absence record is missing")
+        return None
+    original = Path(snapshot["backup"]).read_bytes()
+    if sha256_bytes(original) != snapshot.get("original_sha256"):
+        raise SessionError("the alternate settings backup is corrupt")
+    return original
+
+
 def _restore_alternate(snapshot: dict) -> dict:
     try:
-        if snapshot.get("existed"):
-            original = Path(snapshot["backup"]).read_bytes()
-            if sha256_bytes(original) != snapshot.get("original_sha256"):
-                return {**snapshot, "restored": False,
-                        "blocked": "the alternate settings backup is corrupt"}
-        else:
-            if not Path(snapshot["absence_marker"]).is_file():
-                return {**snapshot, "restored": False,
-                        "blocked": "the alternate settings absence record is missing"}
-            original = None
+        original = _alternate_original(snapshot)
         return {**snapshot, **_restore_exact(Path(snapshot["path"]), original)}
-    except OSError as error:
-        return {**snapshot, "restored": False,
-                "blocked": f"the alternate settings restoration failed: {error}"}
+    except (OSError, SessionError) as error:
+        return {**snapshot, "restored": False, "blocked": str(error)}
 
 
 def _alternate_not_started(snapshot: dict) -> dict:
     path = Path(snapshot["path"])
-    if snapshot.get("existed"):
-        original = Path(snapshot["backup"]).read_bytes()
-        if sha256_bytes(original) != snapshot.get("original_sha256"):
-            return {**snapshot, "restored": False,
-                    "blocked": "the alternate settings backup is corrupt"}
-        current = path.read_bytes() if path.is_file() else None
-        if current == original:
+    try:
+        original = _alternate_original(snapshot)
+        if original is None:
+            if path.exists():
+                return {**snapshot, "restored": False, "conflict": True,
+                        "reason": "concurrent_change"}
             return {**snapshot, "restored": True, "reason": "not_started"}
-        return {**snapshot, "restored": False, "conflict": True,
-                "reason": "concurrent_change"}
-    if not path.exists():
+        current = path.read_bytes() if path.is_file() else None
+    except (OSError, SessionError) as error:
+        return {**snapshot, "restored": False, "blocked": str(error)}
+    if current == original:
         return {**snapshot, "restored": True, "reason": "not_started"}
     return {**snapshot, "restored": False, "conflict": True,
             "reason": "concurrent_change"}
@@ -654,7 +655,6 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
                                  ("isolation_library", "isolate"),
                                  ("window_probe", "window_probe"))):
             raise SessionError("the display launch identities differ from the operator binding")
-        check_manual_game(paths["exe"])
         if cancelled() or close_to(deadline, limit, 15):
             raise SessionError("the bounded session closed before settings preparation")
         session.update(lease_fds=(lease_fd, live_fd), launch_request=launch_request)
@@ -668,7 +668,10 @@ def settings(session: dict, *, cancelled=lambda: False):
     alternate = original_process.DEFAULT_SETTINGS
     user_data = alternate.parent.with_name("Europa Universalis IV")
     if cancelled():
-        raise SessionError("the bounded session was cancelled before settings")
+        raise SessionError("the bounded session closed before settings")
+    check_manual_game(session["launch_request"]["executable"])
+    if cancelled():
+        raise SessionError("the bounded session closed before settings")
     alternate_snapshot = _snapshot_alternate(alternate, root)
     session["launch_state"] = "not_started"
     try:
