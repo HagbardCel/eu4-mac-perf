@@ -256,6 +256,7 @@ test('scientific tools route to their execution roots with confinement', async t
   const p = value => path.join(routing.workspace, value)
   const lastArgv = () => routing.spawned.at(-1).argv.slice(6)
   fs.writeFileSync(p('in'), '{}')
+  fs.mkdirSync(path.join(routing.evidence, 'research', 'trace-acquisition'), { recursive: true })
   fs.symlinkSync(routing.evidence, p('external'))
   fs.symlinkSync(p('missing'), p('dangling'))
   for (const [name, args, module, cwd, expected] of [
@@ -273,9 +274,12 @@ test('scientific tools route to their execution roots with confinement', async t
     ['eu4_translate', { input: 'in', out: '.build/translated' }, 'tools.shader_translate',
       routing.workspace, ['--input', p('in'), '--out', p('.build/translated')]],
     ['eu4_function_compare', { function: 'gfx_set_constant_buffer', experiment: 'in',
-      observation: 'in', host: '.build/host', out: '.build/diff' }, 'tools.function_differential',
-      routing.workspace, ['--function', 'gfx_set_constant_buffer', '--experiment', p('in'),
-        '--out', p('.build/diff'), '--observation', p('in'), '--host', p('.build/host')]],
+      observation: 'evidence:trace-acquisition', host: '.build/host', out: '.build/diff' },
+      'tools.function_differential', routing.workspace,
+      ['--function', 'gfx_set_constant_buffer', '--experiment', p('in'),
+        '--out', p('.build/diff'),
+        '--observation', path.join(routing.evidence, 'research', 'trace-acquisition'),
+        '--host', p('.build/host')]],
   ]) {
     await routing.execute(name, args)
     const spawn = routing.spawned.at(-1)
@@ -300,6 +304,13 @@ test('scientific tools route to their execution roots with confinement', async t
     assert.deepEqual(spawn.argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', module])
     assert.deepEqual(spawn.argv.slice(6), expected)
   }
+  await assert.rejects(routing.execute('eu4_function_compare', {
+    function: 'gfx_set_constant_buffer', experiment: 'in', observation: 'in', out: '.build/diff',
+  }), /retained acquisition/)
+  await assert.rejects(routing.execute('eu4_function_compare', {
+    function: 'gfx_set_constant_buffer', experiment: 'in',
+    observation: 'evidence:../outside', out: '.build/diff',
+  }), /admitted diagnostic reference/)
   await routing.execute('eu4_replay', { backend: 'gl', input: 'evidence:workload',
     out: '.build/evidence-replay' })
   assert.deepEqual(lastArgv(), ['--backend', 'gl', '--input',
@@ -1011,11 +1022,23 @@ test('native persistence failure closes admission and preserves an earlier termi
   const external = sessionHarness(t)
   const externalFlow = flowFor(external)
   assert.equal((await externalFlow.admit(1)).kind, 'enter')
+  write(external.workspace, 'renderer/recovered.c', 'int recovered;')
   external.setNativeFlushFailure(new Error('native storage offline'))
   await assert.rejects(external.sessions.flush(externalFlow.agent.session), /native storage offline/)
   assert.equal(await external.api.open(), false)
   external.setNativeFlushFailure(null)
   externalFlow.end(1)
+  const first = external.sessions.flush(externalFlow.agent.session)
+  const second = external.sessions.flush(externalFlow.agent.session)
+  await Promise.all([first, second])
+  const externalLaunch = () => JSON.parse(fs.readFileSync(external.recordPath, 'utf8'))
+  const settled = git(external.workspace, 'rev-parse', 'HEAD')
+  assert.equal(git(external.workspace, 'rev-parse', 'HEAD^'), external.head)
+  assert.notEqual(settled, external.head)
+  assert.equal(git(external.workspace, 'status', '--porcelain'), '')
+  assert.equal(fs.readFileSync(path.join(external.workspace, 'renderer/recovered.c'), 'utf8'),
+    'int recovered;')
+  assert.deepEqual([externalLaunch().settled, externalLaunch().disposition], [settled, 'persistence-failed'])
   assert.equal((await externalFlow.admit(2)).kind, 'reject')
 })
 

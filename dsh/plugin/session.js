@@ -180,6 +180,7 @@ export function createSession(ctx, config) {
   let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
     ? new Error('the EU4 session requires a bound initial commit and deadline') : undefined
+  let persistenceFailure
 
   const timeExpired = () => performance.now() >= expires || Date.now() >= Number(deadline) * 1000
   const expired = () => stopped || timeExpired()
@@ -278,9 +279,9 @@ export function createSession(ctx, config) {
   }
 
   function flushFailure(error) {
-    if (failure) return
+    if (failure || persistenceFailure) return
     ctx.logger.error(error)
-    failure = error
+    persistenceFailure = error
     void stop(wrapup, 'persistence-failed').catch(error => ctx.logger.error(error))
   }
 
@@ -316,6 +317,7 @@ export function createSession(ctx, config) {
 
   async function qualificationTarget() {
     if (failure) throw failure
+    if (persistenceFailure) throw persistenceFailure
     if (expired()) throw new Error('the bounded scientific session has closed admission')
     await assertCandidateIdentity(config, lastSettled).catch(() => { throw new Error('qualification requires the last settled checkpoint; finish the round first') })
     if ((await status(workspace)).length) throw new Error('qualification requires a clean candidate worktree; finish the round first')

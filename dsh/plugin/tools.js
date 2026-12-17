@@ -66,6 +66,12 @@ function source(value, name, config, kind = 'file') {
   }
   return path
 }
+function retained(value, name, config) {
+  if (typeof value !== 'string' || !value.startsWith('evidence:')) {
+    throw new Error(`${name} must name a retained acquisition under evidence:research/`)
+  }
+  return source(value, name, config, 'directory')
+}
 /** Reject symlinks and entries resolving outside the admitted diagnostic class. */
 function verifyEvidenceTree(root, base, refused) {
   const pending = [root]
@@ -190,7 +196,9 @@ const DEFINITIONS = [
     parameters: {
       function: { type: 'string', required: true },
       experiment: { type: 'string', required: true },
-      observation: { type: 'string', required: true },
+      observation: { type: 'string', required: true,
+        description: 'Retained trace acquisition under evidence:research/<id>, mode gl '
+          + '(for example evidence:dsh-trace-yx6oh_le).' },
       invocation: { type: 'integer' },
       host: { type: 'string' },
       out: { type: 'string', required: true },
@@ -200,7 +208,7 @@ const DEFINITIONS = [
       const argv = ['--function', required(args.function, 'function'),
         '--experiment', candidate(args.experiment, 'experiment', config),
         '--out', candidate(args.out, 'out', config),
-        '--observation', candidate(required(args.observation, 'observation'), 'observation', config)]
+        '--observation', retained(required(args.observation, 'observation'), 'observation', config)]
       if (args.host !== undefined) argv.push('--host', candidate(args.host, 'host', config))
       return optional(argv, '--invocation', args.invocation)
     },
@@ -218,17 +226,9 @@ const DEFINITIONS = [
       out: { type: 'string', required: true },
     },
     module: 'validation.function_compare',
-    argv: (args, config) => {
-      const retained = (value, name) => {
-        if (typeof value !== 'string' || !value.startsWith('evidence:')) {
-          throw new Error(`${name} must name a retained acquisition under evidence:research/`)
-        }
-        return source(value, name, config, 'directory')
-      }
-      return ['--reference', retained(args.reference, 'reference'),
-        '--candidate', retained(args.candidate, 'candidate'),
-        '--out', candidate(args.out, 'out', config)]
-    },
+    argv: (args, config) => ['--reference', retained(args.reference, 'reference', config),
+      '--candidate', retained(args.candidate, 'candidate', config),
+      '--out', candidate(args.out, 'out', config)],
   },
   {
     name: 'eu4_capture',

@@ -50,8 +50,9 @@ def _original_scope(experiment: dict, observation: dict) -> dict:
     if observation.get("status") in ("observed", "captured"):
         frame = observation.get("function") or {}
         # The LLDB frame symbol omits the Mach-O leading underscore.
-        if (not isinstance(frame.get("frame"), str)
-                or frame["frame"].lstrip("_") != original["name"].lstrip("_")):
+        shown = frame.get("frame") if isinstance(frame.get("frame"), str) else frame.get("symbol_name")
+        if (not isinstance(shown, str)
+                or shown.lstrip("_") != original["name"].lstrip("_")):
             raise DifferentialError(
                 "the observed frame is not the declared original function")
         if (not isinstance(frame.get("entry_rva"), str)
@@ -164,7 +165,8 @@ def _incomplete_document(identity: dict, function: str, original: dict,
 def evaluate(function: str, experiment: dict, host: Path,
              scratch: Path, *, observation: dict | None = None,
              observation_source: Path | None = None,
-             observation_request: dict | None = None) -> dict:
+             observation_request: dict | None = None,
+             acquisition: dict | None = None) -> dict:
     """Run the original and candidate experiments and return the differential."""
     if function not in experiments.REGISTRY:
         raise DifferentialError(f"unknown function {function!r}")
@@ -187,7 +189,10 @@ def evaluate(function: str, experiment: dict, host: Path,
     executable_sha256 = (
         (observation_request or {}).get("executable_sha256")
         or (observation.get("launch") or {}).get("executable_sha256"))
-    evidence = {"tier": "authentic-original",
+    tier = observation.get("evidence_tier")
+    if not isinstance(tier, str) or not tier:
+        raise DifferentialError("the admitted observation has no evidence tier")
+    evidence = {"tier": tier,
                 "source": (str(observation_source) if observation_source else None),
                 "status": observation.get("status"),
                 "returned": observation.get("returned")}
@@ -200,6 +205,14 @@ def evaluate(function: str, experiment: dict, host: Path,
         "original_scope": original["scope"],
         "original_entry_rva": original["entry_rva"],
     })
+    if incomplete is None and acquisition is not None and (
+            acquisition.get("ok") is not True
+            or acquisition.get("scientific", {}).get("status") not in ("observed", "captured")):
+        incomplete = {
+            "status": acquisition.get("scientific", {}).get("status"),
+            "reason": "the admitted acquisition is incomplete or failed",
+            "problems": list(acquisition.get("scientific", {}).get("problems") or []),
+        }
     if incomplete is not None:
         return _incomplete_document(identity, function, original, incomplete,
                                     evidence, observation)
@@ -272,13 +285,28 @@ def main(argv: list[str] | None = None) -> int:
         destination = admit_output(arguments.out.expanduser().resolve())
         destination.mkdir(parents=True, exist_ok=True)
         source = arguments.observation.expanduser().resolve()
-        observation, request = trace.admit_observation(
-            source, invocation=arguments.invocation)
+        try:
+            report = trace.acquisition_report(source, selected=arguments.invocation)
+        except trace.TraceError as error:
+            raise DifferentialError(str(error)) from None
+        if report.get("mode") != "gl":
+            raise DifferentialError(
+                "the observation must be an admitted original GL acquisition")
+        if report["operational"].get("ok") is not True:
+            raise DifferentialError(
+                "the observation acquisition failed operational admission: "
+                + "; ".join(report["operational"].get("problems") or ()))
+        observation = report.get("admitted")
+        if observation is None:
+            raise DifferentialError(
+                "the observation acquisition was not admitted: "
+                + "; ".join(report["scientific"].get("problems") or ()))
         document = evaluate(arguments.function, experiment,
                             arguments.host.expanduser().resolve(), destination,
                             observation=observation, observation_source=source,
-                            observation_request=request)
-    except (OSError, ValueError, DifferentialError) as exc:
+                            observation_request=report.get("request"),
+                            acquisition=report)
+    except (OSError, ValueError, DifferentialError, trace.TraceError) as exc:
         print(json.dumps({"format": FORMAT, "verdict": "error",
                           "detail": str(exc)}, indent=2, sort_keys=True))
         return 2

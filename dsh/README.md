@@ -293,9 +293,10 @@ decides whether they select image or manifest comparison. `eu4_translate`
 translates the used programs of a retained workload into derived Metal artifacts.
 `eu4_replay` executes the candidate checkout and its development hosts.
 `eu4_function_compare` compares one candidate function with an admitted authentic
-original-function observation and records the executing workspace, HEAD, dirty
-status and host digest as candidate source context; build association remains
-unverified.
+original-function trace acquisition under `evidence:research/<id>` in `gl` mode
+(for example `evidence:dsh-trace-yx6oh_le`), optionally selecting `--invocation`.
+It records the executing workspace, HEAD, dirty status and host digest as
+candidate source context; build association remains unverified.
 These are development diagnostics, not independent qualification, which runs
 from the approved validator checkout with its own compilation and observation.
 

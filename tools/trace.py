@@ -541,16 +541,6 @@ def _retained_reader(dispatch: dict):
     return read
 
 
-def admit_observation(directory: Path, *, invocation: int | None = None
-                      ) -> tuple[dict, dict]:
-    """Load and admit one retained observation document for diagnostics."""
-    directory = Path(directory)
-    request = json.loads((directory / "request.json").read_text(encoding="utf-8"))
-    observation = json.loads((directory / "observation.json").read_text(encoding="utf-8"))
-    root = directory.parent if (directory.parent / "artifacts").is_dir() else directory
-    return _admit(observation, request, root, selected=invocation), request
-
-
 def _admitted_document(path: Path, directory: Path, record: dict, key: str, *,
                        required: bool, integrity: list[str],
                        scientific: list[str], label: str
@@ -651,7 +641,7 @@ def _admit_metal(directory: Path, request: dict, record: dict, pid: int | None,
     return summary
 
 
-def acquisition_report(directory: Path | str) -> dict:
+def acquisition_report(directory: Path | str, *, selected: int | None = None) -> dict:
     """Apply one set of checks to a retained acquisition on first return and reread."""
     directory = Path(directory)
     result = {
@@ -793,7 +783,8 @@ def acquisition_report(directory: Path | str) -> dict:
         if isinstance(observation, dict) and isinstance(request, dict):
             try:
                 admitted = _admit(observation, request, directory,
-                                  verified_artifact=True, operational=integrity)
+                                  selected=selected, verified_artifact=True,
+                                  operational=integrity)
             except (TraceError, KeyError, TypeError, ValueError, AttributeError,
                     IndexError, OSError) as error:
                 scientific.append(str(error) if isinstance(error, TraceError)
@@ -828,9 +819,9 @@ def acquisition_report(directory: Path | str) -> dict:
     return result
 
 
-def admit_acquisition(directory: Path | str) -> dict:
+def admit_acquisition(directory: Path | str, *, selected: int | None = None) -> dict:
     """Admit one retained acquisition as a live observation for comparison."""
-    report = acquisition_report(directory)
+    report = acquisition_report(directory, selected=selected)
     problems = report["operational"]["problems"] + report["scientific"]["problems"]
     if problems:
         raise TraceError(", ".join(problems))

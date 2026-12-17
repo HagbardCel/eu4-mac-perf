@@ -45,6 +45,7 @@ def _authentic_observation() -> dict:
               "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12}
     return {
         "status": "observed", "returned": True,
+        "evidence_tier": "authentic-original",
         "function": {"frame": "_GfxSetConstantBuffer", "entry_rva": "0x15ec36a"},
         "registers": {
             "entry": {"RDI": 0x101DE4000, "RSI": 0x101DE4300, "RCX": 0,
@@ -169,6 +170,32 @@ class FunctionDifferentialTests(unittest.TestCase):
                                    "entry_rva": "0x15ed175"}
         with self.assertRaisesRegex(fd.DifferentialError, "incomparable"):
             self._evaluate(experiment, observation=observation)
+
+    def test_wireframe_interior_pointer_scope_and_host_input(self):
+        size, offset, value = 0x1B0, 0x10, 0x7F
+        pattern = bytes((index * 13 + 5) & 0xFF for index in range(size))
+        post = bytearray(pattern)
+        post[offset + fc.FORCE_WIREFRAME_OFFSET] = value
+        base = 0x101DE4000
+        original = {
+            "regions": [{"address": base, "pre": pattern, "post": bytes(post)}],
+            "registers": {"RDI": base + offset, "RSI": value, "RBP": 0xFEEDFACE},
+            "exit_registers": {"RBP": 0xFEEDFACE},
+        }
+        spec = fe.force_wireframe_observation(original)
+        self.assertEqual((spec["extent"], spec["host"]),
+                         (0x1A0, {"value": value, "size": 0x1A0}))
+        self.assertEqual(spec["pre"], pattern[offset:])
+        self.assertEqual(spec["post"], bytes(post)[offset:])
+        self.assertEqual(spec["compared"], (
+            {"region": base, "offset": offset, "length": 0x1A0, "kind": "object"},))
+        self.assertEqual(spec["guards"], [{
+            "region": hex(base), "offset": 0, "length": offset,
+            "kind": "original-only unchanged"}])
+        self.assertEqual(spec["unaccounted_effects"], [])
+        lines = fc.protocol_text(spec).splitlines()
+        self.assertEqual(lines[:3], ["gfx_force_wireframe", "7f", "416"])
+        self.assertEqual(lines[3], pattern[offset:].hex())
 
     def test_registry_adapter_declares_only_roles(self):
         for name, adapter in fd.experiments.REGISTRY.items():
