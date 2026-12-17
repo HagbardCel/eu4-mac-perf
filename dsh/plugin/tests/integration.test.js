@@ -482,7 +482,7 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
   const launchFacts = { id: path.basename(stopPath).replace(/^stopped-/, ''),
     candidate: { path: repo.workspace, branch: 'candidate', head: repo.head },
     validator: { path: VALIDATOR, commit: COMMIT },
-    envelope: { minutes: 30, deadline: '2026-12-16T12:00:00Z', live: false, ceiling: 51740 },
+    envelope: { minutes: 30, deadline: '2026-12-16T12:00:00Z', live: false, ceiling: 54448 },
     locations: { evidence, home: repo.root, sessions: path.join(repo.root, 'sessions') },
     disposition: 'awaiting_submission' }
   fs.writeFileSync(recordPath, JSON.stringify(launchFacts, null, 2) + '\n')

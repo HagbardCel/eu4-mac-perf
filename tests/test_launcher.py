@@ -114,7 +114,7 @@ class LauncherPathTests(unittest.TestCase):
             expected = (
                 f"Candidate {paths['candidate']} on b at {'b' * 40}",
                 f"Validator {paths['validator']} at {'a' * 40}",
-                f"Envelope {minutes} minutes, deadline {utc}, {mode}, 51,740 LOC permanent ceiling including tests",
+                f"Envelope {minutes} minutes, deadline {utc}, {mode}, 54,448 LOC permanent ceiling including tests",
                 f"Locations evidence {paths['evidence']}, DSH_HOME {paths['home']}, sessions {paths['home'] / 'sessions'}",
                 "URL reported by DSH", f"workspace {paths['candidate'].name} ({paths['candidate']})")
             for line in expected:
@@ -122,7 +122,7 @@ class LauncherPathTests(unittest.TestCase):
             self.assertEqual([line for line in output.splitlines()
                               if line.startswith("/goal ")], [command])
             self.assertNotIn("sentinel-secret", output)
-            self.assertNotIn("52,240", output)
+            self.assertNotIn("54,948", output)
             self.assertEqual(bindings["live"] and str(bindings["live"]["capture"]["deadline"]),
                              deadline if mode == "live-enabled" else None)
             record = json.loads(LAUNCHER.launch_record(Path(bindings["native"]["stopPath"]))
@@ -131,7 +131,7 @@ class LauncherPathTests(unittest.TestCase):
                 "candidate": {"path": str(paths["candidate"]), "branch": "b", "head": "b" * 40},
                 "validator": {"path": str(paths["validator"]), "commit": "a" * 40},
                 "envelope": {"minutes": minutes, "deadline": utc,
-                             "live": mode == "live-enabled", "ceiling": 51740},
+                             "live": mode == "live-enabled", "ceiling": 54448},
                 "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(paths["home"] / "sessions")},
                 "disposition": "awaiting_submission",
             }

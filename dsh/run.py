@@ -31,7 +31,7 @@ GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-policy")
 DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverables",
             "ui-sidebar-terminal")
-CEILING = 51740
+CEILING = 54448
 GOAL = ("/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md "
         "within the authorized session envelope. Resume from the current repository state. Continue "
         "autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful "

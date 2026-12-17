@@ -94,7 +94,7 @@ or activate permissions in an existing session.
 Start the launcher for the candidate workspace with the desired `--minutes` and
 live bindings. After profile composition and workspace registration it prints
 the resolved candidate and validator, authorized minutes and UTC deadline,
-live-enabled or offline-only authority, the permanent 51,740 LOC ceiling
+live-enabled or offline-only authority, the permanent 54,448 LOC ceiling
 including tests, the evidence root, dedicated home and native `sessions/`
 directory, and the command below. It does not parse or repeat the URL reported
 by DSH. Open that URL, start a fresh session in the configured candidate
