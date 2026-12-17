@@ -4,13 +4,13 @@
 
 **Pass condition.** From one browser submission, show a useful change, its execution, a settled Git commit and subsequent use in a **different automatic goal round**. The session, goal, objective revision, workspace, validator and original deadline must stay bound. A single long turn cannot establish automatic continuation.
 
-Implementation completion is established through source review and applicable deterministic controls. The operational demonstration below is intentionally deferred to the joint substantive campaign described in the [execution sequence](../realignment-roadmap.md#implementation-completion-and-deferred-operational-acceptance); controlled tests do not replace it.
+Implementation completion is established through source review and applicable deterministic controls. The operational demonstration below is intentionally deferred to normal autonomous work and evaluated externally as described in the [execution sequence](../realignment-roadmap.md#implementation-completion-and-deferred-operational-acceptance); controlled tests do not replace it.
 
 ## Observe the transition
 
 Use [the web route](04-interactive-launch.md) with a clean linked candidate. Record its initial SHA and branch. Use a real need for a [candidate scientific edit](03-scientific-tools-and-checkpoints.md). The agent selects the investigation. Do not prescribe a function, create a dummy commit or alter the permanent goal to force a test.
 
-**Optional offline check.** A short, separately authorized offline window may demonstrate the transition below before a live campaign. Use the same interactive goal, a useful diagnostic change and [termination and history checks](06-termination-and-traces.md). Reuse that evidence without prescribing a duration. Authentic acquisition, display isolation, game cleanup and renderer correctness still need applicable live evidence.
+**Optional offline check.** A shorter authorized offline-only session may demonstrate the transition below before or alongside live work. Use the same interactive goal, a useful diagnostic change and [termination and history checks](06-termination-and-traces.md). Reuse that evidence without prescribing a duration. Authentic acquisition, display isolation, game cleanup and renderer correctness still need applicable live evidence.
 
 | Point | Required observation | How to check |
 | --- | --- | --- |

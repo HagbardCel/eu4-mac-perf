@@ -4,6 +4,32 @@ Functional status of the current repository. Evidence tiers, qualification
 scope and limitations are stated once here; other documents link to this
 section.
 
+## Phase 7 activation (2026-12-17)
+
+Continuous autonomous migration is the normal development environment. Every
+authorized session pursues the same permanent scientific objective defined in
+[AGENTS.md](../AGENTS.md#1-objective) within its own bounded envelope; the
+autonomous agent determines the scientific scope dynamically from the actual
+repository, knowledge and evidence. Session expiry is an operational
+interruption, not completion of the mission.
+
+- **Integrated starting revision:** `a4e9a59c` (PR #370 and PR #371 integrated
+  on `redevelopment`).
+- **Maintained-source census:** **54,448 LOC** including tests, matching the
+  approved permanent ceiling of **54,448 LOC**. The approved temporary overlap
+  remains **500 LOC** (interim maximum **54,948 LOC**); outstanding overlap at
+  activation is **0**. The architectural target remains **29,500 LOC**. The
+  launcher summary reports the same permanent ceiling.
+- **Orientation:** the latest documented Metal continuation acquisition
+  `dsh-metal-0rrns4rn` reached `_GfxSetPrimitiveType` at RVA `0x15ea76f`.
+  See [the knowledge entry](knowledge/gfx/buffers/_GfxSetPrimitiveType.md),
+  [the inventory](knowledge/gfx/inventory.md) and the A4.2 record below. This is
+  orientation, not an assigned work package.
+- **Operational acceptance:** the deferred Phase 4–6 native launch, productive
+  continuation, checkpointing, termination, history recovery and D6
+  requirements are evaluated externally from normal autonomous work. They are
+  not an additional objective for the autonomous agent.
+
 ## A4.1a authentic frontier research (2026-12-11)
 
 The operator authorized all required live sessions on 2026-12-11. One bounded
@@ -2037,9 +2063,11 @@ report SHA-256. Historical receipts are provenance, not current authority.
   engine-object lifetime management, general engine layout and shader coverage,
   complete authentic frame execution through the seam, and live Metal
   performance measurements remain open for subsequent stages.
-- Any source change beyond the qualified revision (except documentation-only
-  closure updates) requires a new reviewed validator revision and aggregate
-  qualification run; the current approved validator is `951c4e45`.
+- The approved validator revision remains `951c4e45`. Authorized candidate
+  changes do not change validator identity; changing the approved validator
+  revision, verdict meaning, exactness or tolerance requires explicit operator
+  approval. Candidate diagnostics and self-tests are not independent
+  qualification.
 
 ### Open workbench and live integration boundaries
 
@@ -2054,8 +2082,10 @@ report SHA-256. Historical receipts are provenance, not current authority.
 - Live rendering `_GfxDraw` hook integration and a rendering three-way
   original/OpenGL/Metal differential remain open; the function-level O/G/M
   cycle is established for `_GfxCreateDepthStencilState`.
-- One bounded autonomous O/G/M campaign occurred; no further development
-  package is authorized.
+- Continuous autonomous migration is the normal operating model. Each
+  authorized session pursues the same permanent objective with dynamically
+  chosen scientific scope; session expiry is an operational interruption, not
+  scientific completion.
 - Ordinary common/backend preflight refusals are nonterminal and leave a valid
   context usable. Failures during native preparation may be terminal; some
   unsupported vertex-binding allocation conditions are discovered during

@@ -2,7 +2,7 @@
 
 [Roadmap](../realignment-roadmap.md#implementation-plans) · D1 and D6 · Operational checks and independent legacy removal
 
-**Readiness.** Verify bounded operation and recovery with the approved launch procedure in use. D6 has separate acceptance below. Its completion does not gate the first useful session. Operational checks below are deferred to the joint substantive campaign described in the [execution sequence](../realignment-roadmap.md#implementation-completion-and-deferred-operational-acceptance); implementation completion is verified deterministically.
+**Readiness.** Verify bounded operation and recovery with the approved launch procedure in use. D6 has separate acceptance below. Its completion does not gate the first useful session. Operational checks below are evaluated externally from normal autonomous work as described in the [execution sequence](../realignment-roadmap.md#implementation-completion-and-deferred-operational-acceptance); implementation completion is verified deterministically. This is not an additional objective for the autonomous agent.
 
 ## Exercise distinct exit paths
 

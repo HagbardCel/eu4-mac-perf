@@ -426,7 +426,12 @@ need and does not gate unrelated work.
 
 ## Native agent integration
 
-DSH owns model interaction, the continuous autonomous migration loop, goal
+Phase 7 activates continuous autonomous migration as the normal development
+environment. Every authorized session pursues the same permanent objective
+defined in [AGENTS.md](../AGENTS.md#1-objective) within its bounded envelope;
+the agent determines scientific scope dynamically, and session expiry is an
+operational interruption rather than scientific completion. DSH owns model
+interaction, the continuous autonomous migration loop, goal
 continuation, session persistence, retained history and the standard tools. The
 normal autonomous model is one interactive native DSH goal per authorized
 session: the operator supplies the bounded envelope and submits the standing

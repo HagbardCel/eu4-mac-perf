@@ -84,15 +84,15 @@ These seven plans specify how to adopt and verify the [amended decisions](decisi
 | [4. Interactive launch](implementation/04-interactive-launch.md) | D1 | The web launcher displays the actual envelope and copyable command. The operator submits it once. Launch facts can be matched to the native session and goal. |
 | [5. Native continuation](implementation/05-native-continuation.md) | D1 | DSH automatically reuses useful changed work after a settled checkpoint under the same goal. |
 | [6. Termination and traces](implementation/06-termination-and-traces.md) | D1, D6 | Exit checks distinguish admission, disarm, worker settlement, cleanup and recoverable history. Legacy removal has its own proof. |
-| [7. Autonomous migration](implementation/07-autonomous-migration.md) | D1–D6 | Authentic evidence establishes each claimed advance. The agent continues across individual results. |
+| [7. Autonomous migration](implementation/07-autonomous-migration.md) | D1–D6 | Phase 7 activates continuous autonomous migration. Every authorized session pursues the same permanent objective; authentic evidence establishes each claimed advance and the agent continues across individual results. |
 
 Adopt **1–2** together, including the [four documentation corrections](implementation/01-mission-and-architecture.md#correct-the-entry-documents-during-adoption). Coordinate **3–4** with the necessary [closure and recovery changes](implementation/06-termination-and-traces.md#exercise-distinct-exit-paths). Include protected G routing in adoption. Prove actual reconstructed rendering when encountered.
 
-Use authorized work and existing controls for **5–7**. An optional offline interactive check can establish continuation and trace recovery before live work. Reuse each observation within its [demonstrated scope](README.md#3-what-approval-establishes). Shader dependency preparation and integration, D6, qualification simplification, consolidation and measured optimization follow actual need. None gates unrelated work. No trace-analysis system is required.
+Use authorized work and existing controls for **5–7**. An optional offline interactive session can establish continuation and trace recovery before or alongside live work. Reuse each observation within its [demonstrated scope](README.md#3-what-approval-establishes). Shader dependency preparation and integration, D6, qualification simplification, consolidation and measured optimization follow actual need. None gates unrelated work. No trace-analysis system is required.
 
 ### Implementation completion and deferred operational acceptance
 
-Implementation completion and operational acceptance are distinct states. Plans 4 and 5 are completed and verified through source review and applicable deterministic verification; their browser-driven operational demonstrations are intentionally deferred.
+Implementation completion and operational acceptance are distinct states. Plans 4 and 5 are completed and verified through source review and applicable deterministic verification; their browser-driven operational demonstrations are intentionally deferred to normal autonomous work.
 
 The approved execution sequence is:
 
@@ -100,11 +100,11 @@ The approved execution sequence is:
 2. Complete the retrieval-first static research interface over the retained indexed corpus.
 3. Complete the Phase 6 implementation, including termination handling and native behavioral trace recovery.
 4. Perform all applicable inexpensive deterministic verification.
-5. Conduct a substantive autonomous Metal migration campaign that jointly exercises the outstanding operational acceptance requirements.
+5. Activate Phase 7 and conduct continuous autonomous Metal migration. The first substantive normal autonomous sessions jointly supply the outstanding operational acceptance evidence.
 
-No dedicated paid autonomous agent run is required solely for the Phase 4 or Phase 5 demonstration. The [Phase 5 pass condition](implementation/05-native-continuation.md) remains unchanged and the [campaign evidence checklist](implementation/07-autonomous-migration.md#campaign-evidence-checklist) records the evidence the substantive campaign must retain. Controlled tests do not establish the native browser-driven transition.
+No dedicated paid autonomous agent run is required solely for the Phase 4 or Phase 5 demonstration. The [Phase 5 pass condition](implementation/05-native-continuation.md) remains unchanged and the [operational acceptance evidence](implementation/07-autonomous-migration.md#operational-acceptance-evidence) records the evidence normal autonomous sessions must retain. Operational acceptance is an external evaluation of normal autonomous work, not a separate scientific campaign or an objective assigned to the autonomous agent. Controlled tests do not establish the native browser-driven transition.
 
-The plans describe future changes against `e251536e`. They record approved limits without activating new permissions, launching a session or establishing acceptance. If an implementation cannot meet a required effect, identify the specific gap, preserve the last supported result and continue other authorized work. Propose a policy change explicitly before relaxing a constraint.
+Each plan records approved limits; a plan alone does not activate new permissions, launch a session or establish acceptance. If an implementation cannot meet a required effect, identify the specific gap, preserve the last supported result and continue other authorized work. Propose a policy change explicitly before relaxing a constraint.
 
 ## 3. Approved Operator Decisions (2026-12-12)
 
