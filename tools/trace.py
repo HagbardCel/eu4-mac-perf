@@ -850,6 +850,27 @@ def _parse(data: bytes, name: str) -> dict:
     return document
 
 
+def normalized_function_name(value: object) -> str | None:
+    """Normalize the Mach-O leading underscore once for identity checks."""
+    return value.lstrip("_") if isinstance(value, str) and value else None
+
+
+def observed_function_identity(function: object) -> str | None:
+    """The LLDB symbol identity, refusing a conflicting frame name."""
+    if not isinstance(function, dict):
+        return None
+    symbol = normalized_function_name(function.get("symbol_name"))
+    frame = normalized_function_name(function.get("frame"))
+    if symbol is not None and frame is not None and symbol != frame:
+        raise TraceError("the observed function symbol and frame identities disagree")
+    return symbol if symbol is not None else frame
+
+
+def same_function_identity(observed: object, expected: object) -> bool:
+    left, right = normalized_function_name(observed), normalized_function_name(expected)
+    return left is not None and right is not None and left == right
+
+
 def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     """Admission checks for one retained invocation of one acquisition."""
     if not isinstance(record, dict):
@@ -857,14 +878,7 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     function = record.get("function") or {}
     candidate = candidate_binding(request)
     expected_frame = candidate["symbol"] if candidate else request["function"]
-
-    def same_symbol(observed, expected):
-        # LLDB reports a Mach-O symbol without its leading underscore.
-        return (isinstance(observed, str) and isinstance(expected, str)
-                and observed.lstrip("_") == expected.lstrip("_"))
-
-    observed_frame = function.get("symbol_name") or function.get("frame")
-    if not same_symbol(observed_frame, expected_frame):
+    if not same_function_identity(observed_function_identity(function), expected_frame):
         raise TraceError("the observed frame is not the declared function")
     if function.get("entry_rva") != request["rva"]:
         raise TraceError("the observation does not describe the declared RVA")

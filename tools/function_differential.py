@@ -37,7 +37,7 @@ def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
 
     An admitted authentic observation identifies its own invoked function and is
     therefore primary; only the supplementary emulated path consults the static
-    Ghidra project to confirm the declared window and identity.
+    Ghidra project, and does so inside the same invocation as emulation.
     """
     original = experiment.get("original")
     if (not isinstance(original, dict) or not isinstance(original.get("name"), str)
@@ -54,10 +54,11 @@ def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
                 "an authentic observation compares a whole-function invocation")
         if observation.get("status") in ("observed", "captured"):
             frame = observation.get("function") or {}
-            # The LLDB frame symbol omits the Mach-O leading underscore.
-            shown = frame.get("frame") if isinstance(frame.get("frame"), str) else frame.get("symbol_name")
-            if (not isinstance(shown, str)
-                    or shown.lstrip("_") != original["name"].lstrip("_")):
+            try:
+                shown = trace.observed_function_identity(frame)
+            except trace.TraceError as error:
+                raise DifferentialError(str(error)) from None
+            if not trace.same_function_identity(shown, original["name"]):
                 raise DifferentialError(
                     "the observed frame is not the declared original function")
             if (not isinstance(frame.get("entry_rva"), str)
@@ -78,17 +79,33 @@ def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
     end = int(end_text, 16)
     if end <= entry:
         raise DifferentialError("the experiment window is empty")
-    document = research.function_body(f"0x{entry:x}")
-    if document.get("status") != "present":
+    emulation_scope = experiment.get("scope", "instruction_window")
+    if original["scope"] == "function":
+        if emulation_scope != "function_invocation":
+            raise DifferentialError(
+                "whole-function comparison requires the function_invocation "
+                "emulation scope")
+    elif emulation_scope != "instruction_window":
         raise DifferentialError(
-            f"the original function at 0x{entry:x} is not resolved: "
-            f"{document.get('status')}")
-    function = document.get("result")
-    if not isinstance(function, dict) or function.get("name") != original["name"]:
+            "an instruction-window comparison cannot use the function_invocation "
+            "emulation scope")
+    return {"name": original["name"], "scope": original["scope"],
+            "entry_rva": f"0x{entry:x}", "end_rva": f"0x{end:x}",
+            "emulation_scope": emulation_scope, "body": [], "authentic": False}
+
+
+def _scope_witness(original: dict, result: dict) -> list[dict]:
+    """Verify the returned function-body witness against the declared scope."""
+    witness = result.get("function")
+    if (not isinstance(witness, dict)
+            or witness.get("name") != original["name"]):
         raise DifferentialError(
             "the declared original function identity does not match the resolved "
             "function")
-    body = function.get("body")
+    if witness.get("entry_rva") != original["entry_rva"]:
+        raise DifferentialError(
+            "the resolved original function does not match the declared entry")
+    body = witness.get("body")
     if not isinstance(body, list) or not body:
         raise DifferentialError("the resolved original function has no body")
     try:
@@ -96,41 +113,63 @@ def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
                   for item in body]
     except (KeyError, TypeError, ValueError):
         raise DifferentialError("the resolved original function body is malformed") from None
+    entry, end = int(original["entry_rva"], 16), int(original["end_rva"], 16)
     if not any(start <= entry and end <= stop for start, stop in ranges):
         raise DifferentialError(
             "the declared window is not inside the resolved original function")
-    emulation_scope = experiment.get("scope", "instruction_window")
-    if original["scope"] == "function":
-        if emulation_scope != "function_invocation":
-            raise DifferentialError(
-                "whole-function comparison requires the function_invocation "
-                "emulation scope")
-        if ranges != [(entry, end)]:
-            raise DifferentialError(
-                "the declared window is not the whole resolved function")
-    elif emulation_scope != "instruction_window":
+    if original["scope"] == "function" and ranges != [(entry, end)]:
         raise DifferentialError(
-            "an instruction-window comparison cannot use the function_invocation "
-            "emulation scope")
-    return {"name": original["name"], "scope": original["scope"],
-            "entry_rva": f"0x{entry:x}", "end_rva": f"0x{end:x}",
-            "emulation_scope": emulation_scope,
-            "body": [{"start_rva": f"0x{start:x}", "end_rva": f"0x{stop:x}"}
-                     for start, stop in ranges]}
+            "the declared window is not the whole resolved function")
+    return [{"start_rva": f"0x{start:x}", "end_rva": f"0x{stop:x}"}
+            for start, stop in ranges]
 
 
-def _emulated_original(experiment: dict) -> tuple[dict, list, dict]:
+def _authentic_reference(authentic: tuple[Path, dict] | None) -> dict | None:
+    """Derive the authentic reference from one retained report and path."""
+    if authentic is None:
+        return None
+    try:
+        source, report = authentic
+    except (TypeError, ValueError):
+        raise DifferentialError("the authentic reference requires one report and path") from None
+    source = Path(source).expanduser().resolve()
+    if not isinstance(report, dict):
+        raise DifferentialError("the authentic acquisition report is not an object")
+    if report.get("mode") != "gl":
+        raise DifferentialError(
+            "the observation must be an admitted original GL acquisition")
+    if report.get("operational", {}).get("ok") is not True:
+        raise DifferentialError(
+            "the observation acquisition failed operational admission: "
+            + "; ".join(report.get("operational", {}).get("problems") or ()))
+    observation = report.get("admitted")
+    if observation is None:
+        raise DifferentialError(
+            "the observation acquisition was not admitted: "
+            + "; ".join(report.get("scientific", {}).get("problems") or ()))
+    if report.get("acquisition") != str(source):
+        raise DifferentialError(
+            "the authentic acquisition report does not describe the supplied path")
+    tier = observation.get("evidence_tier")
+    if not isinstance(tier, str) or not tier:
+        raise DifferentialError("the admitted observation has no evidence tier")
+    return {"source": source, "report": report, "observation": observation,
+            "request": report.get("request"), "tier": tier}
+def _emulated_original(experiment: dict, original: dict
+                       ) -> tuple[dict, list, dict]:
     """Acquire the supplementary emulated-original observation."""
     request = {key: experiment[key] for key in research.EMULATION_KEYS
                if key in experiment}
     emulated = research.emulate(request, timeout=300)
     if emulated.get("status") != "completed":
+        detail = emulated.get("detail")
         raise DifferentialError(
-            f"the original experiment did not complete: {emulated.get('status')}")
+            f"the original experiment did not complete: {emulated.get('status')}"
+            + (f": {detail}" if detail else ""))
+    result = emulated["result"]
+    original["body"] = _scope_witness(original, result)
     declared = [record["address"] for record in experiment.get("regions", [])]
-    return emulated["result"], declared, emulated
-
-
+    return result, declared, emulated
 def _authentic_original(experiment: dict, observation: dict) -> tuple:
     """Translate an admitted authentic observation into the shared result shape.
 
@@ -229,16 +268,15 @@ def _incomplete_document(identity: dict, function: str, original: dict,
 
 
 def evaluate(function: str, experiment: dict, host: Path,
-             scratch: Path, *, observation: dict | None = None,
-             observation_source: Path | None = None,
-             observation_request: dict | None = None,
-             acquisition: dict | None = None) -> dict:
+             scratch: Path, *, authentic: tuple[Path, dict] | None = None) -> dict:
     """Run the original and candidate experiments and return the differential."""
     if function not in experiments.REGISTRY:
         raise DifferentialError(f"unknown function {function!r}")
     if experiment.get("function") != function:
         raise DifferentialError(
             "the declared experiment function does not match the requested function")
+    authentic_data = _authentic_reference(authentic)
+    observation = authentic_data["observation"] if authentic_data else None
     original = _original_scope(experiment, observation)
     adapter = experiments.REGISTRY[function]
     if adapter.get("original") != original["name"]:
@@ -251,22 +289,18 @@ def evaluate(function: str, experiment: dict, host: Path,
 
     emulated = None
     incomplete = None
-    if observation is None:
-        result, declared, emulated = _emulated_original(experiment)
+    if authentic_data is None:
+        result, declared, emulated = _emulated_original(experiment, original)
         evidence = {"tier": "emulated-original",
                     "emulation_scope": experiment.get("scope", "instruction_window")}
         executable_sha256 = (emulated.get("identity") or {}).get("executable_sha256")
     else:
         result, declared, incomplete = _authentic_original(experiment, observation)
         executable_sha256 = (
-            (observation_request or {}).get("executable_sha256")
+            (authentic_data["request"] or {}).get("executable_sha256")
             or (observation.get("launch") or {}).get("executable_sha256"))
-        tier = observation.get("evidence_tier")
-        if not isinstance(tier, str) or not tier:
-            raise DifferentialError("the admitted observation has no evidence tier")
-        evidence = {"tier": tier,
-                    "source": (str(observation_source)
-                               if observation_source else None),
+        evidence = {"tier": authentic_data["tier"],
+                    "source": str(authentic_data["source"]),
                     "status": observation.get("status"),
                     "returned": observation.get("returned")}
 
@@ -282,10 +316,11 @@ def evaluate(function: str, experiment: dict, host: Path,
         "emulation_window": [experiment.get("entry_rva"),
                              experiment.get("end_rva")],
     })
-    if incomplete is None and acquisition is not None and (
-            acquisition.get("ok") is not True
-            or acquisition.get("scientific", {}).get("status") not in ("observed", "captured")):
-        science = acquisition.get("scientific", {})
+    report = authentic_data["report"] if authentic_data else None
+    if incomplete is None and report is not None and (
+            report.get("ok") is not True
+            or report.get("scientific", {}).get("status") not in ("observed", "captured")):
+        science = report.get("scientific", {})
         incomplete = {
             "status": science.get("status"),
             "reason": "the admitted acquisition is incomplete or failed",
@@ -360,34 +395,22 @@ def main(argv: list[str] | None = None) -> int:
                         help="select one retained authentic invocation")
     arguments = parser.parse_args(argv)
     try:
+        if arguments.invocation is not None and arguments.observation is None:
+            raise DifferentialError("--invocation requires --observation")
         experiment = json.loads(arguments.experiment.read_text(encoding="utf-8"))
         destination = admit_output(arguments.out.expanduser().resolve())
         destination.mkdir(parents=True, exist_ok=True)
-        observation = request = report = None
-        source = None
+        authentic = None
         if arguments.observation is not None:
             source = arguments.observation.expanduser().resolve()
             try:
                 report = trace.acquisition_report(source, selected=arguments.invocation)
             except trace.TraceError as error:
                 raise DifferentialError(str(error)) from None
-            if report.get("mode") != "gl":
-                raise DifferentialError(
-                    "the observation must be an admitted original GL acquisition")
-            if report["operational"].get("ok") is not True:
-                raise DifferentialError(
-                    "the observation acquisition failed operational admission: "
-                    + "; ".join(report["operational"].get("problems") or ()))
-            observation = report.get("admitted")
-            if observation is None:
-                raise DifferentialError(
-                    "the observation acquisition was not admitted: "
-                    + "; ".join(report["scientific"].get("problems") or ()))
-            request = report.get("request")
+            authentic = (source, report)
         document = evaluate(arguments.function, experiment,
                             arguments.host.expanduser().resolve(), destination,
-                            observation=observation, observation_source=source,
-                            observation_request=request, acquisition=report)
+                            authentic=authentic)
     except (OSError, ValueError, DifferentialError, research.ResearchError,
             trace.TraceError) as exc:
         print(json.dumps({"format": FORMAT, "verdict": "error",

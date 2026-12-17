@@ -367,34 +367,32 @@ class ResearchEmulationTests(unittest.TestCase):
         return {"program_name": "eu4", "image_base": BASE, "executable_sha256": SHA,
                 "ghidra_version": "12.2", "status": status, "result": result} | fields
 
-    def _invoke(self, call, raw, *, exit_code=0, raise_timeout=False):
+    def _invoke(self, call, raw, *, exit_code=0, raise_timeout=False,
+                stdout="", stderr=""):
         self.runner.reset_mock()
         self.request = None
+        self.analyze = None
 
-        def fake(command, **_):
+        def fake(command, **options):
+            command = [str(argument) for argument in command]
+            if command[0] == "/bin/cp":
+                return subprocess.CompletedProcess(command, 0, "", "")
+            self.analyze = (command, options)
             self.request = json.loads(Path(command[-2]).read_text())
             if raise_timeout:
                 raise TimeoutError("late")
             if raw is not None:
                 Path(command[-1]).write_text(raw if isinstance(raw, str) else json.dumps(raw))
-            return subprocess.CompletedProcess(
-                [str(argument) for argument in command], exit_code, "", "")
+            return subprocess.CompletedProcess(command, exit_code, stdout, stderr)
 
         self.runner.side_effect = fake
         return call()
 
-    def _run_emulate(self, request, raw=None, *, exit_code=0, raise_timeout=False):
+    def _run_emulate(self, request, raw=None, *, exit_code=0, raise_timeout=False,
+                     stdout="", stderr=""):
         return self._invoke(lambda: research.emulate(request, project_metadata=self.metadata),
-                            raw, exit_code=exit_code, raise_timeout=raise_timeout)
-
-    def _run_body(self, raw=None, *, exit_code=0, raise_timeout=False):
-        return self._invoke(lambda: research.function_body(ENTRY, project_metadata=self.metadata),
-                            raw, exit_code=exit_code, raise_timeout=raise_timeout)
-
-    def _body_response(self, **fields):
-        return self._response(result={
-            "entry_rva": ENTRY, "name": "_GfxSetConstantBuffer",
-            "body": [{"start_rva": ENTRY, "end_rva": "0x15ec3b5"}]}, **fields)
+                            raw, exit_code=exit_code, raise_timeout=raise_timeout,
+                            stdout=stdout, stderr=stderr)
 
     def _emulation_response(self, **changes):
         result = {
@@ -426,34 +424,72 @@ class ResearchEmulationTests(unittest.TestCase):
                          ("0x15ed175", "0x101de4000", 16, "read_write",
                           {name: int(value, 0) for name, value in request["registers"].items()}))
         self.assertEqual(document["project_metadata_sha256"], evidence.sha256_bytes(self.metadata.read_bytes()))
-        document = self._run_body(self._body_response())
-        self.assertEqual((document["status"], document["result"]["name"], document["result"]["body"]),
-                         ("present", "_GfxSetConstantBuffer",
-                          [{"start_rva": ENTRY, "end_rva": "0x15ec3b5"}]))
-        prefix = ["/fake/analyzeHeadless", str(self.project.resolve()), "EU4_test", "-process",
-                  "eu4", "-noanalysis", "-readOnly", "-scriptPath", str(research.SCRIPT_DIR),
-                  "-postScript", "EmulateFunction.java"]
-        command = [str(argument) for argument in self.runner.call_args.args[0]]
-        self.assertEqual((command[:len(prefix)], len(command), self.request),
-                         (prefix, len(prefix) + 2, {"op": "function_body", "entry_rva": ENTRY}))
-        self.assertEqual(self._run_body(self._response(status="absent"))["status"], "absent")
-        self.assertEqual(self._run_body(self._body_response(), raise_timeout=True)["status"], "timeout")
-        oversize = self._response(result={**self._body_response()["result"],
-                                         "padding": "x" * research.MAX_RESPONSE_BYTES})
-        for raw, code in ((None, 0), ("{", 0), (self._body_response(), 1), (oversize, 0)):
+        copies = [call.args[0] for call in self.runner.call_args_list
+                  if call.args[0][0] == "/bin/cp"]
+        self.assertEqual([(call[1], Path(call[2]).name, Path(call[3]).name)
+                          for call in copies],
+                         [("-cR", "EU4_test.gpr", "EU4_test.gpr"),
+                          ("-cR", "EU4_test.rep", "EU4_test.rep")])
+        command, options = self.analyze
+        staged = Path(command[1])
+        self.assertNotEqual(staged, self.project.resolve())
+        self.assertEqual(staged.name, "project")
+        self.assertEqual(command[2:], ["EU4_test", "-process", "eu4", "-noanalysis",
+                                       "-readOnly", "-scriptPath", str(research.SCRIPT_DIR),
+                                       "-postScript", "EmulateFunction.java",
+                                       command[-2], command[-1]])
+        environment = options["env"]
+        self.assertIn(f"-Duser.home={staged.parent / 'home'}", environment["JAVA_TOOL_OPTIONS"])
+        self.assertIn(f"-Djava.io.tmpdir={staged.parent / 'tmp'}",
+                      environment["JAVA_TOOL_OPTIONS"])
+        self.assertEqual(options["cwd"], staged.parent)
+        # Combined function witness
+        with_original = dict(request, original={"name": "_GfxSetConstantBuffer",
+                                                "scope": "function"},
+                             scope="function_invocation", return_rva="0x15ed190")
+        response = self._emulation_response()
+        response["result"].update(
+            scope="function_invocation", completion="function_invocation",
+            normal_return=True, return_pc=hex(BASE + 0x15ED190),
+            entry_rsp="0x101de4ff8", exit_rsp="0x101de5000", termination="return",
+            function={"name": "_GfxSetConstantBuffer", "entry_rva": "0x15ed175",
+                      "body": [{"start_rva": "0x15ed175", "end_rva": "0x15ed182"}]})
+        document = self._run_emulate(with_original, response)
+        self.assertEqual(document["status"], "completed")
+        self.assertEqual(document["result"]["function"]["name"], "_GfxSetConstantBuffer")
+        self.assertEqual(self.request["original"], {"name": "_GfxSetConstantBuffer",
+                                                     "scope": "function"})
+        bad = self._emulation_response()
+        bad["result"].update(response["result"])
+        bad["result"]["function"] = {"name": "_Other", "entry_rva": "0x15ed175",
+                                     "body": [{"start_rva": "0x15ed175",
+                                               "end_rva": "0x15ed182"}]}
+        refused = self._run_emulate(with_original, bad)
+        self.assertEqual(refused["status"], "invalid")
+        self.assertIn("identity does not match", refused["detail"])
+        diagnostic = self._run_emulate(
+            EMULATION, exit_code=1,
+            stdout="ERROR: Could not open project read-only\n",
+            stderr="Picked up JAVA_TOOL_OPTIONS\njava version 25\n")
+        self.assertEqual(diagnostic["status"], "unavailable")
+        self.assertIn("Could not open project read-only", diagnostic["detail"])
+        for raw, code in ((None, 0), ("{", 0), (self._emulation_response(), 1)):
             with self.subTest(raw=raw, code=code):
-                document = self._run_body(raw, exit_code=code)
-                self.assertEqual((document["status"], document["result"]), ("unavailable", None))
+                document = self._run_emulate(EMULATION, raw, exit_code=code)
+                self.assertEqual((document["status"], document.get("result")),
+                                 ("unavailable", None))
         for fields in ({"executable_sha256": "ab" * 32}, {"image_base": BASE + 1},
                        {"program_name": "other"}, {"ghidra_version": ""}):
             with self.subTest(fields=fields):
-                document = self._run_body(self._body_response(**fields))
-                self.assertEqual((document["status"], document["result"]), ("identity_mismatch", None))
-
+                base = self._emulation_response()
+                response = self._response(status=base["status"], result=base["result"], **fields)
+                document = self._run_emulate(EMULATION, response)
+                self.assertEqual((document["status"], document.get("result")),
+                                 ("identity_mismatch", None))
     def test_project_admission_refuses_before_invocation(self):
         def reject():
-            document = self._run_body(self._body_response())
-            self.assertEqual((document["status"], document["result"]), ("unavailable", None))
+            document = self._run_emulate(EMULATION)
+            self.assertEqual((document["status"], document.get("result")), ("unavailable", None))
             self.runner.assert_not_called()
         self.metadata.unlink()
         reject()

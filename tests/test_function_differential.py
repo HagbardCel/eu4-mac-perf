@@ -44,7 +44,9 @@ def _emulation_set_constant() -> dict:
         "registers": {"RAX": hex(context), "RBP": "0x306fe0180"},
         "initial_registers": {"RDI": hex(handle), "RSI": hex(buffer),
                               "RCX": "0x0", "R9": "0xffffffff",
-                              "RBP": "0x306fe0180"}}}
+                              "RBP": "0x306fe0180"},
+        "function": {"name": "_GfxSetConstantBuffer", "entry_rva": "0x15ec36a",
+                     "body": [{"start_rva": "0x15ec36a", "end_rva": "0x15ec3b5"}]}}}
 
 
 def _candidate_set_constant() -> dict:
@@ -61,6 +63,18 @@ def _candidate_set_constant() -> dict:
 
 def _set_experiment() -> dict:
     return support.set_constant_experiment()
+
+
+def _authentic_acquisition(observation: dict) -> tuple[Path, dict]:
+    status = observation.get("status")
+    source = Path("/tmp/observation").resolve()
+    return source, {
+        "mode": "gl", "acquisition": str(source),
+        "operational": {"ok": True, "problems": []},
+        "scientific": {"status": status, "problems": []},
+        "ok": status in ("observed", "captured"),
+        "request": {"executable_sha256": "a" * 64},
+        "admitted": observation}
 
 
 def _wireframe_case(*, offset: int = 0, size: int = 0x1A0,
@@ -82,7 +96,9 @@ def _wireframe_case(*, offset: int = 0, size: int = 0x1A0,
              "pre": pattern.hex(), "post": bytes(post).hex()}],
         "registers": {"RAX": "0xdeadbeef", "RBP": "0xfeedface"},
         "initial_registers": {"RDI": hex(0x101de4000 + offset),
-                              "RSI": "0x7f", "RBP": "0xfeedface"}}}
+                              "RSI": "0x7f", "RBP": "0xfeedface"},
+        "function": {"name": "_GfxForceWireframe", "entry_rva": "0x15ed175",
+                     "body": [{"start_rva": "0x15ed175", "end_rva": "0x15ed182"}]}}}
     candidate = {"function": "gfx_force_wireframe", "object_size": size - offset,
                  "value": 0x7F, "pre": pattern[offset:].hex(),
                  "post": bytes(post)[offset:].hex()}
@@ -97,17 +113,16 @@ class FunctionDifferentialTests(unittest.TestCase):
             emulated = _emulation_set_constant()
         if candidate is None:
             candidate = _candidate_set_constant()
-        if query is None:
-            query = _address(experiment["original"]["name"],
-                             experiment["entry_rva"], experiment["end_rva"])
-        with mock.patch.object(fd.research, "function_body", return_value=query), \
-                mock.patch.object(fd.research, "emulate", return_value=emulated), \
-                mock.patch.object(fd.fc, "run_host",
-                                  return_value=(candidate, error)):
+        if query is not None:
+            emulated["result"]["function"] = {
+                "name": query["result"]["name"],
+                "entry_rva": query["result"]["entry_rva"],
+                "body": query["result"]["body"]}
+        authentic = _authentic_acquisition(observation) if observation is not None else None
+        with mock.patch.object(fd.research, "emulate", return_value=emulated), \
+                mock.patch.object(fd.fc, "run_host", return_value=(candidate, error)):
             return fd.evaluate(function, experiment, Path(SONAME), Path("/tmp"),
-                               observation=observation,
-                               observation_source=(Path("/tmp/observation")
-                                                   if observation else None))
+                               authentic=authentic)
 
     def test_set_constant_roles_and_matching_candidate(self):
         document = self._evaluate(_set_experiment())
@@ -214,15 +229,14 @@ class FunctionDifferentialTests(unittest.TestCase):
                          ["RAX", "RBP"])
 
     def test_authentic_reference_needs_no_ghidra_emulation(self):
-        with mock.patch.object(fd.research, "function_body") as query, \
-                mock.patch.object(fd.research, "emulate") as emulate, \
+        with mock.patch.object(fd.research, "emulate") as emulate, \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(_candidate_set_constant(), None)):
             document = fd.evaluate(
                 "gfx_set_constant_buffer", _set_experiment(), Path(SONAME),
-                Path("/tmp"), observation=self._authentic_observation())
+                Path("/tmp"), authentic=_authentic_acquisition(
+                    self._authentic_observation()))
         self.assertEqual(document["verdict"], "agree", document["failures"])
-        query.assert_not_called()
         emulate.assert_not_called()
 
     def test_incomplete_authentic_observation_is_not_run(self):
@@ -243,10 +257,7 @@ class FunctionDifferentialTests(unittest.TestCase):
 
     def _evaluate_force(self, **case):
         experiment, emulated, candidate, pattern = _wireframe_case(**case)
-        with mock.patch.object(fd.research, "function_body",
-                               return_value=_address("_GfxForceWireframe",
-                                                     "0x15ed175", "0x15ed182")), \
-                mock.patch.object(fd.research, "emulate", return_value=emulated), \
+        with mock.patch.object(fd.research, "emulate", return_value=emulated), \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(candidate, None)) as host_run:
             document = fd.evaluate("gfx_force_wireframe", experiment,
@@ -267,37 +278,34 @@ class FunctionDifferentialTests(unittest.TestCase):
 
     def test_original_scope_binding(self):
         experiment = _set_experiment()
-        experiment["original"] = {"name": "_GfxSetConstantBuffer",
-                                  "scope": "function"}
+        experiment["original"] = {"name": "_GfxSetConstantBuffer", "scope": "function"}
         experiment["scope"] = "function_invocation"
         experiment["return_rva"] = "0x15ec3c0"
         document = self._evaluate(experiment)
         self.assertEqual(document["verdict"], "agree")
         self.assertEqual(document["identity"]["original_scope"], "function")
-        with mock.patch.object(fd.research, "function_body",
-                               return_value=_address("_GfxSetConstantBuffer",
-                                                     "0x15ec36a", "0x15ec3b5")), \
-                mock.patch.object(fd.research, "emulate",
-                                  return_value=_emulation_set_constant()), \
-                mock.patch.object(fd.fc, "run_host",
-                                  return_value=(_candidate_set_constant(), None)):
-            for change, message in (
-                    ({"original": {"name": "_GfxSetConstantBuffer",
-                                   "scope": "instruction_window"}},
-                     "instruction-window comparison"),
-                    ({"original": {"name": "_Other",
-                                   "scope": "instruction_window"}},
-                     "identity does not match"),
-                    ({"original": {"name": "_GfxSetConstantBuffer",
-                                   "scope": "function"},
-                      "scope": "instruction_window"},
-                     "whole-function comparison")):
-                with self.subTest(change=change):
-                    with self.assertRaises(fd.DifferentialError) as refused:
-                        fd.evaluate("gfx_set_constant_buffer",
-                                    dict(experiment, **change),
-                                    Path(SONAME), Path("/tmp"))
-                    self.assertIn(message, str(refused.exception))
+        for change, message in (
+                ({"original": {"name": "_GfxSetConstantBuffer",
+                               "scope": "instruction_window"}},
+                 "instruction-window comparison"),
+                ({"original": {"name": "_Other", "scope": "function"}},
+                 "incomparable"),
+                ({"original": {"name": "_GfxSetConstantBuffer", "scope": "function"},
+                  "scope": "instruction_window"},
+                 "whole-function comparison")):
+            with self.subTest(change=change):
+                with self.assertRaises(fd.DifferentialError) as refused:
+                    self._evaluate(dict(experiment, **change))
+                self.assertIn(message, str(refused.exception))
+        bad = _emulation_set_constant()
+        bad["result"]["function"]["name"] = "_Other"
+        with self.assertRaisesRegex(fd.DifferentialError, "identity does not match"):
+            self._evaluate(experiment, emulated=bad)
+        bad = _emulation_set_constant()
+        bad["result"]["function"]["body"] = [{"start_rva": "0x15ec36a",
+                                               "end_rva": "0x15ec3c0"}]
+        with self.assertRaisesRegex(fd.DifferentialError, "whole resolved function"):
+            self._evaluate(experiment, emulated=bad)
 
     def test_original_scope_and_frame_binding(self):
         observation = self._authentic_observation()
@@ -366,10 +374,7 @@ class FunctionDifferentialTests(unittest.TestCase):
                                   "scope": "function"}
         experiment["entry_rva"] = "0x15ed175"
         experiment["end_rva"] = "0x15ed182"
-        with mock.patch.object(fd.research, "function_body",
-                               return_value=_address("_GfxForceWireframe",
-                                                     "0x15ed175", "0x15ed182")), \
-                mock.patch.object(fd.research, "emulate") as emulated, \
+        with mock.patch.object(fd.research, "emulate") as emulated, \
                 mock.patch.object(fd.fc, "run_host") as host_run:
             with self.assertRaises(fd.DifferentialError) as refused:
                 fd.evaluate("gfx_set_constant_buffer", experiment,
