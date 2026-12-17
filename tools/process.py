@@ -20,30 +20,32 @@ INTERVAL = 0.25
 
 def run(command, *, timeout: float, cwd=None, env=None,
         stdin_text: str | None = None, handle_sigterm: bool = True,
-        pass_fds: tuple[int, ...] = ()) -> subprocess.CompletedProcess:
+        pass_fds: tuple[int, ...] = (), cancelled=None,
+        on_spawn=None) -> subprocess.CompletedProcess:
     """Run one command in its own process group and always clean it up.
 
     Cancellation or the deadline kills the whole group, so descendants of the
     launcher cannot survive it. Raises TimeoutError on the deadline and exits
-    with status 143 when the supervisor is terminated.
+    with status 143 when the supervisor is terminated or the caller's
+    cancellation callback becomes true.
     """
     if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
             or not math.isfinite(timeout) or timeout <= 0):
         raise ValueError("timeout must be finite and positive")
     command = [str(argument) for argument in command]
-    cancelled = False
+    interrupted = False
     previous = None
     main_thread = handle_sigterm and threading.current_thread() is threading.main_thread()
     if main_thread:
         previous = signal.getsignal(signal.SIGTERM)
 
         def record(_signum, _frame):
-            nonlocal cancelled
-            cancelled = True
+            nonlocal interrupted
+            interrupted = True
 
         signal.signal(signal.SIGTERM, record)
     try:
-        if cancelled:
+        if interrupted or (cancelled is not None and cancelled()):
             raise SystemExit(128 + signal.SIGTERM)
         deadline = time.monotonic() + timeout
         with subprocess.Popen(
@@ -52,9 +54,11 @@ def run(command, *, timeout: float, cwd=None, env=None,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 start_new_session=True, text=True, pass_fds=pass_fds) as child:
             try:
+                if on_spawn is not None:
+                    on_spawn()
                 first = stdin_text
                 while True:
-                    if cancelled:
+                    if interrupted or (cancelled is not None and cancelled()):
                         break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -67,7 +71,7 @@ def run(command, *, timeout: float, cwd=None, env=None,
                         first = None
             finally:
                 _terminate_group(child)
-        if cancelled:
+        if interrupted or (cancelled is not None and cancelled()):
             raise SystemExit(128 + signal.SIGTERM)
         return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
     finally:

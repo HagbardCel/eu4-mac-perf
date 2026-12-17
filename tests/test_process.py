@@ -22,9 +22,13 @@ if sys.argv[3] != 'completion':
 """
 SUPERVISOR = """
 import sys
+from pathlib import Path
 from tools.process import run
+mode, timeout = sys.argv[3], float(sys.argv[4])
+callback = lambda: mode == "callback" and Path(sys.argv[5]).exists()
 try:
-    run([sys.executable, '-c', {child!r}, *sys.argv[1:4]], timeout={timeout})
+    run([sys.executable, "-c", {child!r}, *sys.argv[1:3], mode],
+        timeout=timeout, cancelled=callback if mode == "callback" else None)
 except TimeoutError:
     raise SystemExit(42)
 """
@@ -60,9 +64,11 @@ class ProcessSupervision(unittest.TestCase):
     def run_case(self, mode: str, timeout: float, expected: int) -> None:
         scratch = support.scratch(self, prefix="eu4-process-")
         sleep_pid, child_pid = scratch / "sleep.pid", scratch / "child.pid"
+        flag = scratch / "cancel"
         supervisor = subprocess.Popen(
-            [sys.executable, "-c", SUPERVISOR.format(child=CHILD, timeout=timeout),
-             str(sleep_pid), str(child_pid), mode], cwd=support.REPO_ROOT)
+            [sys.executable, "-c", SUPERVISOR.format(child=CHILD),
+             str(sleep_pid), str(child_pid), mode, str(timeout), str(flag)],
+            cwd=support.REPO_ROOT)
         pids = []
         try:
             deadline = time.monotonic() + 15
@@ -73,6 +79,9 @@ class ProcessSupervision(unittest.TestCase):
             if mode == "sigterm":
                 self.assertTrue(all(alive(pid) for pid in pids), "workers are not alive")
                 supervisor.send_signal(signal.SIGTERM)
+            elif mode == "callback":
+                self.assertTrue(all(alive(pid) for pid in pids), "workers are not alive")
+                flag.write_text("cancel")
             self.assertEqual(supervisor.wait(timeout=15), expected)
             self.observe(pids)
         finally:
@@ -91,6 +100,7 @@ class ProcessSupervision(unittest.TestCase):
 
     def test_termination_modes(self):
         for mode, timeout, expected in (("completion", 5, 0), ("timeout", 0.5, 42),
-                                        ("sigterm", 600, 128 + signal.SIGTERM)):
+                                        ("sigterm", 600, 128 + signal.SIGTERM),
+                                        ("callback", 600, 128 + signal.SIGTERM)):
             with self.subTest(mode=mode):
                 self.run_case(mode, timeout, expected)

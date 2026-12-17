@@ -12,9 +12,11 @@ import io
 import json
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
+import threading
 from pathlib import Path
 import time
 import unittest
@@ -46,7 +48,9 @@ def _loaded_window(spec: dict, pid: int) -> tuple[dict, dict]:
                       "valid": True, "load_address": 0x2000,
                       "uuid": display.get("isolation_library_uuid") or "isolation-uuid"}}
     window = {"pid": pid, "ok": True, "on_display": True,
-              "frontmost_is_target": False, "frontmost_pid": 1, "windows": [
+              "frontmost_is_target": False, "frontmost_pid": 1,
+              "display": support.display_observation(display),
+              "windows": [
                   {"owner_pid": 7, "onscreen": True, "on_display": True,
                    "bounds": [1755, 28, 1728, 1117]}]}
     return loaded, window
@@ -103,7 +107,10 @@ class TraceRequestTests(unittest.TestCase):
                 "placement_library_sha256": trace.sha256_file(placement),
                 "isolation_library_sha256": trace.sha256_file(isolate),
                 "placement_library_uuid": "U",
-                "isolation_library_uuid": "U"}
+                "isolation_library_uuid": "U", "window_probe": str(libs / "probe"),
+                "id": "8", "origin": "0,0", "size": "1920x1200",
+                "main_display_id": "1", "pixel_width": 1920,
+                "pixel_height": 1200}
 
     def test_memory_selector_parsing(self):
         self.assertEqual(trace._memory_spec("context=rdi:0:304:indirect"),
@@ -142,6 +149,8 @@ class TraceRequestTests(unittest.TestCase):
         for name, mutate in (
                 ("schema", lambda item: item.update(schema="native-function-observation/v1")),
                 ("function frame", lambda item: item["invocations"][0]["function"].update(frame="other")),
+                ("function entry", lambda item: item["invocations"][0]["function"].update(
+                    entry_rva="0x15ec36b")),
                 ("function frame pc", lambda item: item["invocations"][0]["function"].update(frame_pc=0x100000000)),
                 ("memory identity", lambda item: item["invocations"][0]["memory"]["exit"]["context"].update(address=0x3000)),
                 ("register unavailable", lambda item: item["invocations"][0]["registers"]["exit"].update(rdi=None)),
@@ -179,6 +188,36 @@ class TraceRequestTests(unittest.TestCase):
             mutate(document)
             with self.assertRaises(trace.TraceError):
                 trace._admit(document, probed, Path("/tmp"))
+        no_probe = dict(probed, display={
+            key: value for key, value in probed["display"].items()
+            if key != "window_probe"})
+        with self.assertRaisesRegex(trace.TraceError, "window probe"):
+            trace._admit(observation(dict(base, display=no_probe["display"])),
+                         no_probe, Path("/tmp"))
+        for name, mutate_request, mutate_document in (
+                ("missing sample display", lambda display: None,
+                 lambda document: document["invocations"][0]["window_observation"].pop("display")),
+                ("same primary id", lambda display: display.update(id="1"),
+                 lambda document: document["invocations"][0]["window_observation"]["display"].update(
+                     display_id=1)),
+                ("doubled pixel extent", lambda display: display.update(
+                    pixel_width=3840, pixel_height=2400),
+                 lambda document: document["invocations"][0]["window_observation"]["display"].update(
+                     pixel_width=3840, pixel_height=2400)),
+                ("non-finite width", lambda display: None,
+                 lambda document: document["invocations"][0]["window_observation"]["display"].update(
+                     width=float("nan")))):
+            with self.subTest(case=name):
+                display = dict(probed["display"])
+                mutate_request(display)
+                refused = observation(dict(base, display=display))
+                mutate_document(refused)
+                with self.assertRaises(trace.TraceError):
+                    trace._admit(refused, dict(probed, display=display), Path("/tmp"))
+        negative = dict(probed["display"], origin="-100,0")
+        self.assertEqual(trace._admit(
+            observation(dict(base, display=negative)),
+            dict(probed, display=negative), Path("/tmp"))["status"], "observed")
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
@@ -250,18 +289,28 @@ class TraceRequestTests(unittest.TestCase):
         settings = root / "settings.txt"
         settings.write_bytes(b"before")
         settings.write_bytes(b"after")
-        record = trace.original_process._restore_settings(settings, b"before")
+        record = trace.live_session._restore_exact(settings, b"before")
         self.assertTrue(record["restored"], record)
         self.assertEqual(settings.read_bytes(), b"before")
         settings.unlink()
-        record = trace.original_process._restore_settings(settings, b"before")
+        record = trace.live_session._restore_exact(settings, b"before")
         self.assertTrue(record["restored"], record)
         self.assertEqual(settings.read_bytes(), b"before")
         settings.unlink()
         settings.write_bytes(b"created")
-        record = trace.original_process._restore_settings(settings, None)
+        record = trace.live_session._restore_exact(settings, None)
         self.assertTrue(record["restored"], record)
         self.assertFalse(settings.exists())
+        settings.write_bytes(b"newer")
+        record = trace.live_session._restore_exact(settings, b"before",
+                                                   current=b"after")
+        self.assertFalse(record["restored"])
+        self.assertTrue(record["conflict"])
+        self.assertEqual(settings.read_bytes(), b"newer")
+        record = trace.live_session._restore_exact(settings, None, current=None)
+        self.assertFalse(record["restored"])
+        self.assertTrue(record["conflict"])
+        self.assertEqual(settings.read_bytes(), b"newer")
 
     def test_termination_owner_precedence(self):
         self.require_process_state()
@@ -281,7 +330,7 @@ class TraceRequestTests(unittest.TestCase):
                 self.assertEqual(record.get("owner"), owner)
                 self.assertEqual(kill.call_count, 0)
 
-    def _lifecycle_fixture(self, settings: bool = True) -> tuple:
+    def _lifecycle_fixture(self) -> tuple:
         root = support.scratch(self)
         exe = Path(sys.executable).resolve()
         placement = root / "placement.dylib"
@@ -302,15 +351,11 @@ class TraceRequestTests(unittest.TestCase):
                 display_size="1920x1200", window_probe=None)
         request.update(function="GfxSetConstantBuffer", rva="0x15ec36a",
                        registers=["rdi"], memory=[{"name": "context", "size": 304}])
-        settings_path = root / "settings.txt"
-        if settings:
-            settings_path.write_bytes(b"before")
-        request["settings_path"] = str(settings_path)
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
-        return root, exe, request, settings_path, dead.pid
+        return root, exe, request, dead.pid
 
-    def _launch(self, outcome, root, settings, *, child=None, pid=None):
+    def _launch(self, outcome, root, *, child=None, pid=None):
         real_run = trace.original_process.process.run
         def spawn(command, **options):
             if Path(command[0]).name == "ps":
@@ -319,7 +364,6 @@ class TraceRequestTests(unittest.TestCase):
             target_pid = pid if pid is not None else (child.pid if child else None)
             pid_path = Path(spec["out"]).with_name("game.pid")
             if outcome == "cancelled":
-                settings.write_bytes(b"mutated")
                 pid_path.write_text(str(target_pid))
                 raise SystemExit(143)
             if outcome == "timeout":
@@ -337,9 +381,9 @@ class TraceRequestTests(unittest.TestCase):
 
     def test_acquisition_lifecycle(self):
         self.require_process_state()
-        root, exe, request, settings, dead = self._lifecycle_fixture()
+        root, exe, request, dead = self._lifecycle_fixture()
         def run(outcome, *, child=None, pid=None):
-            spawn = self._launch(outcome, root, settings, child=child, pid=pid)
+            spawn = self._launch(outcome, root, child=child, pid=pid)
             output = root / ("out-" + outcome + ("-child" if child else ""))
             with mock.patch.object(trace.original_process.process, "run",
                                    side_effect=spawn):
@@ -349,7 +393,6 @@ class TraceRequestTests(unittest.TestCase):
         lifecycle = json.loads((root / "out-captured/lifecycle.json").read_text())
         self.assertEqual(lifecycle["cleanup"]["owner"], "emergency")
         self.assertTrue(lifecycle["cleanup"]["terminated"])
-        self.assertTrue(lifecycle["settings"]["restored"])
 
         with self.assertRaisesRegex(trace.original_process.LaunchError, "identity"):
             run("missing", pid=dead)
@@ -368,8 +411,6 @@ class TraceRequestTests(unittest.TestCase):
         lifecycle = json.loads((root / "out-cancelled-child/lifecycle.json").read_text())
         self.assertTrue(lifecycle["interrupted"])
         self.assertTrue(lifecycle["cleanup"]["terminated"])
-        self.assertTrue(lifecycle["settings"]["restored"])
-        self.assertEqual(settings.read_bytes(), b"before")
         child.wait(timeout=5)
 
         child = self.sleeper()
@@ -379,10 +420,9 @@ class TraceRequestTests(unittest.TestCase):
         lifecycle = json.loads((root / "out-timeout-child/lifecycle.json").read_text())
         self.assertTrue(lifecycle["timed_out"])
         self.assertTrue(lifecycle["cleanup"]["terminated"])
-        self.assertTrue(lifecycle["settings"]["restored"])
         child.wait(timeout=5)
 
-        spawn = self._launch("captured", root, settings, pid=dead)
+        spawn = self._launch("captured", root, pid=dead)
         with mock.patch.object(trace.original_process.process, "run",
                                side_effect=spawn), \
                 mock.patch.object(trace.original_process, "_stop_game",
@@ -392,9 +432,9 @@ class TraceRequestTests(unittest.TestCase):
                                            timeout=2, out=root / "out-exception")
         lifecycle = json.loads((root / "out-exception/lifecycle.json").read_text())
         self.assertIn("cleanup boom", lifecycle["cleanup_error"])
-        self.assertFalse(lifecycle["settings"]["restored"])
+        self.assertNotIn("settings", lifecycle)
 
-        spawn = self._launch("captured", root, settings, pid=dead)
+        spawn = self._launch("captured", root, pid=dead)
         real_write = Path.write_text
         def write(self, *args, **kwargs):
             if self.name in ("lifecycle.json", "lldb.log"):
@@ -433,51 +473,56 @@ class TraceRequestTests(unittest.TestCase):
         lib.write_bytes(b"library")
         records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
                    for name, path in (("exe", exe), ("lib", lib))}
-        operator, target, primary, alternate, display, lease, automation = (
+        operator, target, primary, alternate, display, lease, mocks = (
             support.operator_fixture(root, records["exe"], records["lib"]))
-        return root, exe, operator, target, primary, alternate, display, automation
+        return root, exe, operator, target, primary, alternate, display, mocks
 
     def test_the_envelope_refuses_before_any_launch(self):
         def expect(name, prepare, message):
-            root, _exe, operator, target, _primary, alternate, display, automation = (
+            root, _exe, operator, target, _primary, alternate, display, mocks = (
                 self.envelope())
             evidence = support.scratch(self, prefix="trace-evidence-",
                                        base=support.REPO_ROOT / ".build").resolve()
             (evidence / "research").mkdir()
-            lease = automation.launch_lease.acquire.return_value
-            prepare(automation, display, lease)
-            with (mock.patch.dict(sys.modules, {"automation": automation}),
+            lease = mocks.lease.acquire.return_value
+            prepare(mocks, display, lease)
+            with (support.patch_live(mocks),
                   mock.patch.object(trace.original_process, "TARGET", target),
                   mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
                   mock.patch.object(trace.original_process, "_library_uuid", return_value="U"),
                   mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
                   mock.patch.object(trace.original_process.process, "run",
                                     side_effect=AssertionError("no launch may start"))):
-                with self.subTest(case=name), self.assertRaisesRegex(trace.TraceError, message):
-                    self.observe(operator)
+                with self.subTest(case=name):
+                    refused = self.observe(operator)
+                    self.assertFalse(refused["ok"])
+                    self.assertTrue(refused["operational"]["settled"])
+                    self.assertIn(message, " ".join(refused["operational"]["problems"]))
             self.assertEqual(list((evidence / "research").iterdir()), [])
 
-        def main_display(_automation, display, _lease):
-            display.find_display.return_value = SimpleNamespace(main=True, hidpi=False,
-                width=1920, height=1200, pixel_width=1920, pixel_height=1200,
-                name="Primary", display_id=1, origin_x=0, origin_y=0)
+        def no_display(_mocks, display, _lease):
+            display.find_display.return_value = None
 
-        expect("background display", main_display, "background display")
-        expect("lease occupied", lambda automation, _display, _lease:
-               automation.launch_lease.acquire.configure_mock(
-                   side_effect=RuntimeError("lease occupied")), "lease occupied")
-        expect("manual game", lambda _automation, _display, lease:
-               lease.check_manual_game.configure_mock(
-                   side_effect=RuntimeError("manual game detected")), "manual game detected")
-        expect("display failure", lambda _automation, display, _lease:
+        expect("no qualified display", no_display, "background display")
+        expect("lease occupied", lambda mocks, _display, _lease:
+               mocks.lease.acquire.configure_mock(
+                   side_effect=trace.live_session.SessionError("lease occupied")), "lease occupied")
+        expect("manual game", lambda mocks, _display, _lease:
+               mocks.check_manual_game.configure_mock(
+                   side_effect=trace.live_session.SessionError("manual game detected")),
+               "manual game detected")
+        expect("display failure", lambda _mocks, display, _lease:
                display.find_display.configure_mock(
-                   side_effect=RuntimeError("display procedure failed")),
-               "display procedure failed")
+                   side_effect=trace.live_session.SessionError("display probe failed")),
+               "display probe failed")
         with mock.patch.object(trace.artifacts, "retained_root",
                                side_effect=trace.artifacts.Refused("retained root refused")):
-            with self.assertRaisesRegex(trace.TraceError, "retained root refused"):
-                trace.observe(self.envelope()[2], "f", "0x15ec36a", registers=["rdi"],
-                              memory=[{"name": "x", "source": "rdi", "offset": 0, "size": 1}])
+            refused = trace.observe(self.envelope()[2], "f", "0x15ec36a", registers=["rdi"],
+                                    memory=[{"name": "x", "source": "rdi", "offset": 0, "size": 1}])
+            self.assertFalse(refused["ok"])
+            self.assertTrue(refused["operational"]["settled"])
+            self.assertIn("retained root refused",
+                          " ".join(refused["operational"]["problems"]))
 
 
 DESCRIPTOR = support.DEPTH_DESCRIPTOR
@@ -502,28 +547,17 @@ def simulated_observation(spec: dict, *, effect_offset: int | None = None,
         post[0xC8:0xCC] = (4).to_bytes(4, "little")
         post[0xD0:0xD8] = buffer.to_bytes(8, "little")
         post[0x128] = 1
-        memory = {
-            "entry": {
-                "handle": {"address": handle,
-                           "bytes": context.to_bytes(8, "little").hex()},
-                "context": {"address": context, "bytes": pre.hex()},
-                "buffer": {"address": buffer,
-                           "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12},
-            },
-            "exit": {
-                "handle": {"address": handle,
-                           "bytes": context.to_bytes(8, "little").hex()},
-                "context": {"address": context, "bytes": bytes(post).hex()},
-                "buffer": {"address": buffer,
-                           "bytes": (0x10).to_bytes(4, "little").hex() + "00" * 12},
-            },
-        }
-        registers = {
-            "entry": {"rdi": handle, "rsi": buffer, "rcx": 0, "r9": 0xFFFFFFFF,
-                      "rbp": 0x306FE0180, "rax": 0},
-            "exit": {"rdi": handle, "rsi": buffer, "rcx": 0, "r9": 0xFFFFFFFF,
-                     "rbp": 0x306FE0180, "rax": context},
-        }
+        handle_bytes = context.to_bytes(8, "little").hex()
+        buffer_bytes = (0x10).to_bytes(4, "little").hex() + "00" * 12
+        memory = {phase: {
+            "handle": {"address": handle, "bytes": handle_bytes},
+            "context": {"address": context,
+                        "bytes": (pre if phase == "entry" else bytes(post)).hex()},
+            "buffer": {"address": buffer, "bytes": buffer_bytes}}
+            for phase in ("entry", "exit")}
+        base = {"rdi": handle, "rsi": buffer, "rcx": 0, "r9": 0xFFFFFFFF,
+                "rbp": 0x306FE0180}
+        registers = {"entry": {**base, "rax": 0}, "exit": {**base, "rax": context}}
         record = _observation_record(
             spec, pid, registers=registers, memory=memory,
             function={"declared": spec["function"], "frame": "_GfxSetConstantBuffer",
@@ -590,11 +624,13 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             run_timeout: bool = False, lldb_returncode: int = 0,
             debuggee_state: str | None = None, count: int = 1,
             prepared_association: Path | None = None,
-            registers: list[str] | None = None, memory: list[dict] | None = None):
+            registers: list[str] | None = None, memory: list[dict] | None = None,
+            settings_change=None, cancel_during_run: bool = False,
+            cleanup_cancel: bool = False):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
-    display/lease procedure. Request construction, artifact admission, the
+    display/lease envelope. Request construction, artifact admission, the
     process owner, the lifecycle and restoration receipts, retention and
     admission are the maintained implementation.
     """
@@ -607,7 +643,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
     lib.write_bytes(b"library")
     records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
                for name, path in (("exe", exe), ("lib", lib))}
-    operator, target, _primary, alternate, display, lease, automation = (
+    operator, target, _primary, alternate, display, lease, mocks = (
         support.operator_fixture(root, records["exe"], records["lib"]))
     (evidence / "target.json").write_bytes(target.read_bytes())
     if operator_patch:
@@ -626,8 +662,15 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
                  "symbol": (replacement or (METAL_REPLACEMENT if mode == "metal-live"
                                             else REPLACEMENT))}
 
+    real_process_run = trace.original_process.process.run
+
     def spawn(command, **options):
         if Path(command[0]).name != "lldb":
+            if cleanup_cancel and Path(command[0]).name == "ps":
+                threading.Timer(0.05, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
+                real_process_run(["/bin/sleep", "0.2"], timeout=options["timeout"],
+                                 handle_sigterm=options.get("handle_sigterm", True))
+                return subprocess.CompletedProcess(command, 0, "S\n", "")
             return subprocess.CompletedProcess(command, 1, "", "")
         spec = json.loads(Path(options["env"]["EU4_TRACE_SPEC"]).read_text())
         if "metal" in spec:
@@ -649,19 +692,27 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             document = simulated_observation(
                 spec, effect_offset=effect_offset, entry_padding=entry_padding,
                 null_return=null_return, omit_object=omit_object, pid=dead.pid)
+            if cleanup_cancel:
+                document["killed"] = False
             if debuggee_state is not None:
                 document["debuggee_state"] = debuggee_state
             Path(spec["out"]).write_text(json.dumps(document))
         if write_pid:
             Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
+        if settings_change is not None:
+            settings_change(alternate.parent.with_name("Europa Universalis IV")
+                            / "settings.txt")
         if request_tamper:
             tail = Path(spec["out"]).with_name("request.json")
             tail.write_text(tail.read_text() + " ")
+        if cancel_during_run:
+            os.kill(os.getpid(), signal.SIGTERM)
+            raise SystemExit(128 + signal.SIGTERM)
         if run_timeout:
             raise TimeoutError("test LLDB timeout")
         return subprocess.CompletedProcess(command, lldb_returncode, "", "")
 
-    with (mock.patch.dict(sys.modules, {"automation": automation}),
+    with (support.patch_live(mocks),
           mock.patch.object(trace.original_process, "TARGET", target),
           mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
           mock.patch.object(trace.original_process, "_library_uuid",
@@ -765,10 +816,63 @@ class ProducerVerifierTests(unittest.TestCase):
     def test_partial_invocation_sequence_is_incomplete(self):
         result = produce(self, mode="gl", count=2)
         self.assertFalse(result["ok"], result)
+        self.assertTrue(result["operational"]["ok"], result)
         self.assertEqual(result["scientific"]["status"], "incomplete")
         self.assertEqual(result["status"], "incomplete")
         self.assertIn("incomplete", " ".join(result["scientific"]["problems"]))
         self.assertTrue(Path(result["acquisition"]).is_dir())
+
+    def test_failed_window_isolation_is_operational_when_reopened(self):
+        evidence = self.evidence()
+        result = produce(self, mode="gl", evidence=evidence)
+        root = Path(result["acquisition"])
+
+        def failed_window(document):
+            document["status"] = "incomplete"
+            record = document["invocations"][0]
+            record["status"] = "incomplete"
+            record["window_observation"].update(
+                ok=False, error="the window placement checks did not all hold")
+
+        _rewrite_retained(root, "native/observation.json",
+                          "observation_sha256", failed_window)
+        reopened = _cold_report(evidence, root)
+        self.assertFalse(reopened["ok"])
+        self.assertFalse(reopened["operational"]["ok"], reopened)
+        self.assertTrue(reopened["operational"]["settled"], reopened)
+        self.assertEqual(reopened["scientific"]["status"], "incomplete")
+        self.assertIn("window placement checks did not all hold",
+                      " ".join(reopened["operational"]["problems"]))
+
+    def test_settlement_requires_verified_lifecycle_and_restoration_receipts(self):
+        for relative in ("native/lifecycle.json", "display-restoration.json"):
+            with self.subTest(receipt=relative):
+                evidence = self.evidence()
+                result = produce(self, mode="gl", evidence=evidence)
+                root = Path(result["acquisition"])
+                self.assertTrue(_cold_report(evidence, root)["operational"]["settled"])
+                path = root / relative
+                path.write_text(path.read_text() + "\n")
+                reopened = _cold_report(evidence, root)
+                self.assertFalse(reopened["operational"]["ok"], reopened)
+                self.assertFalse(reopened["operational"]["settled"], reopened)
+
+    def test_observation_without_an_invocation_remains_operational(self):
+        evidence = self.evidence()
+        result = produce(self, mode="gl", evidence=evidence)
+        root = Path(result["acquisition"])
+
+        def no_invocation(document):
+            document["status"] = "no-invocation"
+            document.pop("invocations")
+
+        _rewrite_retained(root, "native/observation.json",
+                          "observation_sha256", no_invocation)
+        reopened = _cold_report(evidence, root)
+        self.assertTrue(reopened["operational"]["ok"], reopened)
+        self.assertFalse(reopened["ok"])
+        self.assertFalse(any("window" in problem
+                             for problem in reopened["operational"]["problems"]))
 
     def test_new_metal_boundary_is_admitted_with_diagnostics(self):
         evidence = self.evidence()
@@ -809,10 +913,12 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_candidate_observation_scope_is_explicit_not_milestone_bound(self):
         evidence = self.evidence()
-        with self.assertRaisesRegex(trace.TraceError, "metal candidate"):
-            produce(self, mode="metal-live", evidence=evidence, role="gl")
-        with self.assertRaisesRegex(trace.TraceError, "gl candidate"):
-            produce(self, mode="gl-live", evidence=evidence, role="metal")
+        for label, options in (("metal candidate", {"mode": "metal-live", "role": "gl"}),
+                               ("gl candidate", {"mode": "gl-live", "role": "metal"})):
+            refused = produce(self, evidence=evidence, **options)
+            self.assertFalse(refused["ok"])
+            self.assertTrue(refused["operational"]["settled"])
+            self.assertIn(label, " ".join(refused["operational"]["problems"]))
         original = produce(self, mode="gl", evidence=evidence,
                            function="_GfxCreateDepthStencilState", rva="0x15e9d61")
         candidate = produce(
@@ -822,12 +928,13 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(candidate["status"], "observed")
         self.assertEqual(compare_acquisitions(original, candidate, evidence)["disposition"], "exact")
         evidence = self.evidence()
-        with self.assertRaisesRegex(trace.TraceError, "replacement export name"):
-            produce(self, mode="metal-live", evidence=evidence,
-                    replacement="bad symbol")
-        with self.assertRaisesRegex(trace.TraceError, "replacement export name"):
-            produce(self, mode="gl-live", evidence=evidence,
-                    replacement="bad symbol")
+        for mode in ("metal-live", "gl-live"):
+            refused = produce(self, mode=mode, evidence=evidence,
+                              replacement="bad symbol")
+            self.assertFalse(refused["ok"])
+            self.assertTrue(refused["operational"]["settled"])
+            self.assertIn("replacement export name",
+                          " ".join(refused["operational"]["problems"]))
 
     def test_metal_cold_admission_enforces_scope_and_request_shape(self):
         cases = (
@@ -864,70 +971,92 @@ class ProducerVerifierTests(unittest.TestCase):
             self.skipTest("function host is not built")
         memory = [
             {"name": "handle", "source": "rdi", "offset": 0, "size": 8,
-             "indirection": False, "phase": "both"},
+             "indirection": False},
             {"name": "context", "source": "rdi", "offset": 0, "size": 0x130,
-             "indirection": True, "phase": "both"},
+             "indirection": True},
             {"name": "buffer", "source": "rsi", "offset": 0, "size": 16,
-             "indirection": False, "phase": "both"},
-        ]
-        evidence = self.evidence()
-        produced = produce(self, mode="gl", evidence=evidence,
-                           function="_GfxSetConstantBuffer", rva="0x15ec36a",
-                           registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
-                           memory=memory)
-        root = Path(produced["acquisition"])
-        scratch = support.scratch(self)
+             "indirection": False}]
+        evidence, scratch = self.evidence(), support.scratch(self)
         experiment = scratch / "experiment.json"
         experiment.write_text(json.dumps(support.set_constant_experiment()))
+        produced = produce(
+            self, mode="gl", evidence=evidence, function="_GfxSetConstantBuffer",
+            rva="0x15ec36a", registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
+            memory=memory)
+        root = Path(produced["acquisition"])
+
+        def run(source, out, patch, *extra):
+            argv = ["--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
+                    "--host", str(host), "--out", str(out)]
+            if source is not None:
+                argv += ["--observation", str(source)]
+            with (mock.patch.object(trace, "evidence_root", return_value=evidence),
+                  mock.patch.object(trace, "TARGET", evidence / "target.json"), patch,
+                  contextlib.redirect_stdout(io.StringIO())):
+                return fd.main(argv + list(extra))
+
         out = scratch / "out"
-        output = io.StringIO()
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"), \
-                contextlib.redirect_stdout(output):
-            code = fd.main([
-                "--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
-                "--host", str(host), "--observation", str(root), "--invocation", "1",
-                "--out", str(out)])
-        self.assertEqual(code, 0, output.getvalue())
+        self.assertEqual(run(root, out, contextlib.nullcontext()), 0)
         document = json.loads((out / "differential.json").read_text())
-        self.assertEqual((document["verdict"], document["execution"],
-                          document["evidence"]["tier"]),
+        self.assertEqual((document["verdict"], document["execution"], document["evidence"]["tier"]),
                          ("agree", "completed", "authentic-original"))
+        incomplete = produce(self, mode="gl", evidence=evidence, count=2,
+                             function="_GfxSetConstantBuffer", rva="0x15ec36a",
+                             registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
+                             memory=memory)
+        incomplete_out = scratch / "incomplete-out"
+        denied = mock.patch.object(fd.fc, "run_host",
+                                   side_effect=AssertionError("host ran on incomplete acquisition"))
+        self.assertEqual(run(incomplete["acquisition"], incomplete_out, denied), 0)
+        incomplete_doc = json.loads((incomplete_out / "differential.json").read_text())
+        self.assertEqual((incomplete_doc["verdict"], incomplete_doc["execution"]),
+                         ("incomplete", "not-run"))
         failed = produce(self, mode="gl", evidence=evidence, lldb_returncode=1,
                          function="_GfxSetConstantBuffer", rva="0x15ec36a",
                          registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
                          memory=memory)
         failed_out = scratch / "failed-out"
-        with mock.patch.object(fd.fc, "run_host",
-                               side_effect=AssertionError("host ran on a failed acquisition")), \
-                mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"), \
-                contextlib.redirect_stdout(io.StringIO()):
-            failed_code = fd.main([
-                "--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
-                "--host", str(host), "--observation", str(failed["acquisition"]),
-                "--out", str(failed_out)])
-        self.assertEqual(failed_code, 0)
-        failed_document = json.loads((failed_out / "differential.json").read_text())
-        self.assertEqual((failed_document["verdict"], failed_document["execution"]),
+        self.assertEqual(run(failed["acquisition"], failed_out, denied), 0)
+        failed_doc = json.loads((failed_out / "differential.json").read_text())
+        self.assertEqual((failed_doc["verdict"], failed_doc["execution"]),
                          ("incomplete", "not-run"))
+        selected = produce(self, mode="gl", evidence=evidence, count=2,
+                           function="_GfxSetConstantBuffer", rva="0x15ec36a",
+                           registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
+                           memory=memory)
+        selected_root = Path(selected["acquisition"])
+        observation_path = selected_root / "native/observation.json"
+        observation = json.loads(observation_path.read_text())
+        second = copy.deepcopy(observation["invocations"][0])
+        second["invocation"] = 2
+        data = bytearray.fromhex(second["memory"]["exit"]["context"]["bytes"])
+        data[0] ^= 1
+        second["memory"]["exit"]["context"]["bytes"] = data.hex()
+        observation["invocations"].append(second)
+        observation["status"] = "captured"
+        observation_path.write_text(json.dumps(observation) + "\n")
+        record = json.loads((selected_root / "acquisition.json").read_text())
+        record["observation_sha256"] = trace.sha256_file(observation_path)
+        (selected_root / "acquisition.json").write_text(json.dumps(record) + "\n")
+        selected_out = scratch / "selected-out"
+        self.assertEqual(run(selected_root, selected_out, contextlib.nullcontext(),
+                             "--invocation", "2"), 0)
+        selected_doc = json.loads((selected_out / "differential.json").read_text())
+        self.assertEqual(selected_doc["verdict"], "differ")
+        refused_invocation = mock.patch.object(
+            fd.fc, "run_host", side_effect=AssertionError("host ran without observation"))
+        self.assertEqual(run(None, scratch / "no-observation",
+                             refused_invocation, "--invocation", "2"), 2)
         loose = scratch / "loose/native"
         loose.mkdir(parents=True)
         for name in ("request.json", "observation.json"):
             shutil.copyfile(root / "native" / name, loose / name)
         candidate = produce(self, mode="gl-live", evidence=evidence)
-        with mock.patch.object(fd.fc, "run_host",
-                               side_effect=AssertionError("host ran on unverified evidence")):
-            for name, source, out in (
-                    ("loose pair", scratch / "loose", scratch / "loose-out"),
-                    ("candidate acquisition", Path(candidate["acquisition"]),
-                     scratch / "candidate-out")):
-                with self.subTest(name=name), contextlib.redirect_stdout(io.StringIO()):
-                    code = fd.main([
-                        "--function", "gfx_set_constant_buffer", "--experiment",
-                        str(experiment), "--host", str(host), "--observation",
-                        str(source), "--out", str(out)])
-                self.assertEqual(code, 2)
+        denied = mock.patch.object(fd.fc, "run_host",
+                                   side_effect=AssertionError("unverified host input"))
+        for source in (scratch / "loose", Path(candidate["acquisition"])):
+            with self.subTest(source=source):
+                self.assertEqual(run(source, scratch / "refused-out", denied), 2)
 
     def test_produced_acquisitions_compose(self):
         evidence, original, candidate = self.pair()
@@ -971,87 +1100,49 @@ class ProducerVerifierTests(unittest.TestCase):
                 mock.patch.object(trace, "TARGET", evidence / "target.json"), \
                 mock.patch.object(trace.original_process, "_library_uuid",
                                   return_value=MODULE_UUID):
-            reference = trace.admit_acquisition(original["acquisition"])
-            replacement = trace.admit_acquisition(candidate["acquisition"])
+            first = trace.admit_acquisition(original["acquisition"])
+            second = trace.admit_acquisition(candidate["acquisition"])
 
-        def changed(state, mutate):
-            out = copy.deepcopy(state)
-            mutate(out)
-            return out
+        def altered(change):
+            state = copy.deepcopy(second); change(state); return state
+        def desc(state, phase="entry"):
+            return state["observation"]["memory"][phase]["description"]
+        def flip(state, byte, phase="entry"):
+            data = bytearray.fromhex(desc(state, phase)["bytes"]); data[byte] ^= 1
+            desc(state, phase)["bytes"] = bytes(data).hex()
+        def object_at(state, delta):
+            address = desc(state)["address"] + delta
+            state["observation"]["registers"]["exit"]["rax"] = address
+            state["observation"]["memory"]["exit"]["object"]["address"] = address
 
-        def descriptor_address(observation):
-            return observation["memory"]["entry"]["description"]["address"]
-
-        def relocate(observation):
-            shift = 0x100000
+        def shift(state):
             for phase in ("entry", "exit"):
-                observation["memory"][phase]["description"]["address"] += shift
-            observation["memory"]["exit"]["object"]["address"] += shift
-            observation["registers"]["entry"]["rsi"] += shift
-            observation["registers"]["exit"]["rax"] += shift
-
-        def other_descriptor(observation):
-            data = bytearray.fromhex(
-                observation["memory"]["entry"]["description"]["bytes"])
-            data[-1] ^= 1
-            for phase in ("entry", "exit"):
-                observation["memory"][phase]["description"]["bytes"] = bytes(data).hex()
-
-        def changed_exit_descriptor(observation):
-            data = bytearray.fromhex(
-                observation["memory"]["exit"]["description"]["bytes"])
-            data[0] ^= 1
-            observation["memory"]["exit"]["description"]["bytes"] = bytes(data).hex()
-
-        def alias_object(observation):
-            address = descriptor_address(observation)
-            observation["registers"]["exit"]["rax"] = address
-            observation["memory"]["exit"]["object"]["address"] = address
-
-        def overlap_object(observation):
-            address = descriptor_address(observation) + 0x10
-            observation["registers"]["exit"]["rax"] = address
-            observation["memory"]["exit"]["object"]["address"] = address
-
-        def wrong_register(observation):
-            observation["registers"]["entry"]["rsi"] = (
-                descriptor_address(observation) + 8)
+                desc(state, phase)["address"] += 0x100000
+            observation = state["observation"]
+            observation["memory"]["exit"]["object"]["address"] += 0x100000
+            observation["registers"]["entry"]["rsi"] += 0x100000
+            observation["registers"]["exit"]["rax"] += 0x100000
 
         cases = (
-            ("different caller ordinal", reference,
-             changed(replacement, lambda state: state["observation"].update(
-                 return_address=state["observation"]["return_address"] + 8)),
-             "incomparable"),
-            ("different input descriptor", reference,
-             changed(replacement, lambda state: other_descriptor(state["observation"])),
-             "incomparable"),
-            ("reconstructed descriptor changed", reference,
-             changed(replacement, lambda state: changed_exit_descriptor(state["observation"])),
-             "divergent"),
-            ("aliased returned object", reference,
-             changed(replacement, lambda state: alias_object(state["observation"])),
-             "divergent"),
-            ("overlapping returned object", reference,
-             changed(replacement, lambda state: overlap_object(state["observation"])),
-             "divergent"),
-            ("descriptor register disagrees", reference,
-             changed(replacement, lambda state: wrong_register(state["observation"])),
-             "incomplete"),
-            ("relocated pointer roles", reference,
-             changed(replacement, lambda state: relocate(state["observation"])),
-             "exact"),
-            ("unsupported pair direction", replacement, reference, "unsupported"),
-            ("inconsistent provenance", reference,
-             changed(replacement, lambda state: state["observation"].update(
-                 evidence_tier="authentic-original")), "unsupported"),
-            ("wrong depth-state entry", reference,
-             changed(replacement, lambda state: state["request"].update(
-                 rva="0x15ec36a")), "unsupported"),
+            ("caller ordinal", first, altered(lambda s: s["observation"].update(
+                return_address=s["observation"]["return_address"] + 8)), "incomparable"),
+            ("input descriptor", first, altered(lambda s: flip(s, -1)), "incomparable"),
+            ("exit descriptor", first, altered(lambda s: flip(s, 0, "exit")), "divergent"),
+            ("aliased object", first, altered(lambda s: object_at(s, 0)), "divergent"),
+            ("overlap", first, altered(lambda s: object_at(s, 0x10)), "divergent"),
+            ("descriptor register", first, altered(
+                lambda s: s["observation"]["registers"]["entry"].update(
+                    rsi=desc(s)["address"] + 8)), "incomplete"),
+            ("relocated roles", first, altered(shift), "exact"),
+            ("pair direction", second, first, "unsupported"),
+            ("provenance tier", first, altered(lambda s: s["observation"].update(
+                evidence_tier="authentic-original")), "unsupported"),
+            ("entry rva", first, altered(lambda s: s["request"].update(
+                rva="0x15ec36a")), "unsupported"),
         )
-        for name, first, second, disposition in cases:
-            with self.subTest(case=name):
-                self.assertEqual(fc.compare_depth_state(first, second)["disposition"],
-                                 disposition)
+        for name, reference_state, candidate_state, disposition in cases:
+            self.assertEqual(fc.compare_depth_state(reference_state, candidate_state)
+                             ["disposition"], disposition, name)
 
     def test_a_candidate_created_directory_is_not_trusted(self):
         evidence, original, candidate = self.pair()
@@ -1093,6 +1184,12 @@ class ProducerVerifierTests(unittest.TestCase):
              "disagree on debuggee_exit_status"),
             ("no lldb", "native/lifecycle.json", "lifecycle_sha256",
              lambda d: d.pop("lldb_return_code"), ("gl",), True, "LLDB return code"),
+            ("no start", "native/lifecycle.json", "lifecycle_sha256",
+             lambda d: d["cleanup"].update(started=False), ("gl",), False,
+             "clean process settlement"),
+            ("identity mismatch", "native/lifecycle.json", "lifecycle_sha256",
+             lambda d: d["cleanup"].update(identity_mismatch=True), ("gl",), False,
+             "clean process settlement"),
         )
         for name, relative, field, mutate, modes, operational, reason in cases:
             for mode in modes:
@@ -1116,6 +1213,42 @@ class ProducerVerifierTests(unittest.TestCase):
                             produce(self, mode="gl", evidence=evidence), result, evidence)
                     self.assertNotEqual(comparison["disposition"], "exact")
 
+    def test_lldb_cleanup_mutations_refuse_restoration_and_verification(self):
+        for name, mutate in (
+                ("no start", lambda cleanup: cleanup.update(started=False)),
+                ("identity mismatch", lambda cleanup: cleanup.update(
+                    identity_mismatch=True))):
+            with self.subTest(case=name):
+                evidence = self.evidence()
+                real_run = trace.original_process.run
+
+                def altered_run(*args, **kwargs):
+                    result = real_run(*args, **kwargs)
+                    destination = Path(result[2])
+                    lifecycle = json.loads(
+                        (destination / "lifecycle.json").read_text())
+                    mutate(lifecycle["cleanup"])
+                    (destination / "lifecycle.json").write_text(
+                        json.dumps(lifecycle) + "\n")
+                    return result
+
+                with mock.patch.object(trace.original_process, "run",
+                                       side_effect=altered_run):
+                    result = produce(self, mode="gl", evidence=evidence)
+                root = Path(result["acquisition"])
+                self.assertFalse(result["ok"])
+                restoration = json.loads(
+                    (root / "display-restoration.json").read_text())
+                self.assertFalse(restoration["restored"])
+                primary = Path(restoration["primary"]["path"])
+                self.assertNotEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
+                fresh = _cold_report(evidence, root)
+                reopened = _cold_report(evidence, root)
+                self.assertFalse(fresh["ok"])
+                self.assertEqual(fresh["operational"], reopened["operational"])
+                self.assertIn("clean process settlement",
+                              " ".join(fresh["operational"]["problems"]))
+
     def test_invalid_prepared_association_is_refused_and_cleaned(self):
         def prepared():
             evidence = self.evidence()
@@ -1137,36 +1270,25 @@ class ProducerVerifierTests(unittest.TestCase):
             with self.subTest(case=name):
                 evidence, researched, association, before = prepared()
                 mutate(association)
-                with self.assertRaisesRegex(trace.TraceError, "association|prepared"):
-                    produce(self, mode="metal-live", evidence=evidence,
-                            prepared_association=association)
+                refused = produce(self, mode="metal-live", evidence=evidence,
+                                  prepared_association=association)
+                self.assertFalse(refused["ok"])
+                self.assertTrue(refused["operational"]["settled"])
+                problem = " ".join(refused["operational"]["problems"])
+                self.assertTrue("association" in problem or "prepared" in problem)
                 self.assertEqual(set(researched.iterdir()), before)
         for error in (trace.capture.CaptureError("association refused"), OSError("read failed")):
-            for restore_failure in (False, True):
-                with self.subTest(error=type(error).__name__,
-                                  restore_failure=restore_failure):
-                    evidence, researched, association, before = prepared()
-                    with contextlib.ExitStack() as stack:
-                        stack.enter_context(mock.patch.object(
-                            trace.capture, "prepared_association", side_effect=error))
-                        if restore_failure:
-                            stack.enter_context(mock.patch.object(
-                                trace.live_session, "sha256_file", return_value="0" * 64))
-                            result = produce(self, mode="metal-live", evidence=evidence,
-                                             prepared_association=association)
-                        else:
-                            with self.assertRaisesRegex(trace.TraceError, str(error)):
-                                produce(self, mode="metal-live", evidence=evidence,
-                                        prepared_association=association)
-                    if restore_failure:
-                        acquisition, = set(researched.iterdir()) - before
-                        self.assertEqual(Path(result["acquisition"]), acquisition)
-                        self.assertTrue((acquisition / "display-restoration.json").is_file())
-                        self.assertFalse(result["operational"]["ok"])
-                        problems = " ".join(result["operational"]["problems"])
-                        self.assertTrue(str(error) in problems and "restoration" in problems)
-                    else:
-                        self.assertEqual(set(researched.iterdir()), before)
+            with self.subTest(error=type(error).__name__):
+                evidence, researched, association, before = prepared()
+                with mock.patch.object(trace.capture, "prepared_association",
+                                       side_effect=error):
+                    refused = produce(self, mode="metal-live", evidence=evidence,
+                                      prepared_association=association)
+                    self.assertFalse(refused["ok"])
+                    self.assertTrue(refused["operational"]["settled"])
+                    self.assertIn(str(error),
+                                  " ".join(refused["operational"]["problems"]))
+                self.assertEqual(set(researched.iterdir()), before)
 
         evidence = self.evidence()
         real_write = Path.write_text
@@ -1181,6 +1303,151 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(Path(result["acquisition"]).is_dir())
         self.assertIn("restoration record failed",
                       " ".join(result["operational"]["problems"]))
+
+    def test_settings_failure_after_replacement_restores_or_retains_recovery(self):
+        change = lambda text: text.replace(b"language=english", b"language=german")
+        for edit in (None, change):
+            with self.subTest(changed=edit is not None):
+                with support.settings_readback_failure(edit) as failed:
+                    refused = produce(self, mode="gl", evidence=self.evidence())
+                self.assertFalse(refused["ok"])
+                self.assertTrue(refused["operational"]["settled"])
+                self.assertIn("readback failed",
+                              " ".join(refused["operational"]["problems"]))
+                restored = failed["path"].read_bytes()
+                self.assertIn(b"fullScreen=yes", restored)
+                if edit is None:
+                    self.assertEqual(restored, support.SETTINGS_ORIGINAL)
+                else:
+                    self.assertIn(b"language=german", restored)
+
+    def test_envelope_owner_controls_lldb_settings_restoration(self):
+        for case in ("conflict", "cancelled"):
+            with self.subTest(case=case):
+                evidence = self.evidence()
+
+                def change(path, case=case):
+                    text = path.read_bytes()
+                    path.write_bytes(
+                        text.replace(b"x=1728", b"x=1280")
+                        if case == "conflict" else
+                        text.replace(b"language=english", b"language=german"))
+
+                result = produce(self, mode="gl", evidence=evidence,
+                                 settings_change=change,
+                                 cancel_during_run=case == "cancelled")
+                root = Path(result["acquisition"])
+                restoration = json.loads(
+                    (root / "display-restoration.json").read_text())
+                primary = Path(restoration["primary"]["path"])
+                if case == "conflict":
+                    self.assertFalse(result["ok"])
+                    self.assertFalse(restoration["restored"])
+                    self.assertTrue(restoration["primary"]["conflict"])
+                    self.assertIn(b"x=1280", primary.read_bytes())
+                else:
+                    lifecycle = json.loads(
+                        (root / "native/lifecycle.json").read_text())
+                    self.assertTrue(lifecycle["interrupted"])
+                    self.assertTrue(restoration["restored"])
+                    self.assertTrue(restoration["cancelled"])
+                    self.assertIn(b"language=german", primary.read_bytes())
+                    self.assertIn(b"fullScreen=yes", primary.read_bytes())
+                    self.assertFalse(result["ok"])
+                    self.assertIn("cancelled",
+                                  " ".join(result["operational"]["problems"]))
+                    with mock.patch.object(
+                            trace, "evidence_root", return_value=evidence), \
+                            mock.patch.object(
+                                trace, "TARGET", evidence / "target.json"):
+                        reopened = trace.acquisition_report(root)
+                    self.assertEqual(reopened["ok"], result["ok"])
+                    self.assertEqual(reopened["scientific"]["status"],
+                                     result["status"])
+                    self.assertEqual(reopened["operational"],
+                                     result["operational"])
+                    self.assertEqual(reopened["scientific"],
+                                     result["scientific"])
+
+    def test_sigterm_before_launch_restores_settings(self):
+        real_prepare = trace.live_session.prepare_windowed_settings
+        real_snapshot = trace.artifacts.snapshot
+        real_run = trace.original_process.process.run
+        for case in ("mutation", "candidate", "spawn", "spawn_failure"):
+            with self.subTest(case=case):
+                seen = {"path": None}
+
+                def prepare(*args, _case=case, **kwargs):
+                    result = real_prepare(*args, **kwargs)
+                    seen["path"] = Path(result["path"])
+                    if _case == "mutation":
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    return result
+
+                def cancel_before_spawn(command, **options):
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    return real_run(command, **options)
+
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(mock.patch.object(
+                        trace.live_session, "prepare_windowed_settings",
+                        side_effect=prepare))
+                    if case == "candidate":
+                        stack.enter_context(mock.patch.object(
+                            trace.artifacts, "snapshot",
+                            side_effect=support.cancel_on_return(real_snapshot)))
+                    refused = produce(
+                        self, mode="gl-live" if case == "candidate" else "gl",
+                        evidence=self.evidence(),
+                        patch=(mock.patch.object(
+                            trace.original_process.process, "run",
+                            side_effect=cancel_before_spawn)
+                               if case == "spawn" else
+                               mock.patch.object(
+                                   trace.original_process.process, "run",
+                                   side_effect=OSError("LLDB spawn failed"))
+                               if case == "spawn_failure" else None))
+                self.assertFalse(refused["ok"])
+                self.assertTrue(refused["operational"]["settled"])
+                self.assertIn("LLDB spawn failed" if case == "spawn_failure"
+                              else "cancelled before launch",
+                              " ".join(refused["operational"]["problems"]))
+                if case == "candidate":
+                    self.assertIsNone(seen["path"])
+                else:
+                    self.assertEqual(seen["path"].read_bytes(), support.SETTINGS_ORIGINAL)
+
+    def test_sigterm_during_cleanup_query_preserves_outer_cancellation(self):
+        evidence = self.evidence()
+        result = produce(self, mode="gl", evidence=evidence, cleanup_cancel=True)
+        root = Path(result["acquisition"])
+        restoration = json.loads((root / "display-restoration.json").read_text())
+        self.assertTrue(restoration["restored"])
+        self.assertTrue(restoration["cancelled"])
+        self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
+
+    def test_sigterm_during_restoration_settles_and_is_visible(self):
+        evidence = self.evidence()
+        with mock.patch.object(
+                trace.live_session, "restore_settings",
+                side_effect=support.cancel_on_return(
+                    trace.live_session.restore_settings)):
+            result = produce(self, mode="gl", evidence=evidence)
+        root = Path(result["acquisition"])
+        restoration = json.loads((root / "display-restoration.json").read_text())
+        primary = Path(restoration["primary"]["path"])
+        self.assertTrue(restoration["restored"])
+        self.assertTrue(restoration["cancelled"])
+        self.assertIn(b"fullScreen=yes", primary.read_bytes())
+        self.assertFalse(result["ok"])
+        self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
+        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                mock.patch.object(trace, "TARGET", evidence / "target.json"):
+            reopened = trace.acquisition_report(root)
+        self.assertEqual(reopened["ok"], result["ok"])
+        self.assertEqual(reopened["scientific"]["status"], result["status"])
+        self.assertEqual(reopened["operational"], result["operational"])
+        self.assertEqual(reopened["scientific"], result["scientific"])
 
     def test_the_session_bounds_the_experiment(self):
         deadline = time.time() + 20
@@ -1199,13 +1466,44 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(19 <= remaining <= 20.5 and now + 19 <= converted <= now + 21)
         self.assertLess(live_session.budget(time.time() - 5, 120)[0], 0)
 
+    def test_invalid_cli_selectors_are_structured_settled_refusals(self):
+        for label, extra, message in (
+                ("invalid RVA", ["--rva", "15ec36a",
+                                 "--observe-memory", "context=rdi:0:304"],
+                 "RVA must be 0x-prefixed hexadecimal"),
+                ("invalid memory selector", ["--rva", "0x15ec36a",
+                                             "--observe-memory", "bad"],
+                 "memory selector must be")):
+            with self.subTest(case=label):
+                output = io.StringIO()
+                with mock.patch.object(
+                        trace, "observe",
+                        side_effect=AssertionError("acquisition started")), \
+                        contextlib.redirect_stdout(output):
+                    code = trace.main(["--operator", "{}", "--function",
+                                       "GfxSetConstantBuffer", *extra])
+                self.assertEqual(code, 1)
+                document = json.loads(output.getvalue())
+                self.assertFalse(document["ok"])
+                self.assertTrue(document["operational"]["settled"])
+                self.assertIsNone(document["acquisition"])
+                self.assertIn(message, " ".join(document["operational"]["problems"]))
+
     def test_a_closed_session_is_refused_before_preparation(self):
         evidence = self.evidence()
         researched = evidence / "research"
         researched.mkdir(parents=True, exist_ok=True)
-        with self.assertRaisesRegex(trace.TraceError, "closed"):
-            produce(self, mode="gl", evidence=evidence,
-                    operator_patch={"deadline": time.time() + 5})
+        with mock.patch.object(trace.live_session, "acquire",
+                               side_effect=AssertionError("lease acquired")), \
+                mock.patch.object(trace.live_session, "find_display",
+                                  side_effect=AssertionError("display probed")), \
+                mock.patch.object(trace.original_process, "prepare",
+                                  side_effect=AssertionError("request prepared")):
+            refused = produce(self, mode="gl", evidence=evidence,
+                              operator_patch={"deadline": time.time() + 5})
+        self.assertFalse(refused["ok"])
+        self.assertTrue(refused["operational"]["settled"])
+        self.assertIn("closed", " ".join(refused["operational"]["problems"]))
         self.assertEqual(list(researched.iterdir()), [])
 
     def test_failed_execution_with_cleanup_is_structured(self):
@@ -1270,20 +1568,64 @@ class ProducerVerifierTests(unittest.TestCase):
                 restore = json.loads(
                     (retained[0] / "display-restoration.json").read_text())
                 self.assertIs(restore["restored"], False)
+                primary = Path(restore["primary"]["path"])
+                backup = Path(restore["primary"]["backup"])
+                self.assertEqual(backup.read_bytes(), support.SETTINGS_ORIGINAL)
+                self.assertNotEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
                 with mock.patch.object(trace, "evidence_root", return_value=evidence):
                     cold = trace.acquisition_report(retained[0])
                 self.assertFalse(cold["ok"])
                 self.assertFalse(cold["operational"]["ok"])
+    def test_request_write_failure_restores_settings_before_spawn(self):
+        evidence = self.evidence()
+        seen = {}
+        real_prepare = trace.live_session.prepare_windowed_settings
+        real_write = Path.write_text
+
+        def capture_prepare(*args, **kwargs):
+            record = real_prepare(*args, **kwargs)
+            seen["primary"] = Path(record["path"])
+            seen["alternate"] = trace.original_process.DEFAULT_SETTINGS
+            return record
+
+        def fail_native_request(path, data, *args, **kwargs):
+            if path.name == "request.json" and path.parent.name == "native":
+                raise OSError("simulated commit request write failure")
+            return real_write(path, data, *args, **kwargs)
+
+        @contextlib.contextmanager
+        def faults():
+            with (mock.patch.object(
+                    trace.live_session, "prepare_windowed_settings",
+                    side_effect=capture_prepare),
+                  mock.patch.object(Path, "write_text", fail_native_request),
+                  mock.patch.object(
+                      trace.original_process.process, "run",
+                      side_effect=AssertionError("LLDB spawned after setup refusal"))):
+                yield
+
+        result = produce(self, mode="gl", evidence=evidence, patch=faults())
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["operational"]["settled"])
+        self.assertIn("simulated commit request",
+                      " ".join(result["operational"]["problems"]))
+        self.assertEqual(seen["primary"].read_bytes(), support.SETTINGS_ORIGINAL)
+        self.assertEqual(seen["alternate"].read_bytes(), b"original")
+
     def test_a_pre_launch_failure_retains_nothing(self):
         evidence = self.evidence()
         researched = evidence / "research"
         researched.mkdir(parents=True, exist_ok=True)
-        with self.assertRaises(trace.TraceError):
-            produce(
-                self, mode="gl-live", evidence=evidence,
-                patch=mock.patch.object(
-                    trace.artifacts, "verify_dependencies",
-                    side_effect=trace.artifacts.Refused("unadmitted dependency")))
+        refused = produce(
+            self, mode="gl-live", evidence=evidence,
+            patch=mock.patch.object(
+                trace.artifacts, "verify_dependencies",
+                side_effect=trace.artifacts.Refused("unadmitted dependency")))
+        self.assertFalse(refused["ok"])
+        self.assertTrue(refused["operational"]["settled"])
+        self.assertIsNone(refused["acquisition"])
+        self.assertIn("unadmitted dependency",
+                      " ".join(refused["operational"]["problems"]))
         self.assertEqual(list(researched.iterdir()), [])
 
     def test_post_launch_failure_preserves_the_acquisition(self):
@@ -1351,7 +1693,11 @@ class CandidateObservationTests(unittest.TestCase):
             "library": {"path": str(library), "sha256": trace.sha256_file(library)},
             "replacement": {"symbol": REPLACEMENT, "uuid": MODULE_UUID},
             "display": {"placement_library": str(root / "placement.dylib"),
-                        "isolation_library": str(root / "isolate.dylib")},
+                        "isolation_library": str(root / "isolate.dylib"),
+                        "window_probe": str(root / "probe"),
+                        "id": "8", "origin": "0,0", "size": "1920x1200",
+                        "main_display_id": "1", "pixel_width": 1920,
+                        "pixel_height": 1200},
         }
         for role, path in (("placement", root / "placement.dylib"),
                            ("isolation", root / "isolate.dylib")):
@@ -1362,7 +1708,6 @@ class CandidateObservationTests(unittest.TestCase):
             "exe": request["executable"], "rva": request["rva"],
             "function": request["function"], "library": request["library"],
             "replacement": request["replacement"], "display": request["display"]})
-        document["invocations"][0]["window_observation"] = None
         return request, document, root
 
     def admit(self, request, document, root):
@@ -1515,7 +1860,8 @@ class NativeObserverTests(unittest.TestCase):
     exit-phase read of the returned object. It does not observe EU4.
     """
 
-    def observe(self, *, candidate: bool, variant: str = ""):
+    def observe(self, *, candidate: bool, variant: str = "", window_probe: bool = False,
+                count: int = 1, interior: bool = False):
         if trace.original_process._process_state(os.getpid()) is None:
             self.skipTest("the host process state is unavailable in this environment")
         build = support.build("x86_64")
@@ -1535,6 +1881,11 @@ class NativeObserverTests(unittest.TestCase):
             retained = root / "artifacts" / fixture.name
             shutil.copyfile(fixture, retained)
             fixture = retained
+        probe = root / "window-probe"
+        probe.write_text("#!/bin/sh\npid=0\nwhile [ $# -gt 0 ]; do case \"$1\" in "
+                         "--pid) pid=$2; shift 2;; *) shift;; esac; done\n"
+                         "printf '{\"pid\": %s, \"window_count\": 0, \"ok\": false}' \"$pid\"\n")
+        probe.chmod(0o755)
         display_record = {
             "placement_library": str(display),
             "placement_library_sha256": trace.sha256_file(display),
@@ -1542,7 +1893,12 @@ class NativeObserverTests(unittest.TestCase):
             "isolation_library": str(display),
             "isolation_library_sha256": trace.sha256_file(display),
             "isolation_library_uuid": trace.original_process._library_uuid(display),
-            "window_probe": None}
+            "window_probe": str(probe) if window_probe else None}
+        if window_probe:
+            display_record.update({
+                "id": "8", "origin": "0,0", "size": "1920x1200",
+                "main_display_id": "1", "pixel_width": 1920, "pixel_height": 1200,
+                "window_pos": "1755,27", "window_size": "1728x1117", "margin": "27"})
         memory = [{"name": "description", "source": "rsi", "offset": 0, "size": 0x28,
                    "indirection": False, "phase": "both"}]
         if candidate:
@@ -1550,13 +1906,14 @@ class NativeObserverTests(unittest.TestCase):
                            "size": 0x4C, "indirection": False, "phase": "exit"})
         environment = {"DYLD_INSERT_LIBRARIES": (f"{fixture}:{display}" if candidate
                                                  else str(display))}
+        requested = int(rva, 16) + (0x12 if interior else 0)
         request = {"executable": str(host),
                    "executable_sha256": trace.sha256_file(host),
-                   "environment": environment, "settings_path": str(settings),
+                   "environment": environment,
                    "display": display_record,
-                   "function": "eu4_trace_fixture_entry", "rva": f"0x{int(rva, 16):x}",
+                   "function": "eu4_trace_fixture_entry", "rva": f"0x{requested:x}",
                    "registers": ["rdi", "rsi", "rax"], "memory": memory,
-                   "timeout": 90, "invocation": 1, "count": 1}
+                   "timeout": 90, "invocation": 1, "count": count}
         if candidate:
             environment["EU4_TRACE_FIXTURE_ACTIVE"] = "1"
             request["library"] = {"path": str(fixture),
@@ -1573,9 +1930,12 @@ class NativeObserverTests(unittest.TestCase):
             with self.subTest(variant=variant or "release"):
                 observation, request, destination = self.observe(
                     candidate=True, variant=variant)
-                admitted = trace._admit(observation, request, destination)
-                self.assertEqual(admitted["status"], "observed")
-                self.assertEqual(admitted["evidence_tier"], "authentic-candidate")
+                trace._admit_provenance(observation, request, destination,
+                                        verified_artifact=True)
+                admitted = trace._admit_invocation(
+                    observation["invocations"][0], request, observation["image_base"])
+                self.assertEqual(observation["status"], "captured")
+                self.assertEqual(observation["evidence_tier"], "authentic-candidate")
                 self.assertEqual(admitted["function"]["symbol_name"],
                                  "eu4_trace_fixture_replacement")
                 self.assertEqual(admitted["dispatch"]["target"],
@@ -1585,12 +1945,43 @@ class NativeObserverTests(unittest.TestCase):
 
     def test_original_observation_is_admitted(self):
         observation, request, destination = self.observe(candidate=False)
-        admitted = trace._admit(observation, request, destination)
-        self.assertEqual(admitted["status"], "observed")
-        self.assertEqual(admitted["evidence_tier"], "authentic-original")
+        trace._admit_provenance(observation, request, destination,
+                                verified_artifact=True)
+        admitted = trace._admit_invocation(
+            observation["invocations"][0], request, observation["image_base"])
+        self.assertEqual(observation["status"], "captured")
+        self.assertEqual(observation["evidence_tier"], "authentic-original")
         self.assertEqual(admitted["function"]["symbol_name"], "eu4_trace_fixture_entry")
-        self.assertEqual(admitted["function"]["frame_pc"] - admitted["image_base"],
+        self.assertEqual(admitted["function"]["frame_pc"] - observation["image_base"],
                          int(request["rva"], 16))
+
+    def test_interior_breakpoint_cannot_satisfy_whole_function_entry(self):
+        observation, request, destination = self.observe(candidate=False, interior=True)
+        self.assertEqual(observation["status"], "captured")
+        record = observation["invocations"][0]
+        self.assertTrue(record.get("returned"))
+        self.assertTrue(record.get("return_matched"))
+        self.assertTrue(record.get("stack_matched"))
+        entry = int(record["function"]["entry_rva"], 16)
+        self.assertNotEqual(record["function"]["frame_pc"] - observation["image_base"],
+                            entry)
+        with self.assertRaisesRegex(trace.TraceError, "resolved function entry"):
+            trace._admit_provenance(observation, request, destination,
+                                    verified_artifact=True)
+            trace._admit_invocation(record, request, observation["image_base"])
+
+    def test_failed_window_isolation_stops_before_return_or_second_invocation(self):
+        observation, request, _destination = self.observe(
+            candidate=False, window_probe=True, count=2)
+        self.assertEqual(observation["status"], "incomplete")
+        self.assertEqual(len(observation["invocations"]), 1)
+        record = observation["invocations"][0]
+        self.assertEqual(record["status"], "incomplete")
+        self.assertFalse(record["window_observation"]["ok"])
+        self.assertIn("error", record["window_observation"])
+        for key in ("returned", "return_pc", "exit_rsp", "step_out_error",
+                    "return_matched", "stack_matched"):
+            self.assertNotIn(key, record)
 
 
 class SetterTrustedPathTests(unittest.TestCase):

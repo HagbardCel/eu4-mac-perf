@@ -15,9 +15,14 @@ const PYTHON = process.env.EU4_DSH_PYTHON ?? '/usr/bin/python3'
 const VALIDATOR = '/validator'
 const COMMIT = 'a'.repeat(40), SETTLED = 'b'.repeat(40)
 const tick = () => new Promise(resolve => setImmediate(resolve))
+const deferred = () => {
+  let resolve
+  const promise = new Promise(done => { resolve = done })
+  return { promise, resolve }
+}
 const binding = path => ({ path, root: '/candidate/.build', workspace: '/candidate' })
 const captureFixture = (files = { exe: ['/original', 'exe-sha'] }, candidate) => ({
-  procedure: '/procedure', deadline: 100, limit: 120, workspace: '/candidate',
+  deadline: 100, limit: 120, workspace: '/candidate',
   files, ...(candidate ? { candidate } : {}) })
 
 function write(root, relative, value) {
@@ -423,15 +428,13 @@ test('scientific results survive disagreement but not malformed execution', { ti
     if (error) await assert.rejects(harness.execute('eu4_compare', COMPARE), error)
     else assert.deepEqual(await harness.execute('eu4_compare', COMPARE), JSON.parse(options.stdout))
   }
-  let release, prepared
-  const gate = new Promise(resolve => { release = resolve })
-  const preparation = new Promise(resolve => { prepared = resolve })
+  const gate = deferred(), preparation = deferred()
   const controller = new AbortController()
-  const delayed = toolHarness(t, { sessionSignal: controller.signal, confineGate: gate,
-    onConfine: prepared })
+  const delayed = toolHarness(t, { sessionSignal: controller.signal, confineGate: gate.promise,
+    onConfine: preparation.resolve })
   const pending = delayed.execute('eu4_compare', COMPARE)
-  await preparation
-  controller.abort(); release()
+  await preparation.promise
+  controller.abort(); gate.resolve()
   await assert.rejects(pending)
   assert.equal(delayed.spawned.length, 0)
 })
@@ -496,13 +499,12 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     sandbox: { confine: async argv => ({ argv }) },
     subprocess: { spawn(spec) {
       spawned.push(spec)
-      let finish
-      const exit = new Promise(resolve => { finish = resolve })
-      waits.push(() => finish(!failSettlement))
+      const exit = deferred()
+      waits.push(() => exit.resolve(!failSettlement))
       const stream = text => ({ readFrom: () => ({ text: text ?? '', lossy: false }) })
       const handle = { done: Promise.resolve({ exitCode: 0, signal: null }),
         collected: { stdout: stream('{}'), stderr: stream('') },
-        waitForExit: () => { spec.called = (spec.called ?? 0) + 1; return exit } }
+        waitForExit: () => { spec.called = (spec.called ?? 0) + 1; return exit.promise } }
       return worker ? { ...handle, ...worker(spec) } : handle
     } },
     jobs: {
@@ -572,14 +574,21 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
     return { h, ...flow }
   }
 
-  const scientific = await opened({ worker: result({ ok: false, status: 'failed',
-    operational: { ok: false, settled: true }, scientific: { status: 'incomplete' } }) })
-  const scientificResult = await capture(scientific.h, scientific)
-  assert.deepEqual(scientificResult.operational, { ok: false, settled: true })
-  scientific.end(1)
-  await scientific.h.handlers.get('session/flush')(scientific.agent.session)
-  assert.notEqual(git(scientific.h.workspace, 'rev-parse', 'HEAD'), scientific.h.head)
-  assert.equal(git(scientific.h.workspace, 'status', '--porcelain'), '')
+  for (const failure of [
+    { ok: false, status: 'failed', operational: { ok: false, settled: true },
+      scientific: { status: 'incomplete' } },
+    { ok: false, status: 'failed', operational: { ok: false, settled: true },
+      scientific: { status: 'unestablished', problems: ['pre-launch validation refused'] } },
+  ]) {
+    const settledFailure = await opened({ worker: result(failure) })
+    const failureResult = await capture(settledFailure.h, settledFailure)
+    assert.deepEqual(failureResult.operational, { ok: false, settled: true })
+    settledFailure.end(1)
+    await settledFailure.h.handlers.get('session/flush')(settledFailure.agent.session)
+    assert.notEqual(git(settledFailure.h.workspace, 'rev-parse', 'HEAD'),
+      settledFailure.h.head)
+    assert.equal(git(settledFailure.h.workspace, 'status', '--porcelain'), '')
+  }
 
   for (const [name, value, outcome] of [
     ['restoration failed', { ok: false, operational: { ok: false, settled: false } }],
@@ -819,19 +828,19 @@ test('settlement, deadline and operator cancellation close admission once', { ti
     const h = sessionHarness(t, trigger === 'settlement' ? { failSettlement: true }
       : trigger === 'deadline' ? { seconds: 0.3 }
       : { seconds: 30, ...(trigger === 'pause' ? { goal: { id: 'goal-1', revision: 1 } } : {}) })
-    let cancelled, workerAbortedAtCancel, disarmedAtCancel
-    const cancelledPromise = new Promise(resolve => { cancelled = resolve })
+    let workerAbortedAtCancel, disarmedAtCancel
+    const cancelled = deferred()
     const { agent, admit, end } = flowFor(h, agentFor(h.workspace, () => {
       workerAbortedAtCancel = h.spawned[0].signal.aborted
       disarmedAtCancel = h.disarmed()
-      h.cancel(); cancelled()
+      h.cancel(); cancelled.resolve()
     }))
     assert.equal((await admit(1)).kind, 'enter')
     if (trigger === 'settlement') write(h.workspace, 'renderer/unstable.c', 'int unstable;')
     h.runtime.spawn({})
     h.jobs.push({ id: 'active' })
     assert.equal(h.api.open(), true)
-    if (trigger === 'deadline') await cancelledPromise
+    if (trigger === 'deadline') await cancelled.promise
     else if (trigger === 'pause') {
       h.setGoal({ id: 'goal-1', revision: 2, phase: 'paused' })
       changeGoal(h, agent, 'pause', { id: 'goal-1', revision: 2 })
@@ -874,15 +883,14 @@ test('settlement, deadline and operator cancellation close admission once', { ti
   const rejected = agentFor(h.workspace, h.cancel, 'rejected')
   assert.equal((await admit({ agent: rejected, turn: 1 }, async () => ({ kind: 'reject' }))).kind, 'reject')
   assert.deepEqual(launch(), h.launchFacts)
-  let release
-  const entered = new Promise(resolve => { release = resolve })
+  const entered = deferred()
   const agent = agentFor(h.workspace, h.cancel, 'owner',
     [{ type: 'goal/change' }, { type: 'turn/start' }])
-  const pending = admit({ agent, turn: 1 }, async () => { await entered; return { kind: 'enter' } })
+  const pending = admit({ agent, turn: 1 }, async () => { await entered.promise; return { kind: 'enter' } })
   await tick()
   assert.equal((await admit({ agent: agentFor(h.workspace, h.cancel, 'second'), turn: 1 },
     async () => ({ kind: 'enter' }))).kind, 'reject')
-  release()
+  entered.resolve()
   assert.equal((await pending).kind, 'enter')
   assert.deepEqual(launch(), { ...h.launchFacts, session: 'owner', disposition: 'open',
     goal: { id: 'goal-1', revision: 1 } })
@@ -1049,8 +1057,8 @@ test('native persistence failure closes admission and preserves an earlier termi
       assert.equal((await freshFlow.admit(1)).kind, 'enter')
       if (failure) fresh.setNativeFlushFailure(new Error('native storage failed'))
       freshFlow.end(1)
-      let release
-      fresh.setNativeFlushGate(new Promise(resolve => { release = resolve }))
+      const gate = deferred()
+      fresh.setNativeFlushGate(gate.promise)
       const initiated = external
         ? fresh.sessions.flush(freshFlow.agent.session).catch(() => {})
         : fresh.handlers.get('agent/status')({ agent: freshFlow.agent, status: 'idle' })
@@ -1061,7 +1069,7 @@ test('native persistence failure closes admission and preserves an earlier termi
         next.then(result => result.kind, () => 'rejected'),
         tick().then(() => 'pending')])
       assert.equal(state, 'pending')
-      release()
+      gate.resolve()
       await initiated
       assert.equal((await next).kind, failure ? 'reject' : 'enter')
       if (failure) {
@@ -1085,39 +1093,36 @@ test('native persistence failure closes admission and preserves an earlier termi
 
   const claiming = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
   const claimFlow = flowFor(claiming)
-  let releaseNext, enteredNext
-  const nextGate = new Promise(resolve => { releaseNext = resolve })
-  const entered = new Promise(resolve => { enteredNext = resolve })
+  const nextGate = deferred(), entered = deferred()
   const claimRun = claimFlow.admit(1, async () => {
-    enteredNext()
-    await nextGate
+    entered.resolve()
+    await nextGate.promise
     return { kind: 'enter' }
   })
-  await entered
+  await entered.promise
   claiming.setNativeFlushFailure(new Error('claimant storage failed'))
   await assert.rejects(claiming.sessions.flush(claimFlow.agent.session), /claimant storage failed/)
   assert.equal(JSON.parse(fs.readFileSync(claiming.recordPath, 'utf8')).disposition, 'persistence-failed')
   assert.ok(fs.existsSync(claiming.stopPath))
   assert.equal(claiming.disarmed(), 1)
-  releaseNext()
+  nextGate.resolve()
   assert.equal((await claimRun).kind, 'reject')
 
   const downstream = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
   const downstreamFlow = flowFor(downstream)
-  let releasePersistence, startedDownstream
-  downstream.setNativeFlushGate(new Promise(resolve => { releasePersistence = resolve }))
-  const downstreamStarted = new Promise(resolve => { startedDownstream = resolve })
+  const flushGate = deferred(), downstreamStarted = deferred()
+  downstream.setNativeFlushGate(flushGate.promise)
   const downstreamRun = downstreamFlow.admit(1, async () => {
     const flushing = downstream.sessions.flush(downstreamFlow.agent.session)
     flushing.catch(() => {})
-    startedDownstream()
+    downstreamStarted.resolve()
     return { kind: 'enter' }
   })
-  await downstreamStarted
+  await downstreamStarted.promise
   assert.equal(await Promise.race([
     downstreamRun.then(result => result.kind),
     tick().then(() => 'pending')]), 'pending')
-  releasePersistence()
+  flushGate.resolve()
   assert.equal((await downstreamRun).kind, 'enter')
 
   const external = sessionHarness(t)
@@ -1129,16 +1134,15 @@ test('native persistence failure closes admission and preserves an earlier termi
   assert.equal(await external.api.open(), false)
   external.setNativeFlushFailure(null)
   externalFlow.end(1)
-  const first = external.sessions.flush(externalFlow.agent.session)
-  const second = external.sessions.flush(externalFlow.agent.session)
-  await Promise.all([first, second])
+  await Promise.all([external.sessions.flush(externalFlow.agent.session),
+    external.sessions.flush(externalFlow.agent.session)])
   const externalLaunch = () => JSON.parse(fs.readFileSync(external.recordPath, 'utf8'))
   const settled = git(external.workspace, 'rev-parse', 'HEAD')
   assert.equal(git(external.workspace, 'rev-parse', 'HEAD^'), external.head)
   assert.notEqual(settled, external.head)
-  assert.equal(git(external.workspace, 'status', '--porcelain'), '')
-  assert.equal(fs.readFileSync(path.join(external.workspace, 'renderer/recovered.c'), 'utf8'),
-    'int recovered;')
+  assert.deepEqual([git(external.workspace, 'status', '--porcelain'),
+    fs.readFileSync(path.join(external.workspace, 'renderer/recovered.c'), 'utf8')],
+  ['', 'int recovered;'])
   assert.deepEqual([externalLaunch().settled, externalLaunch().disposition], [settled, 'persistence-failed'])
   assert.equal((await externalFlow.admit(2)).kind, 'reject')
 })

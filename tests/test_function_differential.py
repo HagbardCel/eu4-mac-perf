@@ -199,18 +199,6 @@ class FunctionDifferentialTests(unittest.TestCase):
         }
 
     def test_authentic_observation_is_the_original_reference(self):
-        document = self._evaluate(_set_experiment(),
-                                  observation=self._authentic_observation())
-        self.assertEqual(document["verdict"], "agree", document["failures"])
-        self.assertEqual(document["evidence"]["tier"], "authentic-original")
-        self.assertIsNone(document["emulated"])
-        self.assertEqual(document["identity"]["original_executable_sha256"],
-                         "a" * 64)
-        self.assertEqual(document["original_observation"]["status"], "observed")
-        self.assertEqual([entry["name"] for entry in document["unobservable"]],
-                         ["RAX", "RBP"])
-
-    def test_authentic_reference_needs_no_ghidra_emulation(self):
         with mock.patch.object(fd.research, "emulate") as emulate, \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(_candidate_set_constant(), None)):
@@ -219,6 +207,13 @@ class FunctionDifferentialTests(unittest.TestCase):
                 Path("/tmp"), authentic=_authentic_acquisition(
                     self._authentic_observation()))
         self.assertEqual(document["verdict"], "agree", document["failures"])
+        self.assertEqual(document["evidence"]["tier"], "authentic-original")
+        self.assertIsNone(document["emulated"])
+        self.assertEqual(document["identity"]["original_executable_sha256"],
+                         "a" * 64)
+        self.assertEqual(document["original_observation"]["status"], "observed")
+        self.assertEqual([entry["name"] for entry in document["unobservable"]],
+                         ["RAX", "RBP"])
         emulate.assert_not_called()
 
     def test_incomplete_authentic_observation_is_not_run(self):

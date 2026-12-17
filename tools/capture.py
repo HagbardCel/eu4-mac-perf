@@ -13,7 +13,6 @@ import json
 from pathlib import Path
 import re
 import shutil
-import signal
 import sys
 from tempfile import TemporaryDirectory
 
@@ -355,6 +354,9 @@ def _verify(directory: Path | str, *, current: bool = False
     operational: list[str] = []
     scientific: list[str] = []
     current_problems: list[str] = []
+    launch = None
+    restoration_seen = False
+    restoration_ok = False
     mode = request.get("mode")
     candidate_mode = mode in ("gl-live", "metal-live")
     try:
@@ -462,8 +464,21 @@ def _verify(directory: Path | str, *, current: bool = False
                         f"the retained drawable witness is malformed: {error}")
         restoration_path = directory / "display-restoration.json"
         if require_launch or restoration_path.is_file():
-            if not _restoration_ok(restoration_path, directory):
-                operational.append("display or settings restoration was not verified")
+            restoration_seen = True
+            restoration_ok, restoration_problems = _restoration_state(
+                restoration_path, directory)
+            operational.extend(restoration_problems)
+    if isinstance(launch, dict):
+        state = original_process.direct_launch_state(launch)
+        if state == "terminated":
+            settled = restoration_seen and restoration_ok
+        elif state == "not_started":
+            settled = not restoration_seen or restoration_ok
+        else:
+            settled = False
+    else:
+        settled = (not require_launch and not launch_path.exists()
+                   and not restoration_seen)
     problems = operational + scientific
     prefix_admitted = prefix and not problems
     if observation is not None and status != "complete":
@@ -476,7 +491,7 @@ def _verify(directory: Path | str, *, current: bool = False
         "evidence_class": ("candidate" if candidate_mode else
                            "original" if tier == "original-eu4" else "synthetic"),
         "operational": {"ok": not operational, "problems": operational,
-                        "process_outcome": process_outcome},
+                        "process_outcome": process_outcome, "settled": settled},
         "scientific": {"status": status, "problems": scientific},
         "current": {"checked": current, "ok": not current_problems,
                     "problems": current_problems},
@@ -589,22 +604,29 @@ def _digest_binding(launch: dict | None, key: str, actual: str | None,
         problems.append(f"the retained {label} does not match its launch receipt")
 
 
-def _restoration_ok(path: Path, directory: Path) -> bool:
+def _restoration_state(path: Path, directory: Path) -> tuple[bool, list[str]]:
     try:
         document = json.loads(admitted_output_file(path, directory).read_bytes())
     except (EvidenceError, OSError, ValueError, AttributeError):
-        return False
-    return live_session.restoration_ok(document)
+        return False, ["display or settings restoration was not verified"]
+    problems = []
+    restored = live_session.restoration_ok(document)
+    if not restored:
+        problems.append("display or settings restoration was not verified")
+    if isinstance(document, dict) and document.get("cancelled") is True:
+        problems.append(live_session.CANCELLED_OUTCOME)
+    return restored, problems
 
 
-def _capture_failure(acquisition: Path, mode: str | None, problems: list[str], *,
-                     outcome: str) -> dict:
+def _capture_failure(acquisition: Path | None, mode: str | None,
+                     problems: list[str], *, outcome: str,
+                     settled: bool = False) -> dict:
     """Structured negative result retaining the canonical capture or recovery location."""
     return {
         "ok": False, "status": "failed", "mode": mode or "gl",
-        "acquisition": str(acquisition),
+        "acquisition": str(acquisition) if acquisition is not None else None,
         "operational": {"ok": False, "problems": list(problems),
-                        "process_outcome": outcome},
+                        "process_outcome": outcome, "settled": settled},
         "scientific": {"status": "unestablished", "problems": [], "diagnostics": []},
         "current": {"checked": False, "ok": True, "problems": []},
         "artifacts": 0,
@@ -627,6 +649,7 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                 operational.append(
                     "the retained prepared association is outside the authorized roots")
     launch = None
+    restoration_ok = False
     report = None
     report_sha = None
     config_sha = None
@@ -651,8 +674,9 @@ def _verify_metal(directory: Path, request: dict, retained: str,
         launch, launch_error = _launch_document(directory / "launch-receipt.json", directory)
         if launch_error:
             raise ValueError(launch_error)
-        if not _restoration_ok(directory / "display-restoration.json", directory):
-            operational.append("display or settings restoration was not verified")
+        restoration_ok, restoration_problems = _restoration_state(
+            directory / "display-restoration.json", directory)
+        operational.extend(restoration_problems)
         report_file = directory / "milestone-report.json"
         if report_file.exists():
             admitted_output_file(report_file, directory)
@@ -679,12 +703,16 @@ def _verify_metal(directory: Path, request: dict, retained: str,
     scientific_status = evaluation["scientific"]["status"] if evaluation else "missing_receipt"
     process_outcome = evaluation["operational"].get("process_outcome") if evaluation else None
     observed = evaluation["observed"] if evaluation else {}
+    launch_state = (original_process.direct_launch_state(launch)
+                    if isinstance(launch, dict) else "uncertain")
+    settled = (launch_state in ("terminated", "not_started")
+               and restoration_ok)
     ok = bool(evaluation and evaluation["ok"] and not operational and not scientific)
     return {
         "ok": ok, "status": (report or {}).get("status", "missing"),
         "mode": "metal-live", "prefix_admitted": False,
         "operational": {"ok": not operational, "problems": operational,
-                        "process_outcome": process_outcome},
+                        "process_outcome": process_outcome, "settled": settled},
         "scientific": {"status": scientific_status, "problems": scientific,
                        "diagnostics": diagnostics, "observed_boundary": observed},
         "artifacts": 0, "evidence_tier": "candidate", "evidence_class": "candidate",
@@ -1322,10 +1350,11 @@ def _retain_prepared(prepared: dict, binding: dict, evidence: Path,
 
 
 def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
-                        root: Path, mode: str, *,
-                        observer: dict | None = None) -> tuple[dict, bytes, dict]:
+                        root: Path, mode: str, *, observer: dict | None = None,
+                        cancelled=None) -> tuple[dict, bytes, dict]:
     """Admit one authorized candidate output and closure as a per-run artifact."""
-    _, admission = artifacts.snapshot(binding, prepared, submitted, root, mode=mode)
+    _, admission = artifacts.snapshot(binding, prepared, submitted, root, mode=mode,
+                                      cancelled=cancelled)
     if mode == "metal-live" and prepared.get("prepared_programs"):
         admission["prepared_programs"] = _retain_prepared(
             prepared, binding, artifacts.evidence_root(), root)
@@ -1339,15 +1368,19 @@ def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
 def _acquire(directory: Path, operator: dict) -> dict:
     from tools import original_process
 
-    deadline, limit = operator["deadline"], min(120, operator["limit"])
-    paths = {key: Path(pair[0]) for key, pair in operator["files"].items()}
-    request = admitted_output_file(directory / "request.json", directory).read_bytes()
     try:
-        prepared = json.loads(request)
-    except ValueError as error:
-        raise CaptureError(f"capture request is not valid JSON: {error}") from error
-    if not isinstance(prepared, dict):
-        raise CaptureError("capture request is not an object")
+        deadline, limit = operator["deadline"], min(120, operator["limit"])
+        paths = {key: Path(pair[0]) for key, pair in operator["files"].items()}
+        request = admitted_output_file(directory / "request.json", directory).read_bytes()
+        try:
+            prepared = json.loads(request)
+        except ValueError as error:
+            raise CaptureError(f"capture request is not valid JSON: {error}") from error
+        if not isinstance(prepared, dict):
+            raise CaptureError("capture request is not an object")
+    except (CaptureError, EvidenceError, OSError, ValueError, TypeError, KeyError) as error:
+        return _capture_failure(None, None, [str(error)], outcome="not_started",
+                                settled=True)
     mode = prepared.get("mode")
     is_metal = mode == "metal-live"
     is_gl_live = mode == "gl-live"
@@ -1357,16 +1390,11 @@ def _acquire(directory: Path, operator: dict) -> dict:
     authorized = operator.get("modes") or [operator.get("mode") or "gl"]
     problems: list[str] = []
 
-    cancelled = False
-
-    def cancel(_signum, _frame):
-        nonlocal cancelled
-        cancelled = True
-
-    previous = signal.signal(signal.SIGTERM, cancel)
+    cancelled, restore_signal = live_session.watch_sigterm()
     root = None
     raw = None
-    session = None
+    session = {"launch_state": "not_started", "restored": False,
+               "settings_owned": False}
     launch = None
     failure = None
     try:
@@ -1412,7 +1440,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             problems.append("the trusted GL host or approved file identity is unavailable")
         if problems:
             raise CaptureError(", ".join(problems))
-        if cancelled or live_session.close_to(deadline, limit, 15):
+        if cancelled() or live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session closed before artifact preparation")
         workspace = (operator.get("workspace") or (binding or {}).get("workspace"))
         if not workspace:
@@ -1426,7 +1454,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
             try:
                 effective, effective_bytes, admission = _candidate_snapshot(
                     prepared, binding, request, root, mode,
-                    observer=observer if is_gl_live else None)
+                    observer=observer if is_gl_live else None,
+                    cancelled=cancelled)
             except artifacts.Refused as error:
                 raise CaptureError(str(error)) from None
         elif is_metal and prepared.get("prepared_programs"):
@@ -1447,53 +1476,54 @@ def _acquire(directory: Path, operator: dict) -> dict:
             (root / "artifact-admission.json").write_text(
                 json.dumps(admission, indent=2, sort_keys=True) + "\n")
         (raw / "request.json").write_bytes(effective_bytes)
-        if cancelled or live_session.close_to(deadline, limit, 15):
-            raise CaptureError("the bounded session closed during artifact preparation")
-        with live_session.bounded(
-                operator, root=root,
-                terminated=lambda: (
-                    not (raw / "game.stdout").exists() or
-                    bool(launch and launch["cleanup"]["terminated"])),
-                cancelled=lambda: cancelled) as session:
-            if cancelled or live_session.close_to(deadline, limit, 15):
-                raise CaptureError("the bounded session closed before launch")
+        with live_session.bounded(operator, root=root,
+                                  cancelled=cancelled, state=session):
             launch_request = session["launch_request"]
-            if is_metal:
-                launch = original_process.run_metal_live(
-                    effective, launch_request, raw, executable=paths["exe"],
-                    library=Path(effective["library"]["path"]),
-                    duration=live_session.budget(deadline, limit)[0],
-                    lease_fds=session["lease_fds"],
-                    display_env=session["environment"], cancelled=lambda: cancelled)
-            else:
-                launch = original_process.run_capture(
-                    launch_request, raw, executable=paths["exe"],
-                    library=paths["library"],
-                    candidate=(Path(effective["library"]["path"])
-                               if is_gl_live else None),
-                    duration=live_session.budget(deadline, limit)[0],
-                    lease_fds=session["lease_fds"],
-                    display_env=session["environment"], cancelled=lambda: cancelled)
-        (raw / "display-restoration.json").write_text(session["restoration"])
+            with live_session.settings(session, cancelled=cancelled, receipt_root=raw):
+                session["launch_state"] = "uncertain"
+                launch = None
+                try:
+                    if is_metal:
+                        launch = original_process.run_metal_live(
+                            effective, launch_request, raw, executable=paths["exe"],
+                            library=Path(effective["library"]["path"]),
+                            duration=live_session.budget(deadline, limit)[0],
+                            lease_fds=session["lease_fds"], cancelled=cancelled)
+                    else:
+                        launch = original_process.run_capture(
+                            launch_request, raw, executable=paths["exe"],
+                            library=paths["library"],
+                            candidate=(Path(effective["library"]["path"])
+                                       if is_gl_live else None),
+                            duration=live_session.budget(deadline, limit)[0],
+                            lease_fds=session["lease_fds"], cancelled=cancelled)
+                except original_process.PrelaunchRefusal:
+                    session["launch_state"] = "not_started"
+                    raise
+                finally:
+                    if launch is not None:
+                        session["launch_state"] = original_process.direct_launch_state(launch)
     except (CaptureError, EvidenceError, OSError) as error:
         failure = error
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, ValueError, TypeError, KeyError) as error:
         failure = CaptureError(str(error))
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        restore_signal()
     if failure is not None:
-        possible = bool(
-            launch is not None or (raw is not None and (
-                (raw / "game.stdout").exists() or
-                (raw / "launch-receipt.json").is_file())))
-        preserve, outcome, uncertain = live_session.failure_settlement(session, possible)
-        if root is not None and preserve:
+        preserve, outcome, uncertain = live_session.failure_settlement(session)
+        settled = live_session.session_settled(session)
+        if preserve or settled:
             problems = [str(failure)]
             if uncertain:
                 problems.append("display or settings restoration was not verified")
-            acquisition = raw if raw is not None and raw.is_dir() else root
-            return _capture_failure(acquisition, mode, problems, outcome=outcome)
+            acquisition = ((raw if raw is not None and raw.is_dir() else root)
+                           if preserve else None)
+            result = _capture_failure(acquisition, mode, problems, outcome=outcome,
+                                      settled=settled)
+            if root is not None and settled and not preserve:
+                shutil.rmtree(root, ignore_errors=True)
+            return result
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise failure

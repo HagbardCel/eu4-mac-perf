@@ -39,8 +39,8 @@ class LauncherPathTests(unittest.TestCase):
     def test_live_capture_mode_binding(self):
         root = support.scratch(self).resolve()
         paths = {k: root / k for k in ("candidate", "validator", "git_dir", "home",
-                                       "evidence", "tmp", "dsh", "proc", "exe", "lib", "place", "iso", "probe")}
-        for k in ("candidate", "validator", "git_dir", "home", "evidence", "tmp", "proc"):
+                                       "evidence", "tmp", "dsh", "exe", "lib", "place", "iso", "probe")}
+        for k in ("candidate", "validator", "git_dir", "home", "evidence", "tmp"):
             paths[k].mkdir()
         for k in ("dsh", "exe", "lib", "place", "iso", "probe"):
             paths[k].write_bytes(k.encode())
@@ -52,8 +52,8 @@ class LauncherPathTests(unittest.TestCase):
                         str(paths["validator"]), "--validator-commit", "a" * 40]
         live_bindings = dict(zip(
             ("--live-exe", "--live-placement-lib", "--live-isolate-lib",
-             "--live-window-probe", "--live-display-procedure", "--live-capture-lib"),
-            (str(paths[k]) for k in ("exe", "place", "iso", "probe", "proc", "lib"))))
+             "--live-window-probe", "--live-capture-lib"),
+            (str(paths[k]) for k in ("exe", "place", "iso", "probe", "lib"))))
 
         def live_argv(*extra, omit=()):
             return offline_argv + [item for flag, value in live_bindings.items()
@@ -74,7 +74,6 @@ class LauncherPathTests(unittest.TestCase):
                     hold_lock=mock.Mock(return_value=0),
                     admit=mock.Mock(return_value={"branch": "b", "head": "b" * 40}),
                     run_once=mock.Mock(return_value=""),
-                    git=mock.Mock(side_effect=["23e8b99c79231fe5b9de7844d152edcbfd51bc9a\n", ""]),
                     compose=mock.Mock(), register_workspace=mock.Mock(), TARGET=target),
                   mock.patch.object(LAUNCHER.os, "chdir"),
                   mock.patch.object(LAUNCHER.os, "execvpe") as exec_mock,
@@ -139,7 +138,7 @@ class LauncherPathTests(unittest.TestCase):
             self.assertNotIn("sentinel-secret", json.dumps(record))
         self.assertEqual(run_cli(live_argv("--live-capture-mode", "metal-live"))["live"]["capture"]["mode"],
                          "metal-live")
-        for absent in [*((flag,) for flag in live_bindings), ("--live-capture-lib", "--live-display-procedure")]:
+        for absent in [*((flag,) for flag in live_bindings), ("--live-capture-lib",)]:
             with self.subTest(missing=absent):
                 refused(live_argv(omit=absent), "live bindings require", *absent)
         for timeout in ("14", "121"):

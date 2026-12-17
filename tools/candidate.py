@@ -102,16 +102,20 @@ def dependency_closure(dependencies: list[str]) -> None:
             raise Refused(f"the candidate artifact has an unadmitted executable dependency: {path}")
 
 
-def verify_dependencies(snapshot: Path) -> None:
+def verify_dependencies(snapshot: Path, *, cancelled=None) -> None:
     """Admit the x86-64 slice's declared Mach-O dependency closure."""
     def otool(flag: str) -> list[str]:
         try:
             completed = bounded_run.run(
                 ["/usr/bin/otool", "-arch", "x86_64", flag, str(snapshot)],
-                timeout=10, handle_sigterm=False)
+                timeout=10, handle_sigterm=False, cancelled=cancelled)
         except (OSError, TimeoutError) as error:
             raise Refused(
                 f"the candidate dependency closure is unavailable: {error}") from error
+        except SystemExit as error:
+            if cancelled is not None and cancelled():
+                raise Refused("the candidate dependency closure was cancelled") from error
+            raise
         if completed.returncode != 0 or not completed.stdout.strip():
             raise Refused("the candidate dependency closure is unavailable")
         return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
@@ -127,7 +131,7 @@ def verify_dependencies(snapshot: Path) -> None:
 
 
 def snapshot(binding: dict, submitted: dict, submitted_bytes: bytes, root: Path,
-             *, mode: str) -> tuple[dict, dict]:
+             *, mode: str, cancelled=None) -> tuple[dict, dict]:
     """Admit one candidate output as the immutable artifact this run executes."""
     source_path, build = Path(binding["path"]), Path(binding["root"])
     workspace = Path(binding["workspace"]).resolve()
@@ -150,7 +154,7 @@ def snapshot(binding: dict, submitted: dict, submitted_bytes: bytes, root: Path,
     shutil.copyfile(source_path, target)
     if sha256_file(target) != digest:
         raise Refused("the candidate snapshot does not match the submitted request")
-    verify_dependencies(target)
+    verify_dependencies(target, cancelled=cancelled)
     record = {"format": 1, "mode": mode, "evidence_class": "candidate",
               "submitted_request_sha256": sha256_bytes(submitted_bytes),
               "library": {"submitted_path": str(source_path),

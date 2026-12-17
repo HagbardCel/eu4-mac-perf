@@ -3,19 +3,23 @@ traps, semantic stop dispositions, process-owner settlement, and cold verify."""
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import os
+import contextlib
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import signal
 import subprocess
 import sys
+import time
 import unittest
 from unittest import mock
 
 from tests import support
-from tools import candidate as artifacts, capture, original_process
+from tools import candidate as artifacts, capture, live_session, original_process
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file
 
 HOST_CONTROLS = ("adapter_and_fallback_lifecycle", "init_abi_witness_and_state_refusals",
@@ -27,6 +31,13 @@ HOST_CONTROLS = ("adapter_and_fallback_lifecycle", "init_abi_witness_and_state_r
 
 _clean_report = support.clean_metal_report
 _restoration_doc = support.restoration_document
+
+
+def _refused(case, result, message):
+    case.assertFalse(result["ok"])
+    case.assertTrue(result["operational"]["settled"], result)
+    case.assertIn(message, " ".join(
+        result["operational"]["problems"] + result["scientific"]["problems"]))
 
 
 def _fake_metal_runner(prepared, _launch_request, raw, **_kwargs):
@@ -43,13 +54,15 @@ def _fake_metal_runner(prepared, _launch_request, raw, **_kwargs):
     report_bytes = json.dumps(report).encode()
     (raw / "milestone-report.json").write_bytes(report_bytes)
     receipt = {
-        **prepared, "pid": 51515, "request_sha256": request_sha, "config_sha256": config_sha,
+        **prepared, "display": _launch_request["display"], "pid": 51515,
+        "request_sha256": request_sha, "config_sha256": config_sha,
         "metal_report_sha256": sha256_bytes(report_bytes),
         "loaded": True, "isolated": True, "observed": True, "failure": None,
-        "settings": {"restored": True}, "ok": True, "problems": [],
+        "ok": True, "problems": [],
         "cleanup": {"started": True, "terminated": True, "reaped": True,
                     "terminated_by_owner": False, "exit_code": 0, "signal": None},
         "window_probes": [{"pid": 51515, "window_count": 1, "ok": True,
+                           "display": support.display_observation(_launch_request["display"]),
                            "checks": {"foreground": True, "display": True,
                                       "containment": True, "one_window": True}}],
     }
@@ -62,13 +75,12 @@ def _update_json(path, **fields):
 
 
 @contextmanager
-def _acquire_context(scratch, evidence, target, automation, runner=_fake_metal_runner):
-    with (mock.patch.object(sys, "path", sys.path.copy()),
-          mock.patch.dict(sys.modules, {"automation": automation}),
+def _acquire_context(scratch, evidence, target, mocks, runner=_fake_metal_runner):
+    with (support.patch_live(mocks),
           mock.patch.object(capture, "TARGET_PATH", target),
           mock.patch.object(artifacts, "evidence_root", return_value=evidence),
           mock.patch.object(original_process, "TARGET", target),
-          mock.patch.object(original_process, "DEFAULT_SETTINGS", scratch / "alternate"),
+          mock.patch.object(original_process, "DEFAULT_SETTINGS", mocks.alternate),
           mock.patch.object(original_process, "_library_uuid", return_value="uuid"),
           mock.patch.object(artifacts, "verify_dependencies"),
           mock.patch.object(original_process, "run_metal_live", side_effect=runner) as live):
@@ -180,8 +192,7 @@ class LiveMetalTests(unittest.TestCase):
               mock.patch.object(original_process.time, "sleep")):
             receipt = original_process.run_metal_live(
                 prepared, request, out, executable=exe, library=lib, duration=30,
-                lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"},
-                cancelled=(lambda: True) if cancelled else None)
+                lease_fds=(1,), cancelled=(lambda: True) if cancelled else None)
             (out / "display-restoration.json").write_text(_restoration_doc())
             cold = capture.verify(out)
         self.assertEqual((receipt["request_sha256"], receipt["config_sha256"]),
@@ -316,12 +327,20 @@ class LiveMetalTests(unittest.TestCase):
                 json.dumps(dict(valid_receipt, config_sha256="0" * 64)))
             self.assertFalse(capture.verify(valid_out)["ok"])
 
-        _, _, receipt, _ = self._run_metal_mock(
+        cancelled_out, _, receipt, _ = self._run_metal_mock(
             "cancelled", _clean_report(status="initialized",
                                        boundary_kind=None, boundary_disposition=None,
                                        boundary=None, boundary_rva=None),
             cancelled=True)
         self.assertFalse(receipt["ok"])
+        restoration_path = cancelled_out / "display-restoration.json"
+        restoration = json.loads(restoration_path.read_text())
+        restoration["cancelled"] = True
+        restoration_path.write_text(json.dumps(restoration))
+        verdict = capture.verify(cancelled_out)
+        self.assertFalse(verdict["operational"]["ok"])
+        self.assertTrue(verdict["operational"]["settled"], verdict)
+        self.assertIn("cancelled", " ".join(verdict["operational"]["problems"]))
 
     def test_metal_live_preconditions_and_acquire_authorization(self):
         directory = support.scratch(self, prefix="metal-live-")
@@ -329,12 +348,12 @@ class LiveMetalTests(unittest.TestCase):
         with self.assertRaisesRegex(original_process.LaunchError, "fresh"):
             original_process.run_metal_live(
                 {}, {}, directory, executable=Path("/bin/ls"), library=Path("/bin/ls"),
-                duration=30, lease_fds=(1,), display_env={"EU4_DISPLAY_MODE": "background"})
+                duration=30, lease_fds=(1,))
         with self.assertRaisesRegex(original_process.LaunchError, "bounded background"):
             original_process.run_metal_live(
                 {}, {"display": {}}, support.scratch(self, prefix="metal-live-empty-"),
                 executable=Path("/bin/ls"), library=Path("/bin/ls"),
-                duration=30, lease_fds=(), display_env={"EU4_DISPLAY_MODE": "background"})
+                duration=30, lease_fds=())
 
         scratch = support.scratch(self, prefix="metal-acquire-",
                                   base=support.REPO_ROOT / ".build").resolve()
@@ -348,27 +367,26 @@ class LiveMetalTests(unittest.TestCase):
         with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
             capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
         capture.prepare(gl_dir, executable=exe, library=lib, mode=4)
-        operator, target_file, _pri, _alt, _disp, lease, automation = (
+        operator, target_file, _pri, _alt, _disp, lease, mocks = (
             support.operator_fixture(scratch, req["executable"], req["library"]))
         with self.assertRaisesRegex(original_process.LaunchError, "executable identity changed"):
             original_process.run_metal_live(
                 {"executable": {"path": str(exe), "sha256": "w"},
                  "library": {"path": str(lib), "sha256": "w"}},
-                {"executable_sha256": "w", "display": {}, "environment": {},
-                 "settings_path": str(scratch / "s.txt")},
+                {"executable_sha256": "w", "display": {},
+                 "environment": {"EU4_DISPLAY_MODE": "background"}},
                 support.scratch(self, prefix="metal-bad-id-"), executable=exe,
-                library=lib, duration=30, lease_fds=(1,),
-                display_env={"EU4_DISPLAY_MODE": "background"})
+                library=lib, duration=30, lease_fds=(1,))
 
         (scratch / "research").mkdir()
-        with _acquire_context(scratch, scratch, target_file, automation) as runner:
-            with self.assertRaisesRegex(capture.CaptureError, "does not authorize metal-live"):
-                capture._acquire(req_dir, operator)
+        with _acquire_context(scratch, scratch, target_file, mocks) as runner:
+            _refused(self, capture._acquire(req_dir, operator),
+                     "does not authorize metal-live")
             lease.__enter__.assert_not_called()
 
             operator["mode"] = "metal-live"
-            with self.assertRaisesRegex(capture.CaptureError, "does not authorize GL capture"):
-                capture._acquire(gl_dir, operator)
+            _refused(self, capture._acquire(gl_dir, operator),
+                     "does not authorize GL capture")
 
             association = scratch / "candidate/association"
             support.prepared_association(association, scratch / "research/association-observation",
@@ -381,8 +399,8 @@ class LiveMetalTests(unittest.TestCase):
             capture.prepare(external_request, executable=exe, library=lib, metal=True,
                             prepared_programs=scratch / "external-association")
 
-            with self.assertRaisesRegex(capture.CaptureError, "not authorized"):
-                capture._acquire(external_request, operator)
+            _refused(self, capture._acquire(external_request, operator),
+                     "not authorized")
             res = capture._acquire(req_dir, operator)
             prepared_result = capture._acquire(prepared_request, operator)
             raw = Path(res["acquisition"])
@@ -422,7 +440,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         output.write_bytes(b"candidate-a")
         request_dir = scratch / "req-a"
         request = capture.prepare(request_dir, executable=exe, library=output, metal=True)
-        operator, target_file, _primary, _alternate, _display, _lease, automation = (
+        operator, target_file, primary, _alternate, _display, _lease, mocks = (
             support.operator_fixture(scratch, request["executable"],
                                      {"path": str(gl), "sha256": sha256_file(gl)}))
         operator.update(modes=["gl", "metal-live"],
@@ -437,7 +455,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                 indent=2, sort_keys=True) + "\n")
             return directory
 
-        with _acquire_context(scratch, scratch, target_file, automation) as runner:
+        with _acquire_context(scratch, scratch, target_file, mocks) as runner:
             first = capture._acquire(request_dir, operator)
             raw_a = Path(first["acquisition"])
             snapshot_a = raw_a.parent / "artifacts/libeu4-metal-live.dylib"
@@ -490,30 +508,28 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
 
             gl_request = scratch / "req-misclassified"
             capture.prepare(gl_request, executable=exe, library=output, mode=4)
-            with self.assertRaisesRegex(capture.CaptureError, "library"):
-                capture._acquire(gl_request, operator)
+            _refused(self, capture._acquire(gl_request, operator), "library")
             unknown = scratch / "req-unknown"
             unknown.mkdir()
             (unknown / "request.json").write_text(json.dumps(
                 {**request, "mode": "g"}, indent=2, sort_keys=True) + "\n")
-            with self.assertRaisesRegex(capture.CaptureError, "mode is not supported"):
-                capture._acquire(unknown, operator)
+            _refused(self, capture._acquire(unknown, operator),
+                     "mode is not supported")
 
             output.write_bytes(b"candidate-cancel")
             cancel_request = scratch / "req-cancel"
             capture.prepare(cancel_request, executable=exe, library=output, metal=True)
             real_copy = capture.shutil.copyfile
-            settings_calls = _display.prepare_windowed_settings.call_count
+            before_settings = primary.read_bytes()
 
             def cancel_copy(source, destination):
                 os.kill(os.getpid(), signal.SIGTERM)
                 return real_copy(source, destination)
 
             with mock.patch.object(capture.shutil, "copyfile", side_effect=cancel_copy):
-                with self.assertRaisesRegex(capture.CaptureError,
-                                            "closed during artifact preparation"):
-                    capture._acquire(cancel_request, operator)
-            self.assertEqual(_display.prepare_windowed_settings.call_count, settings_calls)
+                _refused(self, capture._acquire(cancel_request, operator),
+                         "closed before preparation")
+            self.assertEqual(primary.read_bytes(), before_settings)
             self.assertEqual(runner.call_count, 2)
 
             orphan = scratch / "orphan-admission"
@@ -533,16 +549,14 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             malformed = scratch / "req-array"
             malformed.mkdir()
             (malformed / "request.json").write_text("[]")
-            with self.assertRaisesRegex(capture.CaptureError, "not an object"):
-                capture._acquire(malformed, operator)
+            _refused(self, capture._acquire(malformed, operator), "not an object")
             output.write_bytes(b"candidate-copy-error")
             error_request = scratch / "req-copy-error"
             capture.prepare(error_request, executable=exe, library=output, metal=True)
             before = set((scratch / "research").iterdir())
             with mock.patch.object(capture.shutil, "copyfile",
                                    side_effect=OSError("copy failed")):
-                with self.assertRaises(OSError):
-                    capture._acquire(error_request, operator)
+                _refused(self, capture._acquire(error_request, operator), "copy failed")
             self.assertEqual(set((scratch / "research").iterdir()), before)
             self.assertEqual(runner.call_count, 2)
 
@@ -550,26 +564,28 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             stale = scratch / "req-stale"
             capture.prepare(stale, executable=exe, library=output, metal=True)
             output.write_bytes(b"candidate-e")
-            with self.assertRaisesRegex(capture.CaptureError, "does not match the submitted request"):
-                capture._acquire(stale, operator)
+            _refused(self, capture._acquire(stale, operator),
+                     "does not match the submitted request")
 
-            with self.assertRaisesRegex(capture.CaptureError, "does not authorize metal-live"):
-                capture._acquire(request_dir, dict(operator, modes=["gl"]))
+            _refused(self, capture._acquire(request_dir, dict(operator, modes=["gl"])),
+                     "does not authorize metal-live")
             self.assertTrue(capture.verify(raw_a, current=True)["ok"])
 
             output.unlink()
             outside = scratch / "outside.dylib"
             outside.write_bytes(b"outside")
             output.symlink_to(outside)
-            with self.assertRaisesRegex(capture.CaptureError, "not the authorized regular file"):
-                capture._acquire(submit("req-link", output, sha256_file(outside)), operator)
+            _refused(self, capture._acquire(
+                submit("req-link", output, sha256_file(outside)), operator),
+                "not the authorized regular file")
             output.unlink()
             output.mkdir()
-            with self.assertRaisesRegex(capture.CaptureError, "not the authorized regular file"):
-                capture._acquire(submit("req-directory", output, "0" * 64), operator)
+            _refused(self, capture._acquire(
+                submit("req-directory", output, "0" * 64), operator),
+                "not the authorized regular file")
             output.rmdir()
-            with self.assertRaisesRegex(capture.CaptureError, "unavailable"):
-                capture._acquire(submit("req-missing", output, "0" * 64), operator)
+            _refused(self, capture._acquire(
+                submit("req-missing", output, "0" * 64), operator), "unavailable")
             self.assertEqual(runner.call_count, 2)
 
             problems: list[str] = []
@@ -686,10 +702,10 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             mutate(mutation)
             with self.assertRaises(capture.CaptureError):
                 capture._association_closure(mutation, sha256_file(mutation / "association.json"))
-        operator, target_file, _pri, _alt, _disp, _lease, automation = (
+        operator, target_file, _pri, _alt, _disp, _lease, mocks = (
             support.operator_fixture(scratch, prepared["executable"], prepared["library"]))
         operator.update(modes=["metal-live"], candidate=binding)
-        with _acquire_context(scratch, evidence, target_file, automation):
+        with _acquire_context(scratch, evidence, target_file, mocks):
             result = capture._acquire(request_dir, operator)
         raw = Path(result["acquisition"])
         root = raw.parent
@@ -811,6 +827,238 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                                   sha256_bytes(effective_bytes), problems)
         self.assertTrue(any("outside the acquisition artifacts" in problem
                             for problem in problems))
+
+
+class LiveLaunchEnvelopeTests(unittest.TestCase):
+    """Host lease, display and settings contract without an external procedure."""
+
+    def _hold(self, path, mode):
+        code = ("import fcntl, os, sys, time; "
+                "f = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); "
+                "fcntl.flock(f, getattr(fcntl, 'LOCK_' + sys.argv[2])); "
+                "print('held', flush=True); time.sleep(60)")
+        process = subprocess.Popen([sys.executable, "-c", code, str(path), mode],
+                                   stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (process.kill(), process.wait(timeout=5), process.stdout.close()))
+        self.assertEqual(process.stdout.readline().strip(), "held")
+        return process
+
+    def _lock(self, path, mode):
+        code = ("import fcntl, os, sys; "
+                "f = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); "
+                "fcntl.flock(f, getattr(fcntl, 'LOCK_' + sys.argv[2]) | fcntl.LOCK_NB)")
+        return subprocess.run([sys.executable, "-c", code, str(path), mode],
+                              timeout=5, stderr=subprocess.DEVNULL).returncode == 0
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS process enumeration")
+    def test_process_enumeration_identifies_the_current_python(self):
+        entries = dict(live_session._process_executables())
+        self.assertIn(os.getpid(), entries)
+        self.assertIn(os.getpid(), live_session.manual_game_pids(Path(entries[os.getpid()])))
+        with mock.patch.object(live_session.sys, "platform", "linux"):
+            with self.assertRaisesRegex(live_session.SessionError,
+                                        "process_enumeration_unavailable"):
+                live_session.manual_game_pids("/eu4")
+
+    def test_lease_mutual_exclusion_manual_game_and_inherited_descriptors(self):
+        root = support.scratch(self, prefix="lease-").resolve()
+        exe = root / "eu4"
+        exe.write_bytes(b"exe")
+        lease_dir, marker = root / "lease", root / "state/native-window.json"
+        with (mock.patch.object(live_session, "DEFAULT_LEASE_DIR", lease_dir),
+              mock.patch.object(live_session, "marker_path", return_value=marker)):
+            path = live_session.lease_path(exe)
+            identity = live_session.lease_identity(exe)
+            key = f"{identity['device']}-{identity['inode']}-{identity['path']}"
+            self.assertEqual(path.name, "eu4-eu4-" + hashlib.sha256(key.encode()).hexdigest()[:24]
+                             + ".lease")
+            def refused(message):
+                with self.assertRaisesRegex(live_session.SessionError, message):
+                    with live_session.acquire(exe):
+                        pass
+
+            old = self._hold(path, "EX")
+            refused("busy")
+            old.kill(); old.wait(timeout=5)
+            with live_session.acquire(exe) as descriptors:
+                child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                         pass_fds=descriptors)
+                self.addCleanup(lambda: (child.kill(), child.wait(timeout=5)))
+            self.assertFalse(self._lock(path, "EX"))
+            self.assertFalse(self._lock(marker.with_suffix(".lock"), "EX"))
+            refused("busy")
+            child.kill(); child.wait(timeout=5)
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text("{}")
+            refused("offline window")
+            marker.unlink()
+            for legacy in (marker.with_name("active-campaign.json"),
+                           lease_dir / "active-campaign.json"):
+                legacy.write_text("{}")
+                refused("offline window")
+                legacy.unlink()
+            offline = self._hold(marker.with_suffix(".lock"), "EX")
+            refused("offline window")
+            offline.kill(); offline.wait(timeout=5)
+            with mock.patch.object(live_session, "_process_executables",
+                                   return_value=[(4242, str(exe))]):
+                refused("manual")
+            with live_session.acquire(exe) as descriptors:
+                self.assertEqual(len(descriptors), 2)
+
+    def test_display_selection(self):
+        root = support.scratch(self, prefix="display-").resolve()
+        record = {"display_id": 7, "main": False, "hidpi": False, "valid": True,
+                  "main_display_id": 1, "mode_width": 1920, "mode_height": 1200,
+                  "origin_x": 1728, "origin_y": 0, "width": 1920, "height": 1200,
+                  "pixel_width": 1920, "pixel_height": 1200}
+        probe = root / "probe"
+        with (mock.patch.object(live_session, "_identifier", return_value=7),
+              mock.patch.object(live_session, "_display", return_value=record)):
+            display = live_session.find_display(probe)
+            self.assertEqual((display["display_id"], display["origin_x"], display["width"],
+                              display["pixel_width"], display["hidpi"]),
+                             (7, 1728.0, 1920.0, 1920, False))
+        with mock.patch.object(live_session, "_identifier", return_value=None):
+            self.assertIsNone(live_session.find_display(probe))
+        with mock.patch.object(live_session, "_run", return_value=mock.Mock(
+                returncode=0, stdout='{"display_id": 7}', stderr="")):
+            with self.assertRaisesRegex(live_session.SessionError, "display_observation_incomplete"):
+                live_session._display(probe, 7)
+        for change in ({"main": True}, {"hidpi": True}, {"valid": False},
+                       {"main_display_id": 7}, {"width": 3840},
+                       {"mode_height": 1080}, {"pixel_height": 2400},
+                       {"origin_x": float("nan")}):
+            with self.subTest(change=change), mock.patch.object(
+                    live_session, "_run", return_value=mock.Mock(
+                        returncode=0, stdout=json.dumps(dict(record, **change)),
+                        stderr="")):
+                with self.assertRaisesRegex(
+                        live_session.SessionError, "display_observation_incomplete"):
+                    live_session._display(probe, 7)
+
+    def test_windowed_settings_parser_and_restoration_contract(self):
+        root = support.scratch(self, prefix="settings-").resolve()
+        user = root / "Europa Universalis IV"
+        user.mkdir()
+        settings = user / "settings.txt"
+        inline = support.SETTINGS_ORIGINAL
+        newline = (b"graphics=\n{\n    fullScreen=yes\n    size=\n    {\n"
+                   b"        x=0\n        y=0\n    }\n}\nlanguage=english\nx=9\n")
+        for index, original in enumerate((inline, newline)):
+            with self.subTest(format=index):
+                settings.write_bytes(original)
+                record = live_session.prepare_windowed_settings(
+                    user, run_dir=root / f"run-{index}")
+                self.assertTrue(record["changed"])
+                self.assertEqual(Path(record["backup"]).read_bytes(), original)
+                self.assertIn(b"fullScreen=no", settings.read_bytes())
+                self.assertIn(b"x=1728", settings.read_bytes())
+                settings.write_bytes(settings.read_bytes().replace(
+                    b"language=english", b"language=german"))
+                restored = live_session.restore_settings(record)
+                self.assertEqual((restored["reason"], restored["preserved_unrelated_changes"]),
+                                 ("controlled_fields_restored", True))
+                self.assertIn(b"fullScreen=yes", settings.read_bytes())
+                self.assertIn(b"language=german", settings.read_bytes())
+        commented = (b"graphics={\r\n\tfullScreen = yes # keep\r\n\tsize={\r\n"
+                     b"\t\tx = 0\t# x\r\n\t\ty=0\r\n\t}\r\n}\r\n")
+        settings.write_bytes(commented)
+        record = live_session.prepare_windowed_settings(user, run_dir=root / "comment-run")
+        self.assertIn(b"fullScreen = no # keep\r\n", settings.read_bytes())
+        self.assertIn(b"x = 1728\t# x\r\n", settings.read_bytes())
+        self.assertTrue(live_session.restore_settings(record)["restored"])
+        self.assertEqual(settings.read_bytes(), commented)
+        malformed = (
+            ("missing", b"graphics={\n    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("nested", b"graphics={\n    size={\n        x=1\n        y=2\n        fullScreen=no\n    }\n}\n"),
+            ("unbalanced", b"graphics={\n    fullScreen=yes\n    size={\n        x=1\n        y=2\n    }\n"),
+            ("duplicate size", b"graphics={\n    fullScreen=yes\n    size={\n        x=1920\n    }\n    size={\n        y=1200\n    }\n}\n"),
+            ("duplicate graphics", b"graphics={\n    fullScreen=yes\n}\ngraphics={\n    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("fullScreen block", b"graphics={\n    fullScreen={}\n    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("x block", b"graphics={\n    fullScreen=yes\n    size={\n        x={\n        }\n        y=2\n    }\n}\n"),
+            ("size scalar", b"graphics={\n    fullScreen=yes\n    size=invalid\n    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("split controlled block", b"graphics={\n    fullScreen=yes\n    size={\n        x=\n        {\n        }\n        y=2\n    }\n}\n"),
+        )
+        for name, document in malformed:
+            with self.subTest(malformed=name):
+                settings.write_bytes(document)
+                with self.assertRaisesRegex(live_session.SessionError, "settings_malformed"):
+                    live_session.prepare_windowed_settings(user, run_dir=root / name)
+                self.assertEqual(settings.read_bytes(), document)
+
+    def _bounded_fixture(self, prefix):
+        root = support.scratch(self, prefix=prefix).resolve()
+        exe, lib = root / "eu4", root / "lib"
+        exe.write_bytes(b"exe")
+        lib.write_bytes(b"lib")
+        records = {name: {"path": str(path), "sha256": sha256_file(path)}
+                   for name, path in (("exe", exe), ("lib", lib))}
+        operator, _target, primary, alternate, _display, _lease, mocks = (
+            support.operator_fixture(root, records["exe"], records["lib"]))
+        prepared = {"executable": str(exe), "display": {
+            f"{role}_sha256": records["lib"]["sha256"] for role in
+            ("placement_library", "isolation_library", "window_probe")}}
+        return root, operator, primary, alternate, mocks, prepared
+
+    def test_settings_handoff_conflicts_preserve_edits_and_recovery(self):
+        real_write = live_session._atomic_write
+        windowed = (b"graphics={\n    fullScreen=no\n    size={\n        x=1728\n"
+                    b"        y=1117\n    }\n}\nlanguage=english\n")
+        cases = (
+            ("pre-replacement", "primary", support.SETTINGS_ORIGINAL,
+             lambda p, a: p.write_bytes(support.SETTINGS_ORIGINAL.replace(
+                 b"language=english", b"language=german"))),
+            ("after-backup", "primary", windowed,
+             lambda p, a: p.write_bytes(windowed.replace(b"fullScreen=no", b"fullScreen=yes"))),
+            ("alternate-present", "alternate", support.SETTINGS_ORIGINAL,
+             lambda p, a: a.write_bytes(b"independent-gog")),
+            ("alternate-absent", "alternate", support.SETTINGS_ORIGINAL,
+             lambda p, a: a.write_bytes(b"independent-gog")),
+        )
+        for name, conflict, initial, edit in cases:
+            with self.subTest(case=name):
+                root, operator, primary, alternate, mocks, prepared = (
+                    self._bounded_fixture(f"settings-handoff-{name}-"))
+                primary.write_bytes(initial)
+                present = name == "alternate-present"
+                if name == "alternate-absent": alternate.unlink()
+
+                def race(path, payload, **options):
+                    real_write(path, payload, **options)
+                    if Path(path).name == "settings.txt.original":
+                        edit(primary, alternate)
+
+                with (support.patch_live(mocks),
+                      mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
+                      mock.patch.object(original_process, "prepare", return_value=prepared),
+                      mock.patch.object(live_session, "_atomic_write", side_effect=race),
+                      live_session.bounded(operator, root=root / "run") as session):
+                    with self.assertRaisesRegex(live_session.SessionError,
+                                                "settings_changed"):
+                        with live_session.settings(session):
+                            self.fail("launch reached after settings conflict")
+                display = root / "run/display"
+                restoration = json.loads((root / "run/display-restoration.json").read_text())
+                self.assertFalse(restoration["restored"])
+                self.assertEqual((restoration["primary"].get("conflict", False),
+                                  restoration["alternate"].get("conflict", False)),
+                                 (conflict == "primary", conflict == "alternate"))
+                self.assertEqual((display / "settings.txt.original").read_bytes(),
+                                 initial)
+                if conflict == "primary":
+                    self.assertNotEqual(primary.read_bytes(), initial)
+                    self.assertEqual((restoration["alternate"]["restored"],
+                                      alternate.read_bytes()), (True, b"original"))
+                else:
+                    self.assertEqual((primary.read_bytes(), alternate.read_bytes()),
+                                     (initial, b"independent-gog"))
+                    self.assertTrue(restoration["primary"]["restored"])
+                    backup = display / "settings.txt.alternate.original"
+                    marker = display / "settings.txt.alternate.absent"
+                    self.assertEqual((backup.exists(), marker.exists()),
+                                     (present, not present))
+                    if present: self.assertEqual(backup.read_bytes(), b"original")
 
 
 if __name__ == "__main__":

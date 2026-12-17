@@ -383,17 +383,17 @@ export function createSession(ctx, config) {
     if (terminal && (!trackedGoal || change.ref?.id === trackedGoal.id)) {
       const reason = change.operation === 'complete' ? 'completed' : change.operation === 'block' ? 'blocked' : 'cleared'
       if (change.operation !== 'clear' && inTurn && !stopped && !failure) wrapup = true
-      void Promise.resolve(stop(change.operation === 'clear' || !inTurn, reason))
+      void stop(change.operation === 'clear' || !inTurn, reason)
         .catch(error => ctx.logger.error(error))
       return
     }
-    if (pause) void Promise.resolve(stop(true, 'paused')).catch(error => ctx.logger.error(error))
+    if (pause) void stop(true, 'paused').catch(error => ctx.logger.error(error))
   })
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end' || !owner || session !== owner.session) return
     if (event.data.turn === admittedTurn) { pending = admittedTurn; admittedTurn = undefined }
     if (event.data.reason.kind === 'aborted')
-      Promise.resolve(stop(false)).catch(error => ctx.logger.error(error))
+      stop(false).catch(error => ctx.logger.error(error))
   })
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'idle' && owns(agent) && pending !== undefined)

@@ -8,6 +8,8 @@ EU4_GL_HOST / EU4_METAL_HOST are respected.
 from __future__ import annotations
 
 import json
+import os
+from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import signal
@@ -42,6 +44,8 @@ def depth_effect(descriptor: bytes) -> bytes:
         effect[offset:offset + 4] = (table[op - 1] if 1 <= op <= 7 else 0x1E00).to_bytes(4, "little")
     return bytes(effect)
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+SETTINGS_ORIGINAL = (b"graphics={\n    fullScreen=yes\n    size={\n        x=0\n"
+                     b"        y=0\n    }\n}\nlanguage=english\n")
 TINY_GL_EXPECTED_BGRA = bytes([255, 255, 0, 255]) * 16
 
 SAMPLE_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
@@ -681,6 +685,36 @@ def clean_metal_report(**overrides) -> dict:
     return document
 
 
+def cancel_on_return(function):
+    """Return a callback that signal-cancels the process after completing."""
+    def cancel(*args, **kwargs):
+        result = function(*args, **kwargs)
+        os.kill(os.getpid(), signal.SIGTERM)
+        return result
+    return cancel
+
+
+@contextmanager
+def settings_readback_failure(change=None):
+    """Raise once immediately after the primary settings replacement is written."""
+    from unittest import mock
+    from tools import live_session
+
+    state = {"path": None}
+    real_write = live_session._atomic_write
+
+    def fault(path, payload, **options):
+        real_write(path, payload, **options)
+        if state["path"] is None and Path(path).name == "settings.txt":
+            state["path"] = Path(path)
+            if change is not None:
+                path.write_bytes(change(path.read_bytes()))
+            raise OSError("readback failed")
+
+    with mock.patch.object(live_session, "_atomic_write", side_effect=fault):
+        yield state
+
+
 def restoration_document(ok: bool = True, *, primary: bool = True,
                          alternate: bool = True) -> str:
     return json.dumps({"restored": ok, "primary": {"restored": primary},
@@ -695,39 +729,49 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
 
     exe = [exe_record["path"], exe_record["sha256"]]
     lib = [lib_record["path"], lib_record["sha256"]]
-    target, primary, alternate = (scratch_dir / n for n in ("target", "primary", "alternate"))
+    target = scratch_dir / "target"
+    user = scratch_dir / "Europa Universalis IV"
+    gog = scratch_dir / "Europa Universalis IV GOG"
+    user.mkdir(parents=True, exist_ok=True)
+    gog.mkdir(parents=True, exist_ok=True)
+    primary, alternate = user / "settings.txt", gog / "settings.txt"
     target.write_text(json.dumps({**exe_record, "text_rva": {
         "start": "0x0", "end": "0x100000000"}}))
-    primary.write_bytes(b"settings")
+    primary.write_bytes(SETTINGS_ORIGINAL)
     alternate.write_bytes(b"original")
     display = mock.Mock()
-    display.find_display.return_value = SimpleNamespace(
-        main=False, hidpi=False, width=1920, height=1200,
-        pixel_width=1920, pixel_height=1200, name="EU4 Test",
-        display_id=8, origin_x=1728, origin_y=0)
-    display.launch_environment.return_value = {
-        "SDL_VIDEO_WINDOW_POS": "1755,27", "EU4_DISPLAY_MODE": "background"}
-    display.prepare_windowed_settings.return_value = dict(
-        path=str(primary), original_sha256=sha256_bytes(b"settings"))
-    display.restore_settings.return_value = {"restored": True}
-    display.DisplayError = RuntimeError
+    display.find_display.return_value = {
+        "display_id": 8, "main": False, "hidpi": False, "valid": True,
+        "main_display_id": 1, "mode_width": 1920, "mode_height": 1200,
+        "origin_x": 1728, "origin_y": 0, "width": 1920, "height": 1200,
+        "pixel_width": 1920, "pixel_height": 1200}
     lease = mock.MagicMock()
-    lease.__enter__.return_value = lease
-    lease.child_fds.return_value = (1,)
-    automation = SimpleNamespace(
-        gfx_display=display,
-        campaign_guard=SimpleNamespace(CampaignRefusal=RuntimeError),
-        launch_lease=SimpleNamespace(acquire=mock.Mock(return_value=lease),
-                                     LeaseError=RuntimeError))
+    lease.__enter__.return_value = (11, 12)
+    mocks = SimpleNamespace(display=display,
+                            lease=SimpleNamespace(acquire=mock.Mock(return_value=lease)),
+                            check_manual_game=mock.Mock(),
+                            primary=primary, alternate=alternate)
     workspace = Path(scratch_dir) / "candidate"
     workspace.mkdir(parents=True, exist_ok=True)
     operator = dict(
-        procedure=str(scratch_dir), deadline=time.time() + 100, limit=30,
-        workspace=str(workspace),
+        deadline=time.time() + 100, limit=30, workspace=str(workspace),
         files=dict(exe=exe, library=lib, placement=lib, isolate=lib, window_probe=lib))
     if mode is not None:
         operator["mode"] = mode
-    return operator, target, primary, alternate, display, lease, automation
+    return operator, target, primary, alternate, display, lease, mocks
+
+
+@contextmanager
+def patch_live(mocks):
+    """Patch the maintained launch envelope with the shared display and lease fixture."""
+    from unittest import mock
+    from tools import live_session
+    display, lease = mocks.display, mocks.lease
+    with mock.patch.multiple(live_session,
+            find_display=display.find_display,
+            acquire=lease.acquire,
+            check_manual_game=mocks.check_manual_game):
+        yield
 
 
 def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
@@ -756,12 +800,27 @@ def mock_process_fixture(scratch_dir: Path, *, library_name: str = "lib.dylib",
         "placement_library": str(place), "placement_library_sha256": sha256_file(place),
         "isolation_library": str(iso), "isolation_library_sha256": sha256_file(iso),
         "window_pos": "0,0", "window_size": "800x600",
-        "id": 1, "origin": "0,0", "size": "1920x1080",
+        "id": 1, "origin": "0,0", "size": "1920x1200",
+        "main_display_id": "2", "pixel_width": 1920, "pixel_height": 1200,
     }
     request = {"executable_sha256": exe_sha, "display": display,
-               "environment": {"DYLD_INSERT_LIBRARIES": str(place)},
-               "settings_path": str(settings)}
+               "environment": {"DYLD_INSERT_LIBRARIES": str(place),
+                               "EU4_DISPLAY_MODE": "background"}}
     return exe, lib, place, iso, target, out, settings, prepared, request
+
+
+def display_observation(display: dict) -> dict:
+    """Build the native probe display observation matching one request display."""
+    origin = tuple(float(part) for part in str(display.get("origin", "0,0")).split(","))
+    size = tuple(float(part) for part in str(display.get("size", "1920x1200")).lower().split("x"))
+    return {"display_id": int(display.get("id", 1)),
+            "main_display_id": int(display.get("main_display_id", 2)),
+            "main": False, "hidpi": False, "valid": True,
+            "origin_x": origin[0], "origin_y": origin[1],
+            "width": size[0], "height": size[1],
+            "mode_width": size[0], "mode_height": size[1],
+            "pixel_width": int(display.get("pixel_width", size[0])),
+            "pixel_height": int(display.get("pixel_height", size[1]))}
 
 
 def fake_process_run(lib: Path, place: Path, iso: Path, *,
@@ -773,14 +832,24 @@ def fake_process_run(lib: Path, place: Path, iso: Path, *,
             paths = (lib, place, iso) if loaded else (lib, place)
             return SimpleNamespace(stdout="".join(f"n{p}\n" for p in paths))
         pid = int(cmd[cmd.index("--pid") + 1]) if "--pid" in cmd else None
+        value = lambda flag, default: (cmd[cmd.index(flag) + 1]
+                                       if flag in cmd else default)
+        display = {"id": value("--display-id", "1"),
+                   "origin": value("--display-origin", "0,0"),
+                   "size": value("--display-size", "1920x1200"),
+                   "main_display_id": value("--main-display-id", "2")}
+        for key, flag in (("pixel_width", "--display-pixel-width"), ("pixel_height", "--display-pixel-height")):
+            if flag in cmd:
+                display[key] = int(value(flag, "1"))
+        sample = {"pid": pid, "display": display_observation(display)}
         if placed:
-            return SimpleNamespace(stdout=json.dumps({
-                "ok": True, "pid": pid, "window_count": 1,
-                "checks": {"foreground": True, "display": True,
-                           "containment": True, "one_window": True}}))
-        return SimpleNamespace(stdout=json.dumps({
-            "ok": False, "pid": pid, "window_count": 0,
-            "checks": {"foreground": True, "display": True}}))
+            sample.update(ok=True, window_count=1, checks={
+                "foreground": True, "display": True, "containment": True,
+                "one_window": True})
+        else:
+            sample.update(ok=False, window_count=0,
+                          checks={"foreground": True, "display": True})
+        return SimpleNamespace(stdout=json.dumps(sample))
 
     return fake_run
 

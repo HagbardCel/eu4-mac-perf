@@ -245,14 +245,16 @@ def _validate_selectors(function: str, rva: str, registers: list[str],
         raise TraceError("the invocation count is outside its bounds")
 
 
-def _failure_result(root: Path, mode: str, request: dict | None,
+def _failure_result(root: Path | None, mode: str, request: dict | None,
                     problems: list[str], *, outcome: str = "unsettled",
+                    settled: bool = False,
                     scientific_problems: tuple[str, ...] = ()) -> dict:
     return {
         "ok": False, "mode": mode, "status": "failed",
-        "acquisition": str(root), "selectors": _selector_summary(request),
+        "acquisition": str(root) if root is not None else None,
+        "selectors": _selector_summary(request),
         "operational": {"ok": False, "problems": problems,
-                        "execution_outcome": outcome},
+                        "execution_outcome": outcome, "settled": settled},
         "scientific": {"status": "unestablished",
                        "problems": list(scientific_problems), "diagnostics": []},
     }
@@ -263,43 +265,50 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             invocation: int = 1, count: int = 1,
             prepared_association: Path | None = None) -> dict:
     """Run one operator-enveloped authentic launch and retain one observation."""
-    exe = Path(binding["files"]["exe"][0])
-    workspace = binding.get("workspace")
-    if not workspace:
-        raise TraceError("the operator envelope names no candidate workspace boundary")
-    if mode not in MODES:
-        raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
-    if prepared_association is not None and mode != "metal-live":
-        raise TraceError("--prepared-association applies only to Metal execution")
-    if mode == "gl":
-        if candidate is not None:
-            raise TraceError("an original observation carries no candidate binding")
-    else:
-        if candidate is None:
-            raise TraceError(f"{mode} requires exactly one operator-bound candidate output")
-        if candidate.get("role") != CANDIDATE_ROLES[mode]:
-            raise TraceError(f"{mode} requires the operator-bound {CANDIDATE_ROLES[mode]} candidate")
-    _validate_selectors(function, rva, list(registers or []), list(memory or []),
-                        invocation, count)
-    if mode != "gl":
-        shape = {"mode": mode, "function": function, "rva": rva,
-                 "replacement": {"symbol": candidate.get("symbol")}}
-        if candidate.get("site") is not None:
-            shape["site"] = candidate["site"]
-        if problems := _candidate_problems(shape, mode):
-            raise TraceError(", ".join(problems))
-    state = {"started": False, "settled": True}
+    workspace = None
+    try:
+        exe = Path(binding["files"]["exe"][0])
+        workspace = binding.get("workspace")
+        if not workspace:
+            raise TraceError("the operator envelope names no candidate workspace boundary")
+        if mode not in MODES:
+            raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
+        if prepared_association is not None and mode != "metal-live":
+            raise TraceError("--prepared-association applies only to Metal execution")
+        if mode == "gl":
+            if candidate is not None:
+                raise TraceError("an original observation carries no candidate binding")
+        else:
+            if candidate is None:
+                raise TraceError(f"{mode} requires exactly one operator-bound candidate output")
+            if candidate.get("role") != CANDIDATE_ROLES[mode]:
+                raise TraceError(f"{mode} requires the operator-bound {CANDIDATE_ROLES[mode]} candidate")
+        _validate_selectors(function, rva, list(registers or []), list(memory or []),
+                            invocation, count)
+        if mode != "gl":
+            shape = {"mode": mode, "function": function, "rva": rva,
+                     "replacement": {"symbol": candidate.get("symbol")}}
+            if candidate.get("site") is not None:
+                shape["site"] = candidate["site"]
+            if problems := _candidate_problems(shape, mode):
+                raise TraceError(", ".join(problems))
+    except (TraceError, ValueError, TypeError, KeyError, OSError) as error:
+        return _failure_result(
+            None, mode if isinstance(mode, str) else "gl",
+            None, [str(error)], outcome="not_started", settled=True)
+    cancelled, restore_signal = live_session.watch_sigterm()
     effective, effective_bytes, run_error = None, None, None
-    session = None
+    session = {"launch_state": "not_started", "restored": False,
+               "settings_owned": False}
     root = None
     try:
         root = artifacts.retained_root("dsh-trace-", workspace)
         native = root / "native"
         with live_session.bounded(binding, root=root,
-                                  terminated=lambda: state["settled"]) as session:
+                                  cancelled=cancelled, state=session):
             remaining, _ = live_session.budget(session["deadline"],
                                                session["limit"])
-            if remaining < 15:
+            if cancelled() or remaining < 15:
                 raise TraceError("the bounded session closed before preparation")
             selectors = {"function": function, "rva": rva, "registers": registers,
                          "memory": memory, "timeout": session["limit"],
@@ -308,7 +317,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 source = Path(candidate["path"]).expanduser().resolve()
                 if not source.is_file():
                     raise TraceError("the candidate library is not a file")
-                uuid = original_process._library_uuid(source)
+                uuid = original_process._library_uuid(
+                    source, handle_sigterm=False, cancelled=cancelled)
                 if not uuid:
                     raise TraceError(
                         "the candidate artifact has no executable-architecture UUID")
@@ -334,7 +344,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                             "association_sha256": info["association_sha256"]}
                 submitted_bytes = _request_bytes(submitted)
                 _, admission = artifacts.snapshot(
-                    candidate, submitted, submitted_bytes, root, mode=mode)
+                    candidate, submitted, submitted_bytes, root, mode=mode,
+                    cancelled=cancelled)
                 config_bytes = None
                 if mode == "metal-live":
                     config_bytes = _request_bytes(_metal_config(submitted, admission))
@@ -349,48 +360,72 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             else:
                 effective = {**session["launch_request"], **selectors}
                 effective_bytes = _request_bytes(effective)
-            remaining, deadline = live_session.budget(session["deadline"],
-                                                      session["limit"])
-            if remaining < 15:
-                raise TraceError("the bounded session closed during preparation")
-            state["started"] = True
-            state["settled"] = False
-            try:
-                original_process.run(SCRIPT, effective, exe=exe, timeout=remaining,
-                                     out=native, deadline=deadline,
-                                     lease_fds=session["lease_fds"])
-            except Exception as error:
-                run_error = error
-            finally:
-                _settlement(native, state)
-        if not state["started"]:
-            raise TraceError(str(run_error) if run_error else "the launch did not start")
+            remaining, _ = live_session.budget(session["deadline"], session["limit"])
+            if cancelled() or remaining < 15:
+                raise TraceError("the bounded session was cancelled before launch"
+                                 if cancelled() else
+                                 "the bounded session closed during preparation")
+            with live_session.settings(session, cancelled=cancelled):
+                remaining, deadline = live_session.budget(session["deadline"],
+                                                          session["limit"])
+                if cancelled() or remaining < 15:
+                    raise TraceError("the bounded session closed before launch")
+                session["launch_state"] = "uncertain"
+                try:
+                    original_process.run(
+                        SCRIPT, effective, exe=exe, timeout=remaining,
+                        out=native, deadline=deadline,
+                        lease_fds=session["lease_fds"], cancelled=cancelled)
+                except original_process.PrelaunchRefusal as error:
+                    session["launch_state"] = "not_started"
+                    run_error = error
+                    raise
+                except SystemExit as error:
+                    run_error = error
+                except Exception as error:
+                    run_error = error
+                finally:
+                    if session["launch_state"] != "not_started":
+                        session["launch_state"] = _launch_state(native)
+        if session["launch_state"] == "not_started":
+            raise TraceError(
+                "the bounded session was cancelled before launch" if cancelled()
+                else str(run_error) if run_error else "the launch did not start")
         try:
             _retain_acquisition(root, mode, effective_bytes,
-                                scientific=state["settled"])
+                                scientific=session["launch_state"] == "terminated")
         except OSError as error:
             reason = str(run_error) if run_error else \
                 f"the acquisition record could not be retained: {error}"
             return _failure_result(root, mode, effective, [reason],
+                                   settled=live_session.session_settled(session),
                                    scientific_problems=(reason,))
         report = acquisition_report(root)
         return _public_summary(report, root, mode, effective)
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, TraceError, capture.CaptureError,
             EvidenceError, OSError) as error:
-        preserve, outcome, uncertain = live_session.failure_settlement(
-            session, state["started"])
-        if preserve:
+        preserve, outcome, uncertain = live_session.failure_settlement(session)
+        settled = live_session.session_settled(session)
+        attempted = session.get("launch_state", "not_started") != "not_started"
+        if preserve or settled:
             problems = [str(error)]
-            if state["started"] and run_error is not None and \
+            if attempted and run_error is not None and \
                     str(run_error) not in problems:
                 problems.append(str(run_error))
             if uncertain:
                 problems.append("display or settings restoration was not verified")
-            return _failure_result(root, mode, effective, problems, outcome=outcome)
+            retained = root if preserve else None
+            result = _failure_result(retained, mode, effective, problems,
+                                     outcome=outcome, settled=settled)
+            if root is not None and settled and not preserve:
+                shutil.rmtree(root, ignore_errors=True)
+            return result
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise TraceError(str(error)) from None
+    finally:
+        restore_signal()
 
 
 def _selector_summary(request: dict | None) -> dict:
@@ -437,33 +472,33 @@ def _document(path: Path) -> dict | None:
     return document if isinstance(document, dict) else None
 
 
-def _settlement(native: Path, state: dict) -> None:
-    """Refine an attempted launch from the authoritative lifecycle receipt.
-
-    The attempt is already recorded conservatively. Only an explicit
-    pre-launch result establishes that no process ran; a missing, malformed or
-    incomplete receipt leaves settlement unestablished, which preserves the
-    evidence and forbids settings restoration.
-    """
-    lifecycle = _document(native / "lifecycle.json")
-    if lifecycle is None:
-        return
+def lldb_launch_state(lifecycle: dict | None) -> str:
+    """Classify an LLDB launch from one consistent lifecycle fact set."""
+    if not isinstance(lifecycle, dict):
+        return "uncertain"
+    cleanup = lifecycle.get("cleanup")
     possible = lifecycle.get("launch_possible")
     failed = lifecycle.get("launch_failed")
-    if possible is True and failed is False:
-        state["settled"] = _settled(lifecycle)
-    elif (possible is False and failed is True
-          and lifecycle.get("pid") is None and _settled(lifecycle)):
-        state["started"] = False
-        state["settled"] = True
+    if (not isinstance(cleanup, dict) or type(possible) is not bool
+            or type(failed) is not bool or cleanup.get("identity_mismatch") is True
+            or cleanup.get("identity_known") is not True
+            or type(cleanup.get("started")) is not bool
+            or type(cleanup.get("terminated")) is not bool):
+        return "uncertain"
+    pid = original_process._pos_int(lifecycle.get("pid"))
+    if possible is False and failed is True and pid is None:
+        return "not_started" if cleanup["started"] is False and cleanup["terminated"] is True else "uncertain"
+    if possible is True and failed is False and pid is not None:
+        return "terminated" if cleanup["started"] is True and cleanup["terminated"] is True else "uncertain"
+    return "uncertain"
+
+
+def _launch_state(native: Path) -> str:
+    return lldb_launch_state(_document(native / "lifecycle.json"))
 
 
 def _settled(lifecycle: dict | None) -> bool:
-    cleanup = lifecycle.get("cleanup") if isinstance(lifecycle, dict) else None
-    # The debugger owns the child in this route; the process owner establishes
-    # the acquired identity and verified termination (it does not reap).
-    return (isinstance(cleanup, dict) and cleanup.get("identity_known") is True
-            and cleanup.get("terminated") is True)
+    return lldb_launch_state(lifecycle) == "terminated"
 
 
 def _retain_acquisition(root: Path, mode: str, effective_request: bytes,
@@ -653,6 +688,7 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
     scientific: list[str] = []
     diagnostics: list[str] = []
     execution_outcome = "unavailable"
+    settled = False
     try:
         research = evidence_root() / "research"
         if research.is_symlink() or not research.is_dir():
@@ -675,10 +711,10 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         _, request, _ = _admitted_document(
             native / "request.json", directory, record, "request_sha256",
             required=True, integrity=integrity, scientific=scientific, label="request")
-        _, lifecycle, _ = _admitted_document(
+        _, lifecycle, lifecycle_digest = _admitted_document(
             native / "lifecycle.json", directory, record, "lifecycle_sha256",
             required=True, integrity=integrity, scientific=scientific, label="lifecycle")
-        _, restoration, _ = _admitted_document(
+        _, restoration, restoration_digest = _admitted_document(
             directory / "display-restoration.json", directory, record,
             "restoration_sha256", required=True, integrity=integrity,
             scientific=scientific, label="display-restoration.json")
@@ -771,14 +807,22 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
             execution_outcome = outcome
             if message:
                 scientific.append(message)
-            if not _settled(lifecycle) or lifecycle.get("launch_possible") is not True \
-                    or lifecycle.get("launch_failed") is not False:
+            if lldb_launch_state(lifecycle) != "terminated":
                 integrity.append("the acquisition did not establish clean process settlement")
-            settings = lifecycle.get("settings") or {}
-            if settings.get("restored") is not True:
-                integrity.append("the acquisition did not restore the original settings")
-        if isinstance(restoration, dict) and not live_session.restoration_ok(restoration):
-            integrity.append("the acquisition did not establish display restoration")
+        if isinstance(restoration, dict):
+            if not live_session.restoration_ok(restoration):
+                integrity.append("the acquisition did not establish display restoration")
+            if restoration.get("cancelled") is True:
+                integrity.append(live_session.CANCELLED_OUTCOME)
+        lifecycle_bound = (isinstance(lifecycle, dict)
+                           and lifecycle_digest is not None
+                           and lifecycle_digest == record.get("lifecycle_sha256"))
+        restoration_bound = (isinstance(restoration, dict)
+                             and restoration_digest is not None
+                             and restoration_digest == record.get("restoration_sha256"))
+        settled = (lifecycle_bound and restoration_bound
+                   and lldb_launch_state(lifecycle) in ("terminated", "not_started")
+                   and live_session.restoration_ok(restoration))
         admitted = None
         if isinstance(observation, dict) and isinstance(request, dict):
             try:
@@ -809,7 +853,8 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         integrity.append(str(error))
         status = result["scientific"].get("status", "unavailable")
     result["operational"] = {"ok": not integrity, "problems": integrity,
-                             "execution_outcome": execution_outcome}
+                             "execution_outcome": execution_outcome,
+                             "settled": settled}
     result["scientific"] = {
         "status": status, "problems": scientific, "diagnostics": diagnostics,
         **({"metal": result["scientific"]["metal"]}
@@ -856,14 +901,13 @@ def normalized_function_name(value: object) -> str | None:
 
 
 def observed_function_identity(function: object) -> str | None:
-    """The LLDB symbol identity, refusing a conflicting frame name."""
+    """The LLDB symbol identity; frame display text is only a legacy fallback."""
     if not isinstance(function, dict):
         return None
     symbol = normalized_function_name(function.get("symbol_name"))
-    frame = normalized_function_name(function.get("frame"))
-    if symbol is not None and frame is not None and symbol != frame:
-        raise TraceError("the observed function symbol and frame identities disagree")
-    return symbol if symbol is not None else frame
+    if symbol is not None:
+        return symbol
+    return normalized_function_name(function.get("frame"))
 
 
 def same_function_identity(observed: object, expected: object) -> bool:
@@ -880,8 +924,15 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     expected_frame = candidate["symbol"] if candidate else request["function"]
     if not same_function_identity(observed_function_identity(function), expected_frame):
         raise TraceError("the observed frame is not the declared function")
-    if function.get("entry_rva") != request["rva"]:
-        raise TraceError("the observation does not describe the declared RVA")
+    try:
+        requested_entry = int(request["rva"], 16)
+        observed_entry = int(function.get("entry_rva"), 16) \
+            if isinstance(function.get("entry_rva"), str) else None
+    except ValueError:
+        raise TraceError("the resolved function entry is not an RVA") from None
+    if observed_entry is None or observed_entry != requested_entry:
+        raise TraceError(
+            "the resolved function entry does not match the declared RVA")
     if candidate is not None:
         # The replacement is observed in its own module, and the retained
         # patched-entry bytes must independently resolve to that address.
@@ -911,8 +962,9 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
             raise TraceError(
                 "the retained entry bytes do not resolve to the observed replacement")
     elif (not isinstance(function.get("frame_pc"), int)
-          or function["frame_pc"] - image_base != int(request["rva"], 16)):
-        raise TraceError("the observed entry does not match the declared RVA")
+          or function["frame_pc"] - image_base != observed_entry):
+        raise TraceError(
+            "the observed PC does not match the resolved function entry")
     registers = record.get("registers") or {}
     if (not isinstance(registers.get("entry"), dict)
             or not isinstance(registers.get("exit"), dict)):
@@ -1013,13 +1065,15 @@ def _admit_provenance(observation: dict, request: dict, root: Path,
         if (artifacts_root not in retained.parents
                 or sha256_file(retained) != candidate["sha256"]):
             raise TraceError("the retained candidate artifact is not the admitted snapshot")
-    if original_process._library_uuid(retained) != candidate.get("uuid"):
+    if original_process._library_uuid(retained, handle_sigterm=False) != candidate.get("uuid"):
         raise TraceError("the retained artifact is not the observed module")
 
 
 def _admit_display(record: dict, request: dict, pid: int) -> None:
     """Display isolation and placement observations for one admitted record."""
-    display = request.get("display") or {}
+    display = request.get("display")
+    if not isinstance(display, dict):
+        raise TraceError("the trace did not retain the required display expectation")
     loaded = record.get("loaded_libraries")
     if not isinstance(loaded, dict):
         raise TraceError("the trace did not observe the loaded isolation libraries")
@@ -1036,18 +1090,13 @@ def _admit_display(record: dict, request: dict, pid: int) -> None:
         if uuid is not None and library["uuid"] != uuid:
             raise TraceError(
                 f"the loaded {role} library UUID does not match the approved library")
-    if display.get("window_probe") is not None:
-        window = record.get("window_observation")
-        if not isinstance(window, dict):
-            raise TraceError("the trace did not observe the window placement")
-        if window.get("pid") != pid:
-            raise TraceError("the window observation does not establish the acquired process")
-        if window.get("ok") is not True:
-            raise TraceError("the window placement checks did not all hold")
-        if window.get("on_display") is not True:
-            raise TraceError("the game window is not on the qualified display")
-        if window.get("frontmost_is_target") is not False:
-            raise TraceError("the game window is frontmost during acquisition")
+    if not isinstance(display.get("window_probe"), str) or not display["window_probe"]:
+        raise TraceError("the trace did not retain the required window probe")
+    try:
+        original_process.verify_window_observation(
+            record.get("window_observation"), pid, display)
+    except original_process.LaunchError as error:
+        raise TraceError(str(error)) from None
 
 
 def _admit(observation: dict, request: dict, destination: Path,
@@ -1070,6 +1119,21 @@ def _admit(observation: dict, request: dict, destination: Path,
     _admit_provenance(observation, request, destination, verified_artifact)
     if status in ("incomplete", "no-invocation", "unknown-function",
                   "launch-failed"):
+        retained = observation.get("invocations")
+        if isinstance(retained, list):
+            for record in retained:
+                if not isinstance(record, dict):
+                    continue
+                sample = record.get("window_observation")
+                if sample is None:
+                    continue
+                try:
+                    original_process.verify_window_observation(
+                        sample, pid, request.get("display"))
+                except original_process.LaunchError as error:
+                    if operational is None:
+                        raise TraceError(str(error)) from None
+                    operational.append(str(error))
         return observation
     retained = observation.get("invocations")
     if not isinstance(retained, list) or not retained:
@@ -1164,37 +1228,51 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _cli_refusal(mode: str, message: str) -> int:
+    result = _failure_result(
+        None, mode if isinstance(mode, str) else "gl", None, [message],
+        outcome="not_started", settled=True)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
-    arguments = _parser().parse_args(argv)
+    parser = _parser()
+    parser.exit_on_error = False
+    try:
+        arguments = parser.parse_args(argv)
+    except argparse.ArgumentError as error:
+        raw = list(sys.argv[1:] if argv is None else argv)
+        mode = raw[raw.index("--mode") + 1] if "--mode" in raw[:-1] else "gl"
+        return _cli_refusal(mode, str(error))
     if not arguments.observe_memory:
-        print("trace: at least one --observe-memory selector is required",
-              file=sys.stderr)
-        return 2
+        return _cli_refusal(arguments.mode,
+                            "at least one --observe-memory selector is required")
     try:
         binding = json.loads(arguments.operator)
     except ValueError as error:
-        print(f"trace: the operator envelope is not valid JSON: {error}",
-              file=sys.stderr)
-        return 2
+        return _cli_refusal(arguments.mode,
+                            f"the operator envelope is not valid JSON: {error}")
     if not isinstance(binding, dict):
-        print("trace: the operator envelope is not an object", file=sys.stderr)
-        return 2
+        return _cli_refusal(arguments.mode,
+                            "the operator envelope is not an object")
     bound = binding.get("candidate")
     candidate = None
     if arguments.mode in ("gl-live", "metal-live"):
         symbol = arguments.replacement_symbol
         if not isinstance(bound, dict) or not isinstance(symbol, str) or not symbol:
-            print(f"trace: {arguments.mode} requires the operator-bound candidate "
-                  "output and --replacement-symbol", file=sys.stderr)
-            return 2
+            return _cli_refusal(
+                arguments.mode,
+                f"{arguments.mode} requires the operator-bound candidate output and "
+                "--replacement-symbol")
         candidate = {**bound, "symbol": symbol,
                      "role": binding.get("candidateRole")}
         if arguments.site is not None:
             candidate["site"] = arguments.site
     elif bound is not None or arguments.replacement_symbol is not None or \
             arguments.site is not None:
-        print("trace: a candidate binding requires a candidate mode", file=sys.stderr)
-        return 2
+        return _cli_refusal(arguments.mode,
+                            "a candidate binding requires a candidate mode")
     try:
         observation = observe(
             binding, arguments.function, arguments.rva,
