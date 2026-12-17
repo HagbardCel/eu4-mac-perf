@@ -16,6 +16,7 @@ import signal
 import struct
 import subprocess
 import sys
+import threading
 from pathlib import Path
 import time
 import unittest
@@ -592,7 +593,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             debuggee_state: str | None = None, count: int = 1,
             prepared_association: Path | None = None,
             registers: list[str] | None = None, memory: list[dict] | None = None,
-            settings_change=None, cancel_during_run: bool = False):
+            settings_change=None, cancel_during_run: bool = False,
+            cleanup_cancel: bool = False):
     """Run the real acquisition producer and return the admitted reference.
 
     Only the external OS boundary is simulated: the LLDB subprocess and the
@@ -628,8 +630,15 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
                  "symbol": (replacement or (METAL_REPLACEMENT if mode == "metal-live"
                                             else REPLACEMENT))}
 
+    real_process_run = trace.original_process.process.run
+
     def spawn(command, **options):
         if Path(command[0]).name != "lldb":
+            if cleanup_cancel and Path(command[0]).name == "ps":
+                threading.Timer(0.05, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
+                real_process_run(["/bin/sleep", "0.2"], timeout=options["timeout"],
+                                 handle_sigterm=options.get("handle_sigterm", True))
+                return subprocess.CompletedProcess(command, 0, "S\n", "")
             return subprocess.CompletedProcess(command, 1, "", "")
         spec = json.loads(Path(options["env"]["EU4_TRACE_SPEC"]).read_text())
         if "metal" in spec:
@@ -651,6 +660,8 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
             document = simulated_observation(
                 spec, effect_offset=effect_offset, entry_padding=entry_padding,
                 null_return=null_return, omit_object=omit_object, pid=dead.pid)
+            if cleanup_cancel:
+                document["killed"] = False
             if debuggee_state is not None:
                 document["debuggee_state"] = debuggee_state
             Path(spec["out"]).write_text(json.dumps(document))
@@ -1265,13 +1276,6 @@ class ProducerVerifierTests(unittest.TestCase):
                     os.kill(os.getpid(), signal.SIGTERM)
                     return real_run(command, **options)
 
-                @contextlib.contextmanager
-                def spawn_patch():
-                    with mock.patch.object(
-                            trace.original_process.process, "run",
-                            side_effect=cancel_before_spawn):
-                        yield
-
                 with contextlib.ExitStack() as stack:
                     stack.enter_context(mock.patch.object(
                         trace.live_session, "prepare_windowed_settings",
@@ -1284,8 +1288,20 @@ class ProducerVerifierTests(unittest.TestCase):
                                                 "cancelled before launch"):
                         produce(self, mode="gl-live" if case == "candidate" else "gl",
                                 evidence=self.evidence(),
-                                patch=spawn_patch() if case == "spawn" else None)
+                                patch=(mock.patch.object(
+                                    trace.original_process.process, "run",
+                                    side_effect=cancel_before_spawn)
+                                       if case == "spawn" else None))
                 self.assertEqual(seen["path"].read_bytes(), support.SETTINGS_ORIGINAL)
+
+    def test_sigterm_during_cleanup_query_preserves_outer_cancellation(self):
+        evidence = self.evidence()
+        result = produce(self, mode="gl", evidence=evidence, cleanup_cancel=True)
+        root = Path(result["acquisition"])
+        restoration = json.loads((root / "display-restoration.json").read_text())
+        self.assertTrue(restoration["restored"])
+        self.assertTrue(restoration["cancelled"])
+        self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
 
     def test_sigterm_during_restoration_settles_and_is_visible(self):
         evidence = self.evidence()

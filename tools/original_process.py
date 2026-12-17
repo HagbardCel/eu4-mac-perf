@@ -27,7 +27,7 @@ class LaunchError(RuntimeError):
     """The original-process launch or its identity prerequisites failed."""
 
 
-def _library_uuid(path: Path) -> str | None:
+def _library_uuid(path: Path, *, handle_sigterm: bool = True) -> str | None:
     """The Mach-O UUID of one supplied library for the executing x86-64 slice.
 
     A universal artifact has one UUID per slice; the executing identity is the
@@ -35,7 +35,8 @@ def _library_uuid(path: Path) -> str | None:
     only when it reports a single UUID.
     """
     try:
-        completed = process.run(["dwarfdump", "--uuid", str(path)], timeout=10)
+        completed = process.run(["dwarfdump", "--uuid", str(path)], timeout=10,
+                                handle_sigterm=handle_sigterm)
     except (OSError, TimeoutError):
         return None
     if completed.returncode != 0:
@@ -56,7 +57,7 @@ def _library_uuid(path: Path) -> str | None:
 def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
             display_name: str, display_id: str, window_size: str, margin: str,
             display_origin: str, display_size: str,
-            window_probe: Path | None) -> dict:
+            window_probe: Path | None, handle_sigterm: bool = True) -> dict:
     """Admit the identities and build the shared launch request."""
     exe = Path(exe).expanduser().resolve()
     if not exe.is_file():
@@ -67,8 +68,8 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
         raise LaunchError("executable identity does not match the pinned target")
     if not placement.is_file() or not isolate.is_file():
         raise LaunchError("display isolation libraries are absent")
-    placement_uuid = _library_uuid(placement)
-    isolate_uuid = _library_uuid(isolate)
+    placement_uuid = _library_uuid(placement, handle_sigterm=handle_sigterm)
+    isolate_uuid = _library_uuid(isolate, handle_sigterm=handle_sigterm)
     if not placement_uuid or not isolate_uuid:
         raise LaunchError("display library UUIDs are unavailable")
     if window_probe is not None:
@@ -107,10 +108,11 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
     }
 
 
-def _process_state(pid: int) -> str | None:
+def _process_state(pid: int, *, handle_sigterm: bool = True) -> str | None:
     """The simple process state of an acquired pid, or None when unobservable."""
     try:
-        completed = process.run(["ps", "-o", "stat=", "-p", str(pid)], timeout=2)
+        completed = process.run(["ps", "-o", "stat=", "-p", str(pid)], timeout=2,
+                                handle_sigterm=handle_sigterm)
     except (OSError, TimeoutError):
         return None
     if completed.returncode == 1:
@@ -121,9 +123,9 @@ def _process_state(pid: int) -> str | None:
     return state or None
 
 
-def _alive(pid: int) -> bool | None:
+def _alive(pid: int, *, handle_sigterm: bool = True) -> bool | None:
     """Whether the acquired pid is running; None when the state is unavailable."""
-    state = _process_state(pid)
+    state = _process_state(pid, handle_sigterm=handle_sigterm)
     if state is None:
         return None
     if not state:
@@ -131,7 +133,8 @@ def _alive(pid: int) -> bool | None:
     return not state.startswith("Z")
 
 
-def _stop_game(pid: int | None, *, owner_exited: bool, deadline: float) -> dict:
+def _stop_game(pid: int | None, *, owner_exited: bool, deadline: float,
+               handle_sigterm: bool = True) -> dict:
     """The one termination owner: the debugger, or bounded emergency cleanup.
 
     A completed debugger has already killed the debuggee; the owner is not
@@ -150,7 +153,7 @@ def _stop_game(pid: int | None, *, owner_exited: bool, deadline: float) -> dict:
         # The owning debugger killed the debuggee as it exited; do not signal again.
         record["terminated"] = True
         return record
-    alive = _alive(pid)
+    alive = _alive(pid, handle_sigterm=handle_sigterm)
     if alive is None:
         record["reason"] = "the acquired process state is unavailable"
         return record
@@ -168,7 +171,7 @@ def _stop_game(pid: int | None, *, owner_exited: bool, deadline: float) -> dict:
     for forced in (False, True):
         stop = min(time.monotonic() + TERMINATION_GRACE, deadline)
         while time.monotonic() < stop:
-            alive = _alive(pid)
+            alive = _alive(pid, handle_sigterm=handle_sigterm)
             if alive is None:
                 record["reason"] = "the acquired process state became unavailable"
                 return record
@@ -933,7 +936,8 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
         try:
             cleanup = _stop_game(
                 None if conflict is not None else pid,
-                owner_exited=owner_exited, deadline=deadline)
+                owner_exited=owner_exited, deadline=deadline,
+                handle_sigterm=cancelled is None)
         except BaseException as error:
             cleanup_error = str(error)
             cleanup = {"started": pid is not None, "identity_known": False,

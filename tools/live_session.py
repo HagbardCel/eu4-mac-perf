@@ -495,47 +495,37 @@ def restore_settings(record: dict) -> dict:
                 "sha256": sha256_bytes(original)}
     original_values = _graphics_values(original.decode("utf-8", errors="surrogateescape"))
     if current is None:
-        _atomic_write(path, original)
-        actual = path.read_bytes()
-        return {"restored": actual == original,
-                "reason": "restored" if actual == original else "restore_unverified",
-                "path": str(path), "sha256": sha256_bytes(actual)}
-    try:
-        current_values = _graphics_values(current.decode("utf-8", errors="surrogateescape"))
-    except (SessionError, UnicodeError):
-        current_values = None
-    if current_values is None:
-        return {"restored": False, "conflict": True, "path": str(path),
-                "backup": str(backup), "expected_sha256": record.get("prepared_sha256"),
-                "current_sha256": sha256_bytes(current),
-                "original_sha256": sha256_bytes(original)}
-    if current_values == original_values:
-        return {"restored": True, "reason": "controlled_fields_already_original",
-                "preserved_unrelated_changes": current != original, "path": str(path),
-                "sha256": sha256_bytes(current), "original_sha256": sha256_bytes(original)}
-    if current_values == _windowed():
-        if sha256_bytes(current) == record.get("prepared_sha256"):
-            _atomic_write(path, original)
-            actual = path.read_bytes()
-            return {"restored": actual == original,
-                    "reason": "restored" if actual == original else "restore_unverified",
-                    "preserved_unrelated_changes": False, "path": str(path),
-                    "sha256": sha256_bytes(actual)}
-        expected = _set_graphics_fields(
-            current.decode("utf-8", errors="surrogateescape"),
-            original_values).encode("utf-8", errors="surrogateescape")
-        _atomic_write(path, expected)
-        actual = path.read_bytes()
-        verified = actual == expected
-        return {"restored": verified,
-                "reason": "controlled_fields_restored" if verified else "restore_unverified",
-                "preserved_unrelated_changes": actual != original, "path": str(path),
-                "sha256": sha256_bytes(actual), "original_sha256": sha256_bytes(original)}
-    return {"restored": False, "conflict": True, "path": str(path), "backup": str(backup),
-            "expected_sha256": record.get("prepared_sha256"),
-            "current_sha256": sha256_bytes(current),
+        expected = original
+    else:
+        try:
+            current_values = _graphics_values(
+                current.decode("utf-8", errors="surrogateescape"))
+        except (SessionError, UnicodeError):
+            current_values = None
+        if current_values == original_values:
+            return {"restored": True, "reason": "controlled_fields_already_original",
+                    "preserved_unrelated_changes": current != original,
+                    "path": str(path), "sha256": sha256_bytes(current),
+                    "original_sha256": sha256_bytes(original)}
+        if current_values != _windowed():
+            return {"restored": False, "conflict": True, "path": str(path),
+                    "backup": str(backup),
+                    "expected_sha256": record.get("prepared_sha256"),
+                    "current_sha256": sha256_bytes(current),
+                    "original_sha256": sha256_bytes(original)}
+        expected = original if sha256_bytes(current) == record.get(
+            "prepared_sha256") else _set_graphics_fields(
+                current.decode("utf-8", errors="surrogateescape"),
+                original_values).encode("utf-8", errors="surrogateescape")
+    _atomic_write(path, expected)
+    actual = path.read_bytes()
+    verified = actual == expected
+    return {"restored": verified,
+            "reason": ("restored" if expected == original else "controlled_fields_restored")
+                      if verified else "restore_unverified",
+            "preserved_unrelated_changes": expected != original and actual != original,
+            "path": str(path), "sha256": sha256_bytes(actual),
             "original_sha256": sha256_bytes(original)}
-
 
 def _snapshot_alternate(path: Path, run_dir: Path | str) -> dict:
     """Retain the alternate GOG settings bytes or prior absence before launch."""
@@ -601,7 +591,8 @@ def bounded(binding: dict, *, root: Path, terminated, cancelled=lambda: False,
             window_size=f"{DEFAULT_WINDOW[0]}x{DEFAULT_WINDOW[1]}",
             margin=str(DEFAULT_MARGIN),
             display_origin=f"{int(screen.origin_x)},{int(screen.origin_y)}",
-            display_size=f"{QUALIFIED_DISPLAY[0]}x{QUALIFIED_DISPLAY[1]}")
+            display_size=f"{QUALIFIED_DISPLAY[0]}x{QUALIFIED_DISPLAY[1]}",
+            handle_sigterm=False)
         if any(launch_request["display"][f"{key}_sha256"] != binding["files"][role][1]
                for key, role in (("placement_library", "placement"),
                                  ("isolation_library", "isolate"),

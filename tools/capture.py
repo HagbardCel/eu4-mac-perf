@@ -592,11 +592,12 @@ def _restoration_problems(path: Path, directory: Path) -> list[str]:
         document = json.loads(admitted_output_file(path, directory).read_bytes())
     except (EvidenceError, OSError, ValueError, AttributeError):
         return ["display or settings restoration was not verified"]
+    problems = []
     if not live_session.restoration_ok(document):
-        return ["display or settings restoration was not verified"]
+        problems.append("display or settings restoration was not verified")
     if isinstance(document, dict) and document.get("cancelled") is True:
-        return [live_session.CANCELLED_OUTCOME]
-    return []
+        problems.append(live_session.CANCELLED_OUTCOME)
+    return problems
 
 
 def _capture_failure(acquisition: Path, mode: str | None, problems: list[str], *,

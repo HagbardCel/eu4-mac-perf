@@ -310,7 +310,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 source = Path(candidate["path"]).expanduser().resolve()
                 if not source.is_file():
                     raise TraceError("the candidate library is not a file")
-                uuid = original_process._library_uuid(source)
+                uuid = original_process._library_uuid(source, handle_sigterm=False)
                 if not uuid:
                     raise TraceError(
                         "the candidate artifact has no executable-architecture UUID")
@@ -1028,7 +1028,7 @@ def _admit_provenance(observation: dict, request: dict, root: Path,
         if (artifacts_root not in retained.parents
                 or sha256_file(retained) != candidate["sha256"]):
             raise TraceError("the retained candidate artifact is not the admitted snapshot")
-    if original_process._library_uuid(retained) != candidate.get("uuid"):
+    if original_process._library_uuid(retained, handle_sigterm=False) != candidate.get("uuid"):
         raise TraceError("the retained artifact is not the observed module")
 
 

@@ -53,9 +53,9 @@ def run(command, *, timeout: float, cwd=None, env=None,
                 stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 start_new_session=True, text=True, pass_fds=pass_fds) as child:
-            if on_spawn is not None:
-                on_spawn()
             try:
+                if on_spawn is not None:
+                    on_spawn()
                 first = stdin_text
                 while True:
                     if interrupted or (cancelled is not None and cancelled()):
