@@ -11,7 +11,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { confined } from './session.js'
 
 const ENVIRONMENT = new Set(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM',
-  'JAVA_HOME', 'GHIDRA_INSTALL', 'EU4_RESEARCH_CORPUS'])
+  'EU4_RESEARCH_CORPUS'])
 const OPERATIONS = ['resolve', 'search_text', 'function', 'decompile', 'callers',
   'callees']
 

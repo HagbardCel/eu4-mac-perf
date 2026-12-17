@@ -56,7 +56,7 @@ The detailed positive evidence and disagreement consequences are in
 [Autonomous migration](assessment/implementation/07-autonomous-migration.md#decide-what-the-observations-establish).
 
 Authentic observations of the running original executable remain the primary
-authority. Offline replay, emulation and static analysis support investigation
+authority. Offline replay, retained historical emulation evidence and static analysis support investigation
 and regression testing; they do not establish live equivalence on their own.
 A capability is claimed only within the tier that actually demonstrated it.
 Report exploratory reach, diagnostic findings, unavailable observations and

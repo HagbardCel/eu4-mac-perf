@@ -930,31 +930,46 @@ test('native persistence failure closes admission and preserves an earlier termi
   h.setNativeFlushFailure(null)
   assert.equal((await admit(2)).kind, 'reject')
 
-  for (const failure of [true, false]) {
-    const fresh = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
-    const freshFlow = flowFor(fresh)
-    assert.equal((await freshFlow.admit(1)).kind, 'enter')
-    if (failure) fresh.setNativeFlushFailure(new Error('native storage failed'))
-    freshFlow.end(1)
-    let release
-    fresh.setNativeFlushGate(new Promise(resolve => { release = resolve }))
-    const idle = fresh.handlers.get('agent/status')({ agent: freshFlow.agent, status: 'idle' })
-    await fresh.pluginFlush()
-    const next = fresh.handlers.get('agent/pre-step')({ agent: freshFlow.agent, turn: 2 },
-      async () => ({ kind: 'enter' }))
-    const state = await Promise.race([
-      next.then(result => result.kind, () => 'rejected'),
-      tick().then(() => 'pending')])
-    assert.equal(state, 'pending')
-    release()
-    await idle
-    assert.equal((await next).kind, failure ? 'reject' : 'enter')
-    if (failure) {
-      assert.equal(JSON.parse(fs.readFileSync(fresh.recordPath, 'utf8')).disposition, 'persistence-failed')
-      assert.ok(fs.existsSync(fresh.stopPath))
-      assert.equal(fresh.disarmed(), 1)
+  for (const failure of [true, false])
+    for (const external of [false, true]) {
+      const fresh = sessionHarness(t, { goal: { id: 'goal-1', revision: 1 } })
+      const freshFlow = flowFor(fresh)
+      assert.equal((await freshFlow.admit(1)).kind, 'enter')
+      if (failure) fresh.setNativeFlushFailure(new Error('native storage failed'))
+      freshFlow.end(1)
+      let release
+      fresh.setNativeFlushGate(new Promise(resolve => { release = resolve }))
+      const initiated = external
+        ? fresh.sessions.flush(freshFlow.agent.session).catch(() => {})
+        : fresh.handlers.get('agent/status')({ agent: freshFlow.agent, status: 'idle' })
+      await fresh.pluginFlush()
+      const next = fresh.handlers.get('agent/pre-step')({ agent: freshFlow.agent, turn: 2 },
+        async () => ({ kind: 'enter' }))
+      const state = await Promise.race([
+        next.then(result => result.kind, () => 'rejected'),
+        tick().then(() => 'pending')])
+      assert.equal(state, 'pending')
+      release()
+      await initiated
+      assert.equal((await next).kind, failure ? 'reject' : 'enter')
+      if (failure) {
+        assert.equal(JSON.parse(fs.readFileSync(fresh.recordPath, 'utf8')).disposition, 'persistence-failed')
+        assert.ok(fs.existsSync(fresh.stopPath))
+        assert.equal(fresh.disarmed(), 1)
+      }
     }
-  }
+
+  const unrelated = sessionHarness(t)
+  const unrelatedFlow = flowFor(unrelated)
+  const unrelatedSession = { id: 'unrelated', header: { cwd: unrelated.workspace } }
+  unrelated.setNativeFlushFailure(new Error('unrelated storage failed'))
+  await assert.rejects(unrelated.sessions.flush(unrelatedSession), /unrelated storage failed/)
+  unrelated.setNativeFlushFailure(null)
+  assert.equal((await unrelatedFlow.admit(1)).kind, 'enter')
+  unrelated.setNativeFlushFailure(new Error('unrelated storage failed'))
+  await assert.rejects(unrelated.sessions.flush(unrelatedSession), /unrelated storage failed/)
+  unrelated.setNativeFlushFailure(null)
+  assert.equal(await unrelated.api.open(), true)
 
   const external = sessionHarness(t)
   const externalFlow = flowFor(external)

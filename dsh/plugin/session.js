@@ -176,7 +176,7 @@ export function createSession(ctx, config) {
     writeFileSync(temporary, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
     renameSync(temporary, recordPath)
   }
-  let owner, claimant, admittedTurn, pending, writing, idleFlush, stopped = false, shutdown, round
+  let owner, claimant, admittedTurn, pending, writing, flushBarrier = Promise.resolve(), stopped = false, shutdown, round
   let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
     ? new Error('the EU4 session requires a bound initial commit and deadline') : undefined
@@ -287,19 +287,31 @@ export function createSession(ctx, config) {
     const sessions = ctx.sessions
     const nativeFlush = sessions.flush
     sessions.flush = session => {
-      const relevant = owner ? session === owner.session : session?.header?.cwd === workspace
-      let pending
-      try { pending = nativeFlush.call(sessions, session) } catch (error) {
+      const relevant = owner
+        ? session === owner.session
+        : Boolean(claimant && session === claimant.session)
+      let native
+      try { native = nativeFlush.call(sessions, session) } catch (error) {
         if (relevant) flushFailure(error)
         throw error
       }
-      return Promise.resolve(pending).catch(error => {
+      const observed = Promise.resolve(native).catch(error => {
         if (relevant) flushFailure(error)
         throw error
       })
+      if (relevant) flushBarrier = Promise.allSettled([flushBarrier, observed]).then(() => {})
+      return observed
     }
     return () => { sessions.flush = nativeFlush }
   })
+
+  async function awaitFlushes() {
+    while (true) {
+      const barrier = flushBarrier
+      await barrier
+      if (barrier === flushBarrier) return
+    }
+  }
 
   async function qualificationTarget() {
     if (failure) throw failure
@@ -352,7 +364,7 @@ export function createSession(ctx, config) {
   })
   ctx.on('agent/status', ({ agent, status }) => {
     if (status === 'idle' && owns(agent) && pending !== undefined)
-      return (idleFlush = ctx.sessions.flush(agent.session).catch(flushFailure))
+      return ctx.sessions.flush(agent.session).catch(flushFailure)
   })
   ctx.on('agent/pre-step', async ({ agent, turn, messages }, next) => {
     const closed = () => failure || (expired() && !wrapupStep(agent, turn, messages))
@@ -362,8 +374,11 @@ export function createSession(ctx, config) {
     if (!owner) claimant = agent
     try {
       try {
-        if (idleFlush) await idleFlush
-        if (pending !== undefined) await ctx.sessions.flush(agent.session)
+        await awaitFlushes()
+        if (pending !== undefined) {
+          await ctx.sessions.flush(agent.session)
+          await awaitFlushes()
+        }
       } catch (error) {
         flushFailure(error); return { kind: 'reject' }
       }

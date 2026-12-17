@@ -17,7 +17,7 @@ Performance optimization must preserve established correctness.
 ### Authority hierarchy
 
 1. Authentic observations of the running original EU4 executable are the primary empirical authority.
-2. Static reverse engineering and Ghidra emulation are supplementary research mechanisms; they inform hypotheses but are not the primary validation mechanism.
+2. Static reverse engineering and retained historical emulation evidence are supplementary research mechanisms; they inform hypotheses but are not the primary validation mechanism.
 3. Reconstructed OpenGL is authoritative only within its demonstrated and independently qualified scope.
 4. Metal must reproduce applicable original and reconstructed semantics.
 5. Synthetic fixtures protect invariants but do not establish original EU4 behaviour.
@@ -257,7 +257,7 @@ No maintained runtime or mandatory qualification may require the historical chec
 
 Prefer established libraries, operating-system facilities, compilers and development tools.
 
-Use the existing Apple OpenGL and Metal APIs, Ghidra, LLDB, standard Python libraries, numerical libraries, native build systems, test frameworks and Git where appropriate.
+Use the existing Apple OpenGL and Metal APIs, LLDB, standard Python libraries, numerical libraries, native build systems, test frameworks and Git where appropriate.
 
 Do not implement project-specific substitutes for capabilities that these tools already provide.
 
@@ -335,7 +335,7 @@ Never weaken scientific correctness for implementation convenience or LOC reduct
 Keep the following evidence tiers distinct:
 
 - Static analysis.
-- Emulated original execution.
+- Retained historical emulated-original evidence.
 - Authentic original EU4 execution.
 - Synthetic fixtures.
 - Candidate execution.
@@ -442,7 +442,7 @@ The agent independently selects experiments, investigates original behavior, det
 
 Use existing tools and native DSH continuation. Do not build a parallel agent framework, scheduler, supervisor, goal controller or general orchestration system. Expose the same Python operations through the CLI and native DSH tool definitions; do not maintain separate implementations. Adopting repository policy does not change running bindings or activate permissions in an existing session; new authority takes effect only through a separately approved launch or tool revision.
 
-Routine static reverse engineering uses the canonical retrieval-first `eu4_research` / `tools.research` interface over the indexed read-only corpus (`resolve`, `search_text`, `function`, `decompile`, `callers`, `callees`); it requires neither Java nor Ghidra. Ghidra remains only for bounded emulation and exceptional new analysis, and static results are hypotheses rather than native behavioral evidence.
+Routine static reverse engineering uses the canonical retrieval-first `eu4_research` / `tools.research` interface over the indexed read-only corpus (`resolve`, `search_text`, `function`, `decompile`, `callers`, `callees`); it requires neither Java nor Ghidra. Retained historical emulated-original evidence and the external Ghidra project remain preserved provenance; maintained tooling does not invoke Ghidra, and static results are hypotheses rather than native behavioral evidence.
 
 Use Git for meaningful checkpoints and recovery. Preserve the distinction between an ordinary candidate checkpoint and an independently qualified checkpoint. Preserve cancellation and practical worker cleanup; do not claim lifecycle guarantees that have not been demonstrated.
 
@@ -464,7 +464,7 @@ Use live execution consciously, purposefully and proportionately.
 
 Before a live experiment, identify the scientific question, relevant execution configuration, intended observation and a reasonable stopping condition. This is an ordinary agent decision, not an operator approval request or a mandatory planning document.
 
-Prefer the existing cheapest scientifically adequate operation. Reuse retained observations, static analysis, emulation, offline replay and focused tests where they answer the question without another live launch. Use authentic live execution whenever the question depends on original runtime behavior, actual replacement dispatch, resource lifetime, ordered execution, exclusive Metal continuation or consequential output equivalence. Do not substitute offline or synthetic results for required authentic observations merely to reduce execution time.
+Prefer the existing cheapest scientifically adequate operation. Reuse retained observations, static analysis, retained historical emulation evidence, offline replay and focused tests where they answer the question without another live launch. Use authentic live execution whenever the question depends on original runtime behavior, actual replacement dispatch, resource lifetime, ordered execution, exclusive Metal continuation or consequential output equivalence. Do not substitute offline or synthetic results for required authentic observations merely to reduce execution time.
 
 Where practical, acquire related observations during one execution, reuse established setup and avoid redundant restarts. Do not force unrelated observations into one run when doing so would weaken scientific correspondence or complicate interpretation. Avoid repeating a failed experiment unchanged unless repetition is necessary to investigate nondeterminism, reproducibility or an operational failure.
 

@@ -218,8 +218,8 @@ Direct disposable diagnostic outputs belong under ignored `.build/diagnostics/`
 or `.build/experiments/`; durable acquisitions stay under the evidence root.
 
 `eu4_research` is the canonical retrieval-first static research interface. It
-reads the retained indexed EU4 corpus only; routine research needs neither
-`JAVA_HOME` nor `GHIDRA_INSTALL`, and never launches Ghidra, copies the corpus,
+reads the retained indexed EU4 corpus only; it does not use `JAVA_HOME` or
+`GHIDRA_INSTALL`, and never launches Ghidra, copies the corpus,
 rebuilds the index or writes the database. The corpus directory is
 `EU4_RESEARCH_CORPUS` when set (an absolute retained export directory holding
 `index.sqlite` and `provenance.json`), otherwise
