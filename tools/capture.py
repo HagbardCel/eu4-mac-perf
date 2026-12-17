@@ -1451,6 +1451,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             launch_request = session["launch_request"]
             with live_session.settings(session, cancelled=cancelled, receipt_root=raw):
                 session["launch_state"] = "uncertain"
+                launch = None
                 try:
                     if is_metal:
                         launch = original_process.run_metal_live(
@@ -1466,8 +1467,12 @@ def _acquire(directory: Path, operator: dict) -> dict:
                                        if is_gl_live else None),
                             duration=live_session.budget(deadline, limit)[0],
                             lease_fds=session["lease_fds"], cancelled=cancelled)
+                except original_process.PrelaunchRefusal:
+                    session["launch_state"] = "not_started"
+                    raise
                 finally:
-                    session["launch_state"] = original_process.direct_launch_state(launch)
+                    if launch is not None:
+                        session["launch_state"] = original_process.direct_launch_state(launch)
     except (CaptureError, EvidenceError, OSError) as error:
         failure = error
     except (live_session.SessionError, original_process.LaunchError,

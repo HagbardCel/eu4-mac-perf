@@ -27,6 +27,10 @@ class LaunchError(RuntimeError):
     """The original-process launch or its identity prerequisites failed."""
 
 
+class PrelaunchRefusal(LaunchError):
+    """A direct owner refused before any child process could be created."""
+
+
 def _library_uuid(path: Path, *, handle_sigterm: bool = True,
                   cancelled=None, deadline: float | None = None) -> str | None:
     """The Mach-O UUID of one supplied library for the executing x86-64 slice.
@@ -466,38 +470,41 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
                    on_incomplete=None, finalize, native_exit: bool = False,
                    candidate: Path | None = None) -> dict:
     """Shared direct-launch monitor/cleanup lifecycle for GL capture & Metal live."""
-    deadline = time.monotonic() + duration
-    executable = executable.resolve()
-    library = library.resolve()
-    candidate = candidate.resolve() if candidate is not None else None
-    display = request["display"]
-    environment = request.get("environment")
-    if (not lease_fds or not 1 <= duration <= 120
-            or not isinstance(environment, dict)
-            or environment.get("EU4_DISPLAY_MODE") != "background"):
-        raise LaunchError(f"{protocol} requires the bounded background display session")
-    _verify_identities(request, prepared, executable, library, display, protocol, candidate)
-    command = _display_command(display)
-    env = dict(os.environ)
-    env.update(environment)
-    if prepared.get("mode") == "gl-live":
-        from tools import candidate as artifacts
-        env.update(artifacts.gl_live_environment(
-            prepared["executable"]["sha256"], prepared.get("site")))
-    libraries = [library] + ([candidate] if candidate is not None else [])
-    env["DYLD_INSERT_LIBRARIES"] += ":" + ":".join(str(path) for path in libraries)
-    env[env_var[0]] = env_var[1]
-    receipt = dict(prepared, display=display, window_probes=[], isolated=False,
-                   loaded=False, stopping_reason="not_started", **receipt_extra)
-    complete = lambda placed: complete_fn(receipt, placed)
-    stopping = False
+    try:
+        deadline = time.monotonic() + duration
+        executable = executable.resolve()
+        library = library.resolve()
+        candidate = candidate.resolve() if candidate is not None else None
+        display = request["display"]
+        environment = request.get("environment")
+        if (not lease_fds or not 1 <= duration <= 120
+                or not isinstance(environment, dict)
+                or environment.get("EU4_DISPLAY_MODE") != "background"):
+            raise LaunchError(f"{protocol} requires the bounded background display session")
+        _verify_identities(request, prepared, executable, library, display, protocol, candidate)
+        command = _display_command(display)
+        env = dict(os.environ)
+        env.update(environment)
+        if prepared.get("mode") == "gl-live":
+            from tools import candidate as artifacts
+            env.update(artifacts.gl_live_environment(
+                prepared["executable"]["sha256"], prepared.get("site")))
+        libraries = [library] + ([candidate] if candidate is not None else [])
+        env["DYLD_INSERT_LIBRARIES"] += ":" + ":".join(str(path) for path in libraries)
+        env[env_var[0]] = env_var[1]
+        receipt = dict(prepared, display=display, window_probes=[], isolated=False,
+                       loaded=False, stopping_reason="not_started", **receipt_extra)
+        complete = lambda placed: complete_fn(receipt, placed)
+        stopping = False
 
-    def cancel(_signum, _frame):
-        nonlocal stopping
-        stopping = True
+        def cancel(_signum, _frame):
+            nonlocal stopping
+            stopping = True
 
-    previous = signal.signal(signal.SIGTERM, cancel) if cancelled is None else None
-    stopped = cancelled if cancelled is not None else lambda: stopping
+        previous = signal.signal(signal.SIGTERM, cancel) if cancelled is None else None
+        stopped = cancelled if cancelled is not None else lambda: stopping
+    except Exception as error:
+        raise PrelaunchRefusal(str(error)) from error
     game = None
     failure, done = None, False
     try:
@@ -534,16 +541,19 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
                 candidate: Path | None = None, duration: float,
                 lease_fds: tuple[int, ...], cancelled=None) -> dict:
     """Run one prepared rendering acquisition inside an operator-held display lease."""
-    directory = Path(directory).resolve(strict=True)
-    admit_output(directory / "launch-receipt.json")
-    blobs = directory / "blobs"
-    if {member.name for member in directory.iterdir()} != {"request.json", "blobs"} or \
-            blobs.is_symlink() or not blobs.is_dir() or any(blobs.iterdir()):
-        raise LaunchError("capture requires a fresh prepared request directory")
-    request_bytes = admitted_output_file(directory / "request.json", directory).read_bytes()
-    prepared = json.loads(request_bytes)
-    if not isinstance(prepared, dict):
-        raise LaunchError("capture request is not an object")
+    try:
+        directory = Path(directory).resolve(strict=True)
+        admit_output(directory / "launch-receipt.json")
+        blobs = directory / "blobs"
+        if {member.name for member in directory.iterdir()} != {"request.json", "blobs"} or \
+                blobs.is_symlink() or not blobs.is_dir() or any(blobs.iterdir()):
+            raise LaunchError("capture requires a fresh prepared request directory")
+        request_bytes = admitted_output_file(directory / "request.json", directory).read_bytes()
+        prepared = json.loads(request_bytes)
+        if not isinstance(prepared, dict):
+            raise LaunchError("capture request is not an object")
+    except Exception as error:
+        raise PrelaunchRefusal(str(error)) from error
     observation = directory / "observation.json"
 
     def complete(receipt: dict, placed: bool) -> bool:
@@ -807,31 +817,34 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
                    cancelled=None) -> dict:
     """Run one bounded exclusive-Metal live session (`mode == 'metal-live'`),
     retaining request, native config, report, and launch receipt."""
-    directory = Path(directory).resolve(strict=True)
-    admit_output(directory / "launch-receipt.json")
-    existing = {m.name for m in directory.iterdir()}
-    if not existing.issubset({"request.json"}):
-        raise LaunchError("metal live requires a fresh output directory")
-    environment = request.get("environment")
-    if (not lease_fds or not 1 <= duration <= 120
-            or not isinstance(environment, dict)
-            or environment.get("EU4_DISPLAY_MODE") != "background"):
-        raise LaunchError("metal live requires the bounded background display session")
-    req_path = directory / "request.json"
-    if req_path.is_file():
-        request_bytes = admitted_output_file(req_path, directory).read_bytes()
-    else:
-        request_bytes = (json.dumps(prepared, indent=2, sort_keys=True) + "\n").encode("utf-8")
-        with req_path.open("xb") as file:
-            file.write(request_bytes)
-    req_sha = sha256_bytes(request_bytes)
-    report_path = directory / "milestone-report.json"
-    config = _metal_live_config(report_path, prepared)
-    config_bytes = (json.dumps(config, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    config_path = directory / "metal-live-config.json"
-    with config_path.open("xb") as file:
-        file.write(config_bytes)
-    config_sha = sha256_bytes(config_bytes)
+    try:
+        directory = Path(directory).resolve(strict=True)
+        admit_output(directory / "launch-receipt.json")
+        existing = {m.name for m in directory.iterdir()}
+        if not existing.issubset({"request.json"}):
+            raise LaunchError("metal live requires a fresh output directory")
+        environment = request.get("environment")
+        if (not lease_fds or not 1 <= duration <= 120
+                or not isinstance(environment, dict)
+                or environment.get("EU4_DISPLAY_MODE") != "background"):
+            raise LaunchError("metal live requires the bounded background display session")
+        req_path = directory / "request.json"
+        if req_path.is_file():
+            request_bytes = admitted_output_file(req_path, directory).read_bytes()
+        else:
+            request_bytes = (json.dumps(prepared, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            with req_path.open("xb") as file:
+                file.write(request_bytes)
+        req_sha = sha256_bytes(request_bytes)
+        report_path = directory / "milestone-report.json"
+        config = _metal_live_config(report_path, prepared)
+        config_bytes = (json.dumps(config, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        config_path = directory / "metal-live-config.json"
+        with config_path.open("xb") as file:
+            file.write(config_bytes)
+        config_sha = sha256_bytes(config_bytes)
+    except Exception as error:
+        raise PrelaunchRefusal(str(error)) from error
 
     def complete(receipt: dict, _placed: bool) -> bool:
         native = read_metal_report(report_path, receipt.get("pid"), prepared, config_sha)

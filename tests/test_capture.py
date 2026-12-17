@@ -1149,6 +1149,27 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                                       restoration["alternate"]["reason"]),
                                      ("termination unestablished",) * 2)
 
+    def test_direct_pre_launch_refusal_restores_settings(self):
+        fixture = self.fixture(gl_live=True)
+        observed = {}
+
+        def refuse(*_args, **_kwargs):
+            observed["primary"] = fixture.primary.read_bytes()
+            observed["alternate"] = fixture.alternate.read_bytes()
+            popen = mock.patch.object(original_process.subprocess, "Popen",
+                                      side_effect=AssertionError("process launched"))
+            popen.start()
+            self.addCleanup(popen.stop)
+            raise original_process.LaunchError("executable identity changed")
+
+        with mock.patch.object(original_process, "_verify_identities", side_effect=refuse), \
+                self.patched(fixture):
+            with self.assertRaisesRegex(capture.CaptureError, "executable identity changed"):
+                capture._acquire(fixture.request_dir, fixture.operator)
+        self.assertNotEqual(observed["primary"], support.SETTINGS_ORIGINAL)
+        self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
+        self.assertEqual(fixture.alternate.read_bytes(), observed["alternate"])
+
     def test_gl_live_capture_activation_and_failed_verification(self):
         for gl_live in (True, False):
             with self.subTest(gl_live=gl_live):
