@@ -493,8 +493,11 @@ class TraceRequestTests(unittest.TestCase):
                   mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
                   mock.patch.object(trace.original_process.process, "run",
                                     side_effect=AssertionError("no launch may start"))):
-                with self.subTest(case=name), self.assertRaisesRegex(trace.TraceError, message):
-                    self.observe(operator)
+                with self.subTest(case=name):
+                    refused = self.observe(operator)
+                    self.assertFalse(refused["ok"])
+                    self.assertTrue(refused["operational"]["settled"])
+                    self.assertIn(message, " ".join(refused["operational"]["problems"]))
             self.assertEqual(list((evidence / "research").iterdir()), [])
 
         def no_display(_mocks, display, _lease):
@@ -514,9 +517,12 @@ class TraceRequestTests(unittest.TestCase):
                "display probe failed")
         with mock.patch.object(trace.artifacts, "retained_root",
                                side_effect=trace.artifacts.Refused("retained root refused")):
-            with self.assertRaisesRegex(trace.TraceError, "retained root refused"):
-                trace.observe(self.envelope()[2], "f", "0x15ec36a", registers=["rdi"],
-                              memory=[{"name": "x", "source": "rdi", "offset": 0, "size": 1}])
+            refused = trace.observe(self.envelope()[2], "f", "0x15ec36a", registers=["rdi"],
+                                    memory=[{"name": "x", "source": "rdi", "offset": 0, "size": 1}])
+            self.assertFalse(refused["ok"])
+            self.assertTrue(refused["operational"]["settled"])
+            self.assertIn("retained root refused",
+                          " ".join(refused["operational"]["problems"]))
 
 
 DESCRIPTOR = support.DEPTH_DESCRIPTOR
@@ -838,6 +844,19 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertIn("window placement checks did not all hold",
                       " ".join(reopened["operational"]["problems"]))
 
+    def test_settlement_requires_verified_lifecycle_and_restoration_receipts(self):
+        for relative in ("native/lifecycle.json", "display-restoration.json"):
+            with self.subTest(receipt=relative):
+                evidence = self.evidence()
+                result = produce(self, mode="gl", evidence=evidence)
+                root = Path(result["acquisition"])
+                self.assertTrue(_cold_report(evidence, root)["operational"]["settled"])
+                path = root / relative
+                path.write_text(path.read_text() + "\n")
+                reopened = _cold_report(evidence, root)
+                self.assertFalse(reopened["operational"]["ok"], reopened)
+                self.assertFalse(reopened["operational"]["settled"], reopened)
+
     def test_observation_without_an_invocation_remains_operational(self):
         evidence = self.evidence()
         result = produce(self, mode="gl", evidence=evidence)
@@ -894,10 +913,12 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_candidate_observation_scope_is_explicit_not_milestone_bound(self):
         evidence = self.evidence()
-        with self.assertRaisesRegex(trace.TraceError, "metal candidate"):
-            produce(self, mode="metal-live", evidence=evidence, role="gl")
-        with self.assertRaisesRegex(trace.TraceError, "gl candidate"):
-            produce(self, mode="gl-live", evidence=evidence, role="metal")
+        for label, options in (("metal candidate", {"mode": "metal-live", "role": "gl"}),
+                               ("gl candidate", {"mode": "gl-live", "role": "metal"})):
+            refused = produce(self, evidence=evidence, **options)
+            self.assertFalse(refused["ok"])
+            self.assertTrue(refused["operational"]["settled"])
+            self.assertIn(label, " ".join(refused["operational"]["problems"]))
         original = produce(self, mode="gl", evidence=evidence,
                            function="_GfxCreateDepthStencilState", rva="0x15e9d61")
         candidate = produce(
@@ -907,12 +928,13 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(candidate["status"], "observed")
         self.assertEqual(compare_acquisitions(original, candidate, evidence)["disposition"], "exact")
         evidence = self.evidence()
-        with self.assertRaisesRegex(trace.TraceError, "replacement export name"):
-            produce(self, mode="metal-live", evidence=evidence,
-                    replacement="bad symbol")
-        with self.assertRaisesRegex(trace.TraceError, "replacement export name"):
-            produce(self, mode="gl-live", evidence=evidence,
-                    replacement="bad symbol")
+        for mode in ("metal-live", "gl-live"):
+            refused = produce(self, mode=mode, evidence=evidence,
+                              replacement="bad symbol")
+            self.assertFalse(refused["ok"])
+            self.assertTrue(refused["operational"]["settled"])
+            self.assertIn("replacement export name",
+                          " ".join(refused["operational"]["problems"]))
 
     def test_metal_cold_admission_enforces_scope_and_request_shape(self):
         cases = (
@@ -1248,18 +1270,24 @@ class ProducerVerifierTests(unittest.TestCase):
             with self.subTest(case=name):
                 evidence, researched, association, before = prepared()
                 mutate(association)
-                with self.assertRaisesRegex(trace.TraceError, "association|prepared"):
-                    produce(self, mode="metal-live", evidence=evidence,
-                            prepared_association=association)
+                refused = produce(self, mode="metal-live", evidence=evidence,
+                                  prepared_association=association)
+                self.assertFalse(refused["ok"])
+                self.assertTrue(refused["operational"]["settled"])
+                problem = " ".join(refused["operational"]["problems"])
+                self.assertTrue("association" in problem or "prepared" in problem)
                 self.assertEqual(set(researched.iterdir()), before)
         for error in (trace.capture.CaptureError("association refused"), OSError("read failed")):
             with self.subTest(error=type(error).__name__):
                 evidence, researched, association, before = prepared()
                 with mock.patch.object(trace.capture, "prepared_association",
                                        side_effect=error):
-                    with self.assertRaisesRegex(trace.TraceError, str(error)):
-                        produce(self, mode="metal-live", evidence=evidence,
-                                prepared_association=association)
+                    refused = produce(self, mode="metal-live", evidence=evidence,
+                                      prepared_association=association)
+                    self.assertFalse(refused["ok"])
+                    self.assertTrue(refused["operational"]["settled"])
+                    self.assertIn(str(error),
+                                  " ".join(refused["operational"]["problems"]))
                 self.assertEqual(set(researched.iterdir()), before)
 
         evidence = self.evidence()
@@ -1281,8 +1309,11 @@ class ProducerVerifierTests(unittest.TestCase):
         for edit in (None, change):
             with self.subTest(changed=edit is not None):
                 with support.settings_readback_failure(edit) as failed:
-                    with self.assertRaisesRegex(trace.TraceError, "readback failed"):
-                        produce(self, mode="gl", evidence=self.evidence())
+                    refused = produce(self, mode="gl", evidence=self.evidence())
+                self.assertFalse(refused["ok"])
+                self.assertTrue(refused["operational"]["settled"])
+                self.assertIn("readback failed",
+                              " ".join(refused["operational"]["problems"]))
                 restored = failed["path"].read_bytes()
                 self.assertIn(b"fullScreen=yes", restored)
                 if edit is None:
@@ -1365,20 +1396,22 @@ class ProducerVerifierTests(unittest.TestCase):
                         stack.enter_context(mock.patch.object(
                             trace.artifacts, "snapshot",
                             side_effect=support.cancel_on_return(real_snapshot)))
-                    with self.assertRaisesRegex(
-                            trace.TraceError,
-                            "LLDB spawn failed" if case == "spawn_failure"
-                            else "cancelled before launch"):
-                        produce(self, mode="gl-live" if case == "candidate" else "gl",
-                                evidence=self.evidence(),
-                                patch=(mock.patch.object(
-                                    trace.original_process.process, "run",
-                                    side_effect=cancel_before_spawn)
-                                       if case == "spawn" else
-                                       mock.patch.object(
-                                           trace.original_process.process, "run",
-                                           side_effect=OSError("LLDB spawn failed"))
-                                       if case == "spawn_failure" else None))
+                    refused = produce(
+                        self, mode="gl-live" if case == "candidate" else "gl",
+                        evidence=self.evidence(),
+                        patch=(mock.patch.object(
+                            trace.original_process.process, "run",
+                            side_effect=cancel_before_spawn)
+                               if case == "spawn" else
+                               mock.patch.object(
+                                   trace.original_process.process, "run",
+                                   side_effect=OSError("LLDB spawn failed"))
+                               if case == "spawn_failure" else None))
+                self.assertFalse(refused["ok"])
+                self.assertTrue(refused["operational"]["settled"])
+                self.assertIn("LLDB spawn failed" if case == "spawn_failure"
+                              else "cancelled before launch",
+                              " ".join(refused["operational"]["problems"]))
                 if case == "candidate":
                     self.assertIsNone(seen["path"])
                 else:
@@ -1443,9 +1476,11 @@ class ProducerVerifierTests(unittest.TestCase):
                                   side_effect=AssertionError("display probed")), \
                 mock.patch.object(trace.original_process, "prepare",
                                   side_effect=AssertionError("request prepared")):
-            with self.assertRaisesRegex(trace.TraceError, "closed"):
-                produce(self, mode="gl", evidence=evidence,
-                        operator_patch={"deadline": time.time() + 5})
+            refused = produce(self, mode="gl", evidence=evidence,
+                              operator_patch={"deadline": time.time() + 5})
+        self.assertFalse(refused["ok"])
+        self.assertTrue(refused["operational"]["settled"])
+        self.assertIn("closed", " ".join(refused["operational"]["problems"]))
         self.assertEqual(list(researched.iterdir()), [])
 
     def test_failed_execution_with_cleanup_is_structured(self):
@@ -1558,12 +1593,15 @@ class ProducerVerifierTests(unittest.TestCase):
         evidence = self.evidence()
         researched = evidence / "research"
         researched.mkdir(parents=True, exist_ok=True)
-        with self.assertRaises(trace.TraceError):
-            produce(
-                self, mode="gl-live", evidence=evidence,
-                patch=mock.patch.object(
-                    trace.artifacts, "verify_dependencies",
-                    side_effect=trace.artifacts.Refused("unadmitted dependency")))
+        refused = produce(
+            self, mode="gl-live", evidence=evidence,
+            patch=mock.patch.object(
+                trace.artifacts, "verify_dependencies",
+                side_effect=trace.artifacts.Refused("unadmitted dependency")))
+        self.assertFalse(refused["ok"])
+        self.assertTrue(refused["operational"]["settled"])
+        self.assertIn("unadmitted dependency",
+                      " ".join(refused["operational"]["problems"]))
         self.assertEqual(list(researched.iterdir()), [])
 
     def test_post_launch_failure_preserves_the_acquisition(self):

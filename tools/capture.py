@@ -464,10 +464,9 @@ def _verify(directory: Path | str, *, current: bool = False
                         f"the retained drawable witness is malformed: {error}")
         restoration_path = directory / "display-restoration.json"
         if require_launch or restoration_path.is_file():
-            restoration_problems = _restoration_problems(
-                restoration_path, directory)
             restoration_seen = True
-            restoration_ok = not restoration_problems
+            restoration_ok, restoration_problems = _restoration_state(
+                restoration_path, directory)
             operational.extend(restoration_problems)
     if isinstance(launch, dict):
         state = original_process.direct_launch_state(launch)
@@ -605,17 +604,18 @@ def _digest_binding(launch: dict | None, key: str, actual: str | None,
         problems.append(f"the retained {label} does not match its launch receipt")
 
 
-def _restoration_problems(path: Path, directory: Path) -> list[str]:
+def _restoration_state(path: Path, directory: Path) -> tuple[bool, list[str]]:
     try:
         document = json.loads(admitted_output_file(path, directory).read_bytes())
     except (EvidenceError, OSError, ValueError, AttributeError):
-        return ["display or settings restoration was not verified"]
+        return False, ["display or settings restoration was not verified"]
     problems = []
-    if not live_session.restoration_ok(document):
+    restored = live_session.restoration_ok(document)
+    if not restored:
         problems.append("display or settings restoration was not verified")
     if isinstance(document, dict) and document.get("cancelled") is True:
         problems.append(live_session.CANCELLED_OUTCOME)
-    return problems
+    return restored, problems
 
 
 def _capture_failure(acquisition: Path, mode: str | None, problems: list[str], *,
@@ -673,9 +673,8 @@ def _verify_metal(directory: Path, request: dict, retained: str,
         launch, launch_error = _launch_document(directory / "launch-receipt.json", directory)
         if launch_error:
             raise ValueError(launch_error)
-        restoration_problems = _restoration_problems(
+        restoration_ok, restoration_problems = _restoration_state(
             directory / "display-restoration.json", directory)
-        restoration_ok = not restoration_problems
         operational.extend(restoration_problems)
         report_file = directory / "milestone-report.json"
         if report_file.exists():
@@ -1368,15 +1367,19 @@ def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
 def _acquire(directory: Path, operator: dict) -> dict:
     from tools import original_process
 
-    deadline, limit = operator["deadline"], min(120, operator["limit"])
-    paths = {key: Path(pair[0]) for key, pair in operator["files"].items()}
-    request = admitted_output_file(directory / "request.json", directory).read_bytes()
     try:
-        prepared = json.loads(request)
-    except ValueError as error:
-        raise CaptureError(f"capture request is not valid JSON: {error}") from error
-    if not isinstance(prepared, dict):
-        raise CaptureError("capture request is not an object")
+        deadline, limit = operator["deadline"], min(120, operator["limit"])
+        paths = {key: Path(pair[0]) for key, pair in operator["files"].items()}
+        request = admitted_output_file(directory / "request.json", directory).read_bytes()
+        try:
+            prepared = json.loads(request)
+        except ValueError as error:
+            raise CaptureError(f"capture request is not valid JSON: {error}") from error
+        if not isinstance(prepared, dict):
+            raise CaptureError("capture request is not an object")
+    except (CaptureError, EvidenceError, OSError, ValueError, TypeError, KeyError) as error:
+        return _capture_failure(directory, None, [str(error)], outcome="not_started",
+                                settled=True)
     mode = prepared.get("mode")
     is_metal = mode == "metal-live"
     is_gl_live = mode == "gl-live"
@@ -1389,10 +1392,10 @@ def _acquire(directory: Path, operator: dict) -> dict:
     cancelled, restore_signal = live_session.watch_sigterm()
     root = None
     raw = None
-    session = {}
+    session = {"launch_state": "not_started", "restored": False,
+               "settings_owned": False}
     launch = None
     failure = None
-    prelaunch_refusal = False
     try:
         if live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session deadline closed before artifact preparation")
@@ -1495,7 +1498,6 @@ def _acquire(directory: Path, operator: dict) -> dict:
                             lease_fds=session["lease_fds"], cancelled=cancelled)
                 except original_process.PrelaunchRefusal:
                     session["launch_state"] = "not_started"
-                    prelaunch_refusal = True
                     raise
                 finally:
                     if launch is not None:
@@ -1510,13 +1512,17 @@ def _acquire(directory: Path, operator: dict) -> dict:
     if failure is not None:
         preserve, outcome, uncertain = live_session.failure_settlement(session)
         settled = live_session.session_settled(session)
-        if root is not None and (preserve or (prelaunch_refusal and settled)):
+        if preserve or settled:
             problems = [str(failure)]
             if uncertain:
                 problems.append("display or settings restoration was not verified")
-            acquisition = raw if raw is not None and raw.is_dir() else root
-            return _capture_failure(acquisition, mode, problems, outcome=outcome,
-                                    settled=settled)
+            acquisition = raw if raw is not None and raw.is_dir() else (
+                root if root is not None else directory)
+            result = _capture_failure(acquisition, mode, problems, outcome=outcome,
+                                      settled=settled)
+            if root is not None and settled and not preserve:
+                shutil.rmtree(root, ignore_errors=True)
+            return result
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise failure

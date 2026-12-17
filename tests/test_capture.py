@@ -723,8 +723,10 @@ class CaptureTests(unittest.TestCase):
               mock.patch.object(original_process.subprocess, "Popen") as spawn):
             for bad, refusal in ((dict(operator, deadline=0), "deadline"),
                                  (dict(operator, files=dict(operator["files"], library=exe)), "operator binding")):
-                with self.assertRaisesRegex(capture.CaptureError, refusal):
-                    capture._acquire(directory, bad)
+                refused = capture._acquire(directory, bad)
+                self.assertFalse(refused["ok"])
+                self.assertTrue(refused["operational"]["settled"])
+                self.assertIn(refusal, " ".join(all_problems(refused)))
             mocks.lease.acquire.assert_not_called()
             for phase in ("preparation", "handoff", "restore_failure"):
                 with self.subTest(phase=phase):
@@ -736,8 +738,11 @@ class CaptureTests(unittest.TestCase):
                         lambda *_args: os.kill(os.getpid(), signal.SIGTERM)) if phase == "preparation" else None
                     with mock.patch.object(artifacts, "evidence_root", return_value=owned):
                         if phase == "preparation":
-                            with self.assertRaisesRegex(capture.CaptureError, "closed before settings"):
-                                capture._acquire(directory, operator)
+                            result = capture._acquire(directory, operator)
+                            self.assertFalse(result["ok"])
+                            self.assertTrue(result["operational"]["settled"])
+                            self.assertIn("closed before settings",
+                                          " ".join(all_problems(result)))
                             self.assertEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
                             continue
                         if phase == "restore_failure":
@@ -747,6 +752,8 @@ class CaptureTests(unittest.TestCase):
                         else:
                             result = capture._acquire(directory, operator)
                     self.assertIn("capture cancelled", " ".join(all_problems(result)))
+                    self.assertEqual(result["operational"]["settled"],
+                                     phase == "handoff")
                     raw = Path(result["acquisition"])
                     launch = json.loads((raw / "launch-receipt.json").read_bytes())
                     restored = json.loads((raw / "display-restoration.json").read_bytes())
@@ -987,20 +994,27 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 (lambda op, f: op["candidateGl"].update(path=str(f.observer)),
                  "authorized GL candidate")):
             fixture = self.fixture(gl_live=True)
-            with self.assertRaisesRegex(capture.CaptureError, message):
-                self.run_acquire(fixture, mutate_operator=lambda op: mutate(op, fixture))
+            refused, _ = self.run_acquire(
+                fixture, mutate_operator=lambda op: mutate(op, fixture))
+            self.assertFalse(refused["ok"])
+            self.assertTrue(refused["operational"]["settled"])
+            self.assertIn(message, " ".join(all_problems(refused)))
         fixture = self.fixture(gl_live=True)
-        with self.assertRaisesRegex(capture.CaptureError, "does not match the submitted"):
-            self.run_acquire(fixture, mutate_request=lambda directory: (
-                directory / "request.json").write_text(json.dumps(
-                    {**json.loads((directory / "request.json").read_text()),
-                     "library": {"path": str(fixture.candidate), "sha256": "0" * 64}})))
+        refused, _ = self.run_acquire(fixture, mutate_request=lambda directory: (
+            directory / "request.json").write_text(json.dumps(
+                {**json.loads((directory / "request.json").read_text()),
+                 "library": {"path": str(fixture.candidate), "sha256": "0" * 64}})))
+        self.assertFalse(refused["ok"])
+        self.assertTrue(refused["operational"]["settled"])
+        self.assertIn("does not match the submitted", " ".join(all_problems(refused)))
         fixture = self.fixture(gl_live=True)
         with mock.patch.object(artifacts, "retained_root",
                                side_effect=artifacts.Refused("retained root refused")), \
                 self.patched(fixture):
-            with self.assertRaisesRegex(capture.CaptureError, "retained root refused"):
-                capture._acquire(fixture.request_dir, fixture.operator)
+            refused = capture._acquire(fixture.request_dir, fixture.operator)
+            self.assertFalse(refused["ok"])
+            self.assertTrue(refused["operational"]["settled"])
+            self.assertIn("retained root refused", " ".join(all_problems(refused)))
         request = json.loads((fixture.request_dir / "request.json").read_text())
         with mock.patch.object(capture, "_verify",
                                return_value=({"ok": True}, request, b"")), \
@@ -1103,13 +1117,15 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                             side_effect=OSError("restore unavailable")))
                         result = capture._acquire(fixture.request_dir, fixture.operator)
                     else:
-                        with self.assertRaisesRegex(OSError, "readback failed"):
-                            capture._acquire(fixture.request_dir, fixture.operator)
+                        result = capture._acquire(fixture.request_dir, fixture.operator)
                 self.assertTrue(failed["path"])
                 if not restore_failure:
-                    self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
+                    self.assertFalse(result["ok"])
+                    self.assertTrue(result["operational"]["settled"])
+                    self.assertIn("readback failed", " ".join(all_problems(result)))
                     continue
                 self.assertFalse(result["ok"])
+                self.assertFalse(result["operational"]["settled"])
                 acquisition = Path(result["acquisition"])
                 root = acquisition if (acquisition / "display").is_dir() else acquisition.parent
                 self.assertTrue((root / "display/settings.txt.original").is_file())
@@ -1179,6 +1195,19 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     self.assertEqual((restoration["primary"]["reason"],
                                       restoration["alternate"]["reason"]),
                                      ("termination unestablished",) * 2)
+
+    def test_ordinary_prelaunch_validation_refusal_is_settled(self):
+        fixture = self.fixture(gl_live=True)
+        request_path = fixture.request_dir / "request.json"
+        request = json.loads(request_path.read_text())
+        request["mode"] = "unsupported"
+        request_path.write_text(json.dumps(request) + "\n")
+        with self.patched(fixture, popen=AssertionError("process launched")):
+            result = capture._acquire(fixture.request_dir, fixture.operator)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["operational"]["settled"])
+        self.assertIn("mode is not supported", " ".join(all_problems(result)))
+        self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
 
     def test_direct_cleanup_mutation_is_refused_on_fresh_and_reopened_verify(self):
         fixture = self.fixture(gl_live=True)

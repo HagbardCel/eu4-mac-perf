@@ -264,35 +264,41 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             invocation: int = 1, count: int = 1,
             prepared_association: Path | None = None) -> dict:
     """Run one operator-enveloped authentic launch and retain one observation."""
-    exe = Path(binding["files"]["exe"][0])
-    workspace = binding.get("workspace")
-    if not workspace:
-        raise TraceError("the operator envelope names no candidate workspace boundary")
-    if mode not in MODES:
-        raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
-    if prepared_association is not None and mode != "metal-live":
-        raise TraceError("--prepared-association applies only to Metal execution")
-    if mode == "gl":
-        if candidate is not None:
-            raise TraceError("an original observation carries no candidate binding")
-    else:
-        if candidate is None:
-            raise TraceError(f"{mode} requires exactly one operator-bound candidate output")
-        if candidate.get("role") != CANDIDATE_ROLES[mode]:
-            raise TraceError(f"{mode} requires the operator-bound {CANDIDATE_ROLES[mode]} candidate")
-    _validate_selectors(function, rva, list(registers or []), list(memory or []),
-                        invocation, count)
-    if mode != "gl":
-        shape = {"mode": mode, "function": function, "rva": rva,
-                 "replacement": {"symbol": candidate.get("symbol")}}
-        if candidate.get("site") is not None:
-            shape["site"] = candidate["site"]
-        if problems := _candidate_problems(shape, mode):
-            raise TraceError(", ".join(problems))
+    workspace = None
+    try:
+        exe = Path(binding["files"]["exe"][0])
+        workspace = binding.get("workspace")
+        if not workspace:
+            raise TraceError("the operator envelope names no candidate workspace boundary")
+        if mode not in MODES:
+            raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
+        if prepared_association is not None and mode != "metal-live":
+            raise TraceError("--prepared-association applies only to Metal execution")
+        if mode == "gl":
+            if candidate is not None:
+                raise TraceError("an original observation carries no candidate binding")
+        else:
+            if candidate is None:
+                raise TraceError(f"{mode} requires exactly one operator-bound candidate output")
+            if candidate.get("role") != CANDIDATE_ROLES[mode]:
+                raise TraceError(f"{mode} requires the operator-bound {CANDIDATE_ROLES[mode]} candidate")
+        _validate_selectors(function, rva, list(registers or []), list(memory or []),
+                            invocation, count)
+        if mode != "gl":
+            shape = {"mode": mode, "function": function, "rva": rva,
+                     "replacement": {"symbol": candidate.get("symbol")}}
+            if candidate.get("site") is not None:
+                shape["site"] = candidate["site"]
+            if problems := _candidate_problems(shape, mode):
+                raise TraceError(", ".join(problems))
+    except (TraceError, ValueError, TypeError, KeyError, OSError) as error:
+        return _failure_result(
+            Path(str(workspace or ".")), mode if isinstance(mode, str) else "gl",
+            None, [str(error)], outcome="not_started", settled=True)
     cancelled, restore_signal = live_session.watch_sigterm()
-    prelaunch_refusal = False
     effective, effective_bytes, run_error = None, None, None
-    session = {}
+    session = {"launch_state": "not_started", "restored": False,
+               "settings_owned": False}
     root = None
     try:
         root = artifacts.retained_root("dsh-trace-", workspace)
@@ -372,7 +378,6 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 except original_process.PrelaunchRefusal as error:
                     session["launch_state"] = "not_started"
                     run_error = error
-                    prelaunch_refusal = True
                     raise
                 except SystemExit as error:
                     run_error = error
@@ -401,19 +406,20 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             EvidenceError, OSError) as error:
         preserve, outcome, uncertain = live_session.failure_settlement(session)
         settled = live_session.session_settled(session)
-        if prelaunch_refusal and settled:
-            return _failure_result(root, mode, effective, [str(error)],
-                                   outcome="not_started", settled=True)
         attempted = session.get("launch_state", "not_started") != "not_started"
-        if preserve:
+        if preserve or settled:
             problems = [str(error)]
             if attempted and run_error is not None and \
                     str(run_error) not in problems:
                 problems.append(str(run_error))
             if uncertain:
                 problems.append("display or settings restoration was not verified")
-            return _failure_result(root, mode, effective, problems, outcome=outcome,
-                                   settled=settled)
+            base = root if root is not None else Path(str(workspace or "."))
+            result = _failure_result(base, mode, effective, problems, outcome=outcome,
+                                     settled=settled)
+            if root is not None and settled and not preserve:
+                shutil.rmtree(root, ignore_errors=True)
+            return result
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
         raise TraceError(str(error)) from None
@@ -704,10 +710,10 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         _, request, _ = _admitted_document(
             native / "request.json", directory, record, "request_sha256",
             required=True, integrity=integrity, scientific=scientific, label="request")
-        _, lifecycle, _ = _admitted_document(
+        _, lifecycle, lifecycle_digest = _admitted_document(
             native / "lifecycle.json", directory, record, "lifecycle_sha256",
             required=True, integrity=integrity, scientific=scientific, label="lifecycle")
-        _, restoration, _ = _admitted_document(
+        _, restoration, restoration_digest = _admitted_document(
             directory / "display-restoration.json", directory, record,
             "restoration_sha256", required=True, integrity=integrity,
             scientific=scientific, label="display-restoration.json")
@@ -807,7 +813,13 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
                 integrity.append("the acquisition did not establish display restoration")
             if restoration.get("cancelled") is True:
                 integrity.append(live_session.CANCELLED_OUTCOME)
-        settled = (isinstance(lifecycle, dict)
+        lifecycle_bound = (isinstance(lifecycle, dict)
+                           and lifecycle_digest is not None
+                           and lifecycle_digest == record.get("lifecycle_sha256"))
+        restoration_bound = (isinstance(restoration, dict)
+                             and restoration_digest is not None
+                             and restoration_digest == record.get("restoration_sha256"))
+        settled = (lifecycle_bound and restoration_bound
                    and lldb_launch_state(lifecycle) in ("terminated", "not_started")
                    and live_session.restoration_ok(restoration))
         admitted = None
@@ -1215,37 +1227,45 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _cli_refusal(mode: str, message: str, binding: object = None) -> int:
+    workspace = binding.get("workspace") if isinstance(binding, dict) else None
+    result = _failure_result(
+        Path(str(workspace or ".")), mode if isinstance(mode, str) else "gl",
+        None, [message], outcome="not_started", settled=True)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     if not arguments.observe_memory:
-        print("trace: at least one --observe-memory selector is required",
-              file=sys.stderr)
-        return 2
+        return _cli_refusal(arguments.mode,
+                            "at least one --observe-memory selector is required")
     try:
         binding = json.loads(arguments.operator)
     except ValueError as error:
-        print(f"trace: the operator envelope is not valid JSON: {error}",
-              file=sys.stderr)
-        return 2
+        return _cli_refusal(arguments.mode,
+                            f"the operator envelope is not valid JSON: {error}")
     if not isinstance(binding, dict):
-        print("trace: the operator envelope is not an object", file=sys.stderr)
-        return 2
+        return _cli_refusal(arguments.mode,
+                            "the operator envelope is not an object")
     bound = binding.get("candidate")
     candidate = None
     if arguments.mode in ("gl-live", "metal-live"):
         symbol = arguments.replacement_symbol
         if not isinstance(bound, dict) or not isinstance(symbol, str) or not symbol:
-            print(f"trace: {arguments.mode} requires the operator-bound candidate "
-                  "output and --replacement-symbol", file=sys.stderr)
-            return 2
+            return _cli_refusal(
+                arguments.mode,
+                f"{arguments.mode} requires the operator-bound candidate output and "
+                "--replacement-symbol", binding)
         candidate = {**bound, "symbol": symbol,
                      "role": binding.get("candidateRole")}
         if arguments.site is not None:
             candidate["site"] = arguments.site
     elif bound is not None or arguments.replacement_symbol is not None or \
             arguments.site is not None:
-        print("trace: a candidate binding requires a candidate mode", file=sys.stderr)
-        return 2
+        return _cli_refusal(arguments.mode,
+                            "a candidate binding requires a candidate mode", binding)
     try:
         observation = observe(
             binding, arguments.function, arguments.rva,

@@ -576,12 +576,21 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
 
   const scientific = await opened({ worker: result({ ok: false, status: 'failed',
     operational: { ok: false, settled: true }, scientific: { status: 'incomplete' } }) })
-  const scientificResult = await capture(scientific.h, scientific)
-  assert.deepEqual(scientificResult.operational, { ok: false, settled: true })
-  scientific.end(1)
-  await scientific.h.handlers.get('session/flush')(scientific.agent.session)
-  assert.notEqual(git(scientific.h.workspace, 'rev-parse', 'HEAD'), scientific.h.head)
-  assert.equal(git(scientific.h.workspace, 'status', '--porcelain'), '')
+  for (const failure of [
+    { ok: false, status: 'failed', operational: { ok: false, settled: true },
+      scientific: { status: 'incomplete' } },
+    { ok: false, status: 'failed', operational: { ok: false, settled: true },
+      scientific: { status: 'unestablished', problems: ['pre-launch validation refused'] } },
+  ]) {
+    const settledFailure = await opened({ worker: result(failure) })
+    const failureResult = await capture(settledFailure.h, settledFailure)
+    assert.deepEqual(failureResult.operational, { ok: false, settled: true })
+    settledFailure.end(1)
+    await settledFailure.h.handlers.get('session/flush')(settledFailure.agent.session)
+    assert.notEqual(git(settledFailure.h.workspace, 'rev-parse', 'HEAD'),
+      settledFailure.h.head)
+    assert.equal(git(settledFailure.h.workspace, 'status', '--porcelain'), '')
+  }
 
   for (const [name, value, outcome] of [
     ['restoration failed', { ok: false, operational: { ok: false, settled: false } }],

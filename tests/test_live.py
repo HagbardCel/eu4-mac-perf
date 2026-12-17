@@ -33,6 +33,13 @@ _clean_report = support.clean_metal_report
 _restoration_doc = support.restoration_document
 
 
+def _refused(case, result, message):
+    case.assertFalse(result["ok"])
+    case.assertTrue(result["operational"]["settled"], result)
+    case.assertIn(message, " ".join(
+        result["operational"]["problems"] + result["scientific"]["problems"]))
+
+
 def _fake_metal_runner(prepared, _launch_request, raw, **_kwargs):
     """Write one identity-bound shutdown acquisition for mocked _acquire controls."""
     config = original_process._metal_live_config(raw / "milestone-report.json", prepared)
@@ -320,12 +327,20 @@ class LiveMetalTests(unittest.TestCase):
                 json.dumps(dict(valid_receipt, config_sha256="0" * 64)))
             self.assertFalse(capture.verify(valid_out)["ok"])
 
-        _, _, receipt, _ = self._run_metal_mock(
+        cancelled_out, _, receipt, _ = self._run_metal_mock(
             "cancelled", _clean_report(status="initialized",
                                        boundary_kind=None, boundary_disposition=None,
                                        boundary=None, boundary_rva=None),
             cancelled=True)
         self.assertFalse(receipt["ok"])
+        restoration_path = cancelled_out / "display-restoration.json"
+        restoration = json.loads(restoration_path.read_text())
+        restoration["cancelled"] = True
+        restoration_path.write_text(json.dumps(restoration))
+        verdict = capture.verify(cancelled_out)
+        self.assertFalse(verdict["operational"]["ok"])
+        self.assertTrue(verdict["operational"]["settled"], verdict)
+        self.assertIn("cancelled", " ".join(verdict["operational"]["problems"]))
 
     def test_metal_live_preconditions_and_acquire_authorization(self):
         directory = support.scratch(self, prefix="metal-live-")
@@ -365,13 +380,13 @@ class LiveMetalTests(unittest.TestCase):
 
         (scratch / "research").mkdir()
         with _acquire_context(scratch, scratch, target_file, mocks) as runner:
-            with self.assertRaisesRegex(capture.CaptureError, "does not authorize metal-live"):
-                capture._acquire(req_dir, operator)
+            _refused(self, capture._acquire(req_dir, operator),
+                     "does not authorize metal-live")
             lease.__enter__.assert_not_called()
 
             operator["mode"] = "metal-live"
-            with self.assertRaisesRegex(capture.CaptureError, "does not authorize GL capture"):
-                capture._acquire(gl_dir, operator)
+            _refused(self, capture._acquire(gl_dir, operator),
+                     "does not authorize GL capture")
 
             association = scratch / "candidate/association"
             support.prepared_association(association, scratch / "research/association-observation",
@@ -384,8 +399,8 @@ class LiveMetalTests(unittest.TestCase):
             capture.prepare(external_request, executable=exe, library=lib, metal=True,
                             prepared_programs=scratch / "external-association")
 
-            with self.assertRaisesRegex(capture.CaptureError, "not authorized"):
-                capture._acquire(external_request, operator)
+            _refused(self, capture._acquire(external_request, operator),
+                     "not authorized")
             res = capture._acquire(req_dir, operator)
             prepared_result = capture._acquire(prepared_request, operator)
             raw = Path(res["acquisition"])
@@ -493,14 +508,13 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
 
             gl_request = scratch / "req-misclassified"
             capture.prepare(gl_request, executable=exe, library=output, mode=4)
-            with self.assertRaisesRegex(capture.CaptureError, "library"):
-                capture._acquire(gl_request, operator)
+            _refused(self, capture._acquire(gl_request, operator), "library")
             unknown = scratch / "req-unknown"
             unknown.mkdir()
             (unknown / "request.json").write_text(json.dumps(
                 {**request, "mode": "g"}, indent=2, sort_keys=True) + "\n")
-            with self.assertRaisesRegex(capture.CaptureError, "mode is not supported"):
-                capture._acquire(unknown, operator)
+            _refused(self, capture._acquire(unknown, operator),
+                     "mode is not supported")
 
             output.write_bytes(b"candidate-cancel")
             cancel_request = scratch / "req-cancel"
@@ -513,9 +527,8 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                 return real_copy(source, destination)
 
             with mock.patch.object(capture.shutil, "copyfile", side_effect=cancel_copy):
-                with self.assertRaisesRegex(capture.CaptureError,
-                                            "closed before preparation"):
-                    capture._acquire(cancel_request, operator)
+                _refused(self, capture._acquire(cancel_request, operator),
+                         "closed before preparation")
             self.assertEqual(primary.read_bytes(), before_settings)
             self.assertEqual(runner.call_count, 2)
 
@@ -536,16 +549,14 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             malformed = scratch / "req-array"
             malformed.mkdir()
             (malformed / "request.json").write_text("[]")
-            with self.assertRaisesRegex(capture.CaptureError, "not an object"):
-                capture._acquire(malformed, operator)
+            _refused(self, capture._acquire(malformed, operator), "not an object")
             output.write_bytes(b"candidate-copy-error")
             error_request = scratch / "req-copy-error"
             capture.prepare(error_request, executable=exe, library=output, metal=True)
             before = set((scratch / "research").iterdir())
             with mock.patch.object(capture.shutil, "copyfile",
                                    side_effect=OSError("copy failed")):
-                with self.assertRaises(OSError):
-                    capture._acquire(error_request, operator)
+                _refused(self, capture._acquire(error_request, operator), "copy failed")
             self.assertEqual(set((scratch / "research").iterdir()), before)
             self.assertEqual(runner.call_count, 2)
 
@@ -553,26 +564,28 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             stale = scratch / "req-stale"
             capture.prepare(stale, executable=exe, library=output, metal=True)
             output.write_bytes(b"candidate-e")
-            with self.assertRaisesRegex(capture.CaptureError, "does not match the submitted request"):
-                capture._acquire(stale, operator)
+            _refused(self, capture._acquire(stale, operator),
+                     "does not match the submitted request")
 
-            with self.assertRaisesRegex(capture.CaptureError, "does not authorize metal-live"):
-                capture._acquire(request_dir, dict(operator, modes=["gl"]))
+            _refused(self, capture._acquire(request_dir, dict(operator, modes=["gl"])),
+                     "does not authorize metal-live")
             self.assertTrue(capture.verify(raw_a, current=True)["ok"])
 
             output.unlink()
             outside = scratch / "outside.dylib"
             outside.write_bytes(b"outside")
             output.symlink_to(outside)
-            with self.assertRaisesRegex(capture.CaptureError, "not the authorized regular file"):
-                capture._acquire(submit("req-link", output, sha256_file(outside)), operator)
+            _refused(self, capture._acquire(
+                submit("req-link", output, sha256_file(outside)), operator),
+                "not the authorized regular file")
             output.unlink()
             output.mkdir()
-            with self.assertRaisesRegex(capture.CaptureError, "not the authorized regular file"):
-                capture._acquire(submit("req-directory", output, "0" * 64), operator)
+            _refused(self, capture._acquire(
+                submit("req-directory", output, "0" * 64), operator),
+                "not the authorized regular file")
             output.rmdir()
-            with self.assertRaisesRegex(capture.CaptureError, "unavailable"):
-                capture._acquire(submit("req-missing", output, "0" * 64), operator)
+            _refused(self, capture._acquire(
+                submit("req-missing", output, "0" * 64), operator), "unavailable")
             self.assertEqual(runner.call_count, 2)
 
             problems: list[str] = []
