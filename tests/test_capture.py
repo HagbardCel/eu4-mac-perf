@@ -1251,6 +1251,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             result = capture._acquire(fixture.request_dir, fixture.operator)
         self.assertFalse(result["ok"])
         self.assertTrue(result["operational"]["settled"])
+        self.assertIsNone(result["acquisition"])
         self.assertIn("executable identity changed",
                       " ".join(result["operational"]["problems"]))
         self.assertNotEqual(observed["primary"], support.SETTINGS_ORIGINAL)

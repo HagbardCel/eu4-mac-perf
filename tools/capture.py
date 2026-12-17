@@ -1517,7 +1517,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             problems = [str(failure)]
             if uncertain:
                 problems.append("display or settings restoration was not verified")
-            acquisition = (raw if raw is not None and raw.is_dir() else root
+            acquisition = ((raw if raw is not None and raw.is_dir() else root)
                            if preserve else None)
             result = _capture_failure(acquisition, mode, problems, outcome=outcome,
                                       settled=settled)
