@@ -20,11 +20,10 @@ import pwd
 import re
 import shutil
 import signal
-import subprocess
 import sys
 import time
 
-from tools import original_process
+from tools import original_process, process
 from tools.evidence import sha256_bytes
 
 DEFAULT_LEASE_DIR = Path("/tmp") / f"eu4-mac-perf-launch-lease-{os.getuid()}"
@@ -206,21 +205,26 @@ def acquire(executable: Path | str, *, check_manual: bool = True):
 # Qualified virtual display
 # ---------------------------------------------------------------------------
 
-def _run(command: list, timeout: float = 30) -> subprocess.CompletedProcess:
+def _run(command: list, timeout: float = 30, *, cancelled=None):
     try:
-        return subprocess.run([str(item) for item in command], capture_output=True,
-                              text=True, check=False, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        return process.run([str(item) for item in command], timeout=timeout,
+                           handle_sigterm=False, cancelled=cancelled)
+    except (OSError, TimeoutError) as exc:
         raise SessionError(f"display_probe_failed: {command[0]}: {exc}") from exc
+    except SystemExit as exc:
+        if cancelled is not None and cancelled():
+            raise SessionError(f"display_probe_cancelled: {command[0]}") from exc
+        raise
 
 
-def _identifier() -> int | None:
+def _identifier(*, cancelled=None) -> int | None:
     executable = shutil.which("betterdisplaycli")
     if not executable:
         raise SessionError(
             "betterdisplay_missing: betterdisplaycli is not installed; "
             "background EU4 mode needs BetterDisplay")
-    ran = _run([executable, "get", f"-name={DEFAULT_DISPLAY}", "-identifiers"])
+    ran = _run([executable, "get", f"-name={DEFAULT_DISPLAY}", "-identifiers"],
+               cancelled=cancelled)
     output = (ran.stdout or "").strip()
     error = (ran.stderr or "").strip()
     if ran.returncode != 0 or "Failed." in output or "Failed." in error:
@@ -246,8 +250,8 @@ def _number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _display(probe: Path, display_id: int) -> dict:
-    ran = _run([probe, "display", str(display_id)], 15)
+def _display(probe: Path, display_id: int, *, cancelled=None) -> dict:
+    ran = _run([probe, "display", str(display_id)], 15, cancelled=cancelled)
     if ran.returncode != 0:
         raise SessionError(
             f"probe_failed: display exited {ran.returncode}: "
@@ -269,11 +273,11 @@ def _display(probe: Path, display_id: int) -> dict:
     return record
 
 
-def find_display(probe: Path) -> dict | None:
-    display_id = _identifier()
+def find_display(probe: Path, *, cancelled=None) -> dict | None:
+    display_id = _identifier(cancelled=cancelled)
     if display_id is None:
         return None
-    record = _display(probe, display_id)
+    record = _display(probe, display_id, cancelled=cancelled)
     return record if record["valid"] else None
 
 
@@ -629,7 +633,7 @@ def bounded(binding: dict, *, root: Path, cancelled=lambda: False,
             raise SessionError(f"display probe identity unavailable: {error}") from error
         if probe_digest != binding["files"]["window_probe"][1]:
             raise SessionError("the display probe differs from the operator binding")
-        screen = find_display(paths["window_probe"])
+        screen = find_display(paths["window_probe"], cancelled=cancelled)
         if (not screen or screen["main"] or screen["hidpi"]
                 or screen["valid"] is not True
                 or (screen["width"], screen["height"], screen["pixel_width"],
