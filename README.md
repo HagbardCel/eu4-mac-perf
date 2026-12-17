@@ -156,6 +156,9 @@ bounds, status semantics and corpus provisioning are documented in the
 [native tool guide](dsh/README.md#scientific-tools). Adopted corpus identity,
 measured coverage, the checkpointed WAL prerequisite and limitations are in
 [docs/evidence.md](docs/evidence.md#static-reverse-engineering-corpus).
+`tools.emulate` and the supplementary function differential retain bounded
+Ghidra emulation; that is not part of routine retrieval.
+
 ## Native DSH session
 
 Continuous autonomous Metal migration runs through native DSH: provision once

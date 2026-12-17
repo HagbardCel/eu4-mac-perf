@@ -20,10 +20,9 @@ and a function-specific protocol in the shared trusted function host
 byte and the surrounding object bytes, and detects a wrong value, a canary
 change and a wrong pre-state. This is synthetic constructed-state candidate
 execution. A bounded Ghidra P-code emulation of the declared instruction
-window was previously available through `tools/emulate.py`; it reported five
+window is now also available through `tools/emulate.py`: it reports five
 executed instructions, boundary termination, the stored byte, unchanged
-canaries and preserved RAX/RBP. That historical emulated-original evidence is
-retained in the evidence root, while the tooling has been retired. It remains
+canaries and preserved RAX/RBP. That result is emulated-original evidence,
 distinct from native original execution and live observation, which remain
 unacquired.
 

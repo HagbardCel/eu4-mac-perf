@@ -11,7 +11,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { confined } from './session.js'
 
 const ENVIRONMENT = new Set(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM',
-  'EU4_RESEARCH_CORPUS'])
+  'JAVA_HOME', 'GHIDRA_INSTALL', 'EU4_RESEARCH_CORPUS'])
 const OPERATIONS = ['resolve', 'search_text', 'function', 'decompile', 'callers',
   'callees']
 
@@ -188,17 +188,36 @@ const DEFINITIONS = [
     },
   },
   {
+    name: 'eu4_emulate',
+    description: 'Run one bounded emulated-original function experiment through the pinned '
+      + 'Ghidra project. The request describes the instruction window, initial registers and '
+      + 'explicit memory regions; the result is emulated-original evidence, not native execution. '
+      + 'Write disposable results under .build/diagnostics/ or .build/experiments/.',
+    parameters: {
+      request: { type: 'string', required: true },
+      out: { type: 'string', required: true },
+      timeout: { type: 'number' },
+    },
+    module: 'tools.emulate',
+    argv: (args, config) => {
+      const argv = ['--request', candidate(args.request, 'request', config)]
+      if (args.out !== undefined) argv.push('--out', candidate(args.out, 'out', config))
+      return optional(argv, '--timeout', args.timeout)
+    },
+  },
+  {
     name: 'eu4_function_compare',
     description: 'Diagnostically compare one reconstructed candidate function against an admitted authentic '
-      + 'original-function observation. Runs from the candidate workspace so the candidate registry and '
+      + 'original-function observation, or against the emulated original when no observation '
+      + 'is supplied. Runs from the candidate workspace so the candidate registry and '
       + 'implementation are loaded; the evidence tier is explicit in the result. Write '
       + 'disposable results under .build/diagnostics/ or .build/experiments/.',
     parameters: {
       function: { type: 'string', required: true },
       experiment: { type: 'string', required: true },
-      observation: { type: 'string', required: true,
-        description: 'Retained trace acquisition under evidence:research/<id>, mode gl '
-          + '(for example evidence:dsh-trace-yx6oh_le).' },
+      observation: { type: 'string',
+        description: 'Retained authentic trace acquisition under evidence:research/<id>, '
+          + 'mode gl (for example evidence:dsh-trace-yx6oh_le); omit to use the emulated original.' },
       invocation: { type: 'integer' },
       host: { type: 'string' },
       out: { type: 'string', required: true },
@@ -207,8 +226,9 @@ const DEFINITIONS = [
     argv: (args, config) => {
       const argv = ['--function', required(args.function, 'function'),
         '--experiment', candidate(args.experiment, 'experiment', config),
-        '--out', candidate(args.out, 'out', config),
-        '--observation', retained(required(args.observation, 'observation'), 'observation', config)]
+        '--out', candidate(args.out, 'out', config)]
+      if (args.observation !== undefined)
+        argv.push('--observation', retained(args.observation, 'observation', config))
       if (args.host !== undefined) argv.push('--host', candidate(args.host, 'host', config))
       return optional(argv, '--invocation', args.invocation)
     },

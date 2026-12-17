@@ -390,14 +390,17 @@ The same resolved corpus protects output admission: query destinations inside
 it are refused, while ordinary fresh disposable output elsewhere remains
 permitted.
 
-### Retired Ghidra dependency
+### Remaining Ghidra dependency
 
-The supplementary emulated-original execution path has been retired with its
-Ghidra script, CLI, tool registration and dedicated tests. Retained
-emulated-original observations and the historical Ghidra project remain
-immutable evidence, not inputs to maintained tools. Static retrieval uses only
-the verified corpus described above, and the function differential requires an
-admitted authentic observation.
+Ghidra remains an external research dependency for the supplementary
+emulated-original function path only. `tools.research.emulate` runs the
+bounded emulation path of `tools/ghidra/EmulateFunction.java`; the function
+differential's exact scope check uses that script's function-body branch. Both
+open the pinned project recorded at
+`$EU4_EVIDENCE_ROOT/original/ghidra_project.json` with `-noanalysis -readOnly`
+and verify the imported program identity. They require `GHIDRA_INSTALL` and
+`JAVA_HOME`. Routine indexed retrieval never enters that path, and an
+unavailable project does not degrade or redirect static retrieval.
 
 ### Retrieval scope and limitations
 
