@@ -15,19 +15,10 @@ interruption, not completion of the mission.
 
 - **Integrated starting revision:** `a4e9a59c` (PR #370 and PR #371 integrated
   on `redevelopment`).
-- **Source policy and census:** role separation is anchored at `bd719b90`
-  (`B0 = 54,390` maintained LOC including tests). The review-corrected harness
-  PR measures `H = 56,109 LOC` (`ΔH = +1,719` from `B0`; total census `C = 56,109`
-  because it contains harness work only). The previously approved 54,448
-  total-equivalent ceiling corresponds to a +58 cumulative harness allowance;
-  this PR explicitly requires operator approval of a cumulative harness
-  allowance of at least **+1,719 LOC** (total-equivalent 56,109), rather than
-  compressing or deleting independent regression controls. Numerical source
-  budgets apply to harness development only; autonomous migration source growth
-  is a separate informational account under the role-separated policy in
-  [budget.md](budget.md#current-policy-role-separated-cumulative-source-budget-2026-12-18).
-  The launcher reports that policy without a migration LOC gate. The
-  architectural target remains **29,500 LOC**.
+- The [source policy](budget.md#current-policy-role-separated-cumulative-source-budget-2026-12-18)
+  accounts for harness development cumulatively from `bd719b90` (54,390 LOC
+  including tests). The launcher reports autonomous migration growth separately
+  as information. The architectural target remains **29,500 LOC**.
 - **Orientation:** the latest documented Metal continuation acquisition
   `dsh-metal-0rrns4rn` reached `_GfxSetPrimitiveType` at RVA `0x15ea76f`.
   See [the knowledge entry](knowledge/gfx/buffers/_GfxSetPrimitiveType.md),
@@ -47,16 +38,10 @@ PR corrects the policy, tooling and verification causes. Review corrections
 retained all restored independent tests and completed the role-separated
 accounting, identity, extensibility, inspection and termination requirements.
 
-- **Role-separated cumulative source budget:** the agreed baseline is
-  `bd719b90` (`B0 = 54,390`); harness work is `H_t = B0 + ΣΔH_i` and autonomous
-  migration is the separate informational account `M_t = ΣΔM_i`, with total
-  census `C_t = H_t + M_t` reported separately for architectural oversight.
-  Migration growth/deletion neither consumes nor creates harness capacity.
-  Historical allowance records are unchanged. This PR measures `ΔH = +1,719`
-  (`H = 56,109`) and reports the required cumulative harness allowance increase
-  to at least +1,719 explicitly for operator approval; no increase is
-  self-approved and no tests were compressed to fit. Against `bd719b90` the
-  maintained-source diff is +1,972 / −253 (net +1,719).
+- **Merge requires operator approval.** The corrected PR measures
+  `H = C = 56,021 LOC` (`ΔH = +1,631`, `ΔM = 0`). This exceeds the approved
+  harness allowance by **1,573 LOC**. The [budget reconciliation](budget.md)
+  accounts for the changes by responsibility.
 - **Ordinary O → G → M workflow:** standing instructions and active plans make
   O → G → M the default chronological order, permit exploratory M only for a
   recorded concrete scientific/architectural question, and keep the existing
@@ -83,17 +68,14 @@ accounting, identity, extensibility, inspection and termination requirements.
   plus DSH goal block/disarm controls), while genuine scientific identity
   mismatches remain refusals. Original admission and differential scope check
   the independently decisive entry RVA before name reconciliation, so an entry
-  mismatch never consults the corpus. Comparison admission uses the admitted
-  authentic original observation identity when available and declared
-  request-declaration identity when only candidates exist; declared matching
-  requires independent explicit signature support at the exact entry for each
-  signed spelling (including empty parameters and qualifiers), reuses one local
-  corpus resolution per comparison, and no request label supplies another's
-  signature evidence. The differential authentic path binds the observed
-  identity to both the declared original and selected adapter original at the
-  verified entry, and original PC/entry validation precedes corpus lookup.
-  `eu4_research resolve`
-  also reports recorded callsite interior containment (`match: interior`,
+  mismatch never consults the corpus. Direct and retained comparisons share
+  the same identity checks. They use the observed original symbol when
+  available and preserve word boundaries in names. Candidate-only comparisons
+  check each explicit signature, including empty parameters and qualifiers,
+  against a single corpus lookup at the exact entry. The authentic differential
+  checks the observed identity against both the declared function and the
+  selected adapter. Original PC and entry validation precede corpus lookup.
+  `eu4_research resolve` also reports recorded callsite containment (`match: interior`,
   requested and actual entry) without guessing from nearby entries or
   unreliable extents. Unit controls cover overload precedence, incompatible
   qualifiers and signature-less corpus records; the retained corpus was also
@@ -107,12 +89,12 @@ accounting, identity, extensibility, inspection and termination requirements.
   operator-bound workspace/directory/digest checks. Malformed/disallowed
   references are settled `request_error` refusals with no launch/acquisition;
   missing permitted resources, digest and snapshot failures remain operational.
-  Acquisition references follow the known raw capture or trace layout and reuse
-  the validated admission source; O/fixed runs have null candidate source, and
-  malformed/missing provenance is not reported. Capture/trace references include
-  submitted request and artifact admission paths for candidates. Evidence
-  remains bound to the observed artifact; ordinary reacquisition after
-  consequential source changes is documented rather than automated.
+  Acquisition references follow the verified mode and layout. GL captures
+  ignore stray Metal reports and Metal captures ignore stray GL observations.
+  Traces retain the native observation and use the Metal report path from
+  the effective request where applicable. Only verified candidate admissions
+  supply snapshot and source references. The source-to-build association
+  remains unverified. Consequential changes require fresh observations.
 - **Lean live extensibility demonstrated:** one bounded GL registration table
   and one `LIVE_CONTRACTS` table reuse shared provenance, identity, invocation
   and effect comparison helpers. `_GfxCreateBlendState` (`0x15e9d11`) was added
@@ -134,8 +116,9 @@ accounting, identity, extensibility, inspection and termination requirements.
   page with concise `function_observation` summaries derived from declared
   acquisition/request/lifecycle metadata; observation payload documents are not
   read. Symlinked research roots are refused, linked/escaping entries are not
-  enriched, malformed fields and contradictory mode/replacement declarations
-  are isolated without failing the page, and a valid neighbor survives.
+  enriched, and oversized or malformed metadata leaves the directory listing
+  intact. Pages that exceed the DSH output limit produce a correctable request
+  error before truncation.
   Verified on retained authentic acquisition `dsh-trace-dt6mc_u4` through the
   existing inventory interface; no second trace-summary API, cache or duplicate
   inspection subsystem was added.
@@ -163,15 +146,13 @@ accounting, identity, extensibility, inspection and termination requirements.
   not conclusively established as external, and no retry/suppression or code
   workaround was added. 20 quiet-host runs passed and the current x86-64
   `eu4-live-host` control passed 257 checks with 0 failures.
-- **Verification:** full Python discovery passes **247 tests** (220 retained
-  baseline methods plus 27 independent controls; the redundant combined host
-  method was deliberately retired) with 4 expected Ghidra/JDK skips; the Node
-  plugin suite passes **30 tests**. Focused review controls, authentic
-  blend-state O/G/M comparisons, retained depth/vertex comparisons, valid
-  short-name authentic observations, both architecture live-host controls and
-  O0/Release blend-caller assembly checks also pass. The maintained-source
-  census is **56,109 LOC** (`ΔH = +1,719` from `B0`, gross +1,972/−253); merge
-  requires the explicit operator allowance decision recorded above.
+- **Review verification.** Both arm64 and x86-64 builds succeeded. Full Python
+  discovery passed **249 tests** with Ghidra 12.2 and JDK 25 enabled, including
+  both native host controls and all four emulation tests. The DSH plugin suite
+  passed **30 tests**. Rechecking the retained blend and depth O/G, G/M and
+  O/M pairs and the vertex-buffer O/G pair gave seven scoped exact results.
+  The two retained short-name observations were admitted. These checks used
+  existing acquisitions and did not perform independent qualification.
 
 ## Corrective readiness pass and PR #372 review corrections (2026-12-18)
 

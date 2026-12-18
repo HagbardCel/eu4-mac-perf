@@ -981,6 +981,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             "source": {"head": "UNRELATED", "build_association": "verified"}}))
         (raw / "native/request.json").write_text("{}")
         (raw / "native/observation.json").write_text("{}")
+        (raw / "milestone-report.json").write_text("{}")
         fresh = capture.verify(raw)
         reopened = capture.verify(raw)
         admission = json.loads((raw.parent / "artifact-admission.json").read_text())
@@ -1009,6 +1010,13 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         problems = verify_problems(capture._verify_admission, raw, effective,
                                    sha256_bytes((raw / "request.json").read_bytes()))
         self.assertFalse(problems)
+        for invalid in ({"head": "UNRELATED"}, {"verified": True}):
+            with self.subTest(invalid=invalid):
+                record = {**admission, "source": {**admission["source"], **invalid}}
+                (raw.parent / "artifact-admission.json").write_text(json.dumps(record))
+                summary = capture.verify(raw)
+                self.assertIsNone(summary["source"])
+                self.assertIsNone(summary["references"]["artifact_admission"])
 
     def test_gl_live_capture_refuses_absent_or_conflicting_bindings(self):
         for mutate, message in (
@@ -1359,6 +1367,7 @@ class PreparedReferenceResolverTests(unittest.TestCase):
             "evidence:link", str(f.research / "link"),
             "evidence:to_workspace/programs",
             "evidence:", "evidence:/absolute", "evidence:../outside",
+            "~eu4_missing_account_99124/work", "evidence:bad\0path",
             "../outside", str(f.workspace / "x" / ".." / "programs"),
             str(f.protected), "evidence:../original/association",
         )

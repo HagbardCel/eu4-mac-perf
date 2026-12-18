@@ -116,6 +116,30 @@ class InventoryTests(unittest.TestCase):
         self.assertFalse(any(path.name == "observation.json" for path in reads))
         self.assertFalse(any(path.parent.parent.name == "b-trace" for path in reads))
 
+    def test_inventory_omits_unbounded_or_redirected_trace_metadata(self):
+        root = support.scratch(self, prefix="evidence-trace-bounds-")
+        directory = root / "research/trace"
+        write(directory / "acquisition.json", {"kind": "native-trace", "mode": "gl"})
+        native = directory / "native"
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
+            for size in (257, 512_000):
+                write(native / "request.json", {"function": "x" * size, "rva": "0x1"})
+                item = evidence.inventory()["research"]["entries"][0]
+                self.assertNotIn("function_observation", item)
+            write(native / "request.json", {"function": "other", "rva": "0x1"})
+            native.rename(directory / "other")
+            native.symlink_to("other", target_is_directory=True)
+            self.assertNotIn("function_observation", evidence.inventory()["research"]["entries"][0])
+
+    def test_oversized_inspection_page_is_a_correctable_request(self):
+        page = {"entries": [{"function": "\U0001F600" * 256}] * 200}
+        with mock.patch.object(evidence, "inventory", return_value={"research": page}), \
+                contextlib.redirect_stdout(io.StringIO()) as output, \
+                contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(evidence.main(["--limit", "200"]), 2)
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("smaller page", error.getvalue())
+
     def test_inventory_isolates_malformed_contradictory_and_linked_traces(self):
         root = support.scratch(self, prefix="evidence-isolated-traces-")
         for name, mode in (("a-valid", "gl-live"),):

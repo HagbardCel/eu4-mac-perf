@@ -20,6 +20,7 @@ PROTECTED_TREES = ("workloads", "import", "original")
 # import records, workloads and qualification references remain protected.
 DIAGNOSTIC_TREE = "research"
 DISCOVERY_LIMIT = 40
+TRACE_METADATA_BYTES = 64 * 1024
 
 
 class EvidenceError(RuntimeError):
@@ -107,44 +108,42 @@ def _verification(path: Path) -> dict:
 
 def _trace_summary(directory: Path) -> dict | None:
     """Concise retained trace metadata from declared acquisition metadata only."""
+    native = directory / "native"
+    if native.is_symlink() or not native.is_dir():
+        return None
+
+    def metadata(path: Path) -> dict:
+        with admitted_output_file(path, directory).open("rb") as stream:
+            data = stream.read(TRACE_METADATA_BYTES + 1)
+        if len(data) > TRACE_METADATA_BYTES or not isinstance(document := json.loads(data), dict):
+            raise EvidenceError("invalid or oversized trace metadata")
+        return document
+
     try:
-        record = json.loads(admitted_output_file(
-            directory / "acquisition.json", directory).read_bytes())
-        request = json.loads(admitted_output_file(
-            directory / "native/request.json", directory).read_bytes())
-        lifecycle_path = directory / "native/lifecycle.json"
-        lifecycle = (json.loads(admitted_output_file(
-            lifecycle_path, directory).read_bytes())
-            if lifecycle_path.is_file() else {})
-    except (EvidenceError, OSError, ValueError, TypeError):
+        record = metadata(directory / "acquisition.json")
+        mode = record.get("mode")
+        if record.get("kind") != "native-trace" or mode not in ("gl", "gl-live", "metal-live"):
+            return None
+        request = metadata(native / "request.json")
+        lifecycle = native / "lifecycle.json"
+        status = metadata(lifecycle).get("observation_status") if lifecycle.exists() else None
+    except (EvidenceError, OSError, ValueError, RecursionError):
         return None
-    if not (isinstance(record, dict) and record.get("kind") == "native-trace"
-            and isinstance(request, dict) and isinstance(lifecycle, dict)):
+    if request.get("mode", mode) != mode or (mode == "gl" and "replacement" in request):
         return None
-    mode = record.get("mode")
-    request_mode = request.get("mode")
-    if not isinstance(mode, str) or mode not in ("gl", "gl-live", "metal-live"):
+    replacement = request.get("replacement", {})
+    if not isinstance(replacement, dict):
         return None
-    if request_mode is not None and request_mode != mode:
+    function, rva, symbol = request.get("function"), request.get("rva"), replacement.get("symbol")
+    if (not isinstance(function, str) or not 1 <= len(function) <= 256
+            or not isinstance(rva, str) or not 1 <= len(rva) <= 14
+            or (symbol is not None and (not isinstance(symbol, str) or len(symbol) > 256))
+            or (status is not None and (not isinstance(status, str) or len(status) > 64))):
         return None
-    if mode == "gl" and "replacement" in request:
-        return None
-    tier = ("authentic-original" if mode == "gl" else "authentic-candidate")
-    replacement = request.get("replacement")
-    symbol = (replacement.get("symbol")
-              if isinstance(replacement, dict)
-              and isinstance(replacement.get("symbol"), str) else None)
-    function = request.get("function")
-    rva = request.get("rva")
-    status = lifecycle.get("observation_status")
     return {
-        "acquisition": str(directory),
-        "mode": mode,
-        "function": function if isinstance(function, str) else None,
-        "rva": rva if isinstance(rva, str) else None,
-        "replacement": symbol,
-        "status": status if isinstance(status, str) else None,
-        "evidence_tier": tier,
+        "acquisition": str(directory), "mode": mode, "function": function,
+        "rva": rva, "replacement": symbol, "status": status,
+        "evidence_tier": "authentic-original" if mode == "gl" else "authentic-candidate",
     }
 
 
@@ -217,22 +216,12 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
                   "directory" if entry.is_dir() else "file")}
         for entry in research_entries]
     research_page = page(diagnostics, limit, offset)
-    research_root = research.resolve() if research.is_dir() else None
     for item in research_page["entries"]:
-        if item["kind"] != "directory" or research_root is None:
+        if item["kind"] != "directory":
             continue
         directory = evidence / item["path"]
-        if directory.is_symlink() or not directory.is_dir():
-            continue
-        try:
-            resolved = directory.resolve(strict=True)
-        except OSError:
-            continue
-        if research_root not in resolved.parents:
-            continue
-        if (directory / "acquisition.json").is_file():
-            summary = _trace_summary(directory)
-            if summary is not None:
+        if not directory.is_symlink() and (directory / "acquisition.json").is_file():
+            if summary := _trace_summary(directory):
                 item["function_observation"] = summary
     collections = {
         name: (evidence / name).is_dir()
@@ -387,8 +376,12 @@ def main(argv: list[str] | None = None) -> int:
                 resource=arguments.resource, program=arguments.program,
                 limit=MAX_REFERENCES if arguments.limit is None else arguments.limit,
                 offset=arguments.offset)
-        print(json.dumps({**result, "diagnostic": True, "source": source},
-                         indent=2, sort_keys=True))
+        payload = json.dumps({**result, "diagnostic": True, "source": source},
+                             indent=2, sort_keys=True)
+        # ASCII JSON and the trailing newline must fit the DSH worker's stdout buffer.
+        if len(payload) >= 512_000:
+            raise ValueError("inspection exceeds the response limit, request a smaller page")
+        print(payload)
         return 0
     except (EvidenceError, ValueError, FileNotFoundError, IsADirectoryError,
             NotADirectoryError) as error:

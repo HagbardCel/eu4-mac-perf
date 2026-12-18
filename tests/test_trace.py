@@ -229,6 +229,9 @@ class TraceRequestTests(unittest.TestCase):
         self.assertFalse(trace.same_function_identity("Foo(int) const", "Foo(int)"))
         self.assertFalse(trace.same_function_identity("Foo(int) const", "Foo(int) volatile"))
         self.assertFalse(trace.same_function_identity("NS::Foo(int)", "Other::Foo(int)"))
+        self.assertTrue(trace.same_function_identity("NS :: Foo(int)", "NS::Foo(int)"))
+        self.assertFalse(trace.same_function_identity("Foo Bar", "FooBar"))
+        self.assertFalse(trace.same_function_identity("Foo(", "Foo("))
         self.assertFalse(trace.same_function_identity("__ZN3Foo3BarEv", "Foo::Bar()"))
         self.assertTrue(trace.same_function_identity(
             "Foo(int)", "Foo", rva="0x15ebc40"))
@@ -923,6 +926,8 @@ class ProducerVerifierTests(unittest.TestCase):
     def test_metal_configuration_and_report_controls(self):
         evidence, original, _ = self.produced()
         produced = produce(self, mode="metal-live", evidence=evidence)
+        self.assertEqual(produced["references"]["report"],
+                         str(Path(produced["acquisition"]) / "metal-report.json"))
         _rewrite_retained(Path(produced["acquisition"]), "metal-report.json",
                           "metal_report_sha256",
                           lambda report: report.update(status=["initialized"]))
@@ -1329,6 +1334,7 @@ class ProducerVerifierTests(unittest.TestCase):
         root = Path(produced["acquisition"])
         (root.parent / "artifact-admission.json").write_text(json.dumps({
             "source": {"head": "UNRELATED", "build_association": "verified"}}))
+        (root / "metal-report.json").write_text("{}")
         request = json.loads((root / "native/request.json").read_text())
         (evidence / "target.json").write_text(json.dumps({
             "sha256": request["executable_sha256"],
@@ -1361,7 +1367,7 @@ class ProducerVerifierTests(unittest.TestCase):
         researched = evidence / "research"
         researched.mkdir(parents=True, exist_ok=True)
         for reference in (Path("evidence:"), Path("evidence:../outside"),
-                          Path("evidence:/absolute")):
+                          Path("evidence:/absolute"), Path("~eu4_missing_account_99124/work")):
             with self.subTest(reference=str(reference)):
                 result = produce(self, mode="metal-live", evidence=evidence,
                                  prepared_association=reference)
@@ -1525,6 +1531,8 @@ class ProducerVerifierTests(unittest.TestCase):
         evidence, original, candidate = self.pair()
         forged = support.scratch(self) / "forged"
         shutil.copytree(Path(original["acquisition"]), forged)
+        with mock.patch.object(trace, "evidence_root", return_value=evidence):
+            self.assertIsNone(trace.acquisition_report(forged)["references"])
         result = compare_acquisitions(forged, candidate, evidence)
         self.assertEqual(result["disposition"], "incomplete", result)
 
@@ -2366,6 +2374,11 @@ class BlendStateContractTests(unittest.TestCase):
         exact = fc.compare_blend_state(original, self._state("gl-live", candidate=True))
         self.assertEqual((exact["disposition"], exact["excluded_offsets"]),
                          ("exact", ["0x3"]))
+        unrelated = self._state("gl-live", candidate=True)
+        unrelated["request"]["function"] = "_GfxCreate BlendState"
+        with mock.patch("tools.research.function_names", return_value={"_GfxCreateBlendState"}):
+            self.assertEqual(fc.compare_blend_state(original, unrelated)["disposition"],
+                             "incomparable")
         self.assertEqual(fc.compare_blend_state(
             original, self._state("metal-live", candidate=True))["disposition"], "exact")
         divergent = fc.compare_blend_state(

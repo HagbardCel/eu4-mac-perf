@@ -12,7 +12,25 @@ Numerical maintained-source budgets apply to the **harness-development agent** d
 
 Migration changes never enter `H_t`; migration deletions create no harness budget credit, and migration growth neither consumes harness allowance nor requires harness compensation or unrelated deletions. Conversely, harness-development growth is governed only by the approved cumulative harness allowance and remains binding. The prior absolute total-tree ceiling **54,448 LOC** was measured before role separation; at `B0 = 54,390` its equivalent harness net-growth allowance is **+58 LOC**. The approved 500-LOC temporary overlap remains available to harness development only under its recorded replacement/retirement conditions and never converts migration changes into harness capacity.
 
-**Current corrective review request.** The corrective harness implementation for PR #373 (review-corrected head) measures cumulative harness net growth **+1,719 LOC** from `B0` (`H = 56,109 LOC`; total census `56,109`, since this PR contains harness work only). Against `bd719b90`, the final maintained-source diff is **+1,972 / −253 (net +1,719)**. This is **1,661 LOC above** the previously approved total-equivalent harness allowance of 54,448. The net growth restores the 50 previously independent regression methods (and their existing shared test bodies), retires the redundant combined host discovery test, adds independent review controls and implements the verified identity, comparison-extension, inspection and bounded-termination corrections without artificial compression. The PR reports the required increase explicitly: **at least +1,719 LOC cumulative harness allowance from B0** (total-equivalent ceiling 56,109) is required for merge; any additional working headroom is an operator decision. No increased allowance is self-approved in this PR.
+**PR #373 requires operator approval before merge.** The corrected tree measures
+`H = C = 56,021 LOC` and `M = 0`. The cumulative harness allowance must reach
+**+1,631 LOC** from `bd719b90`, an increase of **1,573 LOC** over the approved
++58. The review corrections reduced the tree by 88 LOC from `4ed5a4a5`.
+
+| Responsibility | PR from `bd719b90` (+/−) | Review changes from `4ed5a4a5` (+/−) |
+| --- | ---: | ---: |
+| Scientific tools and acquisition | +494/−88 | +147/−231 |
+| Live comparison | +183/−109 | +51/−103 |
+| Native live integration | +53/−22 | 0 |
+| DSH integration | +25/−11 | 0 |
+| Tests including DSH | +1,134/−28 | +49/−1 |
+| **Total** | **+1,889/−258** | **+247/−335** |
+
+Most growth restores 50 independent regression methods and adds controls for
+identity, acquisition, inspection and termination. The tooling reuses the
+existing capture and trace verifiers, shared state comparator and session
+guard. The review removed duplicate identity checks and reference discovery
+while retaining the independent controls.
 
 **Accounting example (role separation).** Starting at `B0 = 54,390`:
 
@@ -23,7 +41,7 @@ Migration changes never enter `H_t`; migration deletions create no harness budge
 | Migration session retires −300 of its own code | 0 | −300 | 54,390 | +1,700 | 56,090 |
 | Harness-only correction adds +50 | +50 | 0 | 54,440 | +1,700 | 56,140 |
 
-The harness-only correction is evaluated against `H_t ≤ 54,390 + 58 = 54,448` (it passes) even though total census is above the former total ceiling. A migration deletion does not free harness capacity. The corrective PR above exceeds the +58 allowance by 1,661 LOC and therefore reports its required increase rather than compressing or deleting independent regression controls.
+The example's harness-only correction passes `H_t ≤ 54,390 + 58 = 54,448` even though total census is above the former total ceiling. A migration deletion does not free harness capacity.
 
 For autonomous migration, there is **no numerical global LOC ceiling, zero-net-growth requirement, deletion-funded allowance, temporary-overlap allowance, LOC-based continuation permission, or LOC-based checkpoint, promotion or merge rejection**. Migration source growth is **informational only**: reuse the existing working-tree census below when useful, do not require repeated hand-authored census scripts or per-round budget reconciliation, and do not require unrelated deletions. The migration agent remains bound by the scientific, architectural, simplicity and operational requirements in [AGENTS.md](../AGENTS.md).
 

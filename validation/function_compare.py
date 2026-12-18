@@ -17,6 +17,7 @@ import json
 import re
 import subprocess
 import tempfile
+from functools import cache
 from pathlib import Path
 
 from tools import candidate as artifacts
@@ -700,67 +701,46 @@ def _authentic_observed_identity(state: dict) -> str | None:
     return trace.observed_function_identity(observation.get("function"))
 
 
-def _request_equivalent(first: object, second: object, entry: str, corpus=None) -> bool:
+def _identity_problem(first: dict, second: dict, function: str | None = None,
+                      entry: str | None = None) -> dict | None:
+    """Check correspondence before applying a live contract, including direct calls."""
     from tools import trace
-    return trace.same_function_identity(
-        first, second, rva=entry, declared=True, corpus=corpus)
+    left, right = first["request"], second["request"]
+    rva = left.get("rva")
+    if entry is not None and (rva != entry or right.get("rva") != entry):
+        return _disposition([f"the observations are not of {function} at {entry}"],
+                            "unsupported", ())
+    observed_left = _authentic_observed_identity(first)
+    observed_right = _authentic_observed_identity(second)
+    observed = observed_left or observed_right
+    corpus = cache(trace._corpus_aliases)
 
-
-def _pair_identity_matches(first: dict, second: dict, entry: str | None, *,
-                           corpus=None) -> bool:
-    from tools import trace
-    if entry is None or (first["request"].get("rva") != entry
-                         or second["request"].get("rva") != entry):
-        return False
-    first_observed = _authentic_observed_identity(first)
-    second_observed = _authentic_observed_identity(second)
-    if first_observed is not None and second_observed is not None:
+    def matches(one, two):
         return trace.same_function_identity(
-            first_observed, second_observed, rva=entry, corpus=corpus)
-    if first_observed is not None:
-        return trace.same_function_identity(
-            first_observed, second["request"].get("function"), rva=entry, corpus=corpus)
-    if second_observed is not None:
-        return trace.same_function_identity(
-            second_observed, first["request"].get("function"), rva=entry, corpus=corpus)
-    return _request_equivalent(
-        first["request"].get("function"), second["request"].get("function"), entry, corpus)
+            one, two, rva=rva, declared=observed is None, corpus=corpus)
 
-
-def _contract_identity_matches(first: dict, second: dict,
-                               function: str, entry: str, *,
-                               corpus=None, pair_checked: bool = False) -> bool:
-    from tools import trace
-    if not pair_checked and not _pair_identity_matches(first, second, entry,
-                                                         corpus=corpus):
-        return False
-    first_observed = _authentic_observed_identity(first)
-    second_observed = _authentic_observed_identity(second)
-    if first_observed is not None:
-        return trace.same_function_identity(first_observed, function, rva=entry,
-                                            corpus=corpus)
-    if second_observed is not None:
-        return trace.same_function_identity(second_observed, function, rva=entry,
-                                            corpus=corpus)
-    return (_request_equivalent(first["request"].get("function"), function, entry, corpus)
-            and _request_equivalent(second["request"].get("function"), function,
-                                    entry, corpus))
+    one = observed_left or left.get("function")
+    two = observed_right or right.get("function")
+    if observed_right and not observed_left:
+        one, two = two, one
+    if rva is None or rva != right.get("rva") or not matches(one, two):
+        return _disposition(["the acquisitions are not of the same function and entry"],
+                            "incomparable", ())
+    if function is None:
+        return _disposition(
+            [f"no comparison contract covers {left.get('function')!r} "
+             f"at {rva!r}; the observed effects are unsupported"], "unsupported", ())
+    identities = (observed,) if observed else (one, two)
+    if not all(matches(name, function) for name in identities):
+        return _disposition([f"the observations are not of {function} at {entry}"],
+                            "unsupported", ())
+    return None
 
 
 def _normalized_live_pair(reference: dict, candidate: dict, function: str, entry: str,
-                          normalize, *, corpus=None, identity_verified: bool = False):
-    if not identity_verified:
-        if corpus is None:
-            cache = {}
-            def corpus(rva):
-                if rva not in cache:
-                    from tools import trace
-                    cache[rva] = trace._corpus_aliases(rva)
-                return cache[rva]
-        if not _contract_identity_matches(
-                reference, candidate, function, entry, corpus=corpus):
-            return None, _disposition(
-                [f"the observations are not of {function} at {entry}"], "unsupported", ())
+                          normalize):
+    if problem := _identity_problem(reference, candidate, function, entry):
+        return None, problem
     modes = (_execution_mode(reference), _execution_mode(candidate))
     if modes not in ALLOWED_PAIRS:
         return None, _disposition(
@@ -801,12 +781,10 @@ def _setter_state(state: dict) -> dict:
             "mode": mode}
 
 
-def compare_set_vertex_buffers(reference: dict, candidate: dict, *,
-                               corpus=None, identity_verified: bool = False) -> dict:
+def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
     """Compare the scoped vertex-binding contract of two admitted acquisitions."""
     pair, problem = _normalized_live_pair(
-        reference, candidate, SETTER_FUNCTION, SETTER_ENTRY, _setter_state,
-        corpus=corpus, identity_verified=identity_verified)
+        reference, candidate, SETTER_FUNCTION, SETTER_ENTRY, _setter_state)
     if problem:
         return problem
     original, replacement = pair
@@ -853,14 +831,12 @@ def _state_contract_state(state: dict, descriptor_size: int,
 
 def _compare_create_state(reference: dict, candidate: dict, function: str, entry: str,
                           descriptor_size: int, object_size: int, descriptor_offset: int,
-                          unwritten: tuple[int, ...], label: str, *,
-                          corpus=None, identity_verified: bool = False) -> dict:
+                          unwritten: tuple[int, ...], label: str) -> dict:
     def normalize(state: dict) -> dict:
         return _state_contract_state(state, descriptor_size, object_size)
 
     pair, problem = _normalized_live_pair(
-        reference, candidate, function, entry, normalize,
-        corpus=corpus, identity_verified=identity_verified)
+        reference, candidate, function, entry, normalize)
     if problem:
         return problem
     original, replacement = pair
@@ -897,8 +873,7 @@ def _compare_create_state(reference: dict, candidate: dict, function: str, entry
     return _disposition(findings, "divergent" if findings else "exact", unwritten)
 
 
-def compare_depth_state(reference: dict, candidate: dict, *,
-                        corpus=None, identity_verified: bool = False) -> dict:
+def compare_depth_state(reference: dict, candidate: dict) -> dict:
     """Compare one admitted reference with one admitted reconstructed run.
 
     Correspondence precedes effects: the same executable, semantic entry,
@@ -911,24 +886,22 @@ def compare_depth_state(reference: dict, candidate: dict, *,
     return _compare_create_state(
         reference, candidate, DEPTH_STATE_FUNCTION, DEPTH_STATE_ENTRY,
         DEPTH_DESCRIPTOR_SIZE, DEPTH_STATE_SIZE, 0x24, DEPTH_STATE_UNWRITTEN,
-        "depth-state", corpus=corpus, identity_verified=identity_verified)
+        "depth-state")
 
 
-def compare_blend_state(reference: dict, candidate: dict, *,
-                        corpus=None, identity_verified: bool = False) -> dict:
+def compare_blend_state(reference: dict, candidate: dict) -> dict:
     """Compare admitted blend-state creation through the shared state contract."""
     return _compare_create_state(
         reference, candidate, BLEND_STATE_FUNCTION, BLEND_STATE_ENTRY,
         BLEND_DESCRIPTOR_SIZE, BLEND_STATE_SIZE, BLEND_DESCRIPTOR_OFFSET,
-        BLEND_STATE_UNWRITTEN, "blend-state", corpus=corpus,
-        identity_verified=identity_verified)
+        BLEND_STATE_UNWRITTEN, "blend-state")
 
 
-LIVE_CONTRACTS = (
-    (SETTER_FUNCTION, SETTER_ENTRY, compare_set_vertex_buffers),
-    (DEPTH_STATE_FUNCTION, DEPTH_STATE_ENTRY, compare_depth_state),
-    (BLEND_STATE_FUNCTION, BLEND_STATE_ENTRY, compare_blend_state),
-)
+LIVE_CONTRACTS = {
+    SETTER_ENTRY: compare_set_vertex_buffers,
+    DEPTH_STATE_ENTRY: compare_depth_state,
+    BLEND_STATE_ENTRY: compare_blend_state,
+}
 
 
 def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
@@ -950,33 +923,8 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
                                  f"{document['refused']}"], "incomplete", ())
     first_request, second_request = first["request"], second["request"]
     first_rva = first_request.get("rva")
-    resolved_aliases = {}
-    def corpus(rva):
-        if rva not in resolved_aliases:
-            resolved_aliases[rva] = trace._corpus_aliases(rva)
-        return resolved_aliases[rva]
-    same_identity = (first_rva is not None
-                     and first_rva == second_request.get("rva")
-                     and _pair_identity_matches(first, second, first_rva,
-                                                corpus=corpus))
-    if not same_identity:
-        result = _disposition(
-            ["the acquisitions are not of the same function and entry"],
-            "incomparable", ())
-    else:
-        result = None
-        for function, entry, compare in LIVE_CONTRACTS:
-            if (first_rva == entry and
-                    _contract_identity_matches(first, second, function, entry,
-                                               corpus=corpus, pair_checked=True)):
-                result = compare(first, second, corpus=corpus,
-                                 identity_verified=True)
-                break
-        if result is None:
-            result = _disposition(
-                [f"no comparison contract covers {first_request.get('function')!r} "
-                 f"at {first_rva!r}; the observed effects are unsupported"],
-                "unsupported", ())
+    compare = LIVE_CONTRACTS.get(first_rva) if first_rva == second_request.get("rva") else None
+    result = compare(first, second) if compare else _identity_problem(first, second)
     result["identity"] = {
         "format": 1,
         "comparator": "validation/function_compare.py",
