@@ -454,6 +454,8 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             self.assertEqual(admission["submitted_request_sha256"], sha256_file(request_dir / "request.json"))
             self.assertEqual(admission["effective_request_sha256"], sha256_file(raw_a / "request.json"))
             self.assertEqual(runner.call_args.kwargs["library"], snapshot_a)
+            (raw_a / "observation.json").write_text("{}")
+            self.assertIsNone(capture.verify(raw_a)["references"]["observation"])
             self.assertTrue(capture.verify(raw_a, current=True)["ok"])
 
             request_b, _ = prepare("req-b", b"candidate-b")

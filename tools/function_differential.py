@@ -295,18 +295,11 @@ def evaluate(function: str, experiment: dict, host: Path,
     observation = authentic_data["observation"] if authentic_data else None
     original = _original_scope(experiment, observation)
     adapter = experiments.REGISTRY[function]
-    complete_observation = (observation is not None
-                            and observation.get("status") in ("observed", "captured"))
-    if complete_observation:
-        adapter_original = adapter.get("original", "")
-        if not _observed_identity_matches(
-                observation, adapter_original,
-                "the admitted original function is incomparable with the candidate adapter"):
-            raise DifferentialError(
-                "the admitted original function is incomparable with the candidate adapter")
-    elif adapter.get("original") != original["name"]:
-        raise DifferentialError(
-            "the declared original function is incomparable with the candidate adapter")
+    if adapter.get("original") != original["name"]:
+        mismatch = "the declared original function is incomparable with the candidate adapter"
+        if (observation is None or observation.get("status") not in ("observed", "captured")
+                or not _observed_identity_matches(observation, adapter.get("original"), mismatch)):
+            raise DifferentialError(mismatch)
     if adapter.get("scope") != original["scope"]:
         raise DifferentialError(
             "the admitted original semantic scope is not supported by the "

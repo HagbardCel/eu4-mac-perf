@@ -287,46 +287,29 @@ def authorized_prepared_root(directory: object, workspace: Path | str,
     """
     if isinstance(directory, Path):
         directory = str(directory)
-    if not isinstance(directory, str) or not directory:
+    if (not isinstance(directory, str) or not directory
+            or directory.startswith("~") or "\0" in directory):
         raise CaptureRequestError("the prepared association root is malformed")
-    workspace_path = Path(workspace).expanduser()
-    evidence_path = Path(evidence).expanduser()
     try:
-        workspace_root = workspace_path.resolve(strict=True)
-    except (OSError, ValueError, TypeError) as error:
-        raise CaptureError(f"the candidate workspace is unavailable: {error}") from error
+        workspace_root = Path(workspace).expanduser().resolve(strict=True)
+        research_path = Path(evidence).expanduser() / "research"
+        research = research_path.resolve(strict=True)
+    except (OSError, RuntimeError, ValueError, TypeError) as error:
+        raise CaptureError(f"the prepared association roots are unavailable: {error}") from error
     if not workspace_root.is_dir():
         raise CaptureError("the candidate workspace is unavailable")
-    research_path = evidence_path / "research"
-    if research_path.is_symlink() or not research_path.is_dir():
+    if research_path.is_symlink() or not research.is_dir():
         raise CaptureError("the retained research root is unavailable")
-    research = research_path.resolve()
     if directory.startswith("evidence:"):
-        relative = directory[len("evidence:"):]
-        if not relative or relative.startswith("/"):
-            raise CaptureRequestError("the prepared association reference is malformed")
-        raw_relative = Path(relative)
-        if raw_relative.is_absolute():
-            raise CaptureRequestError("the prepared association reference is malformed")
-        return _confined_prepared_root(research, raw_relative), research
-    raw = Path(directory).expanduser()
-    if raw.is_absolute():
-        if ".." in raw.parts:
-            raise CaptureRequestError(
-                "the prepared association reference escapes through traversal")
-        for root in (workspace_root, research):
-            try:
-                relative = raw.relative_to(root)
-            except ValueError:
-                continue
-            if not relative.parts:
-                raise CaptureRequestError("the prepared association root is not strictly below its root")
-            return _confined_prepared_root(root, relative), research
-        raise CaptureRequestError("the prepared association root is not authorized")
-    if ".." in raw.parts:
-        raise CaptureRequestError(
-            "the prepared association reference escapes through traversal")
-    return _confined_prepared_root(workspace_root, raw), research
+        relative = Path(directory.removeprefix("evidence:"))
+        return _confined_prepared_root(research, relative), research
+    raw = Path(directory)
+    if not raw.is_absolute():
+        return _confined_prepared_root(workspace_root, raw), research
+    for root in (workspace_root, research):
+        if raw.is_relative_to(root):
+            return _confined_prepared_root(root, raw.relative_to(root)), research
+    raise CaptureRequestError("the prepared association root is not authorized")
 
 
 def prepared_association(root: Path | str, *, destination: Path | None = None,
@@ -382,65 +365,49 @@ def _mapping(value, name: str, problems: list[str]) -> dict:
     return value
 
 
-def _confined_reference(base: Path, *parts: str) -> str | None:
-    try:
-        resolved = admitted_output_file(base.joinpath(*parts), base)
-    except (EvidenceError, OSError):
-        return None
-    return str(resolved) if resolved.is_file() else None
-
-
-def _confined_artifact(request: dict | None, base: Path) -> dict | None:
-    library = request.get("library") if isinstance(request, dict) else None
-    if (not isinstance(library, dict) or not isinstance(library.get("path"), str)
-            or not isinstance(library.get("sha256"), str)):
+def _confined_reference(base: Path, name: object) -> str | None:
+    if not isinstance(name, str) or not name:
         return None
     try:
-        resolved = admitted_output_file(Path(library["path"]), base)
-    except (EvidenceError, OSError):
+        return str(admitted_output_file(base / name, base))
+    except (EvidenceError, OSError, ValueError):
         return None
-    if not resolved.is_file():
-        return None
-    return {**library, "path": str(resolved)}
 
 
-def acquisition_references(directory: Path | str, request: dict | None, *,
-                           layout: str = "capture",
-                           admission: dict | None = None) -> dict:
-    """Retained locations in one known acquisition layout; absent files stay null."""
-    try:
-        root = Path(directory).resolve(strict=True)
-    except OSError:
-        root = Path(directory).resolve()
-    if layout == "trace":
-        candidate_root = root
-        request_path = _confined_reference(root, "native", "request.json")
-        observation = _confined_reference(root, "native", "observation.json")
-        report = _confined_reference(root, "metal-report.json")
-        receipt = _confined_reference(root, "acquisition.json")
-        lifecycle = _confined_reference(root, "native", "lifecycle.json")
-        restoration = _confined_reference(root, "display-restoration.json")
-        artifact_base = root
-    else:
-        candidate_root = root.parent
-        request_path = _confined_reference(root, "request.json")
-        observation = _confined_reference(root, "observation.json")
-        report = _confined_reference(root, "milestone-report.json")
-        receipt = _confined_reference(root, "launch-receipt.json")
-        lifecycle = None
-        restoration = _confined_reference(root, "display-restoration.json")
-        artifact_base = candidate_root
-    source = artifacts.admission_source(admission) if admission is not None else None
-    artifact = _confined_artifact(request, artifact_base) if admission is not None else None
-    submitted = (_confined_reference(candidate_root, "submitted-request.json")
-                 if admission is not None else None)
-    artifact_admission = (_confined_reference(candidate_root, "artifact-admission.json")
-                          if admission is not None else None)
-    return {"acquisition": str(root), "source": source, "artifact": artifact,
-            "request": request_path, "observation": observation, "report": report,
-            "receipt": receipt, "lifecycle": lifecycle, "restoration": restoration,
-            "submitted_request": submitted,
-            "artifact_admission": artifact_admission}
+def acquisition_references(root: Path, request: dict | None, *,
+                           trace: bool = False, admission: dict | None = None) -> dict:
+    """Locations in the verified layout and mode. Only admitted snapshots have provenance."""
+    candidate_root = root if trace else root.parent
+    metal = isinstance(request, dict) and request.get("mode") == "metal-live"
+    report = None
+    if metal:
+        binding = request.get("metal")
+        if not trace:
+            report = "milestone-report.json"
+        elif isinstance(binding, dict):
+            report = binding.get("report_path")
+    observation = "native/observation.json" if trace else "observation.json"
+    receipt = "acquisition.json" if trace else "launch-receipt.json"
+    artifact = None
+    if admission is not None:
+        library = admission["library"]
+        if path := _confined_reference(candidate_root, library["snapshot_path"]):
+            artifact = {"path": path, "sha256": library["sha256"]}
+    return {
+        "acquisition": str(root),
+        "request": _confined_reference(root, "native/request.json" if trace else "request.json"),
+        "observation": _confined_reference(root, observation) if trace or not metal else None,
+        "report": _confined_reference(root, report),
+        "receipt": _confined_reference(root, receipt),
+        "lifecycle": _confined_reference(root, "native/lifecycle.json") if trace else None,
+        "restoration": _confined_reference(root, "display-restoration.json"),
+        "source": admission.get("source") if admission is not None else None,
+        "artifact": artifact,
+        "submitted_request": _confined_reference(candidate_root, "submitted-request.json")
+        if admission is not None else None,
+        "artifact_admission": _confined_reference(candidate_root, "artifact-admission.json")
+        if admission is not None else None,
+    }
 
 
 def verify(directory: Path | str, *, current: bool = False) -> dict:
@@ -449,8 +416,7 @@ def verify(directory: Path | str, *, current: bool = False) -> dict:
     `current` additionally re-verifies the installed executable and library
     files; retained evidence is otherwise bound by the prepared digests only.
     """
-    summary, request, _ = _verify(directory, current=current)
-    return summary
+    return _verify(directory, current=current)[0]
 
 
 def _verify(directory: Path | str, *, current: bool = False
@@ -484,15 +450,14 @@ def _verify(directory: Path | str, *, current: bool = False
             admission = _verify_admission(directory, request, retained, operational)
     except CAPTURE_RECORD_ERRORS as error:
         operational.append(f"malformed acquisition record: {type(error).__name__}: {error}")
+    references = acquisition_references(directory, request, admission=admission)
     if mode == "metal-live":
         result = _verify_metal(directory, request, retained, operational)
         result["current"] = {"checked": current, "ok": not current_problems,
                              "problems": current_problems}
         if current_problems:
             result["ok"] = False
-        result["references"] = acquisition_references(
-            directory, request, layout="capture", admission=admission)
-        result["source"] = result["references"]["source"]
+        result.update(references=references, source=references["source"])
         return result, request, b""
     tier = "candidate" if candidate_mode else "synthetic"
     observation = None
@@ -619,9 +584,7 @@ def _verify(directory: Path | str, *, current: bool = False
         if isinstance(observation, dict) and
         isinstance(observation.get("artifacts"), list) else 0,
     }
-    summary["references"] = acquisition_references(
-        directory, request, layout="capture", admission=admission)
-    summary["source"] = summary["references"]["source"]
+    summary.update(references=references, source=references["source"])
     return summary, request, observation_bytes
 
 
@@ -708,11 +671,7 @@ def _verify_admission(directory: Path, request: dict, retained: str,
                     "the retained prepared association is outside the acquisition")
     elif admitted is not None:
         problems.append("the admission prepared association presence disagrees")
-    if len(problems) != before:
-        return None
-    if admission.get("source") is not None and artifacts.admission_source(admission) is None:
-        return None
-    return admission
+    return admission if len(problems) == before else None
 
 
 def _launch_document(path: Path, directory: Path) -> tuple[dict | None, str | None]:
@@ -1662,10 +1621,10 @@ def _acquire(directory: Path, operator: dict) -> dict:
     except CAPTURE_RECORD_ERRORS as error:
         return _settled_failure(error, mode, request_error=False,
                                 root=root, raw=raw, session=session)
-    admitted = ({"submitted_request": str(root / "submitted-request.json"),
-                 "artifact_admission": str(root / "artifact-admission.json")}
-                if binding is not None else {})
-    return dict(result, acquisition=str(raw), **admitted)
+    if binding is not None:
+        for key in ("submitted_request", "artifact_admission"):
+            result[key] = result["references"][key]
+    return dict(result, acquisition=str(raw))
 
 
 def _settled_failure(error: BaseException, mode: str | None, *,

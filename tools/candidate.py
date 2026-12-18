@@ -21,6 +21,7 @@ from tools.evidence import EvidenceError, admitted_output_file, root as evidence
 
 SYSTEM_DEPENDENCIES = ("/System/Library/", "/usr/lib/", "/Library/Apple/")
 SITE_SELECTOR = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+GIT_HEAD = re.compile(r"[0-9a-f]{40}")
 GIT_OPTIONS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                "-c", "commit.gpgSign=false")
 
@@ -74,7 +75,7 @@ def source(workspace: str) -> dict:
     head = _git_observation(workspace, "rev-parse", "HEAD")
     status = _git_observation(workspace, "status", "--porcelain")
     return {"workspace": workspace,
-            "head": head if head is not None and re.fullmatch(r"[0-9a-f]{40}", head) else None,
+            "head": head if head is not None and GIT_HEAD.fullmatch(head) else None,
             "worktree_dirty": None if status is None else bool(status),
             "build_association": "unverified"}
 
@@ -164,24 +165,6 @@ def snapshot(binding: dict, submitted: dict, submitted_bytes: bytes, root: Path,
     return {"path": str(target), "sha256": digest}, record
 
 
-def admission_source(admission: object) -> dict | None:
-    """The declared unverified candidate source context, or None if malformed."""
-    if not isinstance(admission, dict):
-        return None
-    source = admission.get("source")
-    if source is None:
-        return None
-    if (not isinstance(source, dict)
-            or not isinstance(source.get("workspace"), str)
-            or source.get("build_association") != "unverified"
-            or (source.get("head") is not None
-                and not isinstance(source.get("head"), str))
-            or (source.get("worktree_dirty") is not None
-                and not isinstance(source.get("worktree_dirty"), bool))):
-        return None
-    return source
-
-
 def finalize(record: dict, effective_bytes: bytes) -> dict:
     record["effective_request_sha256"] = sha256_bytes(effective_bytes)
     return record
@@ -254,7 +237,15 @@ def verify(root: Path, request: dict, effective_sha256: str, problems: list[str]
             problems.append("the retained snapshot is outside the acquisition artifacts")
         if snapshot_sha != library.get("sha256"):
             problems.append("the retained snapshot does not match its admitted digest")
-    source_record = admission.get("source")
-    if source_record is not None and admission_source(admission) is None:
+    context = admission.get("source")
+    if context is not None and (
+            not isinstance(context, dict)
+            or set(context) != {"workspace", "head", "worktree_dirty", "build_association"}
+            or not isinstance(context["workspace"], str) or not context["workspace"]
+            or context["build_association"] != "unverified"
+            or (context["head"] is not None and
+                (not isinstance(context["head"], str) or not GIT_HEAD.fullmatch(context["head"])))
+            or (context["worktree_dirty"] is not None
+                and not isinstance(context["worktree_dirty"], bool))):
         problems.append("the candidate source observation is malformed")
     return admission, submitted

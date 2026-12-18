@@ -480,9 +480,8 @@ def _public_summary(report: dict, root: Path, mode: str,
                 set(admitted["memory"].get("entry") or {}) |
                 set(admitted["memory"].get("exit") or {}))
         result["observation"] = summary
-    result["references"] = report.get("references") or capture.acquisition_references(
-        root, report.get("request") or request, layout="trace")
-    result["source"] = result["references"]["source"]
+    result["references"] = report.get("references")
+    result["source"] = report.get("source")
     return result
 
 
@@ -711,7 +710,7 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
     execution_outcome = "unavailable"
     settled = False
     identity_prerequisite = False
-    request = None
+    retained = request = None
     admission = None
     try:
         research = evidence_root() / "research"
@@ -726,6 +725,7 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
             raise TraceError(f"the retained acquisition is unavailable: {error}") from None
         if not directory.is_dir() or research not in directory.parents:
             raise TraceError("the acquisition is not retained evidence")
+        retained = directory
         result["acquisition"] = str(directory)
         record = _admitted_json(directory / "acquisition.json", directory)
         if (not isinstance(record, dict) or record.get("format") != 1
@@ -784,9 +784,7 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
                                                 derive=_derive_effective)
                     if verified is None and not integrity:
                         integrity.append("the candidate admission record is missing")
-                    elif (verified is not None and len(integrity) == before
-                          and (verified[0].get("source") is None
-                               or artifacts.admission_source(verified[0]) is not None)):
+                    elif verified is not None and len(integrity) == before:
                         admission = verified[0]
                 except Exception as error:
                     integrity.append(f"the candidate admission record is inadmissible: {error}")
@@ -894,9 +892,9 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         "status": status, "problems": scientific, "diagnostics": diagnostics,
         **({"metal": result["scientific"]["metal"]}
            if "metal" in result.get("scientific", {}) else {})}
-    result["references"] = capture.acquisition_references(
-        directory, request, layout="trace", admission=admission)
-    result["source"] = result["references"]["source"]
+    result["references"] = (capture.acquisition_references(
+        retained, request, trace=True, admission=admission) if retained else None)
+    result["source"] = admission.get("source") if admission is not None else None
     result["ok"] = (not integrity and not scientific and
                     status in ("observed", "captured"))
     return result
@@ -982,7 +980,7 @@ def _spelling(value: object) -> tuple[str, str, tuple[str, str] | None] | None:
         params = " ".join(text[opening + 1:closing].replace(" ,", ",").split())
         suffix = " ".join(text[closing + 1:].split())
         signature = (params, suffix)
-    base = "".join(base_text.split()).lstrip(":")
+    base = re.sub(r"\s*::\s*", "::", base_text.strip()).removeprefix("::")
     if not base:
         return None
     return base, base.rsplit("::", 1)[-1], signature
@@ -1004,27 +1002,12 @@ def _corpus_aliases(rva: str) -> set[str]:
 def _identity_match(observed: object, expected: object,
                     rva: str | None, *, declared: bool = False,
                     corpus=None) -> bool:
-    raw_observed = normalized_function_name(observed)
-    raw_expected = normalized_function_name(expected)
-    if raw_observed is None or raw_expected is None:
-        return False
-    if raw_observed == raw_expected:
-        if not declared:
-            return True
-        parsed = _spelling(observed)
-        if parsed is None:
-            return False
-        if parsed[2] is None:
-            return True
     one, two = _spelling(observed), _spelling(expected)
     if one is None or two is None:
         return False
     if (one[2] is not None and two[2] is not None and one[2] != two[2]):
         return False
-    if one[0] == two[0] and one[2] is None and two[2] is None:
-        return True
-    if (not declared and one[0] == two[0]
-            and one[2] is not None and one[2] == two[2]):
+    if one == two and (not declared or one[2] is None):
         return True
     if rva is None:
         return False

@@ -494,12 +494,14 @@ evidence; the research listing is paginated from directory metadata first, then
 selected native-trace entries include a concise `function_observation` summary
 (`acquisition`, `mode`, `function`, `rva`, `replacement`, `status`,
 `evidence_tier`) read from declared acquisition/request/lifecycle metadata
-without reading observation payload documents, with normal `--limit`/`--offset`
-pagination. For example:
-`python3.14 -m tools.evidence --limit 5 --offset 147` shows the retained
-`dsh-trace-dt6mc_u4` blend observation. Raw acquisition, request and
-observation files remain the detailed record; no duplicate trace-summary tool
-was added.
+without reading observation payload documents. Each metadata file is limited
+to 64 KiB for discovery. Oversized or malformed metadata and linked native
+directories leave the directory listed without a summary. If a response would
+exceed the worker's 512,000-byte limit, reduce `--limit` and continue with
+`--offset`. On the reviewed evidence tree,
+`python3.14 -m tools.evidence --limit 5 --offset 147` showed the retained
+`dsh-trace-dt6mc_u4` blend observation. Offsets change as entries are added.
+
 Reference inputs may name the agent-readable diagnostic class as
 `evidence:<path>` under `$EU4_EVIDENCE_ROOT/research/`. The agent may inspect
 protected original observations, expected images, inputs and reference values
@@ -555,9 +557,10 @@ Prepared associations use one reference resolver for both
 below the candidate working directory (preparation uses its actual working
 directory, and the trusted acquisition still applies its operator-bound
 workspace, directory and digest checks); authorized absolute paths must name a
-directory strictly inside the candidate or research root. Symlink components
-below the chosen root, traversal, arbitrary paths and protected evidence trees
-are refused. Invalid reference syntax or path selection is a correctable
+directory strictly inside the candidate or research root. The resolver refuses
+home-directory shorthand (`~` or `~user`), symlink components below the chosen
+root, traversal and protected evidence trees. Invalid reference syntax or path
+selection is a correctable
 `request_error` (settled, not-started, no acquisition) and does not terminate
 a DSH goal; missing/unreadable permitted directories, closure digests and
 retained snapshots remain operational failures. The observation report must be
@@ -566,12 +569,13 @@ Capture and trace results extend existing fields with `references`
 (acquisition, layout-bound request, observation/report, receipt, lifecycle,
 restoration, submitted/admitted artifact paths) and `source` (the observed
 candidate's unverified workspace/HEAD/dirty/build-association context). For a
-rendering capture the raw directory owns request/observation or milestone
-report, launch receipt and restoration, candidate admission/submission live one
-level above it, and O/fixed-library runs have null candidate source. For a
-function trace `native/` owns request, observation and lifecycle while the
-acquisition root owns the other records; invalid or unavailable candidate
-provenance is reported as null.
+rendering capture the raw directory owns the request, launch receipt and
+restoration. GL uses the observation and Metal uses the milestone report.
+Candidate admission and submission live one level above the raw capture.
+For a function trace `native/` owns request, observation and lifecycle. The
+acquisition root owns the other records, including the report named by the
+effective Metal request. O and fixed-library runs have null candidate source.
+Invalid or unavailable candidate provenance is reported as null.
 Observation evidence remains bound to the artifact actually observed. A later
 source or build change does not automatically attach earlier evidence to the
 new candidate. Reacquire proportionately after consequential changes before

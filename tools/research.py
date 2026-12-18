@@ -322,25 +322,22 @@ def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
     if kind == "rva":
         return _status(document, "absent",
                        f"no exact function entry or recorded callsite for {value}")
-    match = "rva"
-    if kind != "rva":
-        if not _complete_signature(value):
-            pattern = f"%{value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
-            rows = list(connection.execute(
-                f"SELECT {_COLUMNS} FROM functions f WHERE f.name_mangled LIKE ? ESCAPE '\\' "
-                "OR f.name_demangled LIKE ? ESCAPE '\\' "
-                "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
-                (pattern, pattern, limit + 1, offset)))
-            more, page = len(rows) > limit, rows[:limit]
-            if page or more:
-                document.update(status="ambiguous",
-                                result={"match": "partial", "matches": [_resolve_row(r) for r in page]})
-                _set_page(document, offset, limit, len(page), more)
-                return document
-        if offset:
-            return _status(document, "invalid", "offset exceeds result size")
-        match = "none"
-    document.update(status="absent", result={"match": match, "matches": []})
+    if not _complete_signature(value):
+        pattern = f"%{value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
+        rows = list(connection.execute(
+            f"SELECT {_COLUMNS} FROM functions f WHERE f.name_mangled LIKE ? ESCAPE '\\' "
+            "OR f.name_demangled LIKE ? ESCAPE '\\' "
+            "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
+            (pattern, pattern, limit + 1, offset)))
+        more, page = len(rows) > limit, rows[:limit]
+        if page or more:
+            document.update(status="ambiguous",
+                            result={"match": "partial", "matches": [_resolve_row(r) for r in page]})
+            _set_page(document, offset, limit, len(page), more)
+            return document
+    if offset:
+        return _status(document, "invalid", "offset exceeds result size")
+    document.update(status="absent", result={"match": "none", "matches": []})
     _set_page(document, offset, limit, 0, False, 0)
     return document
 
