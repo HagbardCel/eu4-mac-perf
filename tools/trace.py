@@ -332,9 +332,9 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                     if prepared_association is not None:
                         association_root, research = capture.authorized_prepared_root(
                             str(prepared_association), workspace, evidence_root())
-                        info = capture._association_closure(
-                            association_root, None, report_root=research,
-                            destination=root / "prepared")
+                        info = capture.prepared_association(
+                            association_root, destination=root / "prepared",
+                            report_root=research)
                         submitted["prepared_programs"] = {
                             "directory": str(root / "prepared"),
                             "association_sha256": info["association_sha256"]}
@@ -642,8 +642,8 @@ def _admit_metal(directory: Path, request: dict, record: dict, pid: int | None,
             prepared_dir = Path(prepared["directory"]).resolve(strict=True)
             if directory not in prepared_dir.parents:
                 integrity.append("the prepared association snapshot is outside the acquisition")
-            elif (info := capture._association_closure(
-                    prepared_dir, None, report_root=evidence_root() / "research")
+            elif (info := capture.prepared_association(
+                    prepared_dir, report_root=evidence_root() / "research")
                   )["association_sha256"] != prepared["association_sha256"]:
                 integrity.append("the prepared association snapshot identity differs")
         except (capture.CaptureError, KeyError, OSError, EvidenceError, TypeError) as error:
@@ -904,41 +904,93 @@ def observed_function_identity(function: object) -> str | None:
     return normalized_function_name(function.get("frame"))
 
 
+def _spelling(value: object) -> tuple[str, str, tuple[str, str] | None] | None:
+    """Split one spelling into qualified base and an explicit signature, if present."""
+    text = normalized_function_name(value)
+    if text is None:
+        return None
+    text = " ".join(text.strip().split())
+    if not text:
+        return None
+    signature = None
+    base_text = text
+    if "(" in text:
+        opening = text.index("(")
+        depth = 0
+        closing = None
+        for index in range(opening, len(text)):
+            if text[index] == "(":
+                depth += 1
+            elif text[index] == ")":
+                depth -= 1
+                if depth == 0:
+                    closing = index
+                    break
+        if closing is None:
+            return None
+        base_text = text[:opening]
+        params = " ".join(text[opening + 1:closing].replace(" ,", ",").split())
+        suffix = " ".join(text[closing + 1:].split())
+        signature = (params, suffix)
+    base = "".join(base_text.split()).lstrip(":")
+    if not base:
+        return None
+    return base, base.rsplit("::", 1)[-1], signature
+
+
+def _corpus_aliases(rva: str) -> set[str]:
+    try:
+        from tools import research
+        return research.function_names(int(rva, 16))
+    except (ImportError, OSError, ValueError, TypeError) as error:
+        raise TraceError(f"function identity corpus is unavailable: {error}") from None
+    except RuntimeError as error:
+        raise TraceError(f"function identity alias resolution failed: {error}") from None
+
+
+def _identity_match(observed: object, expected: object,
+                    rva: str | None) -> tuple[bool, str | None]:
+    raw_observed, raw_expected = normalized_function_name(observed), normalized_function_name(expected)
+    if raw_observed is None or raw_expected is None:
+        return False, None
+    if raw_observed == raw_expected:
+        return True, None
+    one, two = _spelling(observed), _spelling(expected)
+    if one is None or two is None:
+        return False, None
+    if (one[2] is not None and two[2] is not None and one[2] != two[2]):
+        return False, None
+    if one[0] == two[0] and (one[2] is None) == (two[2] is None):
+        if one[2] is None or one[2] == two[2]:
+            return True, None
+    if rva is None:
+        return False, None
+    try:
+        aliases = _corpus_aliases(rva)
+    except TraceError as error:
+        return False, str(error)
+    forms = [form for alias in aliases if (form := _spelling(alias)) is not None]
+    if not forms:
+        return False, None
+
+    def covered(form: tuple[str, str, tuple[str, str] | None]) -> bool:
+        return any(form[0] == alias[0] or
+                   ("::" not in form[0] and form[0] == alias[1]) for alias in forms)
+
+    if not (covered(one) and covered(two)):
+        return False, None
+    return True, None
+
+
 def same_function_identity(observed: object, expected: object, *,
                            rva: str | None = None) -> bool:
     """Whether two spellings name the same function at the verified entry."""
-    def parts(value: object) -> tuple[str, str, str] | None:
-        text = normalized_function_name(value)
-        if text is None or text.startswith("Z"):
-            return None
-        base, _, params = text.partition("(")
-        base = base.replace(" ", "").lstrip(":")
-        return (base, base.rsplit("::", 1)[-1],
-                " ".join(params[:-1].replace(" ,", ",").split()) if params.endswith(")") else "")
+    return _identity_match(observed, expected, rva)[0]
 
-    def agree(one: object, two: object) -> bool:
-        left, right = normalized_function_name(one), normalized_function_name(two)
-        if left == right and left is not None:
-            return True
-        a, b = parts(one), parts(two)
-        return bool(a and b and (a[0] in (b[0], b[1]) or b[0] in (a[0], a[1]))
-                    and (not a[2] or not b[2] or a[2] == b[2]))
 
-    if agree(observed, expected):
-        return True
-    if rva is None:
-        return False
-    try:
-        from tools import research
-        names = research.function_names(int(rva, 16))
-    except (ImportError, OSError, ValueError, TypeError, RuntimeError):
-        return False
-    targets = {normalized_function_name(name) for name in names}
-    return (any(normalized_function_name(value) in targets
-                for value in (observed, expected)) and
-            all(any(normalized_function_name(value) == normalized_function_name(name)
-                    or agree(value, name) for name in names)
-                for value in (observed, expected)))
+def _exact_replacement_identity(observed: object, expected: object) -> bool:
+    left, right = normalized_function_name(observed), normalized_function_name(expected)
+    return left is not None and right is not None and left == right
 
 
 def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
@@ -948,9 +1000,14 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     function = record.get("function") or {}
     candidate = candidate_binding(request)
     expected_frame = candidate["symbol"] if candidate else request["function"]
-    if not same_function_identity(observed_function_identity(function), expected_frame,
-                                  rva=None if candidate else request["rva"]):
-        raise TraceError("the observed frame is not the declared function")
+    observed = observed_function_identity(function)
+    if candidate is not None:
+        if not _exact_replacement_identity(observed, expected_frame):
+            raise TraceError("the observed frame is not the declared replacement symbol")
+    else:
+        matched, reason = _identity_match(observed, expected_frame, request["rva"])
+        if not matched:
+            raise TraceError(reason or "the observed frame is not the declared original function")
     try:
         requested_entry = int(request["rva"], 16)
         observed_entry = int(function.get("entry_rva"), 16) \

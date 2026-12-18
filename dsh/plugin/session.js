@@ -454,6 +454,11 @@ export function createSession(ctx, config, scientific = []) {
         flushFailure(error); return { kind: 'reject' }
       }
       if (closed()) return { kind: 'reject' }
+      if (owner && turn > 1 && !wrapupStep(agent, turn, messages)
+          && remainingMs() < 15_000) {
+        try { await stop(true, 'expired') } catch (error) { ctx.logger.error(error) }
+        return { kind: 'reject' }
+      }
       const decision = await next()
       await awaitFlushes()
       if (decision.kind === 'reject' || closed()) return { kind: 'reject' }

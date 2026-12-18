@@ -70,24 +70,38 @@ class LiveMetalTests(unittest.TestCase):
     def _assert_host_passes(self, cmd: list[str], architecture: str) -> None:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         code = result.returncode
-        message = (f"{architecture} host {cmd[0]} exited "
-                   f"{'signal ' + str(-code) if code < 0 else code}\n{result.stdout}{result.stderr}")
+        status = f"signal {-code}" if code < 0 else str(code)
+        message = f"{architecture} host {cmd[0]} exited {status}\n{result.stdout}{result.stderr}"
         self.assertEqual(code, 0, message)
         for control in HOST_CONTROLS:
             self.assertIn(f"PASS {control}", result.stdout, message)
         self.assertIn("0 failures", result.stdout, message)
 
+    def _host_controls(self, architecture: str) -> None:
+        host = support.build(architecture) / "eu4-live-host"
+        if not host.is_file():
+            self.skipTest(f"{architecture} live host is not built: {host}")
+        self._assert_host_passes([str(host)], architecture)
+
     def test_host_controls(self):
-        hosts = [(arch, support.build(arch) / "eu4-live-host") for arch in ("arm64", "x86_64")]
+        hosts = [(arch, support.build(arch) / "eu4-live-host")
+                 for arch in ("arm64", "x86_64")]
         if not any(host.is_file() for _arch, host in hosts):
             self.skipTest(f"live host is not built: {hosts[0][1]}")
         for architecture, host in hosts:
-            if not host.is_file():
-                self.skipTest(f"{architecture} live host is not built: {host}")
-            with self.subTest(architecture=architecture):
+            if host.is_file():
                 self._assert_host_passes([str(host)], architecture)
-        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
-                [], -11, "PASS default_target_and_resource_registries\n", "")), \
+
+    def test_host_controls_arm64(self):
+        self._host_controls("arm64")
+
+    def test_host_controls_x86_64(self):
+        self._host_controls("x86_64")
+
+    def test_host_control_failure_reports_architecture(self):
+        failed = subprocess.CompletedProcess(
+            [], -11, "PASS default_target_and_resource_registries\n", "")
+        with mock.patch.object(subprocess, "run", return_value=failed), \
                 self.assertRaisesRegex(AssertionError,
                                        "x86_64 host /tmp/eu4-live-host exited signal 11"):
             self._assert_host_passes(["/tmp/eu4-live-host"], "x86_64")
@@ -594,6 +608,8 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
                                 return_value=scratch / "candidate/.build"),
               self.assertRaisesRegex(artifacts.Refused, "candidate-controlled")):
             artifacts.retained_root("dsh-metal-", scratch / "candidate/.build")
+
+    def test_launch_rechecks_snapshot_identity(self):
         scratch = support.scratch(self, prefix="metal-identity-").resolve()
         exe, lib, _place, _iso, target, _out, _settings, prepared, request = (
             support.mock_process_fixture(scratch, library_name="libeu4-metal-live.dylib"))

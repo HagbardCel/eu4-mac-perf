@@ -529,17 +529,18 @@ def _admitted_invocation(observation: dict) -> tuple:
     return image_base, return_address, entry, final
 
 
-def native_depth_state(observation: dict, request: dict) -> dict:
-    """Normalize one admitted live `_GfxCreateDepthStencilState` observation."""
+def native_create_state(observation: dict, request: dict, descriptor_size: int,
+                        object_size: int) -> dict:
+    """Normalize one admitted live create-state invocation at the recovered ABI."""
     image_base, return_address, entry, final = _admitted_invocation(observation)
     returned = final.get("rax")
     descriptor_register = entry.get("rsi")
     if not isinstance(returned, int) or not isinstance(descriptor_register, int):
         raise ObservationError("the declared ABI registers were not observed")
     entry_address, descriptor = _native_region(
-        observation, "entry", "description", DEPTH_DESCRIPTOR_SIZE)
+        observation, "entry", "description", descriptor_size)
     exit_address, exit_descriptor = _native_region(
-        observation, "exit", "description", DEPTH_DESCRIPTOR_SIZE)
+        observation, "exit", "description", descriptor_size)
     if entry_address != descriptor_register:
         raise ObservationError("the observed descriptor is not the RSI argument")
     if exit_address != entry_address:
@@ -547,7 +548,7 @@ def native_depth_state(observation: dict, request: dict) -> dict:
     object_address, effect = None, None
     if returned != 0:
         object_address, effect = _native_region(
-            observation, "exit", "object", DEPTH_STATE_SIZE)
+            observation, "exit", "object", object_size)
         if object_address != returned:
             raise ObservationError("the observed object is not the returned pointer")
     return {
@@ -562,9 +563,15 @@ def native_depth_state(observation: dict, request: dict) -> dict:
         "returned": returned != 0,
         "aliased": returned == descriptor_register,
         "overlaps": returned != 0 and _overlaps(
-            object_address, DEPTH_STATE_SIZE, entry_address, DEPTH_DESCRIPTOR_SIZE),
+            object_address, object_size, entry_address, descriptor_size),
         "object": effect,
     }
+
+
+def native_depth_state(observation: dict, request: dict) -> dict:
+    """Normalize one admitted live `_GfxCreateDepthStencilState` observation."""
+    return native_create_state(observation, request, DEPTH_DESCRIPTOR_SIZE,
+                               DEPTH_STATE_SIZE)
 
 
 def _disposition(findings: list[str], kind: str,
@@ -682,40 +689,68 @@ def _admitted_provenance(normalized: dict, mode: str | None) -> bool:
             and isinstance(normalized["candidate"], dict))
 
 
+def _request_matches(request: dict, function: str, entry: str) -> bool:
+    from tools import trace
+    try:
+        return request.get("rva") == entry and trace.same_function_identity(
+            request.get("function"), function, rva=entry)
+    except trace.TraceError:
+        return False
+
+
+def _normalized_live_pair(reference: dict, candidate: dict, function: str, entry: str,
+                          normalize):
+    if any(not _request_matches(state["request"], function, entry)
+           for state in (reference, candidate)):
+        return None, _disposition(
+            [f"the observations are not of {function} at {entry}"], "unsupported", ())
+    modes = (_execution_mode(reference), _execution_mode(candidate))
+    if modes not in ALLOWED_PAIRS:
+        return None, _disposition(
+            ["the execution configurations are not an admitted comparison pair"],
+            "unsupported", ())
+    try:
+        original = normalize(reference)
+        replacement = normalize(candidate)
+    except ObservationError as error:
+        return None, _disposition([str(error)], "incomplete", ())
+    if not _admitted_provenance(original, modes[0]):
+        return None, _disposition(
+            ["the original reference has candidate provenance"
+             if modes[0] == "gl"
+             else "the reconstructed reference has no candidate provenance"],
+            "unsupported", ())
+    if not _admitted_provenance(replacement, modes[1]):
+        return None, _disposition(["the candidate observation has no candidate provenance"],
+                                  "unsupported", ())
+    if original["executable_sha256"] != replacement["executable_sha256"]:
+        return None, _disposition(["the two executions are not the same game build"],
+                                  "unsupported", ())
+    problems = []
+    if original["invocation"] != replacement["invocation"]:
+        problems.append(f"the invocation differs ({original['invocation']} vs "
+                        f"{replacement['invocation']})")
+    if original["caller_rva"] != replacement["caller_rva"]:
+        problems.append(f"the calling context differs ({original['caller_rva']:#x} vs "
+                        f"{replacement['caller_rva']:#x})")
+    if problems:
+        return None, _disposition(problems, "incomparable", ())
+    return (original, replacement), None
+
+
 def _setter_state(state: dict) -> dict:
     mode = _execution_mode(state)
-    normalized = native_set_vertex_buffers(state["observation"], state["request"])
-    if not _admitted_provenance(normalized, mode):
-        raise ObservationError("the acquisition provenance is not the admitted one")
-    return {**normalized, "mode": mode}
+    return {**native_set_vertex_buffers(state["observation"], state["request"]),
+            "mode": mode}
 
 
 def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
     """Compare the scoped vertex-binding contract of two admitted acquisitions."""
-    if any(state["request"].get("function") != SETTER_FUNCTION or
-           state["request"].get("rva") != SETTER_ENTRY
-           for state in (reference, candidate)):
-        return _disposition(["the observations are not of the vertex-buffer setter"],
-                            "unsupported", ())
-    if (_execution_mode(reference), _execution_mode(candidate)) not in ALLOWED_PAIRS:
-        return _disposition(["the execution configurations are not an admitted pair"],
-                            "unsupported", ())
-    try:
-        original = _setter_state(reference)
-        replacement = _setter_state(candidate)
-    except ObservationError as error:
-        return _disposition([str(error)], "incomplete", ())
-    if original["executable_sha256"] != replacement["executable_sha256"]:
-        return _disposition(["the two executions are not the same game build"],
-                            "unsupported", ())
-    incomparable = [message for message, holds in (
-        (f"the invocation differs ({original['invocation']} vs {replacement['invocation']})",
-         original["invocation"] == replacement["invocation"]),
-        (f"the caller differs ({original['caller_rva']:#x} vs {replacement['caller_rva']:#x})",
-         original["caller_rva"] == replacement["caller_rva"]),
-    ) if not holds]
-    if incomparable:
-        return _disposition(incomparable, "incomparable", ())
+    pair, problem = _normalized_live_pair(
+        reference, candidate, SETTER_FUNCTION, SETTER_ENTRY, _setter_state)
+    if problem:
+        return problem
+    original, replacement = pair
     domain = (1, 0, False, False, True, True)
     for label, state in (("original", original), ("reconstructed", replacement)):
         observed = (state["count"], state["first_slot"], state["offsets_present"],
@@ -742,65 +777,40 @@ def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
     return _disposition(findings, "exact" if not findings else "divergent", ())
 
 
-def compare_depth_state(reference: dict, candidate: dict) -> dict:
-    """Compare one admitted reference with one admitted reconstructed run.
+BLEND_STATE_FUNCTION = "_GfxCreateBlendState"
+BLEND_STATE_ENTRY = "0x15e9d11"
+BLEND_STATE_SIZE = 0x48
+BLEND_DESCRIPTOR_OFFSET = 0x24
+BLEND_DESCRIPTOR_SIZE = 0x24
+BLEND_STATE_UNWRITTEN = (0x03,)
 
-    Both observations must already be admitted acquisitions. Correspondence
-    precedes effects: the same executable, semantic entry, invocation, calling
-    context and declared descriptor. The descriptor must be preserved by both
-    executions; a reconstructed mutation is divergent even when the returned
-    object is identical. No candidate-provided flag is consulted. A
-    reconstructed GL reference is admitted only against exclusive Metal, so the
-    complete O/G/M set is three ordinary pairwise receipts.
-    """
-    if any(state["request"].get("function") != DEPTH_STATE_FUNCTION or
-           state["request"].get("rva") != DEPTH_STATE_ENTRY
-           for state in (reference, candidate)):
-        return _disposition(
-            ["the observations are not of the reconstructed depth-state entry"],
-            "unsupported")
-    reference_mode = _execution_mode(reference)
-    candidate_mode = _execution_mode(candidate)
-    if (reference_mode, candidate_mode) not in ALLOWED_PAIRS:
-        return _disposition(
-            ["the execution configurations are not an admitted comparison pair"],
-            "unsupported")
-    try:
-        original = native_depth_state(reference["observation"], reference["request"])
-        replacement = native_depth_state(candidate["observation"], candidate["request"])
-    except ObservationError as error:
-        return _disposition([str(error)], "incomplete")
-    if not _admitted_provenance(original, reference_mode):
-        return _disposition(
-            ["the original reference has candidate provenance"
-             if reference_mode == "gl"
-             else "the reconstructed reference has no candidate provenance"],
-            "unsupported")
-    if not _admitted_provenance(replacement, candidate_mode):
-        return _disposition(["the candidate observation has no candidate provenance"],
-                            "unsupported")
-    if original["executable_sha256"] != replacement["executable_sha256"]:
-        return _disposition(["the two executions are not the same game build"],
-                            "unsupported")
-    incomparable = [
-        message for message, holds in (
-            (f"the invocation differs ({original['invocation']} vs "
-             f"{replacement['invocation']})",
-             original["invocation"] == replacement["invocation"]),
-            (f"the calling context differs ({original['caller_rva']:#x} vs "
-             f"{replacement['caller_rva']:#x})",
-             original["caller_rva"] == replacement["caller_rva"]),
-            ("the effective descriptors differ",
-             original["descriptor"] == replacement["descriptor"]),
-        ) if not holds]
-    if incomparable:
-        return _disposition(incomparable, "incomparable")
+
+def _state_contract_state(state: dict, descriptor_size: int,
+                          object_size: int) -> dict:
+    return {**native_create_state(state["observation"], state["request"],
+                                  descriptor_size, object_size),
+            "mode": _execution_mode(state)}
+
+
+def _compare_create_state(reference: dict, candidate: dict, function: str, entry: str,
+                          descriptor_size: int, object_size: int, descriptor_offset: int,
+                          unwritten: tuple[int, ...], label: str) -> dict:
+    def normalize(state: dict) -> dict:
+        return _state_contract_state(state, descriptor_size, object_size)
+
+    pair, problem = _normalized_live_pair(
+        reference, candidate, function, entry, normalize)
+    if problem:
+        return problem
+    original, replacement = pair
+    if original["descriptor"] != replacement["descriptor"]:
+        return _disposition(["the effective descriptors differ"], "incomparable")
     if not original["preserved"]:
-        return _disposition(["the original modified the caller's descriptor"],
+        return _disposition([f"the original modified the caller's {label} descriptor"],
                             "unsupported")
     if not replacement["preserved"]:
-        return _disposition(["the reconstructed function modified the caller's "
-                             "descriptor"], "divergent")
+        return _disposition([f"the reconstructed function modified the caller's "
+                             f"{label} descriptor"], "divergent")
     if original["aliased"] or original["overlaps"]:
         return _disposition(["the original returned object aliases its input"],
                             "unsupported")
@@ -815,15 +825,46 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
         return _disposition(
             ["both executions created no object; no effect was admitted"], "incomplete")
     findings = []
-    if replacement["object"][0x24:] != replacement["descriptor"]:
+    if replacement["object"][descriptor_offset:] != replacement["descriptor"]:
         findings.append("the reconstructed object did not copy the admitted descriptor")
     findings += [
         f"the consequential object byte {offset:#x} differs "
         f"({original['object'][offset]:#04x} vs {replacement['object'][offset]:#04x})"
-        for offset in range(DEPTH_STATE_SIZE)
-        if offset not in DEPTH_STATE_UNWRITTEN
+        for offset in range(object_size)
+        if offset not in unwritten
         and original["object"][offset] != replacement["object"][offset]]
-    return _disposition(findings, "divergent" if findings else "exact")
+    return _disposition(findings, "divergent" if findings else "exact", unwritten)
+
+
+def compare_depth_state(reference: dict, candidate: dict) -> dict:
+    """Compare one admitted reference with one admitted reconstructed run.
+
+    Correspondence precedes effects: the same executable, semantic entry,
+    invocation, calling context and declared descriptor. The descriptor must be
+    preserved by both executions; a reconstructed mutation is divergent even
+    when the returned object is identical. A reconstructed GL reference is
+    admitted only against exclusive Metal, so the complete O/G/M set is three
+    ordinary pairwise receipts.
+    """
+    return _compare_create_state(
+        reference, candidate, DEPTH_STATE_FUNCTION, DEPTH_STATE_ENTRY,
+        DEPTH_DESCRIPTOR_SIZE, DEPTH_STATE_SIZE, 0x24, DEPTH_STATE_UNWRITTEN,
+        "depth-state")
+
+
+def compare_blend_state(reference: dict, candidate: dict) -> dict:
+    """Compare admitted blend-state creation through the shared state contract."""
+    return _compare_create_state(
+        reference, candidate, BLEND_STATE_FUNCTION, BLEND_STATE_ENTRY,
+        BLEND_DESCRIPTOR_SIZE, BLEND_STATE_SIZE, BLEND_DESCRIPTOR_OFFSET,
+        BLEND_STATE_UNWRITTEN, "blend-state")
+
+
+LIVE_CONTRACTS = (
+    (SETTER_FUNCTION, SETTER_ENTRY, compare_set_vertex_buffers),
+    (DEPTH_STATE_FUNCTION, DEPTH_STATE_ENTRY, compare_depth_state),
+    (BLEND_STATE_FUNCTION, BLEND_STATE_ENTRY, compare_blend_state),
+)
 
 
 def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
@@ -842,22 +883,31 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
             return _disposition([f"the {name} acquisition is not admitted: "
                                  f"{document['refused']}"], "incomplete", ())
     first_request, second_request = first["request"], second["request"]
-    if (first_request.get("function"), first_request.get("rva")) != \
-            (second_request.get("function"), second_request.get("rva")):
-        result = _disposition(
-            ["the acquisitions are not of the same function and entry"],
-            "incomparable", ())
-    elif (first_request.get("function") == SETTER_FUNCTION and
-          first_request.get("rva") == SETTER_ENTRY):
-        result = compare_set_vertex_buffers(first, second)
-    elif (first_request.get("function") == DEPTH_STATE_FUNCTION and
-          first_request.get("rva") == DEPTH_STATE_ENTRY):
-        result = compare_depth_state(first, second)
+    first_rva = first_request.get("rva")
+    try:
+        same_identity = (first_rva == second_request.get("rva") and
+                         trace.same_function_identity(
+                             first_request.get("function"),
+                             second_request.get("function"), rva=first_rva))
+    except trace.TraceError as error:
+        same_identity = None
+        identity_problem = str(error)
     else:
-        result = _disposition(
-            [f"no comparison contract covers {first_request.get('function')!r} "
-             f"at {first_request.get('rva')!r}; the observed effects are unsupported"],
-            "unsupported", ())
+        identity_problem = "the acquisitions are not of the same function and entry"
+    if not same_identity:
+        result = _disposition([identity_problem], "incomplete" if same_identity is None
+                              else "incomparable", ())
+    else:
+        result = None
+        for function, entry, compare in LIVE_CONTRACTS:
+            if first_rva == entry and _request_matches(first_request, function, entry):
+                result = compare(first, second)
+                break
+        if result is None:
+            result = _disposition(
+                [f"no comparison contract covers {first_request.get('function')!r} "
+                 f"at {first_rva!r}; the observed effects are unsupported"],
+                "unsupported", ())
     result["identity"] = {
         "format": 1,
         "comparator": "validation/function_compare.py",

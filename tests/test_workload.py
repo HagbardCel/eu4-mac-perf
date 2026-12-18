@@ -198,6 +198,9 @@ class ResourceResolutionTests(unittest.TestCase):
         with self.assertRaises(EvidenceError) as refused:
             workload_resource(document, directory, identity)
         self.assertIn("exactly one", str(refused.exception))
+
+
+    def test_canonical_view_reports_output_and_resources(self):
         document = json.loads((support.FIXTURES / "tiny-gl/workload.json").read_text())
         document["textures"] = [texture_entry(
             min_filter=9728, mag_filter=9728, level=2, layout="BGRA8",

@@ -23,7 +23,10 @@ executed through the trusted generic host with its typed ABI adapter.
 
 ## One implementation per mechanism
 
-`validation/function_compare.py` owns all three shared mechanisms:
+`validation/function_compare.py` owns the shared mechanisms and, for live
+observation comparison, one canonical identity check plus one bounded
+function-contract table. A new live function reuses those primitives rather
+than creating another comparison framework.
 
 | Mechanism | Owner |
 | --- | --- |
@@ -74,15 +77,20 @@ output of the current revision.
 
 ## Limitations
 
-- Two functions are wired. A new live function work item uses the same
-  ordinary O → G → M workflow: implement the reconstructed G entry and install
-  it through `renderer/live/eu4_gl_live.cpp` with an explicit bounded site,
-  extend the typed contract in `validation/function_compare.py` using the shared
-  host serializer, observation parser and effect comparator, and reacquire
-  authentic observations after consequential source changes. Live observations
-  report the observed artifact and unverified source association separately
-  from the current candidate and durable checkpoint. A new function adds its
-  typed adapter and regression, not another serializer, parser or comparator.
+- The original static/host differential still wires two functions; the live
+  comparison table supports depth-state creation, vertex-buffer binding and
+  the review's extension demonstration for `_GfxCreateBlendState` creation
+  (`0x15e9d11`, shared create-state comparator, padding byte `0x03` excluded).
+  A new live function uses the same ordinary O → G → M workflow: implement or
+  reuse the reconstructed entry, add one bounded row to the existing GL live
+  registration table (`renderer/live/eu4_gl_live.cpp`), export the Metal
+  replacement symbol in `renderer/live/eu4_metal_live.mm`, add the
+  function-specific contract to `LIVE_CONTRACTS` in
+  `validation/function_compare.py`, and reacquire authentic observations after
+  consequential source changes. Live observations report the observed artifact
+  and unverified source association separately from the current candidate and
+  durable checkpoint. A new function adds its typed adapter/contract and
+  regression, not another serializer, parser, observer or comparator.
 - Emulated-original plus candidate execution is not native/live evidence and not
   independent qualification.
 - Independent qualification compiles `validation/function_compare.py` and the

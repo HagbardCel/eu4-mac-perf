@@ -488,7 +488,8 @@ function environment(definition, config) {
   const cleared = Object.fromEntries(Object.keys(process.env).map(key => [key, undefined]))
   const bound = definition.privileged ? config.qualifierEnvironment
     : Object.fromEntries(Object.entries(process.env).filter(([key]) => ENVIRONMENT.has(key)))
-  return { ...cleared, ...bound, EU4_EVIDENCE_ROOT: config.evidenceRoot }
+  return { ...cleared, ...bound, EU4_EVIDENCE_ROOT: config.evidenceRoot,
+    ...(config.researchCorpus ? { EU4_RESEARCH_CORPUS: config.researchCorpus } : {}) }
 }
 
 export function mountTools(ctx, config) {

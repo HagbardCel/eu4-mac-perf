@@ -1,16 +1,33 @@
 # Source budget
 
-
-
-## Current policy: role-separated source budget (2026-12-18)
+## Current policy: role-separated cumulative source budget (2026-12-18)
 
 Numerical maintained-source budgets apply to the **harness-development agent** developing and maintaining the harness, scientific tools and reusable workbench. They do not apply to the **autonomous migration agent** implementing reconstructed OpenGL, native Metal functionality, narrowly scoped engine semantics, function-specific observation/comparison contracts, regression tests, justified temporary replacements and consolidation. The 29,500 LOC architectural target remains a harness-design complexity aspiration.
 
-For harness development, the approved numerical allowance remains **54,448 maintained LOC including tests** (with up to 500 LOC intermediate overlap where an identified replacement and retirement test apply), governed by the reconciliation and approval rules below. Harness-development changes must continue to measure and report their census and stay within that applicable allowance.
+**Agreed baseline and cumulative harness account.** Role separation is anchored at the agreed baseline commit **`bd719b90`**, whose total maintained-source census is **B0 = 54,390 LOC including tests**. Let `ΔH_i` be the net maintained-source change attributable to harness-development work at checkpoint `i` (scientific production code, enabling infrastructure, build/integration and tests; ordinary documentation is excluded) and `ΔM_i` the separate net change attributable to autonomous migration work. The accounts are:
+
+- Harness-development account: `H_t = B0 + Σ ΔH_i`.
+- Migration account (informational): `M_t = Σ ΔM_i`.
+- Total maintained-source census (recorded separately for architectural oversight and source references): `C_t = H_t + M_t`.
+
+Migration changes never enter `H_t`; migration deletions create no harness budget credit, and migration growth neither consumes harness allowance nor requires harness compensation or unrelated deletions. Conversely, harness-development growth is governed only by the approved cumulative harness allowance and remains binding. The prior absolute total-tree ceiling **54,448 LOC** was measured before role separation; at `B0 = 54,390` its equivalent harness net-growth allowance is **+58 LOC**. The approved 500-LOC temporary overlap remains available to harness development only under its recorded replacement/retirement conditions and never converts migration changes into harness capacity.
+
+**Current corrective review request.** The corrective harness implementation for PR #373 (review-corrected head) measures cumulative harness net growth **+560 LOC** from `B0` (`H = 54,950 LOC`; total census `54,950`, since this PR contains harness work only). This is **502 LOC above** the previously approved total-equivalent harness allowance of 54,448. The net growth restores the 50 previously independent regression methods (and their existing shared test bodies), adds independent review controls and implements the verified identity, comparison-extension, inspection and bounded-termination corrections without artificial compression. The PR reports the required increase explicitly: **at least +560 LOC cumulative harness allowance from B0** (total-equivalent ceiling 54,950) is required for merge; any additional working headroom is an operator decision. No increased allowance is self-approved in this PR.
+
+**Accounting example (role separation).** Starting at `B0 = 54,390`:
+
+| Checkpoint change | `ΔH` | `ΔM` | `H_t` | `M_t` | Total `C_t` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Agreed baseline `bd719b90` | 0 | 0 | 54,390 | 0 | 54,390 |
+| Autonomous migration session adds +2,000 | 0 | +2,000 | 54,390 | +2,000 | 56,390 |
+| Migration session retires −300 of its own code | 0 | −300 | 54,390 | +1,700 | 56,090 |
+| Harness-only correction adds +50 | +50 | 0 | 54,440 | +1,700 | 56,140 |
+
+The harness-only correction is evaluated against `H_t ≤ 54,390 + 58 = 54,448` (it passes) even though total census is above the former total ceiling. A migration deletion does not free harness capacity. The corrective PR above exceeds the +58 allowance by 502 LOC and therefore reports its required increase rather than compressing or deleting independent regression controls.
 
 For autonomous migration, there is **no numerical global LOC ceiling, zero-net-growth requirement, deletion-funded allowance, temporary-overlap allowance, LOC-based continuation permission, or LOC-based checkpoint, promotion or merge rejection**. Migration source growth is **informational only**: reuse the existing working-tree census below when useful, do not require repeated hand-authored census scripts or per-round budget reconciliation, and do not require unrelated deletions. The migration agent remains bound by the scientific, architectural, simplicity and operational requirements in [AGENTS.md](../AGENTS.md).
 
-Historical approvals and measurements below remain historical records at their recorded revisions. They are not a migration gate and are not rewritten to conform to this policy.
+Historical approvals and measurements below remain historical records at their recorded revisions. They are not a migration gate and are not rewritten to conform to this policy. Reuse the existing Git working-tree census below; no new accounting service, policy engine, role registry or census hook is required. Report `ΔH`, `ΔM`, `H_t` and total `C_t` separately by responsibility. Repairing a census or removing migration code grants no harness capacity.
 
 ### Historical allowance records (harness-development budget; not migration gates)
 

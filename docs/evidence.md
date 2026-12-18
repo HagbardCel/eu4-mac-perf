@@ -426,6 +426,14 @@ artifact. Established findings belong in `docs/knowledge/`, not in a
 query-artifact store. Static evidence remains distinct from native behavioral
 evidence.
 
+`eu4_inspect` (also `python3.14 -m tools.evidence`) enumerates retained evidence
+metadata without reading payload bodies and pages with `limit`/`offset`. Native
+trace entries carry a concise `function_observation` summary from their declared
+acquisition/request/observation metadata (identity, mode, status, tier and
+replacement), while the raw retained acquisition remains the detailed record.
+The inventory also pages its retained research listing consistently with the
+other collections.
+
 ## Raw acquisition artifacts
 
 A native capture writes one raw acquisition directory:

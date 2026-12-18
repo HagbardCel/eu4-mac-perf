@@ -70,15 +70,20 @@ authority. Offline replay, emulation and static analysis support investigation
 and regression testing; they do not establish live equivalence on their own.
 Static research resolves exact function entries and recorded callsites; it does
 not guess containing functions from nearby entries without reliable extent
-information. Live function identity uses the verified executable, exact entry
-RVA, observed frame and replacement/module identity; corresponding short,
-qualified, mangled and demangled names are accepted only when they denote that
-verified function, while arbitrary substrings, wrong entries, distinct
-overloads and wrong replacement symbols or modules are refused. Prepared
-association references use the existing authorized evidence-root conventions.
-Observations remain bound to the artifact and source association actually
-observed; a later source change does not retroactively attach earlier evidence
-to a new candidate build.
+information. Live function identity is bound to the verified executable, exact
+entry RVA, observed frame and replacement/module identity. Parsed spelling
+preserves explicit signatures and trailing qualifiers: an absent signature and
+an explicit empty parameter list are distinct (`Foo` vs `Foo()`), different
+parameter lists or qualifiers never match, and different namespaces/overloads
+are refused. A differing original spelling is reconciled only through aliases
+from the pinned exact-entry retained corpus; a required unavailable corpus
+fails explicitly rather than becoming a successful identity resolution.
+Replacement exports require exact normalized symbol identity. The same
+canonical identity governs admitted comparison and selection of the
+function-specific comparison contract. Prepared association references use the
+existing authorized evidence-root conventions. Observations remain bound to the
+artifact and source association actually observed; a later source change does
+not retroactively attach earlier evidence to a new candidate build.
 A capability is claimed only within the tier that actually demonstrated it.
 Report exploratory reach, diagnostic findings, unavailable observations and
 independent qualification separately. Optimize measured bottlenecks on
@@ -119,7 +124,8 @@ backend's implementation.
 Live functional equivalence and independent regression qualification are
 distinct requirements. One function-observation adapter (`tools/trace.py`)
 observes all three configurations, and one pairwise contract
-(`validation/function_compare.py`) evaluates O/G, O/M and G/M; a reconstructed
+(`validation/function_compare.py`) evaluates O/G, O/M and G/M through shared
+live-pair admission and one bounded contract table; a reconstructed
 GL reference is admitted only against the exclusive-Metal candidate. An M
 observation requires admitted exclusive-Metal initialization evidence in
 addition to the observed replacement dispatch, so a breakpoint inside a

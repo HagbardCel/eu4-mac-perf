@@ -131,6 +131,8 @@ class FunctionDifferentialTests(unittest.TestCase):
         self.assertTrue(document["diagnostic"])
         self.assertEqual(document["normalised_roles"]["slot"], 0)
         self.assertEqual(document["normalised_roles"]["selector"], 0xFFFFFFFF)
+
+    def test_set_constant_mutation_matrix(self):
         for name, offset, value, fragment in (
                 ("word count", 0xC8, 9, "0xc8"),
                 ("outside the common window", 0x20, 0xFF, "0x20")):
@@ -148,6 +150,8 @@ class FunctionDifferentialTests(unittest.TestCase):
         self.assertEqual(document["verdict"], "incomplete")
         self.assertEqual(document["unaccounted_effects"][0]["offset"], 0x130)
         self.assertEqual(document["unaccounted_effects"][0]["length"], 0xD0)
+
+    def test_scope_and_execution_dimensions(self):
         experiment = _set_experiment()
         experiment["scope"] = "instruction_window"
         experiment.pop("return_rva")
@@ -244,12 +248,16 @@ class FunctionDifferentialTests(unittest.TestCase):
         self.assertEqual([entry["name"] for entry in document["unobservable"]],
                          ["RAX", "RBP"])
         emulate.assert_not_called()
+
+    def test_incomplete_authentic_observation_is_not_run(self):
         observation = self._authentic_observation()
         observation["status"] = "incomplete"
         document = self._evaluate(_set_experiment(), observation=observation)
         self.assertEqual(document["verdict"], "incomplete")
         self.assertEqual(document["execution"], "not-run")
         self.assertEqual(document["missing_observation"]["status"], "incomplete")
+
+    def test_authentic_exit_only_region_is_unaccounted(self):
         for name, address, size in (
                 ("created", 0x101DE4400, 0x10),
                 ("extended", 0x101DE4100, 0x200)):
@@ -269,6 +277,8 @@ class FunctionDifferentialTests(unittest.TestCase):
                 self.assertNotIn(name,
                                  document["original_observation"]["memory"]["entry"])
                 emulate.assert_not_called()
+
+    def test_uncompared_declared_region_is_incomplete(self):
         experiment = _set_experiment()
         experiment["regions"].append(
             {"address": "0x101de4400", "bytes": "00" * 4, "access": "read"})
@@ -289,11 +299,15 @@ class FunctionDifferentialTests(unittest.TestCase):
         document, pattern, host_run = self._evaluate_force()
         self.assertEqual(document["verdict"], "agree")
         self.assertIn(pattern.hex(), host_run.call_args.args[1])
+
+    def test_interior_force_wireframe_pointer_is_scoped(self):
         document, _, _ = self._evaluate_force(size=0x1B0, offset=0x10)
         self.assertEqual(document["verdict"], "agree", document["failures"])
         self.assertEqual(document["comparison"]["accounting"]["compared"][0]["offset"],
                          0x10)
         self.assertEqual(document["normalised_roles"]["size"], 0x1A0)
+
+    def test_original_scope_binding(self):
         experiment = _set_experiment()
         experiment["original"] = {"name": "_GfxSetConstantBuffer", "scope": "function"}
         experiment["scope"] = "function_invocation"
@@ -315,6 +329,8 @@ class FunctionDifferentialTests(unittest.TestCase):
             with self.subTest(change=change), \
                     self.assertRaisesRegex(fd.DifferentialError, message):
                 self._evaluate(dict(experiment, **change))
+
+    def test_original_scope_and_frame_binding(self):
         observation = self._authentic_observation()
         observation["function"]["frame"] = "_Other"
         with self.assertRaisesRegex(fd.DifferentialError,
@@ -329,6 +345,8 @@ class FunctionDifferentialTests(unittest.TestCase):
                                    "entry_rva": "0x15ed175"}
         with self.assertRaisesRegex(fd.DifferentialError, "incomparable"):
             self._evaluate(experiment, observation=observation)
+
+    def test_wireframe_interior_pointer_scope_and_host_input(self):
         size, offset, value = 0x1B0, 0x10, 0x7F
         pattern = bytes((index * 13 + 5) & 0xFF for index in range(size))
         post = bytearray(pattern)
@@ -350,6 +368,8 @@ class FunctionDifferentialTests(unittest.TestCase):
         lines = fc.protocol_text(spec).splitlines()
         self.assertEqual(lines[:3], ["gfx_force_wireframe", "7f", "416"])
         self.assertEqual(lines[3], pattern[offset:].hex())
+
+    def test_pointer_role_is_normalised_and_checked(self):
         candidate = self._candidate_with(
             slice(0xD0, 0xD8), (0x123456789).to_bytes(8, "little"))
         self.assertEqual(self._evaluate(_set_experiment(),
@@ -358,6 +378,8 @@ class FunctionDifferentialTests(unittest.TestCase):
         candidate["stored_buffer"] = "foreign"
         self.assertEqual(self._evaluate(_set_experiment(),
                                         candidate=candidate)["verdict"], "differ")
+
+    def test_registry_adapter_declares_only_roles(self):
         for name, adapter in fd.experiments.REGISTRY.items():
             with self.subTest(function=name):
                 self.assertEqual(
@@ -366,6 +388,8 @@ class FunctionDifferentialTests(unittest.TestCase):
                      "exit_registers", "observe"},
                     "a function adapter declares observation roles only; it "
                     "must not own serialization or comparison")
+
+    def test_original_function_must_match_the_candidate_adapter(self):
         experiment = _set_experiment()
         experiment["original"] = {"name": "_GfxForceWireframe",
                                   "scope": "function"}
@@ -411,6 +435,8 @@ class ObservationTypeTests(unittest.TestCase):
                 fc.integer(value)
         self.assertEqual(fc.integer("0x10"), 16)
         self.assertEqual(fc.integer(16), 16)
+
+    def test_boolean_and_missing_fields_are_strict(self):
         base = {"function": "gfx_force_wireframe", "pre": "00", "post": "00"}
 
         def check(spec_fields, observed, differs):

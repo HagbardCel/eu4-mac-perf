@@ -120,9 +120,10 @@ or activate permissions in an existing session.
 Start the launcher for the candidate workspace with the desired `--minutes` and
 live bindings. After profile composition and workspace registration it prints
 the resolved candidate and validator, authorized minutes and UTC deadline,
-live-enabled or offline-only authority, the role-separated source policy
-(harness-development budget applies to harness work only; autonomous migration
-source growth is informational), the evidence root, dedicated home and native
+live-enabled or offline-only authority, the role-separated cumulative source
+policy (harness-development growth is accounted from the agreed baseline
+`bd719b90`; autonomous migration growth is a separate informational account),
+the evidence root, dedicated home and native
 `sessions/` directory, and the command below. It does not parse or repeat the URL reported
 by DSH. Open that URL, start a fresh session in the configured candidate
 workspace and submit once:
@@ -154,17 +155,23 @@ before claiming completion. Do not accumulate unrelated exploratory
 replacements. Current `_GfxSetShader` exploratory work remains experimental
 until its reconstructed GL implementation and authentic differentials exist.
 
-Adding a new G function reuses the existing infrastructure: implement the
-faithful reconstructed engine entry, add its bounded installation site to
-`renderer/live/eu4_gl_live.cpp`, rebuild the admitted candidate library, and use
-`eu4_capture` (`gl-live`) or `eu4_trace` (`gl-live`) with the explicit `site`,
-function and exact entry RVA. For comparison, extend the existing typed
-function contract in `validation/function_compare.py` (reusing the shared host
-serializer, observation parser and effect comparator); do not add a second
-observer, comparator, emulator or function registry. A normal intervention
-should use an existing simple function or a newly supported small one to
-establish actual G and M dispatch and explicit O/G, G/M and O/M dispositions.
-A synthetic comparison fixture alone does not establish authentic execution.
+Adding a new G/M function reuses the existing infrastructure: implement or
+reuse the faithful reconstructed engine entry, add one bounded row to the typed
+registration table in `renderer/live/eu4_gl_live.cpp` (select with
+`EU4_GL_LIVE_SITE=<site>`), export the exact normalized Metal replacement
+symbol and update its existing row in `renderer/live/eu4_metal_live.mm`, rebuild
+the admitted candidate libraries, and use `eu4_capture` (`gl-live`) or
+`eu4_trace` (`gl-live`/`metal-live`) with the explicit site, function, exact
+entry RVA and replacement symbol. For comparison, add one function-specific
+entry to `LIVE_CONTRACTS` in `validation/function_compare.py` reusing the shared
+live-pair provenance, identity, invocation and effect comparison helpers; do
+not add a second observer, comparator, emulator or function registry. The
+review-corrected extension demonstration added `_GfxCreateBlendState`
+(`0x15e9d11`) by reusing `gfx_create_blend_state` and the generic create-state
+comparator: authentic O, G and M traces were observed, and the dedicated
+`eu4_live_compare` CLI returned `exact` for O/G, G/M and O/M (with padding byte
+`0x03` explicitly excluded). A synthetic comparison fixture alone does not
+establish authentic execution.
 
 ### Canonical live-enabled session
 
@@ -403,11 +410,16 @@ requested address, actual containing entry, function identity and
 `relation: interior-callsite`; it does not guess an owner from the nearest
 preceding entry when reliable extent information is absent. Full demangled
 signatures with parameters resolve to the corresponding retained identity when
-unambiguous. Live observation and replacement identity accept demonstrably
-corresponding short, qualified, mangled and demangled spellings only after
-verified executable, exact entry, observed frame and replacement/module
-checks; arbitrary substrings, distinct overloads and wrong entries/frames are
-refused. `search_text` queries the
+unambiguous. Identity matching distinguishes an absent signature from an
+explicit empty signature (`Foo` vs `Foo()`) and preserves parameter lists and
+trailing qualifiers (`const`, `volatile`); distinct overloads and namespaces are
+not conflated. A short, qualified, mangled or demangled original spelling is
+reconciled only through the exact-entry retained corpus aliases after verified
+executable, exact entry and observed-frame checks; an unavailable corpus is an
+explicit refusal, never a successful identity resolution. Replacement symbols
+require exact normalized identity. Comparison and contract selection use the
+same canonical identity (`trace.same_function_identity`) rather than raw string
+equality. `search_text` queries the
 FTS5 pseudocode index; `function` returns compact metadata; `decompile` returns
 pseudocode; `callers` and `callees` return individual callsite edges with
 resolution and external/ultimate-external symbols. Representative calls:
@@ -455,12 +467,15 @@ differential's exact function-body scope check; neither is part of routine
 indexed retrieval.
 
 `eu4_inspect` summarizes a workload, operation, resource or program from declared
-metadata without reading payloads; with no input it enumerates admitted evidence.
-Retained trace observations are inspected through their raw acquisition,
-request and observation files (the existing acquisition path is returned by
-`eu4_trace`); a second inspection or summary API was not added because the
-existing enumeration and retained metadata already expose the concise identity
-without duplicating an inspection implementation.
+metadata without reading payload bodies. With no input it enumerates admitted
+evidence; retained native-trace entries include a concise `function_observation`
+summary (`acquisition`, `mode`, `function`, `rva`, `replacement`, `status`,
+`evidence_tier`) read from the declared acquisition/request/observation
+metadata, with normal `--limit`/`--offset` pagination. For example:
+`python3.14 -m tools.evidence --limit 5 --offset 147` shows the retained
+`dsh-trace-dt6mc_u4` blend observation. Raw acquisition, request and
+observation files remain the detailed record; no duplicate trace-summary tool
+was added.
 Reference inputs may name the agent-readable diagnostic class as
 `evidence:<path>` under `$EU4_EVIDENCE_ROOT/research/`. The agent may inspect
 protected original observations, expected images, inputs and reference values
@@ -686,7 +701,7 @@ scientific failures remain scientific findings and do not terminate the goal.
 
 The launcher retains sanitized launch facts in the dedicated home's `state/`
 beside the unique stop marker: candidate, branch and starting SHA; validator
-path and commit; minutes, UTC deadline, live authority and role-separated source policy;
+path and commit; minutes, UTC deadline, live authority and role-separated cumulative source policy;
 and the evidence, home and sessions locations. The plugin adds the actual owner
 session ID, goal identity, last confirmed settled candidate commit and eventual
 disposition as they become known, never inferring them from timestamps or

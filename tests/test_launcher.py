@@ -123,6 +123,7 @@ class LauncherPathTests(unittest.TestCase):
                 "URL reported by DSH", f"workspace {paths['candidate'].name} ({paths['candidate']})")
             for line in expected:
                 self.assertIn(line, output)
+            self.assertNotIn("54,448", output)
             self.assertNotIn("permanent ceiling", output)
             self.assertEqual([line for line in output.splitlines()
                               if line.startswith("/goal ")], [command])

@@ -1797,6 +1797,11 @@ void eu4_metal_live_set_vertex_buffers(void *handle, int32_t count, void *const 
     }
 }
 
+extern "C" __attribute__((visibility("default")))
+void *eu4_metal_live_create_blend_state(void *handle, const void *description) {
+    return wrapper_create_blend(handle, description);
+}
+
 const Eu4LiveSite *eu4_live_sites(int *count) {
     // The attributed constructor can run before C++ global initializers.
     // Materialize the inventory here before any constructor reads it.
@@ -1813,7 +1818,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ec3dd, "_GfxDestroyBlendState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_blend)},
         {0x15ec419, "_GfxDestroyDepthStencilState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_depth)},
         {0x15ec42a, "_GfxDestroyRasterizerState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_raster)},
-        {0x15e9d11, "_GfxCreateBlendState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_blend)},
+        {0x15e9d11, "_GfxCreateBlendState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_blend_state)},
         {0x15e9d61, "_GfxCreateDepthStencilState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_create_depth_stencil_state)},
         {0x15e9db2, "_GfxCreateRasterizerState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_raster)},
         {0x15ea6df, "_GfxBeginScene", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_begin_scene)},

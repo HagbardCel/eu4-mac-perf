@@ -23,7 +23,7 @@ import unittest
 from unittest import mock
 
 from tests import support
-from tools import candidate as artifacts, original_process, trace
+from tools import candidate as artifacts, original_process, research, trace
 from validation import function_compare as fc
 
 
@@ -220,19 +220,82 @@ class TraceRequestTests(unittest.TestCase):
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
+
+    def test_function_identity_alias_signature_and_corpus_rules(self):
+        self.assertFalse(trace.same_function_identity("Foo(int)", "Foo"))
+        self.assertFalse(trace.same_function_identity("Foo", "Foo()"))
+        self.assertFalse(trace.same_function_identity("Foo()", "Foo(int)"))
+        self.assertFalse(trace.same_function_identity("Foo(int)", "Foo(float)"))
+        self.assertFalse(trace.same_function_identity("Foo(int) const", "Foo(int)"))
+        self.assertFalse(trace.same_function_identity("Foo(int) const", "Foo(int) volatile"))
+        self.assertFalse(trace.same_function_identity("NS::Foo(int)", "Other::Foo(int)"))
+        self.assertFalse(trace.same_function_identity("__ZN3Foo3BarEv", "Foo::Bar()"))
+        aliases = {"Foo", "SetAll", "SShaderOpenGL::SetAll",
+                   "__ZN13SShaderOpenGL6SetAllEv"}
+        with mock.patch("tools.research.function_names", return_value=aliases):
+            self.assertTrue(trace.same_function_identity(
+                "Foo(int)", "Foo", rva="0x15ebc40"))
+            self.assertTrue(trace.same_function_identity(
+                "SetAll", "SShaderOpenGL::SetAll()", rva="0x15ebc40"))
+            self.assertTrue(trace.same_function_identity(
+                "__ZN13SShaderOpenGL6SetAllEv", "SShaderOpenGL::SetAll()",
+                rva="0x15ebc40"))
+            self.assertFalse(trace.same_function_identity(
+                "Other::SetAll()", "SShaderOpenGL::SetAll", rva="0x15ebc40"))
+            self.assertFalse(trace.same_function_identity(
+                "SetAll(int)", "SShaderOpenGL::SetAll()", rva="0x15ebc40"))
+        with mock.patch("tools.research.function_names",
+                        side_effect=research.ResearchError("corpus unavailable")):
+            self.assertFalse(trace.same_function_identity(
+                "SetAll", "SShaderOpenGL::SetAll()", rva="0x15ebc40"))
+            matched, reason = trace._identity_match(
+                "SetAll", "SShaderOpenGL::SetAll()", "0x15ebc40")
+            self.assertFalse(matched)
+            self.assertIn("corpus unavailable", reason)
+        self.assertTrue(trace._exact_replacement_identity(
+            "_replacement", "replacement"))
+        self.assertFalse(trace._exact_replacement_identity(
+            "short_name", "namespace::full_replacement"))
+
+    def test_original_admission_uses_verified_identity_aliases(self):
+        request, base = self.admission_fixture()
         short = "InternalSetTextureAndSamplerState"
         full = ("InternalSetTextureAndSamplerState(unsigned int, STextureOpenGL*, "
                 "SSamplerStateOpenGL const*, bool)")
-        request2 = dict(request, function=short, rva="0x15ecce2")
-        second = observation(dict(base, function=short, rva="0x15ecce2",
-                                  registers=["rdi"], memory=request["memory"]))
-        second["invocations"][0]["function"].update(symbol_name=full, frame=full)
-        self.assertEqual(trace._admit(second, request2, Path("/tmp"))["status"], "observed")
-        self.refuses(second, dict(request2, function=short + "(unsigned int)"))
-        self.assertTrue(trace.same_function_identity("NS::Foo()", "Foo"))
-        self.assertFalse(trace.same_function_identity("NS::Foo()", "Other::Foo"))
-        with mock.patch("tools.research.function_names", return_value={"__ZN3Foo3BarEv", "Foo::Bar"}):
-            self.assertTrue(trace.same_function_identity("Foo::Bar()", "__ZN3Foo3BarEv", rva="0x1000"))
+        request = dict(request, function=short, rva="0x15ecce2")
+        document = observation(dict(base, function=short, rva="0x15ecce2",
+                                    registers=["rdi"], memory=request["memory"]))
+        document["invocations"][0]["function"].update(symbol_name=full, frame=full)
+        with mock.patch("tools.research.function_names",
+                        return_value={short}):
+            self.assertEqual(trace._admit(document, request, Path("/tmp"))["status"],
+                             "observed")
+        with mock.patch.object(trace, "_corpus_aliases",
+                               side_effect=trace.TraceError("corpus unavailable")):
+            with self.assertRaisesRegex(trace.TraceError, "corpus unavailable"):
+                trace._admit(document, request, Path("/tmp"))
+        wrong_request = dict(request, function="InternalSetTextureAndSamplerState(unsigned int)")
+        with self.assertRaises(trace.TraceError):
+            trace._admit(document, wrong_request, Path("/tmp"))
+        with mock.patch("tools.research.function_names",
+                        return_value={short}):
+            self.refuses(document, dict(request, rva="0x15ecce3"), pattern="entry")
+        alias_request, alias_base = self.admission_fixture(
+            function="SetAll", rva="0x15ebc40")
+        alias_document = observation(dict(
+            alias_base, function="SetAll", rva="0x15ebc40", registers=["rdi"],
+            memory=alias_request["memory"]))
+        alias_document["invocations"][0]["function"].update(
+            symbol_name="SShaderOpenGL::SetAll()",
+            frame="SShaderOpenGL::SetAll()")
+        with mock.patch("tools.trace._corpus_aliases",
+                        return_value={"SetAll", "SShaderOpenGL::SetAll"}):
+            self.assertEqual(trace._admit(alias_document, alias_request, Path("/tmp"))["status"],
+                             "observed")
+        with mock.patch.object(trace, "_corpus_aliases",
+                               side_effect=trace.TraceError("corpus unavailable")):
+            with self.assertRaisesRegex(trace.TraceError, "corpus unavailable"):
+                trace._admit(alias_document, alias_request, Path("/tmp"))
 
     def test_current_format_admission_and_selection(self):
         request, base = self.admission_fixture(invocation=1, count=2)
@@ -293,6 +356,8 @@ class TraceRequestTests(unittest.TestCase):
         self.assertTrue(record["terminated"], record)
         self.assertTrue(record["sigterm"], record)
         child.wait(timeout=5)
+
+    def test_termination_owner_precedence(self):
         self.require_process_state()
         dead = subprocess.Popen([sys.executable, "-c", "pass"])
         dead.wait()
@@ -786,6 +851,8 @@ class ProducerVerifierTests(unittest.TestCase):
         with mock.patch.object(trace, "evidence_root", return_value=evidence), \
                 self.assertRaisesRegex(trace.TraceError, "Metal report"):
             trace.admit_acquisition(root)
+
+    def test_malformed_observation_is_a_structured_negative_result(self):
         evidence, result, _ = self.produced(malformed_observation=True)
         self.assertFalse(result["ok"])
         self.assertTrue(result["acquisition"])
@@ -794,6 +861,8 @@ class ProducerVerifierTests(unittest.TestCase):
         root = Path(result["acquisition"])
         self.assertTrue((root / "native/observation.json").is_file())
         self.assertTrue((root / "acquisition.json").is_file())
+
+    def test_partial_invocation_sequence_is_incomplete(self):
         result = produce(self, mode="gl", count=2)
         self.assertFalse(result["ok"], result)
         self.assertTrue(result["operational"]["ok"], result)
@@ -821,6 +890,8 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(reopened["scientific"]["status"], "incomplete")
         self.assertIn("window placement checks did not all hold",
                       " ".join(reopened["operational"]["problems"]))
+
+    def test_settlement_requires_verified_lifecycle_and_restoration_receipts(self):
         for relative in ("native/lifecycle.json", "display-restoration.json"):
             with self.subTest(receipt=relative):
                 evidence, result, root = self.produced()
@@ -845,6 +916,8 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertFalse(reopened["ok"])
         self.assertFalse(any("window" in problem
                              for problem in reopened["operational"]["problems"]))
+
+    def test_new_metal_boundary_is_admitted_with_diagnostics(self):
         def update(report):
             report.update(
                 status="stopped", boundary_kind="expected_unsupported_engine_boundary",
@@ -858,6 +931,8 @@ class ProducerVerifierTests(unittest.TestCase):
         original = produce(self, mode="gl", evidence=evidence)
         self.assertEqual(compare_acquisitions(original, produced, evidence)
                          ["disposition"], "exact")
+
+    def test_trace_summary_is_bounded_with_full_evidence_retained(self):
         huge = {"entry": {"big": {"address": 1, "bytes": "00" * (1 << 20)}},
                 "exit": {"big": {"address": 1, "bytes": "00" * (1 << 20)}}}
         report = {
@@ -876,7 +951,6 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertLess(len(serialized), 512000)
         self.assertNotIn("invocations", summary["observation"])
         self.assertEqual(summary["observation"]["memory_regions"], ["big"])
-        self.assertEqual(summary["references"]["acquisition"], "/tmp/acq")
 
     def test_candidate_observation_scope_is_explicit_not_milestone_bound(self):
         evidence = self.evidence()
@@ -897,6 +971,8 @@ class ProducerVerifierTests(unittest.TestCase):
             refused = produce(self, mode=mode, evidence=evidence,
                               replacement="bad symbol")
             assert_settled_refusal(self, refused, "replacement export name")
+
+    def test_metal_cold_admission_enforces_scope_and_request_shape(self):
         cases = (
             ("metal-live", "missing environment", lambda r: r.pop("environment"), "Metal|M"),
             ("metal-live", "missing library", lambda r: r.pop("library"), "Metal|M"),
@@ -1016,6 +1092,8 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual([compare_acquisitions(reference, metal, evidence)
                           ["disposition"] for reference in (original, candidate)],
                          ["exact", "exact"])
+
+    def test_effect_dispositions(self):
         cases = (
             ({"effect_offset": 0x04}, "divergent", "0x4"),
             ({"null_return": True}, "divergent", "return status"),
@@ -1035,6 +1113,55 @@ class ProducerVerifierTests(unittest.TestCase):
                                  metal_result)
                 self.assertTrue(any(finding in item for item
                                     in metal_result["findings"]), metal_result)
+
+    def test_prepared_association_evidence_references_and_result_locations(self):
+        evidence = self.evidence()
+        research = evidence / "research"
+        association = support.prepared_association(
+            research / "association", research / "observation", shared=True)
+        workspace = evidence / "candidate"
+        workspace.mkdir()
+        for reference, root in (("evidence:association", workspace),
+                                (str(association), workspace),
+                                ("association", research)):
+            self.assertEqual(trace.capture.authorized_prepared_root(
+                reference, root, evidence), (association.resolve(), research.resolve()))
+        for bad in ("evidence:", "evidence:../outside", "evidence:/absolute"):
+            with self.assertRaises(trace.capture.CaptureError):
+                trace.capture.authorized_prepared_root(bad, workspace, evidence)
+        library = workspace / "lib"
+        library.write_bytes(b"lib")
+        with mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence):
+            prepared = trace.capture.prepare(
+                evidence / "request", executable=Path(sys.executable), library=library,
+                metal=True, prepared_programs="evidence:association")
+        self.assertEqual(prepared["prepared_programs"]["directory"], str(association.resolve()))
+        _, result, retained = self.produced("gl-live")
+        refs = result["references"]
+        self.assertEqual(refs["acquisition"], str(retained))
+        self.assertTrue(all(Path(refs[key]).is_file() for key in
+                            ("request", "observation", "receipt", "lifecycle", "restoration")))
+        self.assertEqual((result["source"]["build_association"], refs["artifact"]["sha256"]),
+                         ("unverified", json.loads(
+                             (retained / "native/request.json").read_text())["library"]["sha256"]))
+
+    def test_comparison_uses_canonical_identity_across_aliases(self):
+        evidence = self.evidence()
+        original = produce(self, mode="gl", evidence=evidence)
+        candidate = produce(self, mode="gl-live", evidence=evidence,
+                            function="GfxCreateDepthStencilState")
+        result = compare_acquisitions(original, candidate, evidence)
+        self.assertEqual(result["disposition"], "exact", result)
+        other = produce(self, mode="gl-live", evidence=evidence,
+                        function="_GfxOtherEntry")
+        with mock.patch("tools.research.function_names",
+                        return_value={"_GfxCreateDepthStencilState"}):
+            result = compare_acquisitions(original, other, evidence)
+        self.assertEqual(result["disposition"], "incomparable", result)
+        wrong_entry = produce(self, mode="gl-live", evidence=evidence,
+                              function="GfxCreateDepthStencilState", rva="0x15e9d62")
+        result = compare_acquisitions(original, wrong_entry, evidence)
+        self.assertEqual(result["disposition"], "incomparable", result)
 
     def test_depth_state_semantics_are_compared_from_admitted_states(self):
         evidence, original, candidate = self.pair()
@@ -1092,6 +1219,8 @@ class ProducerVerifierTests(unittest.TestCase):
         shutil.copytree(Path(original["acquisition"]), forged)
         result = compare_acquisitions(forged, candidate, evidence)
         self.assertEqual(result["disposition"], "incomplete", result)
+
+    def test_negative_mutations_of_the_produced_acquisition(self):
         mutations = {
             "missing lifecycle receipt": lambda root, _record: (
                 (root / "native/lifecycle.json").unlink()),
@@ -1227,35 +1356,11 @@ class ProducerVerifierTests(unittest.TestCase):
             with self.subTest(error=type(error).__name__):
                 evidence, researched, association, before = prepared()
                 refusal(evidence, researched, association, before,
-                        patch=mock.patch.object(trace.capture, "_association_closure",
+                        patch=mock.patch.object(trace.capture, "prepared_association",
                                                 side_effect=error),
                         expect=str(error))
 
         evidence = self.evidence()
-        research = evidence / "research"
-        association = support.prepared_association(
-            research / "association", research / "observation", shared=True)
-        workspace = evidence / "candidate"
-        workspace.mkdir()
-        for reference, root in (("evidence:association", workspace),
-                                (str(association), workspace), ("association", research)):
-            self.assertEqual(trace.capture.authorized_prepared_root(
-                reference, root, evidence), (association.resolve(), research.resolve()))
-        with self.assertRaises(trace.capture.CaptureError):
-            trace.capture.authorized_prepared_root("evidence:../outside", workspace, evidence)
-        library = workspace / "lib"
-        library.write_bytes(b"lib")
-        with mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence):
-            prepared = trace.capture.prepare(
-                evidence / "request", executable=Path(sys.executable), library=library,
-                metal=True, prepared_programs="evidence:association")
-        self.assertEqual(prepared["prepared_programs"]["directory"], str(association.resolve()))
-        _, result, retained = self.produced("gl-live")
-        refs = result["references"]
-        self.assertEqual((refs["acquisition"], result["source"]["build_association"]),
-                         (str(retained), "unverified"))
-        self.assertTrue(all(Path(refs[key]).is_file() for key in
-                            ("request", "observation", "receipt", "lifecycle", "restoration")))
         real_write = Path.write_text
         def fail_restoration(path, *args, **kwargs):
             if path.name == "display-restoration.json":
@@ -1372,6 +1477,8 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(restoration["restored"])
         self.assertTrue(restoration["cancelled"])
         self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
+
+    def test_sigterm_during_restoration_settles_and_is_visible(self):
         evidence = self.evidence()
         with mock.patch.object(
                 trace.live_session, "restore_settings",
@@ -1404,6 +1511,8 @@ class ProducerVerifierTests(unittest.TestCase):
         remaining, converted = live_session.budget(time.time() + 20, 120)
         self.assertTrue(19 <= remaining <= 20.5 and now + 19 <= converted <= now + 21)
         self.assertLess(live_session.budget(time.time() - 5, 120)[0], 0)
+
+    def test_invalid_cli_selectors_are_structured_settled_refusals(self):
         for label, extra, message in (
                 ("invalid RVA", ["--rva", "15ec36a",
                                  "--observe-memory", "context=rdi:0:304"],
@@ -1441,6 +1550,8 @@ class ProducerVerifierTests(unittest.TestCase):
                               operator_patch={"deadline": time.time() + 5})
         assert_settled_refusal(self, refused, "closed")
         self.assertEqual(list(researched.iterdir()), [])
+
+    def test_failed_execution_with_cleanup_is_structured(self):
         evidence, result, _ = self.produced(run_timeout=True)
         self.assertFalse(result["ok"])
         self.assertTrue(result["operational"]["ok"], result)
@@ -1448,6 +1559,8 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(any("exceeded" in problem
                             for problem in result["scientific"]["problems"]), result)
         self.assertTrue(Path(result["acquisition"]).is_dir())
+
+    def test_lldb_nonzero_and_debuggee_crash_are_failed_experiments(self):
         evidence, failed, _ = self.produced(lldb_returncode=1)
         self.assertEqual((failed["ok"], failed["operational"]["execution_outcome"]),
                          (False, "failed"))
@@ -1459,6 +1572,8 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(any("crashed" in problem
                             for problem in crashed["scientific"]["problems"]), crashed)
         self.assertTrue((Path(crashed["acquisition"]) / "native/observation.json").is_file())
+
+    def test_altered_effective_original_request_is_operational(self):
         evidence, result, _ = self.produced(request_tamper=True)
         self.assertFalse(result["ok"])
         self.assertFalse(result["operational"]["ok"], result)
@@ -1547,6 +1662,8 @@ class ProducerVerifierTests(unittest.TestCase):
         assert_settled_refusal(self, refused, "unadmitted dependency")
         self.assertIsNone(refused["acquisition"])
         self.assertEqual(list(researched.iterdir()), [])
+
+    def test_post_launch_failure_preserves_the_acquisition(self):
         evidence = self.evidence()
         cleaned = {"started": True, "identity_known": True, "terminated": False,
                    "reaped": False, "state": "alive", "reason": "unestablished"}
@@ -1641,6 +1758,8 @@ class CandidateObservationTests(unittest.TestCase):
         self.assertEqual(admitted["function"]["symbol_name"], REPLACEMENT)
         Path(request["display"]["placement_library"]).write_bytes(b"changed")
         self.assertEqual(self.admit(request, document, root)["status"], "observed")
+
+    def test_candidate_negative_controls(self):
         cases = {
             "wrong tier": lambda d, r: d.update(evidence_tier="authentic-original"),
             "wrong module": lambda d, r: d["invocations"][0]["module"].update(
@@ -1665,16 +1784,22 @@ class CandidateObservationTests(unittest.TestCase):
                 mutate(document, request)
                 with self.assertRaises(trace.TraceError):
                     self.admit(request, document, root)
+
+    def test_a_replaced_artifact_is_refused(self):
         request, document, root = self.fixture()
         (root / "artifacts/libeu4-gl-live.dylib").write_bytes(b"rebuilt")
         with self.assertRaisesRegex(trace.TraceError, "retained candidate"):
             self.admit(request, document, root)
+
+    def test_null_return_is_a_complete_observation(self):
         request, document, root = self.fixture()
         record = document["invocations"][0]
         record["registers"]["exit"]["rax"] = 0
         record["memory"]["exit"]["object"] = {"address": 0, "bytes": None}
         admitted = self.admit(request, document, root)
         self.assertEqual(admitted["status"], "observed")
+
+    def test_original_observation_requires_original_tier(self):
         request, document, root = self.fixture()
         request = {key: value for key, value in request.items()
                    if key not in ("replacement", "library")}
@@ -1740,15 +1865,21 @@ class DispatchResolutionTests(unittest.TestCase):
         self.assertEqual(resolved["target"], 0x7FFF00001000)
         self.assertEqual(len(resolved["hops"]), 3)
         self.assertEqual(resolved["entry_bytes"], pages[0x1015E9D61][:6].hex())
+
+    def test_direct_jump_resolves(self):
         pages = self.pages(relay=False)
         read = lambda address, size: pages.get(address, b"")[:size]
         self.assertEqual(trace.resolve_dispatch(read, 0x100000000, 0x15E9D61,
                                                 0x1015E9D61 - 0x04000000)["target"],
                          0x1015E9D61 - 0x04000000)
+
+    def test_unpatched_entry_establishes_no_dispatch(self):
         pages = {0x1015E9D61: b"\x55\x48\x89\xe5\x41\x56" + b"\x90" * 9}
         read = lambda address, size: pages.get(address, b"")[:size]
         self.assertIsNone(trace.resolve_dispatch(read, 0x100000000, 0x15E9D61,
                                                  0x7FFF00001000)["target"])
+
+    def test_a_jump_away_from_the_replacement_is_not_establishment(self):
         pages = self.pages(relay=False)
         read = lambda address, size: pages.get(address, b"")[:size]
         self.assertIsNone(trace.resolve_dispatch(read, 0x100000000, 0x15E9D61,
@@ -1846,6 +1977,8 @@ class NativeObserverTests(unittest.TestCase):
                                  admitted["function"]["frame_pc"])
                 self.assertEqual(admitted["module"]["path"], request["library"]["path"])
                 self.assertIsNotNone(admitted["memory"]["exit"]["object"]["bytes"])
+
+    def test_original_observation_is_admitted(self):
         observation, request, destination = self.observe(candidate=False)
         trace._admit_provenance(observation, request, destination,
                                 verified_artifact=True)
@@ -1871,6 +2004,8 @@ class NativeObserverTests(unittest.TestCase):
             trace._admit_provenance(observation, request, destination,
                                     verified_artifact=True)
             trace._admit_invocation(record, request, observation["image_base"])
+
+    def test_failed_window_isolation_stops_before_return_or_second_invocation(self):
         observation, request, _destination = self.observe(
             candidate=False, window_probe=True, count=2)
         self.assertEqual(observation["status"], "incomplete")
@@ -1882,6 +2017,53 @@ class NativeObserverTests(unittest.TestCase):
         for key in ("returned", "return_pc", "exit_rsp", "step_out_error",
                     "return_matched", "stack_matched"):
             self.assertNotIn(key, record)
+
+
+class BlendStateContractTests(unittest.TestCase):
+    def _state(self, mode, *, candidate=False, object_mutation=None):
+        descriptor = bytes(range(0x24))
+        header = bytearray(0x48)
+        header[0x03] = 0x5A
+        header[0x24:] = descriptor
+        if object_mutation is not None:
+            object_mutation(header)
+        observation = {
+            "status": "observed", "admission": {"complete": True},
+            "image_base": 0x100000000, "return_address": 0x100000100,
+            "invocation": 1, "evidence_tier": "authentic-candidate" if candidate
+            else "authentic-original",
+            "registers": {
+                "entry": {"rdi": 0x2000, "rsi": 0x3000, "rax": 0},
+                "exit": {"rdi": 0x2000, "rsi": 0x3000, "rax": 0x4000}},
+            "memory": {
+                "entry": {"description": {"address": 0x3000,
+                                           "bytes": descriptor.hex()}},
+                "exit": {
+                    "description": {"address": 0x3000, "bytes": descriptor.hex()},
+                    "object": {"address": 0x4000, "bytes": bytes(header).hex()}}},
+        }
+        request = {"function": "_GfxCreateBlendState", "rva": "0x15e9d11",
+                   "replacement": {"symbol": "eu4_gl_live_create_blend_state"}
+                   if candidate else None, "executable_sha256": "a" * 64}
+        return {"request": request, "observation": observation,
+                "record": {"mode": mode}}
+
+    def test_blend_contract_exact_and_divergent(self):
+        original = self._state("gl")
+        self.assertEqual(fc.compare_blend_state(
+            original, self._state("gl-live", candidate=True))["disposition"], "exact")
+        self.assertEqual(fc.compare_blend_state(
+            original, self._state("metal-live", candidate=True))["disposition"], "exact")
+        divergent = fc.compare_blend_state(
+            original, self._state("gl-live", candidate=True,
+                                  object_mutation=lambda b: b.__setitem__(0x04, 0x7F)))
+        self.assertEqual(divergent["disposition"], "divergent", divergent)
+        padding = self._state("metal-live", candidate=True,
+                              object_mutation=lambda b: b.__setitem__(0x03, 0x11))
+        self.assertEqual(fc.compare_blend_state(original, padding)["disposition"], "exact")
+        copied = self._state("gl-live", candidate=True,
+                             object_mutation=lambda b: b.__setitem__(0x24, 0xFF))
+        self.assertEqual(fc.compare_blend_state(original, copied)["disposition"], "divergent")
 
 
 class SetterTrustedPathTests(unittest.TestCase):
@@ -1956,6 +2138,8 @@ class SetterTrustedPathTests(unittest.TestCase):
         self.assertEqual(trace._candidate_problems(
             dict(explicit, site="bad site", mode="gl-live"), "gl-live"),
             ["the installation site selector is malformed"])
+
+    def test_selected_domain_and_preservation(self):
         original = self._state("gl", candidate=False)
         self.assertEqual(self.compare(original, self._state("gl-live", candidate=True))
                          ["disposition"], "exact")
@@ -1972,6 +2156,8 @@ class SetterTrustedPathTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
                 self.assertEqual(self.compare(original, candidate)["disposition"], kind)
+
+    def test_prepared_association_is_independent_of_setter_identity(self):
         request = {"function": "_GfxOtherEntry", "rva": "0x15ed123",
                    "metal": {"config_path": "/tmp/c", "config_sha256": "b" * 64,
                              "report_path": "/tmp/r"},

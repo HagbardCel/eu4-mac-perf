@@ -286,6 +286,21 @@ def authorized_prepared_root(directory: object, workspace: Path | str,
     return source, research
 
 
+def prepared_association(root: Path | str, *, destination: Path | None = None,
+                         report_root: Path | None = None) -> dict:
+    """Validate and optionally retain one prepared association closure.
+
+    ``_association_closure`` remains the one admission owner; this wrapper only
+    resolves the identity and forwards the retention destination.
+    """
+    try:
+        root = Path(root).expanduser().resolve()
+    except (OSError, ValueError, TypeError) as error:
+        raise CaptureError(f"the prepared association root is unavailable: {error}") from error
+    return _association_closure(root, None, report_root=report_root,
+                                destination=destination)
+
+
 def load_request(directory: Path | str) -> dict:
     return json.loads((Path(directory) / "request.json").read_text())
 

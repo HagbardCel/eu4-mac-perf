@@ -212,6 +212,23 @@ class ResearchRetrievalTests(unittest.TestCase):
             document = self._q("search_text", "glBindTexture")
         self.assertEqual((document["status"], document["result"]), ("unavailable", None))
 
+    def test_interior_callsite_resolution_and_signature_forms(self):
+        interior = self._q("resolve", "0x2101")
+        self.assertEqual(interior["status"], "present")
+        result = interior["result"]
+        self.assertEqual(
+            (result["match"], result["requested_rva"], result["actual_entry_rva"],
+             result["relation"], result["matches"][0]["entry_rva"]),
+            ("interior", "0x2101", "0x2100", "interior-callsite", "0x2100"))
+        self.assertEqual(self._q("resolve", "0x1005")["status"], "absent")
+        self.assertEqual(self._q("resolve", "0x2101", offset=1)["status"], "absent")
+        for target, status, rvas in (
+                ("Exact::Name(int)", "present", ["0x1000"]),
+                ("Shared::Name(int)", "ambiguous", ["0x1200", "0x1300"])):
+            with self.subTest(target=target):
+                document = self._q("resolve", target)
+                self.assertEqual((document["status"], self._rvas(document)), (status, rvas))
+
     def test_call_edges_preserve_callsites_and_resolution(self):
         callers = self._q("callers", "Target::Run()")
         self.assertEqual((callers["status"], callers["result"]["entry_rva"], callers["result"]["name"],
@@ -236,11 +253,6 @@ class ResearchRetrievalTests(unittest.TestCase):
              "unresolved_other", None, None))
         self.assertEqual(self._q("callers", "0x5000")["result"]["callers"], [])
         self.assertEqual(self._q("callers", "0x9999")["status"], "absent")
-        interior = self._q("resolve", "0x2101")["result"]
-        self.assertEqual((interior["match"], interior["requested_rva"], interior["actual_entry_rva"],
-                          interior["relation"], interior["matches"][0]["entry_rva"]),
-                         ("interior", "0x2101", "0x2100", "interior-callsite", "0x2100"))
-        self.assertEqual(self._q("resolve", "0x1005")["status"], "absent")
 
     def test_pagination_is_stable_and_complete(self):
         first = self._q("resolve", "rate100", limit=1)

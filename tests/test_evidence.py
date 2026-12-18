@@ -74,6 +74,24 @@ class InventoryTests(unittest.TestCase):
                           document["selected"], document["source"]["workspace"]),
                          (0, True, str(source), None, str(support.REPO_ROOT)))
 
+    def test_inventory_summarizes_retained_function_observation(self):
+        root = support.scratch(self, prefix="evidence-trace-")
+        directory = root / "research/dsh-trace-demo"
+        (directory / "native").mkdir(parents=True)
+        write(directory / "acquisition.json", {"kind": "native-trace", "mode": "gl"})
+        write(directory / "native/request.json", {
+            "function": "_GfxSetViewPort", "rva": "0x15ea4f8",
+            "replacement": {"symbol": "eu4_gl_live_set_viewport"}})
+        write(directory / "native/observation.json", {
+            "status": "observed", "evidence_tier": "authentic-candidate"})
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
+            entry = evidence.inventory()["research"]["entries"][0]
+        self.assertEqual(entry["function_observation"], {
+            "acquisition": str(directory.resolve()), "mode": "gl",
+            "function": "_GfxSetViewPort", "rva": "0x15ea4f8",
+            "replacement": "eu4_gl_live_set_viewport", "status": "observed",
+            "evidence_tier": "authentic-candidate"})
+
     def test_inventory_shapes_and_pages(self):
         empty = support.scratch(self, prefix="empty-evidence-")
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(empty)}):

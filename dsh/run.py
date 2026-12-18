@@ -31,8 +31,9 @@ GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-policy")
 DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverables",
             "ui-sidebar-terminal")
-SOURCE_POLICY = ("harness-development source budget applies to harness work; "
-                 "autonomous migration source growth is informational")
+SOURCE_POLICY = ("harness-development source budget applies cumulatively to harness work "
+                 "from the agreed role-separation baseline; autonomous migration source "
+                 "growth is informational")
 GOAL = ("/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md "
         "within the authorized session envelope. Resume from the current repository state. Continue "
         "autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful "
@@ -356,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
         "evidenceRoot": str(paths["evidence"]),
+        "researchCorpus": str(paths["research_corpus"]),
         "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]), "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C"},
         "native": {"workspace": str(paths["candidate"]), "branch": identity["branch"],
                    "gitDir": paths["git_dir"], "head": identity["head"],

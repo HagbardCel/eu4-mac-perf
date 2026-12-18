@@ -95,6 +95,7 @@ function toolHarness(t, options = {}) {
   mountTools(ctx, { python: PYTHON,
     roots: { candidate: workspace, integration: INFRA, validator: VALIDATOR },
     validatorCommit: COMMIT, evidenceRoot: evidence,
+    ...(options.researchCorpus ? { researchCorpus: options.researchCorpus } : {}),
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session,
     live: options.live ?? null })
   return { root, workspace, evidence, spawned, confined, mounted, operational,
@@ -490,7 +491,7 @@ test('scientific tools route to their execution roots with confinement', async t
   }
   assert.equal(routing.spawned.length, 16)
   setEnv(t, 'JAVA_HOME', '/java')
-  const harness = toolHarness(t)
+  const harness = toolHarness(t, { researchCorpus: '/bound/static-corpus' })
   await harness.execute('eu4_qualify', { case: 'synthetic-gl',
     candidate: '/evil', commit: 'deadbeef', validator_commit: 'c'.repeat(40), out: '/tmp/x' })
   const argv = harness.spawned[0].argv
@@ -505,6 +506,7 @@ test('scientific tools route to their execution roots with confinement', async t
   assert.equal(harness.spawned[0].env.JAVA_HOME, undefined)
   assert.deepEqual([harness.spawned[0].env.PATH, harness.spawned[0].env.HOME,
     harness.spawned[0].env.TMPDIR], ['/usr/bin:/bin', harness.root, harness.root])
+  assert.equal(harness.spawned[0].env.EU4_RESEARCH_CORPUS, '/bound/static-corpus')
 })
 
 test('eu4_research advertises indexed retrieval and binds the corpus', async t => {
@@ -679,7 +681,8 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     on: (name, handler) => handlers.set(name, handler) }
   t.after(() => { for (const dispose of disposers.reverse()) dispose?.() })
   const api = apply(ctx, { python: PYTHON, infra: INFRA, validator: VALIDATOR, validatorCommit: COMMIT,
-    evidenceRoot: evidence, qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
+    evidenceRoot: evidence, researchCorpus: path.join(repo.root, 'corpus'),
+    qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
     ...(live ? { live } : {}),
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
       deadline: String(Date.now() / 1000 + seconds), stopPath } })
@@ -1315,6 +1318,24 @@ test('native persistence failure closes admission and preserves an earlier termi
   ['', 'int recovered;'])
   assert.deepEqual([external.launch().settled, external.launch().disposition], [settled, 'persistence-failed'])
   assert.equal((await externalFlow.admit(2)).kind, 'reject')
+})
+
+test('a continuation near expiry settles work and terminates boundedly', async t => {
+  const { h, agent, admit, end } = await enteredSession(t, { seconds: 10,
+    goal: { id: 'goal-1', revision: 1 } })
+  write(h.workspace, 'renderer/last-work.c', 'int last_work;')
+  h.runtime.spawn({})
+  end(1)
+  h.finishWriters()
+  const next = await admit(2)
+  assert.equal(next.kind, 'reject')
+  assert.ok(fs.existsSync(h.stopPath))
+  assert.equal(h.launch().disposition, 'expired')
+  assert.equal(h.disarmed(), 1)
+  assert.equal(git(h.workspace, 'status', '--porcelain'), '')
+  assert.notEqual(git(h.workspace, 'rev-parse', 'HEAD'), h.head)
+  assert.equal(git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD'),
+    'renderer/last-work.c')
 })
 
 test('expiry with failed settlement still attempts native persistence', async t => {

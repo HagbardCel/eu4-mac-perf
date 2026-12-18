@@ -105,10 +105,39 @@ def _verification(path: Path) -> dict:
     }
 
 
+def _trace_summary(directory: Path) -> dict | None:
+    """Concise retained trace metadata from declared acquisition documents."""
+    try:
+        record = json.loads(admitted_output_file(
+            directory / "acquisition.json", directory).read_bytes())
+        request = json.loads(admitted_output_file(
+            directory / "native/request.json", directory).read_bytes())
+        observation_path = directory / "native/observation.json"
+        observation = (json.loads(admitted_output_file(
+            observation_path, directory).read_bytes())
+            if observation_path.is_file() else {})
+    except (EvidenceError, OSError, ValueError):
+        return None
+    if not (isinstance(record, dict) and record.get("kind") == "native-trace"
+            and isinstance(request, dict) and isinstance(observation, dict)):
+        return None
+    return {
+        "acquisition": str(directory),
+        "mode": record.get("mode", request.get("mode")),
+        "function": request.get("function"),
+        "rva": request.get("rva"),
+        "replacement": (request.get("replacement") or {}).get("symbol")
+            if isinstance(request.get("replacement"), dict) else None,
+        "status": observation.get("status"),
+        "evidence_tier": observation.get("evidence_tier"),
+    }
+
+
 def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
     """Enumerate declared evidence metadata, bounded and pageable.
 
-    The listing reads no payload. A collection that is absent is reported as
+    The listing reads declared metadata, including concise retained trace metadata,
+    but no payload bodies. A collection that is absent is reported as
     such rather than as an empty verified collection. Import records remain
     declared metadata; their tier and reference members are not independently
     re-verified here.
@@ -163,10 +192,15 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
         except (OSError, ValueError, AttributeError):
             continue
     research = evidence / DIAGNOSTIC_TREE
-    diagnostics = [
-        {"path": str(entry.relative_to(evidence)),
-         "kind": "directory" if entry.is_dir() else "file"}
-        for entry in (sorted(research.iterdir()) if research.is_dir() else ())]
+    diagnostics = []
+    for entry in (sorted(research.iterdir()) if research.is_dir() else ()):
+        item = {"path": str(entry.relative_to(evidence)),
+                "kind": "directory" if entry.is_dir() else "file"}
+        if entry.is_dir() and (entry / "acquisition.json").is_file():
+            summary = _trace_summary(entry)
+            if summary is not None:
+                item["function_observation"] = summary
+        diagnostics.append(item)
     collections = {
         name: (evidence / name).is_dir()
         for name in ("workloads", "import", "original", "qualification",
@@ -178,10 +212,10 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
         "workloads": page(workloads, limit, offset),
         "functions": page(functions, limit, offset),
         "rendering": page(rendering, limit, offset),
-        "research": page(diagnostics),
+        "research": page(diagnostics, limit, offset),
         "qualification": page(requests),
-        "limits": {"payloads_read": False, "listing_limit": limit,
-                   "offset": offset},
+        "limits": {"payloads_read": False, "trace_metadata_read": True,
+                   "listing_limit": limit, "offset": offset},
     }
 
 

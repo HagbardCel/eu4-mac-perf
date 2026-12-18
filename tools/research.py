@@ -148,19 +148,20 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
 
 
 def function_names(entry_rva: int) -> set[str]:
-    """Return retained corpus name spellings for one exact entry, if admitted."""
+    """Return retained corpus aliases for one exact entry; raise if unavailable."""
     try:
         connection, _ = _open_corpus(_target()[0])
-        try:
-            rows = connection.execute(
-                "SELECT name_mangled, name_demangled FROM functions WHERE entry_rva_int = ?",
-                (entry_rva,))
-            return {name for row in rows for name in row if isinstance(name, str) and name}
-        finally:
-            connection.close()
-    except (ResearchError, evidence.EvidenceError, OSError, ValueError, TypeError,
-            sqlite3.Error):
-        return set()
+    except (ResearchError, evidence.EvidenceError, OSError, ValueError, TypeError) as error:
+        raise ResearchError(f"static corpus identity is unavailable: {error}") from None
+    try:
+        rows = connection.execute(
+            "SELECT name_mangled, name_demangled FROM functions WHERE entry_rva_int = ?",
+            (entry_rva,)).fetchall()
+    except sqlite3.Error as error:
+        raise ResearchError(f"static corpus identity lookup failed: {error}") from None
+    finally:
+        connection.close()
+    return {name for row in rows for name in row if isinstance(name, str) and name}
 
 
 def _status(document: dict, status: str, detail: str) -> dict:
@@ -197,12 +198,28 @@ def _resolve_row(row: sqlite3.Row) -> dict:
     }
 
 
+def _name_variants(value: str) -> tuple[str, ...]:
+    variants = [value]
+    if "(" in value:
+        base = value.split("(", 1)[0].strip()
+        if base:
+            variants += [base, base + "()"]
+    return tuple(dict.fromkeys(variants))
+
+
+def _name_condition(value: str) -> tuple[str, tuple[str, ...]]:
+    variants = _name_variants(value)
+    condition = " OR ".join("f.name_mangled = ? OR f.name_demangled = ?"
+                            for _ in variants)
+    return condition, tuple(item for variant in variants for item in (variant, variant))
+
+
 def _exact_rows(connection: sqlite3.Connection, kind: str, value: str,
                 limit: int, offset: int = 0) -> list[sqlite3.Row]:
     if kind == "rva":
         condition, params = "f.entry_rva = ?", (f"0x{int(value, 16):016x}",)
     else:
-        condition, params = "f.name_mangled = ? OR f.name_demangled = ?", (value, value)
+        condition, params = _name_condition(value)
     return list(connection.execute(
         f"SELECT {_COLUMNS} FROM functions f WHERE {condition} "
         "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
@@ -210,6 +227,10 @@ def _exact_rows(connection: sqlite3.Connection, kind: str, value: str,
 
 
 def _exact_count(connection: sqlite3.Connection, value: str) -> int:
+    if "(" in value:
+        condition, params = _name_condition(value)
+        return connection.execute(
+            f"SELECT count(*) FROM functions f WHERE {condition}", params).fetchone()[0]
     return connection.execute(
         "SELECT count(*) FROM functions WHERE name_mangled = ? OR name_demangled = ?",
         (value, value)).fetchone()[0]
