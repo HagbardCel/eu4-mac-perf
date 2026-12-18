@@ -216,7 +216,8 @@ class FunctionDifferentialTests(unittest.TestCase):
 
         for emulated, status in (
                 ({"status": "unavailable", "detail": "ghidra missing"}, "unavailable"),
-                ({"status": "identity_mismatch", "detail": "changed"}, "identity_mismatch")):
+                ({"status": "identity_mismatch", "detail": "changed"}, "identity_mismatch"),
+                ({"status": "timeout", "detail": "Ghidra exceeded 300s"}, "timeout")):
             code, document = run(Path(SONAME), emulated)
             self.assertEqual((code, document["status"]), (1, status))
         code, document = run(support.scratch(self) / "absent-host", _emulation_set_constant())

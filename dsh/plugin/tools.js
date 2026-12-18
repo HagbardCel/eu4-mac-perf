@@ -122,6 +122,8 @@ function inside(root, path) {
   const location = relative(root, path)
   return !isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep)
 }
+const invalidPath = error => ['ENOENT', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG', 'EINVAL']
+  .includes(error?.code)
 function candidate(value, name, config) {
   const path = resolve(config.roots.candidate, required(value, name))
   const refused = () => new ToolError(`${name} must be a candidate-relative path inside the workspace`)
@@ -132,8 +134,10 @@ function candidate(value, name, config) {
       ancestor = dirname(ancestor)
     }
     if (!inside(realpathSync(config.roots.candidate), realpathSync(ancestor))) throw refused()
-  } catch {
-    throw refused()
+  } catch (error) {
+    if (error instanceof ToolError) throw error
+    if (invalidPath(error)) throw refused()
+    throw error
   }
   return path
 }
@@ -149,14 +153,19 @@ function source(value, name, config, kind = 'file') {
       relativePath.split(/[\\/]/).some(part => part === '..')) throw refused()
   const path = resolve(base, relativePath)
   if (!inside(base, path)) throw refused()
+  let resolved
   try {
-    const resolved = realpathSync(path)
+    resolved = realpathSync(path)
     const admitted = kind === 'directory' ? statSync(resolved).isDirectory() : statSync(resolved).isFile()
-    if (!inside(realpathSync(base), resolved) || !admitted) throw refused()
-    if (kind === 'directory') verifyEvidenceTree(resolved, realpathSync(base), refused)
-  } catch {
-    throw refused()
+    if (!admitted) throw refused()
+  } catch (error) {
+    if (error instanceof ToolError) throw error
+    if (invalidPath(error)) throw refused()
+    throw error
   }
+  const realBase = realpathSync(base)
+  if (!inside(realBase, resolved)) throw refused()
+  if (kind === 'directory') verifyEvidenceTree(resolved, realBase, refused)
   return path
 }
 function retained(value, name, config) {

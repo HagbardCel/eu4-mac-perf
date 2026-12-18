@@ -143,7 +143,7 @@ def _emulated_original(experiment: dict, original: dict
         detail = emulated.get("detail")
         message = (f"the original experiment did not complete: {emulated.get('status')}"
                    + (f": {detail}" if detail else ""))
-        if emulated.get("status") in ("unavailable", "identity_mismatch"):
+        if emulated.get("status") in ("unavailable", "identity_mismatch", "timeout"):
             raise DifferentialUnavailable(emulated["status"], message)
         raise DifferentialError(message)
     result = emulated["result"]

@@ -1129,6 +1129,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     side_effect=support.cancel_on_return(
                         live_session.restore_settings)):
             result = capture._acquire(fixture.request_dir, fixture.operator)
+        self.assertFalse(result["ok"])
         self.assertIn("outer launch envelope was cancelled",
                       " ".join(all_problems(result)))
         reopened = capture.verify(result["acquisition"])

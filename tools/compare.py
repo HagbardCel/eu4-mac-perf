@@ -49,6 +49,17 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
                                 layout=reference_layout, origin=reference_origin)
     observed = canonical_pixels(actual, width=width, height=height,
                                 layout=actual_layout, origin=actual_origin)
+    if np.array_equal(expected, observed):
+        return {
+            "pixels": int(width * height), "mismatched_pixels": 0,
+            "mismatched_channels": 0, "alpha_mismatches": 0,
+            "max_channel_error": 0, "mean_absolute_error": 0.0,
+            "extent": None,
+            "channel_errors": [
+                {"channel": name, "mismatched_pixels": 0, "max_error": 0}
+                for name in ("red", "green", "blue", "alpha")],
+            "selected_pixels": [], "exact": True,
+        }
     difference = np.abs(expected.astype(np.int16) - observed.astype(np.int16))
     per_pixel = difference.max(axis=2)
     mismatched = per_pixel != 0

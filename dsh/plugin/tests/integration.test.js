@@ -472,6 +472,22 @@ test('scientific tools route to their execution roots with confinement', async t
     ...COMPARE, reference: 'evidence:../workloads/offscreen' }), /diagnostic reference/)
   await assert.rejects(routing.execute('eu4_inspect', { input: 'evidence:absent.bgra' }),
     /diagnostic reference/)
+  const blocked = p('blocked'), denied = path.join(routing.evidence, 'research/denied')
+  fs.mkdirSync(blocked); fs.writeFileSync(path.join(blocked, 'entry'), '{}')
+  fs.mkdirSync(denied)
+  fs.chmodSync(blocked, 0); fs.chmodSync(denied, 0)
+  try {
+    let failures = routing.operational.length
+    for (const [tool, args] of [
+      ['eu4_translate', { input: 'blocked/entry', out: '.build/blocked' }],
+      ['eu4_inspect', { input: 'evidence:denied' }],
+    ]) {
+      await assert.rejects(routing.execute(tool, args), /argument construction failed/)
+      assert.equal(routing.operational.length, ++failures)
+    }
+  } finally {
+    fs.chmodSync(blocked, 0o755); fs.chmodSync(denied, 0o755)
+  }
   assert.equal(routing.spawned.length, 16)
   setEnv(t, 'JAVA_HOME', '/java')
   const harness = toolHarness(t)
