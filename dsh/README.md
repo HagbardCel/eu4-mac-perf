@@ -65,6 +65,32 @@ The launcher refuses to start unless:
 - all trusted paths, the dedicated profile and the actual lock destinations are
   validated before any file is created.
 
+### Live settings prerequisite
+
+The pinned executable is the GOG build and uses its GOG user-data directory:
+`~/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt`. The
+live launch envelope and the capture/trace tools resolve that same path. A
+live-enabled launch requires an existing, parseable `settings.txt` there (with
+the controlled `graphics` fields `fullScreen`, `borderless` and `size.x/y`);
+the launcher refuses to start when it is absent or malformed and names the
+exact path. A known baseline for provisioning is retained at
+[`dsh/live-settings.txt`](live-settings.txt); when the file is absent the
+operator may copy that baseline into the user-data directory explicitly:
+
+```sh
+test -e "$HOME/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt" ||
+  cp dsh/live-settings.txt \
+    "$HOME/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt"
+```
+
+The envelope does not search other directories or historical copies
+automatically. Every acquisition snapshots the original bytes, applies the
+windowed controls (`fullScreen=no`, `borderless=no`, `1728x1117`), and restores
+the original on settlement; game-normalized unrelated fields and a
+game-normalized `borderless` value are handled without losing the original
+controlled values. Restoration conflicts keep the file and report an
+unsettled operational failure.
+
 The launcher imports `tools.evidence.root()` directly, rewrites the profile
 overlay from the tracked file, and binds one JSON session object
 (`EU4_DSH_BINDINGS`) containing the interpreter, integration root, validator,
@@ -181,11 +207,101 @@ capabilities has not yet been demonstrated and is not claimed.
 | `eu4_compare` | `tools.compare` | candidate worktree | confined diagnostic |
 | `eu4_translate` | `tools.shader_translate` | candidate worktree | confined candidate diagnostic |
 | `eu4_function_compare` | `tools.function_differential` | candidate worktree | confined candidate diagnostic |
-| `eu4_inspect` | `tools.workload_view`, `tools.evidence` | candidate worktree | confined diagnostic |
+| `eu4_inspect` | `tools.evidence` | candidate worktree | confined diagnostic |
 | `eu4_live_compare` | `validation.function_compare` | candidate worktree | confined diagnostic |
 | `eu4_capture` | `tools.capture acquire` | integration checkout | privileged operational owner |
 | `eu4_trace` | `tools.trace` | integration checkout | privileged operational owner |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout | independent qualification |
+
+Every tool description distinguishes operational prerequisites from scientific
+findings and gives a concise verified example; the canonical live requests are
+`{"request": "<prepared-dir>"}` for capture and
+`{"function": "<symbol>", "rva": "0x<rva>", "mode": "gl"|"gl-live"|"metal-live",
+"replacement": "<symbol>", "memory": ["name=register:offset:size[:indirect]"]}`
+for trace. Retained research references are `evidence:<path>` relative to
+`$EU4_EVIDENCE_ROOT/research/`; ordinary workload inputs may instead be
+candidate-relative directories.
+
+### Canonical scientific requests (verified against the interfaces)
+
+Copy a retained workload directory under the candidate `.build/experiments/`
+when a candidate-relative input is required; `evidence:<path>` always means
+`$EU4_EVIDENCE_ROOT/research/<path>`.
+
+| Workflow | Request |
+| --- | --- |
+| Recover static semantics | `{"operation":"decompile","target":"_GfxSetPrimitiveType"}` or `{"operation":"resolve","target":"0x15ea76f"}` |
+| Inspect retained workload | `{"input":".build/experiments/workload"}` (omit `input` to enumerate evidence) |
+| Replay workload | `{"backend":"gl","input":".build/experiments/workload","out":".build/experiments/replay"}` |
+| Compare images | `{"reference":".build/experiments/expected.bgra","actual":".build/experiments/replay/result.bgra","width":4,"height":4,"reference_origin":"lower_left","actual_origin":"lower_left"}` |
+| Translate shader input | `{"input":".build/experiments/workload","out":".build/experiments/translate"}` |
+| Emulate original function | `{"request":".build/experiments/emulate.json","out":".build/experiments/emulate"}` |
+| Function differential | `{"function":"gfx_set_constant_buffer","experiment":".build/experiments/cb.json","out":".build/experiments/cb-diff"}` |
+| Compare authentic observations | `{"reference":"evidence:dsh-trace-jzgioqvu","candidate":"evidence:dsh-trace-fl2bn5r7","out":".build/experiments/live-diff"}` |
+| Observe original function | `{"function":"_GfxSetPrimitiveType","rva":"0x15ea76f","mode":"gl","registers":["rdi","rsi","rax"],"memory":["handle=rdi:0:8","state=rdi:8:12:indirect"],"invocation":1,"count":1}` (the tested primitive-setter observation; it is a boundary trace, not a complete function-comparison experiment) |
+| Observe reconstructed function | exact O/G pair used for the vertex-binding comparison: `{"function":"_GfxSetVertexBuffers","rva":"0x15ebf41","mode":"gl","registers":["rdi","rsi","rdx","rcx","r8","r9","rax","rbp","rsp","rip"],"memory":["handle=rdi:0:8","master=rdi:100:269:indirect","buffer_element=rdx:0:8","buffer_header=rdx:0:12:indirect"],"invocation":1,"count":1}` for O (`evidence:dsh-trace-jzgioqvu`); add `"mode":"gl-live","replacement":"eu4_gl_live_set_vertex_buffers","site":"vertex_buffers"` for G (`evidence:dsh-trace-fl2bn5r7`) |
+| Prepare and acquire original capture | `python3.14 -m tools.capture prepare --out .build/experiments/capture --executable "/Applications/EuropaUniversalisIV/eu4.app/Contents/MacOS/eu4" --library "/Users/fabian/Projects/MiniProjects/eu4-mac-perf/eu4-mac-perf/.build/x86_64/libeu4-gl-capture.dylib" --caller-rva 0xed7ba9 --count 4 --expected-width 864 --expected-height 558 --first 0 --mode 5 --max-bytes 201326592 --max-operations 512 --submissions 3 --duration-ms 55000 --require-target`, then `{"request":".build/experiments/capture"}`. Use the exact operator-bound executable and `live.capture.files.library` observer paths; the launcher does not set `EU4_EXE`, and a candidate-relative observer differs from the operator binding. |
+| Qualify settled checkpoint | `{}` or `{"case":"synthetic-gl"}` |
+
+### Continue authentic exclusive-Metal execution
+
+After building the admitted x86-64 candidate (`eu4-metal-live`), prepare the
+continuation request with the existing operator-bound executable and candidate
+build output, then invoke `eu4_capture` with its candidate-relative directory:
+
+```sh
+python3.14 -m tools.capture prepare --metal \
+  --prepared-programs "$EU4_EVIDENCE_ROOT/research/e3b-consolidated-association" \
+  --out .build/live-prim-ret
+```
+
+```json
+{"request": ".build/live-prim-ret"}
+```
+
+The pinned executable and fixed observer/display libraries come from the
+current `live.capture.files` binding; `--metal` resolves the authorized
+`.build/x86_64/libeu4-metal-live.dylib` candidate output, and the request must
+use a fresh directory. A settled expected unsupported boundary is returned as
+a normal result and permits the next step; it does not by itself establish
+general equivalence.
+
+The verified `_GfxSetPrimitiveType` emulation request is:
+
+```json
+{"entry_rva":"0x15ea76f","end_rva":"0x15ee015","max_steps":64,
+ "scope":"instruction_window","registers":{"RDI":"0x101de4000","RSI":"0x9"},
+ "regions":[{"address":"0x101de4000","bytes":"0041de0101000000","access":"read"},
+            {"address":"0x101de4100","fill":0,"size":16,"access":"read_write"}]}
+```
+
+It executes 16 original instructions, returns normally with `RAX=4`, and leaves
+`master+8 = 4`; the equivalent request without the writable master region is
+refused as `unsupported` with one undeclared access. This selector-9 result is
+emulated-original evidence; the admitted original observation
+`dsh-trace-mp9fgfgr` is separate (entry `RSI=4`, `master+8` dword `4 → 5`,
+exit `RAX=5`), and exclusive-Metal observation remains pending.
+
+A function-differential experiment used by `eu4_function_compare` is a complete
+JSON object including `function`; the tested `gfx_set_constant_buffer`
+experiment is:
+
+```json
+{"function":"gfx_set_constant_buffer","entry_rva":"0x15ec36a","end_rva":"0x15ec3b5",
+ "max_steps":64,"scope":"function_invocation","return_rva":"0x15ec3b5",
+ "original":{"name":"_GfxSetConstantBuffer","scope":"function"},
+ "regions":[{"address":"0x101de4000","bytes":"0041de0101000000","access":"read"},
+            {"address":"0x101de4100","size":512,"fill":0,"access":"read_write"},
+            {"address":"0x101de4300","bytes":"10000000000000000000000000000000","access":"read"}],
+ "registers":{"RDI":"0x101de4000","RSI":"0x101de4300","RCX":"0x0","R9":"0xffffffff",
+              "RDX":"0x2","RAX":"0x6000007c7140","RBP":"0x306fe0180"}}
+```
+
+The `_GfxSetPrimitiveType` trace selectors omit inputs required by the
+`_GfxSetVertexBuffers` comparator in `validation/function_compare.py`; use the
+complete O/G vertex-binding selectors above for function comparison. Exit-only
+memory is selected with `name@exit=source:offset:size[:indirect]`; other memory
+selectors capture both entry and exit.
 
 Diagnostic operations execute the candidate revision under confinement so a
 candidate can develop, run and checkpoint a new scientific scope or comparison
@@ -197,12 +313,14 @@ launcher-bound interpreter, fixed module, argument arrays and operator
 configuration remain pinned to the integration checkout for privileged
 operations.
 
-The bounded session guard admits only foreground scientific and development
-tools, including `eu4_capture`, `eu4_trace` and `eu4_live_compare`; background
-jobs and unconfined
-tools are refused. Each tool maps model arguments to an argument array and
-spawns the Python module through DSH's subprocess service; there is no Python
-tool dispatcher.
+The bounded session guard admits only confined scientific and development
+tools, including `eu4_capture`, `eu4_trace` and `eu4_live_compare`; unconfined
+tools are refused and other tools may not start background work. Confined
+`bash` commands may use DSH's existing managed background job interface
+(`run_in_background`, with `job_output`/`job_kill`) for long-running offline
+diagnostics; settlement kills and confirms those jobs before checkpointing.
+Each tool maps model arguments to an argument array and spawns the Python
+module through DSH's subprocess service; there is no Python tool dispatcher.
 Every model-supplied path is interpreted relative to the bound candidate
 workspace. Admission refuses absolute paths, escaping paths and symlink targets
 outside the workspace. An absent output is checked through its nearest existing
@@ -213,7 +331,22 @@ interruption, and malformed, truncated, scalar/array or unexpectedly exited
 output is an execution failure. Exit 0 means the requested operation succeeded;
 exit 1 carries a structured negative result such as divergence, missing
 dispatch, an unsupported observation, a game crash or failed cleanup. Exit 2 is
-a refusal without a usable result. Exit status never establishes correctness.
+a request refusal without a usable result and is correctable by the agent.
+Exit status never establishes correctness.
+
+Operational failures terminate the bounded session immediately instead of
+waiting for repeated blocked goal rounds: a missing or unregistered EU4 tool, a
+tool process that cannot start, crashes or returns malformed output, an
+explicitly unavailable prerequisite (`status: "unavailable"` or
+`"identity_mismatch"`), or a dedicated live tool's operational failure or
+unsettled acquisition blocks the native goal with code `operational-error`.
+The blocked reason and the launch record retain the failed tool, request,
+concrete failure, latest durable checkpoint, unresolved operational state
+(including settings restoration), launch record path and session-trace
+location. Valid scientific results — mismatches, divergences, unsupported
+functions, inconclusive experiments, absent/ambiguous research queries — are
+returned normally and never terminate the goal. The agent can still report a
+scientific blocker through the existing goal mechanism.
 Direct disposable diagnostic outputs belong under ignored `.build/diagnostics/`
 or `.build/experiments/`; durable acquisitions stay under the evidence root.
 
@@ -355,7 +488,9 @@ exists after the call (the returned object read from `rax`).
 The tool separates operational identity, integrity and cleanup from scientific
 admissibility. Missing or malformed observations and reports are structured
 scientific findings with the preserved acquisition reference rather than
-unhandled errors; refusal before launch remains exit 2. Dispatch is proven by
+unhandled errors; genuine selector refusals are structured settled
+`request_error` results, while missing bindings, refused trusted destinations,
+failed launches and unsettled restoration terminate operationally. Dispatch is proven by
 resolving the retained patched original entry through `resolve_dispatch` to the
 observed replacement, not by the module merely being loaded.
 
@@ -641,3 +776,11 @@ The focused development suites remain available:
 python3.14 -m unittest discover -s tests -v
 node --test dsh/plugin/tests/
 ```
+
+Inside the autonomous candidate sandbox, the suite's validator-confinement
+controls detect that Seatbelt profiles cannot nest and skip only those checks
+with an explicit message. Trusted validator confinement is exercised from a
+clean trusted checkout or through the existing `eu4_qualify` tool, which runs
+the approved validator outside the candidate sandbox. Test worktrees use
+disposable isolated Git clones under the writable temporary area rather than
+writing shared worktree metadata.

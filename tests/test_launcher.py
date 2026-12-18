@@ -44,6 +44,8 @@ class LauncherPathTests(unittest.TestCase):
             paths[k].mkdir()
         for k in ("dsh", "exe", "lib", "place", "iso", "probe"):
             paths[k].write_bytes(k.encode())
+        settings = root / "settings.txt"
+        settings.write_bytes(support.SETTINGS_ORIGINAL)
         corpus = paths["evidence"] / "original/static-research"
         target = root / "pinned.json"
         target.write_text(json.dumps({"sha256": sha256_file(paths["exe"]),
@@ -75,6 +77,8 @@ class LauncherPathTests(unittest.TestCase):
                     admit=mock.Mock(return_value={"branch": "b", "head": "b" * 40}),
                     run_once=mock.Mock(return_value=""),
                     compose=mock.Mock(), register_workspace=mock.Mock(), TARGET=target),
+                  mock.patch.object(LAUNCHER.live_session.original_process,
+                                    "DEFAULT_SETTINGS", settings),
                   mock.patch.object(LAUNCHER.os, "chdir"),
                   mock.patch.object(LAUNCHER.os, "execvpe") as exec_mock,
                   redirect_stdout(output)):
@@ -199,3 +203,11 @@ class LauncherPathTests(unittest.TestCase):
         self.assertNotIn("/goal ", last["stdout"])
         self.assertEqual(expired["disposition"], "expired")
         self.assertEqual((expired.get("goal"), expired.get("session")), (None, None))
+        original = settings.read_bytes()
+        for document in (original.replace(b"borderless=no", b"borderless=maybe"),
+                         original.replace(b"fullScreen=yes",
+                                          b"fullScreen=yes\n    fullScreen=no")):
+            settings.write_bytes(document)
+            refused(live_argv(), "settings_malformed", str(settings))
+        settings.unlink()
+        refused(live_argv(), "live settings prerequisite missing", "settings_missing", str(settings))

@@ -1,8 +1,12 @@
-# 7. Carry out autonomous native Metal migration
+# 7. Activate continuous autonomous migration
 
-[Roadmap](../realignment-roadmap.md#implementation-plans) · D1–D6 · Recurring work under a separately authorized goal
+[Roadmap](../realignment-roadmap.md#implementation-plans) · D1–D6 · Permanent objective across bounded, operator-authorized sessions
 
-**Entry.** Use the [adopted mission](01-mission-and-architecture.md), the configured [web route](04-interactive-launch.md) and an unexpired operator envelope with safeguards in force. Useful work here can provide the first [continuation demonstration](05-native-continuation.md). Start from the actual candidate, [status](../../status.md), knowledge entries and retained receipts. Identify how far exclusive Metal ran and which behavior the evidence actually establishes. Recheck changed assumptions before reusing a result. The agent chooses what to investigate and in what order.
+**Activation.** Phase 7 activates continuous autonomous migration as the normal development environment. There is one permanent scientific objective, defined in [AGENTS.md](../../../AGENTS.md#1-objective) and the [permanent mission](../realignment-roadmap.md#1-permanent-mission). Every authorized session pursues that same objective within its own bounded envelope; no session, campaign or authorization defines a separate scientific scope. The autonomous agent determines the current authentic execution frontier, the consequential limitations and the scientific scope dynamically from the repository, [status](../../status.md), knowledge and retained evidence.
+
+Session expiry, cancellation or an operational interruption ends only the authorized execution session. It does not complete or replace the permanent objective; later authorized sessions resume the same mission from accumulated source, knowledge, evidence and Git checkpoints. Operational acceptance of the Phase 4–6 infrastructure is an external evaluation of normal autonomous work, not an additional objective or demonstration task for the autonomous agent.
+
+**Entry.** Use the [adopted mission](01-mission-and-architecture.md), the configured [web route](04-interactive-launch.md) and an unexpired operator envelope with safeguards in force. Start from the actual candidate, [status](../../status.md), knowledge entries and retained receipts. Identify how far exclusive Metal ran and which behavior the evidence actually establishes. Recheck changed assumptions before reusing a result. The agent chooses what to investigate and in what order. Useful work here can provide the first [continuation demonstration](05-native-continuation.md), but no session is assigned a separate scientific package.
 
 ## Work from an observed limitation
 
@@ -48,9 +52,9 @@ Change provisioning, launcher bindings or permitted build inputs only for demons
 
 Distinguish verified effects, representative multi-frame execution and GL independence over the demonstrated lifecycle. Broader production readiness requires evidence across relevant workloads and an account of outstanding limitations. A loading screen or menu sequence can establish progress while leaving substantial paths unobserved. Continue until the [permanent mission](../realignment-roadmap.md#1-permanent-mission) is supported by evidence or another authorized stopping condition applies.
 
-## Campaign evidence checklist
+## Operational acceptance evidence
 
-The joint substantive campaign that follows the retrieval-first static tooling and Phase 6 implementation retains evidence for each dimension below using native history and existing scientific receipts; no additional instrumentation is required merely to populate every row.
+The first substantive normal autonomous sessions retain evidence for each dimension below using native history and existing scientific receipts. This is an external evaluation of normal autonomous work, not an additional objective for the autonomous agent, a separately scoped campaign or a mandated demonstration. Do not interrupt productive work, require artificial source changes or force unnecessary live experiments merely to populate a row; no additional instrumentation is required.
 
 | Dimension | Required evidence |
 | --- | --- |
@@ -68,3 +72,9 @@ The joint substantive campaign that follows the retrieval-first static tooling a
 Use the [session report](../../../AGENTS.md#autonomous-session-completion) and [retained history](06-termination-and-traces.md#recover-the-behavioral-record). Identify initial and final reach, demonstrated correctness, evidence, retained and replaced behavior, unresolved limitations, Git state, source deltas, decisions needed and termination reason. Preserve incomplete work. Never promote automatically.
 
 Before substantial harness changes, compare representative sessions for repeated investigation, missed knowledge, excess qualification, tool refusals, duplicated infrastructure and lost continuation. Compare verified progress and maintained complexity against elapsed wall time. Overlapping tool durations cannot be summed as elapsed effort. Vary instructions, model or tools only where observations support an improvement. Raw activity counts establish no progress.
+
+## Completion states
+
+Distinguish three states. **Activation complete** means the permanent operating model is adopted, the existing execution environment is verified and normal autonomous migration is activated. **Operational acceptance complete** means the deferred Phase 4–6 native launch, productive continuation, checkpointing, termination, history recovery and D6 requirements are supported by actual evidence from normal autonomous work. **Permanent mission complete** means authentic EU4 operates faithfully and efficiently through native Metal over the relevant production lifecycle and workloads.
+
+Phase 7 activation does not imply operational acceptance, and operational acceptance does not imply completion of the permanent scientific mission. Incomplete operational acceptance in an initial session does not replace normal autonomous development with a separately planned scientific work package. Promotion and merge remain explicit operator decisions.

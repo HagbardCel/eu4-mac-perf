@@ -236,26 +236,25 @@ def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
                                 "matches": [_resolve_row(r) for r in page]})
         _set_page(document, offset, limit, len(page), offset + len(page) < total, total)
         return document
-    if kind == "rva":
-        document.update(status="absent", result={"match": "rva", "matches": []})
-        _set_page(document, offset, limit, 0, False, 0)
-        return document
-    pattern = f"%{value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
-    rows = list(connection.execute(
-        f"SELECT {_COLUMNS} FROM functions f WHERE f.name_mangled LIKE ? ESCAPE '\\' "
-        "OR f.name_demangled LIKE ? ESCAPE '\\' "
-        "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
-        (pattern, pattern, limit + 1, offset)))
-    more, page = len(rows) > limit, rows[:limit]
-    if not page and not more:
+    match = "rva"
+    if kind != "rva":
+        pattern = f"%{value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
+        rows = list(connection.execute(
+            f"SELECT {_COLUMNS} FROM functions f WHERE f.name_mangled LIKE ? ESCAPE '\\' "
+            "OR f.name_demangled LIKE ? ESCAPE '\\' "
+            "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
+            (pattern, pattern, limit + 1, offset)))
+        more, page = len(rows) > limit, rows[:limit]
+        if page or more:
+            document.update(status="ambiguous",
+                            result={"match": "partial", "matches": [_resolve_row(r) for r in page]})
+            _set_page(document, offset, limit, len(page), more)
+            return document
         if offset:
             return _status(document, "invalid", "offset exceeds result size")
-        document.update(status="absent", result={"match": "none", "matches": []})
-        _set_page(document, offset, limit, 0, False, 0)
-        return document
-    document.update(status="ambiguous",
-                    result={"match": "partial", "matches": [_resolve_row(r) for r in page]})
-    _set_page(document, offset, limit, len(page), more)
+        match = "none"
+    document.update(status="absent", result={"match": match, "matches": []})
+    _set_page(document, offset, limit, 0, False, 0)
     return document
 
 
@@ -417,14 +416,14 @@ def _query(operation: str, target: str, *, offset: int = 0,
         except ResearchError as exc:
             return _status(document, "invalid", str(exc))
     document["query"] = {"kind": "fts5" if kind is None else kind, "value": value}
-    if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= MAX_OFFSET:
+    if type(offset) is not int or not 0 <= offset <= MAX_OFFSET:
         return _status(document, "invalid", f"offset must be an integer from 0 to {MAX_OFFSET}")
     if limit is None:
         limit = (DECOMPILE_LIMIT if operation == "decompile" else
                  RESOLVE_SEARCH_LIMIT if operation in ("resolve", "search_text")
                  else COLLECTION_LIMIT)
     maximum = MAX_TEXT_CHARS if operation == "decompile" else MAX_ROWS
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 0 < limit <= maximum:
+    if type(limit) is not int or not 0 < limit <= maximum:
         return _status(document, "invalid", f"limit must be from 1 to {maximum} for {operation}")
     try:
         connection, identity = _open_corpus(target_document)
@@ -471,8 +470,7 @@ def _load_project(path: Path, target: dict) -> dict:
     if not isinstance(metadata, dict):
         raise ResearchError("Ghidra project metadata must be an object")
     image_base = metadata.get("image_base")
-    if (isinstance(image_base, bool) or not isinstance(image_base, int)
-            or image_base != int(target["image_base"])):
+    if type(image_base) is not int or image_base != int(target["image_base"]):
         raise ResearchError("Ghidra image base does not match the pinned target")
     project_name = _name(metadata, "project_name")
     program_name = _name(metadata, "program_name")
@@ -576,8 +574,7 @@ def _verified_identity(raw: dict, target: dict, project: dict) -> dict:
     digest, base = identity["executable_sha256"], identity["image_base"]
     if not isinstance(digest, str) or digest.lower() != target["sha256"].lower():
         raise ResearchError("executable_sha256 mismatch")
-    if (isinstance(base, bool) or not isinstance(base, int)
-            or base != int(target["image_base"])):
+    if type(base) is not int or base != int(target["image_base"]):
         raise ResearchError("image_base mismatch")
     if identity["program_name"] != project["program"]:
         raise ResearchError("program_name mismatch")
@@ -634,8 +631,7 @@ def _emulation_request(request: object) -> dict:
     if end - entry > 0x10000:
         raise ResearchError("the emulation window exceeds 0x10000 bytes")
     max_steps = request.get("max_steps")
-    if (isinstance(max_steps, bool) or not isinstance(max_steps, int)
-            or not 1 <= max_steps <= 4096):
+    if type(max_steps) is not int or not 1 <= max_steps <= 4096:
         raise ResearchError("max_steps must be an integer from 1 to 4096")
     scope = request.get("scope", "instruction_window")
     if scope not in ("instruction_window", "function_invocation"):
@@ -658,7 +654,7 @@ def _emulation_request(request: object) -> dict:
             raise ResearchError(f"unsupported or engine-established register {name}")
         if isinstance(value, str) and _REGISTER_TEXT.fullmatch(value):
             value = int(value[2:], 16) if value[:2].lower() == "0x" else int(value)
-        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 2**64:
+        if type(value) is not int or not 0 <= value < 2**64:
             raise ResearchError(f"register {name} has an invalid value")
         normalized_registers[name] = value
     normalized["registers"] = normalized_registers
@@ -691,10 +687,10 @@ def _emulation_request(request: object) -> dict:
             entry_record["bytes"] = payload.lower()
         else:
             size = record["size"]
-            if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 0x10000:
+            if type(size) is not int or not 1 <= size <= 0x10000:
                 raise ResearchError(f"region {index} size is invalid")
             fill = record.get("fill", 0)
-            if isinstance(fill, bool) or not isinstance(fill, int) or not 0 <= fill <= 255:
+            if type(fill) is not int or not 0 <= fill <= 255:
                 raise ResearchError(f"region {index} fill is invalid")
             entry_record.update(size=size, fill=fill)
         access = record.get("access")
@@ -744,29 +740,33 @@ def _admit_emulation(raw: dict, request: dict) -> dict:
                                      request["max_steps"], scope):
         raise ResearchError("emulation result does not describe the requested experiment")
     executed = result.get("executed_instructions")
-    if (isinstance(executed, bool) or not isinstance(executed, int)
-            or not 0 <= executed <= request["max_steps"]):
+    if type(executed) is not int or not 0 <= executed <= request["max_steps"]:
         raise ResearchError("emulation result has an invalid instruction count")
     normal_return = result.get("normal_return")
     if not isinstance(normal_return, bool):
         raise ResearchError("emulation result does not declare its return status")
     if scope == "function_invocation":
-        if (status != "completed" or result.get("completion") != "function_invocation"
-                or not normal_return):
-            raise ResearchError("the function invocation did not complete a normal return")
-        image_base = raw.get("image_base")
-        if isinstance(image_base, bool) or not isinstance(image_base, int):
-            raise ResearchError("emulation result has no image base")
-        try:
-            return_ok = (int(result["return_pc"], 16)
-                         == image_base + int(request["return_rva"], 16))
-            stack_ok = int(result["exit_rsp"], 16) == int(result["entry_rsp"], 16) + 8
-        except (KeyError, TypeError, ValueError):
+        if status == "completed":
+            if (result.get("completion") != "function_invocation"
+                    or not normal_return):
+                raise ResearchError(
+                    "the completed function invocation did not report a normal return")
+            image_base = raw.get("image_base")
+            if type(image_base) is not int:
+                raise ResearchError("emulation result has no image base")
+            try:
+                return_ok = (int(result["return_pc"], 16)
+                             == image_base + int(request["return_rva"], 16))
+                stack_ok = int(result["exit_rsp"], 16) == int(result["entry_rsp"], 16) + 8
+            except (KeyError, TypeError, ValueError):
+                raise ResearchError(
+                    "emulation result has no return or stack observation") from None
+            if not (return_ok and stack_ok):
+                raise ResearchError(
+                    "the function invocation return PC or stack invariant does not hold")
+        elif result.get("completion") != "incomplete":
             raise ResearchError(
-                "emulation result has no return or stack observation") from None
-        if not (return_ok and stack_ok):
-            raise ResearchError(
-                "the function invocation return PC or stack invariant does not hold")
+                "the incomplete function invocation has an invalid completion")
     elif result.get("completion") != "instruction_window":
         raise ResearchError(
             "the result claims a function invocation outside a function experiment")
@@ -775,9 +775,8 @@ def _admit_emulation(raw: dict, request: dict) -> dict:
             "the result claims completion without reaching the window boundary "
             "or a normal return")
     access = result.get("access")
-    if (not isinstance(access, dict)
-            or any(isinstance(access.get(key), bool) or not isinstance(access.get(key), int)
-                   for key in ("undeclared", "executable_writes"))):
+    if not isinstance(access, dict) or any(
+            type(access.get(key)) is not int for key in ("undeclared", "executable_writes")):
         raise ResearchError("emulation result has an invalid access classification")
     if status == "completed" and access["executable_writes"]:
         raise ResearchError("the function wrote executable memory")
@@ -892,7 +891,7 @@ def emulate(request: object, *, project_metadata: Path | None = None,
     try:
         document["result"] = _admit_emulation(raw, normalized)
     except ResearchError as exc:
-        document.update(status="invalid", detail=str(exc))
+        document.update(status="unavailable", detail=str(exc))
         return document
     document.update(status=document["result"]["status"], image_base=image_base,
                     request=normalized)
@@ -923,12 +922,18 @@ def main(argv: list[str] | None = None) -> int:
     if destination is not None:
         try:
             destination = evidence.admit_output(destination)
+        except evidence.EvidenceError as exc:
+            print(f"research: {exc}", file=sys.stderr)
+            return 2
+        try:
             destination.mkdir(parents=True, exist_ok=True)
             with (destination / "query.json").open("x", encoding="utf-8") as file:
                 file.write(payload + "\n")
-        except (evidence.EvidenceError, OSError) as exc:
+        except FileExistsError as exc:
             print(f"research: retained output is no longer fresh: {exc}", file=sys.stderr)
             return 2
+        except OSError as exc:
+            return evidence.unavailable(f"retained output is unavailable: {exc}")
     sys.stdout.write(payload + "\n")
     return 0
 

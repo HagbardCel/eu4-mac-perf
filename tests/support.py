@@ -44,8 +44,9 @@ def depth_effect(descriptor: bytes) -> bytes:
         effect[offset:offset + 4] = (table[op - 1] if 1 <= op <= 7 else 0x1E00).to_bytes(4, "little")
     return bytes(effect)
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-SETTINGS_ORIGINAL = (b"graphics={\n    fullScreen=yes\n    size={\n        x=0\n"
-                     b"        y=0\n    }\n}\nlanguage=english\n")
+SETTINGS_ORIGINAL = (b"graphics={\n    fullScreen=yes\n    borderless=no\n"
+                     b"    size={\n        x=0\n        y=0\n    }\n}\n"
+                     b"language=english\n")
 TINY_GL_EXPECTED_BGRA = bytes([255, 255, 0, 255]) * 16
 
 SAMPLE_VERTEX = (b"#version 120\nattribute vec2 in_POSITION;\n"
@@ -715,10 +716,8 @@ def settings_readback_failure(change=None):
         yield state
 
 
-def restoration_document(ok: bool = True, *, primary: bool = True,
-                         alternate: bool = True) -> str:
-    return json.dumps({"restored": ok, "primary": {"restored": primary},
-                       "alternate": {"restored": alternate}})
+def restoration_document(ok: bool = True, *, primary: bool = True) -> str:
+    return json.dumps({"restored": ok, "primary": {"restored": primary}})
 
 
 def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
@@ -730,15 +729,12 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
     exe = [exe_record["path"], exe_record["sha256"]]
     lib = [lib_record["path"], lib_record["sha256"]]
     target = scratch_dir / "target"
-    user = scratch_dir / "Europa Universalis IV"
     gog = scratch_dir / "Europa Universalis IV GOG"
-    user.mkdir(parents=True, exist_ok=True)
     gog.mkdir(parents=True, exist_ok=True)
-    primary, alternate = user / "settings.txt", gog / "settings.txt"
+    primary = gog / "settings.txt"
     target.write_text(json.dumps({**exe_record, "text_rva": {
         "start": "0x0", "end": "0x100000000"}}))
     primary.write_bytes(SETTINGS_ORIGINAL)
-    alternate.write_bytes(b"original")
     display = mock.Mock()
     display.find_display.return_value = {
         "display_id": 8, "main": False, "hidpi": False, "valid": True,
@@ -750,7 +746,7 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
     mocks = SimpleNamespace(display=display,
                             lease=SimpleNamespace(acquire=mock.Mock(return_value=lease)),
                             check_manual_game=mock.Mock(),
-                            primary=primary, alternate=alternate)
+                            primary=primary)
     workspace = Path(scratch_dir) / "candidate"
     workspace.mkdir(parents=True, exist_ok=True)
     operator = dict(
@@ -758,7 +754,7 @@ def operator_fixture(scratch_dir: Path, exe_record: dict, lib_record: dict, *,
         files=dict(exe=exe, library=lib, placement=lib, isolate=lib, window_probe=lib))
     if mode is not None:
         operator["mode"] = mode
-    return operator, target, primary, alternate, display, lease, mocks
+    return operator, target, primary, display, lease, mocks
 
 
 @contextmanager

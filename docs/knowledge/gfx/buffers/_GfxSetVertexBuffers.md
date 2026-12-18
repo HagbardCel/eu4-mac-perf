@@ -210,7 +210,9 @@ buffer created from a null payload does not establish its contents.
   invocations, including the fullscreen-draw caller, remain unobserved for
   shader state.
 - The authentic Metal continuation past this setter is observed: the next guard
-  is `_GfxSetPrimitiveType` (`0x15ea76f`).
+  is `_GfxSetPrimitiveType` (`0x15ea76f`). That setter was later established as
+  CPU-only and retained original; the guard was removed on 2026-12-18
+  ([retention record](_GfxSetPrimitiveType.md#verified-static-contract-and-retention-disposition-2026-12-18)).
 - The trusted Metal trace admission now admits both the depth-state and the
   vertex-buffer triples; the reconstructed GL library installs exactly the
   explicitly selected site.

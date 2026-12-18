@@ -15,12 +15,11 @@ import unittest
 from pathlib import Path
 
 from tests import support
-from tests.support import (FILL_COLOUR_FRAGMENT, FILL_FRAGMENT, FILL_VERTEX,
-                           SAMPLE_FRAGMENT, SAMPLE_VERTEX)
+from tests.support import (FILL_COLOUR_FRAGMENT, SAMPLE_FRAGMENT, SAMPLE_VERTEX)
 from tools.compare import (canonical_pixels, compare_observations,
                            compare_pixels)
 from tools.evidence import root, sha256_bytes, sha256_file, workload_record
-from tools.replay import replay
+from tools.replay import ReplayUnavailable, replay
 
 def image_rows(*rows: list[tuple[int, ...]], repeat: int = 1) -> bytes:
     """Repeat each pixel horizontally and each generated row vertically."""
@@ -58,33 +57,42 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(report["host"], {"path": str(binary.resolve()),
                                           "sha256": sha256_file(binary)})
         self.assertEqual(json.loads((out / "execution.json").read_text()), report)
+        for name, script, mode, message in (
+                ("silent-host", "#!/bin/sh\nexit 0\n", 0o755,
+                 "produced no execution report"),
+                ("empty-host", "#!/bin/sh\nprintf '{}' > \"$4/execution.json\"\n",
+                 0o755, "unrecognizable"),
+                ("denied-host", "#!/bin/sh\nexit 0\n", 0o644,
+                 "host invocation failed")):
+            host = support.scratch(self) / name
+            host.write_text(script)
+            host.chmod(mode)
+            with self.assertRaisesRegex(ReplayUnavailable, message):
+                replay("gl", directory, support.scratch(self) / "out", binary=host)
 
     def test_native_observation_argument_rejects_malformed(self):
         executable = support.host(self, "gl")
         fixture = support.prepared(self, support.FIXTURES / "tiny-gl")
+
+        def run(*arguments):
+            out = support.scratch(self)
+            return subprocess.run(
+                [str(executable), "--input", str(fixture), "--out", str(out),
+                 "--mode", "draw", *arguments],
+                capture_output=True, text=True), out
+
         for value in ("0:0junk", "-1:2", "1:", "1:4294967296",
                       "18446744073709551616:1", "+1:2"):
             with self.subTest(value=value):
-                out = support.scratch(self)
-                completed = subprocess.run(
-                    [str(executable), "--input", str(fixture), "--out", str(out),
-                     "--mode", "draw", "--observe", value],
-                    capture_output=True, text=True)
+                completed, out = run("--observe", value)
                 self.assertEqual(completed.returncode, 2, value)
                 status = json.loads((out / "execution.json").read_text())
                 self.assertIn("not <operation>:<target>", status["reason"],
                               value)
-        out = support.scratch(self)
-        completed = subprocess.run(
-            [str(executable), "--input", str(fixture),
-             "--out", str(out), "--mode", "draw", "--observe"],
-            capture_output=True, text=True)
+        completed, _ = run("--observe")
         self.assertEqual(completed.returncode, 2)
         self.assertIn("missing value", completed.stderr)
-        completed = subprocess.run(
-            [str(executable), "--input", str(fixture),
-             "--out", str(support.scratch(self)), "--mode", "draw",
-             "--unknown", "value"], capture_output=True, text=True)
+        completed, _ = run("--unknown", "value")
         self.assertEqual(completed.returncode, 2)
         self.assertIn("unknown argument", completed.stderr)
         # The public CLI accepts exactly the native argument domain instead of
@@ -130,11 +138,10 @@ class RenderingTests(unittest.TestCase):
                     if row["phase"] == "post" and row["transition"] == 0]
             self.assertEqual(len(post), 1, rows)
             self.assertEqual(post[0]["submitted"], 1)
-            return post[0]
+            return post[0], (out / "result.bgra").read_bytes()
 
-        serialized_dir = support.scratch(self)
-        post = execute(fixture, serialized_dir)
-        self.assertEqual((serialized_dir / "result.bgra").read_bytes(), expected)
+        post, pixels = execute(fixture, support.scratch(self))
+        self.assertEqual(pixels, expected)
         rendering = post["rendering"]
         attributes = rendering["attributes"]
         self.assertEqual({a["name"] for a in attributes}, {"in_POSITION", "in_TINT"})
@@ -167,9 +174,8 @@ class RenderingTests(unittest.TestCase):
         document["resources"].append(dict(vertex, id="vertex-buffer-copy"))
         document["attributes"][1]["buffer"] = "vertex-buffer-copy"
         support.write_workload(directory, document)
-        distinct_dir = support.scratch(self)
-        distinct = execute(directory, distinct_dir)
-        self.assertEqual((distinct_dir / "result.bgra").read_bytes(), expected)
+        distinct, pixels = execute(directory, support.scratch(self))
+        self.assertEqual(pixels, expected)
         identities = {record["buffer"]
                       for record in distinct["rendering"]["attributes"]}
         self.assertEqual(len(identities), 2, distinct["rendering"]["attributes"])
@@ -179,7 +185,7 @@ class RenderingTests(unittest.TestCase):
         document["target"]["srgb"] = True
         document["target"]["internal_format"] = 0x8C43
         support.write_workload(directory, document)
-        srgb = execute(directory, support.scratch(self))
+        srgb, _ = execute(directory, support.scratch(self))
         self.assertEqual(srgb["continuity"]["format"], 0x8C43)
         self.assertEqual(srgb["rendering"]["state"]["gl_state"]["framebuffer_srgb"], 0)
 
@@ -200,11 +206,10 @@ class RenderingTests(unittest.TestCase):
                     b"v_TINT.g * 0.2, 0.3, 0.4); }\n")})
             document["state"]["gl_state"]["dither"] = dither
             support.write_workload(directory, document)
-            out = support.scratch(self)
-            post = execute(directory, out)
+            post, pixels = execute(directory, support.scratch(self))
             self.assertEqual(
                 post["rendering"]["state"]["gl_state"]["dither"], dither)
-            dithered.append((out / "result.bgra").read_bytes())
+            dithered.append(pixels)
         self.assertEqual(dithered[0], dithered[1])
         self.assertGreater(
             len({tuple(dithered[0][offset:offset + 4])
@@ -299,12 +304,9 @@ class RenderingTests(unittest.TestCase):
         directory, document = support.copy("tiny-gl", support.scratch(self))
         positions = struct.pack("<6f", -4.0, -4.0, 4.0, -4.0, -1.0, 4.0)
         colours = struct.pack("<6f", -1.0, -1.0, 1.0, -1.0, -1.0, 1.0)
-        document["resources"].append(
-            {"id": "colours", "blob": "blobs/colours.bin", "bytes": 0,
-             "sha256": ""})
+        support.add_resource(directory, document, "colours", colours)
         self.set_resources(directory, document, {
             "vertex-buffer": positions,
-            "colours": colours,
             "shader-vertex": (
                 b"#version 120\n"
                 b"attribute vec2 Position;\n"
@@ -442,17 +444,11 @@ class RenderingTests(unittest.TestCase):
                     else:
                         expected = schedule
                     program = support.translate(self, directory)
-                    for backend, origin in (("gl", "lower_left"),
-                                            ("metal", "top_left")):
-                        out, _, manifest = support.replay_run(
-                            self, backend, directory,
-                            program=program if backend == "metal" else None,
-                            observations=[(operation, 0) for operation in expected])
-                        self.assertEqual(canonical_pixels(
-                            (out / "result.bgra").read_bytes(), width=4,
-                            height=4, layout="BGRA8",
-                            origin=origin).tobytes(), green * 4,
-                            (name, boundary, backend))
+                    for backend, origin, out, _, manifest in self.backend_runs(
+                            directory, program,
+                            [(operation, 0) for operation in expected]):
+                        self.assertEqual(self.result_pixels(out, origin), green * 4,
+                                         (name, boundary, backend))
                         for operation in expected:
                             self.assertEqual(
                                 observed(out, manifest, operation),
@@ -487,9 +483,7 @@ class RenderingTests(unittest.TestCase):
         support.as_ordered(base_document)
         support.write_workload(base_directory, base_document)
         base_out, _, _ = support.replay_run(self, "gl", base_directory)
-        reference = canonical_pixels(
-            (base_out / "result.bgra").read_bytes(), width=4, height=4,
-            layout="BGRA8", origin="lower_left").tobytes()
+        reference = self.result_pixels(base_out, "lower_left")
         directory, document = support.copy("tiny-gl", support.scratch(self))
         support.as_ordered(document)
         support.add_resource(directory, document, "tiny", b"\x00" * 8)
@@ -598,20 +592,14 @@ class RenderingTests(unittest.TestCase):
                 support.write_workload(directory, document)
                 last = len(document["operations"]) - 1
                 program = support.translate(self, directory)
-                for backend, origin in (("gl", "lower_left"),
-                                        ("metal", "top_left")):
-                    out, _, manifest = support.replay_run(
-                        self, backend, directory,
-                        program=program if backend == "metal" else None,
-                        observations=[(0, 0), (last, 0)])
+                for backend, origin, out, _, manifest in self.backend_runs(
+                        directory, program, [(0, 0), (last, 0)]):
                     self.assertEqual(observed(out, manifest, 0), red * 16,
                                      (name, backend))
                     self.assertEqual(observed(out, manifest, last), recreated,
                                      (name, backend))
-                    self.assertEqual(canonical_pixels(
-                        (out / "result.bgra").read_bytes(), width=4, height=4,
-                        layout="BGRA8", origin=origin).tobytes(), recreated,
-                        (name, backend))
+                    self.assertEqual(self.result_pixels(out, origin), recreated,
+                                     (name, backend))
 
     def test_translated_sampled_texture(self):
         support.hosts(self)
@@ -675,32 +663,22 @@ class RenderingTests(unittest.TestCase):
             b"void main() { gl_FragColor = vec4(dFdx(v_uv).x, "
             b"dFdy(v_uv).y, fwidth(v_uv).x, 1.0); }\n")
         program = support.translated(self, directory, document)
-        gl = canonical_pixels(self.execute("gl", directory), width=4, height=4,
-                              layout="BGRA8", origin="lower_left")
-        metal = canonical_pixels(self.execute("metal", directory, program),
-                                 width=4, height=4, layout="BGRA8",
-                                 origin="top_left")
-        self.assertEqual(metal.tobytes(), gl.tobytes())
+        gl = self.canonical(self.execute("gl", directory), "lower_left")
+        metal = self.canonical(self.execute("metal", directory, program), "top_left")
+        self.assertEqual(metal, gl)
 
     def test_rgb8_target_alpha_semantics(self):
         support.hosts(self)
         directory, document = support.ordered_fixture(support.scratch(self))
         support.add_resource(directory, document, "quad", support.quad_geometry())
-        support.add_resource(directory, document, "shader-fill-vertex",
-                             FILL_VERTEX)
-        support.add_resource(directory, document, "shader-fill-fragment",
-                             FILL_COLOUR_FRAGMENT)
-        support.add_resource(directory, document, "shader-sample-vertex",
-                             SAMPLE_VERTEX)
-        support.add_resource(directory, document, "shader-sample-fragment",
-                             SAMPLE_FRAGMENT)
+        support.fill_program(directory, document, "fill")
+        support.add_resource(directory, document, "shader-sample-vertex", SAMPLE_VERTEX)
+        support.add_resource(directory, document, "shader-sample-fragment", SAMPLE_FRAGMENT)
         support.add_resource(directory, document, "u-green",
                              struct.pack("<4f", 0.0, 1.0, 0.0, 0.25))
-        document["programs"] = [
-            {"id": "fill", "vertex": {"source": "shader-fill-vertex"},
-             "fragment": {"source": "shader-fill-fragment"}},
+        document["programs"].append(
             {"id": "sample", "vertex": {"source": "shader-sample-vertex"},
-             "fragment": {"source": "shader-sample-fragment"}}]
+             "fragment": {"source": "shader-sample-fragment"}})
         document["targets"] = [
             {"id": "scene", "width": 4, "height": 4,
              "internal_format": 0x8051, "samples": 1, "depth_bits": 0,
@@ -989,11 +967,7 @@ class RenderingTests(unittest.TestCase):
                     .replace(b"_16.Tint.x + (2.0 * _16.Tint.z)", b"1.0")),
                 "unsupported", "required vertex uniform block"),
         }
-        for name, (mutation, status, reason) in mutations.items():
-            with self.subTest(case=name):
-                support.assert_refusal(
-                    self, "metal", directory, self.mutate(program, mutation, entry=0),
-                    status, reason)
+        self.assert_mutations(directory, program, mutations)
 
         # Uniform values are prepared resources, not part of the executable:
         # changing Alpha alters only the alpha channel and needs no new
@@ -1157,11 +1131,7 @@ class RenderingTests(unittest.TestCase):
                                      b"int4 Palette[9]"))),
                 "unsupported", "admitted layout"),
         }
-        for name, (mutation, status, reason) in mutations.items():
-            with self.subTest(case=name):
-                support.assert_refusal(
-                    self, "metal", directory, self.mutate(program, mutation, entry=0),
-                    status, reason)
+        self.assert_mutations(directory, program, mutations)
 
     def binding_workload(self):
         """The combined ordinary-uniform and multiple-sampler fixture."""
@@ -1269,10 +1239,8 @@ class RenderingTests(unittest.TestCase):
                                        {"pre-color": encode(layout, origin)})
                     support.write_workload(directory, document)
                     actual = self.execute("metal", directory, program)
-                    pixels = canonical_pixels(
-                        actual, width=width, height=height, layout="BGRA8",
-                        origin="top_left")
-                    self.assertEqual(pixels.tobytes(), bytes(expected))
+                    self.assertEqual(self.canonical(actual, "top_left"),
+                                     bytes(expected))
 
     def test_program_artifact_admission(self):
         support.host(self, "metal")
@@ -1325,11 +1293,7 @@ vertex vout vertex_main(vin in [[stage_in]],
                 self.stage_mutation("vertex", lambda _: explicit_buffer_vertex),
                 "unsupported", "explicit buffer argument"),
         }
-        for name, (mutation, status, reason) in cases.items():
-            with self.subTest(case=name):
-                support.assert_refusal(
-                    self, "metal", directory,
-                    self.mutate(program, mutation, entry=0), status, reason)
+        self.assert_mutations(directory, program, cases)
 
         # Reconstructed-only scientific exceptions and unobserved state do not
         # extend to translated programs. A translated program applies its
@@ -1419,11 +1383,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         grey = struct.pack("<4f", 0.5, 0.5, 0.5, 1.0)
         support.add_resource(directory, document, "u-grey", grey)
         support.as_ordered(document)
-        document["programs"][0].update(vertex={"source": "shader-fill-vertex"},
-                                       fragment={"source": "shader-fill-fragment"})
-        support.add_resource(directory, document, "shader-fill-vertex", FILL_VERTEX)
-        support.add_resource(directory, document, "shader-fill-fragment",
-                             FILL_FRAGMENT)
+        support.fill_program(directory, document, "p")
         target = document["targets"][0]
         target.update(internal_format=0x8C43, srgb=True, initialization="clear",
                       clear_color=[0.5, 0.5, 0.5, 1.0], initial_color=None)
@@ -1463,16 +1423,8 @@ vertex vout vertex_main(vin in [[stage_in]],
                                "is not supplied by this draw")
 
     def assert_backend_exact(self, directory, program, reference):
-        for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
-            artifact = (program if program is not None
-                        else support.translate(self, directory)) \
-                if backend == "metal" else None
-            out, _, _ = support.replay_run(self, backend, directory,
-                                           program=artifact)
-            pixels = canonical_pixels(
-                (out / "result.bgra").read_bytes(), width=4, height=4,
-                layout="BGRA8", origin=origin)
-            self.assertEqual(pixels.tobytes(), reference, backend)
+        for backend, origin, out, _, _ in self.backend_runs(directory, program):
+            self.assertEqual(self.result_pixels(out, origin), reference, backend)
 
     def test_persistent_multi_frame_execution(self):
         support.hosts(self)
@@ -1507,15 +1459,10 @@ vertex vout vertex_main(vin in [[stage_in]],
                     else [clear, draw, {"kind": "frame"}])
                 document["output"] = "t"
                 program = support.translated(self, directory, document)
-                for backend, origin in (("gl", "lower_left"),
-                                        ("metal", "top_left")):
-                    out, report, _ = support.replay_run(
-                        self, backend, directory,
-                        program=program if backend == "metal" else None)
-                    pixels = canonical_pixels(
-                        (out / "result.bgra").read_bytes(), width=4, height=4,
-                        layout="BGRA8", origin=origin)
-                    self.assertEqual(pixels.tobytes(), expected, backend)
+                for backend, origin, out, report, _ in self.backend_runs(
+                        directory, program):
+                    self.assertEqual(self.result_pixels(out, origin), expected,
+                                     backend)
                     if backend == "metal":
                         self.assertEqual(report["gpu"]["submissions"],
                                          submissions)
@@ -1523,17 +1470,15 @@ vertex vout vertex_main(vin in [[stage_in]],
         # an observation scheduled at the boundary itself is refused consistently.
         document["operations"] = [clear, {"kind": "frame"}, draw]
         program = support.translated(self, directory, document)
-        for backend in ("gl", "metal"):
+        for backend, artifact in (("gl", None), ("metal", program)):
             with self.subTest(observations=backend):
                 _, _, manifest = support.replay_run(
-                    self, backend, directory,
-                    program=program if backend == "metal" else None,
+                    self, backend, directory, program=artifact,
                     observations=[(0, 0), (2, 0)])
                 self.assertEqual(len(manifest["observations"]), 2)
                 refused = replay(
                     backend, directory, support.scratch(self),
-                    program=program if backend == "metal" else None,
-                    observations=[(0, 0), (1, 0), (2, 0)])
+                    program=artifact, observations=[(0, 0), (1, 0), (2, 0)])
                 self.assertFalse(refused["ok"], refused)
                 self.assertEqual(refused["execution"], "unsupported", refused)
                 self.assertIn("frame boundary", refused["reason"].lower())
@@ -1569,9 +1514,8 @@ vertex vout vertex_main(vin in [[stage_in]],
         program = support.translated(self, directory, document)
         metal_out, _, _ = support.replay_run(
             self, "metal", directory, program=program)
-        self.assertEqual(canonical_pixels(
-            (metal_out / "result.bgra").read_bytes(), width=4, height=4,
-            layout="BGRA8", origin="top_left").tobytes(),
+        self.assertEqual(
+            self.result_pixels(metal_out, "top_left"),
             (bytes([0, 255, 0, 255]) * 2 + bytes([0, 0, 255, 255]) * 2) * 4)
 
     def test_ordered_rendering_state(self):
@@ -1619,12 +1563,8 @@ vertex vout vertex_main(vin in [[stage_in]],
         metal_ordered = self.execute("metal", ordered_dir, ordered_program)
         self.assertEqual(metal_single, metal_ordered)
         expected = bytes([0, 255, 255, 255]) * 16
-        self.assertEqual(canonical_pixels(
-            gl_single, width=4, height=4, layout="BGRA8",
-            origin="lower_left").tobytes(), expected)
-        self.assertEqual(canonical_pixels(
-            metal_single, width=4, height=4, layout="BGRA8",
-            origin="top_left").tobytes(), expected)
+        self.assertEqual(self.canonical(gl_single, "lower_left"), expected)
+        self.assertEqual(self.canonical(metal_single, "top_left"), expected)
 
 
     def test_native_ordered_observation_and_causal_control(self):
@@ -1636,13 +1576,18 @@ vertex vout vertex_main(vin in [[stage_in]],
         schedule = [(2, 0), (3, 1), (10, 1)]
         operation_count = len(document["operations"])
 
+        def compare(reference_out, reference, candidate_out, candidate):
+            return compare_observations(
+                reference, candidate, reference_dir=reference_out,
+                candidate_dir=candidate_out, first_operation=0,
+                operation_count=operation_count)
+
         runs = {}
-        for backend, backend_program in (("gl", None), ("metal", program)):
+        for backend, _origin, out, _, manifest in self.backend_runs(
+                directory, program, schedule):
             plain_out, _, _ = support.replay_run(
-                self, backend, directory, program=backend_program)
-            out, _, manifest = support.replay_run(
-                self, backend, directory, program=backend_program,
-                observations=schedule)
+                self, backend, directory,
+                program=program if backend == "metal" else None)
             self.assertEqual((out / "result.bgra").read_bytes(),
                              (plain_out / "result.bgra").read_bytes())
             self.assertEqual(manifest["execution"], "completed")
@@ -1656,10 +1601,7 @@ vertex vout vertex_main(vin in [[stage_in]],
 
         # The ordered comparator evaluates the native artifacts; the schedule
         # is sparse from the boundary, so no verified prefix is claimed.
-        report = compare_observations(
-            gl_manifest, metal_manifest, reference_dir=gl_out,
-            candidate_dir=metal_out, first_operation=0,
-            operation_count=operation_count)
+        report = compare(gl_out, gl_manifest, metal_out, metal_manifest)
         self.assertEqual(report["status"], "exact", report)
         self.assertEqual(len(report["matched_observations"]), 3)
         self.assertIsNone(report["verified_prefix"])
@@ -1675,15 +1617,10 @@ vertex vout vertex_main(vin in [[stage_in]],
                                  struct.pack("<4f", 0.0, 0.0, 1.0, 1.0))
         (mutated_input / "workload.json").write_text(json.dumps(mutated_document))
         mutated_runs = {}
-        for backend, backend_program in (("gl", None), ("metal", program)):
-            out, _, manifest = support.replay_run(
-                self, backend, mutated_input, program=backend_program,
-                observations=schedule)
+        for backend, _origin, out, _, manifest in self.backend_runs(
+                mutated_input, program, schedule):
             mutated_runs[backend] = (out, manifest)
-            causal = compare_observations(
-                gl_manifest, manifest, reference_dir=gl_out,
-                candidate_dir=out, first_operation=0,
-                operation_count=operation_count)
+            causal = compare(gl_out, gl_manifest, out, manifest)
             self.assertEqual(causal["status"], "incomplete", causal)
             self.assertEqual(causal["correspondence"]["workload"], "mismatched")
             self.assertIn("different workloads",
@@ -1697,10 +1634,8 @@ vertex vout vertex_main(vin in [[stage_in]],
                 self.assertFalse(comparisons[boundary]["exact"], boundary)
         mutated_gl_out, mutated_gl_manifest = mutated_runs["gl"]
         mutated_metal_out, mutated_metal_manifest = mutated_runs["metal"]
-        cross = compare_observations(
-            mutated_gl_manifest, mutated_metal_manifest,
-            reference_dir=mutated_gl_out, candidate_dir=mutated_metal_out,
-            first_operation=0, operation_count=operation_count)
+        cross = compare(mutated_gl_out, mutated_gl_manifest,
+                        mutated_metal_out, mutated_metal_manifest)
         self.assertEqual(cross["status"], "exact", cross)
 
 
@@ -1767,18 +1702,14 @@ vertex vout vertex_main(vin in [[stage_in]],
         initial = red * 16
         partial = red * 8 + (blue * 2 + red * 2) * 2
         runs = {}
-        for backend, backend_program, origin in (
-                ("gl", None, "lower_left"), ("metal", program, "top_left")):
+        for backend, origin, out, _, manifest in self.backend_runs(
+                directory, program, [(0, 0), (1, 0)]):
             plain_out, _, _ = support.replay_run(
-                self, backend, directory, program=backend_program)
-            out, _, manifest = support.replay_run(
-                self, backend, directory, program=backend_program,
-                observations=[(0, 0), (1, 0)])
+                self, backend, directory,
+                program=program if backend == "metal" else None)
             self.assertEqual((out / "result.bgra").read_bytes(),
                              (plain_out / "result.bgra").read_bytes())
-            self.assertEqual(canonical_pixels(
-                (out / "result.bgra").read_bytes(), width=4, height=4,
-                layout="BGRA8", origin=origin).tobytes(), partial)
+            self.assertEqual(self.result_pixels(out, origin), partial)
             for operation, expected in ((0, initial), (1, partial)):
                 self.assertEqual(observed(out, manifest, operation), expected,
                                  (backend, operation))
@@ -1796,9 +1727,7 @@ vertex vout vertex_main(vin in [[stage_in]],
         support.write_workload(directory, document)
         for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
             out, _, _ = support.replay_run(self, backend, directory)
-            self.assertEqual(canonical_pixels(
-                (out / "result.bgra").read_bytes(), width=4, height=4,
-                layout="BGRA8", origin=origin).tobytes(), initial)
+            self.assertEqual(self.result_pixels(out, origin), initial)
 
     def test_texture_formats_levels_and_sampler_state(self):
         support.host(self, "gl")
@@ -1850,9 +1779,7 @@ vertex vout vertex_main(vin in [[stage_in]],
                                 "compressed": compressed, "row_stride": stride,
                                 "data": identities[0]}]}]
                 support.write_workload(directory, document)
-                reference = canonical_pixels(
-                    expected, width=4, height=4, layout="BGRA8",
-                    origin="lower_left").tobytes()
+                reference = self.canonical(expected, "lower_left")
                 self.assert_backend_exact(directory, None, reference)
                 if name != "RGBA16F":
                     continue
@@ -1908,12 +1835,9 @@ vertex vout vertex_main(vin in [[stage_in]],
                          (bgra(red) * 2 + bgra(green) * 2) * 4)
         program = support.translate(self, directory)
         metal = self.execute("metal", directory, program)
-        canonical_expected = canonical_pixels(
-            (bgra(red) * 2 + bgra(green) * 2) * 4, width=4, height=4,
-            layout="BGRA8", origin="lower_left").tobytes()
-        canonical_metal = canonical_pixels(
-            metal, width=4, height=4, layout="BGRA8",
-            origin="top_left").tobytes()
+        canonical_expected = self.canonical(
+            (bgra(red) * 2 + bgra(green) * 2) * 4, "lower_left")
+        canonical_metal = self.canonical(metal, "top_left")
         self.assertEqual(canonical_metal, canonical_expected)
         # The sampled resource is one native texture across both draws and its
         # observed levels are the absolute 2 and 3 with the supplied payloads.
@@ -1923,12 +1847,10 @@ vertex vout vertex_main(vin in [[stage_in]],
         self.assertEqual([level["level"] for level in observed], [2, 3])
         resources = {item["id"]: item
                      for item in posts[0]["rendering"]["resources"]}
-        self.assertEqual(resources[observed[0]["data"]]["bytes"], 256)
-        self.assertEqual(resources[observed[0]["data"]]["sha256"],
-                         sha256_bytes(red8))
-        self.assertEqual(resources[observed[1]["data"]]["bytes"], 64)
-        self.assertEqual(resources[observed[1]["data"]]["sha256"],
-                         sha256_bytes(green4))
+        for level, expected in zip(observed, ((256, red8), (64, green4))):
+            record = resources[level["data"]]
+            self.assertEqual((record["bytes"], record["sha256"]),
+                             (expected[0], sha256_bytes(expected[1])))
 
         def refused(mutate, fragment):
             case_doc = json.loads(json.dumps(document))
@@ -1978,6 +1900,25 @@ vertex vout vertex_main(vin in [[stage_in]],
         out, _, _ = support.replay_run(self, backend, directory, program=program)
         return (out / "result.bgra").read_bytes()
 
+    def canonical(self, data: bytes, origin: str) -> bytes:
+        return canonical_pixels(data, width=4, height=4, layout="BGRA8",
+                                origin=origin).tobytes()
+
+    def result_pixels(self, out: Path, origin: str) -> bytes:
+        return self.canonical((out / "result.bgra").read_bytes(), origin)
+
+    def backend_runs(self, directory: Path, program: Path | None = None,
+                     observations=None):
+        """Run both backends; translate once for Metal when no artifact is given."""
+        for backend, origin in (("gl", "lower_left"), ("metal", "top_left")):
+            artifact = (program if program is not None
+                        else support.translate(self, directory)) \
+                if backend == "metal" else None
+            out, report, manifest = support.replay_run(
+                self, backend, directory, program=artifact,
+                observations=observations)
+            yield backend, origin, out, report, manifest
+
     def set_resources(self, directory: Path, document: dict,
                       updates: dict[str, bytes]) -> None:
         for identity, body in updates.items():
@@ -2008,6 +1949,13 @@ vertex vout vertex_main(vin in [[stage_in]],
         mutation(document)
         path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
         return path
+
+    def assert_mutations(self, directory, program, cases, *, entry=0):
+        for name, (mutation, status, reason) in cases.items():
+            with self.subTest(case=name):
+                support.assert_refusal(
+                    self, "metal", directory,
+                    self.mutate(program, mutation, entry=entry), status, reason)
 
 
 class OrderedTextureAndAttributeTests(unittest.TestCase):
@@ -2071,21 +2019,15 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                         "compressed": False, "row_stride": 8,
                         "faces": faces}]}]
         support.write_workload(directory, document)
-        out = support.scratch(self)
-        report = replay("gl", directory, out)
-        self.assertTrue(report["ok"], report)
+        out, posts = support.replay_posts(self, directory, 6)
         pixels = (out / "result.bgra").read_bytes()
         black = bytes([0, 0, 0, 255])
         bgra = {face: bytes([c[2], c[1], c[0], c[3]])
                 for face, c in colours.items()}
-        expected = (bgra[0] + bgra[1] + bgra[2] + bgra[3]
-                    + bgra[4] + bgra[5] + black + black
-                    + black * 8)
+        expected = b"".join(bgra[face] for face in range(6)) + black * 10
         self.assertEqual(pixels, expected)
 
         # The trusted observer retains all six distinct face identities.
-        posts = [json.loads(line) for line in report["stdout"].splitlines()
-                 if line.strip() and json.loads(line)["phase"] == "post"]
         cube = next(item for item in posts[0]["rendering"]["textures"]
                     if item["target"] == 0x8513)
         observed_faces = cube["levels"][0]["faces"]

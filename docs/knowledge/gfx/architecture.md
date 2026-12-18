@@ -35,7 +35,7 @@ Textures and render targets share a `0x44`-byte header. A render target adds fra
 
 ## Shaders and draws
 
-`_GfxBuildAndAddVertexShader` and the pixel twin call `BuildGLSL`, then compile. `_GfxSetShader` makes one shader current and marks constants and vertex attribs dirty. `_GfxSetConstantBuffer` only writes the CPU-side slot and the dirty byte. `_GfxSetVertexBuffers` records buffer pointers and marks attribs dirty. `_GfxSetTextures` binds immediately, through `InternalSetTextureAndSamplerState`.
+`_GfxBuildAndAddVertexShader` and the pixel twin call `BuildGLSL`, then compile. `_GfxSetShader` makes a different non-null shader current and marks constants and vertex attribs dirty; a null or unchanged pointer is a no-op. `_GfxSetConstantBuffer` only writes the CPU-side slot and the dirty byte. `_GfxSetVertexBuffers` records buffer pointers and marks attribs dirty. `_GfxSetTextures` binds immediately, through `InternalSetTextureAndSamplerState`.
 
 A draw uploads dirty uniforms, enables dirty attribs, then issues one GL draw. Indexed draws use 16-bit indices. Base vertex and instanced indexed draws are separate entry points. Non-indexed instancing is an empty function. Line drawing in `_GfxDraw2dLines` is immediate mode, with the shader unbound for the duration.
 

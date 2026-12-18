@@ -6,6 +6,8 @@ protected trees are never read by the discovery path.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -62,6 +64,15 @@ class InventoryTests(unittest.TestCase):
         self.assertTrue(result["collections"]["workloads"])
         self.assertTrue(result["collections"]["original"])
         self.assertFalse(result["limits"]["payloads_read"])
+        source = root / "workloads/demo/input"
+        stream = io.StringIO()
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}), \
+                contextlib.redirect_stdout(stream):
+            code = evidence.main(["--input", str(source)])
+        document = json.loads(stream.getvalue())
+        self.assertEqual((code, document["diagnostic"], document["input"],
+                          document["selected"], document["source"]["workspace"]),
+                         (0, True, str(source), None, str(support.REPO_ROOT)))
 
     def test_inventory_shapes_and_pages(self):
         empty = support.scratch(self, prefix="empty-evidence-")

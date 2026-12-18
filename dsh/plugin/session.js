@@ -25,23 +25,26 @@ const instructionFile = name => typeof name === 'string' &&
 const GENERATED_DIRECTORIES = new Set(['node_modules', '.build'])
 const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
 
+export class ToolError extends Error {
+  constructor(message, operational = false) { super(message); this.operational = operational }
+}
+
 const FOREGROUND_TOOLS = new Set([
   'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image',
   'skill', 'todo_write', 'get_goal', 'create_goal', 'update_goal',
-  'eu4_research', 'eu4_emulate', 'eu4_replay', 'eu4_compare', 'eu4_inspect', 'eu4_translate', 'eu4_qualify', 'eu4_function_compare', 'eu4_trace', 'eu4_capture',
-  'eu4_live_compare',
+  'job_output', 'job_kill', 'job_list',
 ])
 
 async function assertCandidateIdentity(config, expectedHead) {
   const { workspace, branch, gitDir } = config
   if ((await git(workspace, ['rev-parse', 'HEAD'])).trim() !== expectedHead) {
-    throw new Error('checkpoint refuses an unexpected branch-history change')
+    throw new ToolError('checkpoint refuses an unexpected branch-history change')
   }
   if ((await git(workspace, ['symbolic-ref', '--quiet', 'HEAD'])).trim() !== `refs/heads/${branch}`) {
-    throw new Error(`candidate is not on the bound branch refs/heads/${branch}`)
+    throw new ToolError(`candidate is not on the bound branch refs/heads/${branch}`)
   }
   if ((await git(workspace, ['rev-parse', '--absolute-git-dir'])).trim() !== gitDir) {
-    throw new Error('candidate Git metadata does not match the bound worktree')
+    throw new ToolError('candidate Git metadata does not match the bound worktree')
   }
 }
 
@@ -158,8 +161,9 @@ export function confined(policy, workspace) {
     && !policy.additionalWritableRoots?.length
 }
 
-export function createSession(ctx, config) {
+export function createSession(ctx, config, scientific = []) {
   const { workspace, head, deadline, stopPath } = config
+  const scientificTools = new Set(scientific)
   for (const name of ['subprocess', 'sandbox', 'sandboxPolicy', 'jobs']) {
     if (!ctx.get(name)) throw new Error(`the bounded EU4 session requires the ${name} service`)
   }
@@ -177,7 +181,7 @@ export function createSession(ctx, config) {
     renameSync(temporary, recordPath)
   }
   let owner, claimant, admittedTurn, pending, writing, flushBarrier = Promise.resolve(), stopped = false, shutdown, round
-  let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false
+  let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false, operational
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
     ? new Error('the EU4 session requires a bound initial commit and deadline') : undefined
   let persistenceFailure
@@ -260,6 +264,32 @@ export function createSession(ctx, config) {
     })
   }
 
+  function failOperational(agent, details) {
+    if (stopped || failure || timeExpired() || !owns(agent)) return false
+    const trace = join(dirname(dirname(recordPath)), 'sessions')
+    const sessionId = String((owner ?? claimant)?.session?.id ?? 'unknown')
+    const d = { tool: details.tool, request: details.request ?? null, failure: details.failure,
+      checkpoint: lastSettled, settlement: details.settlement ?? null,
+      acquisition: details.acquisition ?? null, report: details.report ?? null,
+      session: sessionId, record: recordPath, trace }
+    d.message = `operational failure in ${d.tool}: ${d.failure}; request=${JSON.stringify(d.request)}; `
+      + `session=${d.session}; durable checkpoint at failure=${d.checkpoint}; `
+      + `unresolved operational state=${JSON.stringify(d.settlement)}; `
+      + `acquisition or recovery=${JSON.stringify(d.acquisition)}; report=${JSON.stringify(d.report)}; `
+      + `launch record=${d.record}; session trace=${d.trace}; final settled SHA, if any, is in the launch record`
+    operational = d
+    const goal = ctx.goals.get(agent)
+    try {
+      if (goal?.phase === 'active') {
+        ctx.goals.block(agent, { id: goal.id, revision: goal.revision },
+          { code: 'operational-error', message: d.message })
+        return true
+      }
+    } catch (error) { ctx.logger.error(error) }
+    void stop(false, 'operational-error').catch(error => ctx.logger.error(error))
+    return true
+  }
+
   async function flush(session) {
     if (session !== owner?.session || pending === undefined) return
     if (writing) return writing
@@ -290,7 +320,10 @@ export function createSession(ctx, config) {
       stopped = true
       if (reason !== 'completed' && reason !== 'blocked') wrapup = false
       stopController.abort()
-      try { updateLaunch({ disposition: reason }) } catch (error) { ctx.logger.error(error) }
+      try {
+        updateLaunch(operational && reason === 'operational-error'
+          ? { disposition: reason, operational } : { disposition: reason })
+      } catch (error) { ctx.logger.error(error) }
       try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
       const subject = owner ?? claimant
       if (subject) shutdown = (async () => {
@@ -348,9 +381,13 @@ export function createSession(ctx, config) {
   async function qualificationTarget() {
     if (failure) throw failure
     if (persistenceFailure) throw persistenceFailure
-    if (expired()) throw new Error('the bounded scientific session has closed admission')
-    await assertCandidateIdentity(config, lastSettled).catch(() => { throw new Error('qualification requires the last settled checkpoint; finish the round first') })
-    if ((await status(workspace)).length) throw new Error('qualification requires a clean candidate worktree; finish the round first')
+    if (expired()) throw new ToolError('the bounded scientific session has closed admission')
+    try { await assertCandidateIdentity(config, lastSettled) } catch (error) {
+      if (!(error instanceof ToolError)) throw error
+      throw new ToolError('qualification requires the last settled checkpoint; finish the round first')
+    }
+    if ((await status(workspace)).length)
+      throw new ToolError('qualification requires a clean candidate worktree; finish the round first')
     return lastSettled
   }
 
@@ -381,7 +418,8 @@ export function createSession(ctx, config) {
       if (!pause) { void stop(false, 'launch-record-failed').catch(error => ctx.logger.error(error)); return }
     }
     if (terminal && (!trackedGoal || change.ref?.id === trackedGoal.id)) {
-      const reason = change.operation === 'complete' ? 'completed' : change.operation === 'block' ? 'blocked' : 'cleared'
+      const reason = change.operation === 'complete' ? 'completed' : change.operation === 'block'
+        ? (operational ? 'operational-error' : 'blocked') : 'cleared'
       if (change.operation !== 'clear' && inTurn && !stopped && !failure) wrapup = true
       void stop(change.operation === 'clear' || !inTurn, reason)
         .catch(error => ctx.logger.error(error))
@@ -442,9 +480,21 @@ export function createSession(ctx, config) {
       return 'the bounded EU4 session requires confined workspace writes'
     }
     const args = exec.arguments ?? {}
-    if (!FOREGROUND_TOOLS.has(exec.name) || args.run_in_background
+    const name = exec.name
+    const scientific = scientificTools.has(name)
+    if (scientific && !ctx.tools.executable(name, exec.agent, exec.toolSet)
+        || !scientific && typeof name === 'string' && name.startsWith('eu4_')) {
+      failOperational(exec.agent, { tool: name, request: args,
+        failure: scientific ? 'the required scientific tool is unavailable'
+          : 'the required scientific tool is not registered in this session' })
+      return `the required scientific tool ${name} is unavailable`
+    }
+    if (!scientific && !FOREGROUND_TOOLS.has(name)) {
+      return 'use confined foreground tools or a background bash job for offline diagnostics'
+    }
+    if ((args.run_in_background && name !== 'bash')
         || (args.sandbox_permissions && args.sandbox_permissions !== 'workspace-write')) {
-      return 'use confined foreground tools for offline diagnostics'
+      return 'use confined foreground tools or a background bash job for offline diagnostics'
     }
     if (instructionWrite(exec)) {
       return 'policy proposals belong in ordinary documentation, not auto-loaded instruction files'
@@ -455,6 +505,7 @@ export function createSession(ctx, config) {
   return {
     owns,
     open: admitted,
+    failOperational,
     signal: execSignal => {
       const signals = [stopController.signal]
       if (round) signals.push(round.stop.signal)

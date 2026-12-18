@@ -394,6 +394,11 @@ class ResearchEmulationTests(unittest.TestCase):
                             raw, exit_code=exit_code, raise_timeout=raise_timeout,
                             stdout=stdout, stderr=stderr)
 
+    def _unavailable(self, request, response, message, *, status="unavailable"):
+        document = self._run_emulate(request, response)
+        self.assertEqual((document["status"], message in document["detail"]),
+                         (status, True))
+
     def _emulation_response(self, **changes):
         result = {
             "scope": "instruction_window", "completion": "instruction_window",
@@ -424,12 +429,10 @@ class ResearchEmulationTests(unittest.TestCase):
                          ("0x15ed175", "0x101de4000", 16, "read_write",
                           {name: int(value, 0) for name, value in request["registers"].items()}))
         self.assertEqual(document["project_metadata_sha256"], evidence.sha256_bytes(self.metadata.read_bytes()))
-        copies = [call.args[0] for call in self.runner.call_args_list
-                  if call.args[0][0] == "/bin/cp"]
-        self.assertEqual([(call[1], Path(call[2]).name, Path(call[3]).name)
-                          for call in copies],
-                         [("-cR", "EU4_test.gpr", "EU4_test.gpr"),
-                          ("-cR", "EU4_test.rep", "EU4_test.rep")])
+        copies = [(call.args[0][1], Path(call.args[0][2]).name, Path(call.args[0][3]).name)
+                  for call in self.runner.call_args_list if call.args[0][0] == "/bin/cp"]
+        self.assertEqual(copies, [("-cR", "EU4_test.gpr", "EU4_test.gpr"),
+                                  ("-cR", "EU4_test.rep", "EU4_test.rep")])
         command, options = self.analyze
         staged = Path(command[1])
         self.assertNotEqual(staged, self.project.resolve())
@@ -438,10 +441,9 @@ class ResearchEmulationTests(unittest.TestCase):
                                        "-readOnly", "-scriptPath", str(research.SCRIPT_DIR),
                                        "-postScript", "EmulateFunction.java",
                                        command[-2], command[-1]])
-        environment = options["env"]
-        self.assertIn(f"-Duser.home={staged.parent / 'home'}", environment["JAVA_TOOL_OPTIONS"])
-        self.assertIn(f"-Djava.io.tmpdir={staged.parent / 'tmp'}",
-                      environment["JAVA_TOOL_OPTIONS"])
+        environment = options["env"]["JAVA_TOOL_OPTIONS"]
+        self.assertIn(f"-Duser.home={staged.parent / 'home'}", environment)
+        self.assertIn(f"-Djava.io.tmpdir={staged.parent / 'tmp'}", environment)
         self.assertEqual(options["cwd"], staged.parent)
         # Combined function witness
         with_original = dict(request, original={"name": "_GfxSetConstantBuffer",
@@ -485,9 +487,7 @@ class ResearchEmulationTests(unittest.TestCase):
                 bad = self._emulation_response()
                 bad["result"].update(response["result"])
                 bad["result"]["function"] = witness
-                refused = self._run_emulate(with_original, bad)
-                self.assertEqual(refused["status"], "invalid")
-                self.assertIn(detail, refused["detail"])
+                self._unavailable(with_original, bad, detail)
         diagnostic = self._run_emulate(
             EMULATION, exit_code=1,
             stdout="ERROR: Could not open project read-only\n",
@@ -551,9 +551,7 @@ class ResearchEmulationTests(unittest.TestCase):
         for response, message in ((pre, "pre-state"), (bad_register, "initial register"),
                                   (executable, "executable memory"), (inconsistent, "claims completion")):
             with self.subTest(message=message):
-                document = self._run_emulate(base, response)
-                self.assertEqual((document["status"], message in document["detail"]),
-                                 ("invalid", True))
+                self._unavailable(base, response, message)
         swapped = self._emulation_response()
         swapped["result"]["regions"].append({"address": "0x101de4100", "size": 4,
                                               "access": "read", "pre": "00" * 4, "post": "00" * 4})
@@ -576,9 +574,8 @@ class ResearchEmulationTests(unittest.TestCase):
                                 ({"normal_return": False}, "normal return"),
                                 ({"completion": "instruction_window"}, "normal return")):
             with self.subTest(change=change):
-                document = self._run_emulate(request, self._emulation_response(**(response | change)))
-                self.assertEqual((document["status"], message in document["detail"]),
-                                 ("invalid", True))
+                self._unavailable(request, self._emulation_response(**(response | change)),
+                                  message)
         one = dict(EMULATION, max_steps=1)
         limited = self._run_emulate(one, self._emulation_response(
             status="step_limit", termination="step_limit", executed_instructions=1, max_steps=1))
@@ -591,7 +588,16 @@ class ResearchEmulationTests(unittest.TestCase):
         self.assertEqual((limited["status"], limited["result"]["termination"], failed["status"],
                           timeout["status"], wrong["status"], identity["status"]),
                          ("incomplete", "step_limit", "execution_error", "timeout",
-                          "invalid", "identity_mismatch"))
+                          "unavailable", "identity_mismatch"))
+        incomplete_invocation = self._run_emulate(request, self._emulation_response(
+            scope="function_invocation", status="unsupported",
+            termination="unsupported_control_flow", completion="incomplete",
+            normal_return=False, return_pc=None, exit_rsp=None))
+        self.assertEqual(incomplete_invocation["status"], "unsupported")
+        for raw, message in ((self._response(result=None), "no result object"),
+                             (self._emulation_response(status="unknown"), "unknown status")):
+            with self.subTest(message=message):
+                self._unavailable(EMULATION, raw, message)
 
     def test_emulation_request_refusals_do_not_invoke_ghidra(self):
         region = {"address": "0x101de4000", "size": 16, "access": "read"}

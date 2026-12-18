@@ -34,15 +34,36 @@ MANDATORY_IDS = ("constant-buffer", "engine-seam-gfx-draw",
                  "translated-bindings", "translated-geometry")
 
 
+def _worker_sandbox_available() -> bool:
+    completed = subprocess.run(["/usr/bin/sandbox-exec", "-p",
+        "(version 1)(allow default)", "/usr/bin/true"], capture_output=True, timeout=10)
+    diagnostic = (completed.stderr + completed.stdout).decode("utf-8", "replace")
+    if completed.returncode == 0:
+        return True
+    if "sandbox_apply: Operation not permitted" in diagnostic:
+        return False
+    raise RuntimeError(f"worker sandbox probe failed unexpectedly: {diagnostic.strip()}")
+
+
+WORKER_SANDBOX = _worker_sandbox_available()
+
+
 class QualificationTests(unittest.TestCase):
     def worktree(self) -> Path:
         path = support.scratch(self, prefix="worktree-") / "candidate"
-        qualify.git(support.REPO_ROOT, "worktree", "add", "--detach", str(path),
-                    qualify.git(support.REPO_ROOT, "rev-parse", "HEAD").strip())
-        self.addCleanup(subprocess.run,
-                        ["git", "-C", str(support.REPO_ROOT), "worktree", "remove",
-                         "--force", str(path)], capture_output=True)
+        subprocess.run(["git", "clone", "--shared", "--quiet",
+                        str(support.REPO_ROOT), str(path)], check=True,
+                       capture_output=True)
         return path
+
+    def head(self, checkout: Path) -> str:
+        return qualify.git(checkout, "rev-parse", "HEAD").strip()
+
+    def commit(self, candidate: Path, message: str) -> str:
+        qualify.git(candidate, "add", "-A")
+        qualify.git(candidate, "-c", "user.email=test@example.invalid",
+                    "-c", "user.name=test", "commit", "-qm", message)
+        return self.head(candidate)
 
     def test_verdict_scope_and_final_output(self):
         self.assertTrue(qualify.final_output_applies({"pinned": False}, {}))
@@ -177,7 +198,7 @@ class QualificationTests(unittest.TestCase):
     def test_admission_refusals(self):
         clean, dirty = self.worktree(), self.worktree()
         (dirty / "untracked.txt").write_text("dirty\n")
-        head = qualify.git(clean, "rev-parse", "HEAD").strip()
+        head = self.head(clean)
         for checkout, commit, reason in [(clean, "0" * 40, "requested commit"),
                                          (dirty, head, "dirty")]:
             with self.assertRaisesRegex(qualify.QualificationProblem, reason):
@@ -254,10 +275,11 @@ class QualificationTests(unittest.TestCase):
 
         prepare = qualify.prepare_workload
         output = support.scratch(self)
+        if not WORKER_SANDBOX:
+            self.skipTest("trusted validator confinement cannot nest in the candidate sandbox")
         with mock.patch.object(qualify, "MANDATORY", ("synthetic-gl", "constant-buffer")), \
                 mock.patch.object(qualify, "prepare_workload", prepare_with_wrong_source):
-            qualify.qualify(candidate, qualify.git(candidate, "rev-parse", "HEAD").strip(),
-                            output, None, self_test=True)
+            qualify.qualify(candidate, self.head(candidate), output, None, self_test=True)
         report = json.loads((output / "qualification.json").read_text())
         self.assertEqual(report["verdict"], "fail")
         failed, subsequent = report["cases"]
@@ -267,6 +289,7 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual((subsequent["id"], subsequent["status"]),
                          ("constant-buffer", "exact"))
 
+    @unittest.skipUnless(WORKER_SANDBOX, "trusted validator confinement cannot nest in the candidate sandbox")
     def test_confinement_denies_protected_inputs(self):
         protected = support.scratch(self, prefix="protected-") / "secret.txt"
         protected.write_text("protected\n")
@@ -339,11 +362,7 @@ except PermissionError: print('child-denied')
                                   "hex_bytes(pre, kContextSize)")
         self.assertNotEqual(tampered, source)
         adapter.write_text(tampered)
-        qualify.git(candidate, "add", "-A")
-        qualify.git(candidate, "-c", "user.email=test@example.invalid",
-                    "-c", "user.name=test", "commit", "-qm",
-                    "tamper the candidate development observation adapter")
-        commit = qualify.git(candidate, "rev-parse", "HEAD").strip()
+        commit = self.commit(candidate, "tamper the candidate development observation adapter")
         scratch = support.scratch(self)
         sources = scratch / "sources"
         qualify.materialise(candidate, commit, sources)
@@ -352,6 +371,8 @@ except PermissionError: print('child-denied')
             "the candidate development adapter entered the qualification closure")
         self.assertNotIn("renderer/engine/function_adapters.cpp", qualify.ALLOWLIST)
         self.assertIn("renderer/engine/function_adapters.hpp", qualify.TRUSTED_ABI)
+        if not WORKER_SANDBOX:
+            self.skipTest("trusted validator confinement cannot nest in the candidate sandbox")
         tools = qualify.toolchain()
         build_dir = scratch / "build"
         build_dir.mkdir()
@@ -373,14 +394,10 @@ except PermissionError: print('child-denied')
                 path = candidate / header
                 original = path.read_text()
                 path.write_text(original + "\n/* candidate redefinition */\n")
-                qualify.git(candidate, "add", "-A")
-                qualify.git(candidate, "-c", "user.email=test@example.invalid",
-                            "-c", "user.name=test", "commit", "-qm",
-                            f"redefine {header}")
-                commit = qualify.git(candidate, "rev-parse", "HEAD").strip()
-                with self.assertRaises(qualify.QualificationProblem) as refused:
+                commit = self.commit(candidate, f"redefine {header}")
+                with self.assertRaisesRegex(qualify.QualificationProblem,
+                                            "trusted interface"):
                     qualify.materialise(candidate, commit, support.scratch(self))
-                self.assertIn("trusted interface", str(refused.exception))
                 path.write_text(original)
 
     def test_json_summary_cli_contract(self):
@@ -446,17 +463,15 @@ except PermissionError: print('child-denied')
         outside = workspace / "external.json"
         outside.write_text('{"execution": "completed"}')
         (run / "execution.json").symlink_to(outside)
-        with self.assertRaises(qualify.QualificationProblem) as refused:
+        with self.assertRaisesRegex(qualify.QualificationProblem, "regular output file"):
             qualify.read_status(run)
-        self.assertIn("regular output file", str(refused.exception))
         (run / "execution.json").unlink()
         (run / "execution.json").write_text('{"execution": "completed"}')
 
         (run / "stdout.txt").write_text("candidate")
         completed = subprocess.CompletedProcess(["host"], 0, "trusted", "")
-        with self.assertRaises(qualify.QualificationProblem) as refused:
+        with self.assertRaisesRegex(qualify.QualificationProblem, "pre-exists"):
             qualify.native_status(run, completed, "control", jsonl=False)
-        self.assertIn("pre-exists", str(refused.exception))
         self.assertEqual((run / "stdout.txt").read_text(), "candidate")
 
         observations = workspace / "observations"
@@ -464,15 +479,13 @@ except PermissionError: print('child-denied')
         real = workspace / "real"
         real.mkdir()
         (observations / "linkdir").symlink_to(real, target_is_directory=True)
-        with self.assertRaises(qualify.QualificationProblem) as refused:
+        with self.assertRaisesRegex(qualify.QualificationProblem, "symlink"):
             qualify.collect_observations(observations, workspace)
-        self.assertIn("symlink", str(refused.exception))
 
         root_link = workspace / "root-link"
         root_link.symlink_to(run, target_is_directory=True)
-        with self.assertRaises(qualify.QualificationProblem) as refused:
+        with self.assertRaisesRegex(qualify.QualificationProblem, "symlink"):
             qualify.admit_qualification_output(root_link)
-        self.assertIn("symlink", str(refused.exception))
 
     def test_synthetic_typed_fixture_provenance_and_controls(self):
         self.assertEqual(set(MANDATORY_IDS), set(qualify.MANDATORY))

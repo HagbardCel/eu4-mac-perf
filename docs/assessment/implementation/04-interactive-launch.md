@@ -33,4 +33,4 @@ Extend [`LauncherPathTests`](../../../tests/test_launcher.py) at the intercepted
 
 During the [authorized web demonstration](05-native-continuation.md), check the server exposes the goal command and bound tools. Recover the actual objective and launch facts without terminal scrollback. Verify the record identifies the right window even when a workspace is reused. Headless activation, repair and removal are outside this acceptance check.
 
-Implementation completion is verified deterministically; the browser-driven demonstration is deferred to the joint substantive campaign described in the [execution sequence](../realignment-roadmap.md#implementation-completion-and-deferred-operational-acceptance).
+Implementation completion is verified deterministically; the browser-driven demonstration is deferred to normal autonomous work and evaluated externally as described in the [execution sequence](../realignment-roadmap.md#implementation-completion-and-deferred-operational-acceptance).

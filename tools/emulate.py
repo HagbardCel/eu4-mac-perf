@@ -41,21 +41,26 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         request = json.loads(arguments.request.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError, ValueError) as exc:
         print(f"emulate: {exc}", file=sys.stderr)
         return 2
+    except OSError as exc:
+        return evidence.unavailable(exc)
     document = {**research.emulate(request, timeout=arguments.timeout),
                 "diagnostic": True,
                 "source": artifacts.source(str(research.REPO_ROOT))}
     try:
         destination = evidence.admit_output(arguments.out.expanduser().resolve())
-        destination.mkdir(parents=True, exist_ok=True)
     except evidence.EvidenceError as exc:
         print(f"emulate: {exc}", file=sys.stderr)
         return 2
     path = destination / "emulation.json"
-    path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8")
+    try:
+        destination.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8")
+    except OSError as exc:
+        return evidence.unavailable(exc)
     print(json.dumps(summary(document, {"path": str(path),
                                         "sha256": evidence.sha256_file(path)}),
                      indent=2, sort_keys=True))

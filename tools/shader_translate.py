@@ -22,6 +22,7 @@ executable description and every input and output identity.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -30,7 +31,10 @@ import struct
 import subprocess
 from typing import NamedTuple
 
-from tools import candidate as artifacts
+if importlib.util.find_spec("tools.candidate") is not None:
+    from tools import candidate as artifacts
+else:
+    artifacts = None
 from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
                             sha256_file, workload_resource)
 from tools.workload_view import view as workload_view
@@ -111,6 +115,9 @@ _UNSUPPORTED_SAMPLING_OPCODES = frozenset(range(89, 100))
 class TranslationError(RuntimeError):
     """The program is outside the supported subset or a tool failed."""
 
+
+class TranslatorUnavailable(TranslationError): pass
+
 class Uniform(NamedTuple):
     """One captured ordinary uniform, with no captured values.
 
@@ -161,13 +168,17 @@ def _admit_directives(code: str, stage: str) -> str:
                 "supported subset")
     return text
 
-def _scan(code: str, stage: str) -> dict[int, tuple]:
-    """Parse one preprocessed stage once and refuse unestablished constructs."""
-    lines = code.splitlines()
-    first = next((line.strip() for line in lines if line.strip()), "")
+def _require_version(code: str) -> None:
+    first = next((line.strip() for line in code.splitlines() if line.strip()), "")
     if not _VERSION.match(first):
         raise TranslationError(
             "only an exact `#version 120` line is supported for translation")
+
+
+def _scan(code: str, stage: str) -> dict[int, tuple]:
+    """Parse one preprocessed stage once and refuse unestablished constructs."""
+    _require_version(code)
+    lines = code.splitlines()
     specialized = _SPECIALIZED_DERIVATIVE.search(code)
     if specialized:
         raise TranslationError(
@@ -189,14 +200,11 @@ def _scan(code: str, stage: str) -> dict[int, tuple]:
                 "sampler", sampler.group(1), sampler.group(2), 0)
         elif uniform:
             kind, type_name, name, extent = "uniform", *uniform.groups()
-            if extent is None:
-                array_length = 0
-            else:
-                array_length = int(extent)
-                if array_length > MAX_ARRAY_ELEMENTS:
-                    raise TranslationError(
-                        f"uniform array {name} exceeds {MAX_ARRAY_ELEMENTS} "
-                        "elements")
+            array_length = 0 if extent is None else int(extent)
+            if array_length > MAX_ARRAY_ELEMENTS:
+                raise TranslationError(
+                    f"uniform array {name} exceeds {MAX_ARRAY_ELEMENTS} "
+                    "elements")
         elif declaration:
             kind, type_name, name = declaration.groups()
             array_length = 0
@@ -216,9 +224,8 @@ def _scan(code: str, stage: str) -> dict[int, tuple]:
         if not stripped:
             continue
         if stripped.startswith("#"):
-            if _VERSION.match(stripped) or _EXTENSION.match(stripped):
-                continue
-            if re.match(r"#\s*line\b", stripped):
+            if (_VERSION.match(stripped) or _EXTENSION.match(stripped)
+                    or re.match(r"#\s*line\b", stripped)):
                 continue
             raise TranslationError(
                 "preprocessor directive "
@@ -240,8 +247,7 @@ def _link_names(declared: list[str], observed: dict[str, int], what: str,
             + (f"; missing {missing}" if missing else "")
             + (f"; unexpected {extra}" if extra else ""))
     for name, index in observed.items():
-        if (not isinstance(index, int) or isinstance(index, bool) or
-                not 0 <= index <= limit):
+        if type(index) is not int or not 0 <= index <= limit:
             raise TranslationError(
                 f"{what[:-1]} {name} has an index outside 0..{limit}")
     if len(set(observed.values())) != len(observed):
@@ -329,14 +335,10 @@ def _array_accesses(code: str, name: str,
     point keeps the whole source conservative.
     """
     _signatures, functions = _functions(code)
-    if reachable is None:
-        bodies = [code[function["body_start"]:function["body_end"]]
-                  for function in functions if function["body_start"] is not None]
-    else:
-        bodies = [code[function["body_start"]:function["body_end"]]
-                  for function in functions
-                  if function["body_start"] is not None
-                  and function["name"] in reachable]
+    bodies = [code[function["body_start"]:function["body_end"]]
+              for function in functions
+              if function["body_start"] is not None
+              and (reachable is None or function["name"] in reachable)]
     indexes: set[int] = set()
     dynamic = False
     pattern = re.compile(r"\b" + re.escape(name) + r"\s*\[\s*([^\]]+)\s*\]")
@@ -373,8 +375,7 @@ def _link_samplers(declared: list[str],
             inactive.add(name)
             continue
         unit = observed[name]
-        if not isinstance(unit, int) or isinstance(unit, bool) or not (
-                0 <= unit <= MAX_SAMPLER_UNIT):
+        if type(unit) is not int or not 0 <= unit <= MAX_SAMPLER_UNIT:
             raise TranslationError(
                 f"sampler {name} binds unit {unit!r} outside the 0..15 Metal "
                 "domain")
@@ -479,9 +480,6 @@ def _uniform_block(binding: int, block_name: str, members: list[tuple]) -> list[
     lines.append("};")
     return lines
 
-def _simple_identifier(text: str) -> bool:
-    return bool(re.fullmatch(r"[A-Za-z_]\w*", text))
-
 def _argument_spans(code: str, open_paren: int) -> tuple[list[tuple[int, int]], int]:
     """Top-level argument spans of one call, and its closing-paren index."""
     spans: list[tuple[int, int]] = []
@@ -527,13 +525,8 @@ def _list_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _sampler_name(parameter: str) -> str | None:
-    found = re.search(r"\bsampler2D\s+([A-Za-z_]\w*)", parameter)
-    return found.group(1) if found else None
-
-
-def _cube_name(parameter: str) -> str | None:
-    found = re.search(r"\bsamplerCube\s+([A-Za-z_]\w*)", parameter)
+def _parameter_name(parameter: str, kind: str) -> str | None:
+    found = re.search(rf"\b{kind}\s+([A-Za-z_]\w*)", parameter)
     return found.group(1) if found else None
 
 
@@ -549,7 +542,7 @@ def _functions(code: str) -> tuple[dict[str, list[tuple[str | None, ...]]],
     for match in _FUNCTION_HEADER.finditer(code):
         text = match.group(3)
         pieces = _list_spans(text)
-        parameters = tuple(_sampler_name(text[start:end])
+        parameters = tuple(_parameter_name(text[start:end], "sampler2D")
                            for start, end in pieces)
         if any(parameter is not None for parameter in parameters):
             known = signatures.setdefault(match.group(2), [])
@@ -575,7 +568,7 @@ def _functions(code: str) -> tuple[dict[str, list[tuple[str | None, ...]]],
             "header_start": match.start(), "params_start": match.start(3),
             "params_end": match.end(3),
             "body_start": body_start, "body_end": body_end,
-            "cube": [name for name in (_cube_name(text[start:end])
+            "cube": [name for name in (_parameter_name(text[start:end], "samplerCube")
                                        for start, end in pieces) if name],
         })
     return signatures, functions
@@ -593,7 +586,7 @@ def _stripped_span(text: str, span: tuple[int, int]) -> tuple[int, int]:
 def _sampler_flip(argument: str, scope: dict[str, tuple[str, object]]) -> tuple[str, str]:
     """The proven orientation of one sampler argument and its expression."""
     name = argument.strip()
-    if not _simple_identifier(name):
+    if not re.fullmatch(r"[A-Za-z_]\w*", name):
         raise TranslationError(
             "a target-backed program must pass a sampler by its declared name, "
             f"not {name!r}")
@@ -676,9 +669,8 @@ def _rewrite_sampling(code: str, flipped: set[str],
                     continue
                 if orientation == "constant" and expression == "false":
                     continue
-                if name == "texture2D" and len(arguments) in (2, 3):
-                    coordinate = _stripped_span(body, spans[1])
-                elif name == "texture2DLod" and len(arguments) == 3:
+                if ((name == "texture2D" and len(arguments) in (2, 3))
+                        or (name == "texture2DLod" and len(arguments) == 3)):
                     coordinate = _stripped_span(body, spans[1])
                 else:
                     raise TranslationError(
@@ -819,11 +811,11 @@ def _tool_identity(path: Path) -> dict[str, str]:
 def _resolve_tools(glslang: str | None = None,
                    spirv_cross: str | None = None) -> dict[str, dict[str, str]]:
     resolved = {}
-    explicit = {"glslangValidator": glslang, "spirv-cross": spirv_cross}
-    for name in ("glslangValidator", "spirv-cross"):
-        path = explicit[name] or shutil.which(name)
+    for name, configured in (("glslangValidator", glslang),
+                             ("spirv-cross", spirv_cross)):
+        path = configured or shutil.which(name)
         if path is None:
-            raise TranslationError(
+            raise TranslatorUnavailable(
                 f"{name} is required for shader translation but was not found "
                 "on PATH")
         resolved[name] = _tool_identity(Path(path))
@@ -834,9 +826,12 @@ def _run(arguments: list[str], label: str) -> str:
         completed = subprocess.run(
             [str(argument) for argument in arguments],
             capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired as expired:
-        raise TranslationError(
-            f"{label} exceeded {TIMEOUT_SECONDS:g} seconds") from expired
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise TranslatorUnavailable(
+            f"{label} could not be invoked: {error}") from error
+    if completed.returncode < 0:
+        raise TranslatorUnavailable(
+            f"{label} was terminated by signal {-completed.returncode}")
     if completed.returncode != 0:
         diagnostics = (completed.stderr or completed.stdout).strip()
         raise TranslationError(f"{label} failed: {diagnostics[-2000:]}")
@@ -881,12 +876,7 @@ def translate_program(vertex: bytes, fragment: bytes,
     stages = (("vertex", "vert", "vertex_main", vertex),
               ("fragment", "frag", "fragment_main", fragment))
     for stage, _suffix, _entry, source in stages:
-        code = _admit_directives(_decode(source, stage), stage)
-        first = next((line.strip() for line in code.splitlines() if line.strip()),
-                     "")
-        if not _VERSION.match(first):
-            raise TranslationError(
-                "only an exact `#version 120` line is supported for translation")
+        _require_version(_admit_directives(_decode(source, stage), stage))
     # Compiler resolution follows basic source admission: an invalid source is
     # refused without depending on an installed toolchain.
     compilers = compilers or {}
@@ -928,13 +918,14 @@ def translate_program(vertex: bytes, fragment: bytes,
     vertex_attributes = declarations(vertex_records, "attribute")
     vertex_varyings = declarations(vertex_records, "varying")
     fragment_varyings = declarations(fragment_records, "varying")
-    vertex_samplers = [name for _type, name, _array
-                       in declarations(vertex_records, "sampler")]
-    fragment_samplers = [name for _type, name, _array
-                         in declarations(fragment_records, "sampler")]
+    vertex_samplers = declarations(vertex_records, "sampler")
+    fragment_samplers = declarations(fragment_records, "sampler")
+    vertex_uniforms = declarations(vertex_records, "uniform")
+    fragment_uniforms = declarations(fragment_records, "uniform")
+    vertex_sampler_names = [name for _type, name, _array in vertex_samplers]
+    fragment_sampler_names = [name for _type, name, _array in fragment_samplers]
     sampler_types: dict[str, str] = {}
-    for type_name, name, _array in (declarations(vertex_records, "sampler") +
-                                    declarations(fragment_records, "sampler")):
+    for type_name, name, _array in vertex_samplers + fragment_samplers:
         previous = sampler_types.get(name)
         if previous is not None and previous != type_name:
             raise TranslationError(
@@ -960,13 +951,14 @@ def translate_program(vertex: bytes, fragment: bytes,
     varyings = _link_varyings(
         [(type_name, name) for type_name, name, _array in vertex_varyings],
         [(type_name, name) for type_name, name, _array in fragment_varyings])
-    declared_samplers = sorted(set(vertex_samplers) | set(fragment_samplers))
+    declared_samplers = sorted(set(vertex_sampler_names) |
+                               set(fragment_sampler_names))
     samplers, inactive_samplers = _link_samplers(
         declared_samplers, sampler_units or {})
     sampler_stages = {name: 0 for name in declared_samplers}
-    for name in vertex_samplers:
+    for name in vertex_sampler_names:
         sampler_stages[name] |= EU4_STAGE_VERTEX
-    for name in fragment_samplers:
+    for name in fragment_sampler_names:
         sampler_stages[name] |= EU4_STAGE_FRAGMENT
     flipped_samplers = set(flipped_samplers or ())
     unknown = flipped_samplers - set(samplers)
@@ -974,10 +966,8 @@ def translate_program(vertex: bytes, fragment: bytes,
         raise TranslationError(
             "target-backed orientation requested for undeclared sampler "
             f"{sorted(unknown)[0]}")
-    uniform_names = {
-        name for _type, name, _array
-        in declarations(vertex_records, "uniform") +
-           declarations(fragment_records, "uniform")}
+    uniform_names = {name for _type, name, _array
+                     in vertex_uniforms + fragment_uniforms}
     accesses: dict[str, tuple[set[int], bool]] = {}
     for name in uniform_names:
         indexes: set[int] = set()
@@ -988,9 +978,9 @@ def translate_program(vertex: bytes, fragment: bytes,
             dynamic = dynamic or current_dynamic
         accesses[name] = (indexes, dynamic)
     uniform_layout = _link_uniforms(
-        declarations(vertex_records, "uniform"),
+        vertex_uniforms,
         _referenced_identifiers(vertex_code, vertex_records),
-        declarations(fragment_records, "uniform"),
+        fragment_uniforms,
         _referenced_identifiers(fragment_code, fragment_records),
         uniforms or {}, accesses)
     combined = vertex_code + "\n" + fragment_code
@@ -1022,7 +1012,7 @@ def translate_program(vertex: bytes, fragment: bytes,
         "stages": {},
         "tools": tools,
         "commands": [],
-        "source": source_context or artifacts.source(str(REPO_ROOT)),
+        "source": source_context or (artifacts.source(str(REPO_ROOT)) if artifacts else None),
     }
     for stage, suffix, entry_point, source in stages:
         records = vertex_records if stage == "vertex" else fragment_records
@@ -1108,14 +1098,13 @@ def _observed_uniforms(records: list[dict]) -> dict[str, Uniform]:
         if name in observed:
             raise TranslationError(
                 f"more than one captured binding normalizes to uniform {name}")
-        if "components" in record:
-            components = (record["components"]
-                          if "rows" not in record and "columns" not in record
-                          else None)
-        else:
-            columns = record.get("columns")
+        columns = record.get("columns")
+        components = record.get("components")
+        if "components" not in record:
             components = (record.get("rows")
                           if type(columns) is int and columns == 1 else None)
+        elif "rows" in record or "columns" in record:
+            components = None
         elements = record.get("elements")
         if (record.get("type") != "float" or
                 not _valid_uniform(components, elements, array_alias)):
@@ -1160,13 +1149,10 @@ def _program_interface(document: dict, operations: list[dict]) -> tuple:
         current_attributes = _observed_attributes(operation.get("attributes", []))
         current_samplers = _observed(operation.get("samplers", []), "unit")
         current_uniforms = _observed_uniforms(operation.get("uniforms", []))
+        current = (current_attributes, current_samplers, current_uniforms)
         if attributes is None:
-            attributes, samplers, uniforms = (current_attributes,
-                                              current_samplers,
-                                              current_uniforms)
-        elif (current_attributes != attributes or
-              current_samplers != samplers or
-              current_uniforms != uniforms):
+            attributes, samplers, uniforms = current
+        elif current != (attributes, samplers, uniforms):
             raise TranslationError(
                 "draws sharing a program disagree on the captured executable "
                 "interface")
@@ -1201,7 +1187,10 @@ def _prepare(arguments: argparse.Namespace) -> dict:
     source = arguments.input.expanduser().resolve()
     if source == destination:
         raise TranslationError("the output directory must differ from the input")
-    document = json.loads((source / "workload.json").read_text())
+    try:
+        document = json.loads((source / "workload.json").read_text())
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError) as error:
+        raise TranslationError(f"the workload input is unavailable: {error}") from error
     view = workload_view(document)
     programs = view.get("programs")
     operations = view.get("operations")
@@ -1228,7 +1217,7 @@ def _prepare(arguments: argparse.Namespace) -> dict:
                  "spirv-cross": arguments.spirv_cross}
     destination = admit_output(destination)
     destination.mkdir(parents=True, exist_ok=True)
-    source_context = artifacts.source(str(REPO_ROOT))
+    source_context = artifacts.source(str(REPO_ROOT)) if artifacts else None
     entries = []
     for index, program in enumerate(programs):
         interface = _program_interface(view, by_program[index])
@@ -1270,10 +1259,15 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         report = _prepare(arguments)
-    except (TranslationError, EvidenceError, OSError, KeyError, TypeError,
-            ValueError) as refused:
+    except TranslatorUnavailable as refused:
+        print(json.dumps({"status": "unavailable", "detail": str(refused)}))
+        return 1
+    except (TranslationError, EvidenceError, KeyError, TypeError, ValueError) as refused:
         print(f"translation refused: {refused}")
         return 2
+    except OSError as error:
+        print(json.dumps({"status": "unavailable", "detail": str(error)}))
+        return 1
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0
 
