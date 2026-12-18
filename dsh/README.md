@@ -120,9 +120,11 @@ or activate permissions in an existing session.
 Start the launcher for the candidate workspace with the desired `--minutes` and
 live bindings. After profile composition and workspace registration it prints
 the resolved candidate and validator, authorized minutes and UTC deadline,
-live-enabled or offline-only authority, the permanent 54,448 LOC ceiling
-including tests, the evidence root, dedicated home and native `sessions/`
-directory, and the command below. It does not parse or repeat the URL reported
+live-enabled or offline-only authority, the role-separated cumulative source
+policy (harness-development growth is accounted from the agreed baseline
+`bd719b90`; autonomous migration growth is a separate informational account),
+the evidence root, dedicated home and native
+`sessions/` directory, and the command below. It does not parse or repeat the URL reported
 by DSH. Open that URL, start a fresh session in the configured candidate
 workspace and submit once:
 
@@ -137,6 +139,39 @@ exhaustion, operator cancellation, a genuine mission-wide blocker or actual
 mission completion ends work normally. Report unexpected server exit,
 checkpoint failure, round-limit exhaustion and lost continuation as operational
 interruptions distinct from scientific results.
+
+### Ordinary O → G → M workflow and live tool usability
+
+For each replacement capability the ordinary chronological order is O → G → M:
+identify the boundary from authentic M execution, recover original semantics,
+decide retention or replacement, implement or reuse faithful reconstructed G
+behavior and establish actual G dispatch, establish O/G correspondence,
+implement or reuse native M behavior and establish actual M dispatch, establish
+applicable G/M and direct O/M correspondence, then record scope and continue M
+execution. Exploratory M execution before G completion requires a concrete
+scientific or architectural question recorded in existing notes; keep it
+explicitly experimental and return to missing G reconstruction and comparisons
+before claiming completion. Do not accumulate unrelated exploratory
+replacements. Current `_GfxSetShader` exploratory work remains experimental
+until its reconstructed GL implementation and authentic differentials exist.
+
+Adding a new G/M function reuses the existing infrastructure: implement or
+reuse the faithful reconstructed engine entry, add one bounded row to the typed
+registration table in `renderer/live/eu4_gl_live.cpp` (select with
+`EU4_GL_LIVE_SITE=<site>`), export the exact normalized Metal replacement
+symbol and update its existing row in `renderer/live/eu4_metal_live.mm`, rebuild
+the admitted candidate libraries, and use `eu4_capture` (`gl-live`) or
+`eu4_trace` (`gl-live`/`metal-live`) with the explicit site, function, exact
+entry RVA and replacement symbol. For comparison, add one function-specific
+entry to `LIVE_CONTRACTS` in `validation/function_compare.py` reusing the shared
+live-pair provenance, identity, invocation and effect comparison helpers; do
+not add a second observer, comparator, emulator or function registry. The
+review-corrected extension demonstration added `_GfxCreateBlendState`
+(`0x15e9d11`) by reusing `gfx_create_blend_state` and the generic create-state
+comparator: authentic O, G and M traces were observed, and the dedicated
+`eu4_live_compare` CLI returned `exact` for O/G, G/M and O/M (with padding byte
+`0x03` explicitly excluded). A synthetic comparison fixture alone does not
+establish authentic execution.
 
 ### Canonical live-enabled session
 
@@ -368,8 +403,45 @@ identity or export revision.
 
 Operations are `resolve`, `search_text`, `function`, `decompile`, `callers` and
 `callees`. `resolve` accepts an exact symbol or 0x-prefixed function-entry RVA
-and returns exact matches before partial candidates; partial matches are
-explicitly marked and are not verified identities. `search_text` queries the
+and returns exact matches before partial candidates; partial matches and
+name-only candidates (where the retained corpus has no signature information for
+an explicitly signed query) are explicitly marked and are not verified
+identities. Exact full signatures take precedence and an explicitly incompatible
+corpus signature or qualifier is never transformed into an exact match. For an RVA that is not an
+exact entry but is a recorded callsite in `call_edges`, `resolve` reports the
+requested address, actual containing entry, function identity and
+`relation: interior-callsite`; it does not guess an owner from the nearest
+preceding entry when reliable extent information is absent. Full demangled
+signatures with parameters resolve to the corresponding retained identity when
+unambiguous. Identity matching distinguishes an absent signature from an
+explicit empty signature (`Foo` vs `Foo()`) and preserves parameter lists and
+trailing qualifiers (`const`, `volatile`); distinct overloads and namespaces are
+not conflated. LLDB extraction returns the raw observed spelling and
+normalization happens once in comparison/replacement checks, removing only one
+Mach-O leading underscore. A same-base observed explicit signature can
+reconcile a requested short name (for example an authentic full-signature frame
+with a short request); an explicitly requested signature must be established by
+the observed explicit identity or a compatible explicit corpus alias and is
+never inferred solely from signature-less aliases. If a known explicit matching
+corpus alias contradicts the request, a short alias cannot override that
+contradiction. A short, qualified, mangled or demangled original spelling is
+reconciled through the exact-entry retained corpus aliases after verified
+executable, exact entry and observed-frame checks; a required unavailable or
+identity-mismatched corpus is an operational prerequisite failure, never a
+successful identity resolution or ordinary incomparability. Original admission
+and the differential's authentic scope check the independently decisive entry
+RVA before name reconciliation, so an entry mismatch never consults the corpus.
+`eu4_function_compare` preserves that operational classification for an
+authentic acquisition report (exit 1 unavailable, blocking the goal) rather
+than returning a correctable request refusal. Replacement symbols require exact
+normalized identity. Comparison admission uses the admitted authentic original
+observation identity when available; when only candidate observations exist it
+uses declared request-declaration identity, which requires independent explicit
+signature support at the exact entry for every signed spelling (including empty
+parameters and qualifiers) and resolves the local corpus once per comparison.
+Contract selection reuses that resolved identity. Both use the same canonical
+identity helpers (`trace.same_function_identity`) rather than raw string
+equality. `search_text` queries the
 FTS5 pseudocode index; `function` returns compact metadata; `decompile` returns
 pseudocode; `callers` and `callees` return individual callsite edges with
 resolution and external/ultimate-external symbols. Representative calls:
@@ -417,7 +489,17 @@ differential's exact function-body scope check; neither is part of routine
 indexed retrieval.
 
 `eu4_inspect` summarizes a workload, operation, resource or program from declared
-metadata without reading payloads; with no input it enumerates admitted evidence.
+metadata without reading payload bodies. With no input it enumerates admitted
+evidence; the research listing is paginated from directory metadata first, then
+selected native-trace entries include a concise `function_observation` summary
+(`acquisition`, `mode`, `function`, `rva`, `replacement`, `status`,
+`evidence_tier`) read from declared acquisition/request/lifecycle metadata
+without reading observation payload documents, with normal `--limit`/`--offset`
+pagination. For example:
+`python3.14 -m tools.evidence --limit 5 --offset 147` shows the retained
+`dsh-trace-dt6mc_u4` blend observation. Raw acquisition, request and
+observation files remain the detailed record; no duplicate trace-summary tool
+was added.
 Reference inputs may name the agent-readable diagnostic class as
 `evidence:<path>` under `$EU4_EVIDENCE_ROOT/research/`. The agent may inspect
 protected original observations, expected images, inputs and reference values
@@ -465,6 +547,37 @@ confinement; the candidate supplies observations, never an independent verdict.
 The result is `exact`, `divergent`, `incomparable`, `incomplete` or
 `unsupported`, labelled diagnostic even for `exact`. An unsupported function or
 entry effect is reported explicitly rather than mapped to another comparator.
+
+Prepared associations use one reference resolver for both
+`tools.capture prepare --prepared-programs` and `eu4_trace`
+`prepared_association`. `evidence:<path>` must stay strictly below the
+`$EU4_EVIDENCE_ROOT/research/` root; workspace-relative paths must stay strictly
+below the candidate working directory (preparation uses its actual working
+directory, and the trusted acquisition still applies its operator-bound
+workspace, directory and digest checks); authorized absolute paths must name a
+directory strictly inside the candidate or research root. Symlink components
+below the chosen root, traversal, arbitrary paths and protected evidence trees
+are refused. Invalid reference syntax or path selection is a correctable
+`request_error` (settled, not-started, no acquisition) and does not terminate
+a DSH goal; missing/unreadable permitted directories, closure digests and
+retained snapshots remain operational failures. The observation report must be
+under research via the existing `report_root` check.
+Capture and trace results extend existing fields with `references`
+(acquisition, layout-bound request, observation/report, receipt, lifecycle,
+restoration, submitted/admitted artifact paths) and `source` (the observed
+candidate's unverified workspace/HEAD/dirty/build-association context). For a
+rendering capture the raw directory owns request/observation or milestone
+report, launch receipt and restoration, candidate admission/submission live one
+level above it, and O/fixed-library runs have null candidate source. For a
+function trace `native/` owns request, observation and lifecycle while the
+acquisition root owns the other records; invalid or unavailable candidate
+provenance is reported as null.
+Observation evidence remains bound to the artifact actually observed. A later
+source or build change does not automatically attach earlier evidence to the
+new candidate. Reacquire proportionately after consequential changes before
+claiming the final implementation demonstrated the behavior; distinguish the
+observed artifact, its source association, the current candidate artifact and
+the current durable checkpoint.
 
 `eu4_trace` takes the execution configuration explicitly: `mode: 'gl'` observes
 the authentic original entry, `mode: 'gl-live'` observes the declared
@@ -614,11 +727,19 @@ settings restoration disposition.
 
 The deadline is `launch + minutes`; it is absolute and monotonic and is never
 refreshed by a round, retry, reconnect or tool call. The first eligible session
-in the bound workspace owns the window.
+in the bound workspace owns the window. DSH's model-facing `update_goal`
+blocking minimum-round policy applies only to self-reported model blocks; the
+integration blocks a dedicated-tool operational failure directly through the
+goal service and closes admission immediately on the same failure. No
+artificial repeated blocked rounds are required. When insufficient remaining
+time prevents meaningful safe work, preserve the current result and let the
+bounded deadline terminate rather than consuming rounds with no-progress
+reports; never mark the permanent migration mission complete. Ordinary
+scientific failures remain scientific findings and do not terminate the goal.
 
 The launcher retains sanitized launch facts in the dedicated home's `state/`
 beside the unique stop marker: candidate, branch and starting SHA; validator
-path and commit; minutes, UTC deadline, live authority and permanent ceiling;
+path and commit; minutes, UTC deadline, live authority and role-separated cumulative source policy;
 and the evidence, home and sessions locations. The plugin adds the actual owner
 session ID, goal identity, last confirmed settled candidate commit and eventual
 disposition as they become known, never inferring them from timestamps or
@@ -704,9 +825,12 @@ with a 15-second timeout and with hooks, fsmonitor and GPG signing disabled;
 failure preserves every file and closes continuation. This is the only automatic
 Git mutation path.
 
-The agent accounts for maintained source changes and reconciles the census;
-DSH preserves checkpoints without adding a census hook or rejecting a recovery
-checkpoint on an uncertain count.
+Harness-development changes account for and reconcile their maintained source
+census within the applicable harness budget. Autonomous migration source
+growth is informational only: it has no numerical ceiling, zero-net, overlap,
+continuation or promotion/merge gate, and does not require repeated census
+scripts or unrelated deletions. DSH preserves checkpoints without adding a
+census hook or rejecting a recovery checkpoint on an uncertain count.
 
 Recovery is ordinary Git and DSH inspection:
 
@@ -769,6 +893,17 @@ Routine exploration and documentation do not require the complete build matrix
 and regression corpus by default. Full independent qualification belongs at
 meaningful milestones or acceptance claims, using the command in
 [README.md](../README.md#qualify).
+
+Build the canonical native development artifacts before running native controls
+(see [README.md](../README.md#build)): configure and build both `.build/arm64`
+and `.build/x86_64` so `eu4-gl-host`, `eu4-metal-host`, `eu4-function-host`,
+`eu4-live-host`, the x86-64 trace/capture/GL-live/Metal-live dylibs and the
+window probe exist. Missing artifacts produce explicit test skips, not passes;
+record which prerequisites were absent and which architecture a failure
+affected; the two architecture-specific host controls are independent methods,
+with no combined duplicate execution. Do not launch a broad test run before the relevant build artifacts
+exist, and do not hide a test or background job's exit status behind a shell
+wrapper, pipeline or final successful command.
 
 The focused development suites remain available:
 

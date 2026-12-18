@@ -346,6 +346,102 @@ class FunctionDifferentialTests(unittest.TestCase):
         with self.assertRaisesRegex(fd.DifferentialError, "incomparable"):
             self._evaluate(experiment, observation=observation)
 
+    def test_authentic_mangled_symbol_normalized_once(self):
+        experiment = _set_experiment()
+        experiment["original"] = {"name": "__ZN2NS3FooEv", "scope": "function"}
+        observation = self._authentic_observation()
+        observation["function"] = {
+            "symbol_name": "__ZN2NS3FooEv", "frame": "legacy-display-name",
+            "entry_rva": experiment["entry_rva"]}
+        scope = fd._original_scope(experiment, observation)
+        self.assertTrue(scope["authentic"])
+        self.assertEqual(scope["name"], "__ZN2NS3FooEv")
+        self.assertEqual(fd.trace.observed_function_identity(observation["function"]),
+                         "__ZN2NS3FooEv")
+        wrong = self._authentic_observation()
+        wrong["function"] = {
+            "symbol_name": "__GfxSetConstantBuffer", "frame": "_GfxSetConstantBuffer",
+            "entry_rva": experiment["entry_rva"]}
+        with self.assertRaisesRegex(fd.DifferentialError, "declared original function"):
+            fd._original_scope(_set_experiment(), wrong)
+
+    def test_authentic_original_and_adapter_identity_binding(self):
+        for name in ("_GfxSetConstantBuffer", "GfxSetConstantBuffer"):
+            with self.subTest(original=name):
+                experiment = _set_experiment()
+                experiment["original"] = {"name": name, "scope": "function"}
+                observation = self._authentic_observation()
+                with mock.patch.object(fd.research, "emulate") as emulate, \
+                        mock.patch.object(fd.fc, "run_host",
+                                          return_value=(_candidate_set_constant(), None)) as host:
+                    document = fd.evaluate(
+                        "gfx_set_constant_buffer", experiment, Path(SONAME),
+                        Path("/tmp"), authentic=_authentic_acquisition(observation))
+                self.assertEqual(document["verdict"], "agree", document["failures"])
+                host.assert_called_once()
+                emulate.assert_not_called()
+        experiment = _set_experiment()
+        experiment["function"] = "gfx_force_wireframe"
+        experiment["original"] = {"name": "_GfxSetConstantBuffer", "scope": "function"}
+        observation = self._authentic_observation()
+        with mock.patch.object(fd.fc, "run_host") as host:
+            with self.assertRaisesRegex(fd.DifferentialError,
+                                        "incomparable with the candidate adapter"):
+                fd.evaluate("gfx_force_wireframe", experiment, Path(SONAME),
+                            Path("/tmp"), authentic=_authentic_acquisition(observation))
+            host.assert_not_called()
+        experiment = _set_experiment()
+        experiment["entry_rva"] = "0x15ec36b"
+        with mock.patch.object(fd.fc, "run_host") as host:
+            with self.assertRaisesRegex(fd.DifferentialError, "declared entry"):
+                fd.evaluate("gfx_set_constant_buffer", experiment, Path(SONAME),
+                            Path("/tmp"), authentic=_authentic_acquisition(observation))
+            host.assert_not_called()
+
+    def test_wrong_entry_precedes_identity_resolution(self):
+        experiment = _set_experiment()
+        observation = self._authentic_observation()
+        observation["function"] = {
+            "symbol_name": "Other::Foo(int)", "frame": "Other::Foo(int)",
+            "entry_rva": hex(int(experiment["entry_rva"], 16) + 1)}
+        with mock.patch.object(fd.trace, "_corpus_aliases",
+                               side_effect=AssertionError("corpus consulted")) as corpus:
+            with self.assertRaisesRegex(fd.DifferentialError, "declared entry"):
+                fd._original_scope(experiment, observation)
+            corpus.assert_not_called()
+
+    def test_authentic_identity_prerequisite_cli_is_unavailable(self):
+        scratch = support.scratch(self)
+        experiment_path = scratch / "experiment.json"
+        experiment_path.write_text(json.dumps(_set_experiment()))
+        source = scratch / "observation"
+        source.mkdir()
+        report = {
+            "mode": "gl", "acquisition": str(source.resolve()),
+            "operational": {"ok": False, "problems": [
+                f"{fd.trace.IDENTITY_PREREQUISITE}: corpus unavailable"]},
+            "scientific": {"status": "unavailable", "problems": []},
+            "admitted": None}
+        argv = ["--function", "gfx_set_constant_buffer",
+                "--experiment", str(experiment_path), "--host", str(scratch / "host"),
+                "--observation", str(source)]
+        with mock.patch.object(fd.trace, "acquisition_report", return_value=report), \
+                contextlib.redirect_stdout(stream := io.StringIO()):
+            code = fd.main([*argv, "--out", str(scratch / "out")])
+        self.assertEqual(code, 1)
+        document = json.loads(stream.getvalue())
+        self.assertEqual(document["status"], "unavailable")
+        self.assertIn(fd.trace.IDENTITY_PREREQUISITE, document["detail"])
+        report = {**report, "operational": {
+            "ok": False, "problems": ["display restoration failed"]}}
+        with mock.patch.object(fd.trace, "acquisition_report", return_value=report), \
+                contextlib.redirect_stdout(stream := io.StringIO()):
+            code = fd.main([*argv, "--out", str(scratch / "out-ordinary")])
+        self.assertEqual(code, 2)
+        document = json.loads(stream.getvalue())
+        self.assertEqual(document["verdict"], "error")
+        self.assertNotIn("status", document)
+
     def test_wireframe_interior_pointer_scope_and_host_input(self):
         size, offset, value = 0x1B0, 0x10, 0x7F
         pattern = bytes((index * 13 + 5) & 0xFF for index in range(size))

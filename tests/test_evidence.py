@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+from pathlib import Path
 import shutil
 import unittest
 from unittest import mock
@@ -73,6 +74,110 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual((code, document["diagnostic"], document["input"],
                           document["selected"], document["source"]["workspace"]),
                          (0, True, str(source), None, str(support.REPO_ROOT)))
+
+    def test_inventory_summarizes_retained_function_observation(self):
+        root = support.scratch(self, prefix="evidence-trace-")
+        directory = root / "research/dsh-trace-demo"
+        (directory / "native").mkdir(parents=True)
+        write(directory / "acquisition.json", {"kind": "native-trace", "mode": "gl-live"})
+        write(directory / "native/request.json", {
+            "function": "_GfxSetViewPort", "rva": "0x15ea4f8",
+            "replacement": {"symbol": "eu4_gl_live_set_viewport"}})
+        write(directory / "native/lifecycle.json", {"observation_status": "observed"})
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
+            entry = evidence.inventory()["research"]["entries"][0]
+        self.assertEqual(entry["function_observation"], {
+            "acquisition": str(directory.resolve()), "mode": "gl-live",
+            "function": "_GfxSetViewPort", "rva": "0x15ea4f8",
+            "replacement": "eu4_gl_live_set_viewport", "status": "observed",
+            "evidence_tier": "authentic-candidate"})
+
+    def test_inventory_paginates_before_trace_metadata(self):
+        root = support.scratch(self, prefix="evidence-paged-traces-")
+        for name in ("a-trace", "b-trace"):
+            directory = root / f"research/{name}"
+            (directory / "native").mkdir(parents=True)
+            write(directory / "acquisition.json", {"kind": "native-trace", "mode": "gl"})
+            write(directory / "native/request.json", {
+                "function": "_GfxCreateDepthStencilState", "rva": "0x15e9d61"})
+            write(directory / "native/lifecycle.json", {"observation_status": "captured"})
+            write(directory / "native/observation.json", {"status": "captured"})
+        reads, real = [], evidence.admitted_output_file
+        def spy(path, directory):
+            reads.append(Path(path))
+            return real(path, directory)
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}), \
+                mock.patch.object(evidence, "admitted_output_file", side_effect=spy):
+            result = evidence.inventory(limit=1, offset=0)
+        entries = result["research"]["entries"]
+        self.assertEqual([entry["path"] for entry in entries], ["research/a-trace"])
+        self.assertIn("function_observation", entries[0])
+        self.assertTrue(reads)
+        self.assertFalse(any(path.name == "observation.json" for path in reads))
+        self.assertFalse(any(path.parent.parent.name == "b-trace" for path in reads))
+
+    def test_inventory_isolates_malformed_contradictory_and_linked_traces(self):
+        root = support.scratch(self, prefix="evidence-isolated-traces-")
+        for name, mode in (("a-valid", "gl-live"),):
+            directory = root / f"research/{name}"
+            (directory / "native").mkdir(parents=True)
+            write(directory / "acquisition.json", {"kind": "native-trace", "mode": mode})
+            write(directory / "native/request.json", {
+                "function": "_GfxCreateDepthStencilState", "rva": "0x15e9d61",
+                "replacement": {"symbol": "eu4_gl_live_create_depth_stencil_state"}})
+            write(directory / "native/lifecycle.json", {"observation_status": "captured"})
+            write(directory / "native/observation.json", {"payload": "x" * 4096})
+        malformed = root / "research/b-malformed"
+        (malformed / "native").mkdir(parents=True)
+        write(malformed / "acquisition.json", {"kind": "native-trace", "mode": []})
+        write(malformed / "native/request.json", {})
+        write(malformed / "native/observation.json", {})
+        contradictory = root / "research/c-contradictory"
+        (contradictory / "native").mkdir(parents=True)
+        write(contradictory / "acquisition.json", {"kind": "native-trace", "mode": "gl"})
+        write(contradictory / "native/request.json", {
+            "mode": "gl-live", "function": "_GfxCreateDepthStencilState",
+            "replacement": {"symbol": "eu4_gl_live_create_depth_stencil_state"}})
+        write(contradictory / "native/lifecycle.json", {"observation_status": "captured"})
+        write(contradictory / "native/observation.json", {})
+        outside = support.scratch(self, prefix="evidence-outside-")
+        write(outside / "acquisition.json", {"kind": "native-trace", "mode": "gl-live"})
+        write(outside / "native/request.json", {"function": "_GfxOther", "rva": "0x1"})
+        write(outside / "native/lifecycle.json", {"observation_status": "captured"})
+        write(outside / "native/observation.json", {})
+        (root / "research/d-linked").symlink_to(outside, target_is_directory=True)
+        unselected = root / "research/z-unselected"
+        (unselected / "native").mkdir(parents=True)
+        write(unselected / "acquisition.json", {"kind": "native-trace", "mode": "gl"})
+        write(unselected / "native/request.json", {"function": "_GfxUnselected", "rva": "0x2"})
+        write(unselected / "native/lifecycle.json", {"observation_status": "captured"})
+        write(unselected / "native/observation.json", {"payload": "y" * 4096})
+        reads, real = [], evidence.admitted_output_file
+        def spy(path, directory):
+            reads.append(Path(path))
+            return real(path, directory)
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}), \
+                mock.patch.object(evidence, "admitted_output_file", side_effect=spy):
+            result = evidence.inventory(limit=4, offset=0)
+        entries = result["research"]["entries"]
+        self.assertEqual([entry["path"] for entry in entries], [
+            "research/a-valid", "research/b-malformed",
+            "research/c-contradictory", "research/d-linked"])
+        self.assertIn("function_observation", entries[0])
+        self.assertEqual(entries[0]["function_observation"]["evidence_tier"],
+                         "authentic-candidate")
+        for entry in entries[1:]:
+            self.assertNotIn("function_observation", entry)
+        self.assertEqual(entries[3]["kind"], "symlink")
+        self.assertTrue(reads)
+        self.assertFalse(any(path.name == "observation.json" for path in reads))
+        self.assertFalse(any(outside in path.parents for path in reads))
+        self.assertFalse(any(unselected in path.parents for path in reads))
+        linked_root = support.scratch(self, prefix="evidence-linked-root-")
+        (linked_root / "research").symlink_to(outside, target_is_directory=True)
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(linked_root)}):
+            with self.assertRaises(evidence.EvidenceError):
+                evidence.inventory()
 
     def test_inventory_shapes_and_pages(self):
         empty = support.scratch(self, prefix="empty-evidence-")

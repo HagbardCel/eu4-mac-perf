@@ -18,7 +18,7 @@ and its open live acceptance are recorded in
 | `0x00000000015c5a82` | `_GfxIsOpenGL` | 8 | init | `reconstructed` | `undetermined` | `safely retained` (`SDL_Init` E.3a; deferred E.3b-c) | [_GfxIsOpenGL](init/_GfxIsOpenGL.md) |
 | `0x00000000015c5c0e` | `_GfxSetRenderType` | 4 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxSetRenderType](init/_GfxSetRenderType.md) |
 | `0x00000000015e8ea0` | `_GfxInit` | 770 | init | `partial` | `replace-metal` | `replaced` | [_GfxInit](init/_GfxInit.md) |
-| `0x00000000015e9d11` | `_GfxCreateBlendState` | 26 | state | `reconstructed` | `replace-metal` | `replaced (E.3b)` | [_GfxCreateBlendState](state/_GfxCreateBlendState.md) |
+| `0x00000000015e9d11` | `_GfxCreateBlendState` | 26 | state | `reconstructed` | `replace-metal` | `live G/M extension` | [_GfxCreateBlendState](state/_GfxCreateBlendState.md) |
 | `0x00000000015e9d61` | `_GfxCreateDepthStencilState` | 26 | state | `reconstructed` | `replace-metal` | `replaced (E.3b)` | [_GfxCreateDepthStencilState](state/_GfxCreateDepthStencilState.md) |
 | `0x00000000015e9db2` | `_GfxCreateRasterizerState` | 24 | state | `reconstructed` | `replace-metal` | `replaced (E.3b)` | [_GfxCreateRasterizerState](state/_GfxCreateRasterizerState.md) |
 | `0x00000000015ea0bf` | `_GfxSetBlendState` | 125 | state | `partial` | `replace-metal` | `replaced` | [_GfxSetBlendState](state/_GfxSetBlendState.md) |

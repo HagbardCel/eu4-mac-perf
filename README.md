@@ -21,14 +21,28 @@ docs/           architecture, budget, status, evidence and scientific knowledge
 
 ## Build
 
+The canonical development build covers both host architectures. Run both
+configurations before the native controls or full test suite; missing build
+artifacts are reported as explicit skips, not passes.
+
 ```
 cmake -S . -B .build/arm64 -G Ninja -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release
-cmake --build .build/arm64   # eu4-gl-host, eu4-metal-host, eu4-direct-workload, eu4-function-host
+cmake --build .build/arm64
 
-# The authentic offscreen reference was recorded under x86-64 legacy GL.
+# The authentic original executable and live patching/trace controls are x86-64
+# under Rosetta; the offscreen reference was recorded under x86-64 legacy GL.
 cmake -S . -B .build/x86_64 -G Ninja -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_BUILD_TYPE=Release
 cmake --build .build/x86_64
 ```
+
+The arm64 build provides the native development hosts (`eu4-gl-host`,
+`eu4-metal-host`, `eu4-function-host`, `eu4-direct-workload`, `eu4-live-host`
+and `eu4-window-probe`). The x86-64 build additionally provides the x86-64
+live/capture artifacts (`eu4-live-host`, `eu4-trace-host*`,
+`libeu4-gl-capture.dylib`, `libeu4-gl-live.dylib`,
+`libeu4-metal-live.dylib`, trace fixtures and `eu4-window-probe`). The pinned
+`1.37.5` original executable is x86-64; architecture-specific controls run on
+their matching host and failures identify the affected architecture.
 
 ## Replay and compare
 
@@ -258,4 +272,13 @@ were compared.
 python3.14 -m unittest discover -s tests -v
 ```
 
-Evidence is not part of the repository. Point `EU4_EVIDENCE_ROOT` at the normalized evidence root described in [docs/evidence.md](docs/evidence.md); tests that need it skip with a clear message when it is absent. A skipped native test is not a pass.
+Run focused tests during ordinary work and broaden to the full suite at
+checkpoints proportionate to change scope and risk. Evidence is not part of the
+repository. Point `EU4_EVIDENCE_ROOT` at the normalized evidence root described
+in [docs/evidence.md](docs/evidence.md); tests that need it skip with a clear
+message when it is absent. Missing toolchains, unprovisioned Ghidra/JDK,
+unavailable host process state and missing build artifacts each produce
+explicit skips, never a pass. The independent `test_host_controls_arm64` and
+`test_host_controls_x86_64` native controls report which architecture failed. Preserve actual exit status when using shell
+pipelines or background jobs; never let a final successful wrapper command
+conceal a failing test. A skipped native test is not a pass.

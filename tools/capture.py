@@ -101,15 +101,16 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
     if metal:
         if any(value is not None for value in selectors.values()):
             raise CaptureError("metal-live preparation takes no GL selectors")
-        destination.mkdir(parents=True, exist_ok=True)
         request["mode"] = "metal-live"
         if prepared_programs is not None:
-            root = Path(prepared_programs).expanduser().resolve()
-            info = _association_closure(root, None)
+            root, research = authorized_prepared_root(
+                str(prepared_programs), Path.cwd(), artifacts.evidence_root())
+            info = _association_closure(root, None, report_root=research)
             request["prepared_programs"] = {
                 "directory": str(root),
                 "association_sha256": info["association_sha256"],
             }
+        destination.mkdir(parents=True, exist_ok=True)
     else:
         if unknown := selectors.keys() - SELECTORS.keys():
             raise CaptureError(f"unknown capture selectors: {sorted(unknown)}")
@@ -255,23 +256,77 @@ def _association_closure(root: Path, association_sha256: str | None, *,
     return {"association_sha256": association_sha256 or actual, "programs": programs}
 
 
-def authorized_prepared_root(directory: object, workspace: Path | str,
-                             evidence: Path) -> tuple[Path, Path]:
-    """Resolve one prepared association root authorized by workspace or research."""
-    if not isinstance(directory, str) or not directory:
-        raise CaptureError("the prepared association root is malformed")
-    raw = Path(directory)
+def _confined_prepared_root(root: Path, relative: Path) -> Path:
+    if (relative.is_absolute() or not relative.parts
+            or any(part in ("", "..") for part in relative.parts)):
+        raise CaptureRequestError("the prepared association reference is malformed")
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise CaptureRequestError(
+                "the prepared association root contains a symlink component")
     try:
-        if raw.is_symlink():
-            raise CaptureError("the prepared association root is a symlink")
-        source = raw.resolve(strict=True)
+        source = current.resolve(strict=True)
     except (OSError, ValueError, TypeError) as error:
         raise CaptureError(f"the prepared association root is unavailable: {error}") from error
-    workspace = Path(workspace).resolve()
-    research = (evidence / "research").resolve(strict=True)
-    if not source.is_dir() or (workspace not in source.parents and research not in source.parents):
-        raise CaptureError("the prepared association root is not authorized")
-    return source, research
+    if not source.is_dir():
+        raise CaptureError("the prepared association root is not a directory")
+    if root not in source.parents:
+        raise CaptureRequestError("the prepared association root is not authorized")
+    return source
+
+
+def authorized_prepared_root(directory: object, workspace: Path | str,
+                             evidence: Path) -> tuple[Path, Path]:
+    """Resolve one prepared association reference below its chosen root.
+
+    Syntax, traversal, symlink and root-selection violations are correctable
+    request errors; an otherwise permitted missing or unreadable directory is
+    an operational prerequisite failure.
+    """
+    if isinstance(directory, Path):
+        directory = str(directory)
+    if not isinstance(directory, str) or not directory:
+        raise CaptureRequestError("the prepared association root is malformed")
+    workspace_path = Path(workspace).expanduser()
+    evidence_path = Path(evidence).expanduser()
+    try:
+        workspace_root = workspace_path.resolve(strict=True)
+    except (OSError, ValueError, TypeError) as error:
+        raise CaptureError(f"the candidate workspace is unavailable: {error}") from error
+    if not workspace_root.is_dir():
+        raise CaptureError("the candidate workspace is unavailable")
+    research_path = evidence_path / "research"
+    if research_path.is_symlink() or not research_path.is_dir():
+        raise CaptureError("the retained research root is unavailable")
+    research = research_path.resolve()
+    if directory.startswith("evidence:"):
+        relative = directory[len("evidence:"):]
+        if not relative or relative.startswith("/"):
+            raise CaptureRequestError("the prepared association reference is malformed")
+        raw_relative = Path(relative)
+        if raw_relative.is_absolute():
+            raise CaptureRequestError("the prepared association reference is malformed")
+        return _confined_prepared_root(research, raw_relative), research
+    raw = Path(directory).expanduser()
+    if raw.is_absolute():
+        if ".." in raw.parts:
+            raise CaptureRequestError(
+                "the prepared association reference escapes through traversal")
+        for root in (workspace_root, research):
+            try:
+                relative = raw.relative_to(root)
+            except ValueError:
+                continue
+            if not relative.parts:
+                raise CaptureRequestError("the prepared association root is not strictly below its root")
+            return _confined_prepared_root(root, relative), research
+        raise CaptureRequestError("the prepared association root is not authorized")
+    if ".." in raw.parts:
+        raise CaptureRequestError(
+            "the prepared association reference escapes through traversal")
+    return _confined_prepared_root(workspace_root, raw), research
 
 
 def prepared_association(root: Path | str, *, destination: Path | None = None,
@@ -279,10 +334,13 @@ def prepared_association(root: Path | str, *, destination: Path | None = None,
     """Validate and optionally retain one prepared association closure.
 
     ``_association_closure`` remains the one admission owner; this wrapper only
-    resolves the identity and forwards the retention destination.
+    preserves a direct root's symlink check and forwards the retention destination.
     """
+    root = Path(root).expanduser()
+    if root.is_symlink():
+        raise CaptureRequestError("the prepared association root is a symlink")
     try:
-        root = Path(root).expanduser().resolve()
+        root = root.resolve(strict=True)
     except (OSError, ValueError, TypeError) as error:
         raise CaptureError(f"the prepared association root is unavailable: {error}") from error
     return _association_closure(root, None, report_root=report_root,
@@ -324,13 +382,75 @@ def _mapping(value, name: str, problems: list[str]) -> dict:
     return value
 
 
+def _confined_reference(base: Path, *parts: str) -> str | None:
+    try:
+        resolved = admitted_output_file(base.joinpath(*parts), base)
+    except (EvidenceError, OSError):
+        return None
+    return str(resolved) if resolved.is_file() else None
+
+
+def _confined_artifact(request: dict | None, base: Path) -> dict | None:
+    library = request.get("library") if isinstance(request, dict) else None
+    if (not isinstance(library, dict) or not isinstance(library.get("path"), str)
+            or not isinstance(library.get("sha256"), str)):
+        return None
+    try:
+        resolved = admitted_output_file(Path(library["path"]), base)
+    except (EvidenceError, OSError):
+        return None
+    if not resolved.is_file():
+        return None
+    return {**library, "path": str(resolved)}
+
+
+def acquisition_references(directory: Path | str, request: dict | None, *,
+                           layout: str = "capture",
+                           admission: dict | None = None) -> dict:
+    """Retained locations in one known acquisition layout; absent files stay null."""
+    try:
+        root = Path(directory).resolve(strict=True)
+    except OSError:
+        root = Path(directory).resolve()
+    if layout == "trace":
+        candidate_root = root
+        request_path = _confined_reference(root, "native", "request.json")
+        observation = _confined_reference(root, "native", "observation.json")
+        report = _confined_reference(root, "metal-report.json")
+        receipt = _confined_reference(root, "acquisition.json")
+        lifecycle = _confined_reference(root, "native", "lifecycle.json")
+        restoration = _confined_reference(root, "display-restoration.json")
+        artifact_base = root
+    else:
+        candidate_root = root.parent
+        request_path = _confined_reference(root, "request.json")
+        observation = _confined_reference(root, "observation.json")
+        report = _confined_reference(root, "milestone-report.json")
+        receipt = _confined_reference(root, "launch-receipt.json")
+        lifecycle = None
+        restoration = _confined_reference(root, "display-restoration.json")
+        artifact_base = candidate_root
+    source = artifacts.admission_source(admission) if admission is not None else None
+    artifact = _confined_artifact(request, artifact_base) if admission is not None else None
+    submitted = (_confined_reference(candidate_root, "submitted-request.json")
+                 if admission is not None else None)
+    artifact_admission = (_confined_reference(candidate_root, "artifact-admission.json")
+                          if admission is not None else None)
+    return {"acquisition": str(root), "source": source, "artifact": artifact,
+            "request": request_path, "observation": observation, "report": report,
+            "receipt": receipt, "lifecycle": lifecycle, "restoration": restoration,
+            "submitted_request": submitted,
+            "artifact_admission": artifact_admission}
+
+
 def verify(directory: Path | str, *, current: bool = False) -> dict:
     """Validate one completed raw acquisition against its own request.
 
     `current` additionally re-verifies the installed executable and library
     files; retained evidence is otherwise bound by the prepared digests only.
     """
-    return _verify(directory, current=current)[0]
+    summary, request, _ = _verify(directory, current=current)
+    return summary
 
 
 def _verify(directory: Path | str, *, current: bool = False
@@ -355,12 +475,13 @@ def _verify(directory: Path | str, *, current: bool = False
     launch, restoration_seen, restoration_ok = None, False, False
     mode = request.get("mode")
     candidate_mode = mode in ("gl-live", "metal-live")
+    admission = None
     try:
         _verify_request(request, operational)
         if current:
             _verify_installed(request, current_problems)
         if candidate_mode:
-            _verify_admission(directory, request, retained, operational)
+            admission = _verify_admission(directory, request, retained, operational)
     except CAPTURE_RECORD_ERRORS as error:
         operational.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     if mode == "metal-live":
@@ -369,6 +490,9 @@ def _verify(directory: Path | str, *, current: bool = False
                              "problems": current_problems}
         if current_problems:
             result["ok"] = False
+        result["references"] = acquisition_references(
+            directory, request, layout="capture", admission=admission)
+        result["source"] = result["references"]["source"]
         return result, request, b""
     tier = "candidate" if candidate_mode else "synthetic"
     observation = None
@@ -495,6 +619,9 @@ def _verify(directory: Path | str, *, current: bool = False
         if isinstance(observation, dict) and
         isinstance(observation.get("artifacts"), list) else 0,
     }
+    summary["references"] = acquisition_references(
+        directory, request, layout="capture", admission=admission)
+    summary["source"] = summary["references"]["source"]
     return summary, request, observation_bytes
 
 
@@ -543,16 +670,17 @@ def _derive_effective(submitted: dict, admission: dict) -> dict:
 
 
 def _verify_admission(directory: Path, request: dict, retained: str,
-                      problems: list[str]) -> None:
-    """Verify the retained submitted/effective provenance of one candidate acquisition."""
+                      problems: list[str]) -> dict | None:
+    """Verify retained submitted/effective provenance; return valid admission only."""
     mode = request.get("mode")
     if mode not in ("metal-live", "gl-live"):
-        return
+        return None
     root = directory.parent
+    before = len(problems)
     admitted = artifacts.verify(root, request, retained, problems,
                                 modes=(mode,), derive=_derive_effective)
     if admitted is None:
-        return
+        return None
     admission, submitted = admitted
     submitted_prepared = submitted.get("prepared_programs")
     effective_prepared = request.get("prepared_programs")
@@ -580,6 +708,11 @@ def _verify_admission(directory: Path, request: dict, retained: str,
                     "the retained prepared association is outside the acquisition")
     elif admitted is not None:
         problems.append("the admission prepared association presence disagrees")
+    if len(problems) != before:
+        return None
+    if admission.get("source") is not None and artifacts.admission_source(admission) is None:
+        return None
+    return admission
 
 
 def _launch_document(path: Path, directory: Path) -> tuple[dict | None, str | None]:

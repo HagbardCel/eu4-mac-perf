@@ -44,6 +44,23 @@ class TraceError(RuntimeError):
     """The live request is invalid or a prerequisite is missing."""
 
 
+class TracePrerequisiteError(TraceError):
+    """A required identity-resolution prerequisite is unavailable or broken."""
+
+
+IDENTITY_PREREQUISITE = "required function-identity prerequisite"
+
+
+def identity_prerequisite_problem(problems: object) -> str | None:
+    """Return the first operational identity-prerequisite problem, if any."""
+    if not isinstance(problems, (list, tuple)):
+        return None
+    for problem in problems:
+        if isinstance(problem, str) and problem.startswith(IDENTITY_PREREQUISITE):
+            return problem
+    return None
+
+
 def _memory_selector(selector: object, names: set[str]) -> dict:
     """Validate one parsed memory selector and its unique identity."""
     if not isinstance(selector, dict):
@@ -258,6 +275,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             prepared_association: Path | None = None) -> dict:
     """Run one operator-enveloped authentic launch and retain one observation."""
     workspace = None
+    prepared_root = prepared_research = None
     try:
         exe = Path(binding["files"]["exe"][0])
         workspace = binding.get("workspace")
@@ -281,6 +299,12 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             raise TraceError("an original observation carries no candidate binding")
         _validate_selectors(function, rva, list(registers or []), list(memory or []),
                             invocation, count)
+        if prepared_association is not None:
+            try:
+                prepared_root, prepared_research = capture.authorized_prepared_root(
+                    str(prepared_association), workspace, evidence_root())
+            except capture.CaptureRequestError as error:
+                raise TraceError(str(error)) from None
         if mode != "gl":
             shape = {"mode": mode, "function": function, "rva": rva,
                      "replacement": {"symbol": candidate.get("symbol")}}
@@ -288,6 +312,10 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 shape["site"] = candidate["site"]
             if problems := _candidate_problems(shape, mode):
                 raise TraceError(", ".join(problems))
+    except capture.CaptureError as error:
+        return _failure_result(
+            None, mode if isinstance(mode, str) else "gl",
+            None, [str(error)], outcome="not_started", settled=True)
     except (TraceError, ValueError, TypeError, KeyError) as error:
         return _failure_result(
             None, mode if isinstance(mode, str) else "gl",
@@ -330,11 +358,9 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                         "config_path": str(root / "metal-live-config.json"),
                         "report_path": str(root / "metal-report.json")}
                     if prepared_association is not None:
-                        association_root, research = capture.authorized_prepared_root(
-                            str(prepared_association), workspace, evidence_root())
                         info = capture.prepared_association(
-                            association_root, destination=root / "prepared",
-                            report_root=research)
+                            prepared_root, destination=root / "prepared",
+                            report_root=prepared_research)
                         submitted["prepared_programs"] = {
                             "directory": str(root / "prepared"),
                             "association_sha256": info["association_sha256"]}
@@ -454,6 +480,9 @@ def _public_summary(report: dict, root: Path, mode: str,
                 set(admitted["memory"].get("entry") or {}) |
                 set(admitted["memory"].get("exit") or {}))
         result["observation"] = summary
+    result["references"] = report.get("references") or capture.acquisition_references(
+        root, report.get("request") or request, layout="trace")
+    result["source"] = result["references"]["source"]
     return result
 
 
@@ -681,6 +710,9 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
     diagnostics: list[str] = []
     execution_outcome = "unavailable"
     settled = False
+    identity_prerequisite = False
+    request = None
+    admission = None
     try:
         research = evidence_root() / "research"
         if research.is_symlink() or not research.is_dir():
@@ -745,11 +777,17 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
             if problems := _candidate_problems(request, mode, effective=True):
                 integrity.extend(problems)
             if mode in ("gl-live", "metal-live"):
+                before = len(integrity)
                 try:
-                    if artifacts.verify(directory, request, record.get("request_sha256"),
-                                        integrity, modes=(mode,),
-                                        derive=_derive_effective) is None and not integrity:
+                    verified = artifacts.verify(directory, request, record.get("request_sha256"),
+                                                integrity, modes=(mode,),
+                                                derive=_derive_effective)
+                    if verified is None and not integrity:
                         integrity.append("the candidate admission record is missing")
+                    elif (verified is not None and len(integrity) == before
+                          and (verified[0].get("source") is None
+                               or artifacts.admission_source(verified[0]) is not None)):
+                        admission = verified[0]
                 except Exception as error:
                     integrity.append(f"the candidate admission record is inadmissible: {error}")
             elif (directory / "artifact-admission.json").exists():
@@ -821,6 +859,9 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
                 admitted = _admit(observation, request, directory,
                                   selected=selected, verified_artifact=True,
                                   operational=integrity)
+            except TracePrerequisiteError as error:
+                integrity.append(str(error))
+                identity_prerequisite = True
             except (TraceError, KeyError, TypeError, ValueError, AttributeError,
                     IndexError, OSError) as error:
                 scientific.append(str(error) if isinstance(error, TraceError)
@@ -830,6 +871,8 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         result.update(observation=admitted or observation, admitted=admitted,
                       request=request, record=record, path=str(directory))
         status = (admitted or observation or {}).get("status", "missing")
+        if identity_prerequisite:
+            status = "unavailable"
         incomplete = (admitted is not None and
                       admitted.get("admission", {}).get("complete") is not True)
         if incomplete:
@@ -851,6 +894,9 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         "status": status, "problems": scientific, "diagnostics": diagnostics,
         **({"metal": result["scientific"]["metal"]}
            if "metal" in result.get("scientific", {}) else {})}
+    result["references"] = capture.acquisition_references(
+        directory, request, layout="trace", admission=admission)
+    result["source"] = result["references"]["source"]
     result["ok"] = (not integrity and not scientific and
                     status in ("observed", "captured"))
     return result
@@ -859,7 +905,10 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
 def admit_acquisition(directory: Path | str, *, selected: int | None = None) -> dict:
     """Admit one retained acquisition as a live observation for comparison."""
     report = acquisition_report(directory, selected=selected)
-    problems = report["operational"]["problems"] + report["scientific"]["problems"]
+    operational = report["operational"]["problems"]
+    if identity_prerequisite_problem(operational) is not None:
+        raise TracePrerequisiteError(", ".join(operational))
+    problems = operational + report["scientific"]["problems"]
     if problems:
         raise TraceError(", ".join(problems))
     if report.get("admitted") is None:
@@ -888,21 +937,136 @@ def _parse(data: bytes, name: str) -> dict:
 
 
 def normalized_function_name(value: object) -> str | None:
-    """Normalize the Mach-O leading underscore once for identity checks."""
-    return value.lstrip("_") if isinstance(value, str) and value else None
+    """Normalize one Mach-O leading underscore for identity checks."""
+    if not isinstance(value, str) or not value:
+        return None
+    return value[1:] if value.startswith("_") else value
 
 
 def observed_function_identity(function: object) -> str | None:
-    """The LLDB symbol identity; frame display text is only a legacy fallback."""
+    """The raw LLDB symbol spelling; frame display text is only a legacy fallback."""
     if not isinstance(function, dict):
         return None
-    symbol = normalized_function_name(function.get("symbol_name"))
-    if symbol is not None:
-        return symbol
-    return normalized_function_name(function.get("frame"))
+    for key in ("symbol_name", "frame"):
+        value = function.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
 
 
-def same_function_identity(observed: object, expected: object) -> bool:
+def _spelling(value: object) -> tuple[str, str, tuple[str, str] | None] | None:
+    """Split one spelling into qualified base and an explicit signature, if present."""
+    text = normalized_function_name(value)
+    if text is None:
+        return None
+    text = " ".join(text.strip().split())
+    if not text:
+        return None
+    signature = None
+    base_text = text
+    if "(" in text:
+        opening = text.index("(")
+        depth = 0
+        closing = None
+        for index in range(opening, len(text)):
+            if text[index] == "(":
+                depth += 1
+            elif text[index] == ")":
+                depth -= 1
+                if depth == 0:
+                    closing = index
+                    break
+        if closing is None:
+            return None
+        base_text = text[:opening]
+        params = " ".join(text[opening + 1:closing].replace(" ,", ",").split())
+        suffix = " ".join(text[closing + 1:].split())
+        signature = (params, suffix)
+    base = "".join(base_text.split()).lstrip(":")
+    if not base:
+        return None
+    return base, base.rsplit("::", 1)[-1], signature
+
+
+def _corpus_aliases(rva: str) -> set[str]:
+    try:
+        from tools import research
+        aliases = research.function_names(int(rva, 16))
+        if not isinstance(aliases, set) or not all(isinstance(name, str) for name in aliases):
+            raise ValueError("corpus alias lookup returned a malformed result")
+        return aliases
+    except Exception as error:
+        raise TracePrerequisiteError(
+            f"{IDENTITY_PREREQUISITE}: function identity alias resolution is unavailable: {error}"
+        ) from None
+
+
+def _identity_match(observed: object, expected: object,
+                    rva: str | None, *, declared: bool = False,
+                    corpus=None) -> bool:
+    raw_observed = normalized_function_name(observed)
+    raw_expected = normalized_function_name(expected)
+    if raw_observed is None or raw_expected is None:
+        return False
+    if raw_observed == raw_expected:
+        if not declared:
+            return True
+        parsed = _spelling(observed)
+        if parsed is None:
+            return False
+        if parsed[2] is None:
+            return True
+    one, two = _spelling(observed), _spelling(expected)
+    if one is None or two is None:
+        return False
+    if (one[2] is not None and two[2] is not None and one[2] != two[2]):
+        return False
+    if one[0] == two[0] and one[2] is None and two[2] is None:
+        return True
+    if (not declared and one[0] == two[0]
+            and one[2] is not None and one[2] == two[2]):
+        return True
+    if rva is None:
+        return False
+    if (not declared and one[0] == two[0]
+            and one[2] is not None and two[2] is None):
+        return True
+    aliases = corpus(rva) if corpus is not None else _corpus_aliases(rva)
+    forms = [form for alias in aliases if (form := _spelling(alias)) is not None]
+    if not forms:
+        return False
+
+    def covered(form: tuple[str, str, tuple[str, str] | None],
+                established: bool) -> bool:
+        matching = [alias for alias in forms
+                    if form[0] == alias[0] or
+                    ("::" not in form[0] and form[0] == alias[1])]
+        if not matching:
+            return False
+        if form[2] is None:
+            return True
+        explicit = [alias for alias in matching if alias[2] is not None]
+        if any(alias[2] != form[2] for alias in explicit):
+            return False
+        return bool(explicit) or established
+
+    observed_explicit = one[2] is not None
+    expected_explicit = two[2] is not None
+    if declared:
+        return covered(one, False) and covered(two, False)
+    return (covered(one, observed_explicit) and
+            covered(two, observed_explicit and expected_explicit
+                    and one[2] == two[2]))
+
+
+def same_function_identity(observed: object, expected: object, *,
+                           rva: str | None = None, declared: bool = False,
+                           corpus=None) -> bool:
+    """Whether two spellings name the same function at the verified entry."""
+    return _identity_match(observed, expected, rva, declared=declared, corpus=corpus)
+
+
+def _exact_replacement_identity(observed: object, expected: object) -> bool:
     left, right = normalized_function_name(observed), normalized_function_name(expected)
     return left is not None and right is not None and left == right
 
@@ -913,9 +1077,6 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
         raise TraceError("a retained invocation is not an object")
     function = record.get("function") or {}
     candidate = candidate_binding(request)
-    expected_frame = candidate["symbol"] if candidate else request["function"]
-    if not same_function_identity(observed_function_identity(function), expected_frame):
-        raise TraceError("the observed frame is not the declared function")
     try:
         requested_entry = int(request["rva"], 16)
         observed_entry = int(function.get("entry_rva"), 16) \
@@ -925,6 +1086,18 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     if observed_entry is None or observed_entry != requested_entry:
         raise TraceError(
             "the resolved function entry does not match the declared RVA")
+    expected_frame = candidate["symbol"] if candidate else request["function"]
+    observed = observed_function_identity(function)
+    if candidate is not None:
+        if not _exact_replacement_identity(observed, expected_frame):
+            raise TraceError("the observed frame is not the declared replacement symbol")
+    else:
+        frame_pc = function.get("frame_pc")
+        if (not isinstance(frame_pc, int) or frame_pc - image_base != observed_entry):
+            raise TraceError(
+                "the observed PC does not match the resolved function entry")
+        if not _identity_match(observed, expected_frame, request["rva"]):
+            raise TraceError("the observed frame is not the declared original function")
     if candidate is not None:
         # The replacement is observed in its own module, and the retained
         # patched-entry bytes must independently resolve to that address.
@@ -952,10 +1125,6 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
                 or resolved["relay_bytes"] != dispatch.get("relay_bytes")):
             raise TraceError(
                 "the retained entry bytes do not resolve to the observed replacement")
-    elif (not isinstance(function.get("frame_pc"), int)
-          or function["frame_pc"] - image_base != observed_entry):
-        raise TraceError(
-            "the observed PC does not match the resolved function entry")
     registers = record.get("registers") or {}
     if (not isinstance(registers.get("entry"), dict)
             or not isinstance(registers.get("exit"), dict)):

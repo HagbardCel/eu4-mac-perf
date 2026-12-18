@@ -147,6 +147,23 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
         "inventory_bundle_digest": expected["inventory_bundle_digest"]}
 
 
+def function_names(entry_rva: int) -> set[str]:
+    """Return retained corpus aliases for one exact entry; raise if unavailable."""
+    try:
+        connection, _ = _open_corpus(_target()[0])
+    except (ResearchError, evidence.EvidenceError, OSError, ValueError, TypeError) as error:
+        raise ResearchError(f"static corpus identity is unavailable: {error}") from None
+    try:
+        rows = connection.execute(
+            "SELECT name_mangled, name_demangled FROM functions WHERE entry_rva_int = ?",
+            (entry_rva,)).fetchall()
+    except sqlite3.Error as error:
+        raise ResearchError(f"static corpus identity lookup failed: {error}") from None
+    finally:
+        connection.close()
+    return {name for row in rows for name in row if isinstance(name, str) and name}
+
+
 def _status(document: dict, status: str, detail: str) -> dict:
     document.update(status=status, detail=detail, result=None)
     return document
@@ -199,10 +216,47 @@ def _exact_count(connection: sqlite3.Connection, value: str) -> int:
         (value, value)).fetchone()[0]
 
 
+def _complete_signature(value: str) -> bool:
+    if "(" not in value:
+        return False
+    depth = 0
+    for character in value:
+        if character == "(":
+            depth += 1
+        elif character == ")" and depth:
+            depth -= 1
+            if depth == 0:
+                return True
+    return False
+
+
+def _incomplete_name_rows(connection: sqlite3.Connection, value: str) -> list[sqlite3.Row]:
+    """Name-only candidates when the query has a signature the corpus lacks.
+
+    Only exact base-name records with no signature text in either retained alias
+    qualify; an explicit incompatible corpus signature is never a potential match.
+    """
+    if "(" not in value:
+        return []
+    base = value.split("(", 1)[0].strip()
+    if not base:
+        return []
+    rows = list(connection.execute(
+        f"SELECT {_COLUMNS} FROM functions f WHERE f.name_mangled = ? OR f.name_demangled = ? "
+        "ORDER BY f.entry_rva_int, f.entry_rva", (base, base)))
+    return [row for row in rows
+            if all(not isinstance(row[key], str) or "(" not in row[key]
+                   for key in ("name_mangled", "name_demangled"))]
+
+
 def _one(connection: sqlite3.Connection, kind: str,
          value: str) -> tuple[sqlite3.Row | None, str, int]:
     rows = _exact_rows(connection, kind, value, 2)
     if not rows:
+        if kind == "name":
+            potential = _incomplete_name_rows(connection, value)
+            if potential:
+                return None, "ambiguous", len(potential)
         return None, "absent", 0
     if len(rows) == 1:
         return rows[0], "present", 1
@@ -236,20 +290,53 @@ def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
                                 "matches": [_resolve_row(r) for r in page]})
         _set_page(document, offset, limit, len(page), offset + len(page) < total, total)
         return document
+    if kind == "name":
+        potential = _incomplete_name_rows(connection, value)
+        if potential:
+            total = len(potential)
+            if offset > total:
+                return _status(document, "invalid", "offset exceeds result size")
+            page = potential[offset:offset + limit]
+            document.update(
+                status="ambiguous",
+                detail=("the retained corpus has no signature information for this name; "
+                        "matches are potential name-only correspondence, not verified exact identities"),
+                result={"match": "name-only",
+                        "matches": [_resolve_row(r) for r in page]})
+            _set_page(document, offset, limit, len(page), offset + len(page) < total, total)
+            return document
+    if kind == "rva" and offset == 0:
+        rows = list(connection.execute(
+            f"SELECT DISTINCT {_COLUMNS} FROM call_edges e JOIN functions f "
+            "ON f.entry_rva = e.caller_rva WHERE e.callsite_rva = ?",
+            (f"0x{int(value, 16):016x}",)))
+        if len(rows) == 1:
+            row = rows[0]
+            document.update(status="present", result={"match": "interior", "requested_rva": value,
+                "actual_entry_rva": _rva(row["entry_rva_int"]), "relation": "interior-callsite",
+                "matches": [_resolve_row(row)]})
+            _set_page(document, offset, limit, 1, False, 1)
+            return document
+        if len(rows) > 1:
+            return _status(document, "ambiguous", "multiple recorded callsite owners match")
+    if kind == "rva":
+        return _status(document, "absent",
+                       f"no exact function entry or recorded callsite for {value}")
     match = "rva"
     if kind != "rva":
-        pattern = f"%{value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
-        rows = list(connection.execute(
-            f"SELECT {_COLUMNS} FROM functions f WHERE f.name_mangled LIKE ? ESCAPE '\\' "
-            "OR f.name_demangled LIKE ? ESCAPE '\\' "
-            "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
-            (pattern, pattern, limit + 1, offset)))
-        more, page = len(rows) > limit, rows[:limit]
-        if page or more:
-            document.update(status="ambiguous",
-                            result={"match": "partial", "matches": [_resolve_row(r) for r in page]})
-            _set_page(document, offset, limit, len(page), more)
-            return document
+        if not _complete_signature(value):
+            pattern = f"%{value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
+            rows = list(connection.execute(
+                f"SELECT {_COLUMNS} FROM functions f WHERE f.name_mangled LIKE ? ESCAPE '\\' "
+                "OR f.name_demangled LIKE ? ESCAPE '\\' "
+                "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
+                (pattern, pattern, limit + 1, offset)))
+            more, page = len(rows) > limit, rows[:limit]
+            if page or more:
+                document.update(status="ambiguous",
+                                result={"match": "partial", "matches": [_resolve_row(r) for r in page]})
+                _set_page(document, offset, limit, len(page), more)
+                return document
         if offset:
             return _status(document, "invalid", "offset exceeds result size")
         match = "none"

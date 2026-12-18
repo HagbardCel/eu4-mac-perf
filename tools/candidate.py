@@ -164,6 +164,24 @@ def snapshot(binding: dict, submitted: dict, submitted_bytes: bytes, root: Path,
     return {"path": str(target), "sha256": digest}, record
 
 
+def admission_source(admission: object) -> dict | None:
+    """The declared unverified candidate source context, or None if malformed."""
+    if not isinstance(admission, dict):
+        return None
+    source = admission.get("source")
+    if source is None:
+        return None
+    if (not isinstance(source, dict)
+            or not isinstance(source.get("workspace"), str)
+            or source.get("build_association") != "unverified"
+            or (source.get("head") is not None
+                and not isinstance(source.get("head"), str))
+            or (source.get("worktree_dirty") is not None
+                and not isinstance(source.get("worktree_dirty"), bool))):
+        return None
+    return source
+
+
 def finalize(record: dict, effective_bytes: bytes) -> dict:
     record["effective_request_sha256"] = sha256_bytes(effective_bytes)
     return record
@@ -237,13 +255,6 @@ def verify(root: Path, request: dict, effective_sha256: str, problems: list[str]
         if snapshot_sha != library.get("sha256"):
             problems.append("the retained snapshot does not match its admitted digest")
     source_record = admission.get("source")
-    if source_record is not None and (
-            not isinstance(source_record, dict) or
-            not isinstance(source_record.get("workspace"), str) or
-            source_record.get("build_association") != "unverified" or
-            (source_record.get("head") is not None and
-             not isinstance(source_record.get("head"), str)) or
-            (source_record.get("worktree_dirty") is not None and
-             not isinstance(source_record.get("worktree_dirty"), bool))):
+    if source_record is not None and admission_source(admission) is None:
         problems.append("the candidate source observation is malformed")
     return admission, submitted

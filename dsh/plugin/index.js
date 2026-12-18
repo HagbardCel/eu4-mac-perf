@@ -6,16 +6,16 @@ export const name = 'eu4'
 export const inject = ['tools', 'goals', 'agents', 'sessions']
 
 export function apply(ctx, config) {
-  const { python, infra, validator, validatorCommit, evidenceRoot,
+  const { python, infra, validator, validatorCommit, evidenceRoot, researchCorpus,
     qualifierEnvironment, native } = config ?? {}
-  const bindings = [python, infra, validator, validatorCommit, evidenceRoot,
+  const bindings = [python, infra, validator, validatorCommit, evidenceRoot, researchCorpus,
     native?.workspace, native?.branch, native?.gitDir, native?.head, native?.deadline, native?.stopPath]
   if (!bindings.every(value => typeof value === 'string' && value.length > 0)
       || typeof qualifierEnvironment !== 'object' || qualifierEnvironment === null) {
     throw new Error('the EU4 plugin requires the launcher-bound session configuration')
   }
   const session = createSession(ctx, native, DEFINITIONS.map(definition => definition.name))
-  mountTools(ctx, { python, validatorCommit, evidenceRoot, qualifierEnvironment, session,
+  mountTools(ctx, { python, validatorCommit, evidenceRoot, researchCorpus, qualifierEnvironment, session,
     roots: { candidate: native.workspace, integration: infra, validator },
     live: config?.live ?? null })
   return session

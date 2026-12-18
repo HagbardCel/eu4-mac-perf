@@ -95,6 +95,7 @@ function toolHarness(t, options = {}) {
   mountTools(ctx, { python: PYTHON,
     roots: { candidate: workspace, integration: INFRA, validator: VALIDATOR },
     validatorCommit: COMMIT, evidenceRoot: evidence,
+    ...(options.researchCorpus ? { researchCorpus: options.researchCorpus } : {}),
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session,
     live: options.live ?? null })
   return { root, workspace, evidence, spawned, confined, mounted, operational,
@@ -152,7 +153,7 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
       operator: { ...traceBase, candidate: capture.candidate, candidateRole: 'metal' },
       args: [...base, '--mode', 'metal-live', '--replacement-symbol',
         'eu4_metal_live_create_depth_stencil_state', ...observe(['rsi', 'rax'], memory),
-        '--prepared-association', association] },
+        '--prepared-association', 'evidence:association'] },
   ]
   for (const { input, operator, args } of cases) {
     await routing.execute('eu4_trace', input)
@@ -337,6 +338,9 @@ test('non-live tools reject malformed results and separate request, operational 
   for (const [[tool, args], value, error, blocked] of [
     [calls.research, { operation: 'resolve', status: 'invalid', detail: 'bad query' }, /bad query/, 0],
     [calls.emulate, { operation: 'emulate', status: 'timeout', detail: 'late' }, /operational failure/, 1],
+    [calls.function, { status: 'unavailable',
+      detail: 'required function-identity prerequisite: corpus unavailable' },
+      /operational failure/, 1],
     [calls.emulate, { operation: 'emulate', status: 'unsupported', result: {} }, undefined, 0],
     [calls.compare, { status: 'incomplete', exact: false }, undefined, 0],
     [calls.research, { operation: 'resolve', status: 'unknown' }, /unrecognized result/, 1],
@@ -490,7 +494,7 @@ test('scientific tools route to their execution roots with confinement', async t
   }
   assert.equal(routing.spawned.length, 16)
   setEnv(t, 'JAVA_HOME', '/java')
-  const harness = toolHarness(t)
+  const harness = toolHarness(t, { researchCorpus: '/bound/static-corpus' })
   await harness.execute('eu4_qualify', { case: 'synthetic-gl',
     candidate: '/evil', commit: 'deadbeef', validator_commit: 'c'.repeat(40), out: '/tmp/x' })
   const argv = harness.spawned[0].argv
@@ -505,6 +509,7 @@ test('scientific tools route to their execution roots with confinement', async t
   assert.equal(harness.spawned[0].env.JAVA_HOME, undefined)
   assert.deepEqual([harness.spawned[0].env.PATH, harness.spawned[0].env.HOME,
     harness.spawned[0].env.TMPDIR], ['/usr/bin:/bin', harness.root, harness.root])
+  assert.equal(harness.spawned[0].env.EU4_RESEARCH_CORPUS, '/bound/static-corpus')
 })
 
 test('eu4_research advertises indexed retrieval and binds the corpus', async t => {
@@ -679,7 +684,8 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     on: (name, handler) => handlers.set(name, handler) }
   t.after(() => { for (const dispose of disposers.reverse()) dispose?.() })
   const api = apply(ctx, { python: PYTHON, infra: INFRA, validator: VALIDATOR, validatorCommit: COMMIT,
-    evidenceRoot: evidence, qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
+    evidenceRoot: evidence, researchCorpus: path.join(repo.root, 'corpus'),
+    qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
     ...(live ? { live } : {}),
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
       deadline: String(Date.now() / 1000 + seconds), stopPath } })
@@ -1315,6 +1321,151 @@ test('native persistence failure closes admission and preserves an earlier termi
   ['', 'int recovered;'])
   assert.deepEqual([external.launch().settled, external.launch().disposition], [settled, 'persistence-failed'])
   assert.equal((await externalFlow.admit(2)).kind, 'reject')
+})
+
+test('a continuation near expiry settles work and terminates boundedly', async t => {
+  const { h, agent, admit, end } = await enteredSession(t, { seconds: 10,
+    goal: { id: 'goal-1', revision: 1 } })
+  write(h.workspace, 'renderer/last-work.c', 'int last_work;')
+  h.runtime.spawn({})
+  end(1)
+  h.finishWriters()
+  const next = await admit(2)
+  assert.equal(next.kind, 'reject')
+  assert.ok(fs.existsSync(h.stopPath))
+  assert.equal(h.launch().disposition, 'expired')
+  assert.equal(h.disarmed(), 1)
+  assert.equal(git(h.workspace, 'status', '--porcelain'), '')
+  assert.notEqual(git(h.workspace, 'rev-parse', 'HEAD'), h.head)
+  assert.equal(git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD'),
+    'renderer/last-work.c')
+})
+
+test('malformed prepared references remain correctable live requests', { timeout: 10_000 }, async t => {
+  const results = [
+    { ok: false, status: 'failed', acquisition: null, request_error: true,
+      operational: { ok: false, settled: true, execution_outcome: 'not_started',
+        problems: ['the prepared association reference is malformed'] },
+      scientific: { status: 'unestablished', problems: [] } },
+    { ok: true, status: 'observed', acquisition: '/evidence/research/dsh-trace-ok',
+      operational: { ok: true, settled: true, problems: [] },
+      scientific: { status: 'observed', problems: [] } },
+  ]
+  let index = 0
+  const worker = () => ({
+    done: Promise.resolve({ exitCode: 1, signal: null }),
+    collected: { stdout: stream(JSON.stringify(results[Math.min(index++, 1)])),
+      stderr: stream('') },
+    waitForExit: () => Promise.resolve(true),
+  })
+  const { h, agent } = await enteredSession(t, {
+    live: { capture: captureFixture(undefined, binding('/candidate/.build/x86_64/libeu4-metal-live.dylib')) },
+    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker })
+  const trace = h.mounted.get('eu4_trace')
+  const signal = () => new AbortController().signal
+  const first = await trace.execute({
+    function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'metal-live',
+    replacement: 'eu4_metal_live_create_depth_stencil_state',
+    prepared_association: 'evidence:../outside' }, { agent, signal: signal() })
+  assert.equal(first.request_error, true)
+  assert.deepEqual([h.blocked().length, h.disarmed(), h.api.open()], [0, 0, true])
+  const second = await trace.execute({
+    function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl' },
+  { agent, signal: signal() })
+  assert.equal(second.ok, true)
+  assert.equal(h.launch().disposition, 'open')
+  assert.deepEqual([h.blocked().length, h.disarmed()], [0, 0])
+})
+
+test('required identity prerequisites block the goal for trace and live compare', { timeout: 10_000 }, async t => {
+  const worker = value => () => ({
+    done: Promise.resolve({ exitCode: 1, signal: null }),
+    collected: { stdout: stream(JSON.stringify(value)), stderr: stream('') },
+    waitForExit: () => Promise.resolve(true),
+  })
+  const prerequisite = 'required function-identity prerequisite: corpus unavailable'
+  const traceFailure = { ok: false, status: 'unavailable', acquisition: '/evidence/research/dsh-trace-x',
+    operational: { ok: false, settled: true, problems: [prerequisite] },
+    scientific: { status: 'unavailable', problems: [] } }
+  const traceSession = await enteredSession(t, { live: { capture: captureFixture() },
+    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: worker(traceFailure) })
+  traceSession.h.setInitiator(traceSession.agent)
+  await assert.rejects(traceSession.h.mounted.get('eu4_trace').execute(
+    { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl' },
+    { agent: traceSession.agent, signal: new AbortController().signal }), /operational failure/)
+  await tick(); await tick()
+  assert.deepEqual([traceSession.h.blocked().length,
+    traceSession.h.blocked()[0].reason.code, traceSession.h.disarmed()],
+  [1, 'operational-error', 1])
+  assert.equal((await traceSession.admit(2)).kind, 'reject')
+
+  const compareFailure = { status: 'unavailable', detail: prerequisite,
+    operational: { ok: false, problems: [prerequisite] } }
+  const { h: compareH, agent: compareAgent } = await enteredSession(t, {
+    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: worker(compareFailure) })
+  for (const name of ['a', 'b'])
+    fs.mkdirSync(path.join(compareH.root, 'evidence', 'research', name), { recursive: true })
+  compareH.setInitiator(compareAgent)
+  await assert.rejects(compareH.mounted.get('eu4_live_compare').execute(
+    { reference: 'evidence:a', candidate: 'evidence:b', out: 'out' },
+    { agent: compareAgent, signal: new AbortController().signal }), /operational failure/)
+  await tick(); await tick()
+  assert.deepEqual([compareH.blocked().length,
+    compareH.blocked()[0].reason.code, compareH.disarmed()],
+  [1, 'operational-error', 1])
+
+  const ordinary = { disposition: 'incomparable',
+    findings: ['the acquisitions are not of the same function and entry'],
+    identity: {}, source: {} }
+  const { h: scientificH, agent: scientificAgent } = await enteredSession(t, {
+    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: worker(ordinary) })
+  for (const name of ['a', 'b'])
+    fs.mkdirSync(path.join(scientificH.root, 'evidence', 'research', name), { recursive: true })
+  scientificH.setInitiator(scientificAgent)
+  const result = await scientificH.mounted.get('eu4_live_compare').execute(
+    { reference: 'evidence:a', candidate: 'evidence:b', out: 'out' },
+    { agent: scientificAgent, signal: new AbortController().signal })
+  assert.equal(result.disposition, 'incomparable')
+  assert.deepEqual([scientificH.blocked().length, scientificH.disarmed()], [0, 0])
+})
+
+test('the time reserve is rechecked after pre-step awaits', { timeout: 10_000 }, async t => {
+  const realNow = Date.now, realPerformanceNow = performance.now
+  let offset = 0
+  Date.now = () => realNow() + offset
+  performance.now = () => realPerformanceNow.call(performance) + offset
+  t.after(() => { Date.now = realNow; performance.now = realPerformanceNow })
+  const { h, agent, admit, end } = await enteredSession(t, { seconds: 30,
+    goal: { id: 'goal-1', revision: 1, phase: 'active' } })
+  write(h.workspace, 'renderer/settled-work.c', 'int settled_work;')
+  end(1)
+  const next = await admit(2, async () => { offset += 21_000; return { kind: 'enter' } })
+  assert.equal(next.kind, 'reject')
+  const settled = git(h.workspace, 'rev-parse', 'HEAD')
+  assert.notEqual(settled, h.head)
+  assert.equal(git(h.workspace, 'status', '--porcelain'), '')
+  assert.equal(h.api.open(), false)
+  assert.equal(h.disarmed(), 1)
+  assert.equal(h.launch().disposition, 'expired')
+  assert.equal(h.launch().settled, settled)
+  assert.equal(fs.existsSync(h.stopPath), true)
+  const terminal = h.launch()
+  assert.equal((await admit(2)).kind, 'reject')
+  assert.deepEqual(h.launch(), terminal)
+})
+
+test('repeated pre-step in an active round is not cut short near expiry', { timeout: 10_000 }, async t => {
+  const { h, agent, admit, end } = await enteredSession(t, { seconds: 17,
+    goal: { id: 'goal-1', revision: 1 } })
+  end(1)
+  h.finishWriters()
+  assert.equal((await admit(2)).kind, 'enter')
+  await new Promise(resolve => setTimeout(resolve, 2_500))
+  assert.equal((await admit(2)).kind, 'enter')
+  assert.equal(fs.existsSync(h.stopPath), false)
+  assert.equal(h.disarmed(), 0)
+  assert.equal(h.launch().disposition, 'open')
+  end(2)
 })
 
 test('expiry with failed settlement still attempts native persistence', async t => {

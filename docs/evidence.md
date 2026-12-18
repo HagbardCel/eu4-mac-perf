@@ -412,12 +412,33 @@ static-analysis leads, not proof that the original binary lacks or performs a
 behavior; absent results are limited to the retained export and tokenization.
 `function` reports only retained metadata and never fabricates body extents,
 ABI descriptions or inferred types; instruction counts and decoded bytes do not
-establish contiguous function ranges. `decompile` never substitutes an empty
+establish contiguous function ranges. Where the indexed `call_edges` table
+records a callsite inside a function, `resolve` may report that reliable
+containment with the requested address, actual entry, identity and
+`relation: interior-callsite`; arbitrary interior addresses are not assigned a
+containing function from the nearest preceding entry. Live evidence remains
+bound to the observed artifact and its unverified source association; later
+candidate source or build changes require proportionate reacquisition of affected
+authentic observations rather than retrospective attribution. `decompile` never substitutes an empty
 body for a failed decompilation. `--out <fresh-dir>` admits one fresh output
 directory and writes one `query.json`; exploratory queries produce no retained
 artifact. Established findings belong in `docs/knowledge/`, not in a
 query-artifact store. Static evidence remains distinct from native behavioral
 evidence.
+
+`eu4_inspect` (also `python3.14 -m tools.evidence`) enumerates retained evidence
+metadata without reading payload bodies and pages with `limit`/`offset`. The
+research listing is paginated from directory metadata before enrichment, and
+only selected entries read declared acquisition/request/lifecycle metadata for a
+concise `function_observation` summary (identity, mode, status, tier and
+replacement); observation payload documents are not read. The raw retained
+acquisition remains the detailed record. Static `resolve` reports an explicit
+signature mismatch as absent, gives exact full-signature matches precedence, and
+labels signature-less corpus candidates `match: name-only` rather than exact;
+an explicitly incompatible signature or qualifier does not fall back to a
+partial substring match. Symlinked research roots are rejected, linked or
+escaping trace directories are not enriched, and malformed or contradictory
+trace metadata is isolated without failing the inventory page.
 
 ## Raw acquisition artifacts
 

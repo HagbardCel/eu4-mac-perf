@@ -976,6 +976,34 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertEqual(result["submitted_request"],
                          str(raw.parent / "submitted-request.json"))
         self.assertTrue((raw / "display-restoration.json").is_file())
+        (raw / "native").mkdir()
+        (raw / "artifact-admission.json").write_text(json.dumps({
+            "source": {"head": "UNRELATED", "build_association": "verified"}}))
+        (raw / "native/request.json").write_text("{}")
+        (raw / "native/observation.json").write_text("{}")
+        fresh = capture.verify(raw)
+        reopened = capture.verify(raw)
+        admission = json.loads((raw.parent / "artifact-admission.json").read_text())
+        canonical = raw.resolve()
+        expected = {
+            "acquisition": str(canonical),
+            "source": admission["source"],
+            "artifact": {"path": str(snapshot.resolve()), "sha256": sha256_file(snapshot)},
+            "request": str((canonical / "request.json").resolve()),
+            "observation": str((canonical / "observation.json").resolve()),
+            "report": None,
+            "receipt": str((canonical / "launch-receipt.json").resolve()),
+            "lifecycle": None,
+            "restoration": str((canonical / "display-restoration.json").resolve()),
+            "submitted_request": str((canonical.parent / "submitted-request.json").resolve()),
+            "artifact_admission": str(
+                (canonical.parent / "artifact-admission.json").resolve()),
+        }
+        for summary in (result, fresh, reopened):
+            self.assertEqual(summary["references"], expected)
+            self.assertEqual(summary["source"], admission["source"])
+            self.assertEqual(summary["source"]["build_association"], "unverified")
+        self.assertEqual(fresh["references"], reopened["references"])
         fixture.candidate.write_bytes(b"candidate-b")
         self.assertEqual(snapshot.read_bytes(), b"candidate-a")
         problems = verify_problems(capture._verify_admission, raw, effective,
@@ -1269,3 +1297,90 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 self.assertEqual(result["ok"], cold["ok"])
                 self.assertEqual(result["operational"], cold["operational"])
                 self.assertEqual(result["scientific"], cold["scientific"])
+
+
+class PreparedReferenceResolverTests(unittest.TestCase):
+    def fixture(self):
+        root = support.scratch(self, prefix="prepared-resolver-").resolve()
+        workspace = (root / "candidate").resolve()
+        workspace.mkdir()
+        evidence = (root / "evidence").resolve()
+        research = (evidence / "research").resolve()
+        research.mkdir(parents=True)
+        observation = research / "observation"
+        workspace_assoc = support.prepared_association(
+            workspace / "programs", observation, shared=True).resolve()
+        research_assoc = support.prepared_association(
+            research / "programs", observation, shared=True).resolve()
+        protected = support.prepared_association(
+            evidence / "original/association", observation, shared=True).resolve()
+        external = support.prepared_association(
+            workspace / "external-association", root / "outside-observation",
+            shared=True).resolve()
+        exe, library = root / "eu4", workspace / "lib.dylib"
+        exe.write_bytes(b"exe")
+        library.write_bytes(b"lib")
+        return SimpleNamespace(root=root, workspace=workspace, evidence=evidence,
+                               research=research, workspace_assoc=workspace_assoc,
+                               research_assoc=research_assoc, protected=protected,
+                               external=external, exe=exe, library=library)
+
+    def test_root_resolution_and_preparation_preserve_selected_root(self):
+        f = self.fixture()
+        valid = (
+            ("programs", f.workspace_assoc),
+            (str(f.workspace_assoc), f.workspace_assoc),
+            ("evidence:programs", f.research_assoc),
+            (str(f.research_assoc), f.research_assoc),
+        )
+        for reference, expected in valid:
+            with self.subTest(reference=str(reference)):
+                self.assertEqual(
+                    capture.authorized_prepared_root(reference, f.workspace, f.evidence),
+                    (expected, f.research))
+                out = f.root / f"out-{len(list(f.root.glob('out-*')))}"
+                with mock.patch.object(Path, "cwd", return_value=f.workspace), \
+                        mock.patch.object(artifacts, "evidence_root", return_value=f.evidence):
+                    request = capture.prepare(
+                        out, executable=f.exe, library=f.library, metal=True,
+                        prepared_programs=reference)
+                self.assertEqual(request["prepared_programs"]["directory"], str(expected))
+                self.assertTrue((out / "request.json").is_file())
+
+    def test_symlink_crossings_traversal_and_protected_tree_are_refused(self):
+        f = self.fixture()
+        (f.workspace / "link").symlink_to(f.workspace_assoc, target_is_directory=True)
+        (f.research / "link").symlink_to(f.research_assoc, target_is_directory=True)
+        (f.workspace / "to_research").symlink_to(f.research, target_is_directory=True)
+        (f.research / "to_workspace").symlink_to(f.workspace, target_is_directory=True)
+        refused = (
+            "link", str(f.workspace / "link"),
+            "to_research/programs",
+            "evidence:link", str(f.research / "link"),
+            "evidence:to_workspace/programs",
+            "evidence:", "evidence:/absolute", "evidence:../outside",
+            "../outside", str(f.workspace / "x" / ".." / "programs"),
+            str(f.protected), "evidence:../original/association",
+        )
+        for index, reference in enumerate(refused):
+            with self.subTest(reference=str(reference)):
+                with self.assertRaises(capture.CaptureRequestError):
+                    capture.authorized_prepared_root(reference, f.workspace, f.evidence)
+                out = f.root / f"refused-{index}"
+                with mock.patch.object(Path, "cwd", return_value=f.workspace), \
+                        mock.patch.object(artifacts, "evidence_root", return_value=f.evidence):
+                    with self.assertRaises(capture.CaptureError):
+                        capture.prepare(out, executable=f.exe, library=f.library,
+                                        metal=True, prepared_programs=reference)
+                self.assertFalse(out.exists())
+        out = f.root / "prepare-outside"
+        with mock.patch.object(Path, "cwd", return_value=f.workspace), \
+                mock.patch.object(artifacts, "evidence_root", return_value=f.evidence):
+            with self.assertRaisesRegex(capture.CaptureError, "not retained evidence"):
+                capture.prepare(out, executable=f.exe, library=f.library,
+                                metal=True, prepared_programs=f.external)
+            self.assertFalse(out.exists())
+            with self.assertRaises(capture.CaptureError):
+                capture.prepare(out, executable=f.exe, library=f.library,
+                                metal=True, prepared_programs="missing")
+            self.assertFalse(out.exists())

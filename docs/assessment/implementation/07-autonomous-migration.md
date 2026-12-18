@@ -10,7 +10,7 @@ Session expiry, cancellation or an operational interruption ends only the author
 
 ## Work from an observed limitation
 
-The agent chooses the order of experiments. Exploratory M runs can expose the intervention boundary before G qualification. Label temporary substitutions and their limits. Require all applicable comparisons below before claiming migrated correctness.
+The ordinary chronological workflow for each function or coherent capability is O → G → M. The agent may choose experiment order only within that workflow or under an explicit exploratory exception for a concrete scientific or architectural question (for example unknown boundary/dependency discovery); record the reason, keep the work experimental, and return to missing G reconstruction and comparisons before treating the capability as complete. Do not accumulate unrelated exploratory replacements. Label temporary substitutions and their limits. Require all applicable comparisons below before claiming migrated correctness.
 
 1. Identify a consequential unknown, discrepancy, blocked execution or unnecessary cost. Make the question, configuration, expected observation and stopping condition clear through ordinary session work, existing receipts or concise knowledge updates. No separate per-experiment plan or report is required. Use existing evidence, static analysis and targeted LLDB where sufficient. Do not repeat an unchanged failed run without a reason.
 2. Select the [intervention boundary](01-mission-and-architecture.md#decide-the-intervention-boundary). Demonstrate compatibility for consequential retained behavior. For every replacement, including a replaced portion of a mixed function, recover the original semantics and establish a faithful G implementation. Reuse native ABI, state and ownership checks. Introduce a dedicated workflow only for an effect simpler observations cannot establish.
@@ -69,7 +69,7 @@ The first substantive normal autonomous sessions retain evidence for each dimens
 
 ## Close and learn
 
-Use the [session report](../../../AGENTS.md#autonomous-session-completion) and [retained history](06-termination-and-traces.md#recover-the-behavioral-record). Identify initial and final reach, demonstrated correctness, evidence, retained and replaced behavior, unresolved limitations, Git state, source deltas, decisions needed and termination reason. Preserve incomplete work. Never promote automatically.
+Use the [session report](../../../AGENTS.md#autonomous-session-completion) and [retained history](06-termination-and-traces.md#recover-the-behavioral-record). Identify initial and final reach, demonstrated correctness, evidence, retained and replaced behavior, unresolved limitations, Git state, informational source deltas, decisions needed and termination reason. Harness-development source growth remains numerically budgeted; migration growth is informational. Preserve incomplete work. Never promote automatically.
 
 Before substantial harness changes, compare representative sessions for repeated investigation, missed knowledge, excess qualification, tool refusals, duplicated infrastructure and lost continuation. Compare verified progress and maintained complexity against elapsed wall time. Overlapping tool durations cannot be summed as elapsed effort. Vary instructions, model or tools only where observations support an improvement. Raw activity counts establish no progress.
 

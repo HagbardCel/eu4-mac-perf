@@ -56,6 +56,13 @@ FUNCTIONS = [
     _function("0x9000", "_LongToken"),
     _function("0x5000", "_Failed", "Failed::Decompile()", status="failed"),
     _function("0x6000", "_Thunk", kind="thunk", status=None),
+    _function("0x7000", "_OverloadInt", "Overload::Foo(int)"),
+    _function("0x7100", "_OverloadEmpty", "Overload::Foo()"),
+    _function("0x7200", "_OnlyEmpty", "OnlyEmpty::Foo()"),
+    _function("0x7300", "_IncompleteCall", "Incomplete::Call"),
+    _function("0x7400", "_QualifiedConst", "Qualified::Run() const"),
+    _function("0x7500", "_QualifiedPlain", "Qualified::Run()"),
+    _function("0x7600", "SetAll", "SShaderOpenGL::SetAll"),
 ]
 BODIES = {
     "0x1000": "void Exact::Name() {\n  _glBindTexture(0xde1, 0);\n}\n",
@@ -78,12 +85,13 @@ def _stored(rva):
 
 
 def _write_corpus(root, *, executable_sha=SHA, bundle="bundle-digest",
-                  stored_bundle=None):
+                  stored_bundle=None, functions=None):
     directory = root / "corpus"
     directory.mkdir(parents=True)
     connection = sqlite3.connect(directory / "index.sqlite")
     connection.executescript(SCHEMA)
-    for rva, kind, mangled, demangled, namespace, instructions, decoded, status in FUNCTIONS:
+    for rva, kind, mangled, demangled, namespace, instructions, decoded, status in (
+            FUNCTIONS if functions is None else functions):
         stored = _stored(rva)
         connection.execute(
             "INSERT INTO functions VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)",
@@ -211,6 +219,63 @@ class ResearchRetrievalTests(unittest.TestCase):
                                side_effect=sqlite3.OperationalError("database disk image is malformed")):
             document = self._q("search_text", "glBindTexture")
         self.assertEqual((document["status"], document["result"]), ("unavailable", None))
+
+    def test_interior_callsite_resolution_and_signature_forms(self):
+        interior = self._q("resolve", "0x2101")
+        self.assertEqual(interior["status"], "present")
+        result = interior["result"]
+        self.assertEqual(
+            (result["match"], result["requested_rva"], result["actual_entry_rva"],
+             result["relation"], result["matches"][0]["entry_rva"]),
+            ("interior", "0x2101", "0x2100", "interior-callsite", "0x2100"))
+        self.assertEqual(self._q("resolve", "0x1005")["status"], "absent")
+        self.assertEqual(self._q("resolve", "0x2101", offset=1)["status"], "absent")
+        for target in ("Exact::Name(int)", "Shared::Name(int)"):
+            with self.subTest(target=target):
+                document = self._q("resolve", target)
+                self.assertEqual((document["status"], document["result"]["match"],
+                                  self._rvas(document)), ("absent", "none", []))
+
+    def test_overload_precedence_incomplete_names_and_qualifiers(self):
+        for target, status, match, rvas in (
+                ("Overload::Foo(int)", "present", "exact", ["0x7000"]),
+                ("Overload::Foo()", "present", "exact", ["0x7100"]),
+                ("OnlyEmpty::Foo(int)", "absent", "none", []),
+                ("Incomplete::Call", "present", "exact", ["0x7300"]),
+                ("Incomplete::Call(int)", "ambiguous", "name-only", ["0x7300"]),
+                ("Qualified::Run() const", "present", "exact", ["0x7400"]),
+                ("Qualified::Run()", "present", "exact", ["0x7500"]),
+                ("Qualified::Run() volatile", "absent", "none", []),
+                ("SetAll", "present", "exact", ["0x7600"]),
+                ("SShaderOpenGL::SetAll", "present", "exact", ["0x7600"]),
+                ("SShaderOpenGL::SetAll(int)", "ambiguous", "name-only", ["0x7600"])):
+            with self.subTest(target=target):
+                document = self._q("resolve", target)
+                self.assertEqual((document["status"], document["result"]["match"],
+                                  self._rvas(document)), (status, match, rvas))
+        name_only = self._q("resolve", "Incomplete::Call(int)")
+        self.assertIn("not verified exact identities", name_only["detail"])
+        potential = self._q("function", "Incomplete::Call(int)")
+        self.assertEqual((potential["status"], potential["result"]), ("ambiguous", None))
+        despite = self._q("decompile", "OnlyEmpty::Foo(int)")
+        self.assertEqual((despite["status"], despite["result"]), ("absent", None))
+        selected = self._q("resolve", "Overload::Foo(int)")
+        self.assertEqual([row["name_demangled"] for row in selected["result"]["matches"]],
+                         ["Overload::Foo(int)"])
+
+    def test_qualifier_mismatch_does_not_fall_back_to_partial_match(self):
+        root = support.scratch(self)
+        rows = [row for row in FUNCTIONS if row[0] != "0x7500"]
+        corpus = _write_corpus(root, functions=rows)
+        with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(corpus)}):
+            self.assertEqual(self._q("resolve", "Qualified::Run()")["status"], "absent")
+            exact = self._q("resolve", "Qualified::Run() const")
+            self.assertEqual((exact["status"], exact["result"]["match"],
+                              self._rvas(exact)), ("present", "exact", ["0x7400"]))
+            fragment = self._q("resolve", "Qualified::Run")
+            self.assertEqual((fragment["status"], fragment["result"]["match"],
+                              self._rvas(fragment)),
+                             ("ambiguous", "partial", ["0x7400"]))
 
     def test_call_edges_preserve_callsites_and_resolution(self):
         callers = self._q("callers", "Target::Run()")
