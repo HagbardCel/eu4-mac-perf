@@ -89,10 +89,11 @@ scientific mismatch. Static research also gives exact full-signature matches
 precedence over potential name-only candidates. Replacement exports require exact normalized symbol identity. The
 same canonical identity governs admitted comparison and selection of the
 function-specific comparison contract: when an authentic original observation
-exists its admitted identity is the evidence, otherwise two request declarations
-are compared symmetrically with exact-entry corpus aliases and neither label
-gains observation standing; effect-exclusion metadata belongs only to the
-comparison contract that applied it. Prepared association references use the
+exists its admitted identity is the evidence; otherwise declared request labels
+are compared through exact-entry corpus aliases and each signed declaration
+requires independent explicit signature support, so neither label gains
+observation standing; effect-exclusion metadata belongs only to the comparison
+contract that applied it. Prepared association references use the
 existing authorized evidence-root conventions. Observations remain bound to the
 artifact and source association actually observed; a later source change does
 not retroactively attach earlier evidence to a new candidate build.

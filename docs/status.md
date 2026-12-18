@@ -17,11 +17,11 @@ interruption, not completion of the mission.
   on `redevelopment`).
 - **Source policy and census:** role separation is anchored at `bd719b90`
   (`B0 = 54,390` maintained LOC including tests). The review-corrected harness
-  PR measures `H = 55,471 LOC` (`ΔH = +1,081` from `B0`; total census `C = 55,471`
+  PR measures `H = 56,109 LOC` (`ΔH = +1,719` from `B0`; total census `C = 56,109`
   because it contains harness work only). The previously approved 54,448
   total-equivalent ceiling corresponds to a +58 cumulative harness allowance;
   this PR explicitly requires operator approval of a cumulative harness
-  allowance of at least **+1,081 LOC** (total-equivalent 55,471), rather than
+  allowance of at least **+1,719 LOC** (total-equivalent 56,109), rather than
   compressing or deleting independent regression controls. Numerical source
   budgets apply to harness development only; autonomous migration source growth
   is a separate informational account under the role-separated policy in
@@ -52,11 +52,11 @@ accounting, identity, extensibility, inspection and termination requirements.
   migration is the separate informational account `M_t = ΣΔM_i`, with total
   census `C_t = H_t + M_t` reported separately for architectural oversight.
   Migration growth/deletion neither consumes nor creates harness capacity.
-  Historical allowance records are unchanged. This PR measures `ΔH = +1,081`
-  (`H = 55,471`) and reports the required cumulative harness allowance increase
-  to at least +1,081 explicitly for operator approval; no increase is
+  Historical allowance records are unchanged. This PR measures `ΔH = +1,719`
+  (`H = 56,109`) and reports the required cumulative harness allowance increase
+  to at least +1,719 explicitly for operator approval; no increase is
   self-approved and no tests were compressed to fit. Against `bd719b90` the
-  maintained-source diff is +1,261 / −180 (net +1,081).
+  maintained-source diff is +1,972 / −253 (net +1,719).
 - **Ordinary O → G → M workflow:** standing instructions and active plans make
   O → G → M the default chronological order, permit exploratory M only for a
   recorded concrete scientific/architectural question, and keep the existing
@@ -84,21 +84,35 @@ accounting, identity, extensibility, inspection and termination requirements.
   mismatches remain refusals. Original admission and differential scope check
   the independently decisive entry RVA before name reconciliation, so an entry
   mismatch never consults the corpus. Comparison admission uses the admitted
-  authentic original observation identity when available and symmetric two-way
-  request-declaration checks when only candidate observations exist; contract
-  selection follows the same evidence. `eu4_research resolve`
+  authentic original observation identity when available and declared
+  request-declaration identity when only candidates exist; declared matching
+  requires independent explicit signature support at the exact entry for each
+  signed spelling (including empty parameters and qualifiers), reuses one local
+  corpus resolution per comparison, and no request label supplies another's
+  signature evidence. The differential authentic path binds the observed
+  identity to both the declared original and selected adapter original at the
+  verified entry, and original PC/entry validation precedes corpus lookup.
+  `eu4_research resolve`
   also reports recorded callsite interior containment (`match: interior`,
   requested and actual entry) without guessing from nearby entries or
   unreliable extents. Unit controls cover overload precedence, incompatible
   qualifiers and signature-less corpus records; the retained corpus was also
   verified directly (`SShaderOpenGL::SetAll` exact, signed query `name-only`).
-- **Prepared associations and evidence references:** capture preparation and
-  trace share the existing `evidence:<path>`/candidate-relative/authorized-root
-  resolution and reject external or escaping paths; results include existing
-  observation/report, receipt, lifecycle, restoration and artifact locations
-  plus the retained source association (`source`). Evidence remains bound to
-  the observed artifact; ordinary reacquisition after consequential source
-  changes is documented rather than automated.
+- **Prepared associations and evidence references:** one path resolver keeps
+  evidence references strictly below research, workspace-relative references
+  strictly below the candidate, and absolute references inside either root,
+  rejecting symlink components, traversal and protected trees before resolving
+  the closure; preparation uses its actual candidate working directory and the
+  observation report is checked under research, while acquisition retains its
+  operator-bound workspace/directory/digest checks. Malformed/disallowed
+  references are settled `request_error` refusals with no launch/acquisition;
+  missing permitted resources, digest and snapshot failures remain operational.
+  Acquisition references follow the known raw capture or trace layout and reuse
+  the validated admission source; O/fixed runs have null candidate source, and
+  malformed/missing provenance is not reported. Capture/trace references include
+  submitted request and artifact admission paths for candidates. Evidence
+  remains bound to the observed artifact; ordinary reacquisition after
+  consequential source changes is documented rather than automated.
 - **Lean live extensibility demonstrated:** one bounded GL registration table
   and one `LIVE_CONTRACTS` table reuse shared provenance, identity, invocation
   and effect comparison helpers. `_GfxCreateBlendState` (`0x15e9d11`) was added
@@ -119,37 +133,45 @@ accounting, identity, extensibility, inspection and termination requirements.
   directory metadata and applies pagination before enriching only the selected
   page with concise `function_observation` summaries derived from declared
   acquisition/request/lifecycle metadata; observation payload documents are not
-  read. Verified on retained authentic acquisition `dsh-trace-dt6mc_u4` through
-  the existing inventory interface; no second trace-summary API, cache or
-  duplicate inspection subsystem was added.
+  read. Symlinked research roots are refused, linked/escaping entries are not
+  enriched, malformed fields and contradictory mode/replacement declarations
+  are isolated without failing the page, and a valid neighbor survives.
+  Verified on retained authentic acquisition `dsh-trace-dt6mc_u4` through the
+  existing inventory interface; no second trace-summary API, cache or duplicate
+  inspection subsystem was added.
 - **Bounded termination:** the existing pre-step guard refuses admission of a
   genuinely new continuation round (`admittedTurn !== turn`) when fewer than 15
   seconds remain, settles pending work through the existing flush/checkpoint
   path, disarms the goal, cancels through the existing terminal path and records
-  `expired`; repeated pre-step execution within an already admitted active round
-  is not interrupted, and the deadline timer/operator cancellation remain
-  unchanged. Focused DSH integration controls demonstrate the settled checkpoint,
-  terminal disposition and active-round re-entry. Dedicated-tool operational
-  failures still block immediately through the goal service.
+  `expired`; the same reserve is rechecked after the pre-step awaits before a
+  new round is admitted, repeated pre-step execution within an already admitted
+  active round is not interrupted, and the deadline timer/operator cancellation
+  remain unchanged. Focused DSH integration controls demonstrate the settled
+  checkpoint, terminal disposition, delayed-admission clock recheck and
+  active-round re-entry. Dedicated-tool operational failures still block
+  immediately through the goal service.
 - **Native execution verification:** x86-64/arm64 build prerequisites are
   documented and the two architecture-specific host controls are independent
   discovery methods with explicit exit signals in failures; the redundant
-  combined host discovery method was retired. The intermittent
+  combined host discovery method was retired. The exported Metal blend-state
+  entry now captures its caller return address directly in the exported frame
+  (no helper wrapper), verified in O0 and Release assembly and native host
+  controls. The intermittent
   x86-64 native-host signal 11 observed in retained
   `eu4-live-host-2026-12-18` diagnostics is a pre-existing
   Rosetta/CoreAnimation host failure whose root cause remains unresolved; it is
   not conclusively established as external, and no retry/suppression or code
   workaround was added. 20 quiet-host runs passed and the current x86-64
   `eu4-live-host` control passed 257 checks with 0 failures.
-- **Verification:** full Python discovery passes **240 tests** (220 retained
-  baseline methods plus 20 independent controls; the redundant combined host
+- **Verification:** full Python discovery passes **247 tests** (220 retained
+  baseline methods plus 27 independent controls; the redundant combined host
   method was deliberately retired) with 4 expected Ghidra/JDK skips; the Node
-  plugin suite passes **28 tests**. Focused review controls, authentic
+  plugin suite passes **30 tests**. Focused review controls, authentic
   blend-state O/G/M comparisons, retained depth/vertex comparisons, valid
-  short-name authentic observations and both architecture live-host controls
-  also pass. The maintained-source census is **55,471 LOC** (`ΔH = +1,081` from
-  `B0`, gross +1,261/−180); merge requires the explicit operator allowance
-  decision recorded above.
+  short-name authentic observations, both architecture live-host controls and
+  O0/Release blend-caller assembly checks also pass. The maintained-source
+  census is **56,109 LOC** (`ΔH = +1,719` from `B0`, gross +1,972/−253); merge
+  requires the explicit operator allowance decision recorded above.
 
 ## Corrective readiness pass and PR #372 review corrections (2026-12-18)
 

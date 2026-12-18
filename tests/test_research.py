@@ -85,12 +85,13 @@ def _stored(rva):
 
 
 def _write_corpus(root, *, executable_sha=SHA, bundle="bundle-digest",
-                  stored_bundle=None):
+                  stored_bundle=None, functions=None):
     directory = root / "corpus"
     directory.mkdir(parents=True)
     connection = sqlite3.connect(directory / "index.sqlite")
     connection.executescript(SCHEMA)
-    for rva, kind, mangled, demangled, namespace, instructions, decoded, status in FUNCTIONS:
+    for rva, kind, mangled, demangled, namespace, instructions, decoded, status in (
+            FUNCTIONS if functions is None else functions):
         stored = _stored(rva)
         connection.execute(
             "INSERT INTO functions VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)",
@@ -261,6 +262,20 @@ class ResearchRetrievalTests(unittest.TestCase):
         selected = self._q("resolve", "Overload::Foo(int)")
         self.assertEqual([row["name_demangled"] for row in selected["result"]["matches"]],
                          ["Overload::Foo(int)"])
+
+    def test_qualifier_mismatch_does_not_fall_back_to_partial_match(self):
+        root = support.scratch(self)
+        rows = [row for row in FUNCTIONS if row[0] != "0x7500"]
+        corpus = _write_corpus(root, functions=rows)
+        with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(corpus)}):
+            self.assertEqual(self._q("resolve", "Qualified::Run()")["status"], "absent")
+            exact = self._q("resolve", "Qualified::Run() const")
+            self.assertEqual((exact["status"], exact["result"]["match"],
+                              self._rvas(exact)), ("present", "exact", ["0x7400"]))
+            fragment = self._q("resolve", "Qualified::Run")
+            self.assertEqual((fragment["status"], fragment["result"]["match"],
+                              self._rvas(fragment)),
+                             ("ambiguous", "partial", ["0x7400"]))
 
     def test_call_edges_preserve_callsites_and_resolution(self):
         callers = self._q("callers", "Target::Run()")

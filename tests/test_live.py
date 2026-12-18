@@ -337,6 +337,8 @@ class LiveMetalTests(unittest.TestCase):
                     prepared, request, out, executable=exe, library=lib,
                     duration=30, lease_fds=lease_fds)
         req_dir, gl_dir = scratch / "req", scratch / "gl-req"
+        candidate = scratch / "candidate"
+        candidate.mkdir(exist_ok=True)
         req = capture.prepare(req_dir, executable=exe, library=lib, metal=True)
         self.assertEqual((req["mode"], "selection" in req, "checkpoint" in req),
                          ("metal-live", False, False))
@@ -360,13 +362,18 @@ class LiveMetalTests(unittest.TestCase):
             support.prepared_association(association, scratch / "research/association-observation",
                                          shared=True)
             prepared_request = scratch / "req-prepared"
-            capture.prepare(prepared_request, executable=exe, library=lib, metal=True,
-                            prepared_programs=association)
+            with mock.patch.object(artifacts, "evidence_root", return_value=scratch), \
+                    mock.patch.object(Path, "cwd", return_value=candidate):
+                capture.prepare(prepared_request, executable=exe, library=lib, metal=True,
+                                prepared_programs=association)
             shutil.copytree(association, scratch / "external-association")
             external_request = scratch / "req-external"
-            capture.prepare(external_request, executable=exe, library=lib, metal=True,
-                            prepared_programs=scratch / "external-association")
-
+            shutil.copytree(prepared_request, external_request)
+            request_path = external_request / "request.json"
+            request_document = json.loads(request_path.read_text())
+            request_document["prepared_programs"]["directory"] = str(
+                scratch / "external-association")
+            request_path.write_text(json.dumps(request_document))
             _refused(self, capture._acquire(external_request, operator),
                      "not authorized")
             res = capture._acquire(req_dir, operator)
@@ -631,8 +638,12 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         output.parent.mkdir(parents=True)
         output.write_bytes(b"lib")
         request_dir = scratch / "req"
-        prepared = capture.prepare(request_dir, executable=exe, library=output, metal=True,
-                                   prepared_programs=association_root)
+        prepare_context = (
+            mock.patch.object(artifacts, "evidence_root", return_value=evidence),
+            mock.patch.object(Path, "cwd", return_value=scratch / "candidate"))
+        with prepare_context[0], prepare_context[1]:
+            prepared = capture.prepare(request_dir, executable=exe, library=output,
+                                       metal=True, prepared_programs=association_root)
         binding = {"path": str(output.resolve()), "root": str(build.resolve()),
                    "workspace": str((scratch / "candidate").resolve())}
         association_bytes = (association_root / "association.json").read_bytes()
@@ -674,8 +685,10 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         reused_root = evidence / "research/association-reused"
         shutil.copytree(association_root, reused_root)
         reused_request = scratch / "req-reused"
-        reused = capture.prepare(reused_request, executable=exe, library=output, metal=True,
-                                 prepared_programs=reused_root)
+        with mock.patch.object(artifacts, "evidence_root", return_value=evidence), \
+                mock.patch.object(Path, "cwd", return_value=scratch / "candidate"):
+            reused = capture.prepare(reused_request, executable=exe, library=output, metal=True,
+                                     prepared_programs=reused_root)
         reused_acquisition = scratch / "acquisition-reused"
         reused_acquisition.mkdir()
         with (mock.patch.object(artifacts, "evidence_root", return_value=evidence),

@@ -376,6 +376,25 @@ class TraceRequestTests(unittest.TestCase):
             with self.assertRaisesRegex(trace.TraceError, "resolved function entry"):
                 trace._admit(document, request, Path("/tmp"))
             corpus.assert_not_called()
+        for frame_pc in (None, 0x100000000 + int(request["rva"], 16) + 1):
+            with self.subTest(frame_pc=frame_pc):
+                document = observation(base)
+                function = document["invocations"][0]["function"]
+                function.update(symbol_name="NS::Foo(int)", frame="NS::Foo(int)",
+                                frame_pc=frame_pc)
+                with mock.patch.object(trace, "_corpus_aliases",
+                                       side_effect=AssertionError("corpus consulted")) as corpus:
+                    with self.assertRaisesRegex(trace.TraceError, "observed PC"):
+                        trace._admit(document, request, Path("/tmp"))
+                    corpus.assert_not_called()
+        document = observation(base)
+        function = document["invocations"][0]["function"]
+        function.update(symbol_name="NS::Foo(int)", frame="NS::Foo(int)")
+        with mock.patch.object(
+                trace, "_corpus_aliases",
+                side_effect=trace.TracePrerequisiteError("corpus unavailable")):
+            with self.assertRaisesRegex(trace.TracePrerequisiteError, "corpus unavailable"):
+                trace._admit(document, request, Path("/tmp"))
 
     def test_current_format_admission_and_selection(self):
         request, base = self.admission_fixture(invocation=1, count=2)
@@ -1218,9 +1237,25 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(prepared["prepared_programs"]["directory"], str(association.resolve()))
         _, result, retained = self.produced("gl-live")
         refs = result["references"]
-        self.assertEqual(refs["acquisition"], str(retained))
+        canonical = retained.resolve()
+        self.assertEqual(refs, {
+            "acquisition": str(canonical),
+            "source": refs["source"],
+            "artifact": {"path": str((canonical / "artifacts/libeu4-gl-live.dylib").resolve()),
+                         "sha256": json.loads(
+                             (canonical / "native/request.json").read_text())["library"]["sha256"]},
+            "request": str((canonical / "native/request.json").resolve()),
+            "observation": str((canonical / "native/observation.json").resolve()),
+            "report": None,
+            "receipt": str((canonical / "acquisition.json").resolve()),
+            "lifecycle": str((canonical / "native/lifecycle.json").resolve()),
+            "restoration": str((canonical / "display-restoration.json").resolve()),
+            "submitted_request": str((canonical / "submitted-request.json").resolve()),
+            "artifact_admission": str((canonical / "artifact-admission.json").resolve()),
+        })
         self.assertTrue(all(Path(refs[key]).is_file() for key in
-                            ("request", "observation", "receipt", "lifecycle", "restoration")))
+                            ("request", "observation", "receipt", "lifecycle",
+                             "restoration", "submitted_request", "artifact_admission")))
         self.assertEqual((result["source"]["build_association"], refs["artifact"]["sha256"]),
                          ("unverified", json.loads(
                              (retained / "native/request.json").read_text())["library"]["sha256"]))
@@ -1288,6 +1323,67 @@ class ProducerVerifierTests(unittest.TestCase):
                     trace.admit_acquisition(root)
                 self.assertNotIsInstance(caught.exception, trace.TracePrerequisiteError)
 
+    def test_trace_references_ignore_unrelated_parent_admission(self):
+        evidence = self.evidence()
+        produced = produce(self, mode="gl", evidence=evidence)
+        root = Path(produced["acquisition"])
+        (root.parent / "artifact-admission.json").write_text(json.dumps({
+            "source": {"head": "UNRELATED", "build_association": "verified"}}))
+        request = json.loads((root / "native/request.json").read_text())
+        (evidence / "target.json").write_text(json.dumps({
+            "sha256": request["executable_sha256"],
+            "text_rva": {"start": "0x0", "end": "0x100000000"}}))
+        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                mock.patch.object(trace, "TARGET", evidence / "target.json"):
+            fresh = trace.acquisition_report(root)
+            reopened = trace.acquisition_report(root)
+        self.assertTrue(fresh["operational"]["ok"], fresh)
+        canonical = root.resolve()
+        expected = {
+            "acquisition": str(canonical),
+            "source": None,
+            "artifact": None,
+            "request": str((canonical / "native/request.json").resolve()),
+            "observation": str((canonical / "native/observation.json").resolve()),
+            "report": None,
+            "receipt": str((canonical / "acquisition.json").resolve()),
+            "lifecycle": str((canonical / "native/lifecycle.json").resolve()),
+            "restoration": str((canonical / "display-restoration.json").resolve()),
+            "submitted_request": None,
+            "artifact_admission": None,
+        }
+        self.assertEqual(fresh["references"], expected)
+        self.assertEqual(reopened["references"], expected)
+        self.assertEqual(fresh["source"], None)
+
+    def test_malformed_prepared_reference_is_settled_request_refusal(self):
+        evidence = self.evidence()
+        researched = evidence / "research"
+        researched.mkdir(parents=True, exist_ok=True)
+        for reference in (Path("evidence:"), Path("evidence:../outside"),
+                          Path("evidence:/absolute")):
+            with self.subTest(reference=str(reference)):
+                result = produce(self, mode="metal-live", evidence=evidence,
+                                 prepared_association=reference)
+                self.assertIs(result.get("request_error"), True)
+                self.assertEqual((result["operational"]["settled"],
+                                  result["operational"]["execution_outcome"],
+                                  result["acquisition"]),
+                                 (True, "not_started", None))
+                self.assertEqual(list(researched.iterdir()), [])
+        association = support.prepared_association(
+            researched / "association", researched / "observation", shared=True)
+        valid = produce(self, mode="metal-live", evidence=evidence,
+                        prepared_association=association)
+        self.assertTrue(valid["ok"], valid)
+        self.assertNotEqual(valid.get("request_error"), True)
+        self.assertTrue(Path(valid["acquisition"]).is_dir())
+        unavailable = produce(self, mode="metal-live", evidence=evidence,
+                              prepared_association=researched / "missing")
+        self.assertIsNot(unavailable.get("request_error"), True)
+        self.assertFalse(unavailable["ok"])
+        self.assertTrue(unavailable["operational"]["settled"])
+
     def test_comparison_uses_authentic_observation_and_symmetric_requests(self):
         evidence = self.evidence()
         original = produce(self, mode="gl", evidence=evidence)
@@ -1317,8 +1413,28 @@ class ProducerVerifierTests(unittest.TestCase):
                                         function=reference_name)
                     candidate = produce(self, mode="metal-live", evidence=evidence,
                                         function=candidate_name)
-                    result = compare_acquisitions(reference, candidate, evidence)
+                    calls = []
+                    def names(rva):
+                        calls.append(rva)
+                        return {full}
+                    with mock.patch("tools.research.function_names", side_effect=names):
+                        result = compare_acquisitions(reference, candidate, evidence)
                 self.assertEqual(result["disposition"], "exact", result)
+                self.assertEqual(len(calls), 1)
+        signed = ("SetAll(int)", "SShaderOpenGL::SetAll(int)")
+        for first_name, second_name in (signed, signed[::-1]):
+            for aliases, disposition in (({"SetAll", "SShaderOpenGL::SetAll"},
+                                          "incomparable"),
+                                         ({"SShaderOpenGL::SetAll(int)"},
+                                          "unsupported")):
+                with self.subTest(aliases=aliases, reference=first_name):
+                    with mock.patch("tools.research.function_names", return_value=aliases):
+                        reference = produce(self, mode="gl-live", evidence=evidence,
+                                            rva="0x15ebc40", function=first_name)
+                        candidate = produce(self, mode="metal-live", evidence=evidence,
+                                            rva="0x15ebc40", function=second_name)
+                        result = compare_acquisitions(reference, candidate, evidence)
+                    self.assertEqual(result["disposition"], disposition, result)
 
     def test_comparison_prerequisite_is_operational_and_mismatch_scientific(self):
         evidence = self.evidence()

@@ -365,6 +365,39 @@ class FunctionDifferentialTests(unittest.TestCase):
         with self.assertRaisesRegex(fd.DifferentialError, "declared original function"):
             fd._original_scope(_set_experiment(), wrong)
 
+    def test_authentic_original_and_adapter_identity_binding(self):
+        for name in ("_GfxSetConstantBuffer", "GfxSetConstantBuffer"):
+            with self.subTest(original=name):
+                experiment = _set_experiment()
+                experiment["original"] = {"name": name, "scope": "function"}
+                observation = self._authentic_observation()
+                with mock.patch.object(fd.research, "emulate") as emulate, \
+                        mock.patch.object(fd.fc, "run_host",
+                                          return_value=(_candidate_set_constant(), None)) as host:
+                    document = fd.evaluate(
+                        "gfx_set_constant_buffer", experiment, Path(SONAME),
+                        Path("/tmp"), authentic=_authentic_acquisition(observation))
+                self.assertEqual(document["verdict"], "agree", document["failures"])
+                host.assert_called_once()
+                emulate.assert_not_called()
+        experiment = _set_experiment()
+        experiment["function"] = "gfx_force_wireframe"
+        experiment["original"] = {"name": "_GfxSetConstantBuffer", "scope": "function"}
+        observation = self._authentic_observation()
+        with mock.patch.object(fd.fc, "run_host") as host:
+            with self.assertRaisesRegex(fd.DifferentialError,
+                                        "incomparable with the candidate adapter"):
+                fd.evaluate("gfx_force_wireframe", experiment, Path(SONAME),
+                            Path("/tmp"), authentic=_authentic_acquisition(observation))
+            host.assert_not_called()
+        experiment = _set_experiment()
+        experiment["entry_rva"] = "0x15ec36b"
+        with mock.patch.object(fd.fc, "run_host") as host:
+            with self.assertRaisesRegex(fd.DifferentialError, "declared entry"):
+                fd.evaluate("gfx_set_constant_buffer", experiment, Path(SONAME),
+                            Path("/tmp"), authentic=_authentic_acquisition(observation))
+            host.assert_not_called()
+
     def test_wrong_entry_precedes_identity_resolution(self):
         experiment = _set_experiment()
         observation = self._authentic_observation()

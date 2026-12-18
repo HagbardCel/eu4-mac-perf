@@ -40,6 +40,18 @@ class DifferentialUnavailable(DifferentialError):
         self.status = status
 
 
+def _observed_identity_matches(observation: dict, name: str,
+                               mismatch: str = "the observed frame is not the declared original function") -> bool:
+    frame = observation.get("function") or {}
+    try:
+        shown = trace.observed_function_identity(frame)
+        return trace.same_function_identity(
+            shown, name, rva=frame.get("entry_rva"))
+    except trace.TracePrerequisiteError as error:
+        raise DifferentialUnavailable(
+            "unavailable", f"{mismatch}: {error}") from None
+
+
 def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
     """Resolve and verify the declared original identity and comparison scope.
 
@@ -66,18 +78,7 @@ def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
                     or entry != int(frame["entry_rva"], 16)):
                 raise DifferentialError(
                     "the observation does not describe the declared entry")
-            try:
-                shown = trace.observed_function_identity(frame)
-            except trace.TraceError as error:
-                raise DifferentialError(str(error)) from None
-            try:
-                matched = trace.same_function_identity(
-                    shown, original["name"], rva=frame.get("entry_rva"))
-            except trace.TracePrerequisiteError as error:
-                raise DifferentialUnavailable(
-                    "unavailable",
-                    f"the observed frame is not the declared original function: {error}") from None
-            if not matched:
+            if not _observed_identity_matches(observation, original["name"]):
                 raise DifferentialError(
                     "the observed frame is not the declared original function")
             if observation.get("returned") is not True:
@@ -294,7 +295,16 @@ def evaluate(function: str, experiment: dict, host: Path,
     observation = authentic_data["observation"] if authentic_data else None
     original = _original_scope(experiment, observation)
     adapter = experiments.REGISTRY[function]
-    if adapter.get("original") != original["name"]:
+    complete_observation = (observation is not None
+                            and observation.get("status") in ("observed", "captured"))
+    if complete_observation:
+        adapter_original = adapter.get("original", "")
+        if not _observed_identity_matches(
+                observation, adapter_original,
+                "the admitted original function is incomparable with the candidate adapter"):
+            raise DifferentialError(
+                "the admitted original function is incomparable with the candidate adapter")
+    elif adapter.get("original") != original["name"]:
         raise DifferentialError(
             "the declared original function is incomparable with the candidate adapter")
     if adapter.get("scope") != original["scope"]:

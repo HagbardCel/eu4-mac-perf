@@ -435,10 +435,13 @@ RVA before name reconciliation, so an entry mismatch never consults the corpus.
 authentic acquisition report (exit 1 unavailable, blocking the goal) rather
 than returning a correctable request refusal. Replacement symbols require exact
 normalized identity. Comparison admission uses the admitted authentic original
-observation identity when available and symmetric two-way request-declaration
-checks when only candidate observations exist; contract selection follows the
-same evidence. Both use the same canonical identity helpers
-(`trace.same_function_identity`) rather than raw string equality. `search_text` queries the
+observation identity when available; when only candidate observations exist it
+uses declared request-declaration identity, which requires independent explicit
+signature support at the exact entry for every signed spelling (including empty
+parameters and qualifiers) and resolves the local corpus once per comparison.
+Contract selection reuses that resolved identity. Both use the same canonical
+identity helpers (`trace.same_function_identity`) rather than raw string
+equality. `search_text` queries the
 FTS5 pseudocode index; `function` returns compact metadata; `decompile` returns
 pseudocode; `callers` and `callees` return individual callsite edges with
 resolution and external/ultimate-external symbols. Representative calls:
@@ -545,16 +548,30 @@ The result is `exact`, `divergent`, `incomparable`, `incomplete` or
 `unsupported`, labelled diagnostic even for `exact`. An unsupported function or
 entry effect is reported explicitly rather than mapped to another comparator.
 
-Prepared associations use the existing reference convention consistently:
-both `tools.capture prepare --prepared-programs` and `eu4_trace`
-`prepared_association` accept `evidence:<path>` under the authorized
-`$EU4_EVIDENCE_ROOT/research/` root (trace also accepts an absolute path only
-when it resolves inside an authorized workspace or evidence root). Arbitrary
-filesystem paths, symlinks and protected evidence trees remain refused.
+Prepared associations use one reference resolver for both
+`tools.capture prepare --prepared-programs` and `eu4_trace`
+`prepared_association`. `evidence:<path>` must stay strictly below the
+`$EU4_EVIDENCE_ROOT/research/` root; workspace-relative paths must stay strictly
+below the candidate working directory (preparation uses its actual working
+directory, and the trusted acquisition still applies its operator-bound
+workspace, directory and digest checks); authorized absolute paths must name a
+directory strictly inside the candidate or research root. Symlink components
+below the chosen root, traversal, arbitrary paths and protected evidence trees
+are refused. Invalid reference syntax or path selection is a correctable
+`request_error` (settled, not-started, no acquisition) and does not terminate
+a DSH goal; missing/unreadable permitted directories, closure digests and
+retained snapshots remain operational failures. The observation report must be
+under research via the existing `report_root` check.
 Capture and trace results extend existing fields with `references`
-(acquisition, request, observation/report, receipt, lifecycle, restoration,
-submitted/admitted artifact paths) and `source` (the observed candidate's
-unverified workspace/HEAD/dirty/build-association context).
+(acquisition, layout-bound request, observation/report, receipt, lifecycle,
+restoration, submitted/admitted artifact paths) and `source` (the observed
+candidate's unverified workspace/HEAD/dirty/build-association context). For a
+rendering capture the raw directory owns request/observation or milestone
+report, launch receipt and restoration, candidate admission/submission live one
+level above it, and O/fixed-library runs have null candidate source. For a
+function trace `native/` owns request, observation and lifecycle while the
+acquisition root owns the other records; invalid or unavailable candidate
+provenance is reported as null.
 Observation evidence remains bound to the artifact actually observed. A later
 source or build change does not automatically attach earlier evidence to the
 new candidate. Reacquire proportionately after consequential changes before

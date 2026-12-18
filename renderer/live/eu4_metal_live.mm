@@ -721,11 +721,6 @@ void *create_engine_state(void *handle, const void *description,
     return header;
 }
 
-void *wrapper_create_blend(void *handle, const void *description) {
-    return create_engine_state(handle, description, eu4::re::gfx::kGfxBlendDescriptorSize, 0x15e9d11, "_GfxCreateBlendState",
-                               __builtin_return_address(0),
-                               eu4::re::gfx::gfx_create_blend_state);
-}
 void *wrapper_create_raster(void *handle, const void *description) {
     return create_engine_state(handle, description, eu4::re::gfx::kGfxRasterDescriptorSize, 0x15e9db2, "_GfxCreateRasterizerState",
                                __builtin_return_address(0),
@@ -1799,7 +1794,11 @@ void eu4_metal_live_set_vertex_buffers(void *handle, int32_t count, void *const 
 
 extern "C" __attribute__((visibility("default")))
 void *eu4_metal_live_create_blend_state(void *handle, const void *description) {
-    return wrapper_create_blend(handle, description);
+    return create_engine_state(handle, description,
+                               eu4::re::gfx::kGfxBlendDescriptorSize, 0x15e9d11,
+                               "_GfxCreateBlendState",
+                               __builtin_return_address(0),
+                               eu4::re::gfx::gfx_create_blend_state);
 }
 
 const Eu4LiveSite *eu4_live_sites(int *count) {

@@ -278,7 +278,7 @@ repository. Point `EU4_EVIDENCE_ROOT` at the normalized evidence root described
 in [docs/evidence.md](docs/evidence.md); tests that need it skip with a clear
 message when it is absent. Missing toolchains, unprovisioned Ghidra/JDK,
 unavailable host process state and missing build artifacts each produce
-explicit skips, never a pass. A combined arm64/x86-64 native control reports
-which architecture failed. Preserve actual exit status when using shell
+explicit skips, never a pass. The independent `test_host_controls_arm64` and
+`test_host_controls_x86_64` native controls report which architecture failed. Preserve actual exit status when using shell
 pipelines or background jobs; never let a final successful wrapper command
 conceal a failing test. A skipped native test is not a pass.

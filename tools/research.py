@@ -216,6 +216,20 @@ def _exact_count(connection: sqlite3.Connection, value: str) -> int:
         (value, value)).fetchone()[0]
 
 
+def _complete_signature(value: str) -> bool:
+    if "(" not in value:
+        return False
+    depth = 0
+    for character in value:
+        if character == "(":
+            depth += 1
+        elif character == ")" and depth:
+            depth -= 1
+            if depth == 0:
+                return True
+    return False
+
+
 def _incomplete_name_rows(connection: sqlite3.Connection, value: str) -> list[sqlite3.Row]:
     """Name-only candidates when the query has a signature the corpus lacks.
 
@@ -310,18 +324,19 @@ def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
                        f"no exact function entry or recorded callsite for {value}")
     match = "rva"
     if kind != "rva":
-        pattern = f"%{value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
-        rows = list(connection.execute(
-            f"SELECT {_COLUMNS} FROM functions f WHERE f.name_mangled LIKE ? ESCAPE '\\' "
-            "OR f.name_demangled LIKE ? ESCAPE '\\' "
-            "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
-            (pattern, pattern, limit + 1, offset)))
-        more, page = len(rows) > limit, rows[:limit]
-        if page or more:
-            document.update(status="ambiguous",
-                            result={"match": "partial", "matches": [_resolve_row(r) for r in page]})
-            _set_page(document, offset, limit, len(page), more)
-            return document
+        if not _complete_signature(value):
+            pattern = f"%{value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
+            rows = list(connection.execute(
+                f"SELECT {_COLUMNS} FROM functions f WHERE f.name_mangled LIKE ? ESCAPE '\\' "
+                "OR f.name_demangled LIKE ? ESCAPE '\\' "
+                "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
+                (pattern, pattern, limit + 1, offset)))
+            more, page = len(rows) > limit, rows[:limit]
+            if page or more:
+                document.update(status="ambiguous",
+                                result={"match": "partial", "matches": [_resolve_row(r) for r in page]})
+                _set_page(document, offset, limit, len(page), more)
+                return document
         if offset:
             return _status(document, "invalid", "offset exceeds result size")
         match = "none"

@@ -444,6 +444,12 @@ export function createSession(ctx, config, scientific = []) {
     if (!owner && agent.session.snapshotEvents().some(event => event.type === 'user/message')) return { kind: 'reject' }
     if (!owner) claimant = agent
     try {
+      const reserveExpired = () => owner && turn > 1 && admittedTurn !== turn
+        && !wrapupStep(agent, turn, messages) && remainingMs() < 15_000
+      const expireReserve = async () => {
+        try { await stop(true, 'expired') } catch (error) { ctx.logger.error(error) }
+        return { kind: 'reject' }
+      }
       try {
         await awaitFlushes()
         if (pending !== undefined) {
@@ -454,14 +460,11 @@ export function createSession(ctx, config, scientific = []) {
         flushFailure(error); return { kind: 'reject' }
       }
       if (closed()) return { kind: 'reject' }
-      if (owner && turn > 1 && admittedTurn !== turn
-          && !wrapupStep(agent, turn, messages) && remainingMs() < 15_000) {
-        try { await stop(true, 'expired') } catch (error) { ctx.logger.error(error) }
-        return { kind: 'reject' }
-      }
+      if (reserveExpired()) return expireReserve()
       const decision = await next()
       await awaitFlushes()
       if (decision.kind === 'reject' || closed()) return { kind: 'reject' }
+      if (reserveExpired()) return expireReserve()
       if (!owner) {
         if (claimant !== agent) return { kind: 'reject' }
         try { updateLaunch({ session: String(agent.session.id), disposition: 'open', goal: goalOf(agent) }) }

@@ -1341,6 +1341,42 @@ test('a continuation near expiry settles work and terminates boundedly', async t
     'renderer/last-work.c')
 })
 
+test('malformed prepared references remain correctable live requests', { timeout: 10_000 }, async t => {
+  const results = [
+    { ok: false, status: 'failed', acquisition: null, request_error: true,
+      operational: { ok: false, settled: true, execution_outcome: 'not_started',
+        problems: ['the prepared association reference is malformed'] },
+      scientific: { status: 'unestablished', problems: [] } },
+    { ok: true, status: 'observed', acquisition: '/evidence/research/dsh-trace-ok',
+      operational: { ok: true, settled: true, problems: [] },
+      scientific: { status: 'observed', problems: [] } },
+  ]
+  let index = 0
+  const worker = () => ({
+    done: Promise.resolve({ exitCode: 1, signal: null }),
+    collected: { stdout: stream(JSON.stringify(results[Math.min(index++, 1)])),
+      stderr: stream('') },
+    waitForExit: () => Promise.resolve(true),
+  })
+  const { h, agent } = await enteredSession(t, {
+    live: { capture: captureFixture(undefined, binding('/candidate/.build/x86_64/libeu4-metal-live.dylib')) },
+    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker })
+  const trace = h.mounted.get('eu4_trace')
+  const signal = () => new AbortController().signal
+  const first = await trace.execute({
+    function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'metal-live',
+    replacement: 'eu4_metal_live_create_depth_stencil_state',
+    prepared_association: 'evidence:../outside' }, { agent, signal: signal() })
+  assert.equal(first.request_error, true)
+  assert.deepEqual([h.blocked().length, h.disarmed(), h.api.open()], [0, 0, true])
+  const second = await trace.execute({
+    function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl' },
+  { agent, signal: signal() })
+  assert.equal(second.ok, true)
+  assert.equal(h.launch().disposition, 'open')
+  assert.deepEqual([h.blocked().length, h.disarmed()], [0, 0])
+})
+
 test('required identity prerequisites block the goal for trace and live compare', { timeout: 10_000 }, async t => {
   const worker = value => () => ({
     done: Promise.resolve({ exitCode: 1, signal: null }),
@@ -1391,6 +1427,31 @@ test('required identity prerequisites block the goal for trace and live compare'
     { agent: scientificAgent, signal: new AbortController().signal })
   assert.equal(result.disposition, 'incomparable')
   assert.deepEqual([scientificH.blocked().length, scientificH.disarmed()], [0, 0])
+})
+
+test('the time reserve is rechecked after pre-step awaits', { timeout: 10_000 }, async t => {
+  const realNow = Date.now, realPerformanceNow = performance.now
+  let offset = 0
+  Date.now = () => realNow() + offset
+  performance.now = () => realPerformanceNow.call(performance) + offset
+  t.after(() => { Date.now = realNow; performance.now = realPerformanceNow })
+  const { h, agent, admit, end } = await enteredSession(t, { seconds: 30,
+    goal: { id: 'goal-1', revision: 1, phase: 'active' } })
+  write(h.workspace, 'renderer/settled-work.c', 'int settled_work;')
+  end(1)
+  const next = await admit(2, async () => { offset += 21_000; return { kind: 'enter' } })
+  assert.equal(next.kind, 'reject')
+  const settled = git(h.workspace, 'rev-parse', 'HEAD')
+  assert.notEqual(settled, h.head)
+  assert.equal(git(h.workspace, 'status', '--porcelain'), '')
+  assert.equal(h.api.open(), false)
+  assert.equal(h.disarmed(), 1)
+  assert.equal(h.launch().disposition, 'expired')
+  assert.equal(h.launch().settled, settled)
+  assert.equal(fs.existsSync(h.stopPath), true)
+  const terminal = h.launch()
+  assert.equal((await admit(2)).kind, 'reject')
+  assert.deepEqual(h.launch(), terminal)
 })
 
 test('repeated pre-step in an active round is not cut short near expiry', { timeout: 10_000 }, async t => {

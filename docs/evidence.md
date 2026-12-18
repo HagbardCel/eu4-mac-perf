@@ -434,7 +434,11 @@ concise `function_observation` summary (identity, mode, status, tier and
 replacement); observation payload documents are not read. The raw retained
 acquisition remains the detailed record. Static `resolve` reports an explicit
 signature mismatch as absent, gives exact full-signature matches precedence, and
-labels signature-less corpus candidates `match: name-only` rather than exact.
+labels signature-less corpus candidates `match: name-only` rather than exact;
+an explicitly incompatible signature or qualifier does not fall back to a
+partial substring match. Symlinked research roots are rejected, linked or
+escaping trace directories are not enriched, and malformed or contradictory
+trace metadata is isolated without failing the inventory page.
 
 ## Raw acquisition artifacts
 
