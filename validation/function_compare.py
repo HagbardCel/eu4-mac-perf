@@ -689,16 +689,60 @@ def _admitted_provenance(normalized: dict, mode: str | None) -> bool:
             and isinstance(normalized["candidate"], dict))
 
 
-def _request_matches(request: dict, function: str, entry: str) -> bool:
+def _authentic_observed_identity(state: dict) -> str | None:
     from tools import trace
-    return request.get("rva") == entry and trace.same_function_identity(
-        request.get("function"), function, rva=entry)
+    observation = state.get("observation")
+    record = state.get("record")
+    if (not isinstance(observation, dict) or not isinstance(record, dict)
+            or record.get("mode") != "gl"
+            or observation.get("evidence_tier") != "authentic-original"):
+        return None
+    return trace.observed_function_identity(observation.get("function"))
+
+
+def _request_equivalent(first: object, second: object, entry: str) -> bool:
+    from tools import trace
+    return (trace.same_function_identity(first, second, rva=entry) and
+            trace.same_function_identity(second, first, rva=entry))
+
+
+def _pair_identity_matches(first: dict, second: dict, entry: str | None) -> bool:
+    from tools import trace
+    if entry is None or (first["request"].get("rva") != entry
+                         or second["request"].get("rva") != entry):
+        return False
+    first_observed = _authentic_observed_identity(first)
+    second_observed = _authentic_observed_identity(second)
+    if first_observed is not None and second_observed is not None:
+        return trace.same_function_identity(first_observed, second_observed, rva=entry)
+    if first_observed is not None:
+        return trace.same_function_identity(
+            first_observed, second["request"].get("function"), rva=entry)
+    if second_observed is not None:
+        return trace.same_function_identity(
+            second_observed, first["request"].get("function"), rva=entry)
+    return _request_equivalent(
+        first["request"].get("function"), second["request"].get("function"), entry)
+
+
+def _contract_identity_matches(first: dict, second: dict,
+                               function: str, entry: str) -> bool:
+    from tools import trace
+    if not _pair_identity_matches(first, second, entry):
+        return False
+    first_observed = _authentic_observed_identity(first)
+    second_observed = _authentic_observed_identity(second)
+    if first_observed is not None:
+        return trace.same_function_identity(first_observed, function, rva=entry)
+    if second_observed is not None:
+        return trace.same_function_identity(second_observed, function, rva=entry)
+    return (_request_equivalent(first["request"].get("function"), function, entry) and
+            _request_equivalent(second["request"].get("function"), function, entry))
 
 
 def _normalized_live_pair(reference: dict, candidate: dict, function: str, entry: str,
                           normalize):
-    if any(not _request_matches(state["request"], function, entry)
-           for state in (reference, candidate)):
+    if not _contract_identity_matches(reference, candidate, function, entry):
         return None, _disposition(
             [f"the observations are not of {function} at {entry}"], "unsupported", ())
     modes = (_execution_mode(reference), _execution_mode(candidate))
@@ -883,10 +927,9 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
                                  f"{document['refused']}"], "incomplete", ())
     first_request, second_request = first["request"], second["request"]
     first_rva = first_request.get("rva")
-    same_identity = (first_rva == second_request.get("rva") and
-                     trace.same_function_identity(
-                         first_request.get("function"),
-                         second_request.get("function"), rva=first_rva))
+    same_identity = (first_rva is not None
+                     and first_rva == second_request.get("rva")
+                     and _pair_identity_matches(first, second, first_rva))
     if not same_identity:
         result = _disposition(
             ["the acquisitions are not of the same function and entry"],
@@ -894,7 +937,8 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     else:
         result = None
         for function, entry, compare in LIVE_CONTRACTS:
-            if first_rva == entry and _request_matches(first_request, function, entry):
+            if (first_rva == entry and
+                    _contract_identity_matches(first, second, function, entry)):
                 result = compare(first, second)
                 break
         if result is None:

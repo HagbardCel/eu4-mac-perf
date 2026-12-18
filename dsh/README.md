@@ -428,10 +428,17 @@ contradiction. A short, qualified, mangled or demangled original spelling is
 reconciled through the exact-entry retained corpus aliases after verified
 executable, exact entry and observed-frame checks; a required unavailable or
 identity-mismatched corpus is an operational prerequisite failure, never a
-successful identity resolution or ordinary incomparability. Replacement symbols
-require exact normalized identity. Comparison and contract selection use the
-same canonical identity (`trace.same_function_identity`) rather than raw string
-equality. `search_text` queries the
+successful identity resolution or ordinary incomparability. Original admission
+and the differential's authentic scope check the independently decisive entry
+RVA before name reconciliation, so an entry mismatch never consults the corpus.
+`eu4_function_compare` preserves that operational classification for an
+authentic acquisition report (exit 1 unavailable, blocking the goal) rather
+than returning a correctable request refusal. Replacement symbols require exact
+normalized identity. Comparison admission uses the admitted authentic original
+observation identity when available and symmetric two-way request-declaration
+checks when only candidate observations exist; contract selection follows the
+same evidence. Both use the same canonical identity helpers
+(`trace.same_function_identity`) rather than raw string equality. `search_text` queries the
 FTS5 pseudocode index; `function` returns compact metadata; `decompile` returns
 pseudocode; `callers` and `callees` return individual callsite edges with
 resolution and external/ultimate-external symbols. Representative calls:

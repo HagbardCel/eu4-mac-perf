@@ -51,6 +51,16 @@ class TracePrerequisiteError(TraceError):
 IDENTITY_PREREQUISITE = "required function-identity prerequisite"
 
 
+def identity_prerequisite_problem(problems: object) -> str | None:
+    """Return the first operational identity-prerequisite problem, if any."""
+    if not isinstance(problems, (list, tuple)):
+        return None
+    for problem in problems:
+        if isinstance(problem, str) and problem.startswith(IDENTITY_PREREQUISITE):
+            return problem
+    return None
+
+
 def _memory_selector(selector: object, names: set[str]) -> dict:
     """Validate one parsed memory selector and its unique identity."""
     if not isinstance(selector, dict):
@@ -875,7 +885,7 @@ def admit_acquisition(directory: Path | str, *, selected: int | None = None) -> 
     """Admit one retained acquisition as a live observation for comparison."""
     report = acquisition_report(directory, selected=selected)
     operational = report["operational"]["problems"]
-    if any(problem.startswith(IDENTITY_PREREQUISITE) for problem in operational):
+    if identity_prerequisite_problem(operational) is not None:
         raise TracePrerequisiteError(", ".join(operational))
     problems = operational + report["scientific"]["problems"]
     if problems:
@@ -1033,14 +1043,6 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
         raise TraceError("a retained invocation is not an object")
     function = record.get("function") or {}
     candidate = candidate_binding(request)
-    expected_frame = candidate["symbol"] if candidate else request["function"]
-    observed = observed_function_identity(function)
-    if candidate is not None:
-        if not _exact_replacement_identity(observed, expected_frame):
-            raise TraceError("the observed frame is not the declared replacement symbol")
-    else:
-        if not _identity_match(observed, expected_frame, request["rva"]):
-            raise TraceError("the observed frame is not the declared original function")
     try:
         requested_entry = int(request["rva"], 16)
         observed_entry = int(function.get("entry_rva"), 16) \
@@ -1050,6 +1052,14 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     if observed_entry is None or observed_entry != requested_entry:
         raise TraceError(
             "the resolved function entry does not match the declared RVA")
+    expected_frame = candidate["symbol"] if candidate else request["function"]
+    observed = observed_function_identity(function)
+    if candidate is not None:
+        if not _exact_replacement_identity(observed, expected_frame):
+            raise TraceError("the observed frame is not the declared replacement symbol")
+    else:
+        if not _identity_match(observed, expected_frame, request["rva"]):
+            raise TraceError("the observed frame is not the declared original function")
     if candidate is not None:
         # The replacement is observed in its own module, and the retained
         # patched-entry bytes must independently resolve to that address.

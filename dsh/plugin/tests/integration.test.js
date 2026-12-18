@@ -338,6 +338,9 @@ test('non-live tools reject malformed results and separate request, operational 
   for (const [[tool, args], value, error, blocked] of [
     [calls.research, { operation: 'resolve', status: 'invalid', detail: 'bad query' }, /bad query/, 0],
     [calls.emulate, { operation: 'emulate', status: 'timeout', detail: 'late' }, /operational failure/, 1],
+    [calls.function, { status: 'unavailable',
+      detail: 'required function-identity prerequisite: corpus unavailable' },
+      /operational failure/, 1],
     [calls.emulate, { operation: 'emulate', status: 'unsupported', result: {} }, undefined, 0],
     [calls.compare, { status: 'incomplete', exact: false }, undefined, 0],
     [calls.research, { operation: 'resolve', status: 'unknown' }, /unrecognized result/, 1],

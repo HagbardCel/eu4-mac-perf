@@ -92,7 +92,10 @@ output of the current revision.
   durable checkpoint. A new function adds its typed adapter/contract and
   regression, not another serializer, parser, observer or comparator.
 - Required identity-corpus prerequisites are operational failures, not ordinary
-  scientific mismatches; scientific identity disagreements remain incomparable.
+  scientific mismatches (including the authentic-reference CLI exit 1/status
+  unavailable path); scientific identity disagreements remain incomparable. The
+  authentic scope checks the decisive entry RVA before name reconciliation so an
+  entry mismatch never consults the identity corpus.
 - Emulated-original plus candidate execution is not native/live evidence and not
   independent qualification.
 - Independent qualification compiles `validation/function_compare.py` and the

@@ -365,6 +365,18 @@ class TraceRequestTests(unittest.TestCase):
             with self.assertRaisesRegex(trace.TracePrerequisiteError, "corpus unavailable"):
                 trace._admit(alias_document, alias_request, Path("/tmp"))
 
+    def test_entry_mismatch_precedes_identity_corpus_lookup(self):
+        request, base = self.admission_fixture(function="Foo")
+        document = observation(base)
+        function = document["invocations"][0]["function"]
+        function.update(symbol_name="Other::Foo(int)", frame="Other::Foo(int)",
+                        entry_rva="0x15ec36b")
+        with mock.patch.object(trace, "_corpus_aliases",
+                               side_effect=AssertionError("corpus consulted")) as corpus:
+            with self.assertRaisesRegex(trace.TraceError, "resolved function entry"):
+                trace._admit(document, request, Path("/tmp"))
+            corpus.assert_not_called()
+
     def test_current_format_admission_and_selection(self):
         request, base = self.admission_fixture(invocation=1, count=2)
         document = observation(base)
@@ -1275,6 +1287,38 @@ class ProducerVerifierTests(unittest.TestCase):
                 with self.assertRaises(trace.TraceError) as caught:
                     trace.admit_acquisition(root)
                 self.assertNotIsInstance(caught.exception, trace.TracePrerequisiteError)
+
+    def test_comparison_uses_authentic_observation_and_symmetric_requests(self):
+        evidence = self.evidence()
+        original = produce(self, mode="gl", evidence=evidence)
+        root = Path(original["acquisition"])
+        self._rewrite_observation_function(root, "_GfxCreateDepthStencilState(int)")
+        candidate = produce(self, mode="gl-live", evidence=evidence,
+                            function="_GfxCreateDepthStencilState(int)")
+        with mock.patch.object(trace, "_corpus_aliases",
+                               side_effect=AssertionError("corpus consulted")):
+            result = compare_acquisitions(original, candidate, evidence)
+        self.assertEqual(result["disposition"], "exact", result)
+        short = "_GfxCreateDepthStencilState"
+        full = "_GfxCreateDepthStencilState(int)"
+        for reference_name, candidate_name in ((short, full), (full, short)):
+            with self.subTest(reference=reference_name, candidate=candidate_name):
+                with mock.patch("tools.research.function_names",
+                                return_value={short}):
+                    reference = produce(self, mode="gl-live", evidence=evidence,
+                                        function=reference_name)
+                    candidate = produce(self, mode="metal-live", evidence=evidence,
+                                        function=candidate_name)
+                    result = compare_acquisitions(reference, candidate, evidence)
+                self.assertEqual(result["disposition"], "incomparable", result)
+                with mock.patch("tools.research.function_names",
+                                return_value={full}):
+                    reference = produce(self, mode="gl-live", evidence=evidence,
+                                        function=reference_name)
+                    candidate = produce(self, mode="metal-live", evidence=evidence,
+                                        function=candidate_name)
+                    result = compare_acquisitions(reference, candidate, evidence)
+                self.assertEqual(result["disposition"], "exact", result)
 
     def test_comparison_prerequisite_is_operational_and_mismatch_scientific(self):
         evidence = self.evidence()

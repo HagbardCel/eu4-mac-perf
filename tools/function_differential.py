@@ -62,6 +62,10 @@ def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
                 "an authentic observation compares a whole-function invocation")
         if observation.get("status") in ("observed", "captured"):
             frame = observation.get("function") or {}
+            if (not isinstance(frame.get("entry_rva"), str)
+                    or entry != int(frame["entry_rva"], 16)):
+                raise DifferentialError(
+                    "the observation does not describe the declared entry")
             try:
                 shown = trace.observed_function_identity(frame)
             except trace.TraceError as error:
@@ -76,10 +80,6 @@ def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
             if not matched:
                 raise DifferentialError(
                     "the observed frame is not the declared original function")
-            if (not isinstance(frame.get("entry_rva"), str)
-                    or entry != int(frame["entry_rva"], 16)):
-                raise DifferentialError(
-                    "the observation does not describe the declared entry")
             if observation.get("returned") is not True:
                 raise DifferentialError(
                     "the authentic observation has no verified return boundary")
@@ -123,10 +123,14 @@ def _authentic_reference(authentic: tuple[Path, dict] | None) -> dict | None:
     if report.get("mode") != "gl":
         raise DifferentialError(
             "the observation must be an admitted original GL acquisition")
-    if report.get("operational", {}).get("ok") is not True:
-        raise DifferentialError(
-            "the observation acquisition failed operational admission: "
-            + "; ".join(report.get("operational", {}).get("problems") or ()))
+    operational = report.get("operational")
+    if not isinstance(operational, dict) or operational.get("ok") is not True:
+        problems = operational.get("problems") if isinstance(operational, dict) else ()
+        detail = ("the observation acquisition failed operational admission: "
+                  + "; ".join(str(problem) for problem in (problems or ())))
+        if trace.identity_prerequisite_problem(problems) is not None:
+            raise DifferentialUnavailable("unavailable", detail)
+        raise DifferentialError(detail)
     observation = report.get("admitted")
     if observation is None:
         raise DifferentialError(
@@ -436,6 +440,8 @@ def main(argv: list[str] | None = None) -> int:
             source = arguments.observation.expanduser().resolve()
             try:
                 report = trace.acquisition_report(source, selected=arguments.invocation)
+            except trace.TracePrerequisiteError as error:
+                raise DifferentialUnavailable("unavailable", str(error)) from None
             except trace.TraceError as error:
                 raise DifferentialError(str(error)) from None
             authentic = (source, report)
