@@ -32,6 +32,14 @@ class DifferentialError(RuntimeError):
     """The experiment or one of its executions is not comparable."""
 
 
+class DifferentialUnavailable(DifferentialError):
+    """A required original or candidate execution prerequisite is unavailable."""
+
+    def __init__(self, status: str, detail: str):
+        super().__init__(detail)
+        self.status = status
+
+
 def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
     """Resolve and verify the declared original identity and comparison scope.
 
@@ -133,9 +141,11 @@ def _emulated_original(experiment: dict, original: dict
     emulated = research.emulate(request, timeout=300)
     if emulated.get("status") != "completed":
         detail = emulated.get("detail")
-        raise DifferentialError(
-            f"the original experiment did not complete: {emulated.get('status')}"
-            + (f": {detail}" if detail else ""))
+        message = (f"the original experiment did not complete: {emulated.get('status')}"
+                   + (f": {detail}" if detail else ""))
+        if emulated.get("status") in ("unavailable", "identity_mismatch"):
+            raise DifferentialUnavailable(emulated["status"], message)
+        raise DifferentialError(message)
     result = emulated["result"]
     try:
         original["body"] = result["function"]["body"]
@@ -346,7 +356,10 @@ def evaluate(function: str, experiment: dict, host: Path,
              "detail": str(error)}, evidence, observation, emulated)
     except (experiments.ExperimentError, ValueError) as error:
         raise DifferentialError(str(error)) from None
-    observed, error = fc.run_host(host, protocol, scratch)
+    try:
+        observed, error = fc.run_host(host, protocol, scratch)
+    except fc.HostUnavailable as exc:
+        raise DifferentialUnavailable("unavailable", str(exc)) from None
     try:
         failures = fc.compare_observation(spec, observed, error)
     except fc.ObservationError as exc:
@@ -397,7 +410,11 @@ def main(argv: list[str] | None = None) -> int:
             raise DifferentialError("--invocation requires --observation")
         experiment = json.loads(arguments.experiment.read_text(encoding="utf-8"))
         destination = admit_output(arguments.out.expanduser().resolve())
-        destination.mkdir(parents=True, exist_ok=True)
+        try:
+            destination.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise DifferentialUnavailable(
+                "unavailable", f"the output destination is unavailable: {exc}") from exc
         authentic = None
         if arguments.observation is not None:
             source = arguments.observation.expanduser().resolve()
@@ -409,6 +426,10 @@ def main(argv: list[str] | None = None) -> int:
         document = evaluate(arguments.function, experiment,
                             arguments.host.expanduser().resolve(), destination,
                             authentic=authentic)
+    except DifferentialUnavailable as exc:
+        print(json.dumps({"format": FORMAT, "status": exc.status,
+                          "detail": str(exc)}, indent=2, sort_keys=True))
+        return 1
     except (OSError, ValueError, DifferentialError, research.ResearchError,
             trace.TraceError) as exc:
         print(json.dumps({"format": FORMAT, "verdict": "error",

@@ -297,16 +297,32 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Enumerate declared evidence metadata.")
-    parser.add_argument("--limit", type=int, default=DISCOVERY_LIMIT)
+        description="Enumerate declared evidence metadata or inspect one retained workload.")
+    parser.add_argument("--input", type=Path,
+                        help="inspect one workload instead of enumerating evidence")
+    parser.add_argument("--operation", type=int)
+    parser.add_argument("--resource")
+    parser.add_argument("--program")
+    parser.add_argument("--limit", type=int)
     parser.add_argument("--offset", type=int, default=0)
     arguments = parser.parse_args(argv)
     from tools import candidate as artifacts
     source = artifacts.source(str(Path(__file__).resolve().parent.parent))
     try:
-        print(json.dumps({**inventory(limit=arguments.limit,
-                                      offset=arguments.offset),
-                          "diagnostic": True, "source": source},
+        if arguments.input is None:
+            if any(value is not None for value in
+                   (arguments.operation, arguments.resource, arguments.program)):
+                raise ValueError("inspection selectors require input")
+            result = inventory(limit=DISCOVERY_LIMIT if arguments.limit is None else arguments.limit,
+                               offset=arguments.offset)
+        else:
+            from tools.workload_view import MAX_REFERENCES, inspect as inspect_workload
+            result = inspect_workload(
+                arguments.input, operation=arguments.operation,
+                resource=arguments.resource, program=arguments.program,
+                limit=MAX_REFERENCES if arguments.limit is None else arguments.limit,
+                offset=arguments.offset)
+        print(json.dumps({**result, "diagnostic": True, "source": source},
                          indent=2, sort_keys=True))
         return 0
     except (EvidenceError, OSError, ValueError) as error:

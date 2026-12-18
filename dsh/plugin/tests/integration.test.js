@@ -65,7 +65,8 @@ function toolHarness(t, options = {}) {
       const option = value => typeof value === 'function' ? value(spec) : value
       return { done: Promise.resolve({ exitCode: option(options.exitCode) ?? 0,
           signal: options.signal ?? null }),
-        collected: { stdout: { readFrom: () => ({ text: option(options.stdout) ?? '{}',
+        collected: { stdout: { readFrom: () => ({ text: option(options.stdout) ??
+            JSON.stringify({ ok: true, operational: { ok: true, settled: true, problems: [] } }),
             lossy: !!options.lossy }) },
           stderr: { readFrom: () => ({ text: options.stderr ?? '', lossy: false }) } },
         waitForExit: () => Promise.resolve(true) }
@@ -73,11 +74,12 @@ function toolHarness(t, options = {}) {
   }
   const ctx = { logger: { info() {} }, effect: fn => fn(), get: name => services[name],
     tools: { register: definition => { mounted.set(definition.name, definition); return () => {} },
+      executable: name => mounted.get(name),
       guard: fn => { guards.push(fn); return () => {} } } }
   const session = { owns: () => true, open: () => true,
     signal: () => options.sessionSignal ?? new AbortController().signal,
     failOperational: (agent, details) => { operational.push(details); return true },
-    qualificationTarget: async () => SETTLED,
+    qualificationTarget: options.qualificationTarget ?? (async () => SETTLED),
     trackLive: options.trackLive ?? (() => {}) }
   mountTools(ctx, { python: PYTHON,
     roots: { candidate: workspace, integration: INFRA, validator: VALIDATOR },
@@ -170,13 +172,14 @@ test('the composed O, G, guard and comparison dispatch uses returned acquisition
       if (option('--mode') === 'metal-live') return JSON.stringify({
         ok: true, status: 'observed',
         acquisition: path.join(routing.evidence, 'research', 'dsh-trace-metal-guard'),
-        operational: { execution_outcome: 'completed' },
+        operational: { ok: true, settled: true, problems: [], execution_outcome: 'completed' },
         scientific: { status: 'observed', metal: { boundary: '_GfxNewBoundary' } },
       })
       const candidate = option('--mode') === 'gl-live'
       return JSON.stringify({
-        acquisition: path.join(routing.evidence, 'research', candidate
+        ok: true, acquisition: path.join(routing.evidence, 'research', candidate
           ? 'dsh-trace-candidate' : 'dsh-trace-reference'),
+        operational: { ok: true, settled: true, problems: [] },
       })
     },
     exitCode: spec => spec.argv.includes('validation.function_compare') ? 1 : 0 })
@@ -249,7 +252,9 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
     files: { library: ['/approved', 'digest'] } }
   const candidateGl = { path: '/candidate/.build/x86_64/libeu4-gl-live.dylib',
     root: '/candidate/.build', workspace: '/candidate' }
-  await assert.rejects(toolHarness(t).execute('eu4_capture', { request: 'prepared' }), /configuration is absent/)
+  const missing = toolHarness(t)
+  await assert.rejects(missing.execute('eu4_capture', { request: 'prepared' }), /configuration is absent/)
+  assert.equal(missing.operational.length, 1)
   const captureRouting = toolHarness(t, { live: { capture, candidateGl } })
   await assert.rejects(captureRouting.execute('eu4_capture', { request: '/outside' }), /candidate-relative/)
   await captureRouting.execute('eu4_capture', { request: 'prepared', operator: { mode: 'gl', limit: 999 },
@@ -257,6 +262,42 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
   assert.deepEqual(captureRouting.spawned[0].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
     'acquire', path.join(captureRouting.workspace, 'prepared'),
     JSON.stringify({ ...capture, candidateGl })])
+})
+
+test('infrastructure failures block independently of scientific and request results', async t => {
+  const summary = (cases, report = '/qualification/q.json') => ({
+    candidate_commit: COMMIT, validator_commit: COMMIT, independent: true,
+    focused: false, verdict: cases.every(entry => entry.status === 'exact') ? 'pass' : 'fail',
+    cases, report,
+  })
+  for (const status of ['missing_toolchain', 'missing_evidence', 'inapplicable_environment',
+    'invalid_provenance']) {
+    const prerequisite = toolHarness(t, { exitCode: 1, stdout: JSON.stringify(summary([
+      { id: 'synthetic-gl', status, problems: ['prerequisite detail'] }])) })
+    await assert.rejects(prerequisite.execute('eu4_qualify', {}),
+      new RegExp(`qualification prerequisite failed: report=/qualification/q.json; case=synthetic-gl; status=${status}; reason=prerequisite detail`))
+    assert.equal(prerequisite.operational.length, 1)
+  }
+  const scientific = toolHarness(t, { exitCode: 1, stdout: JSON.stringify(summary([
+    { id: 'synthetic-gl', status: 'different', problems: ['pixel differs'] },
+    { id: 'sprite', status: 'unsupported', problems: ['unimplemented'] }])) })
+  const value = await scientific.execute('eu4_qualify', {})
+  assert.equal(value.verdict, 'fail')
+  assert.equal(scientific.operational.length, 0)
+
+  const dirty = toolHarness(t, { qualificationTarget: async () => {
+    throw new Error('qualification requires a clean candidate worktree')
+  } })
+  await assert.rejects(dirty.execute('eu4_qualify', {}), /clean candidate worktree/)
+  assert.equal(dirty.operational.length, 0)
+  const unavailable = toolHarness(t)
+  fs.rmSync(unavailable.evidence, { recursive: true, force: true })
+  fs.writeFileSync(unavailable.evidence, 'blocked')
+  await assert.rejects(unavailable.execute('eu4_qualify', {}), /output root is unavailable/)
+  assert.equal(unavailable.operational.length, 1)
+  const argument = toolHarness(t)
+  await assert.rejects(argument.execute('eu4_research', { operation: 'resolve' }), /required|non-empty/)
+  assert.equal(argument.operational.length, 0)
 })
 
 test('scientific tools route to their execution roots with confinement', async t => {
@@ -309,11 +350,11 @@ test('scientific tools route to their execution roots with confinement', async t
   for (const [input, module, expected] of [
     [{}, 'tools.evidence', []],
     [{ limit: 5, offset: 5 }, 'tools.evidence', ['--limit', '5', '--offset', '5']],
-    [{ input: 'in', limit: 2, offset: 3 }, 'tools.workload_view',
+    [{ input: 'in', limit: 2, offset: 3 }, 'tools.evidence',
       ['--input', p('in'), '--limit', '2', '--offset', '3']],
-    [{ input: 'in', operation: 5 }, 'tools.workload_view',
+    [{ input: 'in', operation: 5 }, 'tools.evidence',
       ['--input', p('in'), '--operation', '5']],
-    [{ input: 'evidence:workload', resource: 'r' }, 'tools.workload_view',
+    [{ input: 'evidence:workload', resource: 'r' }, 'tools.evidence',
       ['--input', path.join(routing.evidence, 'research', 'workload'), '--resource', 'r']]]) {
     await routing.execute('eu4_inspect', input)
     const spawn = routing.spawned.at(-1)
@@ -464,10 +505,6 @@ test('scientific results survive disagreement but not malformed execution', { ti
     assert.deepEqual(await harness.execute('eu4_compare', COMPARE), value)
     assert.equal(harness.operational.length, 0)
   }
-  const inventory = toolHarness(t)
-  assert.match(inventory.guards.find(fn => fn.eu4ToolGuard)(
-    { name: 'eu4_missing', arguments: {}, agent: {} }) ?? '', /unavailable/)
-  assert.equal(inventory.operational.length, 1)
 })
 
 function git(cwd, ...args) {
@@ -502,7 +539,7 @@ function flowFor(h, agent = agentFor(h.workspace, h.cancel)) {
 }
 
 const changeGoal = (h, agent, operation, ref) => h.handlers.get('goal/changed')({ agent, change: { operation, ref } })
-const sessionGuard = h => h.guards.find(fn => !fn.eu4ToolGuard)
+const sessionGuard = h => h.guards[0]
 const wrapupMessage = kind => ({ role: 'user', source: { kind: 'tool-goal', form: 'notice',
   summary: 'complete: test' }, content: [{ type: 'text', text: `<${kind}>\nObjective: "test"\n` }] })
 
@@ -563,6 +600,7 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
   const ctx = { logger: { info() {}, error() {} }, effect: fn => { disposers.push(fn()) },
     get: name => services[name],
     tools: { register: definition => { mounted.set(definition.name, definition); return () => {} },
+      executable: name => mounted.get(name),
       guard: fn => { guards.push(fn); return () => {} } },
     goals: { disarm: () => { disarmed += 1 }, get: () => currentGoal,
       block: (agent, ref, reason) => {
@@ -591,6 +629,42 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
     finishWriters: () => waits.forEach(finish => finish()) }
 }
 
+test('the owner guard checks registration order, availability and job tools', async t => {
+  const h = sessionHarness(t, { goal: { id: 'goal-1', revision: 1, phase: 'active' } })
+  assert.equal(h.guards.length, 1, 'the session guard is the one authoritative admission guard')
+  const flow = flowFor(h)
+  assert.equal((await flow.admit(1)).kind, 'enter')
+  const guard = sessionGuard(h)
+  assert.equal(guard({ agent: flow.agent, name: 'eu4_replay', arguments: {} }), undefined)
+  assert.equal(guard({ agent: flow.agent, name: 'bash', arguments: { run_in_background: true } }), undefined)
+  for (const name of ['job_output', 'job_kill', 'job_list'])
+    assert.equal(guard({ agent: flow.agent, name, arguments: {} }), undefined)
+  assert.match(guard({ agent: flow.agent, name: 'read', arguments: { run_in_background: true } }), /background/)
+  const other = agentFor(h.workspace, () => {}, 'other')
+  assert.match(guard({ agent: other, name: 'eu4_research', arguments: {} }), /closed admission/)
+  assert.equal(h.blocked().length, 0)
+  h.jobs.push({ id: 'job-1' })
+  write(h.workspace, 'renderer/job.c', 'int job;')
+  flow.end(1)
+  await h.handlers.get('session/flush')(flow.agent.session)
+  assert.equal(h.jobs[0].killed, true)
+  const closed = sessionHarness(t)
+  assert.match(sessionGuard(closed)({ agent: agentFor(closed.workspace), name: 'eu4_research', arguments: {} }),
+    /closed admission/)
+
+  for (const [name, hide] of [['eu4_unknown', () => {}],
+    ['eu4_research', h => h.mounted.delete('eu4_research')]]) {
+    const h = sessionHarness(t, { goal: { id: 'goal-2', revision: 1, phase: 'active' } })
+    const flow = flowFor(h)
+    assert.equal((await flow.admit(1)).kind, 'enter')
+    hide(h)
+    assert.match(sessionGuard(h)({ agent: flow.agent, name, arguments: {} }), /unavailable/)
+    assert.equal(h.blocked().length, 1)
+    assert.equal(h.blocked()[0].reason.code, 'operational-error')
+    assert.equal((await flow.admit(2)).kind, 'reject')
+  }
+})
+
 test('live acquisition settlement is joined before checkpointing', { timeout: 15_000 }, async t => {
   const live = () => ({ capture: captureFixture() })
   const stream = text => ({ readFrom: () => ({ text, lossy: false }) })
@@ -618,25 +692,59 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
   for (const failure of [
     { ok: false, status: 'failed', operational: { ok: true, settled: true },
       scientific: { status: 'incomplete' } },
-    { ok: false, status: 'failed', operational: { ok: false, settled: true },
-      request_error: true, scientific: { status: 'unestablished',
-        problems: ['pre-launch validation refused'] } },
+    { ok: false, status: 'failed', operational: { ok: false, settled: true,
+      process_outcome: 'not_started' }, request_error: true,
+      scientific: { status: 'unestablished', problems: ['pre-launch validation refused'] } },
+    { ok: false, status: 'failed', operational: { ok: false, settled: true,
+      problems: ['settings_missing: no settings.txt'] } },
   ]) {
     const settledFailure = await opened({ worker: result(failure) })
-    const failureResult = await capture(settledFailure.h, settledFailure)
-    assert.deepEqual(failureResult.operational, failure.operational)
+    const pending = capture(settledFailure.h, settledFailure)
+    if (failure.operational.ok === false && failure.request_error !== true) {
+      await assert.rejects(pending, /operational failure/)
+      await tick()
+      assert.equal(settledFailure.h.blocked().length, 1)
+      assert.equal(settledFailure.h.blocked()[0].reason.code, 'operational-error')
+    } else {
+      const failureResult = await pending
+      assert.deepEqual(failureResult.operational, failure.operational)
+      assert.equal(settledFailure.h.blocked().length, 0)
+    }
     settledFailure.end(1)
     await settledFailure.h.handlers.get('session/flush')(settledFailure.agent.session)
     assert.notEqual(git(settledFailure.h.workspace, 'rev-parse', 'HEAD'),
       settledFailure.h.head)
+    assert.equal(git(settledFailure.h.workspace, 'rev-parse', 'HEAD^'), settledFailure.h.head)
     assert.equal(git(settledFailure.h.workspace, 'status', '--porcelain'), '')
+    if (failure.operational.ok === false && failure.request_error !== true) {
+      const launch = JSON.parse(fs.readFileSync(settledFailure.h.recordPath, 'utf8'))
+      assert.equal(launch.operational.checkpoint, settledFailure.h.head)
+      assert.equal(launch.settled, git(settledFailure.h.workspace, 'rev-parse', 'HEAD'))
+      assert.equal(launch.operational.session, 'fixture')
+      assert.match(launch.operational.message, /durable checkpoint at failure=/)
+      assert.doesNotMatch(launch.operational.message, /execution frontier unchanged/)
+    }
   }
+  const guard = await opened({ worker: result({ ok: false, status: 'unsupported',
+    operational: { ok: true, settled: true, problems: [] },
+    scientific: { status: 'unsupported', problems: [], diagnostics: [] } }) })
+  const guarded = await capture(guard.h, guard)
+  assert.equal(guarded.scientific.status, 'unsupported')
+  assert.equal(guard.h.blocked().length, 0)
+  guard.end(1)
+  await guard.h.handlers.get('session/flush')(guard.agent.session)
+  assert.equal((await guard.admit(2)).kind, 'enter')
 
   for (const [name, value, outcome] of [
-    ['restoration failed', { ok: false, operational: { ok: false, settled: false } }],
+    ['restoration failed', { ok: false, acquisition: '/research/dsh-capture-recovery',
+      operational: { ok: false, settled: false } }],
     ['termination uncertain', { ok: false, operational: { ok: false, settled: false,
       problems: ['the original execution did not establish termination'] } }],
     ['missing settlement evidence', { ok: false, operational: { ok: false } }],
+    ['empty result object', {}],
+    ['contradictory request flag', { ok: false, request_error: true,
+      operational: { ok: false, settled: false, process_outcome: 'not_started' } }],
+    ['live exit 2 refusal', '', { exitCode: 2, signal: null }],
     ['interrupted without result', '', { exitCode: null, signal: 'SIGTERM' }],
   ]) {
     await t.test(name, async () => {
@@ -647,7 +755,7 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
       assert.equal((await admit(2)).kind, 'reject')
       assert.equal(h.disarmed(), 1)
       assert.equal(h.blocked()[0].reason.code, 'operational-error')
-      assert.match(h.blocked()[0].reason.message, /settings_missing|termination|settlement|produced no result|operational result/)
+      assert.match(h.blocked()[0].reason.message, /settings_missing|termination|settlement|produced no result|operational result|explicit settlement|pre-launch|malformed operational/)
       end(1)
       await assert.rejects(h.sessions.flush(agent.session),
         /live acquisition settlement|interrupted/)
@@ -657,7 +765,11 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
       const launch = JSON.parse(fs.readFileSync(h.recordPath, 'utf8'))
       assert.equal(launch.disposition, 'operational-error')
       assert.equal(launch.operational.checkpoint, h.head)
+      assert.equal(launch.operational.session, 'fixture')
       assert.match(launch.operational.message, /launch record=.*launch-.*\.json/)
+      assert.match(launch.operational.message, /session=fixture; durable checkpoint at failure=/)
+      assert.doesNotMatch(launch.operational.message, /execution frontier unchanged/)
+      if (value.acquisition) assert.equal(launch.operational.acquisition, value.acquisition)
       assert.match(launch.operational.message, /session trace=.*sessions/)
     })
   }
@@ -709,7 +821,7 @@ test('one changed round settles, checkpoints, admits and exposes the settled tar
   assert.equal(sessionGuard(h)({ agent, name: 'bash', arguments: { run_in_background: true } }), undefined)
   assert.match(sessionGuard(h)({ agent, name: 'read', arguments: { run_in_background: true } }), /background/)
   for (const name of ['eu4_replay', 'eu4_capture', 'eu4_live_compare']) assert.equal(sessionGuard(h)({ agent, name, arguments: {} }), undefined)
-  assert.match(sessionGuard(h)({ agent, name: 'eu4_unbound', arguments: {} }) ?? '', /confined foreground/)
+  for (const name of ['job_list', 'job_output', 'job_kill']) assert.equal(sessionGuard(h)({ agent, name, arguments: {} }), undefined)
   const baseline = git(h.workspace, 'rev-parse', 'HEAD')
   h.runtime.spawn({})
   h.jobs.push({ id: 'active' })

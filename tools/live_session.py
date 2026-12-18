@@ -371,16 +371,23 @@ def _scan_graphics(text: str) -> tuple[list[str], dict[str, tuple[int, int, int,
     pending = None
 
     def check_block(key):
-        if tuple(stack) != _BLOCKS.get(key, ()):
+        scope = _BLOCKS.get(key)
+        if scope is None or tuple(stack) != scope:
             return
         blocks[key] += 1
         if blocks[key] > 1:
             raise SessionError(f"settings_malformed: duplicate {key} block")
 
-    def pop_braces(count):
-        if count > len(stack):
-            raise SessionError("settings_malformed: unbalanced closing brace")
-        del stack[-count:]
+    def apply_braces(key, value):
+        first = True
+        for character in value:
+            if character == "{":
+                stack.append(key if first else "")
+                first = False
+            elif character == "}":
+                if not stack:
+                    raise SessionError("settings_malformed: unbalanced closing brace")
+                stack.pop()
 
     for index, line in enumerate(lines):
         content = line.partition("#")[0].strip()
@@ -389,29 +396,36 @@ def _scan_graphics(text: str) -> tuple[list[str], dict[str, tuple[int, int, int,
         if pending is not None:
             if content != "{":
                 raise SessionError("settings_malformed: incomplete block opening")
+            if pending == "graphics" and stack or pending == "size" and \
+                    "graphics" in stack and tuple(stack) != _BLOCKS[pending]:
+                raise SessionError(f"settings_malformed: improperly nested {pending}")
             check_block(pending)
             stack.append(pending)
             pending = None
             continue
         if content.startswith("}"):
-            if content.strip("}") != "":
+            if content.replace("}", "").strip():
                 raise SessionError("settings_malformed: trailing closing-brace content")
-            pop_braces(len(content))
+            count = content.count("}")
+            if count > len(stack):
+                raise SessionError("settings_malformed: unbalanced closing brace")
+            del stack[-count:]
             continue
         match = re.match(r"^([A-Za-z0-9_]+)\s*=\s*(.*)$", content)
         if match is None:
             if "graphics" in stack:
                 raise SessionError("settings_malformed: unrecognised line")
-            opens, closes = content.count("{"), content.count("}")
-            if opens < closes:
-                pop_braces(closes - opens)
-            elif opens > closes:
-                stack.extend([""] * (opens - closes))
+            apply_braces("", content)
             continue
         key, raw = match.group(1).casefold(), match.group(2)
         value = raw.strip()
         start = line.index(content) + match.start(2) + len(raw) - len(raw.lstrip())
+        if re.search(r"(?:^|\s)[A-Za-z0-9_]+\s*=", value):
+            raise SessionError("settings_malformed: multiple assignments on one line")
         scope = _BLOCKS.get(key)
+        if (key == "graphics" and stack) or (key == "size" and
+                "graphics" in stack and tuple(stack) != scope):
+            raise SessionError(f"settings_malformed: improperly nested {key}")
         if scope is not None and tuple(stack) == scope:
             if value == "":
                 pending = key
@@ -433,23 +447,14 @@ def _scan_graphics(text: str) -> tuple[list[str], dict[str, tuple[int, int, int,
                     raise SessionError(f"settings_malformed: invalid {name} field")
                 fields[name] = (index, start, start + len(value), value)
                 continue
-            if name in ("fullScreen", "borderless") and "graphics" in stack:
+            if tuple(stack) in (("graphics",), ("graphics", "size")):
                 raise SessionError(f"settings_malformed: improperly nested {name}")
         if value == "":
             pending = key
             continue
-        if value == "{":
-            stack.append(key)
-            continue
         if value == "{}":
             continue
-        opens, closes = value.count("{"), value.count("}")
-        if opens == closes:
-            continue
-        if opens > closes:
-            stack.extend([key] * (opens - closes))
-        else:
-            pop_braces(closes - opens)
+        apply_braces(key, value)
     if pending is not None or stack:
         raise SessionError("settings_malformed: unbalanced graphics block")
     missing = [name for name, _, _ in _CONTROLLED.values() if name not in fields]
@@ -474,16 +479,27 @@ def _replace_graphics_fields(lines: list[str],
     return "".join(output)
 
 
-def require_settings(path: Path | str | None = None) -> Path:
-    """The configured executable's user-data settings prerequisite."""
-    path = Path(path) if path is not None else original_process.DEFAULT_SETTINGS
+def _read_settings(path: Path) -> tuple[bytes, list[str], dict[str, tuple[int, int, int, str]]]:
+    """Read and scan the one configured settings file, naming it in every refusal."""
     if not path.is_file():
         raise SessionError(
             f"settings_missing: no settings.txt under {path.parent} (expected {path})")
     try:
-        _scan_graphics(path.read_bytes().decode("utf-8", errors="surrogateescape"))
-    except (OSError, UnicodeError) as error:
-        raise SessionError(f"settings_unreadable: {error}") from error
+        original = path.read_bytes()
+    except OSError as error:
+        raise SessionError(f"settings_unreadable: {path}: {error}") from error
+    try:
+        lines, fields = _scan_graphics(
+            original.decode("utf-8", errors="surrogateescape"))
+    except SessionError as error:
+        raise SessionError(f"{error}: {path}") from error
+    return original, lines, fields
+
+
+def require_settings(path: Path | str | None = None) -> Path:
+    """The configured executable's user-data settings prerequisite."""
+    path = Path(path) if path is not None else original_process.DEFAULT_SETTINGS
+    _read_settings(path)
     return path
 
 
@@ -491,10 +507,7 @@ def prepare_windowed_settings(user_data: Path | str, *, run_dir: Path | str,
                               state: dict | None = None) -> dict:
     """Scan, back up and apply the windowed controls without a second parse."""
     path = Path(user_data) / "settings.txt"
-    if not path.is_file():
-        raise SessionError(f"settings_missing: no settings.txt under {path.parent} (expected {path})")
-    original = path.read_bytes()
-    lines, fields = _scan_graphics(original.decode("utf-8", errors="surrogateescape"))
+    original, lines, fields = _read_settings(path)
     original_values = _controlled(fields)
     wanted = _controlled()
     changed = original_values != wanted
@@ -527,8 +540,8 @@ def prepare_windowed_settings(user_data: Path | str, *, run_dir: Path | str,
     return record
 
 
-def restore_settings(record: dict) -> dict:
-    """Restore the controlled settings once, parsing only a modified current file."""
+def restore_settings(record: dict, *, game_normalized: bool = False) -> dict:
+    """Restore controlled values; borderless tolerance only after verified termination."""
     path, backup = Path(record["path"]), Path(record["backup"])
     if not backup.is_file():
         raise SessionError(f"settings_backup_missing: cannot restore {path}")
@@ -572,7 +585,7 @@ def restore_settings(record: dict) -> dict:
                          sha256=sha256_bytes(current))
         wanted = _controlled()
         if any(values.get(name) != wanted[name]
-               for name in wanted if name != "borderless"):
+               for name in wanted if name != "borderless" or not game_normalized):
             return conflict()
         expected = _replace_graphics_fields(
             lines, fields, original_values).encode("utf-8", errors="surrogateescape")
@@ -669,16 +682,17 @@ def settings(session: dict, *, cancelled=lambda: False,
             launch_state = session.get("launch_state", "uncertain")
             conflict = record.get("conflict") if isinstance(record.get("conflict"), dict) else {}
             primary = {"restored": False, "reason": "termination unestablished"}
-            if launch_state == "not_started" and not record.get("written"):
+            if launch_state == "not_started" and conflict.get("primary"):
+                primary = {"restored": False, "conflict": True,
+                           "reason": "settings_changed_before_launch"}
+            elif launch_state == "not_started" and not record.get("written"):
                 primary = {"restored": True, "reason": "not_started"}
             elif launch_state in ("terminated", "not_started"):
                 try:
-                    primary = restore_settings(record)
+                    primary = restore_settings(
+                        record, game_normalized=launch_state == "terminated")
                 except (OSError, SessionError) as error:
                     primary = {"restored": False, "error": str(error)}
-            if launch_state == "not_started" and conflict.get("primary"):
-                primary = {**primary, "restored": False, "conflict": True,
-                           "reason": "settings_changed_before_launch"}
             primary.update(path=record["path"], backup=record["backup"])
             restored = bool(primary.get("restored") is True and not conflict)
             (destination / "display-restoration.json").write_text(json.dumps(

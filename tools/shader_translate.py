@@ -22,6 +22,7 @@ executable description and every input and output identity.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -30,9 +31,9 @@ import struct
 import subprocess
 from typing import NamedTuple
 
-try:
+if importlib.util.find_spec("tools.candidate") is not None:
     from tools import candidate as artifacts
-except ImportError:
+else:
     artifacts = None
 from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
                             sha256_file, workload_resource)
@@ -840,9 +841,9 @@ def _run(arguments: list[str], label: str) -> str:
         completed = subprocess.run(
             [str(argument) for argument in arguments],
             capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired as expired:
-        raise TranslationError(
-            f"{label} exceeded {TIMEOUT_SECONDS:g} seconds") from expired
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise TranslatorUnavailable(
+            f"{label} could not be invoked: {error}") from error
     if completed.returncode != 0:
         diagnostics = (completed.stderr or completed.stdout).strip()
         raise TranslationError(f"{label} failed: {diagnostics[-2000:]}")

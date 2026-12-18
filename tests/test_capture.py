@@ -10,6 +10,7 @@ execution path; no second rendering host exists.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -1004,13 +1005,31 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertTrue(refused["operational"]["settled"])
         self.assertIn("does not match the submitted", " ".join(all_problems(refused)))
         fixture = self.fixture(gl_live=True)
-        with mock.patch.object(artifacts, "retained_root",
-                               side_effect=artifacts.Refused("retained root refused")), \
-                self.patched(fixture):
-            refused = capture._acquire(fixture.request_dir, fixture.operator)
-            self.assertFalse(refused["ok"])
-            self.assertTrue(refused["operational"]["settled"])
-            self.assertIn("retained root refused", " ".join(all_problems(refused)))
+        for error, fragment in (
+                (artifacts.Refused("retained root refused"), "retained root refused"),
+                (PermissionError("retained root denied"), "retained root denied")):
+            with mock.patch.object(artifacts, "retained_root", side_effect=error), \
+                    self.patched(fixture):
+                refused = capture._acquire(fixture.request_dir, fixture.operator)
+            self.assertEqual((refused["ok"], refused["operational"]["settled"],
+                              refused.get("request_error")), (False, True, None))
+            self.assertIn(fragment, " ".join(all_problems(refused)))
+        for content in (None, "{", "[]"):
+            directory = support.scratch(self)
+            if content is not None:
+                (directory / "request.json").write_text(content)
+            with self.patched(fixture):
+                result = capture._acquire(directory, fixture.operator)
+            self.assertEqual((result["ok"], result["request_error"],
+                              result["operational"]["settled"], result["acquisition"]),
+                             (False, True, True, None))
+        fixture = self.fixture(gl_live=True)
+        fixture.observer.unlink()
+        with self.patched(fixture):
+            result = capture._acquire(fixture.request_dir, fixture.operator)
+        self.assertEqual((result["ok"], result["operational"]["settled"],
+                          result.get("request_error")), (False, True, None))
+        self.assertIn("approved file identity", " ".join(result["operational"]["problems"]))
         request = json.loads((fixture.request_dir / "request.json").read_text())
         with mock.patch.object(capture, "_verify",
                                return_value=({"ok": True}, request, b"")), \
@@ -1246,6 +1265,27 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                       " ".join(result["operational"]["problems"]))
         self.assertNotEqual(observed["primary"], support.SETTINGS_ORIGINAL)
         self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
+
+    def test_post_launch_verification_failure_is_unsettled_structured(self):
+        fixture, seen = self.fixture(gl_live=True), {}
+
+        def runner(_launch, raw, **_kwargs):
+            seen["raw"] = Path(raw)
+            (seen["raw"] / "request.json").write_text("{not-json")
+            return {}
+
+        with self.patched(fixture, runner=runner), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            code = capture.main(
+                ["acquire", str(fixture.request_dir), json.dumps(fixture.operator)])
+        result = json.loads(output.getvalue())
+        self.assertEqual((code, result["ok"], result["operational"]["settled"],
+                          result["acquisition"]), (1, False, False, str(seen["raw"])))
+        self.assertNotEqual(result.get("request_error"), True)
+        restoration = json.loads(
+            (seen["raw"] / "display-restoration.json").read_text())
+        self.assertFalse(restoration["restored"])
+        self.assertTrue((seen["raw"].parent / "display/settings.txt.original").is_file())
 
     def test_gl_live_capture_activation_and_failed_verification(self):
         for gl_live in (True, False):

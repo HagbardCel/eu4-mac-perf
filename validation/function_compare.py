@@ -53,6 +53,10 @@ class ObservationError(RuntimeError):
     """The host observation itself is malformed, so there is no result to compare."""
 
 
+class HostUnavailable(RuntimeError):
+    """The required function host could not be invoked."""
+
+
 def hexint(value: str | int) -> int:
     return int(value, 16) if isinstance(value, str) else int(value)
 
@@ -319,7 +323,7 @@ def run_host(host: Path, stdin_text: str, workdir: Path,
         else:
             process = runner(command, workdir, stdin_text=protocol)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return None, f"host invocation failed: {exc}"
+        raise HostUnavailable(f"host invocation failed: {exc}") from exc
     if process.returncode != 0:
         return None, f"host exited {process.returncode}: {process.stderr.strip()}"
     try:
@@ -447,9 +451,12 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
     with tempfile.TemporaryDirectory(prefix="constant-buffer-") as temporary:
         workdir = Path(temporary)
         for scenario in corpus["scenarios"]:
-            observed, error = run_host(
-                Path(host), protocol_text(scenario_protocol(scenario, context)),
-                workdir, runner=runner)
+            try:
+                observed, error = run_host(
+                    Path(host), protocol_text(scenario_protocol(scenario, context)),
+                    workdir, runner=runner)
+            except HostUnavailable as exc:
+                observed, error = None, str(exc)
             if error is not None:
                 case_failures, kind = [f"{scenario['id']}: {error}"], "execution_error"
             else:

@@ -18,16 +18,63 @@ const OPERATIONS = ['resolve', 'search_text', 'function', 'decompile', 'callers'
 class RequestRefusal extends Error {}
 class OperationalFailure extends Error {}
 
-const resultFailure = value => {
-  if (!value || typeof value !== 'object' || value.request_error === true) return null
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const describeError = error => error instanceof Error ? error.message : String(error)
+const problems = operational => Array.isArray(operational.problems)
+  ? operational.problems.map(String).filter(Boolean).join('; ') : ''
+
+function operationalResult(failure, settlement = null, value = null) {
+  return { kind: 'operational', failure, settlement,
+    acquisition: value?.acquisition ?? null, report: value?.report ?? null }
+}
+
+function classifyLive(value) {
+  if (!isRecord(value) || !isRecord(value.operational))
+    return operationalResult('live acquisition returned no explicit settlement')
   const operational = value.operational
-  if (operational && (operational.ok === false || operational.settled === false)) {
-    const failure = [...(operational.problems ?? []), ...(operational.settled === false
-      ? ['live acquisition settlement was not established'] : [])].join('; ')
-      || 'operational result was not admitted'
-    return { failure, settlement: operational }
+  if (typeof operational.ok !== 'boolean' || typeof operational.settled !== 'boolean'
+      || (operational.problems !== undefined && !Array.isArray(operational.problems))
+      || (value.request_error !== undefined && typeof value.request_error !== 'boolean'))
+    return operationalResult('live acquisition returned malformed operational fields')
+  const acquisition = value.acquisition ?? null
+  if (value.request_error === true) {
+    const notStarted = operational.process_outcome === 'not_started'
+      || operational.execution_outcome === 'not_started'
+    return operational.ok === false && operational.settled === true && notStarted && acquisition === null
+      ? { kind: 'request', acquisition, report: value.report ?? null }
+      : operationalResult('live request refusal did not establish a settled pre-launch state')
   }
-  return ['unavailable', 'identity_mismatch'].includes(value.status) ? { failure: value.detail || `status ${value.status}`, settlement: null } : null
+  if (operational.settled !== true)
+    return operationalResult([problems(operational), 'live acquisition settlement was not established']
+      .filter(Boolean).join('; '), operational, value)
+  return operational.ok === true ? { kind: 'ok', acquisition, report: value.report ?? null }
+    : operationalResult(problems(operational) || 'operational result was not admitted', operational, value)
+}
+
+function classifyStatic(value) {
+  if (value.operational && (value.operational.ok === false || value.operational.settled === false))
+    return operationalResult(problems(value.operational) || 'operational result was not admitted',
+      value.operational, value)
+  if (['unavailable', 'identity_mismatch'].includes(value.status))
+    return operationalResult(value.detail || `status ${value.status}`)
+  const prerequisite = Array.isArray(value.cases) && value.cases.find(entry => isRecord(entry) &&
+    ['missing_toolchain', 'missing_evidence', 'inapplicable_environment', 'invalid_provenance']
+      .includes(entry.status))
+  if (prerequisite)
+    return operationalResult(`qualification prerequisite failed: report=${value.report ?? 'unknown'}; `
+      + `case=${prerequisite.id}; status=${prerequisite.status}; reason=${
+        Array.isArray(prerequisite.problems) ? prerequisite.problems.map(String).join('; ') : ''}`,
+    null, value)
+  return value.request_error === true ? { kind: 'request' } : { kind: 'ok' }
+}
+
+function classify(definition, result) {
+  if (!result.failure) return definition.live ? classifyLive(result.value) : classifyStatic(result.value)
+  const detail = describeError(result.failure)
+  if (definition.live) return operationalResult(result.failure instanceof RequestRefusal
+    ? `live acquisition settlement was not established: ${detail}` : detail)
+  return result.failure instanceof RequestRefusal
+    ? { kind: 'request', message: detail } : operationalResult(detail)
 }
 
 const required = (value, name) => {
@@ -120,7 +167,7 @@ function strings(value, name) {
   return items
 }
 
-const DEFINITIONS = [
+export const DEFINITIONS = [
   {
     name: 'eu4_research',
     description: 'Static research over retained Ghidra pseudocode: resolve (symbol or 0x RVA), search_text, '
@@ -260,7 +307,7 @@ const DEFINITIONS = [
     root: config => config.roots.integration,
     privileged: true,
     argv: (args, config) => {
-      if (!config.live?.capture) throw new Error('the operator-bound rendering capture configuration is absent')
+      if (!config.live?.capture) throw new OperationalFailure('the operator-bound rendering capture configuration is absent')
       const operator = { ...config.live.capture }
       if (config.live.candidateGl) operator.candidateGl = config.live.candidateGl
       return ['acquire', candidate(args.request, 'request', config), JSON.stringify(operator)]
@@ -270,7 +317,7 @@ const DEFINITIONS = [
     name: 'eu4_trace',
     live: true,
     description: 'Acquire one function observation in the operator-authorized session: mode gl|gl-live|metal-live; '
-      + 'function and 0x function-entry rva; registers, memory selectors name[@exit]=source:offset:size[:indirect], invocation, count; gl-live/metal-live need replacement.',
+      + 'function and 0x function-entry rva; registers and memory selectors name[@exit]=source:offset:size[:indirect] (both phases unless @exit), invocation, count; gl-live/metal-live need replacement.',
     parameters: {
       function: { type: 'string', required: true },
       rva: { type: 'string', required: true },
@@ -288,7 +335,7 @@ const DEFINITIONS = [
     privileged: true,
     argv: (args, config) => {
       const live = config.live
-      if (!live?.capture) throw new Error('the operator-bound live launch envelope is absent')
+      if (!live?.capture) throw new OperationalFailure('the operator-bound live launch envelope is absent')
       // The trace envelope is constructed explicitly: a rendering candidate
       // binding inherited from the capture configuration never selects the
       // library this observation executes.
@@ -298,7 +345,7 @@ const DEFINITIONS = [
         : args.mode === 'metal-live' ? ['metal', live.capture.candidate] : undefined
       if (mode) {
         if (!mode[1]) {
-          throw new Error(args.mode === 'gl-live'
+          throw new OperationalFailure(args.mode === 'gl-live'
             ? 'no operator-authorized reconstructed-GL candidate is bound'
             : 'no operator-authorized Metal candidate is bound')
         }
@@ -333,7 +380,7 @@ const DEFINITIONS = [
   {
     name: 'eu4_inspect',
     description: 'Inspect a retained workload, operation, resource or program from declared metadata; no input '
-      + 'enumerates evidence (limit/offset); input is candidate-relative or evidence:<path> under research.',
+      + 'enumerates evidence (limit/offset); input is candidate-relative or evidence:<path>, with diagnostic/source provenance.',
     parameters: {
       input: { type: 'string' },
       operation: { type: 'integer' },
@@ -342,7 +389,7 @@ const DEFINITIONS = [
       limit: { type: 'integer' },
       offset: { type: 'integer' },
     },
-    module: args => args.input === undefined ? 'tools.evidence' : 'tools.workload_view',
+    module: 'tools.evidence',
     argv: (args, config) => {
       if (args.input === undefined) {
         if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined)
@@ -372,15 +419,21 @@ const DEFINITIONS = [
   {
     name: 'eu4_qualify',
     description: 'Submit the last settled clean candidate checkpoint to the approved independent validator '
-      + '(launcher-bound identities; optional case id); returns verdict, case statuses and report path.',
+      + '(launcher-bound identities; optional case id); returns verdict, case statuses and report path; prerequisite cases terminate, scientific differences do not.',
     parameters: { case: { type: 'string' } },
     module: 'validation.qualify',
     root: config => config.roots.validator,
     privileged: true,
     argv: async (args, config) => {
-      const out = freshOutput(config)
-      const argv = ['--candidate', config.roots.candidate,
-        '--commit', await config.session.qualificationTarget(),
+      let out
+      try { out = freshOutput(config) } catch (error) {
+        throw new OperationalFailure(`qualification output root is unavailable: ${describeError(error)}`)
+      }
+      let commit
+      try { commit = await config.session.qualificationTarget() } catch (error) {
+        throw new RequestRefusal(describeError(error))
+      }
+      const argv = ['--candidate', config.roots.candidate, '--commit', commit,
         '--validator-commit', config.validatorCommit, '--out', out, '--json-summary']
       return optional(argv, '--case', args.case === undefined ? undefined : required(args.case, 'case'))
     },
@@ -401,9 +454,7 @@ function environment(definition, config) {
 }
 
 export function mountTools(ctx, config) {
-  const mounted = new Set()
   for (const definition of DEFINITIONS) {
-    mounted.add(definition.name)
     ctx.effect(() => ctx.tools.register({
       name: definition.name, description: definition.description,
       parameters: definition.parameters,
@@ -412,15 +463,6 @@ export function mountTools(ctx, config) {
       execute: (args, exec) => invoke(ctx, config, definition, args ?? {}, exec),
     }))
   }
-  const inventoryGuard = exec => {
-    if (typeof exec.name !== 'string' || !exec.name.startsWith('eu4_') || mounted.has(exec.name)
-        || !config.session.owns(exec.agent)) return undefined
-    config.session.failOperational(exec.agent, { tool: exec.name, request: exec.arguments ?? {},
-      failure: 'the required scientific tool is not registered in this session' })
-    return `the required scientific tool ${exec.name} is unavailable`
-  }
-  inventoryGuard.eu4ToolGuard = true
-  ctx.effect(() => ctx.tools.guard(inventoryGuard))
   ctx.logger.info(`Mounted ${DEFINITIONS.length} EU4 scientific tools with ${config.python}`)
 }
 
@@ -455,21 +497,30 @@ async function invoke(ctx, config, definition, args, exec) {
   if (!session.open()) throw new Error('the bounded scientific session has closed admission')
   const signal = session.signal(exec.signal)
   signal.throwIfAborted()
-  const argv = await definition.argv(args, config)
+  let terminated = false
+  const fail = (failure, settlement = null, details = {}) => {
+    if (!signal.aborted && session.failOperational(exec.agent, { tool: definition.name,
+      request: args, failure, settlement, acquisition: details.acquisition ?? null,
+      report: details.report ?? null }) === true) terminated = true
+  }
+  let argv
+  try {
+    argv = await definition.argv(args, config)
+  } catch (error) {
+    if (error instanceof OperationalFailure) {
+      fail(error.message)
+      throw error
+    }
+    throw error
+  }
   const moduleName = typeof definition.module === 'function' ? definition.module(args) : definition.module
   let spawned = [config.python, '-E', '-s', '-B', '-m', moduleName, ...argv]
-  const describe = error => error instanceof Error ? error.message : String(error)
-  let terminated = false
-  const fail = (failure, settlement = null) => {
-    if (!signal.aborted && session.failOperational(exec.agent, { tool: definition.name,
-      request: args, failure, settlement }) === true) terminated = true
-  }
   let worker
   try {
     if (!definition.privileged) {
       const policy = ctx.get('sandboxPolicy').resolve({ session: exec.agent.session })
       if (!confined(policy, config.roots.candidate))
-        throw new Error('scientific tools require confined workspace writes')
+        throw new RequestRefusal('scientific tools require confined workspace writes')
       spawned = (await ctx.get('sandbox').confine(spawned, policy, signal)).argv
     }
     signal.throwIfAborted()
@@ -479,8 +530,8 @@ async function invoke(ctx, config, definition, args, exec) {
       stdio: { stdin: 'ignore', stdout: { maxBytes: 512_000 }, stderr: { maxBytes: 8_000 } },
     })
   } catch (error) {
-    if (signal.aborted) throw error
-    fail(`scientific tool invocation failed: ${describe(error)}`)
+    if (signal.aborted || error instanceof RequestRefusal) throw error
+    fail(`scientific tool invocation failed: ${describeError(error)}`)
     throw error
   }
   const processed = worker.done.then(
@@ -491,21 +542,21 @@ async function invoke(ctx, config, definition, args, exec) {
   if (definition.live) {
     session.trackLive(processed.then(result => {
       if (signal.aborted) return result.value?.operational?.settled === true
-      if (result.failure instanceof RequestRefusal) return true
-      const failure = result.failure ?? (result.value ? resultFailure(result.value) : null)
-      if (failure) fail(failure.failure ?? describe(failure), failure.settlement)
-      return result.value?.operational?.settled === true
+      const classification = classify(definition, result)
+      if (classification.kind === 'operational') fail(classification.failure, classification.settlement, classification)
+      if (classification.kind === 'ok' || classification.kind === 'request') return true
+      return classification.kind === 'operational' && classification.settlement?.settled === true
     }))
   }
   const result = await processed
   if (signal.aborted && !terminated) throw signal.reason ?? new Error('aborted')
-  const failure = result.failure ?? (result.value ? resultFailure(result.value) : null)
-  if (failure) {
-    if (failure instanceof RequestRefusal) throw failure
-    const message = failure.failure ?? describe(failure)
-    if (!terminated) fail(message, failure.settlement)
-    throw new OperationalFailure(`operational failure in ${definition.name}: ${message}`)
+  const classification = classify(definition, result)
+  if (classification.kind === 'operational') {
+    if (!terminated) fail(classification.failure, classification.settlement, classification)
+    throw new OperationalFailure(`operational failure in ${definition.name}: ${classification.failure}`)
   }
+  if (classification.kind === 'request' && !definition.live)
+    throw new RequestRefusal(classification.message)
   if (result.outcome?.signal)
     throw new Error(`${definition.name} was interrupted by ${result.outcome.signal}`)
   return result.value

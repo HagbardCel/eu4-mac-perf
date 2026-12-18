@@ -28,8 +28,7 @@ const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merg
 const FOREGROUND_TOOLS = new Set([
   'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image',
   'skill', 'todo_write', 'get_goal', 'create_goal', 'update_goal',
-  'eu4_research', 'eu4_emulate', 'eu4_replay', 'eu4_compare', 'eu4_inspect', 'eu4_translate', 'eu4_qualify', 'eu4_function_compare', 'eu4_trace', 'eu4_capture',
-  'eu4_live_compare',
+  'job_output', 'job_kill', 'job_list',
 ])
 
 async function assertCandidateIdentity(config, expectedHead) {
@@ -158,8 +157,9 @@ export function confined(policy, workspace) {
     && !policy.additionalWritableRoots?.length
 }
 
-export function createSession(ctx, config) {
+export function createSession(ctx, config, scientific = []) {
   const { workspace, head, deadline, stopPath } = config
+  const scientificTools = new Set(scientific)
   for (const name of ['subprocess', 'sandbox', 'sandboxPolicy', 'jobs']) {
     if (!ctx.get(name)) throw new Error(`the bounded EU4 session requires the ${name} service`)
   }
@@ -262,13 +262,17 @@ export function createSession(ctx, config) {
 
   function failOperational(agent, details) {
     if (stopped || failure || timeExpired() || !owns(agent)) return false
+    const trace = join(dirname(dirname(recordPath)), 'sessions')
+    const sessionId = String((owner ?? claimant)?.session?.id ?? 'unknown')
     const d = { tool: details.tool, request: details.request ?? null, failure: details.failure,
-      checkpoint: lastSettled, settlement: details.settlement ?? null, record: recordPath,
-      trace: join(dirname(dirname(recordPath)), 'sessions') }
-    d.message = `operational failure in ${d.tool}: ${d.failure}; `
-      + `request=${JSON.stringify(d.request)}; latest durable checkpoint=${d.checkpoint}; `
-      + `current execution frontier unchanged; unresolved operational state=`
-      + `${JSON.stringify(d.settlement)}; launch record=${d.record}; session trace=${d.trace}`
+      checkpoint: lastSettled, settlement: details.settlement ?? null,
+      acquisition: details.acquisition ?? null, report: details.report ?? null,
+      session: sessionId, record: recordPath, trace }
+    d.message = `operational failure in ${d.tool}: ${d.failure}; request=${JSON.stringify(d.request)}; `
+      + `session=${d.session}; durable checkpoint at failure=${d.checkpoint}; `
+      + `unresolved operational state=${JSON.stringify(d.settlement)}; `
+      + `acquisition or recovery=${JSON.stringify(d.acquisition)}; report=${JSON.stringify(d.report)}; `
+      + `launch record=${d.record}; session trace=${d.trace}; final settled SHA, if any, is in the launch record`
     operational = d
     const goal = ctx.goals.get(agent)
     try {
@@ -468,8 +472,19 @@ export function createSession(ctx, config) {
       return 'the bounded EU4 session requires confined workspace writes'
     }
     const args = exec.arguments ?? {}
-    if (!FOREGROUND_TOOLS.has(exec.name)
-        || (args.run_in_background && exec.name !== 'bash')
+    const name = exec.name
+    const scientific = scientificTools.has(name)
+    if (scientific && !ctx.tools.executable(name, exec.agent, exec.toolSet)
+        || !scientific && typeof name === 'string' && name.startsWith('eu4_')) {
+      failOperational(exec.agent, { tool: name, request: args,
+        failure: scientific ? 'the required scientific tool is unavailable'
+          : 'the required scientific tool is not registered in this session' })
+      return `the required scientific tool ${name} is unavailable`
+    }
+    if (!scientific && !FOREGROUND_TOOLS.has(name)) {
+      return 'use confined foreground tools or a background bash job for offline diagnostics'
+    }
+    if ((args.run_in_background && name !== 'bash')
         || (args.sandbox_permissions && args.sandbox_permissions !== 'workspace-write')) {
       return 'use confined foreground tools or a background bash job for offline diagnostics'
     }

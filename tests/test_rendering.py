@@ -20,7 +20,7 @@ from tests.support import (FILL_COLOUR_FRAGMENT, FILL_FRAGMENT, FILL_VERTEX,
 from tools.compare import (canonical_pixels, compare_observations,
                            compare_pixels)
 from tools.evidence import root, sha256_bytes, sha256_file, workload_record
-from tools.replay import replay
+from tools.replay import ReplayUnavailable, replay
 
 def image_rows(*rows: list[tuple[int, ...]], repeat: int = 1) -> bytes:
     """Repeat each pixel horizontally and each generated row vertically."""
@@ -58,6 +58,16 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(report["host"], {"path": str(binary.resolve()),
                                           "sha256": sha256_file(binary)})
         self.assertEqual(json.loads((out / "execution.json").read_text()), report)
+        silent = support.scratch(self) / "silent-host"
+        silent.write_text("#!/bin/sh\nexit 0\n")
+        silent.chmod(0o755)
+        with self.assertRaisesRegex(ReplayUnavailable, "produced no execution report"):
+            replay("gl", directory, support.scratch(self) / "out", binary=silent)
+        denied = support.scratch(self) / "denied-host"
+        denied.write_text("#!/bin/sh\nexit 0\n")
+        denied.chmod(0o644)
+        with self.assertRaisesRegex(ReplayUnavailable, "host invocation failed"):
+            replay("gl", directory, support.scratch(self) / "out", binary=denied)
 
     def test_native_observation_argument_rejects_malformed(self):
         executable = support.host(self, "gl")

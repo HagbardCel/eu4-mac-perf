@@ -34,8 +34,19 @@ MANDATORY_IDS = ("constant-buffer", "engine-seam-gfx-draw",
                  "translated-bindings", "translated-geometry")
 
 
-WORKER_SANDBOX = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)",
-    "/usr/bin/true"], capture_output=True, timeout=10).returncode == 0
+def _worker_sandbox_available() -> bool:
+    completed = subprocess.run(
+        ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
+        capture_output=True, timeout=10)
+    if completed.returncode == 0:
+        return True
+    diagnostic = (completed.stderr + completed.stdout).decode("utf-8", "replace")
+    if "sandbox_apply: Operation not permitted" in diagnostic:
+        return False
+    raise RuntimeError(f"worker sandbox probe failed unexpectedly: {diagnostic.strip()}")
+
+
+WORKER_SANDBOX = _worker_sandbox_available()
 
 
 class QualificationTests(unittest.TestCase):
@@ -332,7 +343,6 @@ except PermissionError: print('child-denied')
                            "compiler 0", "child-denied"):
                 self.assertIn(marker, completed.stdout)
 
-    @unittest.skipUnless(WORKER_SANDBOX, "trusted validator confinement cannot nest in the candidate sandbox")
     def test_candidate_development_adapter_cannot_enter_trusted_observation(self):
         scenarios = root() / "workloads/constant-buffer/input/scenarios.json"
         reference = root() / "workloads/constant-buffer/reference/reference.json"
@@ -358,6 +368,8 @@ except PermissionError: print('child-denied')
             "the candidate development adapter entered the qualification closure")
         self.assertNotIn("renderer/engine/function_adapters.cpp", qualify.ALLOWLIST)
         self.assertIn("renderer/engine/function_adapters.hpp", qualify.TRUSTED_ABI)
+        if not WORKER_SANDBOX:
+            self.skipTest("trusted validator confinement cannot nest in the candidate sandbox")
         tools = qualify.toolchain()
         build_dir = scratch / "build"
         build_dir.mkdir()

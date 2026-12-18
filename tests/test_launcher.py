@@ -203,5 +203,14 @@ class LauncherPathTests(unittest.TestCase):
         self.assertNotIn("/goal ", last["stdout"])
         self.assertEqual(expired["disposition"], "expired")
         self.assertEqual((expired.get("goal"), expired.get("session")), (None, None))
+        original_settings = settings.read_bytes()
+        for name, document in (
+                ("invalid borderless", original_settings.replace(
+                    b"borderless=no", b"borderless=maybe")),
+                ("duplicate control", original_settings.replace(
+                    b"fullScreen=yes", b"fullScreen=yes\n    fullScreen=no"))):
+            settings.write_bytes(document)
+            refused(live_argv(), "settings_malformed", str(settings))
+        settings.write_bytes(original_settings)
         settings.unlink()
         refused(live_argv(), "live settings prerequisite missing", "settings_missing", str(settings))

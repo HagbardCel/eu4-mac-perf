@@ -275,18 +275,22 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         workspace = binding.get("workspace")
         if not workspace:
             raise TraceError("the operator envelope names no candidate workspace boundary")
-        if mode not in MODES:
-            raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
-        if prepared_association is not None and mode != "metal-live":
-            raise TraceError("--prepared-association applies only to Metal execution")
-        if mode == "gl":
-            if candidate is not None:
-                raise TraceError("an original observation carries no candidate binding")
-        else:
+        if mode in ("gl-live", "metal-live"):
             if candidate is None:
                 raise TraceError(f"{mode} requires exactly one operator-bound candidate output")
             if candidate.get("role") != CANDIDATE_ROLES[mode]:
                 raise TraceError(f"{mode} requires the operator-bound {CANDIDATE_ROLES[mode]} candidate")
+    except (TraceError, ValueError, TypeError, KeyError, OSError) as error:
+        return _failure_result(
+            None, mode if isinstance(mode, str) else "gl",
+            None, [str(error)], outcome="not_started", settled=True)
+    try:
+        if mode not in MODES:
+            raise TraceError(f"mode {mode!r} is not an admitted trace configuration")
+        if prepared_association is not None and mode != "metal-live":
+            raise TraceError("--prepared-association applies only to Metal execution")
+        if mode == "gl" and candidate is not None:
+            raise TraceError("an original observation carries no candidate binding")
         _validate_selectors(function, rva, list(registers or []), list(memory or []),
                             invocation, count)
         if mode != "gl":
@@ -296,7 +300,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 shape["site"] = candidate["site"]
             if problems := _candidate_problems(shape, mode):
                 raise TraceError(", ".join(problems))
-    except (TraceError, ValueError, TypeError, KeyError, OSError) as error:
+    except (TraceError, ValueError, TypeError, KeyError) as error:
         return _failure_result(
             None, mode if isinstance(mode, str) else "gl",
             None, [str(error)], outcome="not_started", settled=True,
@@ -423,9 +427,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             retained = root if preserve else None
             result = _failure_result(
                 retained, mode, effective, problems,
-                outcome=outcome, settled=settled,
-                request_error=isinstance(error, (TraceError, capture.CaptureError,
-                                                 EvidenceError, artifacts.Refused)))
+                outcome=outcome, settled=settled)
             if root is not None and settled and not preserve:
                 shutil.rmtree(root, ignore_errors=True)
             return result
@@ -1236,10 +1238,10 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _cli_refusal(mode: str, message: str) -> int:
+def _cli_refusal(mode: str, message: str, *, request_error: bool = True) -> int:
     result = _failure_result(
         None, mode if isinstance(mode, str) else "gl", None, [message],
-        outcome="not_started", settled=True, request_error=True)
+        outcome="not_started", settled=True, request_error=request_error)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1
 
@@ -1260,19 +1262,25 @@ def main(argv: list[str] | None = None) -> int:
         binding = json.loads(arguments.operator)
     except ValueError as error:
         return _cli_refusal(arguments.mode,
-                            f"the operator envelope is not valid JSON: {error}")
+                            f"the operator envelope is not valid JSON: {error}",
+                            request_error=False)
     if not isinstance(binding, dict):
         return _cli_refusal(arguments.mode,
-                            "the operator envelope is not an object")
+                            "the operator envelope is not an object",
+                            request_error=False)
     bound = binding.get("candidate")
     candidate = None
     if arguments.mode in ("gl-live", "metal-live"):
         symbol = arguments.replacement_symbol
-        if not isinstance(bound, dict) or not isinstance(symbol, str) or not symbol:
+        if not isinstance(bound, dict):
             return _cli_refusal(
                 arguments.mode,
-                f"{arguments.mode} requires the operator-bound candidate output and "
-                "--replacement-symbol")
+                f"{arguments.mode} requires the operator-bound candidate output",
+                request_error=False)
+        if not isinstance(symbol, str) or not symbol:
+            return _cli_refusal(
+                arguments.mode,
+                f"{arguments.mode} requires --replacement-symbol")
         candidate = {**bound, "symbol": symbol,
                      "role": binding.get("candidateRole")}
         if arguments.site is not None:
@@ -1290,8 +1298,11 @@ def main(argv: list[str] | None = None) -> int:
             count=arguments.count,
             prepared_association=arguments.prepared_association)
     except (TraceError, EvidenceError, OSError, ValueError) as error:
-        print(f"trace: {error}", file=sys.stderr)
-        return 2
+        result = _failure_result(
+            None, arguments.mode, None, [str(error)],
+            outcome="unsettled", settled=False)
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 1
     print(json.dumps(observation, indent=2, sort_keys=True))
     return 0 if observation.get("ok") else 1
 

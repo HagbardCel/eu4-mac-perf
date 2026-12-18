@@ -942,7 +942,8 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         inline = support.SETTINGS_ORIGINAL
         newline = (b"graphics=\n{\n    fullScreen=yes\n    borderless=no\n    size=\n    {\n"
                    b"        x=0\n        y=0\n    }\n}\nlanguage=english\nx=9\n")
-        for index, original in enumerate((inline, newline)):
+        split = inline + b"outliner=\n{\n 2 3 4\n}\nlanguage=english\n"
+        for index, original in enumerate((inline, newline, split)):
             with self.subTest(format=index):
                 settings.write_bytes(original)
                 record = live_session.prepare_windowed_settings(
@@ -958,6 +959,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                                  ("controlled_fields_restored", True))
                 self.assertIn(b"fullScreen=yes", settings.read_bytes())
                 self.assertIn(b"language=german", settings.read_bytes())
+        self.assertIn(b"outliner=\n{\n 2 3 4\n}\n", settings.read_bytes())
         commented = (b"graphics={\r\n\tfullScreen = yes # keep\r\n"
                      b"\tborderless=no\r\n\tsize={\r\n"
                      b"\t\tx = 0\t# x\r\n\t\ty=0\r\n\t}\r\n}\r\n")
@@ -972,7 +974,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             b"\tmin_gui={\r\n\t\tx=1280\r\n\t\ty=720\r\n\t}\r\n\tfullScreen=no\r\n"
             b"\tborderless=yes\r\n}\r\noutliner={\r\n\t2 3 4 5 \r\n}\r\n"
             b"primary_mapmode_names={\r\n\t{ GFX_mapmode_terrain }\r\n}\r\n")
-        self.assertTrue(live_session.restore_settings(record)["restored"])
+        self.assertTrue(live_session.restore_settings(record, game_normalized=True)["restored"])
         for line in (b"fullScreen=yes", b"borderless=no", b"x=0", b"y=0", b"x=1280", b"outliner={"):
             self.assertIn(line, settings.read_bytes())
         malformed = (
@@ -985,6 +987,10 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
             ("x block", b"graphics={\n    fullScreen=yes\n    size={\n        x={\n        }\n        y=2\n    }\n}\n"),
             ("size scalar", b"graphics={\n    fullScreen=yes\n    size=invalid\n    size={\n        x=1\n        y=2\n    }\n}\n"),
             ("split controlled block", b"graphics={\n    fullScreen=yes\n    size={\n        x=\n        {\n        }\n        y=2\n    }\n}\n"),
+            ("invalid borderless", b"graphics={\n    fullScreen=yes\n    borderless=maybe\n    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("duplicate fullScreen", b"graphics={\n    fullScreen=yes\n    fullScreen=no\n    borderless=no\n    size={\n        x=1\n        y=2\n    }\n}\n"),
+            ("ambiguous braces", b"graphics={\n    fullScreen=yes\n    borderless=no\n    size={\n        x=1\n        y=2\n    }\n}\nother=}{\n"),
+            ("hidden assignment", b"graphics={\n    fullScreen=yes\n    borderless=no\n    size={\n        x=1\n        y=2\n    }\n    shadows=no fullScreen=no\n}\n"),
         )
         for name, document in malformed:
             with self.subTest(malformed=name):
@@ -1013,10 +1019,15 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                     b"        x=1728\n        y=1117\n    }\n}\nlanguage=english\n")
         cases = (
             ("pre-replacement", support.SETTINGS_ORIGINAL,
-             lambda p: p.write_bytes(support.SETTINGS_ORIGINAL.replace(
+             lambda p, _name: p.write_bytes(support.SETTINGS_ORIGINAL.replace(
                  b"language=english", b"language=german"))),
             ("after-backup", windowed,
-             lambda p: p.write_bytes(windowed.replace(b"fullScreen=no", b"fullScreen=yes"))),
+             lambda p, _name: p.write_bytes(windowed.replace(
+                 b"fullScreen=no", b"fullScreen=yes"))),
+            ("post-write", support.SETTINGS_ORIGINAL,
+             lambda p, name: p.write_bytes(p.read_bytes().replace(
+                 b"borderless=no", b"borderless=yes"))
+             if name == "settings.txt" else None),
         )
         for name, initial, edit in cases:
             with self.subTest(case=name):
@@ -1026,8 +1037,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
 
                 def race(path, payload, **options):
                     real_write(path, payload, **options)
-                    if Path(path).name == "settings.txt.original":
-                        edit(primary)
+                    edit(primary, Path(path).name)
 
                 with (support.patch_live(mocks),
                       mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),

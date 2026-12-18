@@ -9,6 +9,8 @@ equivalence is established by the rendering differential controls.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import shutil
 import unittest
@@ -586,6 +588,17 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertEqual(shader_translate.main(
             ["--input", str(directory), "--out", str(refused)]), 2)
         self.assertFalse((refused / "program.json").exists())
+        directory, _document, _reference = support.ordered_continuity(
+            support.scratch(self))
+        denied = support.scratch(self) / "denied"
+        stream = io.StringIO()
+        with mock.patch.object(shader_translate.subprocess, "run",
+                               side_effect=PermissionError("denied")), \
+                contextlib.redirect_stdout(stream):
+            code = shader_translate.main(
+                ["--input", str(directory), "--out", str(denied)])
+        self.assertEqual((code, json.loads(stream.getvalue())["status"]),
+                         (1, "unavailable"))
 
     def test_original_glsl_validity_is_established(self):
         # `uint` is valid GLSL 4.50 but not GLSL 1.20. Normalization alone would

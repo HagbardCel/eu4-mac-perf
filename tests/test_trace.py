@@ -494,8 +494,16 @@ class TraceRequestTests(unittest.TestCase):
                                     memory=[{"name": "x", "source": "rdi", "offset": 0, "size": 1}])
             self.assertFalse(refused["ok"])
             self.assertTrue(refused["operational"]["settled"])
+            self.assertNotEqual(refused.get("request_error"), True)
             self.assertIn("retained root refused",
                           " ".join(refused["operational"]["problems"]))
+        missing = trace.observe({"files": {"exe": ["/pinned", "0" * 64]}},
+                                "GfxSetConstantBuffer", "0x15ec36a", registers=["rdi"],
+                                mode="gl", memory=[{"name": "context", "source": "rdi",
+                                                    "offset": 0, "size": 4}])
+        self.assertEqual((missing["ok"], missing["operational"]["settled"]), (False, True))
+        self.assertNotEqual(missing.get("request_error"), True)
+        self.assertIn("workspace boundary", " ".join(missing["operational"]["problems"]))
 
 
 DESCRIPTOR = support.DEPTH_DESCRIPTOR
@@ -1459,7 +1467,16 @@ class ProducerVerifierTests(unittest.TestCase):
                 self.assertFalse(document["ok"])
                 self.assertTrue(document["operational"]["settled"])
                 self.assertIsNone(document["acquisition"])
+                self.assertIs(document.get("request_error"), True)
                 self.assertIn(message, " ".join(document["operational"]["problems"]))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = trace.main(["--operator", "not-json", "--function", "GfxSetConstantBuffer",
+                               "--rva", "0x15ec36a", "--observe-memory", "context=rdi:0:4"])
+        document = json.loads(output.getvalue())
+        self.assertEqual((code, document["ok"], document["operational"]["settled"]),
+                         (1, False, True))
+        self.assertNotEqual(document.get("request_error"), True)
 
     def test_a_closed_session_is_refused_before_preparation(self):
         evidence = self.evidence()

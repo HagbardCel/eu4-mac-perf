@@ -88,7 +88,10 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             command += ["--program", str(program)]
         for operation, target in observations or ():
             command += ["--observe", f"{operation}:{target}"]
-        completed = process.run(command, timeout=timeout)
+        try:
+            completed = process.run(command, timeout=timeout)
+        except OSError as error:
+            raise ReplayUnavailable(f"host invocation failed: {error}") from error
         manifest_path = out_dir / "observations.json"
         if manifest_path.is_file():
             manifest = json.loads(manifest_path.read_text())
@@ -96,7 +99,14 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             manifest_path.write_text(
                 json.dumps(attributed, indent=2, sort_keys=True))
     report_path = out_dir / "execution.json"
-    report = json.loads(report_path.read_text()) if report_path.is_file() else {}
+    if not report_path.is_file():
+        raise ReplayUnavailable("the replay host produced no execution report")
+    try:
+        report = json.loads(report_path.read_text())
+    except ValueError as error:
+        raise ReplayUnavailable(f"the replay host execution report is invalid: {error}") from error
+    if not isinstance(report, dict):
+        raise ReplayUnavailable("the replay host execution report is not an object")
     report["exit_code"] = completed.returncode
     report["stdout"] = completed.stdout
     report["stderr"] = completed.stderr.strip()
