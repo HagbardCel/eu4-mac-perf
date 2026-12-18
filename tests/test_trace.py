@@ -425,15 +425,6 @@ class TraceRequestTests(unittest.TestCase):
                    display_id="8", window_size="1728x1117", margin="27",
                    display_origin="1728,0", display_size="1920x1200")
 
-    def placement_fixture(self, executable=b"pinned"):
-        root = support.scratch(self)
-        exe = root / "eu4"
-        exe.write_bytes(executable)
-        placement, isolate = root / "placement.dylib", root / "isolate.dylib"
-        for path in (placement, isolate):
-            path.write_bytes(b"library")
-        return root, exe, placement, isolate
-
     def observe(self, binding, *, memory=(), mode="gl", candidate=None):
         return trace.observe(
             binding, "GfxSetConstantBuffer", "0x15ec36a", registers=["rdi"],
