@@ -50,18 +50,24 @@ def _read_json(path: Path) -> object:
 def page(entries: list, limit: int = DISCOVERY_LIMIT, offset: int = 0, *,
          maximum: int = 200) -> dict:
     """The one validated bounded page used by discovery and inspection."""
-    if (isinstance(limit, bool) or not isinstance(limit, int) or
-            not 1 <= limit <= maximum):
+    if type(limit) is not int or not 1 <= limit <= maximum:
         raise ValueError(f"limit must be an integer from 1 to {maximum}")
-    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+    if type(offset) is not int or offset < 0:
         raise ValueError("offset must be a non-negative integer")
     selected = entries[offset:offset + limit]
     following = offset + limit
-    following = following if following < len(entries) else None
+    if following >= len(entries):
+        following = None
     if following is not None and following <= offset:
         raise ValueError("a page continuation must advance")
     return {"entries": selected, "count": len(entries), "offset": offset,
             "limit": limit, "next": following}
+
+
+def unavailable(detail: object) -> int:
+    """Report one operational unavailability result and its CLI status."""
+    print(json.dumps({"status": "unavailable", "detail": str(detail)}))
+    return 1
 
 
 def _workload_summary(input_dir: Path) -> dict:
@@ -78,11 +84,7 @@ def _workload_summary(input_dir: Path) -> dict:
     declared = summary(record, payload)
     return {
         "sha256": declared["sha256"],
-        "operations": declared["counts"]["operations"],
-        "programs": declared["counts"]["programs"],
-        "targets": declared["counts"]["targets"],
-        "textures": declared["counts"]["textures"],
-        "resources": declared["counts"]["resources"],
+        **declared["counts"],
         "output": declared["output"],
         "extent": declared["extent"],
         "operation_kinds": declared["operation_kinds"],
@@ -160,13 +162,11 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
             })
         except (OSError, ValueError, AttributeError):
             continue
-    diagnostics = []
     research = evidence / DIAGNOSTIC_TREE
-    if research.is_dir():
-        for entry in sorted(research.iterdir()):
-            diagnostics.append({
-                "path": str(entry.relative_to(evidence)),
-                "kind": "directory" if entry.is_dir() else "file"})
+    diagnostics = [
+        {"path": str(entry.relative_to(evidence)),
+         "kind": "directory" if entry.is_dir() else "file"}
+        for entry in (sorted(research.iterdir()) if research.is_dir() else ())]
     collections = {
         name: (evidence / name).is_dir()
         for name in ("workloads", "import", "original", "qualification",
@@ -215,7 +215,7 @@ def verified_file(directory: Path, relative: str, size: int,
     candidate = Path(relative)
     if candidate.is_absolute() or ".." in candidate.parts:
         raise EvidenceError(f"resource {relative} has an unconfined path")
-    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+    if type(size) is not int or size < 0:
         raise EvidenceError(f"resource {relative} declares no byte extent")
     if not isinstance(sha256, str):
         raise EvidenceError(f"resource {relative} declares no identity")
@@ -258,8 +258,6 @@ def admitted_output_file(path: Path, directory: Path) -> Path:
             raise EvidenceError(f"not a regular output file: {path}")
         resolved = path.resolve(strict=True)
         root = directory.resolve(strict=True)
-    except EvidenceError:
-        raise
     except OSError as error:
         raise EvidenceError(f"cannot admit output file {path}: {error}") from error
     if root not in resolved.parents:
@@ -330,8 +328,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"evidence: {error}", file=sys.stderr)
         return 2
     except OSError as error:
-        print(json.dumps({"status": "unavailable", "detail": str(error)}))
-        return 1
+        return unavailable(error)
 
 
 if __name__ == "__main__":

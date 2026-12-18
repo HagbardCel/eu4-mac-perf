@@ -24,7 +24,10 @@ const instructionFile = name => typeof name === 'string' &&
   INSTRUCTION_FILES.has(name.toLowerCase())
 const GENERATED_DIRECTORIES = new Set(['node_modules', '.build'])
 const CONFLICTS = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']
-const refusal = message => Object.assign(new Error(message), { refusal: true })
+
+export class ToolError extends Error {
+  constructor(message, operational = false) { super(message); this.operational = operational }
+}
 
 const FOREGROUND_TOOLS = new Set([
   'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image',
@@ -35,13 +38,13 @@ const FOREGROUND_TOOLS = new Set([
 async function assertCandidateIdentity(config, expectedHead) {
   const { workspace, branch, gitDir } = config
   if ((await git(workspace, ['rev-parse', 'HEAD'])).trim() !== expectedHead) {
-    throw refusal('checkpoint refuses an unexpected branch-history change')
+    throw new ToolError('checkpoint refuses an unexpected branch-history change')
   }
   if ((await git(workspace, ['symbolic-ref', '--quiet', 'HEAD'])).trim() !== `refs/heads/${branch}`) {
-    throw refusal(`candidate is not on the bound branch refs/heads/${branch}`)
+    throw new ToolError(`candidate is not on the bound branch refs/heads/${branch}`)
   }
   if ((await git(workspace, ['rev-parse', '--absolute-git-dir'])).trim() !== gitDir) {
-    throw refusal('candidate Git metadata does not match the bound worktree')
+    throw new ToolError('candidate Git metadata does not match the bound worktree')
   }
 }
 
@@ -378,12 +381,13 @@ export function createSession(ctx, config, scientific = []) {
   async function qualificationTarget() {
     if (failure) throw failure
     if (persistenceFailure) throw persistenceFailure
-    if (expired()) throw refusal('the bounded scientific session has closed admission')
+    if (expired()) throw new ToolError('the bounded scientific session has closed admission')
     try { await assertCandidateIdentity(config, lastSettled) } catch (error) {
-      if (!error?.refusal) throw error
-      throw refusal('qualification requires the last settled checkpoint; finish the round first')
+      if (!(error instanceof ToolError)) throw error
+      throw new ToolError('qualification requires the last settled checkpoint; finish the round first')
     }
-    if ((await status(workspace)).length) throw refusal('qualification requires a clean candidate worktree; finish the round first')
+    if ((await status(workspace)).length)
+      throw new ToolError('qualification requires a clean candidate worktree; finish the round first')
     return lastSettled
   }
 

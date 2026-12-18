@@ -242,11 +242,8 @@ def compare_observation(spec: dict, observed: dict | None,
         if name not in fields:
             return False
         value = fields[name]
-        if isinstance(expected, bool):
-            return value is expected
-        if isinstance(expected, int):
-            return (isinstance(value, int) and not isinstance(value, bool)
-                    and value == expected)
+        if isinstance(expected, (bool, int)):
+            return type(value) is type(expected) and value == expected
         return value == expected
 
     failures = [
@@ -313,25 +310,27 @@ def run_host(host: Path, stdin_text: str, workdir: Path,
     """Execute one already serialized experiment input through the shared host."""
     if not isinstance(stdin_text, str) or not stdin_text:
         return None, "the host input is not serialized experiment text"
-    protocol = stdin_text
     command = [str(host)]
     try:
         if runner is None:
             process = subprocess.run(
-                command, input=protocol, capture_output=True, text=True, timeout=HOST_TIMEOUT
+                command, input=stdin_text, capture_output=True, text=True, timeout=HOST_TIMEOUT
             )
         else:
-            process = runner(command, workdir, stdin_text=protocol)
+            process = runner(command, workdir, stdin_text=stdin_text)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise HostUnavailable(f"host invocation failed: {exc}") from exc
+    if process.returncode == 2 and (process.stderr or "").startswith("error="):
+        raise HostUnavailable(
+            f"host refused the serialized experiment: {process.stderr.strip()}")
     if process.returncode != 0:
         return None, f"host exited {process.returncode}: {process.stderr.strip()}"
     try:
         observation = json.loads(process.stdout)
     except json.JSONDecodeError as exc:
-        return None, f"host result unreadable: {exc}"
+        raise HostUnavailable(f"host result unreadable: {exc}") from exc
     if not isinstance(observation, dict):
-        return None, "host observation is not a JSON object"
+        raise HostUnavailable("host observation is not a JSON object")
     return observation, None
 
 
@@ -451,12 +450,9 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
     with tempfile.TemporaryDirectory(prefix="constant-buffer-") as temporary:
         workdir = Path(temporary)
         for scenario in corpus["scenarios"]:
-            try:
-                observed, error = run_host(
-                    Path(host), protocol_text(scenario_protocol(scenario, context)),
-                    workdir, runner=runner)
-            except HostUnavailable as exc:
-                observed, error = None, str(exc)
+            observed, error = run_host(
+                Path(host), protocol_text(scenario_protocol(scenario, context)),
+                workdir, runner=runner)
             if error is not None:
                 case_failures, kind = [f"{scenario['id']}: {error}"], "execution_error"
             else:
@@ -464,11 +460,9 @@ def run_corpus(host: Path, scenarios_path: Path, reference_path: Path,
                     case_failures = compare_case(
                         scenario, recorded.get(scenario["id"]), corpus, context, observed)
                 except ObservationError as exc:
-                    # A malformed observation is no result at all, not a numerical
-                    # difference; record it and keep processing the corpus.
-                    case_failures, kind = [str(exc)], "execution_error"
-                else:
-                    kind = "mismatch" if case_failures else "match"
+                    raise HostUnavailable(
+                        f"host observation is malformed: {exc}") from None
+                kind = "mismatch" if case_failures else "match"
             verdicts.append(
                 {"id": scenario["id"], "ok": not case_failures, "kind": kind,
                  "failures": case_failures, "observation": observed})
@@ -521,20 +515,25 @@ def _overlaps(first: int, first_size: int, second: int, second_size: int) -> boo
     return first < second + second_size and second < first + first_size
 
 
-def native_depth_state(observation: dict, request: dict) -> dict:
-    """Normalize one admitted live `_GfxCreateDepthStencilState` observation."""
+def _admitted_invocation(observation: dict) -> tuple:
     if not isinstance(observation, dict) or observation.get("status") != "observed":
         raise ObservationError("the observation is not a complete admitted invocation")
     if (observation.get("admission") or {}).get("complete") is not True:
         raise ObservationError("the retained invocations are incomplete")
-    entry = ((observation.get("registers") or {}).get("entry") or {})
-    final = ((observation.get("registers") or {}).get("exit") or {})
+    registers = observation.get("registers") or {}
+    entry, final = registers.get("entry") or {}, registers.get("exit") or {}
     image_base = observation.get("image_base")
     return_address = observation.get("return_address")
-    returned = final.get("rax")
-    descriptor_register = entry.get("rsi")
     if not isinstance(image_base, int) or not isinstance(return_address, int):
         raise ObservationError("the observation has no image base or return boundary")
+    return image_base, return_address, entry, final
+
+
+def native_depth_state(observation: dict, request: dict) -> dict:
+    """Normalize one admitted live `_GfxCreateDepthStencilState` observation."""
+    image_base, return_address, entry, final = _admitted_invocation(observation)
+    returned = final.get("rax")
+    descriptor_register = entry.get("rsi")
     if not isinstance(returned, int) or not isinstance(descriptor_register, int):
         raise ObservationError("the declared ABI registers were not observed")
     entry_address, descriptor = _native_region(
@@ -611,15 +610,7 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
     preservation of the rest of the captured region. Backend resource identity is
     never compared numerically across configurations.
     """
-    if not isinstance(observation, dict) or observation.get("status") != "observed":
-        raise ObservationError("the observation is not a complete admitted invocation")
-    if (observation.get("admission") or {}).get("complete") is not True:
-        raise ObservationError("the retained invocations are incomplete")
-    entry = ((observation.get("registers") or {}).get("entry") or {})
-    image_base = observation.get("image_base")
-    return_address = observation.get("return_address")
-    if not isinstance(image_base, int) or not isinstance(return_address, int):
-        raise ObservationError("the observation has no image base or return boundary")
+    image_base, return_address, entry, _final = _admitted_invocation(observation)
     for name in ("rdi", "rsi", "rdx", "rcx", "r8", "r9"):
         if not isinstance(entry.get(name), int):
             raise ObservationError(f"the {name} entry register was not observed")
@@ -682,17 +673,19 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
     }
 
 
+def _admitted_provenance(normalized: dict, mode: str | None) -> bool:
+    if mode == "gl":
+        return (normalized["tier"] == "authentic-original"
+                and normalized["candidate"] is None)
+    return (mode in ("gl-live", "metal-live")
+            and normalized["tier"] == "authentic-candidate"
+            and isinstance(normalized["candidate"], dict))
+
+
 def _setter_state(state: dict) -> dict:
     mode = _execution_mode(state)
     normalized = native_set_vertex_buffers(state["observation"], state["request"])
-    candidate = normalized["candidate"]
-    if mode == "gl":
-        valid = normalized["tier"] == "authentic-original" and candidate is None
-    else:
-        valid = (mode in ("gl-live", "metal-live")
-                 and normalized["tier"] == "authentic-candidate"
-                 and isinstance(candidate, dict))
-    if not valid:
+    if not _admitted_provenance(normalized, mode):
         raise ObservationError("the acquisition provenance is not the admitted one")
     return {**normalized, "mode": mode}
 
@@ -777,14 +770,13 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
         replacement = native_depth_state(candidate["observation"], candidate["request"])
     except ObservationError as error:
         return _disposition([str(error)], "incomplete")
-    if reference_mode == "gl":
-        if original["candidate"] is not None or original["tier"] != "authentic-original":
-            return _disposition(
-                ["the original reference has candidate provenance"], "unsupported")
-    elif original["candidate"] is None or original["tier"] != "authentic-candidate":
+    if not _admitted_provenance(original, reference_mode):
         return _disposition(
-            ["the reconstructed reference has no candidate provenance"], "unsupported")
-    if replacement["candidate"] is None or replacement["tier"] != "authentic-candidate":
+            ["the original reference has candidate provenance"
+             if reference_mode == "gl"
+             else "the reconstructed reference has no candidate provenance"],
+            "unsupported")
+    if not _admitted_provenance(replacement, candidate_mode):
         return _disposition(["the candidate observation has no candidate provenance"],
                             "unsupported")
     if original["executable_sha256"] != replacement["executable_sha256"]:
@@ -792,8 +784,6 @@ def compare_depth_state(reference: dict, candidate: dict) -> dict:
                             "unsupported")
     incomparable = [
         message for message, holds in (
-            (f"the semantic entry differs ({original['rva']} vs {replacement['rva']})",
-             original["rva"] == replacement["rva"]),
             (f"the invocation differs ({original['invocation']} vs "
              f"{replacement['invocation']})",
              original["invocation"] == replacement["invocation"]),

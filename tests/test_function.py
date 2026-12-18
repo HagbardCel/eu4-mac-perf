@@ -15,6 +15,8 @@ from tests import support
 from tools.evidence import root
 from validation import function_compare as fc
 
+HOST = support.REPO_ROOT / ".build/arm64/eu4-function-host"
+
 
 def _wireframe(host, value, size, workdir, pre=None):
     """Build, serialize and execute one force-wireframe host input."""
@@ -34,9 +36,8 @@ class FunctionComparisonTests(unittest.TestCase):
 
     def test_observation_sensitivity(self):
         scenarios, reference = self.corpus()
-        host = support.REPO_ROOT / ".build/arm64/eu4-function-host"
-        if not host.is_file():
-            self.skipTest(f"function host is not built: {host}")
+        if not HOST.is_file():
+            self.skipTest(f"function host is not built: {HOST}")
         corpus = json.loads(scenarios.read_text())
         recorded = {row["id"]: row for row in json.loads(
             reference.read_text())["canonical"]["results"]}
@@ -46,7 +47,7 @@ class FunctionComparisonTests(unittest.TestCase):
             if fc.path_label(fc.hexint(item["r9d"])) == "explicit_length"
             and item["buffer_first_dword"] is None)
         observed, error = fc.run_host(
-            host, fc.protocol_text(fc.scenario_protocol(scenario, context)),
+            HOST, fc.protocol_text(fc.scenario_protocol(scenario, context)),
             support.scratch(self))
         self.assertIsNone(error)
         expected = recorded[scenario["id"]]
@@ -73,14 +74,13 @@ class FunctionComparisonTests(unittest.TestCase):
             self.assertTrue(compare(altered), name)
 
     def test_force_wireframe_second_function(self):
-        host = support.REPO_ROOT / ".build/arm64/eu4-function-host"
-        if not host.is_file():
-            self.skipTest(f"function host is not built: {host}")
+        if not HOST.is_file():
+            self.skipTest(f"function host is not built: {HOST}")
         size = fc.FORCE_WIREFRAME_SIZE
         workdir = support.scratch(self)
         observations = {}
         for value in (0, 1, 0x7F, 0xFF):
-            sp, observed, error = _wireframe(host, value, size, workdir)
+            sp, observed, error = _wireframe(HOST, value, size, workdir)
             self.assertIsNone(error)
             self.assertEqual(fc.compare_observation(sp, observed, None), [], value)
             observations[value] = observed
@@ -89,7 +89,7 @@ class FunctionComparisonTests(unittest.TestCase):
         # The host receives its initial object bytes explicitly, including when
         # they differ from the historical synthetic pattern.
         custom = bytes((index * 3 + 1) & 0xFF for index in range(size))
-        sp, explicit, error = _wireframe(host, 0x7F, size, workdir, custom)
+        sp, explicit, error = _wireframe(HOST, 0x7F, size, workdir, custom)
         self.assertIsNone(error)
         self.assertEqual(bytes.fromhex(explicit["pre"]), custom)
         self.assertEqual(
@@ -97,35 +97,26 @@ class FunctionComparisonTests(unittest.TestCase):
             custom[:fc.FORCE_WIREFRAME_OFFSET] + b"\x7f"
             + custom[fc.FORCE_WIREFRAME_OFFSET + 1:])
         sp = fc.force_wireframe_spec(0x7F, size)
-        post = bytearray.fromhex(observed["post"])
-        post[fc.FORCE_WIREFRAME_OFFSET] ^= 0x01
-        self.assertTrue(fc.compare_observation(
-            sp, dict(observed, post=post.hex()), None))
-        post = bytearray.fromhex(observed["post"])
-        post[0] ^= 0x01
-        self.assertTrue(fc.compare_observation(
-            sp, dict(observed, post=post.hex()), None))
+        for field, offset in (("post", fc.FORCE_WIREFRAME_OFFSET), ("post", 0), ("pre", 1)):
+            altered = bytearray.fromhex(observed[field])
+            altered[offset] ^= 0x01
+            self.assertTrue(fc.compare_observation(
+                sp, dict(observed, **{field: altered.hex()}), None))
         self.assertTrue(fc.compare_observation(
             sp, dict(observed, value=0x7E), None))
-        pre = bytearray.fromhex(observed["pre"])
-        pre[1] ^= 0x01
-        self.assertTrue(fc.compare_observation(
-            sp, dict(observed, pre=pre.hex()), None))
 
     def test_force_wireframe_protocol_refusals(self):
-        host = support.REPO_ROOT / ".build/arm64/eu4-function-host"
-        if not host.is_file():
-            self.skipTest(f"function host is not built: {host}")
+        if not HOST.is_file():
+            self.skipTest(f"function host is not built: {HOST}")
         workdir = support.scratch(self)
         for value, size, message in (
                 (0, 0x100, "bad-force-wireframe-extent"),
                 (0x100, fc.FORCE_WIREFRAME_SIZE, "bad-force-wireframe-value")):
-            with self.subTest(value=value, size=size):
-                _, observed, error = _wireframe(host, value, size, workdir)
-                self.assertIsNone(observed)
-                self.assertIn(message, error)
+            with self.subTest(value=value, size=size), \
+                    self.assertRaisesRegex(fc.HostUnavailable, message):
+                _wireframe(HOST, value, size, workdir)
         completed = subprocess.run(
-            [str(host)], input="unknown-function\n", capture_output=True,
+            [str(HOST)], input="unknown-function\n", capture_output=True,
             text=True)
         self.assertEqual(completed.returncode, 2)
         self.assertIn("unknown-function", completed.stderr)
@@ -139,28 +130,29 @@ class FunctionComparisonTests(unittest.TestCase):
         def forbidden(*_args, **_kwargs):
             raise AssertionError("the corpus must not be executed")
 
-        result = fc.run_corpus(support.REPO_ROOT / ".build/arm64/eu4-function-host",
-                               scenarios, tampered, runner=forbidden)
+        result = fc.run_corpus(HOST, scenarios, tampered, runner=forbidden)
         self.assertFalse(result["executed"])
         self.assertEqual(result["verdicts"], [])
         self.assertTrue(result["identity_failures"])
 
     def test_unexecutable_rows_are_not_scientific_mismatches(self):
         scenarios, reference = self.corpus()
-        host = support.REPO_ROOT / ".build/arm64/eu4-function-host"
-        runners = {
-            "nonzero exit": lambda command, workdir, stdin_text=None:
-                subprocess.CompletedProcess(command, 1, "", "host refused"),
-            "non-object observation": lambda command, workdir, stdin_text=None:
-                subprocess.CompletedProcess(command, 0, "[1,2]", ""),
-            "mistyped context payload": lambda command, workdir, stdin_text=None:
-                subprocess.CompletedProcess(
-                    command, 0, json.dumps({"pre": "00", "post": 7}), ""),
-        }
-        for name, runner in runners.items():
-            with self.subTest(case=name):
-                result = fc.run_corpus(host, scenarios, reference, runner=runner)
-                self.assertTrue(result["execution_errors"])
-                self.assertEqual(
-                    [verdict["kind"] for verdict in result["verdicts"]],
-                    ["execution_error"] * len(result["verdicts"]))
+        def completed(code, stdout, stderr=""):
+            return lambda command, workdir, stdin_text=None: subprocess.CompletedProcess(
+                command, code, stdout, stderr)
+
+        result = fc.run_corpus(
+            HOST, scenarios, reference,
+            runner=completed(1, "", "host refused"))
+        self.assertTrue(result["execution_errors"])
+        self.assertEqual(
+            [verdict["kind"] for verdict in result["verdicts"]],
+            ["execution_error"] * len(result["verdicts"]))
+        for name, runner in {
+            "malformed JSON": completed(0, "{"),
+            "non-object observation": completed(0, "[1,2]"),
+            "mistyped context payload": completed(0, json.dumps({"pre": "00", "post": 7})),
+            "host protocol refusal": completed(2, "", "error=bad-scenario\n"),
+        }.items():
+            with self.subTest(case=name), self.assertRaises(fc.HostUnavailable):
+                fc.run_corpus(HOST, scenarios, reference, runner=runner)

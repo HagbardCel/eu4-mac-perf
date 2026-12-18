@@ -161,11 +161,13 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
     register or memory effect yields an incomplete classification instead of a
     substituted default.
     """
+    def incomplete(reason: str, **fields) -> tuple:
+        return None, None, {"reason": reason, **fields}, []
+
     status = observation.get("status")
     if status not in ("observed", "captured"):
-        return None, None, {"status": status,
-                            "detail": observation.get("detail"),
-                            "reason": "the admitted authentic observation is incomplete"}, []
+        return incomplete("the admitted authentic observation is incomplete",
+                          status=status, detail=observation.get("detail"))
     registers = observation.get("registers") or {}
     entry_regs = registers.get("entry") or {}
     exit_regs = registers.get("exit") or {}
@@ -173,8 +175,7 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
     entry_mem = memory.get("entry") or {}
     exit_mem = memory.get("exit") or {}
     if not entry_regs or not exit_regs or not entry_mem:
-        return None, None, {
-            "reason": "the observation has no complete register or memory effect"}, []
+        return incomplete("the observation has no complete register or memory effect")
     adapter = experiments.REGISTRY[experiment["function"]]
     observed = {name.upper() for name in entry_regs}
     observed_exit = {name.upper() for name in exit_regs}
@@ -183,15 +184,13 @@ def _authentic_original(experiment: dict, observation: dict) -> tuple:
     missing_exit = [name for name in adapter.get("exit_registers", ())
                     if name not in observed_exit]
     if missing_entry or missing_exit:
-        return None, None, {
-            "reason": "the observation is missing required registers",
-            "missing_entry_registers": missing_entry,
-            "missing_exit_registers": missing_exit}, []
+        return incomplete("the observation is missing required registers",
+                          missing_entry_registers=missing_entry,
+                          missing_exit_registers=missing_exit)
     missing_memory = [name for name in entry_mem if name not in exit_mem]
     if missing_memory:
-        return None, None, {
-            "reason": "the observation is missing a required memory effect",
-            "missing_memory_roles": missing_memory}, []
+        return incomplete("the observation is missing a required memory effect",
+                          missing_memory_roles=missing_memory)
     try:
         result = {
             "regions": [{"address": hex(record["address"]),
@@ -358,12 +357,12 @@ def evaluate(function: str, experiment: dict, host: Path,
         raise DifferentialError(str(error)) from None
     try:
         observed, error = fc.run_host(host, protocol, scratch)
+        failures = fc.compare_observation(spec, observed, error)
     except fc.HostUnavailable as exc:
         raise DifferentialUnavailable("unavailable", str(exc)) from None
-    try:
-        failures = fc.compare_observation(spec, observed, error)
     except fc.ObservationError as exc:
-        observed, error, failures = None, str(exc), [str(exc)]
+        raise DifferentialUnavailable(
+            "unavailable", f"host observation is malformed: {exc}") from None
     compared = {entry["region"] for entry in spec.get("compared", ())}
     uncompared = sorted(hex(address) for address in original_state["declared"]
                         if address not in compared)
@@ -394,6 +393,10 @@ def evaluate(function: str, experiment: dict, host: Path,
 
 
 def main(argv: list[str] | None = None) -> int:
+    def emit(document: dict, code: int) -> int:
+        print(json.dumps({"format": FORMAT, **document}, indent=2, sort_keys=True))
+        return code
+
     parser = argparse.ArgumentParser(
         description="Run one original-versus-candidate function differential.")
     parser.add_argument("--function", required=True, choices=FUNCTIONS)
@@ -433,29 +436,20 @@ def main(argv: list[str] | None = None) -> int:
                             arguments.host.expanduser().resolve(), destination,
                             authentic=authentic)
     except DifferentialUnavailable as exc:
-        print(json.dumps({"format": FORMAT, "status": exc.status,
-                          "detail": str(exc)}, indent=2, sort_keys=True))
-        return 1
+        return emit({"status": exc.status, "detail": str(exc)}, 1)
     except (EvidenceError, ValueError, DifferentialError, research.ResearchError,
             trace.TraceError) as exc:
-        print(json.dumps({"format": FORMAT, "verdict": "error",
-                          "detail": str(exc)}, indent=2, sort_keys=True))
-        return 2
+        return emit({"verdict": "error", "detail": str(exc)}, 2)
     except OSError as exc:
-        print(json.dumps({"format": FORMAT, "status": "unavailable",
-                          "detail": str(exc)}, indent=2, sort_keys=True))
-        return 1
+        return emit({"status": "unavailable", "detail": str(exc)}, 1)
     (destination / "differential.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps({"diagnostic": True,
-                      "format": FORMAT, "function": document["function"],
-                      "verdict": document["verdict"],
-                      "execution": document["execution"],
-                      "observed": document["observed"],
-                      "completeness": document["completeness"],
-                      "failures": document["failures"],
-                      "artifact": str(destination / "differential.json")},
-                     indent=2, sort_keys=True))
+    summary = {"diagnostic": True, "format": FORMAT,
+               "artifact": str(destination / "differential.json")}
+    summary.update({key: document[key] for key in
+                    ("function", "verdict", "execution", "observed",
+                     "completeness", "failures")})
+    print(json.dumps(summary, indent=2, sort_keys=True))
     return 0
 
 

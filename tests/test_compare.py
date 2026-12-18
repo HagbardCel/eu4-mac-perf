@@ -59,29 +59,25 @@ class ObservationComparisonTests(unittest.TestCase):
         a = (10, 20, 30, 255)
         b = (40, 50, 60, 255)
         c = (70, 80, 90, 255)
-        exact = [(0, 0, a, 2, 2, "RGBA8"), (1, 0, b, 2, 2, "RGBA8")]
+        def entry(op, rgba, layout="RGBA8", target=0, width=2):
+            return (op, target, rgba, width, 2, layout)
+        exact = [entry(0, a), entry(1, b)]
         cases = [
-            ("exact", exact,
-             [(0, 0, a, 2, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8")],
+            ("exact", exact, [entry(0, a, "BGRA8"), entry(1, b, "BGRA8")],
              "exact", None, 1),
-            ("earliest-divergence",
-             [(0, 0, a, 2, 2, "RGBA8"), (2, 0, b, 2, 2, "RGBA8")],
-             [(0, 0, c, 2, 2, "BGRA8"), (2, 0, b, 2, 2, "BGRA8")],
+            ("earliest-divergence", [entry(0, a), entry(2, b)],
+             [entry(0, c, "BGRA8"), entry(2, b, "BGRA8")],
              "divergent", 0, None),
-            ("missing", exact, [(0, 0, a, 2, 2, "BGRA8")],
+            ("missing", exact, [entry(0, a, "BGRA8")],
              "incomplete", None, None),
             ("incompatible", exact,
-             [(0, 0, a, 3, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8")],
+             [entry(0, a, "BGRA8", width=3), entry(1, b, "BGRA8")],
              "incomplete", None, None),
             ("unexpected", exact,
-             [(0, 0, a, 2, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8"),
-              (2, 0, c, 2, 2, "BGRA8")],
+             [entry(0, a, "BGRA8"), entry(1, b, "BGRA8"), entry(2, c, "BGRA8")],
              "incomplete", None, None),
-            ("verified-prefix",
-             [(0, 0, a, 2, 2, "RGBA8"), (1, 0, b, 2, 2, "RGBA8"),
-              (2, 0, c, 2, 2, "RGBA8")],
-             [(0, 0, a, 2, 2, "BGRA8"), (1, 0, b, 2, 2, "BGRA8"),
-              (2, 0, a, 2, 2, "BGRA8")],
+            ("verified-prefix", [entry(0, a), entry(1, b), entry(2, c)],
+             [entry(0, a, "BGRA8"), entry(1, b, "BGRA8"), entry(2, a, "BGRA8")],
              "divergent", 2, 1),
         ]
         for name, reference, candidate, status, operation, verified in cases:
@@ -135,71 +131,53 @@ class ObservationComparisonTests(unittest.TestCase):
     def test_observation_manifest_identity_and_order_are_enforced(self):
         reference_dir = support.scratch(self, prefix="reference-")
         candidate_dir = support.scratch(self, prefix="candidate-")
-        reference = self.manifest(
-            reference_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
-            "reference")
-        candidate = self.manifest(
-            candidate_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
-            "completed")
+        pixel = (1, 2, 3, 255)
+        entry = (0, 0, pixel, 2, 2, "RGBA8")
+
+        def manifests(reference_entries, candidate_entries):
+            return (self.manifest(reference_dir, reference_entries, "reference"),
+                    self.manifest(candidate_dir, candidate_entries, "completed"))
+
+        def report(reference, candidate):
+            return compare_observations(
+                reference, candidate, reference_dir=reference_dir,
+                candidate_dir=candidate_dir)
+
+        reference, candidate = manifests([entry], [entry])
         path = candidate_dir / candidate["observations"][0]["file"]
         body = bytearray(path.read_bytes())
         body[0] ^= 0xFF
         path.write_bytes(bytes(body))
-        report = compare_observations(reference, candidate,
-                                      reference_dir=reference_dir,
-                                      candidate_dir=candidate_dir)
-        self.assertEqual(report["status"], "incomplete")
-        self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
+        tampered = report(reference, candidate)
+        self.assertEqual(tampered["status"], "incomplete")
+        self.assertEqual(tampered["first_evidence_gap"]["kind"], "invalid")
 
         # Two distinct targets at one operation are valid; a repeated
         # identity or a decreasing one is not.
-        candidate = self.manifest(
-            candidate_dir,
-            [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8"),
-             (0, 1, (1, 2, 3, 255), 2, 2, "RGBA8")], "completed")
-        reference = self.manifest(
-            reference_dir,
-            [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8"),
-             (0, 1, (1, 2, 3, 255), 2, 2, "RGBA8")], "reference")
-        self.assertEqual(compare_observations(
-            reference, candidate, reference_dir=reference_dir,
-            candidate_dir=candidate_dir)["status"], "exact")
-        candidate = self.manifest(
-            candidate_dir,
-            [(1, 0, (1, 2, 3, 255), 2, 2, "RGBA8"),
-             (0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")], "completed")
-        report = compare_observations(reference, candidate,
-                                      reference_dir=reference_dir,
-                                      candidate_dir=candidate_dir)
-        self.assertEqual(report["status"], "incomplete")
+        paired = [entry, (0, 1, pixel, 2, 2, "RGBA8")]
+        reference, candidate = manifests(paired, paired)
+        self.assertEqual(report(reference, candidate)["status"], "exact")
+        reference, candidate = manifests(paired, [paired[1], paired[0]])
+        out_of_order = report(reference, candidate)
+        self.assertEqual(out_of_order["status"], "incomplete")
         self.assertTrue(any("out of order" in item
-                            for item in report["duplicate_or_malformed"]))
+                            for item in out_of_order["duplicate_or_malformed"]))
 
         # A payload path outside the evidence directory is refused; a missing
         # admitted payload is an evidence gap, not an exact comparison.
-        candidate = self.manifest(
-            candidate_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
-            "completed")
-        candidate["observations"][0]["file"] = "../outside.bgra"
-        report = compare_observations(reference, candidate,
-                                      reference_dir=reference_dir,
-                                      candidate_dir=candidate_dir)
-        self.assertEqual(report["status"], "incomplete")
-        self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
-        candidate = self.manifest(
-            candidate_dir, [(0, 0, (1, 2, 3, 255), 2, 2, "RGBA8")],
-            "completed")
-        (candidate_dir / candidate["observations"][0]["file"]).unlink()
-        report = compare_observations(reference, candidate,
-                                      reference_dir=reference_dir,
-                                      candidate_dir=candidate_dir)
-        self.assertEqual(report["status"], "incomplete")
-        self.assertEqual(report["first_evidence_gap"]["kind"], "invalid")
+        for mutate in (
+                lambda c: c["observations"][0].__setitem__("file", "../outside.bgra"),
+                lambda c: (candidate_dir / c["observations"][0]["file"]).unlink()):
+            reference, candidate = manifests(paired, [entry])
+            mutate(candidate)
+            gap = report(reference, candidate)
+            self.assertEqual(gap["status"], "incomplete")
+            self.assertEqual(gap["first_evidence_gap"]["kind"], "invalid")
 
     def test_manifest_workload_correspondence(self):
         a = (10, 20, 30, 255)
         entries = [(0, 0, a, 2, 2, "RGBA8")]
-        def run(reference_hash, candidate_hash):
+        def run(reference_hash, candidate_hash, **options):
             reference_dir = support.scratch(self, prefix="reference-")
             candidate_dir = support.scratch(self, prefix="candidate-")
             reference = self.manifest(reference_dir, entries, "reference")
@@ -210,40 +188,28 @@ class ObservationComparisonTests(unittest.TestCase):
                 candidate["input_sha256"] = candidate_hash
             return compare_observations(
                 reference, candidate, reference_dir=reference_dir,
-                candidate_dir=candidate_dir, first_operation=0)
+                candidate_dir=candidate_dir, first_operation=0, **options)
         matching = run("a" * 64, "a" * 64)
         self.assertEqual(matching["correspondence"]["workload"], "matched")
         self.assertEqual(matching["correspondence"]["provenance"], "declared")
         self.assertIsNone(matching["verified_prefix"])
-        reference_dir = support.scratch(self, prefix="reference-")
-        candidate_dir = support.scratch(self, prefix="candidate-")
-        reference = self.manifest(reference_dir, entries, "reference")
-        candidate = self.manifest(candidate_dir, entries, "completed")
-        reference["input_sha256"] = candidate["input_sha256"] = "a" * 64
-        established = compare_observations(
-            reference, candidate, reference_dir=reference_dir,
-            candidate_dir=candidate_dir, first_operation=0, established=True)
-        self.assertEqual(established["correspondence"]["provenance"],
-                         "established")
+        established = run("a" * 64, "a" * 64, established=True)
+        self.assertEqual(established["correspondence"]["provenance"], "established")
         self.assertIsNotNone(established["verified_prefix"])
         mismatched = run("a" * 64, "b" * 64)
         self.assertEqual(mismatched["correspondence"]["workload"], "mismatched")
         self.assertEqual(mismatched["status"], "incomplete")
-        self.assertIn("different workloads",
-                      " ".join(mismatched["duplicate_or_malformed"]))
-        declared = run("a" * 64, None)
-        self.assertEqual(declared["correspondence"]["workload"], "declared-only")
-        self.assertIsNone(declared["verified_prefix"])
-        undeclared = run(None, None)
-        self.assertEqual(undeclared["correspondence"]["workload"], "undeclared")
-        self.assertIsNone(undeclared["verified_prefix"])
-        malformed = run(7, None)
-        self.assertEqual(malformed["correspondence"]["workload"], "malformed")
-        self.assertEqual(malformed["status"], "incomplete")
-        self.assertIsNone(malformed["verified_prefix"])
-        same_invalid = run("z" * 64, "z" * 64)
-        self.assertEqual(same_invalid["correspondence"]["workload"], "malformed")
-        self.assertIsNone(same_invalid["verified_prefix"])
+        self.assertIn("different workloads", " ".join(mismatched["duplicate_or_malformed"]))
+        for hashes, workload, status in (
+                (("a" * 64, None), "declared-only", None),
+                ((None, None), "undeclared", None),
+                ((7, None), "malformed", "incomplete"),
+                (("z" * 64, "z" * 64), "malformed", None)):
+            report = run(*hashes)
+            self.assertEqual(report["correspondence"]["workload"], workload)
+            if status is not None:
+                self.assertEqual(report["status"], status)
+            self.assertIsNone(report["verified_prefix"])
 
     def test_replay_manifest_binds_workload_identity(self):
         support.hosts(self)
@@ -363,35 +329,34 @@ class ObservationComparisonTests(unittest.TestCase):
             (directory / "observations.json").write_text(json.dumps(document))
             return directory
 
+        def cli(*arguments):
+            return subprocess.run([sys.executable, "-m", "tools.compare", *arguments],
+                                  cwd=REPO_ROOT, capture_output=True, text=True)
+
         reference = write("reference", [(0, 0, a, 2, 2, "RGBA8")], "reference")
+        manifest = str(reference / "observations.json")
         def run(candidate):
-            return subprocess.run(
-                [sys.executable, "-m", "tools.compare",
-                 "--reference-manifest", str(reference / "observations.json"),
-                 "--actual-manifest", str(candidate / "observations.json")],
-                cwd=REPO_ROOT, capture_output=True, text=True).returncode
+            return cli("--reference-manifest", manifest,
+                       "--actual-manifest", str(candidate / "observations.json"))
 
         self.assertEqual(run(write("exact", [(0, 0, a, 2, 2, "BGRA8")],
-                                   "completed")), 0)
+                                   "completed")).returncode, 0)
         self.assertEqual(run(write("divergent", [(0, 0, b, 2, 2, "BGRA8")],
-                                   "completed")), 1)
+                                   "completed")).returncode, 1)
         missing = write("missing", [(0, 0, a, 2, 2, "BGRA8")], "completed")
         document = json.loads((missing / "observations.json").read_text())
         (missing / document["observations"][0]["file"]).unlink()
-        self.assertEqual(run(missing), 2)
+        incomplete = run(missing)
+        self.assertEqual(incomplete.returncode, 1)
+        self.assertEqual(json.loads(incomplete.stdout)["status"], "incomplete")
 
         for arguments in (
-                ["--reference-manifest", str(reference / "observations.json"),
-                 "--actual-manifest", str(reference / "observations.json"),
+                ["--reference-manifest", manifest, "--actual-manifest", manifest,
                  "--width", "2"],
-                ["--reference", str(reference / "observations.json"),
-                 "--actual", str(reference / "observations.json"),
-                 "--actual-manifest", str(reference / "observations.json")],
-                ["--reference", str(reference / "observations.json"),
-                 "--actual", str(reference / "observations.json"),
+                ["--reference", manifest, "--actual", manifest,
+                 "--actual-manifest", manifest],
+                ["--reference", manifest, "--actual", manifest,
                  "--first-operation", "0"]):
             with self.subTest(arguments=arguments):
-                completed = subprocess.run(
-                    [sys.executable, "-m", "tools.compare", *arguments],
-                    cwd=REPO_ROOT, capture_output=True, text=True)
+                completed = cli(*arguments)
                 self.assertEqual(completed.returncode, 2, completed.stderr)

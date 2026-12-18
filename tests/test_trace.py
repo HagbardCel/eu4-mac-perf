@@ -134,17 +134,22 @@ class TraceRequestTests(unittest.TestCase):
                 "memory": request["memory"], "display": display}
         return request, base
 
+    def refuses(self, document, request, *, pattern=None, **options):
+        context = (self.assertRaisesRegex(trace.TraceError, pattern)
+                   if pattern else self.assertRaises(trace.TraceError))
+        with context:
+            trace._admit(document, request, Path("/tmp"), **options)
+
     def test_observation_admission(self):
         request, base = self.admission_fixture()
+
         document = trace._admit(observation(base), request, Path("/tmp"))
         self.assertEqual(document["status"], "observed")
         duplicate = dict(request, memory=list(request["memory"]) * 2)
-        with self.assertRaisesRegex(trace.TraceError, "duplicate memory"):
-            trace._admit(observation(base), duplicate, Path("/tmp"))
+        self.refuses(observation(base), duplicate, pattern="duplicate memory")
         malformed = observation(base)
         malformed["invocations"][0]["memory"]["entry"]["context"]["bytes"] = "zz"
-        with self.assertRaisesRegex(trace.TraceError, "valid hex"):
-            trace._admit(malformed, request, Path("/tmp"))
+        self.refuses(malformed, request, pattern="valid hex")
         for name, mutate in (
                 ("schema", lambda item: item.update(schema="native-function-observation/v1")),
                 ("function frame", lambda item: item["invocations"][0]["function"].update(frame="other")),
@@ -162,8 +167,7 @@ class TraceRequestTests(unittest.TestCase):
             with self.subTest(name=name):
                 refused = observation(base)
                 mutate(refused)
-                with self.assertRaises(trace.TraceError):
-                    trace._admit(refused, request, Path("/tmp"))
+                self.refuses(refused, request)
         probed = dict(request, display=dict(
             request["display"],
             window_probe=str(Path(request["display"]["placement_library"]).parent / "probe")))
@@ -178,21 +182,18 @@ class TraceRequestTests(unittest.TestCase):
                         "frontmost_is_target": False}):
             refused = observation(dict(base, display=probed["display"]))
             refused["invocations"][0]["window_observation"] = window
-            with self.assertRaises(trace.TraceError):
-                trace._admit(refused, probed, Path("/tmp"))
+            self.refuses(refused, probed)
         for mutate in (lambda item: item["invocations"][0]["window_observation"].update(pid=1),
                        lambda item: item["invocations"][0]["window_observation"].update(frontmost_is_target=True),
                        lambda item: item["invocations"][0].pop("loaded_libraries")):
             document = observation(dict(base, display=probed["display"]))
             mutate(document)
-            with self.assertRaises(trace.TraceError):
-                trace._admit(document, probed, Path("/tmp"))
+            self.refuses(document, probed)
         no_probe = dict(probed, display={
             key: value for key, value in probed["display"].items()
             if key != "window_probe"})
-        with self.assertRaisesRegex(trace.TraceError, "window probe"):
-            trace._admit(observation(dict(base, display=no_probe["display"])),
-                         no_probe, Path("/tmp"))
+        self.refuses(observation(dict(base, display=no_probe["display"])), no_probe,
+                     pattern="window probe")
         for name, mutate_request, mutate_document in (
                 ("missing sample display", lambda display: None,
                  lambda document: document["invocations"][0]["window_observation"].pop("display")),
@@ -211,8 +212,7 @@ class TraceRequestTests(unittest.TestCase):
                 mutate_request(display)
                 refused = observation(dict(base, display=display))
                 mutate_document(refused)
-                with self.assertRaises(trace.TraceError):
-                    trace._admit(refused, dict(probed, display=display), Path("/tmp"))
+                self.refuses(refused, dict(probed, display=display))
         negative = dict(probed["display"], origin="-100,0")
         self.assertEqual(trace._admit(
             observation(dict(base, display=negative)),
@@ -235,10 +235,9 @@ class TraceRequestTests(unittest.TestCase):
                                       selected=2)["admission"]["selected"], 2)
         duplicate = json.loads(json.dumps(document))
         duplicate["invocations"][1]["invocation"] = 1
-        with self.assertRaisesRegex(trace.TraceError, "duplicate"):
-            trace._admit(duplicate, request, Path("/tmp"))
-        with self.assertRaisesRegex(trace.TraceError, "outside the requested"):
-            trace._admit(document, request, Path("/tmp"), selected=99)
+        self.refuses(duplicate, request, pattern="duplicate")
+        self.refuses(document, request, pattern="outside the requested",
+                     selected=99)
         request, base = self.admission_fixture(invocation=1, count=2)
         display = dict(request["display"], window_probe="probe")
         request = dict(request, display=display)
@@ -248,21 +247,18 @@ class TraceRequestTests(unittest.TestCase):
         document["invocations"][0].pop("registers")
         document["invocations"][1]["window_observation"]["pid"] = 1
         problems: list[str] = []
-        with self.assertRaisesRegex(trace.TraceError, "register"):
-            trace._admit(document, request, Path("/tmp"), operational=problems)
+        self.refuses(document, request, pattern="register", operational=problems)
         self.assertTrue(any("window observation" in problem for problem in problems))
         malformed = observation(dict(base, display=display))
         malformed["invocations"] = ["not-an-object", dict(malformed["invocations"][0],
             invocation=2, window_observation=dict(
                 malformed["invocations"][0]["window_observation"], pid=1))]
         problems = []
-        with self.assertRaisesRegex(trace.TraceError, "not an object"):
-            trace._admit(malformed, dict(request, count=2), Path("/tmp"),
-                         operational=problems)
+        self.refuses(malformed, dict(request, count=2),
+                     pattern="not an object", operational=problems)
         self.assertTrue(any("window observation" in problem for problem in problems))
-        with self.assertRaisesRegex(trace.TraceError, "bounds"):
-            trace._admit(observation(dict(base, display=display)),
-                         dict(request, count=65), Path("/tmp"))
+        self.refuses(observation(dict(base, display=display)),
+                     dict(request, count=65), pattern="bounds")
 
     def sleeper(self):
         child = subprocess.Popen([sys.executable, "-c",
@@ -378,22 +374,18 @@ class TraceRequestTests(unittest.TestCase):
         self.assertTrue(lifecycle["launch_failed"])
         self.assertEqual(document.get("status"), "launch-failed")
 
-        child = self.sleeper()
-        with self.assertRaises(SystemExit):
-            run("cancelled", child=child)
-        lifecycle = json.loads((root / "out-cancelled-child/lifecycle.json").read_text())
-        self.assertTrue(lifecycle["interrupted"])
-        self.assertTrue(lifecycle["cleanup"]["terminated"])
-        child.wait(timeout=5)
-
-        child = self.sleeper()
-        with self.assertRaisesRegex(trace.original_process.LaunchError,
-                                    "budget"):
-            run("timeout", child=child)
-        lifecycle = json.loads((root / "out-timeout-child/lifecycle.json").read_text())
-        self.assertTrue(lifecycle["timed_out"])
-        self.assertTrue(lifecycle["cleanup"]["terminated"])
-        child.wait(timeout=5)
+        for outcome, failure, field in (
+                ("cancelled", self.assertRaises(SystemExit), "interrupted"),
+                ("timeout", self.assertRaisesRegex(trace.original_process.LaunchError,
+                                                  "budget"), "timed_out")):
+            child = self.sleeper()
+            with failure:
+                run(outcome, child=child)
+            lifecycle = json.loads(
+                (root / f"out-{outcome}-child/lifecycle.json").read_text())
+            self.assertTrue(lifecycle[field])
+            self.assertTrue(lifecycle["cleanup"]["terminated"])
+            child.wait(timeout=5)
 
         spawn = self._launch("captured", root, pid=dead)
         with mock.patch.object(trace.original_process.process, "run",
@@ -459,9 +451,7 @@ class TraceRequestTests(unittest.TestCase):
                                     side_effect=AssertionError("no launch may start"))):
                 with self.subTest(case=name):
                     refused = self.observe(operator)
-                    self.assertFalse(refused["ok"])
-                    self.assertTrue(refused["operational"]["settled"])
-                    self.assertIn(message, " ".join(refused["operational"]["problems"]))
+                    assert_settled_refusal(self, refused, message)
             self.assertEqual(list((evidence / "research").iterdir()), [])
 
         def no_display(_mocks, display, _lease):
@@ -483,18 +473,14 @@ class TraceRequestTests(unittest.TestCase):
                                side_effect=trace.artifacts.Refused("retained root refused")):
             refused = trace.observe(self.envelope()[2], "f", "0x15ec36a", registers=["rdi"],
                                     memory=[{"name": "x", "source": "rdi", "offset": 0, "size": 1}])
-            self.assertFalse(refused["ok"])
-            self.assertTrue(refused["operational"]["settled"])
-            self.assertNotEqual(refused.get("request_error"), True)
-            self.assertIn("retained root refused",
-                          " ".join(refused["operational"]["problems"]))
+            assert_settled_refusal(self, refused, "retained root refused",
+                                   request_error=True)
         missing = trace.observe({"files": {"exe": ["/pinned", "0" * 64]}},
                                 "GfxSetConstantBuffer", "0x15ec36a", registers=["rdi"],
                                 mode="gl", memory=[{"name": "context", "source": "rdi",
                                                     "offset": 0, "size": 4}])
-        self.assertEqual((missing["ok"], missing["operational"]["settled"]), (False, True))
-        self.assertNotEqual(missing.get("request_error"), True)
-        self.assertIn("workspace boundary", " ".join(missing["operational"]["problems"]))
+        assert_settled_refusal(self, missing, "workspace boundary",
+                               request_error=True)
 
 
 DESCRIPTOR = support.DEPTH_DESCRIPTOR
@@ -709,6 +695,14 @@ def _acquisition(value) -> Path:
     return Path(value["acquisition"]) if isinstance(value, dict) else Path(value)
 
 
+def assert_settled_refusal(test, result, message, *, request_error=False):
+    test.assertFalse(result["ok"])
+    test.assertTrue(result["operational"]["settled"])
+    if request_error:
+        test.assertNotEqual(result.get("request_error"), True)
+    test.assertIn(message, " ".join(result["operational"]["problems"]))
+
+
 def compare_acquisitions(original, candidate, evidence: Path) -> dict:
     """Compare two produced acquisitions through the trusted admission."""
     from validation import function_compare as fc
@@ -732,22 +726,33 @@ class ProducerVerifierTests(unittest.TestCase):
         return support.scratch(self, prefix="trace-evidence-",
                                base=support.REPO_ROOT / ".build").resolve()
 
+    def assert_reopened(self, evidence, root, result):
+        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                mock.patch.object(trace, "TARGET", evidence / "target.json"):
+            reopened = trace.acquisition_report(root)
+        self.assertEqual(reopened["ok"], result["ok"])
+        self.assertEqual(reopened["scientific"]["status"], result["status"])
+        self.assertEqual(reopened["operational"], result["operational"])
+        self.assertEqual(reopened["scientific"], result["scientific"])
+
+    def produced(self, mode="gl", **options):
+        evidence = self.evidence()
+        result = produce(self, mode=mode, evidence=evidence, **options)
+        return evidence, result, Path(result["acquisition"])
+
     def pair(self, **candidate):
         evidence = self.evidence()
         return (evidence, produce(self, mode="gl", evidence=evidence),
                 produce(self, mode="gl-live", evidence=evidence, **candidate))
 
     def test_metal_configuration_and_report_controls(self):
-        blocking = {"malformed status": lambda r: r.update(status=["initialized"])}
-        evidence = self.evidence()
-        original = produce(self, mode="gl", evidence=evidence)
-        for name, mutate in blocking.items():
-            with self.subTest(case=name):
-                produced = produce(self, mode="metal-live", evidence=evidence)
-                _rewrite_retained(Path(produced["acquisition"]), "metal-report.json",
-                                  "metal_report_sha256", mutate)
-                result = compare_acquisitions(original, produced, evidence)
-                self.assertIn(result["disposition"], ("incomplete", "unsupported"), result)
+        evidence, original, _ = self.produced()
+        produced = produce(self, mode="metal-live", evidence=evidence)
+        _rewrite_retained(Path(produced["acquisition"]), "metal-report.json",
+                          "metal_report_sha256",
+                          lambda report: report.update(status=["initialized"]))
+        result = compare_acquisitions(original, produced, evidence)
+        self.assertIn(result["disposition"], ("incomplete", "unsupported"), result)
         produced = produce(self, mode="metal-live", evidence=evidence)
         (Path(produced["acquisition"]) / "metal-live-config.json").write_text("{}\n")
         result = compare_acquisitions(original, produced, evidence)
@@ -759,8 +764,7 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertNotIn(result["disposition"], ("exact", "divergent"), result)
 
     def test_missing_metal_report_is_a_structured_scientific_result(self):
-        evidence = self.evidence()
-        result = produce(self, mode="metal-live", evidence=evidence, omit_report=True)
+        evidence, result, _ = self.produced("metal-live", omit_report=True)
         self.assertFalse(result["ok"])
         self.assertTrue(result["acquisition"])
         self.assertTrue(any("Metal report" in problem
@@ -773,9 +777,7 @@ class ProducerVerifierTests(unittest.TestCase):
             trace.admit_acquisition(root)
 
     def test_malformed_observation_is_a_structured_negative_result(self):
-        evidence = self.evidence()
-        result = produce(self, mode="gl", evidence=evidence,
-                         malformed_observation=True)
+        evidence, result, _ = self.produced(malformed_observation=True)
         self.assertFalse(result["ok"])
         self.assertTrue(result["acquisition"])
         self.assertTrue(any("observation" in problem
@@ -794,9 +796,7 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(Path(result["acquisition"]).is_dir())
 
     def test_failed_window_isolation_is_operational_when_reopened(self):
-        evidence = self.evidence()
-        result = produce(self, mode="gl", evidence=evidence)
-        root = Path(result["acquisition"])
+        evidence, result, root = self.produced()
 
         def failed_window(document):
             document["status"] = "incomplete"
@@ -818,9 +818,7 @@ class ProducerVerifierTests(unittest.TestCase):
     def test_settlement_requires_verified_lifecycle_and_restoration_receipts(self):
         for relative in ("native/lifecycle.json", "display-restoration.json"):
             with self.subTest(receipt=relative):
-                evidence = self.evidence()
-                result = produce(self, mode="gl", evidence=evidence)
-                root = Path(result["acquisition"])
+                evidence, result, root = self.produced()
                 self.assertTrue(_cold_report(evidence, root)["operational"]["settled"])
                 path = root / relative
                 path.write_text(path.read_text() + "\n")
@@ -829,9 +827,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 self.assertFalse(reopened["operational"]["settled"], reopened)
 
     def test_observation_without_an_invocation_remains_operational(self):
-        evidence = self.evidence()
-        result = produce(self, mode="gl", evidence=evidence)
-        root = Path(result["acquisition"])
+        evidence, result, root = self.produced()
 
         def no_invocation(document):
             document["status"] = "no-invocation"
@@ -846,14 +842,12 @@ class ProducerVerifierTests(unittest.TestCase):
                              for problem in reopened["operational"]["problems"]))
 
     def test_new_metal_boundary_is_admitted_with_diagnostics(self):
-        evidence = self.evidence()
         def update(report):
             report.update(
                 status="stopped", boundary_kind="expected_unsupported_engine_boundary",
                 boundary="_GfxNewBoundary", boundary_rva="0x15ed123",
                 boundary_disposition="expected_unsupported_engine_boundary")
-        produced = produce(self, mode="metal-live", evidence=evidence,
-                           report_update=update)
+        evidence, produced, _ = self.produced("metal-live", report_update=update)
         self.assertTrue(produced["ok"], produced)
         self.assertFalse(produced["scientific"]["problems"], produced)
         self.assertEqual(produced["scientific"]["metal"]["boundary"],
@@ -887,9 +881,7 @@ class ProducerVerifierTests(unittest.TestCase):
         for label, options in (("metal candidate", {"mode": "metal-live", "role": "gl"}),
                                ("gl candidate", {"mode": "gl-live", "role": "metal"})):
             refused = produce(self, evidence=evidence, **options)
-            self.assertFalse(refused["ok"])
-            self.assertTrue(refused["operational"]["settled"])
-            self.assertIn(label, " ".join(refused["operational"]["problems"]))
+            assert_settled_refusal(self, refused, label)
         original = produce(self, mode="gl", evidence=evidence,
                            function="_GfxCreateDepthStencilState", rva="0x15e9d61")
         candidate = produce(
@@ -902,10 +894,7 @@ class ProducerVerifierTests(unittest.TestCase):
         for mode in ("metal-live", "gl-live"):
             refused = produce(self, mode=mode, evidence=evidence,
                               replacement="bad symbol")
-            self.assertFalse(refused["ok"])
-            self.assertTrue(refused["operational"]["settled"])
-            self.assertIn("replacement export name",
-                          " ".join(refused["operational"]["problems"]))
+            assert_settled_refusal(self, refused, "replacement export name")
 
     def test_metal_cold_admission_enforces_scope_and_request_shape(self):
         cases = (
@@ -921,9 +910,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 replacement={"symbol": "replacement"}), "candidate-only"))
         for mode, name, mutate, pattern in cases:
             with self.subTest(case=name):
-                evidence = self.evidence()
-                produced = produce(self, mode=mode, evidence=evidence)
-                root = Path(produced["acquisition"])
+                evidence, produced, root = self.produced(mode)
                 request_path = root / "native/request.json"
                 request = json.loads(request_path.read_text())
                 mutate(request)
@@ -947,14 +934,13 @@ class ProducerVerifierTests(unittest.TestCase):
              "indirection": True},
             {"name": "buffer", "source": "rsi", "offset": 0, "size": 16,
              "indirection": False}]
-        evidence, scratch = self.evidence(), support.scratch(self)
+        selector = {"function": "_GfxSetConstantBuffer", "rva": "0x15ec36a",
+                    "registers": ["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
+                    "memory": memory}
+        scratch = support.scratch(self)
         experiment = scratch / "experiment.json"
         experiment.write_text(json.dumps(support.set_constant_experiment()))
-        produced = produce(
-            self, mode="gl", evidence=evidence, function="_GfxSetConstantBuffer",
-            rva="0x15ec36a", registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
-            memory=memory)
-        root = Path(produced["acquisition"])
+        evidence, produced, root = self.produced(**selector)
 
         def run(source, out, patch, *extra):
             argv = ["--function", "gfx_set_constant_buffer", "--experiment", str(experiment),
@@ -966,35 +952,24 @@ class ProducerVerifierTests(unittest.TestCase):
                   contextlib.redirect_stdout(io.StringIO())):
                 return fd.main(argv + list(extra))
 
-        out = scratch / "out"
-        self.assertEqual(run(root, out, contextlib.nullcontext()), 0)
-        document = json.loads((out / "differential.json").read_text())
+        def outcome(source, out, patch, *extra):
+            self.assertEqual(run(source, out, patch, *extra), 0)
+            return json.loads((out / "differential.json").read_text())
+
+        document = outcome(root, scratch / "out", contextlib.nullcontext())
         self.assertEqual((document["verdict"], document["execution"], document["evidence"]["tier"]),
                          ("agree", "completed", "authentic-original"))
-        incomplete = produce(self, mode="gl", evidence=evidence, count=2,
-                             function="_GfxSetConstantBuffer", rva="0x15ec36a",
-                             registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
-                             memory=memory)
-        incomplete_out = scratch / "incomplete-out"
         denied = mock.patch.object(fd.fc, "run_host",
                                    side_effect=AssertionError("host ran on incomplete acquisition"))
-        self.assertEqual(run(incomplete["acquisition"], incomplete_out, denied), 0)
-        incomplete_doc = json.loads((incomplete_out / "differential.json").read_text())
-        self.assertEqual((incomplete_doc["verdict"], incomplete_doc["execution"]),
-                         ("incomplete", "not-run"))
-        failed = produce(self, mode="gl", evidence=evidence, lldb_returncode=1,
-                         function="_GfxSetConstantBuffer", rva="0x15ec36a",
-                         registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
-                         memory=memory)
-        failed_out = scratch / "failed-out"
-        self.assertEqual(run(failed["acquisition"], failed_out, denied), 0)
-        failed_doc = json.loads((failed_out / "differential.json").read_text())
-        self.assertEqual((failed_doc["verdict"], failed_doc["execution"]),
-                         ("incomplete", "not-run"))
-        selected = produce(self, mode="gl", evidence=evidence, count=2,
-                           function="_GfxSetConstantBuffer", rva="0x15ec36a",
-                           registers=["rdi", "rsi", "rcx", "r9", "rbp", "rax"],
-                           memory=memory)
+        for name, options in (("incomplete", {"count": 2}),
+                              ("failed", {"lldb_returncode": 1})):
+            acquisition = produce(self, mode="gl", evidence=evidence,
+                                  **selector, **options)
+            document = outcome(acquisition["acquisition"],
+                               scratch / f"{name}-out", denied)
+            self.assertEqual((document["verdict"], document["execution"]),
+                             ("incomplete", "not-run"))
+        selected = produce(self, mode="gl", evidence=evidence, count=2, **selector)
         selected_root = Path(selected["acquisition"])
         observation_path = selected_root / "native/observation.json"
         observation = json.loads(observation_path.read_text())
@@ -1009,10 +984,8 @@ class ProducerVerifierTests(unittest.TestCase):
         record = json.loads((selected_root / "acquisition.json").read_text())
         record["observation_sha256"] = trace.sha256_file(observation_path)
         (selected_root / "acquisition.json").write_text(json.dumps(record) + "\n")
-        selected_out = scratch / "selected-out"
-        self.assertEqual(run(selected_root, selected_out, contextlib.nullcontext(),
-                             "--invocation", "2"), 0)
-        selected_doc = json.loads((selected_out / "differential.json").read_text())
+        selected_doc = outcome(selected_root, scratch / "selected-out",
+                               contextlib.nullcontext(), "--invocation", "2")
         self.assertEqual(selected_doc["verdict"], "differ")
         refused_invocation = mock.patch.object(
             fd.fc, "run_host", side_effect=AssertionError("host ran without observation"))
@@ -1165,9 +1138,7 @@ class ProducerVerifierTests(unittest.TestCase):
         for name, relative, field, mutate, modes, operational, reason in cases:
             for mode in modes:
                 with self.subTest(case=name, route=mode):
-                    evidence = self.evidence()
-                    result = produce(self, mode=mode, evidence=evidence)
-                    root = Path(result["acquisition"])
+                    evidence, result, root = self.produced(mode)
                     self.assertTrue(_cold_report(evidence, root)["ok"])
                     _rewrite_retained(root, relative, field, mutate)
                     cold = _cold_report(evidence, root)
@@ -1233,6 +1204,20 @@ class ProducerVerifierTests(unittest.TestCase):
             document["observation"]["directory"] = "bad\0path"
             (root / "association.json").write_text(json.dumps(document))
 
+        def refusal(evidence, researched, association, before, *,
+                    patch=contextlib.nullcontext(), expect=None, probe=False):
+            with patch:
+                refused = produce(self, mode="metal-live", evidence=evidence,
+                                  prepared_association=association)
+            self.assertFalse(refused["ok"])
+            self.assertTrue(refused["operational"]["settled"])
+            problem = " ".join(refused["operational"]["problems"])
+            if probe:
+                self.assertTrue("association" in problem or "prepared" in problem)
+            else:
+                self.assertIn(expect, problem)
+            self.assertEqual(set(researched.iterdir()), before)
+
         for name, mutate in (
                 ("altered", lambda root: (root / "program-0/shared.metal").write_bytes(
                     b"// altered\n")),
@@ -1241,25 +1226,14 @@ class ProducerVerifierTests(unittest.TestCase):
             with self.subTest(case=name):
                 evidence, researched, association, before = prepared()
                 mutate(association)
-                refused = produce(self, mode="metal-live", evidence=evidence,
-                                  prepared_association=association)
-                self.assertFalse(refused["ok"])
-                self.assertTrue(refused["operational"]["settled"])
-                problem = " ".join(refused["operational"]["problems"])
-                self.assertTrue("association" in problem or "prepared" in problem)
-                self.assertEqual(set(researched.iterdir()), before)
+                refusal(evidence, researched, association, before, probe=True)
         for error in (trace.capture.CaptureError("association refused"), OSError("read failed")):
             with self.subTest(error=type(error).__name__):
                 evidence, researched, association, before = prepared()
-                with mock.patch.object(trace.capture, "prepared_association",
-                                       side_effect=error):
-                    refused = produce(self, mode="metal-live", evidence=evidence,
-                                      prepared_association=association)
-                    self.assertFalse(refused["ok"])
-                    self.assertTrue(refused["operational"]["settled"])
-                    self.assertIn(str(error),
-                                  " ".join(refused["operational"]["problems"]))
-                self.assertEqual(set(researched.iterdir()), before)
+                refusal(evidence, researched, association, before,
+                        patch=mock.patch.object(trace.capture, "prepared_association",
+                                                side_effect=error),
+                        expect=str(error))
 
         evidence = self.evidence()
         real_write = Path.write_text
@@ -1281,10 +1255,7 @@ class ProducerVerifierTests(unittest.TestCase):
             with self.subTest(changed=edit is not None):
                 with support.settings_readback_failure(edit) as failed:
                     refused = produce(self, mode="gl", evidence=self.evidence())
-                self.assertFalse(refused["ok"])
-                self.assertTrue(refused["operational"]["settled"])
-                self.assertIn("readback failed",
-                              " ".join(refused["operational"]["problems"]))
+                assert_settled_refusal(self, refused, "readback failed")
                 restored = failed["path"].read_bytes()
                 self.assertIn(b"fullScreen=yes", restored)
                 if edit is None:
@@ -1327,18 +1298,7 @@ class ProducerVerifierTests(unittest.TestCase):
                     self.assertFalse(result["ok"])
                     self.assertIn("cancelled",
                                   " ".join(result["operational"]["problems"]))
-                    with mock.patch.object(
-                            trace, "evidence_root", return_value=evidence), \
-                            mock.patch.object(
-                                trace, "TARGET", evidence / "target.json"):
-                        reopened = trace.acquisition_report(root)
-                    self.assertEqual(reopened["ok"], result["ok"])
-                    self.assertEqual(reopened["scientific"]["status"],
-                                     result["status"])
-                    self.assertEqual(reopened["operational"],
-                                     result["operational"])
-                    self.assertEqual(reopened["scientific"],
-                                     result["scientific"])
+                    self.assert_reopened(evidence, root, result)
 
     def test_sigterm_before_launch_restores_settings(self):
         real_prepare = trace.live_session.prepare_windowed_settings
@@ -1378,20 +1338,16 @@ class ProducerVerifierTests(unittest.TestCase):
                                    trace.original_process.process, "run",
                                    side_effect=OSError("LLDB spawn failed"))
                                if case == "spawn_failure" else None))
-                self.assertFalse(refused["ok"])
-                self.assertTrue(refused["operational"]["settled"])
-                self.assertIn("LLDB spawn failed" if case == "spawn_failure"
-                              else "cancelled before launch",
-                              " ".join(refused["operational"]["problems"]))
+                assert_settled_refusal(
+                    self, refused, "LLDB spawn failed" if case == "spawn_failure"
+                    else "cancelled before launch")
                 if case == "candidate":
                     self.assertIsNone(seen["path"])
                 else:
                     self.assertEqual(seen["path"].read_bytes(), support.SETTINGS_ORIGINAL)
 
     def test_sigterm_during_cleanup_query_preserves_outer_cancellation(self):
-        evidence = self.evidence()
-        result = produce(self, mode="gl", evidence=evidence, cleanup_cancel=True)
-        root = Path(result["acquisition"])
+        evidence, result, root = self.produced(cleanup_cancel=True)
         restoration = json.loads((root / "display-restoration.json").read_text())
         self.assertTrue(restoration["restored"])
         self.assertTrue(restoration["cancelled"])
@@ -1412,13 +1368,7 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertIn(b"fullScreen=yes", primary.read_bytes())
         self.assertFalse(result["ok"])
         self.assertIn("cancelled", " ".join(result["operational"]["problems"]))
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"):
-            reopened = trace.acquisition_report(root)
-        self.assertEqual(reopened["ok"], result["ok"])
-        self.assertEqual(reopened["scientific"]["status"], result["status"])
-        self.assertEqual(reopened["operational"], result["operational"])
-        self.assertEqual(reopened["scientific"], result["scientific"])
+        self.assert_reopened(evidence, root, result)
 
     def test_the_session_bounds_the_experiment(self):
         deadline = time.time() + 20
@@ -1473,14 +1423,11 @@ class ProducerVerifierTests(unittest.TestCase):
                                   side_effect=AssertionError("request prepared")):
             refused = produce(self, mode="gl", evidence=evidence,
                               operator_patch={"deadline": time.time() + 5})
-        self.assertFalse(refused["ok"])
-        self.assertTrue(refused["operational"]["settled"])
-        self.assertIn("closed", " ".join(refused["operational"]["problems"]))
+        assert_settled_refusal(self, refused, "closed")
         self.assertEqual(list(researched.iterdir()), [])
 
     def test_failed_execution_with_cleanup_is_structured(self):
-        evidence = self.evidence()
-        result = produce(self, mode="gl", evidence=evidence, run_timeout=True)
+        evidence, result, _ = self.produced(run_timeout=True)
         self.assertFalse(result["ok"])
         self.assertTrue(result["operational"]["ok"], result)
         self.assertEqual(result["operational"]["execution_outcome"], "timed_out")
@@ -1489,8 +1436,7 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue(Path(result["acquisition"]).is_dir())
 
     def test_lldb_nonzero_and_debuggee_crash_are_failed_experiments(self):
-        evidence = self.evidence()
-        failed = produce(self, mode="gl", evidence=evidence, lldb_returncode=1)
+        evidence, failed, _ = self.produced(lldb_returncode=1)
         self.assertEqual((failed["ok"], failed["operational"]["execution_outcome"]),
                          (False, "failed"))
         self.assertTrue(any("LLDB exited" in problem
@@ -1503,8 +1449,7 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertTrue((Path(crashed["acquisition"]) / "native/observation.json").is_file())
 
     def test_altered_effective_original_request_is_operational(self):
-        evidence = self.evidence()
-        result = produce(self, mode="gl", evidence=evidence, request_tamper=True)
+        evidence, result, _ = self.produced(request_tamper=True)
         self.assertFalse(result["ok"])
         self.assertFalse(result["operational"]["ok"], result)
         self.assertTrue(any("request" in problem
@@ -1576,10 +1521,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 yield
 
         result = produce(self, mode="gl", evidence=evidence, patch=faults())
-        self.assertFalse(result["ok"])
-        self.assertTrue(result["operational"]["settled"])
-        self.assertIn("simulated commit request",
-                      " ".join(result["operational"]["problems"]))
+        assert_settled_refusal(self, result, "simulated commit request")
         self.assertEqual(seen["primary"].read_bytes(), support.SETTINGS_ORIGINAL)
         self.assertEqual(seen["primary"].name, "settings.txt")
 
@@ -1592,11 +1534,8 @@ class ProducerVerifierTests(unittest.TestCase):
             patch=mock.patch.object(
                 trace.artifacts, "verify_dependencies",
                 side_effect=trace.artifacts.Refused("unadmitted dependency")))
-        self.assertFalse(refused["ok"])
-        self.assertTrue(refused["operational"]["settled"])
+        assert_settled_refusal(self, refused, "unadmitted dependency")
         self.assertIsNone(refused["acquisition"])
-        self.assertIn("unadmitted dependency",
-                      " ".join(refused["operational"]["problems"]))
         self.assertEqual(list(researched.iterdir()), [])
 
     def test_post_launch_failure_preserves_the_acquisition(self):

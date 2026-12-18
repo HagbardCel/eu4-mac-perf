@@ -116,6 +116,13 @@ class FunctionDifferentialTests(unittest.TestCase):
             return fd.evaluate(function, experiment, Path(SONAME), Path("/tmp"),
                                authentic=authentic)
 
+    def _candidate_with(self, offset, value):
+        candidate = _candidate_set_constant()
+        post = bytearray.fromhex(candidate["post"])
+        post[offset] = value
+        candidate["post"] = bytes(post).hex()
+        return candidate
+
     def test_set_constant_roles_and_matching_candidate(self):
         document = self._evaluate(_set_experiment())
         self.assertEqual(document["verdict"], "agree")
@@ -130,11 +137,8 @@ class FunctionDifferentialTests(unittest.TestCase):
                 ("word count", 0xC8, 9, "0xc8"),
                 ("outside the common window", 0x20, 0xFF, "0x20")):
             with self.subTest(name=name):
-                candidate = _candidate_set_constant()
-                post = bytearray.fromhex(candidate["post"])
-                post[offset] = value
-                candidate["post"] = bytes(post).hex()
-                document = self._evaluate(_set_experiment(), candidate=candidate)
+                document = self._evaluate(_set_experiment(),
+                                          candidate=self._candidate_with(offset, value))
                 self.assertEqual(document["verdict"], "differ")
                 self.assertTrue(any(fragment in failure
                                     for failure in document["failures"]))
@@ -162,11 +166,7 @@ class FunctionDifferentialTests(unittest.TestCase):
         experiment = _set_experiment()
         experiment["regions"].append(
             {"address": "0x101de4400", "bytes": "00" * 4, "access": "read"})
-        candidate = _candidate_set_constant()
-        post = bytearray.fromhex(candidate["post"])
-        post[0xC8] = 9
-        candidate["post"] = bytes(post).hex()
-        document = self._evaluate(experiment, candidate=candidate)
+        document = self._evaluate(experiment, candidate=self._candidate_with(0xC8, 9))
         self.assertEqual((document["observed"], document["completeness"],
                           document["verdict"]),
                          ("diverge", "incomplete", "incomplete"))
@@ -221,15 +221,23 @@ class FunctionDifferentialTests(unittest.TestCase):
             self.assertEqual((code, document["status"]), (1, status))
         code, document = run(support.scratch(self) / "absent-host", _emulation_set_constant())
         self.assertEqual((code, document["status"]), (1, "unavailable"))
+        with mock.patch.object(fd.research, "emulate", return_value=_emulation_set_constant()), \
+                mock.patch.object(fd.fc, "run_host",
+                                  side_effect=fc.HostUnavailable("host protocol failed")), \
+                self.assertRaisesRegex(fd.DifferentialUnavailable, "host protocol failed"):
+            fd.evaluate("gfx_set_constant_buffer", _set_experiment(), Path(SONAME), Path("/tmp"))
 
-    def test_authentic_observation_is_the_original_reference(self):
+    def _evaluate_authentic(self, observation):
         with mock.patch.object(fd.research, "emulate") as emulate, \
                 mock.patch.object(fd.fc, "run_host",
                                   return_value=(_candidate_set_constant(), None)):
             document = fd.evaluate(
                 "gfx_set_constant_buffer", _set_experiment(), Path(SONAME),
-                Path("/tmp"), authentic=_authentic_acquisition(
-                    self._authentic_observation()))
+                Path("/tmp"), authentic=_authentic_acquisition(observation))
+        return document, emulate
+
+    def test_authentic_observation_is_the_original_reference(self):
+        document, emulate = self._evaluate_authentic(self._authentic_observation())
         self.assertEqual(document["verdict"], "agree", document["failures"])
         self.assertEqual(document["evidence"]["tier"], "authentic-original")
         self.assertIsNone(document["emulated"])
@@ -256,12 +264,7 @@ class FunctionDifferentialTests(unittest.TestCase):
                 observation = self._authentic_observation()
                 observation["memory"]["exit"][name] = {
                     "address": address, "bytes": "00" * size}
-                with mock.patch.object(fd.research, "emulate") as emulate, \
-                        mock.patch.object(fd.fc, "run_host",
-                                          return_value=(_candidate_set_constant(), None)):
-                    document = fd.evaluate(
-                        "gfx_set_constant_buffer", _set_experiment(), Path(SONAME),
-                        Path("/tmp"), authentic=_authentic_acquisition(observation))
+                document, emulate = self._evaluate_authentic(observation)
                 self.assertNotEqual(document["verdict"], "agree")
                 self.assertEqual((document["verdict"], document["completeness"]),
                                  ("incomplete", "incomplete"))
@@ -322,10 +325,9 @@ class FunctionDifferentialTests(unittest.TestCase):
                 ({"original": {"name": "_GfxSetConstantBuffer", "scope": "function"},
                   "scope": "instruction_window"},
                  "whole-function comparison")):
-            with self.subTest(change=change):
-                with self.assertRaises(fd.DifferentialError) as refused:
-                    self._evaluate(dict(experiment, **change))
-                self.assertIn(message, str(refused.exception))
+            with self.subTest(change=change), \
+                    self.assertRaisesRegex(fd.DifferentialError, message):
+                self._evaluate(dict(experiment, **change))
 
     def test_original_scope_and_frame_binding(self):
         observation = self._authentic_observation()
@@ -367,10 +369,8 @@ class FunctionDifferentialTests(unittest.TestCase):
         self.assertEqual(lines[3], pattern[offset:].hex())
 
     def test_pointer_role_is_normalised_and_checked(self):
-        candidate = _candidate_set_constant()
-        post = bytearray.fromhex(candidate["post"])
-        post[0xD0:0xD8] = (0x123456789).to_bytes(8, "little")
-        candidate["post"] = bytes(post).hex()
+        candidate = self._candidate_with(
+            slice(0xD0, 0xD8), (0x123456789).to_bytes(8, "little"))
         self.assertEqual(self._evaluate(_set_experiment(),
                                         candidate=candidate)["verdict"], "agree")
         candidate = _candidate_set_constant()
@@ -437,26 +437,23 @@ class ObservationTypeTests(unittest.TestCase):
 
     def test_boolean_and_missing_fields_are_strict(self):
         base = {"function": "gfx_force_wireframe", "pre": "00", "post": "00"}
-        spec = {"function": "gfx_force_wireframe", "extent": 1,
-                "pre": b"\x00", "post": b"\x00", "fields": {"value": True}}
-        self.assertTrue(fc.compare_observation(
-            spec, {**base, "value": 1}, None))
-        self.assertEqual(fc.compare_observation(
-            spec, {**base, "value": True}, None), [])
-        absent = {"function": "gfx_force_wireframe", "extent": 1,
-                  "pre": b"\x00", "post": b"\x00", "fields": {"value": None}}
-        self.assertTrue(fc.compare_observation(absent, base, None))
-        self.assertEqual(fc.compare_observation(
-            absent, {**base, "value": None}, None), [])
-        integer = {"function": "gfx_force_wireframe", "extent": 1,
-                   "pre": b"\x00", "post": b"\x00",
-                   "fields": {"object_size": 416}}
-        self.assertTrue(fc.compare_observation(
-            integer, {**base, "object_size": 416.0}, None))
-        self.assertTrue(fc.compare_observation(
-            integer, {**base, "object_size": True}, None))
-        self.assertEqual(fc.compare_observation(
-            integer, {**base, "object_size": 416}, None), [])
+
+        def check(spec_fields, observed, differs):
+            spec = {"function": "gfx_force_wireframe", "extent": 1,
+                    "pre": b"\x00", "post": b"\x00", "fields": spec_fields}
+            result = fc.compare_observation(spec, {**base, **observed}, None)
+            if differs:
+                self.assertTrue(result)
+            else:
+                self.assertEqual(result, [])
+
+        check({"value": True}, {"value": 1}, True)
+        check({"value": True}, {"value": True}, False)
+        check({"value": None}, {}, True)
+        check({"value": None}, {"value": None}, False)
+        check({"object_size": 416}, {"object_size": 416.0}, True)
+        check({"object_size": 416}, {"object_size": True}, True)
+        check({"object_size": 416}, {"object_size": 416}, False)
 
 
 class DifferentialIntegrationTests(unittest.TestCase):

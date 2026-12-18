@@ -54,10 +54,9 @@ def _memory_selector(selector: object, names: set[str]) -> dict:
     if (not isinstance(name, str) or not SELECTOR_NAME.fullmatch(name) or
             name in names or not isinstance(source, str) or
             not REGISTER_NAME.fullmatch(source) or
-            not isinstance(offset, int) or isinstance(offset, bool) or
-            not -(1 << 31) <= offset < (1 << 31) or
-            not isinstance(size, int) or isinstance(size, bool) or
-            not 1 <= size <= 0x100000 or phase not in ("both", "exit") or
+            not capture._integer(offset) or not -(1 << 31) <= offset < (1 << 31) or
+            not capture._integer(size) or not 1 <= size <= 0x100000 or
+            phase not in ("both", "exit") or
             not isinstance(selector.get("indirection", False), bool)):
         raise TraceError("a memory selector is malformed or out of bounds")
     names.add(name)
@@ -96,10 +95,6 @@ def _hex_rva(value: str) -> str:
     return f"0x{int(value, 16):x}"
 
 
-def _request_bytes(request: dict) -> bytes:
-    return (json.dumps(request, indent=2, sort_keys=True) + "\n").encode()
-
-
 def _metal_config(submitted: dict, admission: dict) -> dict:
     """The one native Metal configuration derived from an admitted request."""
     metal = submitted.get("metal")
@@ -122,11 +117,10 @@ def _derive_effective(submitted: dict, admission: dict,
     effective = {**submitted, "library": snapshot}
     if "replacement" in submitted:
         environment = dict(submitted["environment"])
-        environment["DYLD_INSERT_LIBRARIES"] = (
-            f"{submitted['environment']['DYLD_INSERT_LIBRARIES']}:{snapshot['path']}")
+        environment["DYLD_INSERT_LIBRARIES"] = f"{environment['DYLD_INSERT_LIBRARIES']}:{snapshot['path']}"
         if "metal" in submitted:
             if metal_config_bytes is None:
-                metal_config_bytes = _request_bytes(_metal_config(submitted, admission))
+                metal_config_bytes = live_session.json_bytes(_metal_config(submitted, admission))
             environment["EU4_METAL_LIVE_CONFIG"] = submitted["metal"]["config_path"]
             effective["metal"] = {
                 "config_path": submitted["metal"]["config_path"],
@@ -164,8 +158,7 @@ def _candidate_problems(request: dict, mode: str, *,
         if not isinstance(prepared, dict) or \
                 not isinstance(prepared.get("directory"), str) or \
                 not prepared["directory"] or \
-                not isinstance(prepared.get("association_sha256"), str) or \
-                not re.fullmatch(r"[0-9a-f]{64}", prepared["association_sha256"]):
+                not capture._digest(prepared.get("association_sha256")):
             return ["the prepared program association binding is malformed"]
     if mode == "gl-live":
         if "metal" in request:
@@ -237,11 +230,9 @@ def _validate_selectors(function: str, rva: str, registers: list[str],
     names = set()
     for selector in memory:
         _memory_selector(selector, names)
-    if (not isinstance(invocation, int) or isinstance(invocation, bool) or
-            not 1 <= invocation <= MAX_INVOCATION):
+    if not capture._integer(invocation) or not 1 <= invocation <= MAX_INVOCATION:
         raise TraceError("the invocation selector is outside its bounds")
-    if (not isinstance(count, int) or isinstance(count, bool) or
-            not 1 <= count <= MAX_COUNT):
+    if not capture._integer(count) or not 1 <= count <= MAX_COUNT:
         raise TraceError("the invocation count is outside its bounds")
 
 
@@ -250,17 +241,14 @@ def _failure_result(root: Path | None, mode: str, request: dict | None,
                     settled: bool = False,
                     scientific_problems: tuple[str, ...] = (),
                     request_error: bool = False) -> dict:
-    result = {
-        "ok": False, "mode": mode, "status": "failed",
-        "acquisition": str(root) if root is not None else None,
-        "selectors": _selector_summary(request),
-        "operational": {"ok": False, "problems": problems,
-                        "execution_outcome": outcome, "settled": settled},
-        "scientific": {"status": "unestablished",
-                       "problems": list(scientific_problems), "diagnostics": []},
-    }
-    if request_error:
-        result["request_error"] = True
+    result = capture._capture_failure(
+        root, mode, problems, outcome=outcome, settled=settled,
+        request_error=request_error)
+    result["mode"] = mode
+    result["selectors"] = _selector_summary(request)
+    result["operational"]["execution_outcome"] = result["operational"].pop("process_outcome")
+    result["scientific"]["problems"] = list(scientific_problems)
+    del result["current"], result["artifacts"]
     return result
 
 
@@ -326,8 +314,7 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                 source = Path(candidate["path"]).expanduser().resolve()
                 if not source.is_file():
                     raise TraceError("the candidate library is not a file")
-                uuid = original_process._library_uuid(
-                    source, handle_sigterm=False, cancelled=cancelled)
+                uuid = original_process._library_uuid(source, handle_sigterm=False, cancelled=cancelled)
                 if not uuid:
                     raise TraceError(
                         "the candidate artifact has no executable-architecture UUID")
@@ -351,24 +338,23 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                         submitted["prepared_programs"] = {
                             "directory": str(root / "prepared"),
                             "association_sha256": info["association_sha256"]}
-                submitted_bytes = _request_bytes(submitted)
+                submitted_bytes = live_session.json_bytes(submitted)
                 _, admission = artifacts.snapshot(
                     candidate, submitted, submitted_bytes, root, mode=mode,
                     cancelled=cancelled)
-                config_bytes = None
-                if mode == "metal-live":
-                    config_bytes = _request_bytes(_metal_config(submitted, admission))
+                config_bytes = (live_session.json_bytes(_metal_config(submitted, admission))
+                                if mode == "metal-live" else None)
                 effective = _derive_effective(submitted, admission, config_bytes)
-                effective_bytes = _request_bytes(effective)
+                effective_bytes = live_session.json_bytes(effective)
                 admission = artifacts.finalize(admission, effective_bytes)
                 if mode == "metal-live":
                     (root / "metal-live-config.json").write_bytes(config_bytes)
                 (root / "submitted-request.json").write_bytes(submitted_bytes)
-                (root / "artifact-admission.json").write_text(
-                    json.dumps(admission, indent=2, sort_keys=True) + "\n")
+                (root / "artifact-admission.json").write_bytes(
+                    live_session.json_bytes(admission))
             else:
                 effective = {**session["launch_request"], **selectors}
-                effective_bytes = _request_bytes(effective)
+                effective_bytes = live_session.json_bytes(effective)
             remaining, _ = live_session.budget(session["deadline"], session["limit"])
             if cancelled() or remaining < 15:
                 raise TraceError("the bounded session was cancelled before launch"
@@ -414,16 +400,13 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
     except (live_session.SessionError, original_process.LaunchError,
             artifacts.Refused, TraceError, capture.CaptureError,
             EvidenceError, OSError) as error:
-        preserve, outcome, uncertain = live_session.failure_settlement(session)
-        settled = live_session.session_settled(session)
         attempted = session.get("launch_state", "not_started") != "not_started"
+        extra = ([str(run_error)] if attempted and run_error is not None and
+                 str(run_error) != str(error) else [])
+        preserve, outcome, settled, uncertain = live_session.failure_settlement(session)
         if preserve or settled:
-            problems = [str(error)]
-            if attempted and run_error is not None and \
-                    str(run_error) not in problems:
-                problems.append(str(run_error))
-            if uncertain:
-                problems.append("display or settings restoration was not verified")
+            problems = [str(error), *extra, *(
+                [live_session.UNVERIFIED_RESTORATION] if uncertain else [])]
             retained = root if preserve else None
             result = _failure_result(
                 retained, mode, effective, problems,
@@ -527,8 +510,7 @@ def _retain_acquisition(root: Path, mode: str, effective_request: bytes,
     for key, path in paths:
         if path.is_file():
             record[key] = sha256_file(path)
-    (root / "acquisition.json").write_text(
-        json.dumps(record, indent=2, sort_keys=True) + "\n")
+    (root / "acquisition.json").write_bytes(live_session.json_bytes(record))
 
 
 def resolve_dispatch(read, image_base: int, rva: int, replacement: int) -> dict:
@@ -955,8 +937,7 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
                 "the observed replacement is not in the admitted candidate module")
         if not candidate.get("uuid") or module.get("uuid") != candidate["uuid"]:
             raise TraceError("the observed module is not the admitted artifact")
-        load = module.get("load_address")
-        offset = module.get("symbol_offset")
+        load, offset = module.get("load_address"), module.get("symbol_offset")
         if (not isinstance(load, int) or not isinstance(offset, int)
                 or frame_pc - load != offset):
             raise TraceError("the observed frame is not the resolved replacement entry")
@@ -981,24 +962,20 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
         raise TraceError("the trace has no register observations")
     for selector in request.get("registers", ()):
         for phase in ("entry", "exit"):
-            value = registers[phase].get(selector)
-            if not isinstance(value, int) or isinstance(value, bool):
+            if not capture._integer(registers[phase].get(selector)):
                 raise TraceError(
                     f"the {selector} {phase} register was not observed")
     if record.get("returned") is not True:
         raise TraceError("the function did not return to the caller")
-    return_address = record.get("return_address")
-    return_pc = record.get("return_pc")
+    return_address, return_pc = record.get("return_address"), record.get("return_pc")
     if (not isinstance(return_address, int) or not isinstance(return_pc, int)
             or return_address != return_pc):
         raise TraceError("the traced invocation did not return to the expected boundary")
-    thread_id = record.get("thread_id")
-    return_thread_id = record.get("return_thread_id")
+    thread_id, return_thread_id = record.get("thread_id"), record.get("return_thread_id")
     if (not isinstance(thread_id, int) or not isinstance(return_thread_id, int)
             or thread_id != return_thread_id):
         raise TraceError("the return was observed on a different thread")
-    entry_rsp = record.get("entry_rsp")
-    exit_rsp = record.get("exit_rsp")
+    entry_rsp, exit_rsp = record.get("entry_rsp"), record.get("exit_rsp")
     if (not isinstance(entry_rsp, int) or not isinstance(exit_rsp, int)
             or exit_rsp != entry_rsp + 8):
         raise TraceError("the traced invocation has no normal stack relationship")
@@ -1014,21 +991,19 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
             if not isinstance(observed, dict):
                 raise TraceError(
                     f"the trace has no {selector['name']} {phase} memory")
-            if observed.get("bytes") is None:
-                # An exit-phase region whose payload was not readable is a
-                # complete observation of the *absence*; the function contract
-                # classifies it (a null return is consequential, a non-null
-                # return without its payload is incomplete).
-                if selector.get("phase") == "exit" and phase == "exit":
-                    if not isinstance(observed.get("address"), int):
-                        raise TraceError(
-                            f"the {selector['name']} {phase} payload has no identity")
-                    continue
+            # An exit-phase region whose payload was not readable is a complete
+            # observation of the *absence*; the function contract classifies it
+            # (a null return is consequential, a non-null return without its
+            # payload is incomplete).
+            absent = observed.get("bytes") is None
+            if absent and not (selector.get("phase") == "exit" and phase == "exit"):
                 raise TraceError(
                     f"the {selector['name']} {phase} payload was not observed")
             if not isinstance(observed.get("address"), int):
                 raise TraceError(
                     f"the {selector['name']} {phase} payload has no identity")
+            if absent:
+                continue
             try:
                 payload = bytes.fromhex(observed["bytes"])
             except ValueError:
@@ -1168,8 +1143,7 @@ def _admit(observation: dict, request: dict, destination: Path,
                 for record in retained]
     identities = [record.get("invocation") for record in admitted]
     for identity in identities:
-        if (not isinstance(identity, int) or isinstance(identity, bool)
-                or identity <= 0):
+        if original_process._pos_int(identity) is None:
             raise TraceError("a retained invocation has no positive identity")
     if len(identities) != len(set(identities)):
         raise TraceError("the retained invocations have duplicate identities")

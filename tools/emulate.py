@@ -45,8 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"emulate: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
-        print(json.dumps({"status": "unavailable", "detail": str(exc)}))
-        return 1
+        return evidence.unavailable(exc)
     document = {**research.emulate(request, timeout=arguments.timeout),
                 "diagnostic": True,
                 "source": artifacts.source(str(research.REPO_ROOT))}
@@ -61,8 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         path.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n",
                         encoding="utf-8")
     except OSError as exc:
-        print(json.dumps({"status": "unavailable", "detail": str(exc)}))
-        return 1
+        return evidence.unavailable(exc)
     print(json.dumps(summary(document, {"path": str(path),
                                         "sha256": evidence.sha256_file(path)}),
                      indent=2, sort_keys=True))

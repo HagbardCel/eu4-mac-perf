@@ -93,16 +93,16 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
     executable_digest = sha256_file(binary)
     if require_target and executable_digest != pinned["sha256"]:
         raise CaptureError(f"executable {binary} is not the pinned {pinned['target']}")
+    request = {
+        "format": 1,
+        "executable": {"path": str(binary), "sha256": executable_digest},
+        "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
+    }
     if metal:
         if any(value is not None for value in selectors.values()):
             raise CaptureError("metal-live preparation takes no GL selectors")
         destination.mkdir(parents=True, exist_ok=True)
-        request = {
-            "format": 1,
-            "mode": "metal-live",
-            "executable": {"path": str(binary), "sha256": executable_digest},
-            "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
-        }
+        request["mode"] = "metal-live"
         if prepared_programs is not None:
             root = Path(prepared_programs).expanduser().resolve()
             info = _association_closure(root, None)
@@ -119,12 +119,7 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
             raise CaptureError(selector_problem)
         if prepared_programs is not None:
             raise CaptureError("prepared programs apply only to metal-live execution")
-        request = {
-            "format": 1,
-            "executable": {"path": str(binary), "sha256": executable_digest},
-            "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
-            "selection": selection,
-        }
+        request["selection"] = selection
         if gl_live:
             request["mode"] = "gl-live"
             if site is not None:
@@ -202,10 +197,9 @@ def _association_closure(root: Path, association_sha256: str | None, *,
     programs = 0
     for entry in association["programs"]:
         if not isinstance(entry, dict) or \
-                not _digest(entry.get("engine_attributes_sha256")) or \
-                not _digest(entry.get("document_sha256")) or \
-                not _digest(entry.get("vertex_sha256")) or \
-                not _digest(entry.get("fragment_sha256")) or \
+                not all(_digest(entry.get(key)) for key in (
+                    "engine_attributes_sha256", "document_sha256",
+                    "vertex_sha256", "fragment_sha256")) or \
                 not _integer(entry.get("storage_uniform_bound")) or \
                 not 0 <= entry["storage_uniform_bound"] <= 6:
             raise CaptureError("a prepared association entry is invalid")
@@ -358,9 +352,7 @@ def _verify(directory: Path | str, *, current: bool = False
     operational: list[str] = []
     scientific: list[str] = []
     current_problems: list[str] = []
-    launch = None
-    restoration_seen = False
-    restoration_ok = False
+    launch, restoration_seen, restoration_ok = None, False, False
     mode = request.get("mode")
     candidate_mode = mode in ("gl-live", "metal-live")
     try:
@@ -655,11 +647,8 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                     research not in location.parents:
                 operational.append(
                     "the retained prepared association is outside the authorized roots")
-    launch = None
-    restoration_ok = False
-    report = None
-    report_sha = None
-    config_sha = None
+    launch, restoration_ok = None, False
+    report = report_sha = config_sha = None
     scientific: list[str] = []
     diagnostics: list[str] = []
     try:
@@ -900,8 +889,7 @@ def _verify_continuity(event: dict, selection: dict, problems: list[str]) -> Non
 def _verify_workload(directory: Path, request: dict, observation: dict,
                      problems: list[str], *, prefix: bool = False) -> None:
     files, workload, images = _capture_members(directory, observation)
-    for _ in _resource_members(directory, workload, files, read=False):
-        pass
+    list(_resource_members(directory, workload, files, read=False))
     with TemporaryDirectory(prefix="eu4-capture-admission-") as output:
         status = replay("gl", directory, Path(output), timeout=30, capture_admission=True)
     if not status["ok"]:
@@ -1319,8 +1307,7 @@ def _stage(source: Path, destination: Path, *, name: str,
     if evidence_tier == "original-eu4" and "submissions" in document:
         record["launch_receipt_sha256"] = sha256_file(source / "launch-receipt.json")
     import_dir = destination / "import"
-    _write_file(import_dir / f"{name}.json",
-                (json.dumps(record, indent=2, sort_keys=True) + "\n").encode())
+    _write_file(import_dir / f"{name}.json", live_session.json_bytes(record))
     return {"name": name, "source": str(source), "output": str(destination),
             "workload_sha256": manifest_record["sha256"],
             "reference_sha256": references[-1]["sha256"],
@@ -1368,13 +1355,11 @@ def _candidate_snapshot(prepared: dict, binding: dict, submitted: bytes,
     if mode == "gl-live":
         admission["observer"] = observer
     effective = _derive_effective(prepared, admission)
-    effective_bytes = (json.dumps(effective, indent=2, sort_keys=True) + "\n").encode()
+    effective_bytes = live_session.json_bytes(effective)
     return effective, effective_bytes, artifacts.finalize(admission, effective_bytes)
 
 
 def _acquire(directory: Path, operator: dict) -> dict:
-    from tools import original_process
-
     try:
         deadline, limit = operator["deadline"], min(120, operator["limit"])
         paths = {key: Path(pair[0]) for key, pair in operator["files"].items()}
@@ -1426,25 +1411,21 @@ def _acquire(directory: Path, operator: dict) -> dict:
         fixed = operator["files"]["library"]
         observer = {"path": fixed[0], "sha256": fixed[1]}
         binding = None
-        if is_gl_live:
-            if "gl-live" not in authorized:
+        if is_gl_live or (is_metal and candidate):
+            role = "gl-live" if is_gl_live else "metal-live"
+            if role not in authorized:
                 raise CaptureRequestError(
-                    "the operator binding does not authorize gl-live execution")
-            if not isinstance(candidate_gl, dict) or not candidate_gl.get("path"):
-                raise CaptureError("the operator binding has no reconstructed-GL candidate output")
-            binding, expected_library = candidate_gl, candidate_gl["path"]
-            library_problem = "the prepared library is not the authorized GL candidate output"
-        elif is_metal and candidate:
-            if "metal-live" not in authorized:
-                raise CaptureRequestError(
-                    "the operator binding does not authorize metal-live execution")
-            if not isinstance(candidate, dict) or not candidate.get("path"):
-                raise CaptureError("the operator binding has no exclusive-Metal candidate output")
-            binding, expected_library = candidate, candidate.get("path")
-            library_problem = "the prepared library is not the authorized candidate output"
+                    f"the operator binding does not authorize {role} execution")
+            selected = candidate_gl if is_gl_live else candidate
+            label = "reconstructed-GL" if is_gl_live else "exclusive-Metal"
+            if not isinstance(selected, dict) or not selected.get("path"):
+                raise CaptureError(f"the operator binding has no {label} candidate output")
+            binding, expected_library = selected, selected["path"]
+            library_problem = ("the prepared library is not the authorized "
+                               f"{'GL ' if is_gl_live else ''}candidate output")
         else:
             if (is_metal and "metal-live" not in authorized) or \
-                    (not is_gl_live and not is_metal and "gl" not in authorized):
+                    (not is_metal and "gl" not in authorized):
                 raise CaptureRequestError(
                     "the operator binding does not authorize " +
                     ("metal-live execution" if is_metal
@@ -1494,7 +1475,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             effective = {**prepared, "prepared_programs": {
                 "directory": binding_record["directory"],
                 "association_sha256": binding_record["association_sha256"]}}
-            effective_bytes = (json.dumps(effective, indent=2, sort_keys=True) + "\n").encode()
+            effective_bytes = live_session.json_bytes(effective)
         else:
             effective, effective_bytes = prepared, request
         if is_metal:
@@ -1503,8 +1484,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             (raw / "blobs").mkdir(parents=True)
         if binding is not None:
             (root / "submitted-request.json").write_bytes(request)
-            (root / "artifact-admission.json").write_text(
-                json.dumps(admission, indent=2, sort_keys=True) + "\n")
+            (root / "artifact-admission.json").write_bytes(live_session.json_bytes(admission))
         (raw / "request.json").write_bytes(effective_bytes)
         with live_session.bounded(operator, root=root,
                                   cancelled=cancelled, state=session):
@@ -1558,12 +1538,10 @@ def _acquire(directory: Path, operator: dict) -> dict:
 def _settled_failure(error: BaseException, mode: str | None, *,
                      request_error: bool, root: Path | None, raw: Path | None,
                      session: dict) -> dict:
-    preserve, outcome, uncertain = live_session.failure_settlement(session)
-    settled = live_session.session_settled(session)
+    preserve, outcome, settled, uncertain = live_session.failure_settlement(session)
     if preserve or settled:
-        problems = [str(error)]
-        if uncertain:
-            problems.append("display or settings restoration was not verified")
+        problems = [str(error), *(
+            [live_session.UNVERIFIED_RESTORATION] if uncertain else [])]
         acquisition = ((raw if raw is not None and raw.is_dir() else root)
                        if preserve else None)
         result = _capture_failure(acquisition, mode, problems, outcome=outcome,

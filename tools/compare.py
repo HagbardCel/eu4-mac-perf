@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from tools import candidate as artifacts
-from tools.evidence import EvidenceError, verified_file
+from tools.evidence import EvidenceError, unavailable, verified_file
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -49,17 +49,6 @@ def compare_pixels(reference: bytes, actual: bytes, *, width: int, height: int,
                                 layout=reference_layout, origin=reference_origin)
     observed = canonical_pixels(actual, width=width, height=height,
                                 layout=actual_layout, origin=actual_origin)
-    if np.array_equal(expected, observed):
-        return {
-            "pixels": int(width * height), "mismatched_pixels": 0,
-            "mismatched_channels": 0, "alpha_mismatches": 0,
-            "max_channel_error": 0, "mean_absolute_error": 0.0,
-            "extent": None,
-            "channel_errors": [
-                {"channel": name, "mismatched_pixels": 0, "max_error": 0}
-                for name in ("red", "green", "blue", "alpha")],
-            "selected_pixels": [], "exact": True,
-        }
     difference = np.abs(expected.astype(np.int16) - observed.astype(np.int16))
     per_pixel = difference.max(axis=2)
     mismatched = per_pixel != 0
@@ -146,14 +135,12 @@ def _manifest_records(manifest: dict, *,
         origin = record.get("origin")
         digest = record.get("sha256")
         relative = record.get("file")
-        if (not isinstance(operation, int) or isinstance(operation, bool) or
-                not isinstance(target, int) or isinstance(target, bool) or
-                operation < 0 or target < 0):
+        if (type(operation) is not int or type(target) is not int
+                or operation < 0 or target < 0):
             problems.append(f"observation {index} has no integer identity")
             continue
-        if (not isinstance(width, int) or isinstance(width, bool) or
-                not isinstance(height, int) or isinstance(height, bool) or
-                width <= 0 or height <= 0):
+        if (type(width) is not int or type(height) is not int
+                or width <= 0 or height <= 0):
             problems.append(f"observation {operation}:{target} has no valid extent")
             continue
         if layout not in ("RGBA8", "BGRA8"):
@@ -162,8 +149,7 @@ def _manifest_records(manifest: dict, *,
         if origin not in ("lower_left", "top_left"):
             problems.append(f"observation {operation}:{target} has an invalid origin")
             continue
-        if (not isinstance(digest, str) or len(digest) != 64 or
-                any(character not in "0123456789abcdef" for character in digest)):
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             problems.append(f"observation {operation}:{target} has no valid digest")
             continue
         if not isinstance(relative, str) or not relative:
@@ -201,9 +187,8 @@ def compare_observations(reference: dict, candidate: dict, *,
     def identity(value: object) -> str | None | bool:
         if value is None:
             return None
-        if not isinstance(value, str):
-            return False
-        return value if re.fullmatch(r"[0-9a-f]{64}", value) else False
+        return value if isinstance(value, str) and re.fullmatch(
+            r"[0-9a-f]{64}", value) else False
 
     expected_input = identity(reference.get("input_sha256")
                               if isinstance(reference, dict) else None)
@@ -222,29 +207,21 @@ def compare_observations(reference: dict, candidate: dict, *,
         correspondence = "declared-only"
     else:
         correspondence = "undeclared"
-    if (not isinstance(first_operation, int) or
-            isinstance(first_operation, bool) or first_operation < 0):
+    if type(first_operation) is not int or first_operation < 0:
         problems.append("the declared reconstruction boundary is invalid")
         first_operation = 0
     if operation_count is not None and (
-            not isinstance(operation_count, int) or
-            isinstance(operation_count, bool) or
-            operation_count <= first_operation):
+            type(operation_count) is not int or operation_count <= first_operation):
         problems.append("the declared operation count is invalid")
         operation_count = None
     def in_domain(key: tuple[int, int]) -> bool:
         return (key[0] >= first_operation and
                 (operation_count is None or key[0] < operation_count))
-    for key in expected:
-        if not in_domain(key):
-            problems.append(
-                f"reference observation {key[0]}:{key[1]} is outside the "
-                "declared reconstruction domain")
-    for key in actual:
-        if not in_domain(key):
-            problems.append(
-                f"candidate observation {key[0]}:{key[1]} is outside the "
-                "declared reconstruction domain")
+    for label, records in (("reference", expected), ("candidate", actual)):
+        problems.extend(
+            f"{label} observation {key[0]}:{key[1]} is outside the "
+            "declared reconstruction domain"
+            for key in records if not in_domain(key))
     if not expected:
         problems.append("the reference observation set is empty")
     keys = [key for key in expected if in_domain(key)]
@@ -257,12 +234,17 @@ def compare_observations(reference: dict, candidate: dict, *,
     matched: list[tuple[int, int]] = []
     first_divergence: dict | None = None
     first_gap: dict | None = None
+
+    def note_gap(kind: str, operation: int, target: int, **fields) -> None:
+        nonlocal first_gap
+        if first_gap is None:
+            first_gap = {"kind": kind, "operation": operation,
+                         "target": target, **fields}
+
     for key in keys:
         operation, target = key
         if key in missing:
-            if first_gap is None:
-                first_gap = {"kind": "missing", "operation": operation,
-                             "target": target}
+            note_gap("missing", operation, target)
             continue
         observed = expected[key]
         candidate_record = actual[key]
@@ -272,9 +254,7 @@ def compare_observations(reference: dict, candidate: dict, *,
         if mismatch:
             incompatible.append({"operation": operation, "target": target,
                                  "fields": mismatch})
-            if first_gap is None:
-                first_gap = {"kind": "incompatible", "operation": operation,
-                             "target": target, "fields": mismatch}
+            note_gap("incompatible", operation, target, fields=mismatch)
             continue
         try:
             expected_bytes = verified_file(
@@ -287,9 +267,7 @@ def compare_observations(reference: dict, candidate: dict, *,
         except EvidenceError as error:
             invalid.append({"operation": operation, "target": target,
                             "reason": str(error)})
-            if first_gap is None:
-                first_gap = {"kind": "invalid", "operation": operation,
-                             "target": target, "reason": str(error)}
+            note_gap("invalid", operation, target, reason=str(error))
             continue
         try:
             statistics = compare_pixels(
@@ -302,9 +280,7 @@ def compare_observations(reference: dict, candidate: dict, *,
         except ValueError as error:
             incompatible.append({"operation": operation, "target": target,
                                  "fields": [str(error)]})
-            if first_gap is None:
-                first_gap = {"kind": "incompatible", "operation": operation,
-                             "target": target, "fields": [str(error)]}
+            note_gap("incompatible", operation, target, fields=[str(error)])
             continue
         comparisons.append({"operation": operation, "target": target,
                             "statistics": statistics,
@@ -336,10 +312,9 @@ def compare_observations(reference: dict, candidate: dict, *,
         operation += 1
     last_operation = (operation_count - 1 if operation_count is not None
                       else (max(by_operation) if by_operation else first_operation))
-    for entry in invalid:
-        problems.append(
-            f"observation {entry['operation']}:{entry['target']} is not admitted: "
-            f"{entry['reason']}")
+    problems.extend(
+        f"observation {entry['operation']}:{entry['target']} is not admitted: "
+        f"{entry['reason']}" for entry in invalid)
     unobserved: list[dict] = []
     cursor = first_operation
     for operation in sorted(by_operation):
@@ -434,34 +409,33 @@ def main(argv: list[str] | None = None) -> int:
                 first_operation=(arguments.first_operation
                                  if arguments.first_operation is not None else 0),
                 operation_count=arguments.operation_count)
-            result.update(diagnostic=True, source=artifacts.source(str(REPO_ROOT)))
-            print(json.dumps(result, indent=2, sort_keys=True))
-            return {"exact": 0, "divergent": 1}.get(result["status"], 2)
-        if arguments.actual is None:
-            parser.error("--reference requires --actual")
-        reject_mixed(
-            ("--actual-manifest", arguments.actual_manifest),
-            ("--first-operation", arguments.first_operation),
-            ("--operation-count", arguments.operation_count))
-        if arguments.width is None or arguments.height is None:
-            parser.error("image comparison requires --width and --height")
-        result = compare_files(
-            arguments.reference, arguments.actual,
-            width=arguments.width, height=arguments.height,
-            reference_layout=arguments.reference_layout or "BGRA8",
-            reference_origin=arguments.reference_origin or "lower_left",
-            actual_layout=arguments.actual_layout or "BGRA8",
-            actual_origin=arguments.actual_origin or "top_left")
+            exact = result["status"] == "exact"
+        else:
+            if arguments.actual is None:
+                parser.error("--reference requires --actual")
+            reject_mixed(
+                ("--actual-manifest", arguments.actual_manifest),
+                ("--first-operation", arguments.first_operation),
+                ("--operation-count", arguments.operation_count))
+            if arguments.width is None or arguments.height is None:
+                parser.error("image comparison requires --width and --height")
+            result = compare_files(
+                arguments.reference, arguments.actual,
+                width=arguments.width, height=arguments.height,
+                reference_layout=arguments.reference_layout or "BGRA8",
+                reference_origin=arguments.reference_origin or "lower_left",
+                actual_layout=arguments.actual_layout or "BGRA8",
+                actual_origin=arguments.actual_origin or "top_left")
+            exact = result["exact"]
         result.update(diagnostic=True, source=artifacts.source(str(REPO_ROOT)))
         print(json.dumps(result, indent=2, sort_keys=True))
-        return 0 if result["exact"] else 1
+        return 0 if exact else 1
     except (EvidenceError, ValueError, FileNotFoundError, IsADirectoryError,
             NotADirectoryError) as refused:
         print(f"compare: {refused}", file=sys.stderr)
         return 2
     except OSError as error:
-        print(json.dumps({"status": "unavailable", "detail": str(error)}))
-        return 1
+        return unavailable(error)
 
 
 if __name__ == "__main__":

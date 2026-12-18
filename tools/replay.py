@@ -15,7 +15,8 @@ import tempfile
 from pathlib import Path
 
 from tools import candidate as artifacts, process
-from tools.evidence import EvidenceError, admit_output, sha256_file
+from tools.evidence import (EvidenceError, admit_output, sha256_file,
+                            unavailable)
 from tools.workload_view import (attribute_manifest,
                                  prepare as prepare_workload)
 
@@ -121,8 +122,7 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     report["stderr"] = completed.stderr.strip()
     report["ok"] = completed.returncode == 0 and report.get("execution") == "completed"
     report.update(provenance)
-    if report_path.is_file():
-        report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
 
 
@@ -138,19 +138,16 @@ def main(argv: list[str] | None = None) -> int:
                         metavar="OPERATION:TARGET",
                         help="retain one observed target after the operation")
     arguments = parser.parse_args(argv)
-    observations = []
-    for value in arguments.observe:
-        try:
-            observations.append(parse_observation(value))
-        except ValueError as invalid:
-            parser.error(str(invalid))
+    try:
+        observations = [parse_observation(value) for value in arguments.observe]
+    except ValueError as invalid:
+        parser.error(str(invalid))
     try:
         report = replay(arguments.backend, arguments.input, arguments.out,
                         program=arguments.program, timeout=arguments.timeout,
                         observations=observations)
     except ReplayUnavailable as refused:
-        print(json.dumps({"status": "unavailable", "detail": str(refused)}))
-        return 1
+        return unavailable(refused)
     except EvidenceError as refused:
         print(refused, file=sys.stderr)
         return 2

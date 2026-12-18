@@ -8,34 +8,28 @@ import { randomBytes } from 'node:crypto'
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
-import { confined } from './session.js'
+import { confined, ToolError } from './session.js'
 
 const ENVIRONMENT = new Set(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM',
   'JAVA_HOME', 'GHIDRA_INSTALL', 'EU4_RESEARCH_CORPUS'])
 const OPERATIONS = ['resolve', 'search_text', 'function', 'decompile', 'callers',
   'callees']
 
-class RequestRefusal extends Error {}
-class OperationalFailure extends Error {}
-
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const describeError = error => error instanceof Error ? error.message : String(error)
 const problems = operational => Array.isArray(operational.problems)
   ? operational.problems.map(String).filter(Boolean).join('; ') : ''
 
-function operationalResult(failure, settlement = null, value = null) {
-  return { kind: 'operational', failure, settlement,
-    acquisition: value?.acquisition ?? null, report: value?.report ?? null }
-}
+const operationalResult = (failure, settlement = null, value = null) => ({ kind: 'operational',
+  failure, settlement, acquisition: value?.acquisition ?? null, report: value?.report ?? null })
 
 function classifyLive(value) {
-  if (!isRecord(value) || !isRecord(value.operational))
-    return operationalResult('live acquisition returned no explicit settlement')
-  const operational = value.operational
-  if (typeof operational.ok !== 'boolean' || typeof operational.settled !== 'boolean'
+  const operational = value?.operational
+  if (!isRecord(value) || !isRecord(operational)
+      || typeof operational.ok !== 'boolean' || typeof operational.settled !== 'boolean'
       || (operational.problems !== undefined && !Array.isArray(operational.problems))
       || (value.request_error !== undefined && typeof value.request_error !== 'boolean'))
-    return operationalResult('live acquisition returned malformed operational fields')
+    return operationalResult('live acquisition returned no explicit settlement or malformed operational fields')
   const acquisition = value.acquisition ?? null
   if (value.request_error === true) {
     const notStarted = operational.process_outcome === 'not_started'
@@ -51,16 +45,26 @@ function classifyLive(value) {
     : operationalResult(problems(operational) || 'operational result was not admitted', operational, value)
 }
 
+const RESEARCH_STATUSES = 'present absent ambiguous not_decompiled invalid unavailable identity_mismatch'.split(' ')
+const EMULATE_STATUSES = 'completed incomplete unsupported execution_error invalid unavailable identity_mismatch timeout'.split(' ')
 const contracts = {
-  eu4_research: value => typeof value.operation === 'string' && typeof value.status === 'string',
-  eu4_emulate: value => typeof value.operation === 'string' && typeof value.status === 'string',
-  eu4_replay: value => typeof value.execution === 'string' && typeof value.ok === 'boolean',
-  eu4_compare: value => typeof value.exact === 'boolean',
+  eu4_research: value => OPERATIONS.includes(value.operation)
+    && RESEARCH_STATUSES.includes(value.status),
+  eu4_emulate: value => value.operation === 'emulate'
+    && EMULATE_STATUSES.includes(value.status),
+  eu4_replay: value => ['completed', 'unsupported', 'invalid_input', 'failed',
+    'timeout'].includes(value.execution) && typeof value.ok === 'boolean',
+  eu4_compare: value => typeof value.exact === 'boolean'
+    && (value.status === undefined ? Number.isInteger(value.pixels)
+      : ['exact', 'divergent', 'incomplete'].includes(value.status)),
   eu4_translate: value => value.format_version === 1 && Array.isArray(value.programs),
   eu4_function_compare: value => value.format === 'eu4-function-differential/v2'
-    && typeof value.verdict === 'string' && typeof value.function === 'string',
-  eu4_live_compare: value => typeof value.disposition === 'string',
-  eu4_qualify: value => typeof value.verdict === 'string' && Array.isArray(value.cases)
+    && ['agree', 'differ', 'incomplete', 'error'].includes(value.verdict)
+    && typeof value.function === 'string',
+  eu4_live_compare: value => ['exact', 'divergent', 'incomplete', 'incomparable',
+    'unsupported'].includes(value.disposition),
+  eu4_qualify: value => ['pass', 'fail', 'focused-exact', 'focused-fail']
+    .includes(value.verdict) && Array.isArray(value.cases)
     && typeof value.candidate_commit === 'string' && typeof value.validator_commit === 'string',
   eu4_inspect: value => value.diagnostic === true && isRecord(value.source)
     && (typeof value.evidence_root === 'string'
@@ -79,7 +83,7 @@ function classifyStatic(definition, value) {
       return operationalResult(problems(operational) || 'operational result was not admitted',
         operational, value)
   }
-  if (['unavailable', 'identity_mismatch'].includes(value.status))
+  if (['unavailable', 'identity_mismatch', 'timeout'].includes(value.status))
     return operationalResult(value.detail || `status ${value.status}`)
   const prerequisite = Array.isArray(value.cases) && value.cases.find(entry => isRecord(entry) &&
     ['missing_toolchain', 'missing_evidence', 'inapplicable_environment', 'invalid_provenance']
@@ -91,26 +95,27 @@ function classifyStatic(definition, value) {
     null, value)
   if (!contracts[definition.name]?.(value))
     return operationalResult(`${definition.name} returned an unrecognized result`)
+  if (value.status === 'invalid') return { kind: 'request', message: value.detail ?? 'invalid request' }
   return value.request_error === true ? { kind: 'request' } : { kind: 'ok' }
 }
 
 function classify(definition, result) {
   if (!result.failure) return definition.live ? classifyLive(result.value) : classifyStatic(definition, result.value)
   const detail = describeError(result.failure)
-  if (definition.live) return operationalResult(result.failure instanceof RequestRefusal
+  const request = result.failure instanceof ToolError && !result.failure.operational
+  if (definition.live) return operationalResult(request
     ? `live acquisition settlement was not established: ${detail}` : detail)
-  return result.failure instanceof RequestRefusal
-    ? { kind: 'request', message: detail } : operationalResult(detail)
+  return request ? { kind: 'request', message: detail } : operationalResult(detail)
 }
 
 const required = (value, name) => {
   if (typeof value !== 'string' || !value || value.includes('\0')) {
-    throw new RequestRefusal(`${name} must be a non-empty string`)
+    throw new ToolError(`${name} must be a non-empty string`)
   }
   return value
 }
 const present = (value, name) => {
-  if (value === undefined || value === null) throw new RequestRefusal(`${name} is required`)
+  if (value === undefined || value === null) throw new ToolError(`${name} is required`)
   return String(value)
 }
 function inside(root, path) {
@@ -119,7 +124,7 @@ function inside(root, path) {
 }
 function candidate(value, name, config) {
   const path = resolve(config.roots.candidate, required(value, name))
-  const refused = () => new RequestRefusal(`${name} must be a candidate-relative path inside the workspace`)
+  const refused = () => new ToolError(`${name} must be a candidate-relative path inside the workspace`)
   if (isAbsolute(value) || !inside(config.roots.candidate, path)) throw refused()
   try {
     let ancestor = path
@@ -138,7 +143,7 @@ function source(value, name, config, kind = 'file') {
   if (!value.startsWith(prefix)) return candidate(value, name, config)
   const relativePath = value.slice(prefix.length)
   const base = resolve(config.evidenceRoot, 'research')
-  const refused = () => new RequestRefusal(
+  const refused = () => new ToolError(
     `${name} must name an admitted diagnostic reference under evidence:<path>`)
   if (!relativePath || isAbsolute(relativePath) ||
       relativePath.split(/[\\/]/).some(part => part === '..')) throw refused()
@@ -156,7 +161,7 @@ function source(value, name, config, kind = 'file') {
 }
 function retained(value, name, config) {
   if (typeof value !== 'string' || !value.startsWith('evidence:')) {
-    throw new RequestRefusal(`${name} must name a retained acquisition under evidence:<path>`)
+    throw new ToolError(`${name} must name a retained acquisition under evidence:<path>`)
   }
   return source(value, name, config, 'directory')
 }
@@ -183,12 +188,12 @@ function strings(value, name) {
   let items = value
   if (typeof value === 'string') {
     try { items = JSON.parse(value) } catch {
-      throw new RequestRefusal(`${name} must be an array of strings`)
+      throw new ToolError(`${name} must be an array of strings`)
     }
   }
   if (!Array.isArray(items) || items.some(item => typeof item !== 'string' ||
       item.length === 0)) {
-    throw new RequestRefusal(`${name} must be an array of strings`)
+    throw new ToolError(`${name} must be an array of strings`)
   }
   return items
 }
@@ -333,7 +338,7 @@ export const DEFINITIONS = [
     root: config => config.roots.integration,
     privileged: true,
     argv: (args, config) => {
-      if (!config.live?.capture) throw new OperationalFailure('the operator-bound rendering capture configuration is absent')
+      if (!config.live?.capture) throw new ToolError('the operator-bound rendering capture configuration is absent', true)
       const operator = { ...config.live.capture }
       if (config.live.candidateGl) operator.candidateGl = config.live.candidateGl
       return ['acquire', candidate(args.request, 'request', config), JSON.stringify(operator)]
@@ -361,7 +366,7 @@ export const DEFINITIONS = [
     privileged: true,
     argv: (args, config) => {
       const live = config.live
-      if (!live?.capture) throw new OperationalFailure('the operator-bound live launch envelope is absent')
+      if (!live?.capture) throw new ToolError('the operator-bound live launch envelope is absent', true)
       // The trace envelope is constructed explicitly: a rendering candidate
       // binding inherited from the capture configuration never selects the
       // library this observation executes.
@@ -371,11 +376,11 @@ export const DEFINITIONS = [
         : args.mode === 'metal-live' ? ['metal', live.capture.candidate] : undefined
       if (mode) {
         if (!mode[1]) {
-          throw new OperationalFailure(args.mode === 'gl-live'
+          throw new ToolError(args.mode === 'gl-live'
             ? 'no operator-authorized reconstructed-GL candidate is bound'
             : 'no operator-authorized Metal candidate is bound')
         }
-        if (args.replacement === undefined) throw new RequestRefusal('replacement is required')
+        if (args.replacement === undefined) throw new ToolError('replacement is required')
         operator.candidate = mode[1]
         operator.candidateRole = mode[0]
       }
@@ -386,14 +391,14 @@ export const DEFINITIONS = [
         required(args.replacement, 'replacement'))
       if (args.site !== undefined) {
         if (typeof args.site !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(args.site))
-          throw new RequestRefusal('site must be a bounded installation selector')
-        if (args.mode !== 'gl-live') throw new RequestRefusal('site applies only to gl-live execution')
+          throw new ToolError('site must be a bounded installation selector')
+        if (args.mode !== 'gl-live') throw new ToolError('site applies only to gl-live execution')
         argv.push('--site', args.site)
       }
       for (const [key, maximum] of [['invocation', 1000000], ['count', 64]]) {
         if (args[key] !== undefined &&
             (!Number.isInteger(args[key]) || args[key] < 1 || args[key] > maximum)) {
-          throw new RequestRefusal(`${key} is outside its bounds`)
+          throw new ToolError(`${key} is outside its bounds`)
         }
       }
       for (const [flag, key] of [['--observe-register', 'registers'], ['--observe-memory', 'memory']])
@@ -419,7 +424,7 @@ export const DEFINITIONS = [
     argv: (args, config) => {
       if (args.input === undefined) {
         if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined)
-          throw new RequestRefusal('inspection selectors require input')
+          throw new ToolError('inspection selectors require input')
         return optional(optional([], '--limit', args.limit), '--offset', args.offset)
       }
       const argv = ['--input', source(args.input, 'input', config, 'directory')]
@@ -453,7 +458,7 @@ export const DEFINITIONS = [
     argv: async (args, config) => {
       let out
       try { out = freshOutput(config) } catch (error) {
-        throw new OperationalFailure(`qualification output root is unavailable: ${describeError(error)}`)
+        throw new ToolError(`qualification output root is unavailable: ${describeError(error)}`, true)
       }
       const commit = await config.session.qualificationTarget()
       const argv = ['--candidate', config.roots.candidate, '--commit', commit,
@@ -492,25 +497,25 @@ export function mountTools(ctx, config) {
 function decodeWorker(definition, worker, outcome) {
   const stdout = worker.collected.stdout.readFrom(0)
   const stderr = worker.collected.stderr.readFrom(0).text
-  if (stdout.lossy) throw new OperationalFailure('scientific tool output exceeded its response limit')
+  if (stdout.lossy) throw new ToolError('scientific tool output exceeded its response limit', true)
   if (outcome.exitCode === 2) {
-    throw new RequestRefusal(`${definition.name} refused the request (exit 2): `
-      + `${stderr.trim() || stdout.text.trim().slice(0, 500) || 'no diagnostic'}`)
+    const diagnostic = stderr.trim() || stdout.text.trim().slice(0, 500) || 'no diagnostic'
+    if (definition.name === 'eu4_qualify'
+        && !stdout.text.trim().startsWith('qualification refused: execution_error: unknown case '))
+      throw new ToolError(
+        `${definition.name} failed before producing a qualification report (exit 2): ${diagnostic}`, true)
+    throw new ToolError(`${definition.name} refused the request (exit 2): ${diagnostic}`)
   }
-  if (!stdout.text.trim()) {
-    throw new OperationalFailure(
-      `${definition.name} produced no result (exit ${outcome.exitCode}): ${stderr.trim()}`)
-  }
+  if (!stdout.text.trim())
+    throw new ToolError(`${definition.name} produced no result (exit ${outcome.exitCode}): ${stderr.trim()}`, true)
   let value
   try { value = JSON.parse(stdout.text) } catch {
-    throw new OperationalFailure(
-      `${definition.name} produced malformed JSON (exit ${outcome.exitCode}): ${stderr.trim()}`)
+    throw new ToolError(`${definition.name} produced malformed JSON (exit ${outcome.exitCode}): ${stderr.trim()}`, true)
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value))
-    throw new OperationalFailure(`${definition.name} returned a non-object JSON result`)
+    throw new ToolError(`${definition.name} returned a non-object JSON result`, true)
   if (outcome.exitCode !== 0 && outcome.exitCode !== 1)
-    throw new OperationalFailure(
-      `${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`)
+    throw new ToolError(`${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`, true)
   return value
 }
 
@@ -530,15 +535,13 @@ async function invoke(ctx, config, definition, args, exec) {
   try {
     argv = await definition.argv(args, config)
   } catch (error) {
-    if (error instanceof OperationalFailure) {
-      fail(error.message)
+    if (error instanceof ToolError) {
+      if (error.operational) fail(error.message)
       throw error
     }
-    if (error instanceof RequestRefusal || error?.refusal === true)
-      throw new RequestRefusal(describeError(error))
     const failure = `scientific tool argument construction failed: ${describeError(error)}`
     fail(failure)
-    throw new OperationalFailure(failure)
+    throw new ToolError(failure, true)
   }
   const moduleName = typeof definition.module === 'function' ? definition.module(args) : definition.module
   let spawned = [config.python, '-E', '-s', '-B', '-m', moduleName, ...argv]
@@ -547,7 +550,7 @@ async function invoke(ctx, config, definition, args, exec) {
     if (!definition.privileged) {
       const policy = ctx.get('sandboxPolicy').resolve({ session: exec.agent.session })
       if (!confined(policy, config.roots.candidate))
-        throw new RequestRefusal('scientific tools require confined workspace writes')
+        throw new ToolError('scientific tools require confined workspace writes')
       spawned = (await ctx.get('sandbox').confine(spawned, policy, signal)).argv
     }
     signal.throwIfAborted()
@@ -557,34 +560,32 @@ async function invoke(ctx, config, definition, args, exec) {
       stdio: { stdin: 'ignore', stdout: { maxBytes: 512_000 }, stderr: { maxBytes: 8_000 } },
     })
   } catch (error) {
-    if (signal.aborted || error instanceof RequestRefusal) throw error
+    if (signal.aborted || error instanceof ToolError) throw error
     fail(`scientific tool invocation failed: ${describeError(error)}`)
     throw error
   }
-  const processed = worker.done.then(
-    outcome => {
-      try { return { value: decodeWorker(definition, worker, outcome), outcome } }
-      catch (failure) { return { failure, outcome } }
-    }, failure => ({ failure }))
-  if (definition.live) {
-    session.trackLive(processed.then(result => {
-      const classification = classify(definition, result)
-      const settled = classification.kind === 'ok' || classification.kind === 'request'
-        || classification.kind === 'operational' && classification.settlement?.settled === true
-      if (signal.aborted) return settled
-      if (classification.kind === 'operational') fail(classification.failure, classification.settlement, classification)
-      return settled
-    }))
-  }
+  const processed = worker.done.then(outcome => {
+    try { return { value: decodeWorker(definition, worker, outcome), outcome } }
+    catch (failure) { return { failure, outcome } }
+  }, failure => ({ failure }))
+  if (definition.live) session.trackLive(processed.then(result => {
+    const classification = classify(definition, result)
+    const settled = classification.kind === 'ok' || classification.kind === 'request'
+      || classification.kind === 'operational' && classification.settlement?.settled === true
+    if (signal.aborted) return settled
+    if (classification.kind === 'operational')
+      fail(classification.failure, classification.settlement, classification)
+    return settled
+  }))
   const result = await processed
   if (signal.aborted && !terminated) throw signal.reason ?? new Error('aborted')
   const classification = classify(definition, result)
   if (classification.kind === 'operational') {
     if (!terminated) fail(classification.failure, classification.settlement, classification)
-    throw new OperationalFailure(`operational failure in ${definition.name}: ${classification.failure}`)
+    throw new ToolError(`operational failure in ${definition.name}: ${classification.failure}`, true)
   }
   if (classification.kind === 'request' && !definition.live)
-    throw new RequestRefusal(classification.message)
+    throw new ToolError(classification.message)
   if (result.outcome?.signal)
     throw new Error(`${definition.name} was interrupted by ${result.outcome.signal}`)
   return result.value

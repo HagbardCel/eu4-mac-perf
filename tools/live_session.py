@@ -9,7 +9,7 @@ stays with its existing owner.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import ctypes
 import errno
 import fcntl
@@ -50,18 +50,24 @@ def restoration_ok(document: object) -> bool:
 
 
 CANCELLED_OUTCOME = "the outer launch envelope was cancelled"
+UNVERIFIED_RESTORATION = "display or settings restoration was not verified"
 
 
-def failure_settlement(session: dict | None) -> tuple[bool, str, bool]:
-    """Shared failure decision, deriving launch possibility once from the session."""
+def json_bytes(document: object) -> bytes:
+    return (json.dumps(document, indent=2, sort_keys=True) + "\n").encode()
+
+
+def failure_settlement(session: dict | None) -> tuple[bool, str, bool, bool]:
+    """Shared failure decision, settlement and owned-settings uncertainty."""
     if not isinstance(session, dict):
-        return False, "not_started", False
+        return False, "not_started", False, False
     launch_possible = session.get("launch_state", "not_started") != "not_started"
     owned = (session.get("settings_owned") is True
              and isinstance(session.get("settings"), dict))
     uncertain = owned and session.get("restored") is not True
     return (launch_possible or uncertain,
-            "unsettled" if launch_possible else "not_started", uncertain)
+            "unsettled" if launch_possible else "not_started",
+            session_settled(session), uncertain)
 
 
 def session_settled(session: dict | None) -> bool:
@@ -72,11 +78,8 @@ def session_settled(session: dict | None) -> bool:
     owned = (session.get("settings_owned") is True
              and isinstance(session.get("settings"), dict))
     restored = session.get("restored") is True
-    if state == "terminated":
-        return owned and restored
-    if state == "not_started":
-        return not owned or restored
-    return False
+    return ((state == "terminated" and owned and restored)
+            or (state == "not_started" and (not owned or restored)))
 
 
 def budget(deadline: float, limit: float) -> tuple[float, float]:
@@ -98,11 +101,8 @@ def close_to(deadline: float, limit: float, reserve: float) -> bool:
 def watch_sigterm():
     """Install a SIGTERM cancellation flag; return the flag reader and restorer."""
     state = {"cancelled": False}
-
-    def cancel(_signum, _frame):
-        state["cancelled"] = True
-
-    previous = signal.signal(signal.SIGTERM, cancel)
+    previous = signal.signal(
+        signal.SIGTERM, lambda _signum, _frame: state.update(cancelled=True))
     return lambda: state["cancelled"], lambda: signal.signal(signal.SIGTERM, previous)
 
 
@@ -138,10 +138,8 @@ def lease_identity(executable: Path | str) -> dict:
 def lease_path(executable: Path | str) -> Path:
     directory = DEFAULT_LEASE_DIR
     directory.mkdir(parents=True, exist_ok=True)
-    try:
+    with suppress(OSError):
         directory.chmod(0o700)
-    except OSError:
-        pass
     identity = lease_identity(executable)
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", Path(identity["path"]).name)
     key = f"{identity['device']}-{identity['inode']}-{identity['path']}"
@@ -217,10 +215,8 @@ def acquire(executable: Path | str):
     finally:
         for descriptor in (live_fd, fd):
             if descriptor is not None:
-                try:
+                with suppress(OSError):
                     os.close(descriptor)
-                except OSError:
-                    pass
 
 
 # ---------------------------------------------------------------------------
@@ -330,27 +326,22 @@ def _atomic_write(path: Path, payload: bytes, *, expected=_UNCHECKED) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         if expected is not _UNCHECKED:
-            try:
+            current = None
+            with suppress(FileNotFoundError):
                 current = path.read_bytes()
-            except FileNotFoundError:
-                current = None
             if current != expected:
                 raise _SettingsChanged("settings_changed: source changed before replacement")
         os.replace(temporary, path)
     except BaseException:
-        try:
+        with suppress(OSError):
             temporary.unlink()
-        except OSError:
-            pass
         raise
-    try:
+    with suppress(OSError):
         directory = os.open(path.parent, os.O_RDONLY)
         try:
             os.fsync(directory)
         finally:
             os.close(directory)
-    except OSError:
-        pass
 
 
 _CONTROLLED = {
@@ -556,15 +547,16 @@ def restore_settings(record: dict, *, game_normalized: bool = False) -> dict:
     except OSError as exc:
         raise SessionError(f"settings_unreadable: {exc}") from exc
 
+    base = {"path": str(path), "backup": str(backup),
+            "original_sha256": sha256_bytes(original)}
+
     def state(restored: bool, **extra) -> dict:
-        return {"path": str(path), "backup": str(backup), "restored": restored,
-                "original_sha256": sha256_bytes(original), **extra}
+        return {**base, "restored": restored, **extra}
 
     def conflict() -> dict:
-        return {"restored": False, "conflict": True, "path": str(path),
-                "backup": str(backup), "expected_sha256": record.get("prepared_sha256"),
-                "current_sha256": None if current is None else sha256_bytes(current),
-                "original_sha256": sha256_bytes(original)}
+        return {**base, "restored": False, "conflict": True,
+                "expected_sha256": record.get("prepared_sha256"),
+                "current_sha256": None if current is None else sha256_bytes(current)}
 
     if current == original:
         return state(True, reason="already_original", sha256=sha256_bytes(original))
