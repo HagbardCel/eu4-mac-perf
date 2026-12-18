@@ -154,10 +154,11 @@ candidate. A development `--self-test` never produces an aggregate pass.
 `python3.14 -m tools.research` is the retrieval-first CLI over the retained
 indexed EU4 corpus. Routine queries use SQLite and FTS5 only; they require
 neither Ghidra nor Java, never launch EU4 and never modify, copy or rebuild the
-corpus. The corpus directory defaults to
-`$EU4_EVIDENCE_ROOT/original/static-research/`; `EU4_RESEARCH_CORPUS` selects
-the retained export directory explicitly and the launcher validates it as an
-existing path outside the candidate workspace and temporary storage.
+corpus. The corpus directory defaults to the ignored `static-research/`
+directory of the primary checkout, shared by all branches and linked worktrees;
+`EU4_RESEARCH_CORPUS` may instead name an absolute retained export directory.
+The launcher requires the resolved corpus to be an existing directory outside
+the candidate workspace and temporary storage.
 
 ```
 python3.14 -m tools.research resolve _GfxSetConstantBuffer

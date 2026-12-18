@@ -290,17 +290,19 @@ SHA-256 `afbaa0f1f2d27d6418c430d816d123c24182c61a5f296c926d887ea5f750754d`):
 
 ## Static reverse-engineering corpus
 
-The pinned executable's historical Ghidra export is an immutable external
+The pinned executable's historical Ghidra export is an immutable retained
 research corpus. Routine static research reads its SQLite/FTS5 index through
 the canonical `eu4_research` / `tools.research` interface and requires neither
-Ghidra nor Java. The corpus is not copied into candidate worktrees. Its one
-authoritative binding is the absolute retained export directory named by
-`EU4_RESEARCH_CORPUS`; when that variable is absent the interface reads
-`$EU4_EVIDENCE_ROOT/original/static-research/`. The directory must contain
-`index.sqlite` and `provenance.json`. On the authoring host the adopted corpus
-is the existing historical export at
+Ghidra nor Java. The corpus is not copied into candidate worktrees. It is kept
+in the ignored `static-research/` directory at the root of the primary
+checkout, shared by all branches and linked worktrees; the canonical resolver
+finds that directory from the current checkout's Git worktree metadata. When
+`EU4_RESEARCH_CORPUS` is set, it instead names an absolute retained export
+directory. The directory must contain `index.sqlite` and `provenance.json`.
+The adopted corpus is the historical export moved without content changes on
+2026-12-19 from
 `.local/eu4/b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d/exports/auto-v1-20261013/`
-(bound through `EU4_RESEARCH_CORPUS`, not copied). The model cannot select a
+to `static-research/` on the primary checkout. The model cannot select a
 database path, executable identity or export revision.
 
 ### Verified identity and coverage
@@ -380,12 +382,14 @@ were missing or stale, a one-time rebuild would be performed with the
 historical indexing tools in a disposable environment, outside the maintained
 runtime.
 
-The launcher validates an explicitly configured `EU4_RESEARCH_CORPUS` as an
-existing absolute external directory outside the candidate workspace and
-writable temporary storage, using the existing trusted-path admission helper,
-and binds the resolved path into the confined DSH environment. The retained
-`index.sqlite` and `provenance.json` must be regular non-symlink files; WAL
-inspection and immutable SQLite access use the same canonical database path.
+The launcher resolves the corpus through the same default (the primary
+checkout's ignored `static-research/` directory) or an explicitly configured
+`EU4_RESEARCH_CORPUS`, requires that resolved directory to exist outside the
+candidate workspace and writable temporary storage, using the existing
+trusted-path admission helper, and binds its absolute path into the confined
+DSH environment. The retained `index.sqlite` and `provenance.json` must be
+regular non-symlink files; WAL inspection and immutable SQLite access use the
+same canonical database path.
 The same resolved corpus protects output admission: query destinations inside
 it are refused, while ordinary fresh disposable output elsewhere remains
 permitted.

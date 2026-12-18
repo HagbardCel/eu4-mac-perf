@@ -85,8 +85,8 @@ def writable_roots() -> set[Path]:
 def research_corpus() -> Path:
     try: corpus = evidence_store.research_corpus()
     except evidence_store.EvidenceError as exc: raise SystemExit(f"run: {exc}") from None
-    if ENV.get("EU4_RESEARCH_CORPUS") is not None and not corpus.is_dir():
-        raise SystemExit(f"run: the configured research corpus is missing: {corpus}")
+    if not corpus.is_dir():
+        raise SystemExit(f"run: the research corpus is missing: {corpus}")
     return corpus
 
 

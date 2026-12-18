@@ -35,6 +35,16 @@ class LauncherPathTests(unittest.TestCase):
             with mock.patch.dict(LAUNCHER.ENV, {"EU4_RESEARCH_CORPUS": configured}):
                 with self.assertRaises(SystemExit):
                     LAUNCHER.research_corpus()
+        checkout = root / "checkout"
+        checkout.mkdir()
+        with mock.patch.object(LAUNCHER.evidence_store, "REPO_ROOT", checkout), \
+                mock.patch.dict(LAUNCHER.ENV, {}):
+            LAUNCHER.ENV.pop("EU4_RESEARCH_CORPUS", None)
+            with self.assertRaises(SystemExit):
+                LAUNCHER.research_corpus()
+            (checkout / "static-research").mkdir()
+            self.assertEqual(LAUNCHER.research_corpus(),
+                             (checkout / "static-research").resolve())
 
     def test_live_capture_mode_binding(self):
         root = support.scratch(self).resolve()
@@ -46,7 +56,7 @@ class LauncherPathTests(unittest.TestCase):
             paths[k].write_bytes(k.encode())
         settings = root / "settings.txt"
         settings.write_bytes(support.SETTINGS_ORIGINAL)
-        corpus = paths["evidence"] / "original/static-research"
+        corpus = root / "static-research"
         target = root / "pinned.json"
         target.write_text(json.dumps({"sha256": sha256_file(paths["exe"]),
             "text_rva": {"start": "0x0", "end": "0x100000000"}}))

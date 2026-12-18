@@ -377,11 +377,11 @@ class ResearchRetrievalTests(unittest.TestCase):
                 document = self._q("resolve", "Exact::Name()")
             self.assertEqual((document["status"], document["result"]), ("identity_mismatch", None))
             self.assertIn(detail, document["detail"])
-        evidence_root = self.root / "evidence"
-        (evidence_root / "original").mkdir(parents=True)
-        self.corpus.rename(evidence_root / "original" / "static-research")
-        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(evidence_root)}):
-            os.environ.pop("EU4_RESEARCH_CORPUS", None)
+        checkout = self.root / "checkout"
+        checkout.mkdir()
+        self.corpus.rename(checkout / "static-research")
+        os.environ.pop("EU4_RESEARCH_CORPUS", None)
+        with mock.patch.object(evidence, "REPO_ROOT", checkout):
             self.assertEqual(self._q("resolve", "Exact::Name()")["status"], "present")
 
     def test_invalid_queries_and_cli_are_structured(self):

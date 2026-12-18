@@ -1,4 +1,5 @@
 .build/
+/static-research/
 __pycache__/
 *.pyc
 *.o

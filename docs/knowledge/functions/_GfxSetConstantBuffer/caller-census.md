@@ -26,7 +26,7 @@ in `{0, 1, 2, 3}`.
 ## Method
 
 1. `call_edges` in the pinned static corpus
-   (`.local/eu4/<sha>/exports/auto-v1-20261013/index.sqlite`) lists **62 direct
+   (`static-research/index.sqlite`) lists **62 direct
    internal `call` edges** from **39 distinct functions** to callee RVA
    `0x15ec36a`.
 2. The stored Ghidra pseudocode for each caller gives a six-argument prototype
@@ -44,7 +44,7 @@ Reproduce (offline, no EU4 launch):
 ```sh
 python3.14 - <<'PY'
 import sqlite3, re, collections
-db = ".local/eu4/b3d38876abf4e61cdae57509186d7cb7dcb03bfeaca4c95c10c713794715141d/exports/auto-v1-20261013/index.sqlite"
+db = "static-research/index.sqlite"
 c = sqlite3.connect(db)
 edges = c.execute("select caller_rva, callsite_rva from call_edges where callee_internal_rva=?",
                   ("0x00000000015ec36a",)).fetchall()

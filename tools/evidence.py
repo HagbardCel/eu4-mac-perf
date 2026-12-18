@@ -14,7 +14,10 @@ import os
 import sys
 from pathlib import Path
 
+from tools import process
+
 DEFAULT_ROOT = Path.home() / "eu4-science"
+REPO_ROOT = Path(__file__).resolve().parent.parent
 PROTECTED_TREES = ("workloads", "import", "original")
 # The agent-readable diagnostic class is the research tree. Original evidence,
 # import records, workloads and qualification references remain protected.
@@ -32,9 +35,30 @@ def root() -> Path:
     return Path(os.environ.get("EU4_EVIDENCE_ROOT", DEFAULT_ROOT)).expanduser().resolve()
 
 
+def _primary_checkout() -> Path:
+    """Root of the primary checkout, shared by all branches and worktrees."""
+    root = REPO_ROOT
+    if not (root / ".git").is_file():
+        return root
+    try:
+        completed = process.run(
+            ["/usr/bin/git", "-C", str(root), "worktree", "list", "--porcelain"],
+            timeout=5)
+    except (OSError, TimeoutError):
+        return root
+    lines = completed.stdout.splitlines() if completed.returncode == 0 else []
+    if lines and lines[0].startswith("worktree "):
+        primary = Path(lines[0].removeprefix("worktree ")).expanduser()
+        if primary.is_dir():
+            return primary.resolve()
+    return root
+
+
 def research_corpus() -> Path:
-    """Canonical resolution of the external static research corpus."""
-    path = Path(os.environ.get("EU4_RESEARCH_CORPUS", str(root() / "original" / "static-research"))).expanduser()
+    """Canonical resolution of the retained static research corpus."""
+    configured = os.environ.get("EU4_RESEARCH_CORPUS")
+    path = Path(configured if configured is not None else
+                _primary_checkout() / "static-research").expanduser()
     if not path.is_absolute(): raise EvidenceError("EU4_RESEARCH_CORPUS must be an absolute path")
     return path.resolve()
 

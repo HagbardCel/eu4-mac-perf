@@ -390,13 +390,14 @@ reads the retained indexed EU4 corpus only; routine research needs neither
 `JAVA_HOME` nor `GHIDRA_INSTALL`, and never launches Ghidra, copies the corpus,
 rebuilds the index or writes the database. The corpus directory is
 `EU4_RESEARCH_CORPUS` when set (an absolute retained export directory holding
-`index.sqlite` and `provenance.json`), otherwise
-`$EU4_EVIDENCE_ROOT/original/static-research/`. The operator sets the variable
-before launching; the launcher requires an existing absolute external path
-outside the candidate workspace and temporary storage, and passes the resolved
-path through the bound environment to confined candidate execution. The
-retained `index.sqlite` and `provenance.json` must be regular non-symlink
-files; WAL inspection and SQLite access use the same resolved database path.
+`index.sqlite` and `provenance.json`), otherwise the ignored `static-research/`
+directory of the primary checkout, resolved identically from every branch and
+linked worktree. The launcher requires the resolved directory to exist outside
+the candidate workspace and temporary storage, and passes its absolute path
+through the bound environment to confined candidate execution. The operator
+may set `EU4_RESEARCH_CORPUS` to override the shared default. The retained
+`index.sqlite` and `provenance.json` must be regular non-symlink files; WAL
+inspection and SQLite access use the same resolved database path.
 The same resolved binding protects output admission: `--out` may not target the
 corpus or any descendant. The model cannot choose a database path, executable
 identity or export revision.
