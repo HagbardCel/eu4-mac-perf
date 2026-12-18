@@ -19,7 +19,7 @@ import sys
 
 from renderer.engine import function_experiments as experiments
 from tools import candidate as artifacts, research, trace
-from tools.evidence import admit_output, sha256_file
+from tools.evidence import EvidenceError, admit_output, sha256_file
 from validation import function_compare as fc
 
 FORMAT = "eu4-function-differential/v2"
@@ -408,7 +408,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if arguments.invocation is not None and arguments.observation is None:
             raise DifferentialError("--invocation requires --observation")
-        experiment = json.loads(arguments.experiment.read_text(encoding="utf-8"))
+        try:
+            experiment = json.loads(arguments.experiment.read_text(encoding="utf-8"))
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError, ValueError) as exc:
+            raise DifferentialError(str(exc)) from exc
+        except OSError as exc:
+            raise DifferentialUnavailable(
+                "unavailable", f"the experiment input is unavailable: {exc}") from exc
         destination = admit_output(arguments.out.expanduser().resolve())
         try:
             destination.mkdir(parents=True, exist_ok=True)
@@ -430,11 +436,15 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"format": FORMAT, "status": exc.status,
                           "detail": str(exc)}, indent=2, sort_keys=True))
         return 1
-    except (OSError, ValueError, DifferentialError, research.ResearchError,
+    except (EvidenceError, ValueError, DifferentialError, research.ResearchError,
             trace.TraceError) as exc:
         print(json.dumps({"format": FORMAT, "verdict": "error",
                           "detail": str(exc)}, indent=2, sort_keys=True))
         return 2
+    except OSError as exc:
+        print(json.dumps({"format": FORMAT, "status": "unavailable",
+                          "detail": str(exc)}, indent=2, sort_keys=True))
+        return 1
     (destination / "differential.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({"diagnostic": True,

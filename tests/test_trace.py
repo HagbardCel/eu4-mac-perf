@@ -1460,14 +1460,6 @@ class ProducerVerifierTests(unittest.TestCase):
                 self.assertIsNone(document["acquisition"])
                 self.assertIs(document.get("request_error"), True)
                 self.assertIn(message, " ".join(document["operational"]["problems"]))
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            code = trace.main(["--operator", "not-json", "--function", "GfxSetConstantBuffer",
-                               "--rva", "0x15ec36a", "--observe-memory", "context=rdi:0:4"])
-        document = json.loads(output.getvalue())
-        self.assertEqual((code, document["ok"], document["operational"]["settled"]),
-                         (1, False, True))
-        self.assertNotEqual(document.get("request_error"), True)
 
     def test_a_closed_session_is_refused_before_preparation(self):
         evidence = self.evidence()

@@ -51,10 +51,34 @@ function classifyLive(value) {
     : operationalResult(problems(operational) || 'operational result was not admitted', operational, value)
 }
 
-function classifyStatic(value) {
-  if (value.operational && (value.operational.ok === false || value.operational.settled === false))
-    return operationalResult(problems(value.operational) || 'operational result was not admitted',
-      value.operational, value)
+const contracts = {
+  eu4_research: value => typeof value.operation === 'string' && typeof value.status === 'string',
+  eu4_emulate: value => typeof value.operation === 'string' && typeof value.status === 'string',
+  eu4_replay: value => typeof value.execution === 'string' && typeof value.ok === 'boolean',
+  eu4_compare: value => typeof value.exact === 'boolean',
+  eu4_translate: value => value.format_version === 1 && Array.isArray(value.programs),
+  eu4_function_compare: value => value.format === 'eu4-function-differential/v2'
+    && typeof value.verdict === 'string' && typeof value.function === 'string',
+  eu4_live_compare: value => typeof value.disposition === 'string',
+  eu4_qualify: value => typeof value.verdict === 'string' && Array.isArray(value.cases)
+    && typeof value.candidate_commit === 'string' && typeof value.validator_commit === 'string',
+  eu4_inspect: value => value.diagnostic === true && isRecord(value.source)
+    && (typeof value.evidence_root === 'string'
+      || (typeof value.input === 'string' && typeof value.sha256 === 'string')),
+}
+
+function classifyStatic(definition, value) {
+  if (value.operational !== undefined) {
+    const operational = value.operational
+    if (!isRecord(operational)
+        || (operational.ok !== undefined && typeof operational.ok !== 'boolean')
+        || (operational.settled !== undefined && typeof operational.settled !== 'boolean')
+        || (operational.problems !== undefined && !Array.isArray(operational.problems)))
+      return operationalResult('malformed operational fields')
+    if (operational.ok === false || operational.settled === false)
+      return operationalResult(problems(operational) || 'operational result was not admitted',
+        operational, value)
+  }
   if (['unavailable', 'identity_mismatch'].includes(value.status))
     return operationalResult(value.detail || `status ${value.status}`)
   const prerequisite = Array.isArray(value.cases) && value.cases.find(entry => isRecord(entry) &&
@@ -65,11 +89,13 @@ function classifyStatic(value) {
       + `case=${prerequisite.id}; status=${prerequisite.status}; reason=${
         Array.isArray(prerequisite.problems) ? prerequisite.problems.map(String).join('; ') : ''}`,
     null, value)
+  if (!contracts[definition.name]?.(value))
+    return operationalResult(`${definition.name} returned an unrecognized result`)
   return value.request_error === true ? { kind: 'request' } : { kind: 'ok' }
 }
 
 function classify(definition, result) {
-  if (!result.failure) return definition.live ? classifyLive(result.value) : classifyStatic(result.value)
+  if (!result.failure) return definition.live ? classifyLive(result.value) : classifyStatic(definition, result.value)
   const detail = describeError(result.failure)
   if (definition.live) return operationalResult(result.failure instanceof RequestRefusal
     ? `live acquisition settlement was not established: ${detail}` : detail)
@@ -79,12 +105,12 @@ function classify(definition, result) {
 
 const required = (value, name) => {
   if (typeof value !== 'string' || !value || value.includes('\0')) {
-    throw new Error(`${name} must be a non-empty string`)
+    throw new RequestRefusal(`${name} must be a non-empty string`)
   }
   return value
 }
 const present = (value, name) => {
-  if (value === undefined || value === null) throw new Error(`${name} is required`)
+  if (value === undefined || value === null) throw new RequestRefusal(`${name} is required`)
   return String(value)
 }
 function inside(root, path) {
@@ -93,7 +119,7 @@ function inside(root, path) {
 }
 function candidate(value, name, config) {
   const path = resolve(config.roots.candidate, required(value, name))
-  const refused = () => new Error(`${name} must be a candidate-relative path inside the workspace`)
+  const refused = () => new RequestRefusal(`${name} must be a candidate-relative path inside the workspace`)
   if (isAbsolute(value) || !inside(config.roots.candidate, path)) throw refused()
   try {
     let ancestor = path
@@ -112,7 +138,7 @@ function source(value, name, config, kind = 'file') {
   if (!value.startsWith(prefix)) return candidate(value, name, config)
   const relativePath = value.slice(prefix.length)
   const base = resolve(config.evidenceRoot, 'research')
-  const refused = () => new Error(
+  const refused = () => new RequestRefusal(
     `${name} must name an admitted diagnostic reference under evidence:<path>`)
   if (!relativePath || isAbsolute(relativePath) ||
       relativePath.split(/[\\/]/).some(part => part === '..')) throw refused()
@@ -130,7 +156,7 @@ function source(value, name, config, kind = 'file') {
 }
 function retained(value, name, config) {
   if (typeof value !== 'string' || !value.startsWith('evidence:')) {
-    throw new Error(`${name} must name a retained acquisition under evidence:<path>`)
+    throw new RequestRefusal(`${name} must name a retained acquisition under evidence:<path>`)
   }
   return source(value, name, config, 'directory')
 }
@@ -157,12 +183,12 @@ function strings(value, name) {
   let items = value
   if (typeof value === 'string') {
     try { items = JSON.parse(value) } catch {
-      throw new Error(`${name} must be an array of strings`)
+      throw new RequestRefusal(`${name} must be an array of strings`)
     }
   }
   if (!Array.isArray(items) || items.some(item => typeof item !== 'string' ||
       item.length === 0)) {
-    throw new Error(`${name} must be an array of strings`)
+    throw new RequestRefusal(`${name} must be an array of strings`)
   }
   return items
 }
@@ -349,7 +375,7 @@ export const DEFINITIONS = [
             ? 'no operator-authorized reconstructed-GL candidate is bound'
             : 'no operator-authorized Metal candidate is bound')
         }
-        if (args.replacement === undefined) throw new Error('replacement is required')
+        if (args.replacement === undefined) throw new RequestRefusal('replacement is required')
         operator.candidate = mode[1]
         operator.candidateRole = mode[0]
       }
@@ -360,14 +386,14 @@ export const DEFINITIONS = [
         required(args.replacement, 'replacement'))
       if (args.site !== undefined) {
         if (typeof args.site !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(args.site))
-          throw new Error('site must be a bounded installation selector')
-        if (args.mode !== 'gl-live') throw new Error('site applies only to gl-live execution')
+          throw new RequestRefusal('site must be a bounded installation selector')
+        if (args.mode !== 'gl-live') throw new RequestRefusal('site applies only to gl-live execution')
         argv.push('--site', args.site)
       }
       for (const [key, maximum] of [['invocation', 1000000], ['count', 64]]) {
         if (args[key] !== undefined &&
             (!Number.isInteger(args[key]) || args[key] < 1 || args[key] > maximum)) {
-          throw new Error(`${key} is outside its bounds`)
+          throw new RequestRefusal(`${key} is outside its bounds`)
         }
       }
       for (const [flag, key] of [['--observe-register', 'registers'], ['--observe-memory', 'memory']])
@@ -393,7 +419,7 @@ export const DEFINITIONS = [
     argv: (args, config) => {
       if (args.input === undefined) {
         if (args.operation !== undefined || args.resource !== undefined || args.program !== undefined)
-          throw new Error('inspection selectors require input')
+          throw new RequestRefusal('inspection selectors require input')
         return optional(optional([], '--limit', args.limit), '--offset', args.offset)
       }
       const argv = ['--input', source(args.input, 'input', config, 'directory')]
@@ -429,10 +455,7 @@ export const DEFINITIONS = [
       try { out = freshOutput(config) } catch (error) {
         throw new OperationalFailure(`qualification output root is unavailable: ${describeError(error)}`)
       }
-      let commit
-      try { commit = await config.session.qualificationTarget() } catch (error) {
-        throw new RequestRefusal(describeError(error))
-      }
+      const commit = await config.session.qualificationTarget()
       const argv = ['--candidate', config.roots.candidate, '--commit', commit,
         '--validator-commit', config.validatorCommit, '--out', out, '--json-summary']
       return optional(argv, '--case', args.case === undefined ? undefined : required(args.case, 'case'))
@@ -511,7 +534,11 @@ async function invoke(ctx, config, definition, args, exec) {
       fail(error.message)
       throw error
     }
-    throw error
+    if (error instanceof RequestRefusal || error?.refusal === true)
+      throw new RequestRefusal(describeError(error))
+    const failure = `scientific tool argument construction failed: ${describeError(error)}`
+    fail(failure)
+    throw new OperationalFailure(failure)
   }
   const moduleName = typeof definition.module === 'function' ? definition.module(args) : definition.module
   let spawned = [config.python, '-E', '-s', '-B', '-m', moduleName, ...argv]
@@ -541,11 +568,12 @@ async function invoke(ctx, config, definition, args, exec) {
     }, failure => ({ failure }))
   if (definition.live) {
     session.trackLive(processed.then(result => {
-      if (signal.aborted) return result.value?.operational?.settled === true
       const classification = classify(definition, result)
+      const settled = classification.kind === 'ok' || classification.kind === 'request'
+        || classification.kind === 'operational' && classification.settlement?.settled === true
+      if (signal.aborted) return settled
       if (classification.kind === 'operational') fail(classification.failure, classification.settlement, classification)
-      if (classification.kind === 'ok' || classification.kind === 'request') return true
-      return classification.kind === 'operational' && classification.settlement?.settled === true
+      return settled
     }))
   }
   const result = await processed

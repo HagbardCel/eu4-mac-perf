@@ -1389,9 +1389,13 @@ def _acquire(directory: Path, operator: dict) -> dict:
             raise CaptureRequestError(f"capture request is not valid JSON: {error}") from error
         if not isinstance(prepared, dict):
             raise CaptureRequestError("capture request is not an object")
-    except (CaptureRequestError, EvidenceError, OSError, ValueError, TypeError) as error:
+    except (CaptureRequestError, EvidenceError, ValueError, TypeError,
+            FileNotFoundError, IsADirectoryError) as error:
         return _capture_failure(None, None, [str(error)], outcome="not_started",
                                 settled=True, request_error=True)
+    except OSError as error:
+        return _capture_failure(None, None, [f"capture request is unreadable: {error}"],
+                                outcome="not_started", settled=True)
     mode = prepared.get("mode") if isinstance(prepared.get("mode"), str) else None
     is_metal = mode == "metal-live"
     is_gl_live = mode == "gl-live"
@@ -1627,9 +1631,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             result = verify(arguments.out, current=arguments.current)
             accepted = result["ok"]
-    except (CaptureError, EvidenceError, OSError) as refused:
+    except (CaptureError, EvidenceError) as refused:
         print(f"capture refused: {refused}", file=sys.stderr)
         return 2
+    except ValueError as refused:
+        print(f"capture refused: {refused}", file=sys.stderr)
+        return 2
+    except OSError as error:
+        print(json.dumps({"status": "unavailable", "detail": str(error)}))
+        return 1
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if accepted else 1
 

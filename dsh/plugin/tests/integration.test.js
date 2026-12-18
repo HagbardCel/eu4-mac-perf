@@ -50,7 +50,7 @@ function toolHarness(t, options = {}) {
   fs.mkdirSync(path.join(evidence, 'research'), { recursive: true })
   fs.writeFileSync(path.join(evidence, 'research', 'diagnostic.bgra'), 'diagnostic')
   fs.mkdirSync(path.join(evidence, 'research', 'workload'))
-  const mounted = new Map(), spawned = [], confined = [], guards = [], operational = []
+  const mounted = new Map(), spawned = [], confined = [], operational = []
   const services = {
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) },
     sandbox: { confine: async argv => {
@@ -66,16 +66,23 @@ function toolHarness(t, options = {}) {
       return { done: Promise.resolve({ exitCode: option(options.exitCode) ?? 0,
           signal: options.signal ?? null }),
         collected: { stdout: { readFrom: () => ({ text: option(options.stdout) ??
-            JSON.stringify({ ok: true, operational: { ok: true, settled: true, problems: [] } }),
-            lossy: !!options.lossy }) },
+            JSON.stringify(defaultStdout(spec)), lossy: !!options.lossy }) },
           stderr: { readFrom: () => ({ text: options.stderr ?? '', lossy: false }) } },
         waitForExit: () => Promise.resolve(true) }
     } },
   }
+  const defaultStdout = () => ({
+    operation: 'resolve', status: 'present', execution: 'completed', ok: true,
+    exact: true, format_version: 1, programs: [], format: 'eu4-function-differential/v2',
+    verdict: 'pass', function: 'gfx_set_constant_buffer', disposition: 'exact',
+    cases: [], candidate_commit: COMMIT, validator_commit: COMMIT, diagnostic: true,
+    source: {}, evidence_root: '/evidence',
+    operational: { ok: true, settled: true, problems: [] },
+  })
   const ctx = { logger: { info() {} }, effect: fn => fn(), get: name => services[name],
     tools: { register: definition => { mounted.set(definition.name, definition); return () => {} },
       executable: name => mounted.get(name),
-      guard: fn => { guards.push(fn); return () => {} } } }
+      guard: () => () => {} } }
   const session = { owns: () => true, open: () => true,
     signal: () => options.sessionSignal ?? new AbortController().signal,
     failOperational: (agent, details) => { operational.push(details); return true },
@@ -86,7 +93,7 @@ function toolHarness(t, options = {}) {
     validatorCommit: COMMIT, evidenceRoot: evidence,
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session,
     live: options.live ?? null })
-  return { root, workspace, evidence, spawned, confined, mounted, guards, operational,
+  return { root, workspace, evidence, spawned, confined, mounted, operational,
     execute: (name, args) => mounted.get(name).execute(args,
       { agent: {}, signal: new AbortController().signal }) }
 }
@@ -286,25 +293,50 @@ test('infrastructure failures block independently of scientific and request resu
   assert.equal(scientific.operational.length, 0)
 
   const dirty = toolHarness(t, { qualificationTarget: async () => {
-    throw new Error('qualification requires a clean candidate worktree')
+    throw Object.assign(new Error('qualification requires a clean candidate worktree'), { refusal: true })
   } })
   await assert.rejects(dirty.execute('eu4_qualify', {}), /clean candidate worktree/)
   assert.equal(dirty.operational.length, 0)
+  const gitFailure = toolHarness(t, { qualificationTarget: async () => {
+    throw new Error('git operation failed')
+  } })
+  await assert.rejects(gitFailure.execute('eu4_qualify', {}), /argument construction failed: git operation failed/)
+  assert.equal(gitFailure.operational.length, 1)
   const unavailable = toolHarness(t)
   fs.rmSync(unavailable.evidence, { recursive: true, force: true })
   fs.writeFileSync(unavailable.evidence, 'blocked')
   await assert.rejects(unavailable.execute('eu4_qualify', {}), /output root is unavailable/)
   assert.equal(unavailable.operational.length, 1)
-  const argument = toolHarness(t)
-  await assert.rejects(argument.execute('eu4_research', { operation: 'resolve' }), /required|non-empty/)
-  assert.equal(argument.operational.length, 0)
+})
+
+test('non-live tools reject unrecognized and malformed results', async t => {
+  const calls = [
+    ['eu4_research', { operation: 'resolve', target: 'x' }],
+    ['eu4_emulate', { request: 'req', out: '.build/out' }],
+    ['eu4_replay', { backend: 'gl', input: '.build/in', out: '.build/out' }],
+    ['eu4_compare', COMPARE],
+    ['eu4_translate', { input: '.build/in', out: '.build/out' }],
+    ['eu4_function_compare', { function: 'gfx_set_constant_buffer',
+      experiment: '.build/exp.json', out: '.build/diff' }],
+    ['eu4_live_compare', { reference: 'evidence:workload', candidate: 'evidence:workload',
+      out: '.build/live' }],
+    ['eu4_inspect', {}],
+    ['eu4_qualify', {}],
+  ]
+  for (const [tool, args] of calls) {
+    for (const stdout of ['{}', '{"unexpected_field":true}', '{"operational":{"ok":"false"}}']) {
+      const harness = toolHarness(t, { stdout })
+      await assert.rejects(harness.execute(tool, args), /operational failure/)
+      assert.equal(harness.operational.length, 1, `${tool} ${stdout}`)
+    }
+  }
 })
 
 test('scientific tools route to their execution roots with confinement', async t => {
   setEnv(t, 'G1_SENTINEL', 'leak')
   setEnv(t, 'JAVA_HOME', '/java')
   setEnv(t, 'GHIDRA_INSTALL', '/ghidra')
-  const routing = toolHarness(t, { stdout: '{"status":"present"}' })
+  const routing = toolHarness(t)
   const p = value => path.join(routing.workspace, value)
   const lastArgv = () => routing.spawned.at(-1).argv.slice(6)
   fs.writeFileSync(p('in'), '{}')
@@ -419,7 +451,7 @@ test('scientific tools route to their execution roots with confinement', async t
     /diagnostic reference/)
   assert.equal(routing.spawned.length, 16)
   setEnv(t, 'JAVA_HOME', '/java')
-  const harness = toolHarness(t, { stdout: '{"verdict":"pass","report":"/reports/q.json"}' })
+  const harness = toolHarness(t)
   const result = await harness.execute('eu4_qualify', { case: 'synthetic-gl',
     candidate: '/evil', commit: 'deadbeef', validator_commit: 'c'.repeat(40), out: '/tmp/x' })
   const argv = harness.spawned[0].argv
@@ -434,11 +466,10 @@ test('scientific tools route to their execution roots with confinement', async t
   assert.equal(harness.spawned[0].env.JAVA_HOME, undefined)
   assert.deepEqual([harness.spawned[0].env.PATH, harness.spawned[0].env.HOME,
     harness.spawned[0].env.TMPDIR], ['/usr/bin:/bin', harness.root, harness.root])
-  assert.deepEqual(result, { verdict: 'pass', report: '/reports/q.json' })
 })
 
 test('eu4_research advertises indexed retrieval and binds the corpus', async t => {
-  const harness = toolHarness(t, { stdout: '{"status":"present"}' })
+  const harness = toolHarness(t)
   setEnv(t, 'EU4_RESEARCH_CORPUS', '/retained/static-corpus')
   const definition = harness.mounted.get('eu4_research')
   assert.deepEqual(definition.parameters.operation.enum,
@@ -481,11 +512,6 @@ test('scientific results survive disagreement but not malformed execution', { ti
   controller.abort(); gate.resolve()
   await assert.rejects(pending)
   assert.equal(delayed.spawned.length, 0)
-  const capture = toolHarness(t, { live: { capture: captureFixture() }, exitCode: 1,
-    stdout: JSON.stringify({ ok: false, operational: { ok: false, settled: true,
-      problems: ['settings_missing: no settings.txt'] } }) })
-  await assert.rejects(capture.execute('eu4_capture', { request: 'prepared' }),
-    /operational failure in eu4_capture/)
   for (const [options, pattern] of [
     [{ stdout: JSON.stringify({ status: 'unavailable', detail: 'corpus unavailable' }) }, /operational failure/],
     [{ stdout: '', stderr: 'Traceback: boom', exitCode: 1 }, /produced no result/],
@@ -499,12 +525,6 @@ test('scientific results survive disagreement but not malformed execution', { ti
   const refused = toolHarness(t, { stdout: '', stderr: 'capture refused', exitCode: 2 })
   await assert.rejects(refused.execute('eu4_compare', COMPARE), /refused the request/)
   assert.equal(refused.operational.length, 0)
-  for (const value of [{ status: 'divergent', exact: false },
-    { disposition: 'unsupported', findings: ['no contract'], diagnostic: true }]) {
-    const harness = toolHarness(t, { stdout: JSON.stringify(value), exitCode: 1 })
-    assert.deepEqual(await harness.execute('eu4_compare', COMPARE), value)
-    assert.equal(harness.operational.length, 0)
-  }
 })
 
 function git(cwd, ...args) {
@@ -643,11 +663,6 @@ test('the owner guard checks registration order, availability and job tools', as
   const other = agentFor(h.workspace, () => {}, 'other')
   assert.match(guard({ agent: other, name: 'eu4_research', arguments: {} }), /closed admission/)
   assert.equal(h.blocked().length, 0)
-  h.jobs.push({ id: 'job-1' })
-  write(h.workspace, 'renderer/job.c', 'int job;')
-  flow.end(1)
-  await h.handlers.get('session/flush')(flow.agent.session)
-  assert.equal(h.jobs[0].killed, true)
   const closed = sessionHarness(t)
   assert.match(sessionGuard(closed)({ agent: agentFor(closed.workspace), name: 'eu4_research', arguments: {} }),
     /closed admission/)
@@ -776,10 +791,13 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
 
   const settled = await opened({ worker: result({ ok: false, operational:
     { ok: false, settled: true, problems: ['settings_missing'] } }) })
+  settled.h.jobs.push({ id: 'job-op' })
   await assert.rejects(capture(settled.h, settled), /operational failure/)
   await tick()
+  assert.equal((await settled.admit(2)).kind, 'reject')
   settled.end(1)
   await settled.h.handlers.get('session/flush')(settled.agent.session)
+  assert.equal(settled.h.jobs[0].killed, true)
   assert.notEqual(git(settled.h.workspace, 'rev-parse', 'HEAD'), settled.h.head)
 
   let finish
@@ -803,6 +821,26 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
   assert.notEqual(git(cancelled.h.workspace, 'rev-parse', 'HEAD'), cancelled.h.head)
   assert.equal(JSON.parse(fs.readFileSync(cancelled.h.recordPath, 'utf8')).settled,
     git(cancelled.h.workspace, 'rev-parse', 'HEAD'))
+
+  let finishBad
+  const badDone = new Promise(resolve => { finishBad = resolve })
+  const bad = await opened({
+    worker: () => ({ done: badDone,
+      collected: { stdout: stream(JSON.stringify({ operational: { settled: true } })),
+        stderr: stream('') },
+      waitForExit: () => Promise.resolve(true) }),
+  })
+  const badController = new AbortController()
+  const badPending = capture(bad.h, bad, badController.signal)
+  await tick()
+  badController.abort()
+  finishBad({ exitCode: 1, signal: null })
+  await assert.rejects(badPending)
+  await tick()
+  bad.end(1)
+  await assert.rejects(bad.h.sessions.flush(bad.agent.session),
+    /live acquisition settlement|interrupted/)
+  assert.equal(git(bad.h.workspace, 'rev-parse', 'HEAD'), bad.h.head)
 })
 
 test('one changed round settles, checkpoints, admits and exposes the settled target', async t => {

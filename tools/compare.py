@@ -455,9 +455,13 @@ def main(argv: list[str] | None = None) -> int:
         result.update(diagnostic=True, source=artifacts.source(str(REPO_ROOT)))
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0 if result["exact"] else 1
-    except (EvidenceError, OSError, ValueError) as refused:
+    except (EvidenceError, ValueError, FileNotFoundError, IsADirectoryError,
+            NotADirectoryError) as refused:
         print(f"compare: {refused}", file=sys.stderr)
         return 2
+    except OSError as error:
+        print(json.dumps({"status": "unavailable", "detail": str(error)}))
+        return 1
 
 
 if __name__ == "__main__":

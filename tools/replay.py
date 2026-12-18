@@ -69,7 +69,10 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
         raise EvidenceError("a derived program artifact applies to the Metal backend only")
     if capture_admission and backend != "gl":
         raise EvidenceError("capture admission applies to the OpenGL backend only")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise ReplayUnavailable(f"the output directory is unavailable: {error}") from error
     mode = "validate-capture" if capture_admission else "omit" if omit else "draw"
     with tempfile.TemporaryDirectory(prefix="eu4-replay-") as scratch:
         try:
@@ -94,19 +97,25 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             raise ReplayUnavailable(f"host invocation failed: {error}") from error
         manifest_path = out_dir / "observations.json"
         if manifest_path.is_file():
-            manifest = json.loads(manifest_path.read_text())
-            attributed = attribute_manifest(manifest, input_dir, prepared)
-            manifest_path.write_text(
-                json.dumps(attributed, indent=2, sort_keys=True))
+            try:
+                manifest = json.loads(manifest_path.read_text())
+                attributed = attribute_manifest(manifest, input_dir, prepared)
+                manifest_path.write_text(
+                    json.dumps(attributed, indent=2, sort_keys=True))
+            except (EvidenceError, OSError, ValueError, KeyError, TypeError) as error:
+                raise ReplayUnavailable(
+                    f"the replay host observation manifest is invalid: {error}") from error
     report_path = out_dir / "execution.json"
     if not report_path.is_file():
         raise ReplayUnavailable("the replay host produced no execution report")
     try:
         report = json.loads(report_path.read_text())
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         raise ReplayUnavailable(f"the replay host execution report is invalid: {error}") from error
-    if not isinstance(report, dict):
-        raise ReplayUnavailable("the replay host execution report is not an object")
+    if not isinstance(report, dict) or report.get("execution") not in (
+            "completed", "unsupported", "invalid_input", "failed") \
+            or not isinstance(report.get("reason"), str):
+        raise ReplayUnavailable("the replay host execution report is unrecognizable")
     report["exit_code"] = completed.returncode
     report["stdout"] = completed.stdout
     report["stderr"] = completed.stderr.strip()

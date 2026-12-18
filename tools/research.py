@@ -923,12 +923,20 @@ def main(argv: list[str] | None = None) -> int:
     if destination is not None:
         try:
             destination = evidence.admit_output(destination)
+        except evidence.EvidenceError as exc:
+            print(f"research: {exc}", file=sys.stderr)
+            return 2
+        try:
             destination.mkdir(parents=True, exist_ok=True)
             with (destination / "query.json").open("x", encoding="utf-8") as file:
                 file.write(payload + "\n")
-        except (evidence.EvidenceError, OSError) as exc:
+        except FileExistsError as exc:
             print(f"research: retained output is no longer fresh: {exc}", file=sys.stderr)
             return 2
+        except OSError as exc:
+            print(json.dumps({"status": "unavailable",
+                              "detail": f"retained output is unavailable: {exc}"}))
+            return 1
     sys.stdout.write(payload + "\n")
     return 0
 

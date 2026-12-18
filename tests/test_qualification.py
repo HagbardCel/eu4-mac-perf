@@ -35,12 +35,11 @@ MANDATORY_IDS = ("constant-buffer", "engine-seam-gfx-draw",
 
 
 def _worker_sandbox_available() -> bool:
-    completed = subprocess.run(
-        ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
-        capture_output=True, timeout=10)
+    completed = subprocess.run(["/usr/bin/sandbox-exec", "-p",
+        "(version 1)(allow default)", "/usr/bin/true"], capture_output=True, timeout=10)
+    diagnostic = (completed.stderr + completed.stdout).decode("utf-8", "replace")
     if completed.returncode == 0:
         return True
-    diagnostic = (completed.stderr + completed.stdout).decode("utf-8", "replace")
     if "sandbox_apply: Operation not permitted" in diagnostic:
         return False
     raise RuntimeError(f"worker sandbox probe failed unexpectedly: {diagnostic.strip()}")

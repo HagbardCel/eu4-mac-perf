@@ -325,9 +325,13 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({**result, "diagnostic": True, "source": source},
                          indent=2, sort_keys=True))
         return 0
-    except (EvidenceError, OSError, ValueError) as error:
+    except (EvidenceError, ValueError, FileNotFoundError, IsADirectoryError,
+            NotADirectoryError) as error:
         print(f"evidence: {error}", file=sys.stderr)
         return 2
+    except OSError as error:
+        print(json.dumps({"status": "unavailable", "detail": str(error)}))
+        return 1
 
 
 if __name__ == "__main__":

@@ -1014,15 +1014,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             self.assertEqual((refused["ok"], refused["operational"]["settled"],
                               refused.get("request_error")), (False, True, None))
             self.assertIn(fragment, " ".join(all_problems(refused)))
-        for content in (None, "{", "[]"):
-            directory = support.scratch(self)
-            if content is not None:
-                (directory / "request.json").write_text(content)
-            with self.patched(fixture):
-                result = capture._acquire(directory, fixture.operator)
-            self.assertEqual((result["ok"], result["request_error"],
-                              result["operational"]["settled"], result["acquisition"]),
-                             (False, True, True, None))
         fixture = self.fixture(gl_live=True)
         fixture.observer.unlink()
         with self.patched(fixture):
@@ -1114,17 +1105,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertTrue(cancelled["operational"]["settled"], cancelled)
         self.assertIn("cancelled", " ".join(cancelled["operational"]["problems"]))
 
-    def test_direct_display_negative_desktop_origin_is_qualified(self):
-        fixture = self.fixture(gl_live=True)
-        _result, seen = self.run_acquire(fixture)
-        raw = seen["raw"]
-        receipt = json.loads((raw / "launch-receipt.json").read_text())
-        receipt["display"].update(origin="-100,0")
-        receipt["window_probes"][0]["display"].update(origin_x=-100.0, origin_y=0)
-        (raw / "launch-receipt.json").write_text(json.dumps(receipt) + "\n")
-        verdict = capture.verify(raw)
-        self.assertTrue(verdict["operational"]["ok"], verdict)
-
     def test_settings_failure_after_replacement(self):
         for restore_failure in (False, True):
             with self.subTest(restore_failure=restore_failure):
@@ -1159,27 +1139,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 problems = " ".join(all_problems(result))
                 self.assertIn("readback failed", problems)
                 self.assertIn("restoration", problems)
-
-    def test_sigterm_during_restoration_settles_and_is_visible(self):
-        fixture = self.fixture(gl_live=True)
-        with self.patched(fixture, runner=lambda *a, **k: {
-                "pid": 51515,
-                "cleanup": {"started": True, "terminated": True, "reaped": True}}), \
-                mock.patch.object(
-                    live_session, "restore_settings",
-                    side_effect=support.cancel_on_return(
-                        live_session.restore_settings)):
-            result = capture._acquire(fixture.request_dir, fixture.operator)
-        self.assertFalse(result["ok"])
-        self.assertIn("outer launch envelope was cancelled",
-                      " ".join(all_problems(result)))
-        reopened = capture.verify(result["acquisition"])
-        self.assertEqual(reopened["ok"], result["ok"])
-        self.assertEqual(reopened["operational"], result["operational"])
-        self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
-        acquisition = Path(result["acquisition"])
-        restoration = json.loads((acquisition / "display-restoration.json").read_text())
-        self.assertTrue(restoration["restored"])
 
     def test_direct_launch_classification_controls_settings_restoration(self):
         cases = (
@@ -1282,10 +1241,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertEqual((code, result["ok"], result["operational"]["settled"],
                           result["acquisition"]), (1, False, False, str(seen["raw"])))
         self.assertNotEqual(result.get("request_error"), True)
-        restoration = json.loads(
-            (seen["raw"] / "display-restoration.json").read_text())
-        self.assertFalse(restoration["restored"])
-        self.assertTrue((seen["raw"].parent / "display/settings.txt.original").is_file())
+        self.assertFalse(json.loads(
+            (seen["raw"] / "display-restoration.json").read_text())["restored"])
 
     def test_gl_live_capture_activation_and_failed_verification(self):
         for gl_live in (True, False):

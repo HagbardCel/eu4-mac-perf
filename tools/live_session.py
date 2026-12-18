@@ -404,10 +404,8 @@ def _scan_graphics(text: str) -> tuple[list[str], dict[str, tuple[int, int, int,
             pending = None
             continue
         if content.startswith("}"):
-            if content.replace("}", "").strip():
-                raise SessionError("settings_malformed: trailing closing-brace content")
             count = content.count("}")
-            if count > len(stack):
+            if content.replace("}", "").strip() or count > len(stack):
                 raise SessionError("settings_malformed: unbalanced closing brace")
             del stack[-count:]
             continue

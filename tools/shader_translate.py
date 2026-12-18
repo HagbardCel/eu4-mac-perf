@@ -844,6 +844,9 @@ def _run(arguments: list[str], label: str) -> str:
     except (OSError, subprocess.TimeoutExpired) as error:
         raise TranslatorUnavailable(
             f"{label} could not be invoked: {error}") from error
+    if completed.returncode < 0:
+        raise TranslatorUnavailable(
+            f"{label} was terminated by signal {-completed.returncode}")
     if completed.returncode != 0:
         diagnostics = (completed.stderr or completed.stdout).strip()
         raise TranslationError(f"{label} failed: {diagnostics[-2000:]}")
@@ -1208,7 +1211,10 @@ def _prepare(arguments: argparse.Namespace) -> dict:
     source = arguments.input.expanduser().resolve()
     if source == destination:
         raise TranslationError("the output directory must differ from the input")
-    document = json.loads((source / "workload.json").read_text())
+    try:
+        document = json.loads((source / "workload.json").read_text())
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError) as error:
+        raise TranslationError(f"the workload input is unavailable: {error}") from error
     view = workload_view(document)
     programs = view.get("programs")
     operations = view.get("operations")
@@ -1280,10 +1286,12 @@ def main(argv: list[str] | None = None) -> int:
     except TranslatorUnavailable as refused:
         print(json.dumps({"status": "unavailable", "detail": str(refused)}))
         return 1
-    except (TranslationError, EvidenceError, OSError, KeyError, TypeError,
-            ValueError) as refused:
+    except (TranslationError, EvidenceError, KeyError, TypeError, ValueError) as refused:
         print(f"translation refused: {refused}")
         return 2
+    except OSError as error:
+        print(json.dumps({"status": "unavailable", "detail": str(error)}))
+        return 1
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0
 

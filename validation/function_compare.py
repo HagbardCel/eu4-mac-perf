@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path
 
 from tools import candidate as artifacts
-from tools.evidence import admit_output, sha256_bytes
+from tools.evidence import EvidenceError, admit_output, sha256_bytes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -902,10 +902,14 @@ def main(argv: list[str] | None = None) -> int:
         result = compare_retained(arguments.reference, arguments.candidate)
         result = {**result, "diagnostic": True, "source": result.get("identity", {}).get(
             "comparator_source") or artifacts.source(str(REPO_ROOT))}
-    except (OSError, ValueError, ObservationError) as error:
+    except (EvidenceError, ValueError, ObservationError) as error:
         print(json.dumps({"disposition": "error", "findings": [str(error)]},
                          indent=2, sort_keys=True))
         return 2
+    except OSError as error:
+        print(json.dumps({"status": "unavailable", "detail": str(error)},
+                         indent=2, sort_keys=True))
+        return 1
     (destination / "live-differential.json").write_text(
         json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(dict(result, artifact=str(destination / "live-differential.json")),

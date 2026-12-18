@@ -63,6 +63,11 @@ class RenderingTests(unittest.TestCase):
         silent.chmod(0o755)
         with self.assertRaisesRegex(ReplayUnavailable, "produced no execution report"):
             replay("gl", directory, support.scratch(self) / "out", binary=silent)
+        empty = support.scratch(self) / "empty-host"
+        empty.write_text("#!/bin/sh\nprintf '{}' > \"$4/execution.json\"\n")
+        empty.chmod(0o755)
+        with self.assertRaisesRegex(ReplayUnavailable, "unrecognizable"):
+            replay("gl", directory, support.scratch(self) / "out", binary=empty)
         denied = support.scratch(self) / "denied-host"
         denied.write_text("#!/bin/sh\nexit 0\n")
         denied.chmod(0o644)
