@@ -33,8 +33,9 @@ interruption, not completion of the mission.
 ## Corrective readiness pass and PR #372 review corrections (2026-12-18)
 
 This pass followed the first Phase 7 autonomous session (started at
-`7d1ea7ce`) and the review of PR #372 at head `fdc85426`. It changed no
-scientific acceptance requirement, validator identity or migration objective.
+`7d1ea7ce`) and two reviews of PR #372 at heads `fdc85426` and `857881e3`. It
+changed no scientific acceptance requirement, validator identity or migration
+objective.
 The reviewed session's checkpoint commits `5c512bfa`, `4a72882f`, `b4a42a23`,
 `6cbcf27d` and `ce6617da` remain on the original candidate branch
 `phase7/continuous-migration`; they are outside this PR's ancestry. PR #372
@@ -72,8 +73,15 @@ carries selected changes from that work in `c1f81cba`; the review correction is
   qualification prerequisite cases and failed argument prerequisites are
   operational. Valid scientific differences, unsupported guards, unsupported
   shader input, inconclusive emulation and dirty-checkpoint refusals remain
-  distinct non-operational results. No offline fallback, replacement tooling
-  or new orchestration layer was added.
+  distinct non-operational results. The second review completed per-tool
+  non-live result contracts (rejecting empty/unrecognized results and malformed
+  `operational` fields), reserved exit 2 for recognized request refusals across
+  the non-live CLIs, removed the cancellation-dependent settlement shortcut,
+  rejected empty/malformed replay execution reports, kept unexpected
+  argument-construction and Git/qualification infrastructure failures
+  operational while preserving dirty-checkpoint refusals, and made compiler
+  signal/process failures unavailable. No offline fallback, replacement
+  tooling or new orchestration layer was added.
 - **One admission owner.** The duplicate tool-inventory guard is removed. The
   session guard receives the authoritative definition list from `tools.js`,
   checks live availability through `ctx.tools.executable(name, agent,
@@ -122,7 +130,7 @@ configuration):
 | `eu4_live_compare` | `_GfxSetVertexBuffers` O/G disposition `exact` on fresh observations |
 | `eu4_capture` | Authentic GL acquisition `dsh-capture-m4vy5lsz`: `complete`, `original-eu4`, settled, restoration `controlled_fields_restored`. Authorized exclusive-Metal attempt `dsh-metal-jd4nko98`: settled expected unsupported boundary `_GfxSetShader` (`0x15ebbb0`) after initialization |
 | `eu4_trace` | Authentic observations `dsh-trace-mp9fgfgr` (`_GfxSetPrimitiveType`, gl), `dsh-trace-jzgioqvu` (O `_GfxSetVertexBuffers`) and `dsh-trace-fl2bn5r7` (G, gl-live), all observed and settled; invalid selectors are settled request errors; missing binding/refused destination/failed launch are operational |
-| `eu4_qualify` | Approved validator `951c4e45…` at clean candidate `88e39bb8…`: `pass`, `independent: true`, `focused: false`, all 14 mandatory cases `exact`; receipt `$EU4_EVIDENCE_ROOT/qualification/dsh-1797592489849-02112a5d/qualification.json`, SHA-256 `2a0e227eb1a6e90552406c192a827a916c7158d45be6cf7dcfa3971d58e34276` |
+| `eu4_qualify` | Approved validator `951c4e45…` at clean candidate `8caa744c…`: `pass`, `independent: true`, `focused: false`, all 14 mandatory cases `exact`; receipt `$EU4_EVIDENCE_ROOT/qualification/review2-8caa/qualification.json`, SHA-256 `07df52a145b308daec525918afa0803cac398d550d15d78727e6f35f291649fc` |
 
 **Authorized live Metal continuation check.** After the corrected regression
 checks passed, the operator-authorized live-enabled harness prepared
@@ -159,31 +167,32 @@ candidate branch (`phase7/continuous-migration`). Those checkpoint commits are
 not PR ancestry; the PR carries selected changes and the corrected code/test
 commits above. No documentation or code change from the session was lost.
 
-**Regression and budget.** The full Python suite passed **223 tests** in the
-developer shell (4 skipped: unprovisioned Ghidra/JDK) and inside the DSH
-workspace-write sandbox (15 skipped: those 4, the 3 trusted-validator
-confinement controls that cannot nest Seatbelt and run in the developer shell /
-through `eu4_qualify`, and 8 host-process-state controls where the sandbox
-blocks the setuid `ps` binary). The Node plugin suite passed **24 tests**.
-Independent qualification passed with the receipt above. Against the reviewed
-head `fdc85426` (54,448 maintained source), corrected committed blobs measure
-**54,876** (gross +662 / −234, net **+428**; 428 above the permanent ceiling
-and within the 500-LOC interim overlap maximum). Gross changes are +671/−243:
-tests **+252** (gross +299/−47), acquisition **+40** (gross +93/−53), agent
-**+66** (gross +128/−62), shared **+30** (gross +76/−46), research **+32**
-(gross +58/−26), qualification **+7** (gross +11/−4), shader **+1**
-(gross +6/−5); workload, engine, gl, metal, live and build are unchanged.
-Against the reviewed PR base `a4e9a59c` the cumulative change is +1,035/−607;
-against `e251536e` it is +9,302/−5,916. The
-outstanding 428-line overlap is an unresolved budget limitation: no merge or
-promotion is claimed at this census. The identified retirement work is the
-consolidation of duplicated live-settlement/worker-classification test plumbing
-and capture/trace launch scaffolding, with the full suite and `eu4_qualify`
-re-run after the census is at or below 54,448. Historical trace acquisitions
-that predate the current request `mode` and display expectations do not
-cold-admit; fresh authentic O/G observations were used. No `_GfxSetShader`
-implementation was attempted; the observed exclusive-Metal frontier is now the
-expected unsupported guard at `_GfxSetShader`.
+**Regression and budget.** The full Python suite passed **221 tests** in the
+developer shell (4 skipped: unprovisioned Ghidra/JDK) and under the
+workspace-write Seatbelt profile (221 passed, 15 skipped: the unprovisioned
+four, three trusted-validator confinement controls that cannot nest Seatbelt,
+and eight host-process-state controls where the sandbox prevents reading
+another process). The Node plugin suite passed **25 tests**. Independent
+qualification passed with the receipt above.
+Against the reviewed head `fdc85426` (54,448 maintained source), second
+corrected committed blobs (`8caa744c`) measure **54,948** (gross **+503/−3**,
+net **+500**; 500 above the permanent ceiling and at the 500-LOC interim
+overlap maximum). Against the first-correction head `88e39bb8` the change is
++139/−67, net **+72**. Gross changes against `fdc85426`: tests **+230** (gross
++233/−3), agent **+98**, acquisition **+59**, research **+57**, shared **+36**,
+qualification **+11**, shader **+9**; workload, engine, gl, metal, live and
+build are unchanged. Against the reviewed PR base `a4e9a59c` the cumulative
+change is +1,174/−674; against `e251536e` it is **51,490 → 54,948**,
++9,441/−5,983. The correction therefore **does not satisfy the second review's
+required 428-LOC net reduction**; the remaining 500-line overlap is an
+unresolved merge blocker, and no merge or promotion is claimed. Remaining
+retirement work is consolidation of duplicated live-settlement and worker/test
+plumbing and capture/trace launch scaffolding, with the full Python suites,
+Node suite and fresh `eu4_qualify` re-run at or below 54,448. Historical trace
+acquisitions that predate the current request `mode` and display expectations
+do not cold-admit; fresh authentic O/G observations were used. No
+`_GfxSetShader` implementation was attempted; the observed exclusive-Metal
+frontier is the expected unsupported guard at `_GfxSetShader`.
 
 ## A4.3 `_GfxSetPrimitiveType` retention (2026-12-18)
 

@@ -243,6 +243,29 @@ when a candidate-relative input is required; `evidence:<path>` always means
 | Prepare and acquire original capture | `python3.14 -m tools.capture prepare --out .build/experiments/capture --executable "/Applications/EuropaUniversalisIV/eu4.app/Contents/MacOS/eu4" --library "/Users/fabian/Projects/MiniProjects/eu4-mac-perf/eu4-mac-perf/.build/x86_64/libeu4-gl-capture.dylib" --caller-rva 0xed7ba9 --count 4 --expected-width 864 --expected-height 558 --first 0 --mode 5 --max-bytes 201326592 --max-operations 512 --submissions 3 --duration-ms 55000 --require-target`, then `{"request":".build/experiments/capture"}`. Use the exact operator-bound executable and `live.capture.files.library` observer paths; the launcher does not set `EU4_EXE`, and a candidate-relative observer differs from the operator binding. |
 | Qualify settled checkpoint | `{}` or `{"case":"synthetic-gl"}` |
 
+### Continue authentic exclusive-Metal execution
+
+After building the admitted x86-64 candidate (`eu4-metal-live`), prepare the
+continuation request with the existing operator-bound executable and candidate
+build output, then invoke `eu4_capture` with its candidate-relative directory:
+
+```sh
+python3.14 -m tools.capture prepare --metal \
+  --prepared-programs "$EU4_EVIDENCE_ROOT/research/e3b-consolidated-association" \
+  --out .build/live-prim-ret
+```
+
+```json
+{"request": ".build/live-prim-ret"}
+```
+
+The pinned executable and fixed observer/display libraries come from the
+current `live.capture.files` binding; `--metal` resolves the authorized
+`.build/x86_64/libeu4-metal-live.dylib` candidate output, and the request must
+use a fresh directory. A settled expected unsupported boundary is returned as
+a normal result and permits the next step; it does not by itself establish
+general equivalence.
+
 The verified `_GfxSetPrimitiveType` emulation request is:
 
 ```json

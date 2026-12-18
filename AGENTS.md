@@ -449,7 +449,7 @@ Routine static reverse engineering uses the canonical retrieval-first `eu4_resea
 **Pseudocode-first original-function investigation.** Use retained Ghidra pseudocode as the default interface for understanding original EU4 functions:
 
 1. Identify the relevant function from the authentic execution frontier.
-2. Resolve its identity and retrieve its pseudocode with `eu4_research` (`resolve` then `decompile`), and inspect callers/callees as needed.
+2. Resolve the function identity where necessary and retrieve its pseudocode with `eu4_research`, and inspect callers/callees as needed.
 3. Establish control flow, state mutations, dependencies and consequential OpenGL effects from the pseudocode. Note decompiler warnings and resolve them with targeted disassembly before treating the pseudocode as a complete contract.
 4. Use targeted disassembly of the pinned executable only to resolve concrete uncertainties: calling conventions and ABI, register-level behavior, patch prefixes and trampoline correctness, material decompiler warnings, ambiguous branches or indirect calls, exact memory widths and offsets, lookup tables and constants, and discrepancies between static and runtime evidence. Do not routinely rederive complete semantics from assembly after reliable pseudocode has been examined.
 5. Use emulation for controlled CPU-side experiments where they add meaningful evidence.
