@@ -30,6 +30,96 @@ interruption, not completion of the mission.
   requirements are evaluated externally from normal autonomous work. They are
   not an additional objective for the autonomous agent.
 
+## Corrective readiness pass (2026-12-18)
+
+This pass followed the first Phase 7 autonomous session (started at
+`7d1ea7ce`; its A4.3 retention work and round checkpoints are preserved in this
+PR). It changed no scientific acceptance requirement, validator identity or
+migration objective.
+
+**Verified root causes and corrections.**
+
+- **User-data resolution.** The pinned GOG executable uses
+  `~/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt`.
+  The live session treated the non-GOG directory as primary and the GOG
+  directory only as an alternate. `tools/live_session.py` now owns the single
+  configured executable directory and the alternate snapshot/restore path is
+  removed. `dsh/live-settings.txt` records the explicitly selected baseline;
+  the launcher refuses a live session when the prerequisite is missing or
+  malformed and names the exact path.
+- **Settings parser and restoration.** Real game-written settings contain
+  nested `min_gui` `x`/`y`, list blocks, inline brace blocks and a
+  game-normalised `borderless=yes`. The scanner accepts those shapes, controls
+  `borderless` with the windowed fields, and restores the original controlled
+  values while preserving unrelated changes; conflicts remain unsettled.
+- **Fail-fast behaviour.** A missing or unregistered EU4 tool, invocation
+  failure, crashed or malformed tool output, unavailable prerequisite, live
+  launch failure or unsettled acquisition immediately blocks the native goal
+  with code `operational-error` and a diagnostic naming the tool, request,
+  concrete failure, latest durable checkpoint, unchanged execution frontier,
+  unresolved operational state, launch record and session trace. Valid
+  scientific findings (mismatches, unsupported functions, absent/ambiguous
+  research, correctable request refusals) do not terminate the goal. No offline
+  fallback, replacement tooling or extra orchestration layer was added.
+- **Development environment.** Regression worktrees use disposable isolated
+  clones in writable temporary storage instead of shared Git metadata. The
+  validator-confinement controls detect nested Seatbelt and skip only that
+  check with an explicit reason; trusted confinement executes through the
+  trusted checkout or `eu4_qualify`. Confined `bash` background jobs use the
+  existing DSH job manager.
+- **Knowledge and guidance.** `_GfxSetShader` now records the four-case
+  original contract, the verified `SShaderOpenGL::SetAll` tail call (the
+  decompiler warning is resolved; the 16-entry loop plus `+0x74` sampler
+  operation is the complete body), and the Metal per-draw binding implication
+  that makes the earlier transition refusal unjustified. `AGENTS.md` and
+  `docs/architecture.md` establish pseudocode-first research, retention-first
+  decisions, operational-versus-scientific distinction and economical tool use.
+  Tool descriptions and the canonical requests in `dsh/README.md` match the
+  verified interfaces.
+
+**Dedicated tool verification (real mounted interfaces).** All eleven tools
+were exercised through the plugin invocation path (confined tools under the
+workspace-write Seatbelt profile; privileged tools with the operator-bound
+configuration):
+
+| Tool | Observed result |
+| --- | --- |
+| `eu4_research` | `resolve`, `decompile` and `callers` returned `present` for `_GfxSetPrimitiveType` and `_GfxSetShader` |
+| `eu4_inspect` | Enumerated evidence and inspected a retained workload |
+| `eu4_emulate` | `_GfxSetPrimitiveType` completed in 16 original instructions with `RAX=4` and `master+8=4`, zero undeclared accesses; malformed request `invalid`; undeclared-access control `unsupported` |
+| `eu4_replay` | OpenGL replay of `synthetic-gl` completed with `ok: true` |
+| `eu4_compare` | Exact comparison of the replay image with the reference (16/16 pixels, zero channel error) |
+| `eu4_translate` | Derived Metal program artifacts produced for `synthetic-gl` |
+| `eu4_function_compare` | `gfx_set_constant_buffer` verdict `agree` (emulated original) |
+| `eu4_live_compare` | `_GfxSetVertexBuffers` O/G disposition `exact` on fresh observations |
+| `eu4_capture` | Authentic acquisition `dsh-capture-m4vy5lsz`: `complete`, `original-eu4`, operational `settled: true`, restoration `controlled_fields_restored` |
+| `eu4_trace` | Authentic observations `dsh-trace-mp9fgfgr` (`_GfxSetPrimitiveType`, gl), `dsh-trace-jzgioqvu` (O `_GfxSetVertexBuffers`) and `dsh-trace-fl2bn5r7` (G, gl-live), all observed and settled |
+| `eu4_qualify` | Approved validator `951c4e45…` at clean candidate `c1f81cba…`: `pass`, `independent: true`, `focused: false`, all 14 mandatory cases `exact`; receipt `$EU4_EVIDENCE_ROOT/qualification/dsh-1797585699079-915c0043/qualification.json`, SHA-256 `57782b958192e8d22b6fae24fe3e0622bdd5e4c2abdeac56d5208c6ffa2e3474` |
+
+**Checkpoint review.** The reviewed session created checkpoints `5c512bfa`,
+`4a72882f`, `b4a42a23`, `6cbcf27d` and `ce6617da` (rounds 1–5). Launch record
+`8d7530db…` records disposition `blocked` with settled `ce6617da`; the final
+round's `docs/status.md` change was committed as round 5 and remains in the
+candidate history. No documentation change was lost. Operational termination
+now blocks once and checkpoints completed work when the live acquisition
+settled; an unsettled acquisition still prevents a clean checkpoint claim.
+
+**Regression and budget.** The full Python suite passed 221 tests in the
+developer shell (4 skipped: unprovisioned Ghidra/JDK) and inside the DSH
+workspace-write sandbox (15 skipped: those 4, the 3 trusted-validator
+confinement controls that cannot nest Seatbelt and run through the trusted
+checkout/`eu4_qualify`, and 8 host-process-state controls because the sandbox
+blocks the setuid `ps` binary; the privileged live paths run unconfined and
+were exercised authentically above). The Node plugin suite passed all 19 tests.
+Maintained-source census is **54,448** before and after this pass (net **0**,
+outstanding overlap **0**). The candidate was aligned with the approved
+validator's trusted `tools/workload_view.py` and translator closure without
+changing the validator revision. Historical trace acquisitions that predate
+the current request `mode` and display expectations do not cold-admit; fresh
+authentic O/G acquisitions were used for the live comparison. No `_GfxSetShader`
+implementation was attempted; the actual next execution boundary remains for
+authentic continuation.
+
 ## A4.3 `_GfxSetPrimitiveType` retention (2026-12-18)
 
 Starting frontier: the live Metal guard at `_GfxSetPrimitiveType` (`0x15ea76f`)
