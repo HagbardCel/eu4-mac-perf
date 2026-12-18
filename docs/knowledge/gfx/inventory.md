@@ -9,9 +9,9 @@ and its open live acceptance are recorded in
 - `reconstructed`: 61
 - `partial`: 31
 - `blocked`: 0
-- `retain-original`: 37
+- `retain-original`: 38
 - `replace-metal`: 51
-- `undetermined`: 4
+- `undetermined`: 3
 
 | entry_rva | name | instructions | subsystem | semantic_status | migration_role | E.3a disposition | dossier |
 | --- | --- | ---: | --- | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ and its open live acceptance are recorded in
 | `0x00000000015ea758` | `_GfxEndScene` | 5 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxEndScene](init/_GfxEndScene.md) |
 | `0x00000000015ea760` | `_GfxCreateDeferredContext` | 5 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxCreateDeferredContext](init/_GfxCreateDeferredContext.md) |
 | `0x00000000015ea769` | `_GfxDestroyDeferredContext` | 4 | init | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxDestroyDeferredContext](init/_GfxDestroyDeferredContext.md) |
-| `0x00000000015ea76f` | `_GfxSetPrimitiveType` | 12 | buffers | `reconstructed` | `undetermined` | `guarded` | [_GfxSetPrimitiveType](buffers/_GfxSetPrimitiveType.md) |
+| `0x00000000015ea76f` | `_GfxSetPrimitiveType` | 12 | buffers | `reconstructed` | `retain-original` | `retained original (CPU-only table lookup and store)` | [_GfxSetPrimitiveType](buffers/_GfxSetPrimitiveType.md) |
 | `0x00000000015ea789` | `_GfxDraw` | 106 | draw | `partial` | `replace-metal` | `guarded` | [_GfxDraw](draw/_GfxDraw.md) |
 | `0x00000000015eaa77` | `_GfxDrawIndexed` | 124 | draw | `partial` | `replace-metal` | `guarded` | [_GfxDrawIndexed](draw/_GfxDrawIndexed.md) |
 | `0x00000000015eac96` | `_GfxDrawInstanced` | 4 | draw | `reconstructed` | `retain-original` | `safely retained` (pure CPU/SDL) | [_GfxDrawInstanced](draw/_GfxDrawInstanced.md) |

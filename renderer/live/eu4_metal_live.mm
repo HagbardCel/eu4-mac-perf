@@ -1668,7 +1668,6 @@ __attribute__((used)) static const struct {
 
 #define EU4_GUARD_SITES(X)                                                                           \
     X(guard_present, 0x15ea6cb, "_GfxPresent", 11, kPresent11, StopKind::Boundary)                   \
-    X(guard_set_prim, 0x15ea76f, "_GfxSetPrimitiveType", 6, kPrologue6Rbx, StopKind::Boundary)       \
     X(guard_draw, 0x15ea789, "_GfxDraw", 6, kPrologue6, StopKind::Boundary)                          \
     X(guard_draw_indexed, 0x15eaa77, "_GfxDrawIndexed", 6, kPrologue6, StopKind::Boundary)           \
     X(guard_draw_indexed_inst, 0x15eac9c, "_GfxDrawIndexedInstanced", 6, kPrologue6, StopKind::Boundary) \

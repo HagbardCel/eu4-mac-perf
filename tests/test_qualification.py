@@ -34,14 +34,16 @@ MANDATORY_IDS = ("constant-buffer", "engine-seam-gfx-draw",
                  "translated-bindings", "translated-geometry")
 
 
+WORKER_SANDBOX = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)",
+    "/usr/bin/true"], capture_output=True, timeout=10).returncode == 0
+
+
 class QualificationTests(unittest.TestCase):
     def worktree(self) -> Path:
         path = support.scratch(self, prefix="worktree-") / "candidate"
-        qualify.git(support.REPO_ROOT, "worktree", "add", "--detach", str(path),
-                    qualify.git(support.REPO_ROOT, "rev-parse", "HEAD").strip())
-        self.addCleanup(subprocess.run,
-                        ["git", "-C", str(support.REPO_ROOT), "worktree", "remove",
-                         "--force", str(path)], capture_output=True)
+        subprocess.run(["git", "clone", "--shared", "--quiet",
+                        str(support.REPO_ROOT), str(path)], check=True,
+                       capture_output=True)
         return path
 
     def test_verdict_scope_and_final_output(self):
@@ -254,6 +256,8 @@ class QualificationTests(unittest.TestCase):
 
         prepare = qualify.prepare_workload
         output = support.scratch(self)
+        if not WORKER_SANDBOX:
+            self.skipTest("trusted validator confinement cannot nest in the candidate sandbox")
         with mock.patch.object(qualify, "MANDATORY", ("synthetic-gl", "constant-buffer")), \
                 mock.patch.object(qualify, "prepare_workload", prepare_with_wrong_source):
             qualify.qualify(candidate, qualify.git(candidate, "rev-parse", "HEAD").strip(),
@@ -267,6 +271,7 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual((subsequent["id"], subsequent["status"]),
                          ("constant-buffer", "exact"))
 
+    @unittest.skipUnless(WORKER_SANDBOX, "trusted validator confinement cannot nest in the candidate sandbox")
     def test_confinement_denies_protected_inputs(self):
         protected = support.scratch(self, prefix="protected-") / "secret.txt"
         protected.write_text("protected\n")
@@ -327,6 +332,7 @@ except PermissionError: print('child-denied')
                            "compiler 0", "child-denied"):
                 self.assertIn(marker, completed.stdout)
 
+    @unittest.skipUnless(WORKER_SANDBOX, "trusted validator confinement cannot nest in the candidate sandbox")
     def test_candidate_development_adapter_cannot_enter_trusted_observation(self):
         scenarios = root() / "workloads/constant-buffer/input/scenarios.json"
         reference = root() / "workloads/constant-buffer/reference/reference.json"

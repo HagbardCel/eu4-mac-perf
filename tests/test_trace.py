@@ -20,7 +20,6 @@ import threading
 from pathlib import Path
 import time
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from tests import support
@@ -285,32 +284,6 @@ class TraceRequestTests(unittest.TestCase):
         self.assertTrue(record["terminated"], record)
         self.assertTrue(record["sigterm"], record)
         child.wait(timeout=5)
-        root = support.scratch(self)
-        settings = root / "settings.txt"
-        settings.write_bytes(b"before")
-        settings.write_bytes(b"after")
-        record = trace.live_session._restore_exact(settings, b"before")
-        self.assertTrue(record["restored"], record)
-        self.assertEqual(settings.read_bytes(), b"before")
-        settings.unlink()
-        record = trace.live_session._restore_exact(settings, b"before")
-        self.assertTrue(record["restored"], record)
-        self.assertEqual(settings.read_bytes(), b"before")
-        settings.unlink()
-        settings.write_bytes(b"created")
-        record = trace.live_session._restore_exact(settings, None)
-        self.assertTrue(record["restored"], record)
-        self.assertFalse(settings.exists())
-        settings.write_bytes(b"newer")
-        record = trace.live_session._restore_exact(settings, b"before",
-                                                   current=b"after")
-        self.assertFalse(record["restored"])
-        self.assertTrue(record["conflict"])
-        self.assertEqual(settings.read_bytes(), b"newer")
-        record = trace.live_session._restore_exact(settings, None, current=None)
-        self.assertFalse(record["restored"])
-        self.assertTrue(record["conflict"])
-        self.assertEqual(settings.read_bytes(), b"newer")
 
     def test_termination_owner_precedence(self):
         self.require_process_state()
@@ -473,13 +446,13 @@ class TraceRequestTests(unittest.TestCase):
         lib.write_bytes(b"library")
         records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
                    for name, path in (("exe", exe), ("lib", lib))}
-        operator, target, primary, alternate, display, lease, mocks = (
+        operator, target, primary, display, lease, mocks = (
             support.operator_fixture(root, records["exe"], records["lib"]))
-        return root, exe, operator, target, primary, alternate, display, mocks
+        return root, exe, operator, target, primary, display, mocks
 
     def test_the_envelope_refuses_before_any_launch(self):
         def expect(name, prepare, message):
-            root, _exe, operator, target, _primary, alternate, display, mocks = (
+            root, _exe, operator, target, primary, display, mocks = (
                 self.envelope())
             evidence = support.scratch(self, prefix="trace-evidence-",
                                        base=support.REPO_ROOT / ".build").resolve()
@@ -488,7 +461,7 @@ class TraceRequestTests(unittest.TestCase):
             prepare(mocks, display, lease)
             with (support.patch_live(mocks),
                   mock.patch.object(trace.original_process, "TARGET", target),
-                  mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
+                  mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", primary),
                   mock.patch.object(trace.original_process, "_library_uuid", return_value="U"),
                   mock.patch.object(trace.artifacts, "evidence_root", return_value=evidence),
                   mock.patch.object(trace.original_process.process, "run",
@@ -643,7 +616,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
     lib.write_bytes(b"library")
     records = {name: {"path": str(path), "sha256": trace.sha256_file(path)}
                for name, path in (("exe", exe), ("lib", lib))}
-    operator, target, _primary, alternate, display, lease, mocks = (
+    operator, target, primary, display, lease, mocks = (
         support.operator_fixture(root, records["exe"], records["lib"]))
     (evidence / "target.json").write_bytes(target.read_bytes())
     if operator_patch:
@@ -700,8 +673,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
         if write_pid:
             Path(spec["out"]).with_name("game.pid").write_text(str(dead.pid))
         if settings_change is not None:
-            settings_change(alternate.parent.with_name("Europa Universalis IV")
-                            / "settings.txt")
+            settings_change(primary)
         if request_tamper:
             tail = Path(spec["out"]).with_name("request.json")
             tail.write_text(tail.read_text() + " ")
@@ -714,7 +686,7 @@ def produce(testcase, *, mode: str, effect_offset: int | None = None,
 
     with (support.patch_live(mocks),
           mock.patch.object(trace.original_process, "TARGET", target),
-          mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", alternate),
+          mock.patch.object(trace.original_process, "DEFAULT_SETTINGS", primary),
           mock.patch.object(trace.original_process, "_library_uuid",
                             return_value=MODULE_UUID),
           mock.patch.object(trace.original_process.process, "run", side_effect=spawn),
@@ -1157,7 +1129,7 @@ class ProducerVerifierTests(unittest.TestCase):
                 (root / "native/lifecycle.json").unlink()),
             "altered restoration receipt": lambda root, _record: (
                 (root / "display-restoration.json").write_text(json.dumps(
-                    {"restored": False, "primary": {}, "alternate": {}}))),
+                    {"restored": False, "primary": {}}))),
             "incorrect dispatch bytes": lambda root, _record: mutate_dispatch(root),
         }
         for name, mutate in mutations.items():
@@ -1585,7 +1557,6 @@ class ProducerVerifierTests(unittest.TestCase):
         def capture_prepare(*args, **kwargs):
             record = real_prepare(*args, **kwargs)
             seen["primary"] = Path(record["path"])
-            seen["alternate"] = trace.original_process.DEFAULT_SETTINGS
             return record
 
         def fail_native_request(path, data, *args, **kwargs):
@@ -1610,7 +1581,7 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertIn("simulated commit request",
                       " ".join(result["operational"]["problems"]))
         self.assertEqual(seen["primary"].read_bytes(), support.SETTINGS_ORIGINAL)
-        self.assertEqual(seen["alternate"].read_bytes(), b"original")
+        self.assertEqual(seen["primary"].name, "settings.txt")
 
     def test_a_pre_launch_failure_retains_nothing(self):
         evidence = self.evidence()

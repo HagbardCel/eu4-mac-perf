@@ -620,9 +620,9 @@ def _restoration_state(path: Path, directory: Path) -> tuple[bool, list[str]]:
 
 def _capture_failure(acquisition: Path | None, mode: str | None,
                      problems: list[str], *, outcome: str,
-                     settled: bool = False) -> dict:
+                     settled: bool = False, request_error: bool = False) -> dict:
     """Structured negative result retaining the canonical capture or recovery location."""
-    return {
+    result = {
         "ok": False, "status": "failed", "mode": mode or "gl",
         "acquisition": str(acquisition) if acquisition is not None else None,
         "operational": {"ok": False, "problems": list(problems),
@@ -631,6 +631,9 @@ def _capture_failure(acquisition: Path | None, mode: str | None,
         "current": {"checked": False, "ok": True, "problems": []},
         "artifacts": 0,
     }
+    if request_error:
+        result["request_error"] = True
+    return result
 
 
 def _verify_metal(directory: Path, request: dict, retained: str,
@@ -1397,6 +1400,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
                "settings_owned": False}
     launch = None
     failure = None
+    failure_request = False
+    launching = False
     try:
         if live_session.close_to(deadline, limit, 15):
             raise CaptureError("the bounded session deadline closed before artifact preparation")
@@ -1437,7 +1442,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
             problems.append(library_problem)
         if (not is_metal and not replay_executable("gl").is_file()) or \
                 any(sha256_file(path) != operator["files"][key][1] for key, path in paths.items()):
-            problems.append("the trusted GL host or approved file identity is unavailable")
+            raise live_session.SessionError(
+                "the trusted GL host or approved file identity is unavailable")
         if problems:
             raise CaptureError(", ".join(problems))
         if cancelled() or live_session.close_to(deadline, limit, 15):
@@ -1476,6 +1482,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             (root / "artifact-admission.json").write_text(
                 json.dumps(admission, indent=2, sort_keys=True) + "\n")
         (raw / "request.json").write_bytes(effective_bytes)
+        launching = True
         with live_session.bounded(operator, root=root,
                                   cancelled=cancelled, state=session):
             launch_request = session["launch_request"]
@@ -1503,10 +1510,11 @@ def _acquire(directory: Path, operator: dict) -> dict:
                 finally:
                     if launch is not None:
                         session["launch_state"] = original_process.direct_launch_state(launch)
-    except (CaptureError, EvidenceError, OSError) as error:
+    except (CaptureError, EvidenceError, OSError, ValueError, TypeError,
+            KeyError, artifacts.Refused) as error:
         failure = error
-    except (live_session.SessionError, original_process.LaunchError,
-            artifacts.Refused, ValueError, TypeError, KeyError) as error:
+        failure_request = not launching
+    except (live_session.SessionError, original_process.LaunchError) as error:
         failure = CaptureError(str(error))
     finally:
         restore_signal()
@@ -1520,7 +1528,7 @@ def _acquire(directory: Path, operator: dict) -> dict:
             acquisition = ((raw if raw is not None and raw.is_dir() else root)
                            if preserve else None)
             result = _capture_failure(acquisition, mode, problems, outcome=outcome,
-                                      settled=settled)
+                                      settled=settled, request_error=failure_request)
             if root is not None and settled and not preserve:
                 shutil.rmtree(root, ignore_errors=True)
             return result

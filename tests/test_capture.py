@@ -17,7 +17,6 @@ import shutil
 import signal
 import struct
 import subprocess
-import sys
 import time
 from types import SimpleNamespace
 import unittest
@@ -706,7 +705,7 @@ class CaptureTests(unittest.TestCase):
 
     def _assert_worker_controls(self, scratch, directory, request):
         exe = [request["executable"]["path"], request["executable"]["sha256"]]
-        operator, target, primary, alternate, display, lease, mocks = (
+        operator, target, primary, display, lease, mocks = (
             support.operator_fixture(scratch, request["executable"], request["library"]))
         owner = original_process.run_capture
 
@@ -717,7 +716,7 @@ class CaptureTests(unittest.TestCase):
         with (support.patch_live(mocks),
               mock.patch.object(capture, "replay_executable", return_value=Path(exe[0])),
               mock.patch.object(original_process, "TARGET", target),
-              mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
+              mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
               mock.patch.object(original_process, "_library_uuid", return_value="qualified"),
               mock.patch.object(original_process, "run_capture", side_effect=handoff),
               mock.patch.object(original_process.subprocess, "Popen") as spawn):
@@ -733,7 +732,6 @@ class CaptureTests(unittest.TestCase):
                     owned = scratch / phase
                     (owned / "research").mkdir(parents=True)
                     primary.write_bytes(support.SETTINGS_ORIGINAL)
-                    alternate.write_bytes(b"original")
                     mocks.check_manual_game.side_effect = (
                         lambda *_args: os.kill(os.getpid(), signal.SIGTERM)) if phase == "preparation" else None
                     with mock.patch.object(artifacts, "evidence_root", return_value=owned):
@@ -760,8 +758,6 @@ class CaptureTests(unittest.TestCase):
                     self.assertEqual(launch["cleanup"], dict(started=False, identity_mismatch=False,
                                                              terminated=True, reaped=False))
                     self.assertEqual(restored["primary"]["restored"], phase == "handoff")
-                    self.assertTrue(restored["alternate"]["restored"])
-                    self.assertEqual(alternate.read_bytes(), b"original")
                     if phase == "handoff":
                         self.assertEqual(primary.read_bytes(), support.SETTINGS_ORIGINAL)
             self.assertEqual(lease.__exit__.call_count, 3)
@@ -868,7 +864,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         candidate = build / "x86_64/libeu4-gl-live.dylib"
         candidate.parent.mkdir()
         candidate.write_bytes(b"candidate-a")
-        operator, target, *rest = support.operator_fixture(
+        operator, target, primary, _display, _lease, mocks = support.operator_fixture(
             scratch, {"path": str(exe), "sha256": sha256_file(exe)},
             {"path": str(observer), "sha256": sha256_file(observer)})
         operator.update(workspace=str(workspace), modes=["gl", "gl-live", "metal-live"],
@@ -886,7 +882,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             scratch=scratch, evidence=evidence, workspace=workspace, build=build,
             exe=exe, observer=observer, candidate=candidate, operator=operator,
             target=target, request_dir=request_dir, request=request,
-            primary=rest[0], alternate=rest[1], mocks=rest[-1], host=host)
+            primary=primary, mocks=mocks, host=host)
 
     @contextlib.contextmanager
     def patched(self, fixture, *, popen=None, runner=None):
@@ -896,7 +892,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             mock.patch.object(original_process, "TARGET", fixture.target),
             mock.patch.object(artifacts, "evidence_root", return_value=fixture.evidence),
             mock.patch.object(artifacts, "verify_dependencies"),
-            mock.patch.object(original_process, "DEFAULT_SETTINGS", fixture.alternate),
+            mock.patch.object(original_process, "DEFAULT_SETTINGS", fixture.primary),
             mock.patch.object(original_process, "_library_uuid", return_value="uuid"),
             mock.patch.object(capture, "replay_executable", return_value=fixture.host),
         ]
@@ -1182,8 +1178,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 fixture = self.fixture(gl_live=True)
                 before = {}
                 def runner(_launch, raw, **kwargs):
-                    before.update(primary=fixture.primary.read_bytes(),
-                                  alternate=fixture.alternate.read_bytes())
+                    before.update(primary=fixture.primary.read_bytes())
                     return receipt
                 with self.patched(fixture, runner=runner):
                     result = capture._acquire(fixture.request_dir, fixture.operator)
@@ -1191,18 +1186,14 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 display, restoration = acquisition.parent / "display", json.loads(
                     (acquisition / "display-restoration.json").read_text())
                 self.assertEqual(restoration["restored"], restored)
-                self.assertEqual(((display / "settings.txt.original").read_bytes(),
-                                  (display / "settings.txt.alternate.original").read_bytes(),
-                                  fixture.alternate.read_bytes()),
-                                 (support.SETTINGS_ORIGINAL, before["alternate"],
-                                  before["alternate"]))
+                self.assertEqual((display / "settings.txt.original").read_bytes(),
+                                 support.SETTINGS_ORIGINAL)
                 if restored:
                     self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
                 else:
                     self.assertEqual(fixture.primary.read_bytes(), before["primary"])
-                    self.assertEqual((restoration["primary"]["reason"],
-                                      restoration["alternate"]["reason"]),
-                                     ("termination unestablished",) * 2)
+                    self.assertEqual(restoration["primary"]["reason"],
+                                     "termination unestablished")
 
     def test_ordinary_prelaunch_validation_refusal_is_settled(self):
         fixture = self.fixture(gl_live=True)
@@ -1239,7 +1230,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
 
         def refuse(*_args, **_kwargs):
             observed["primary"] = fixture.primary.read_bytes()
-            observed["alternate"] = fixture.alternate.read_bytes()
             popen = mock.patch.object(original_process.subprocess, "Popen",
                                       side_effect=AssertionError("process launched"))
             popen.start()
@@ -1256,7 +1246,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                       " ".join(result["operational"]["problems"]))
         self.assertNotEqual(observed["primary"], support.SETTINGS_ORIGINAL)
         self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
-        self.assertEqual(fixture.alternate.read_bytes(), observed["alternate"])
 
     def test_gl_live_capture_activation_and_failed_verification(self):
         for gl_live in (True, False):

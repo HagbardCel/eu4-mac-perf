@@ -39,6 +39,8 @@ The reached execution path and observed discrepancies determine the next develop
 
 A GL token at an engine interface is acceptable when local conversion is simplest, but it must not impose a GL object model or state machine; a duplicate registry or general GL state machine maintained solely to preserve a setter is grounds to move the boundary. Preserve compatible scene orchestration and CPU work; reject a general GL emulator on Metal and a rewrite of compatible graphics logic. Metal owns native GPU storage and lifetime, shader translation and compilation, pipelines, submission, synchronization and render passes. Authentic execution translates and compiles shaders dynamically from live stage data without offline prepared associations.
 
+Before implementing a replacement, explicitly decide whether the original function can remain unchanged. A function that performs only backend-independent CPU work — even when it converts or stores OpenGL-named enumerations, tokens or numeric values — is retained unchanged; an OpenGL-related name is not justification for replacement. Record the retention rationale and establish the retained function's compatibility with authentic Metal continuation. Do not create artificial reconstructed G and M implementations for retainable functions; for functions that do require replacement, the mandatory reconstruction and differential procedure applies.
+
 The mandatory procedure is a scientific dependency for claiming migrated correctness, not a chronological development order. Exploratory M execution may precede corresponding G qualification. A temporary substitution must stay within the authorized envelope, identify its limits and retirement condition, and remain experimental. It may expose a dependency or advance execution. Require faithful reconstruction and applicable authentic O/G, G/M and direct O/M evidence before claiming migrated correctness. Keep independent qualification separate.
 
 Dynamic shader translation during authentic execution follows its own demonstrated need and is not a prerequisite for unrelated work.
@@ -442,9 +444,39 @@ The agent independently selects experiments, investigates original behavior, det
 
 Use existing tools and native DSH continuation. Do not build a parallel agent framework, scheduler, supervisor, goal controller or general orchestration system. Expose the same Python operations through the CLI and native DSH tool definitions; do not maintain separate implementations. Adopting repository policy does not change running bindings or activate permissions in an existing session; new authority takes effect only through a separately approved launch or tool revision.
 
-Routine static reverse engineering uses the canonical retrieval-first `eu4_research` / `tools.research` interface over the indexed read-only corpus (`resolve`, `search_text`, `function`, `decompile`, `callers`, `callees`); it requires neither Java nor Ghidra. Ghidra remains available for bounded supplementary emulation and exceptional new analysis; the autonomous agent may use it when that is the scientifically adequate and efficient investigation mechanism, but must not use emulation to avoid authentic observations when the scientific question depends on actual runtime behavior. Existing and newly generated emulated-original evidence retains its separate tier; static results are hypotheses rather than native behavioral evidence.
+Routine static reverse engineering uses the canonical retrieval-first `eu4_research` / `tools.research` interface over the indexed read-only corpus (`resolve`, `search_text`, `function`, `decompile`, `callers`, `callees`); it requires neither Java nor Ghidra. Ghidra remains available for bounded supplementary emulation and exceptional new analysis; the autonomous agent may use it when it is the scientifically adequate and efficient investigation mechanism, but must not use emulation to avoid authentic observations when the scientific question depends on actual runtime behavior. Existing and newly generated emulated-original evidence retains its separate tier; static results are hypotheses rather than native behavioral evidence.
 
-Use Git for meaningful checkpoints and recovery. Preserve the distinction between an ordinary candidate checkpoint and an independently qualified checkpoint. Preserve cancellation and practical worker cleanup; do not claim lifecycle guarantees that have not been demonstrated.
+**Pseudocode-first original-function investigation.** Use retained Ghidra pseudocode as the default interface for understanding original EU4 functions:
+
+1. Identify the relevant function from the authentic execution frontier.
+2. Resolve its identity and retrieve its pseudocode with `eu4_research` (`resolve` then `decompile`), and inspect callers/callees as needed.
+3. Establish control flow, state mutations, dependencies and consequential OpenGL effects from the pseudocode. Note decompiler warnings and resolve them with targeted disassembly before treating the pseudocode as a complete contract.
+4. Use targeted disassembly of the pinned executable only to resolve concrete uncertainties: calling conventions and ABI, register-level behavior, patch prefixes and trampoline correctness, material decompiler warnings, ambiguous branches or indirect calls, exact memory widths and offsets, lookup tables and constants, and discrepancies between static and runtime evidence. Do not routinely rederive complete semantics from assembly after reliable pseudocode has been examined.
+5. Use emulation for controlled CPU-side experiments where they add meaningful evidence.
+6. Decide retention or replacement, then verify through applicable scientific evidence and authentic execution. Pseudocode is not authoritative runtime evidence; authentic execution remains the final authority.
+
+Static data, lookup tables and constants not exposed by the indexed corpus are retrieved by targeted inspection of the pinned executable; do not add a separate static-data subsystem for that purpose.
+
+**Scientific tool roles.** Use research for original static semantics; emulation for controlled original CPU-side experiments; authentic capture and trace for actual original and candidate observations; function comparison for corresponding behavioural equivalence; replay and comparison for retained scientific contracts; qualification for independent correctness claims; and translation for native shader investigation and implementation. Drive tool use by the scientific question. Do not impose invocation quotas or invoke every tool each round.
+
+**Operational failure is not a scientific finding.** Dedicated tools are expected to work. Distinguish operational failures from scientific outcomes:
+
+| Situation | Behaviour |
+| --- | --- |
+| Required dedicated tool is missing, cannot be invoked, or its implementation crashes | Terminate with an operational error |
+| Required external executable, dependency, corpus or live-execution prerequisite is missing | Terminate with an operational error |
+| Sandbox prevents a required scientific operation | Terminate with an operational error |
+| Live launch or settings restoration fails or is unsettled | Terminate with an operational error; never claim clean settlement |
+| Candidate reaches an unimplemented function, behaves incorrectly, or a valid differential reports mismatches | Investigate and continue |
+| A valid emulation or research query is inconclusive or finds nothing | Select a better scientific query and continue |
+| Tool rejects a malformed request | Correct the request |
+| Authorized time envelope expires | Normal bounded termination |
+
+The session integration terminates immediately on a dedicated tool's operational failure by blocking the native goal with the diagnostic, without waiting for repeated blocked rounds. The terminal report identifies the failed tool, request, concrete failure, latest durable checkpoint, unresolved operational state (including settings restoration), launch record and session-trace location. Preserve completed checkpointable work through the existing checkpoint path; never claim the migration is complete.
+
+When dedicated tooling fails operationally, do not switch to an offline migration mode, replace the tool with improvised shell scripts, implement a temporary replacement, retry a deterministic failure repeatedly, or continue unrelated reverse engineering or documentation writing merely to consume the remaining time. Bash remains appropriate for compilation, executable-data inspection and targeted disassembly, but not as a substitute for broken dedicated tools.
+
+Use Git for meaningful checkpoints and recovery. Preserve the distinction between an ordinary candidate checkpoint and an independently qualified checkpoint. Preserve cancellation and practical worker cleanup; do not claim lifecycle guarantees that have not been demonstrated. Native DSH checkpointing owns round commits; do not create a separate automatic commit mechanism in the agent workflow.
 
 ### Standing authorization for live EU4 execution
 
@@ -511,6 +543,8 @@ Scientific knowledge is a permanent project asset.
 
 Record verified behavior, ABI findings, original addresses, state and resource semantics, successful and unsuccessful experiments, remaining uncertainties, implementation ownership and qualification scope.
 
+Knowledge dossiers capture derived scientific knowledge: functional contracts, recovered structure and field semantics, consequential OpenGL dependencies, retention or replacement decisions, relevant experimental evidence, unresolved uncertainties and implications for further authentic execution. Do not duplicate substantial portions of retained Ghidra pseudocode or extensive raw disassembly; reference the canonical research inventory and exact function identities instead. Documentation supports continuation of the migration; it is not an independent deliverable pursued for its own sake.
+
 Organize findings by original function, renderer component and scientific concept.
 
 Use one authoritative location per conclusion. Link to it instead of creating parallel descriptions.
@@ -528,6 +562,8 @@ Do not allow documentation growth to become a substitute for scientific progress
 ## 14. Execution discipline
 
 Pursue the permanent migration mission or explicitly authorized infrastructure work, and nothing unrelated. Within autonomous migration sessions, authentic execution and observed discrepancies determine the next scientific and implementation task.
+
+Prefer native file search, read and edit tools for ordinary repository operations, and dedicated `eu4_*` research tools for original-function investigation. Use Bash for builds, legitimate executable inspection and operations that genuinely require a shell. Do not repeatedly retrieve information already available in the active context, rederive established scientific contracts without a concrete reason, or inspect tool implementations when their exposed descriptions and canonical examples suffice. Avoid unnecessary full regression runs for documentation-only changes; do not weaken mandatory regression or qualification requirements. Long-running offline diagnostics may use the existing managed background bash job interface.
 
 Use the designated worktree. Do not modify the primary checkout, unrelated branches, original evidence or protected qualification state.
 

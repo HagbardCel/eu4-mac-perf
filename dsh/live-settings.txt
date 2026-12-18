@@ -1,0 +1,9 @@
+graphics={
+	fullScreen=yes
+	borderless=no
+	size={
+		x=1728
+		y=1117
+	}
+}
+language="l_english"

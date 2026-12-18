@@ -23,6 +23,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
          "metal": REPO_ROOT / ".build/arm64/eu4-metal-host"}
 
+
+class ReplayUnavailable(EvidenceError): pass
+
 _OBSERVATION = re.compile(r"([0-9]+):([0-9]+)")
 _UINT32_MAX = 2**32 - 1
 
@@ -57,7 +60,7 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     out_dir = admit_output(out_dir)
     binary = (binary or executable(backend)).resolve()
     if not binary.is_file():
-        raise EvidenceError(f"host executable not found: {binary}")
+        raise ReplayUnavailable(f"host executable not found: {binary}")
     provenance = {
         "source": artifacts.source(str(REPO_ROOT)),
         "host": {"path": str(binary), "sha256": sha256_file(binary)},
@@ -126,11 +129,15 @@ def main(argv: list[str] | None = None) -> int:
         report = replay(arguments.backend, arguments.input, arguments.out,
                         program=arguments.program, timeout=arguments.timeout,
                         observations=observations)
+    except ReplayUnavailable as refused:
+        print(json.dumps({"status": "unavailable", "detail": str(refused)}))
+        return 1
     except EvidenceError as refused:
         print(refused, file=sys.stderr)
         return 2
     except TimeoutError as expired:
-        print(f"replay: {expired}", file=sys.stderr)
+        print(json.dumps({"execution": "timeout", "ok": False,
+                          "detail": str(expired)}))
         return 1
     except ValueError as invalid:
         print(f"replay: {invalid}", file=sys.stderr)

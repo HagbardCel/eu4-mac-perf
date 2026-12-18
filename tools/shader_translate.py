@@ -30,7 +30,10 @@ import struct
 import subprocess
 from typing import NamedTuple
 
-from tools import candidate as artifacts
+try:
+    from tools import candidate as artifacts
+except ImportError:
+    artifacts = None
 from tools.evidence import (EvidenceError, admit_output, sha256_bytes,
                             sha256_file, workload_resource)
 from tools.workload_view import view as workload_view
@@ -110,6 +113,9 @@ _UNSUPPORTED_SAMPLING_OPCODES = frozenset(range(89, 100))
 
 class TranslationError(RuntimeError):
     """The program is outside the supported subset or a tool failed."""
+
+
+class TranslatorUnavailable(TranslationError): pass
 
 class Uniform(NamedTuple):
     """One captured ordinary uniform, with no captured values.
@@ -823,7 +829,7 @@ def _resolve_tools(glslang: str | None = None,
     for name in ("glslangValidator", "spirv-cross"):
         path = explicit[name] or shutil.which(name)
         if path is None:
-            raise TranslationError(
+            raise TranslatorUnavailable(
                 f"{name} is required for shader translation but was not found "
                 "on PATH")
         resolved[name] = _tool_identity(Path(path))
@@ -1022,7 +1028,7 @@ def translate_program(vertex: bytes, fragment: bytes,
         "stages": {},
         "tools": tools,
         "commands": [],
-        "source": source_context or artifacts.source(str(REPO_ROOT)),
+        "source": source_context or (artifacts.source(str(REPO_ROOT)) if artifacts else None),
     }
     for stage, suffix, entry_point, source in stages:
         records = vertex_records if stage == "vertex" else fragment_records
@@ -1228,7 +1234,7 @@ def _prepare(arguments: argparse.Namespace) -> dict:
                  "spirv-cross": arguments.spirv_cross}
     destination = admit_output(destination)
     destination.mkdir(parents=True, exist_ok=True)
-    source_context = artifacts.source(str(REPO_ROOT))
+    source_context = artifacts.source(str(REPO_ROOT)) if artifacts else None
     entries = []
     for index, program in enumerate(programs):
         interface = _program_interface(view, by_program[index])
@@ -1270,6 +1276,9 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         report = _prepare(arguments)
+    except TranslatorUnavailable as refused:
+        print(json.dumps({"status": "unavailable", "detail": str(refused)}))
+        return 1
     except (TranslationError, EvidenceError, OSError, KeyError, TypeError,
             ValueError) as refused:
         print(f"translation refused: {refused}")

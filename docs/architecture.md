@@ -55,6 +55,10 @@ The differentials isolate causes and require positive evidence:
 The detailed positive evidence and disagreement consequences are in
 [Autonomous migration](assessment/implementation/07-autonomous-migration.md#decide-what-the-observations-establish).
 
+### Original-function research method
+
+Use retained Ghidra pseudocode as the default interface for understanding original EU4 functions: resolve the function's identity and retrieve its pseudocode through `eu4_research`, inspect relevant callers and callees, and establish control flow, state mutations, dependencies and consequential OpenGL effects before deciding retention or replacement. Resolve material decompiler warnings and ambiguous operations with targeted disassembly of the pinned executable, and reserve direct disassembly for concrete uncertainties — ABI and calling conventions, register-level behavior, patch prefixes and trampolines, ambiguous branches or indirect calls, exact widths and offsets, lookup tables and constants, and static/runtime discrepancies. Emulation is a controlled supplementary experiment. Pseudocode is static evidence, not runtime authority; authentic execution remains the final authority. The binding operating instructions are in [AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy).
+
 Authentic observations of the running original executable remain the primary
 authority. Offline replay, emulation and static analysis support investigation
 and regression testing; they do not establish live equivalence on their own.

@@ -38,7 +38,7 @@ GOAL = ("/goal Drive the autonomous native Metal migration of authentic EU4 defi
         "authorized progress, or the mission is achieved.")
 
 sys.path.insert(0, str(ROOT))
-from tools import evidence as evidence_store, process as bounded_run  # noqa: E402
+from tools import evidence as evidence_store, live_session, process as bounded_run  # noqa: E402
 from tools.evidence import sha256_file  # noqa: E402
 
 
@@ -311,6 +311,10 @@ def main(argv: list[str] | None = None) -> int:
                    if not getattr(args, flag[2:].replace("-", "_"))]
         if missing:
             raise SystemExit("run: live bindings require " + ", ".join(missing))
+        try:
+            live_session.require_settings()
+        except live_session.SessionError as error:
+            raise SystemExit(f"run: live settings prerequisite missing: {error}") from None
         if not 15 <= args.live_timeout <= 120:
             raise SystemExit("run: --live-timeout must be 15..120 seconds")
         if args.live_capture_mode == "metal-live" and args.live_candidate_metal is not None:

@@ -15,6 +15,21 @@ const ENVIRONMENT = new Set(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM',
 const OPERATIONS = ['resolve', 'search_text', 'function', 'decompile', 'callers',
   'callees']
 
+class RequestRefusal extends Error {}
+class OperationalFailure extends Error {}
+
+const resultFailure = value => {
+  if (!value || typeof value !== 'object' || value.request_error === true) return null
+  const operational = value.operational
+  if (operational && (operational.ok === false || operational.settled === false)) {
+    const failure = [...(operational.problems ?? []), ...(operational.settled === false
+      ? ['live acquisition settlement was not established'] : [])].join('; ')
+      || 'operational result was not admitted'
+    return { failure, settlement: operational }
+  }
+  return ['unavailable', 'identity_mismatch'].includes(value.status) ? { failure: value.detail || `status ${value.status}`, settlement: null } : null
+}
+
 const required = (value, name) => {
   if (typeof value !== 'string' || !value || value.includes('\0')) {
     throw new Error(`${name} must be a non-empty string`)
@@ -108,12 +123,8 @@ function strings(value, name) {
 const DEFINITIONS = [
   {
     name: 'eu4_research',
-    description: 'Search and retrieve retained static reverse-engineering information for the '
-      + 'pinned original EU4 executable. Resolve exact names, partial-name candidates and RVAs, '
-      + 'search the full decompiled corpus, retrieve pseudocode and inspect call relationships. '
-      + 'Uses an indexed read-only corpus; no Ghidra launch is required. Results are '
-      + 'static-analysis evidence, not verified native behavior. Write disposable output under '
-      + '.build/diagnostics/ or .build/experiments/.',
+    description: 'Static research over retained Ghidra pseudocode: resolve (symbol or 0x RVA), search_text, '
+      + 'function, decompile, callers, callees. present/absent/ambiguous/not_decompiled/invalid are scientific or request outcomes; unavailable/identity_mismatch is an operational corpus failure.',
     parameters: {
       operation: { type: 'string', enum: OPERATIONS, required: true,
         description: 'resolve/function/callers/callees: exact symbol or 0x RVA; '
@@ -135,9 +146,8 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_replay',
-    description: 'Run one retained workload through the candidate development host. This is '
-      + 'development execution, not independent qualification. Write disposable results under '
-      + '.build/diagnostics/ or .build/experiments/.',
+    description: 'Replay one retained workload through the development host (backend gl|metal; input candidate-relative '
+      + 'or evidence:<path>; fresh out; optional program, observations). Development, not qualification; mismatches are scientific.',
     parameters: {
       backend: { type: 'string', enum: ['gl', 'metal'], required: true },
       input: { type: 'string', required: true }, out: { type: 'string', required: true },
@@ -161,10 +171,8 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_compare',
-    description: 'Diagnostically compare two retained images or two ordered observation manifests exactly. '
-      + 'Differences are a scientific result, not a tool failure; Python decides which mode '
-      + 'the supplied arguments select. Write disposable results under '
-      + '.build/diagnostics/ or .build/experiments/.',
+    description: 'Diagnostically compare two images (reference/actual, width, height, layouts, origins) or ordered '
+      + 'observation manifests (reference_manifest/actual_manifest, first_operation, operation_count); divergence is scientific, malformed input a request error.',
     parameters: {
       reference: { type: 'string' }, actual: { type: 'string' },
       width: { type: 'integer' }, height: { type: 'integer' },
@@ -189,10 +197,8 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_emulate',
-    description: 'Run one bounded emulated-original function experiment through the pinned '
-      + 'Ghidra project. The request describes the instruction window, initial registers and '
-      + 'explicit memory regions; the result is emulated-original evidence, not native execution. '
-      + 'Write disposable results under .build/diagnostics/ or .build/experiments/.',
+    description: 'Run one bounded emulated-original experiment from a candidate-relative JSON request (entry_rva, '
+      + 'end_rva, max_steps, optional scope/return_rva/registers/regions) into fresh out; invalid request, unsupported undeclared access, unavailable missing Ghidra/JAVA/project.',
     parameters: {
       request: { type: 'string', required: true },
       out: { type: 'string', required: true },
@@ -207,11 +213,8 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_function_compare',
-    description: 'Diagnostically compare one reconstructed candidate function against an admitted authentic '
-      + 'original-function observation, or against the emulated original when no observation '
-      + 'is supplied. Runs from the candidate workspace so the candidate registry and '
-      + 'implementation are loaded; the evidence tier is explicit in the result. Write '
-      + 'disposable results under .build/diagnostics/ or .build/experiments/.',
+    description: 'Diagnostically compare a candidate function experiment (function, experiment JSON, out) with an '
+      + 'authentic gl observation under evidence:<path> or the emulated original; verdict agree/differ/error/incomplete.',
     parameters: {
       function: { type: 'string', required: true },
       experiment: { type: 'string', required: true },
@@ -235,11 +238,8 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_live_compare',
-    description: 'Diagnostically compare two retained authentic function observations under '
-      + 'the correspondence and effect contract: original against reconstructed GL, original '
-      + 'against exclusive Metal, or reconstructed GL against exclusive Metal. The comparison '
-      + 'is not an independent qualification verdict. Write disposable results under '
-      + '.build/diagnostics/ or .build/experiments/.',
+    description: 'Diagnostically compare two retained authentic function observations (reference, candidate: '
+      + 'evidence:<path>; out) under O/G, O/M or G/M correspondence; disposition exact/divergent/incomparable/incomplete/unsupported.',
     parameters: {
       reference: { type: 'string', required: true },
       candidate: { type: 'string', required: true },
@@ -253,9 +253,8 @@ const DEFINITIONS = [
   {
     name: 'eu4_capture',
     live: true,
-    description: 'Acquire a prepared original-OpenGL, reconstructed-GL or candidate-Metal '
-      + 'rendering request using the operator-bound display and launch lease. Candidate '
-      + 'resources come only from the separate operator bindings.',
+    description: 'Acquire one prepared rendering request (request: candidate-relative directory from tools.capture '
+      + 'prepare) in the operator-bound background display; reports operational {ok, problems, settled} and scientific status, and operational failure terminates the goal.',
     parameters: { request: { type: 'string', required: true } },
     module: 'tools.capture',
     root: config => config.roots.integration,
@@ -270,12 +269,8 @@ const DEFINITIONS = [
   {
     name: 'eu4_trace',
     live: true,
-    description: 'Acquire one function observation within the operator-authorized bounded '
-      + 'session, in the execution configuration the operator bound: `gl` observes the '
-      + 'authentic original entry, `gl-live` observes the operator-bound reconstructed-GL '
-      + 'library, and `metal-live` observes the operator-bound exclusive-Metal library. '
-      + 'The acquisition is retained for diagnostic comparison; '
-      + 'the model supplies only scientific selectors.',
+    description: 'Acquire one function observation in the operator-authorized session: mode gl|gl-live|metal-live; '
+      + 'function and 0x function-entry rva; registers, memory selectors name[@exit]=source:offset:size[:indirect], invocation, count; gl-live/metal-live need replacement.',
     parameters: {
       function: { type: 'string', required: true },
       rva: { type: 'string', required: true },
@@ -337,9 +332,8 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_inspect',
-    description: 'Inspect one retained workload, operation, resource or program without reading '
-      + 'payloads. With no input, enumerate admitted evidence from its existing records. '
-      + 'Reference inputs may name the agent-readable diagnostic class as evidence:<path>.',
+    description: 'Inspect a retained workload, operation, resource or program from declared metadata; no input '
+      + 'enumerates evidence (limit/offset); input is candidate-relative or evidence:<path> under research.',
     parameters: {
       input: { type: 'string' },
       operation: { type: 'integer' },
@@ -364,9 +358,8 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_translate',
-    description: 'Translate the used GLSL programs of one retained workload into derived Metal '
-      + 'program artifacts. Refusals name the unsupported construct. Write disposable results '
-      + 'under .build/diagnostics/ or .build/experiments/.',
+    description: 'Translate a retained workload GLSL program set (input candidate-relative or evidence:<path>; fresh '
+      + 'out) into derived Metal artifacts; refusal names the unsupported construct, unavailable means glslangValidator or spirv-cross is missing.',
     parameters: {
       input: { type: 'string', required: true }, out: { type: 'string', required: true },
     },
@@ -378,8 +371,8 @@ const DEFINITIONS = [
   },
   {
     name: 'eu4_qualify',
-    description: 'Submit the last settled checkpoint to the approved independent validator. '
-      + 'All identities are bound by the launcher; the model supplies only an optional case.',
+    description: 'Submit the last settled clean candidate checkpoint to the approved independent validator '
+      + '(launcher-bound identities; optional case id); returns verdict, case statuses and report path.',
     parameters: { case: { type: 'string' } },
     module: 'validation.qualify',
     root: config => config.roots.validator,
@@ -408,7 +401,9 @@ function environment(definition, config) {
 }
 
 export function mountTools(ctx, config) {
+  const mounted = new Set()
   for (const definition of DEFINITIONS) {
+    mounted.add(definition.name)
     ctx.effect(() => ctx.tools.register({
       name: definition.name, description: definition.description,
       parameters: definition.parameters,
@@ -417,26 +412,40 @@ export function mountTools(ctx, config) {
       execute: (args, exec) => invoke(ctx, config, definition, args ?? {}, exec),
     }))
   }
+  const inventoryGuard = exec => {
+    if (typeof exec.name !== 'string' || !exec.name.startsWith('eu4_') || mounted.has(exec.name)
+        || !config.session.owns(exec.agent)) return undefined
+    config.session.failOperational(exec.agent, { tool: exec.name, request: exec.arguments ?? {},
+      failure: 'the required scientific tool is not registered in this session' })
+    return `the required scientific tool ${exec.name} is unavailable`
+  }
+  inventoryGuard.eu4ToolGuard = true
+  ctx.effect(() => ctx.tools.guard(inventoryGuard))
   ctx.logger.info(`Mounted ${DEFINITIONS.length} EU4 scientific tools with ${config.python}`)
 }
 
 function decodeWorker(definition, worker, outcome) {
   const stdout = worker.collected.stdout.readFrom(0)
   const stderr = worker.collected.stderr.readFrom(0).text
-  if (stdout.lossy) throw new Error('scientific tool output exceeded its response limit')
+  if (stdout.lossy) throw new OperationalFailure('scientific tool output exceeded its response limit')
+  if (outcome.exitCode === 2) {
+    throw new RequestRefusal(`${definition.name} refused the request (exit 2): `
+      + `${stderr.trim() || stdout.text.trim().slice(0, 500) || 'no diagnostic'}`)
+  }
   if (!stdout.text.trim()) {
-    throw new Error(`${definition.name} produced no result (exit ${outcome.exitCode}): ${stderr.trim()}`)
+    throw new OperationalFailure(
+      `${definition.name} produced no result (exit ${outcome.exitCode}): ${stderr.trim()}`)
   }
   let value
   try { value = JSON.parse(stdout.text) } catch {
-    throw new Error(`${definition.name} produced malformed JSON (exit ${outcome.exitCode}): ${stderr.trim()}`)
+    throw new OperationalFailure(
+      `${definition.name} produced malformed JSON (exit ${outcome.exitCode}): ${stderr.trim()}`)
   }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`${definition.name} returned a non-object JSON result`)
-  }
-  if (outcome.exitCode !== 0 && outcome.exitCode !== 1) {
-    throw new Error(`${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`)
-  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    throw new OperationalFailure(`${definition.name} returned a non-object JSON result`)
+  if (outcome.exitCode !== 0 && outcome.exitCode !== 1)
+    throw new OperationalFailure(
+      `${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`)
   return value
 }
 
@@ -448,46 +457,56 @@ async function invoke(ctx, config, definition, args, exec) {
   signal.throwIfAborted()
   const argv = await definition.argv(args, config)
   const moduleName = typeof definition.module === 'function' ? definition.module(args) : definition.module
-  const command = [config.python, '-E', '-s', '-B', '-m', moduleName, ...argv]
-  let spawned = command
-  if (!definition.privileged) {
-    const policy = ctx.get('sandboxPolicy').resolve({ session: exec.agent.session })
-    if (!confined(policy, config.roots.candidate)) {
-      throw new Error('scientific tools require confined workspace writes')
-    }
-    spawned = (await ctx.get('sandbox').confine(command, policy, signal)).argv
+  let spawned = [config.python, '-E', '-s', '-B', '-m', moduleName, ...argv]
+  const describe = error => error instanceof Error ? error.message : String(error)
+  let terminated = false
+  const fail = (failure, settlement = null) => {
+    if (!signal.aborted && session.failOperational(exec.agent, { tool: definition.name,
+      request: args, failure, settlement }) === true) terminated = true
   }
-  signal.throwIfAborted()
-  const worker = ctx.get('subprocess').spawn({
-    argv: spawned, cwd: definition.root?.(config) ?? config.roots.candidate, env: environment(definition, config), signal,
-    graceMs: 12_000,
-    stdio: { stdin: 'ignore', stdout: { maxBytes: 512_000 }, stderr: { maxBytes: 8_000 } },
-  })
-  if (!definition.live) {
-    const outcome = await worker.done
+  let worker
+  try {
+    if (!definition.privileged) {
+      const policy = ctx.get('sandboxPolicy').resolve({ session: exec.agent.session })
+      if (!confined(policy, config.roots.candidate))
+        throw new Error('scientific tools require confined workspace writes')
+      spawned = (await ctx.get('sandbox').confine(spawned, policy, signal)).argv
+    }
     signal.throwIfAborted()
-    if (outcome.signal) throw new Error(`${definition.name} was interrupted by ${outcome.signal}`)
-    return decodeWorker(definition, worker, outcome)
+    worker = ctx.get('subprocess').spawn({
+      argv: spawned, cwd: definition.root?.(config) ?? config.roots.candidate,
+      env: environment(definition, config), signal, graceMs: 12_000,
+      stdio: { stdin: 'ignore', stdout: { maxBytes: 512_000 }, stderr: { maxBytes: 8_000 } },
+    })
+  } catch (error) {
+    if (signal.aborted) throw error
+    fail(`scientific tool invocation failed: ${describe(error)}`)
+    throw error
   }
-  const processed = (async () => {
-    try {
-      const outcome = await worker.done
-      try {
-        return { value: decodeWorker(definition, worker, outcome), outcome }
-      } catch (failure) {
-        return { failure, outcome }
-      }
-    } catch (failure) {
-      return { failure }
-    }
-  })()
-  session.trackLive(processed.then(result =>
-    !result.failure && result.value?.operational?.settled === true))
+  const processed = worker.done.then(
+    outcome => {
+      try { return { value: decodeWorker(definition, worker, outcome), outcome } }
+      catch (failure) { return { failure, outcome } }
+    }, failure => ({ failure }))
+  if (definition.live) {
+    session.trackLive(processed.then(result => {
+      if (signal.aborted) return result.value?.operational?.settled === true
+      if (result.failure instanceof RequestRefusal) return true
+      const failure = result.failure ?? (result.value ? resultFailure(result.value) : null)
+      if (failure) fail(failure.failure ?? describe(failure), failure.settlement)
+      return result.value?.operational?.settled === true
+    }))
+  }
   const result = await processed
-  signal.throwIfAborted()
-  if (result.outcome?.signal) {
-    throw new Error(`${definition.name} was interrupted by ${result.outcome.signal}`)
+  if (signal.aborted && !terminated) throw signal.reason ?? new Error('aborted')
+  const failure = result.failure ?? (result.value ? resultFailure(result.value) : null)
+  if (failure) {
+    if (failure instanceof RequestRefusal) throw failure
+    const message = failure.failure ?? describe(failure)
+    if (!terminated) fail(message, failure.settlement)
+    throw new OperationalFailure(`operational failure in ${definition.name}: ${message}`)
   }
-  if (result.failure) throw result.failure
+  if (result.outcome?.signal)
+    throw new Error(`${definition.name} was interrupted by ${result.outcome.signal}`)
   return result.value
 }

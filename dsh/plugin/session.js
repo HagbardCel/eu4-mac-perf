@@ -177,7 +177,7 @@ export function createSession(ctx, config) {
     renameSync(temporary, recordPath)
   }
   let owner, claimant, admittedTurn, pending, writing, flushBarrier = Promise.resolve(), stopped = false, shutdown, round
-  let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false
+  let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false, operational
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
     ? new Error('the EU4 session requires a bound initial commit and deadline') : undefined
   let persistenceFailure
@@ -260,6 +260,28 @@ export function createSession(ctx, config) {
     })
   }
 
+  function failOperational(agent, details) {
+    if (stopped || failure || timeExpired() || !owns(agent)) return false
+    const d = { tool: details.tool, request: details.request ?? null, failure: details.failure,
+      checkpoint: lastSettled, settlement: details.settlement ?? null, record: recordPath,
+      trace: join(dirname(dirname(recordPath)), 'sessions') }
+    d.message = `operational failure in ${d.tool}: ${d.failure}; `
+      + `request=${JSON.stringify(d.request)}; latest durable checkpoint=${d.checkpoint}; `
+      + `current execution frontier unchanged; unresolved operational state=`
+      + `${JSON.stringify(d.settlement)}; launch record=${d.record}; session trace=${d.trace}`
+    operational = d
+    const goal = ctx.goals.get(agent)
+    try {
+      if (goal?.phase === 'active') {
+        ctx.goals.block(agent, { id: goal.id, revision: goal.revision },
+          { code: 'operational-error', message: d.message })
+        return true
+      }
+    } catch (error) { ctx.logger.error(error) }
+    void stop(false, 'operational-error').catch(error => ctx.logger.error(error))
+    return true
+  }
+
   async function flush(session) {
     if (session !== owner?.session || pending === undefined) return
     if (writing) return writing
@@ -290,7 +312,10 @@ export function createSession(ctx, config) {
       stopped = true
       if (reason !== 'completed' && reason !== 'blocked') wrapup = false
       stopController.abort()
-      try { updateLaunch({ disposition: reason }) } catch (error) { ctx.logger.error(error) }
+      try {
+        updateLaunch(operational && reason === 'operational-error'
+          ? { disposition: reason, operational } : { disposition: reason })
+      } catch (error) { ctx.logger.error(error) }
       try { writeFileSync(stopPath, '', { mode: 0o600 }) } catch (error) { ctx.logger.error(error) }
       const subject = owner ?? claimant
       if (subject) shutdown = (async () => {
@@ -381,7 +406,8 @@ export function createSession(ctx, config) {
       if (!pause) { void stop(false, 'launch-record-failed').catch(error => ctx.logger.error(error)); return }
     }
     if (terminal && (!trackedGoal || change.ref?.id === trackedGoal.id)) {
-      const reason = change.operation === 'complete' ? 'completed' : change.operation === 'block' ? 'blocked' : 'cleared'
+      const reason = change.operation === 'complete' ? 'completed' : change.operation === 'block'
+        ? (operational ? 'operational-error' : 'blocked') : 'cleared'
       if (change.operation !== 'clear' && inTurn && !stopped && !failure) wrapup = true
       void stop(change.operation === 'clear' || !inTurn, reason)
         .catch(error => ctx.logger.error(error))
@@ -442,9 +468,10 @@ export function createSession(ctx, config) {
       return 'the bounded EU4 session requires confined workspace writes'
     }
     const args = exec.arguments ?? {}
-    if (!FOREGROUND_TOOLS.has(exec.name) || args.run_in_background
+    if (!FOREGROUND_TOOLS.has(exec.name)
+        || (args.run_in_background && exec.name !== 'bash')
         || (args.sandbox_permissions && args.sandbox_permissions !== 'workspace-write')) {
-      return 'use confined foreground tools for offline diagnostics'
+      return 'use confined foreground tools or a background bash job for offline diagnostics'
     }
     if (instructionWrite(exec)) {
       return 'policy proposals belong in ordinary documentation, not auto-loaded instruction files'
@@ -455,6 +482,7 @@ export function createSession(ctx, config) {
   return {
     owns,
     open: admitted,
+    failOperational,
     signal: execSignal => {
       const signals = [stopController.signal]
       if (round) signals.push(round.stop.signal)

@@ -30,6 +30,52 @@ interruption, not completion of the mission.
   requirements are evaluated externally from normal autonomous work. They are
   not an additional objective for the autonomous agent.
 
+## A4.3 `_GfxSetPrimitiveType` retention (2026-12-18)
+
+Starting frontier: the live Metal guard at `_GfxSetPrimitiveType` (`0x15ea76f`)
+reached after the corrected clear and vertex binding (`dsh-metal-0rrns4rn`).
+The pinned disassembly establishes a CPU-only setter: it passes the selector to
+`GetOpenGLPrimitiveType` (`0x15edff7`), which reads the nine-entry read-only
+table at `0x1a79600` (values `0,1,3,4,5,10,11,12,13`, default 4) and stores the
+result at master `+0x08`. `ShowBasicLoadText` passes selector 4 at `0xedfc86`;
+the original therefore writes 5 (`GL_TRIANGLE_STRIP`), which the draw seam and
+`renderer/draw_semantics.h` already translate locally. Neither body calls GL or
+an indirect function. The setter and callee are **retained original** in
+exclusive Metal; the guard at `0x15ea76f` was removed. The same caller next
+calls `_GfxSetShader` at `0xedfc96`, so the next expected boundary is
+`_GfxSetShader` (`0x15ebbb0`). Details and limits:
+[knowledge/gfx/buffers/_GfxSetPrimitiveType.md](knowledge/gfx/buffers/_GfxSetPrimitiveType.md#verified-static-contract-and-retention-disposition-2026-12-18).
+
+**Change and census.** `renderer/live/eu4_metal_live.mm` removes one guard
+line (−1 live); `validation/live_host.mm` adjusts the site-table control
+(+1 net qualification: 111 sites, 36 guards, required `_GfxSetShader`, absence
+of the guarded setter and the next-boundary expectation). Maintained census is
+**54,448**, net **0** against the previous checkpoint; outstanding overlap is
+**0**.
+
+**Frontier and correctness scope.** The authentic execution frontier remains
+`_GfxSetPrimitiveType`; no acquisition followed the guard removal. The
+established correctness scope is unchanged from A4.2 (the vertex-binding
+contract), and this retention adds static evidence and local controls only.
+
+**Verification.** Native live-host controls pass on x86-64 (257 checks) and
+arm64 (253 checks). The full Python suite ran 221 tests: 207 passed, 8 skipped,
+and 6 were blocked by the session filesystem sandbox (five qualification
+worktree creations under the shared Git directory and one `sandbox-exec`
+denial), not by this change.
+
+**Operational limitation.** One `metal-live` continuation request was prepared
+and refused before launch with `settings_missing: no settings.txt under
+/Users/fabian/Documents/Paradox Interactive/Europa Universalis IV`; the process
+did not start and no acquisition was retained. The primary settings files are
+currently absent from that directory (copies are in `~/.Trash`); restoring or
+staging them is outside this workspace and was not performed. The retained
+setter is therefore supported by static evidence and local controls, not yet by
+an authentic exclusive-Metal observation. Reaching the next boundary requires
+the operator settings prerequisite. The static contract and a proposed narrowed
+Metal domain for `_GfxSetShader` are recorded in its dossier; no replacement or
+GL reconstruction was implemented.
+
 ## A4.1a authentic frontier research (2026-12-11)
 
 The operator authorized all required live sessions on 2026-12-11. One bounded

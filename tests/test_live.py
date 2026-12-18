@@ -3,11 +3,9 @@ traps, semantic stop dispositions, process-owner settlement, and cold verify."""
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import os
-import contextlib
 from contextlib import contextmanager
 from pathlib import Path
 import shutil
@@ -80,7 +78,7 @@ def _acquire_context(scratch, evidence, target, mocks, runner=_fake_metal_runner
           mock.patch.object(capture, "TARGET_PATH", target),
           mock.patch.object(artifacts, "evidence_root", return_value=evidence),
           mock.patch.object(original_process, "TARGET", target),
-          mock.patch.object(original_process, "DEFAULT_SETTINGS", mocks.alternate),
+          mock.patch.object(original_process, "DEFAULT_SETTINGS", mocks.primary),
           mock.patch.object(original_process, "_library_uuid", return_value="uuid"),
           mock.patch.object(artifacts, "verify_dependencies"),
           mock.patch.object(original_process, "run_metal_live", side_effect=runner) as live):
@@ -304,9 +302,8 @@ class LiveMetalTests(unittest.TestCase):
         for name, relative, content in (
                 ("unrestored", "display-restoration.json", _restoration_doc(False)),
                 ("primary", "display-restoration.json", _restoration_doc(primary=False)),
-                ("alternate", "display-restoration.json", _restoration_doc(alternate=False)),
                 ("primary-malformed", "display-restoration.json", json.dumps(
-                    {"restored": True, "primary": "bad", "alternate": {"restored": True}})),
+                    {"restored": True, "primary": "bad"})),
                 ("receipt", "launch-receipt.json", "[]"),
                 ("cleanup", "launch-receipt.json", json.dumps({**valid_receipt, "cleanup": "bad"})),
                 ("observer", "request.json", json.dumps({**json.loads(
@@ -367,7 +364,7 @@ class LiveMetalTests(unittest.TestCase):
         with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
             capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
         capture.prepare(gl_dir, executable=exe, library=lib, mode=4)
-        operator, target_file, _pri, _alt, _disp, lease, mocks = (
+        operator, target_file, _pri, _disp, lease, mocks = (
             support.operator_fixture(scratch, req["executable"], req["library"]))
         with self.assertRaisesRegex(original_process.LaunchError, "executable identity changed"):
             original_process.run_metal_live(
@@ -440,7 +437,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         output.write_bytes(b"candidate-a")
         request_dir = scratch / "req-a"
         request = capture.prepare(request_dir, executable=exe, library=output, metal=True)
-        operator, target_file, primary, _alternate, _display, _lease, mocks = (
+        operator, target_file, primary, _display, _lease, mocks = (
             support.operator_fixture(scratch, request["executable"],
                                      {"path": str(gl), "sha256": sha256_file(gl)}))
         operator.update(modes=["gl", "metal-live"],
@@ -702,7 +699,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             mutate(mutation)
             with self.assertRaises(capture.CaptureError):
                 capture._association_closure(mutation, sha256_file(mutation / "association.json"))
-        operator, target_file, _pri, _alt, _disp, _lease, mocks = (
+        operator, target_file, _pri, _disp, _lease, mocks = (
             support.operator_fixture(scratch, prepared["executable"], prepared["library"]))
         operator.update(modes=["metal-live"], candidate=binding)
         with _acquire_context(scratch, evidence, target_file, mocks):
@@ -943,7 +940,7 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         user.mkdir()
         settings = user / "settings.txt"
         inline = support.SETTINGS_ORIGINAL
-        newline = (b"graphics=\n{\n    fullScreen=yes\n    size=\n    {\n"
+        newline = (b"graphics=\n{\n    fullScreen=yes\n    borderless=no\n    size=\n    {\n"
                    b"        x=0\n        y=0\n    }\n}\nlanguage=english\nx=9\n")
         for index, original in enumerate((inline, newline)):
             with self.subTest(format=index):
@@ -961,7 +958,8 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                                  ("controlled_fields_restored", True))
                 self.assertIn(b"fullScreen=yes", settings.read_bytes())
                 self.assertIn(b"language=german", settings.read_bytes())
-        commented = (b"graphics={\r\n\tfullScreen = yes # keep\r\n\tsize={\r\n"
+        commented = (b"graphics={\r\n\tfullScreen = yes # keep\r\n"
+                     b"\tborderless=no\r\n\tsize={\r\n"
                      b"\t\tx = 0\t# x\r\n\t\ty=0\r\n\t}\r\n}\r\n")
         settings.write_bytes(commented)
         record = live_session.prepare_windowed_settings(user, run_dir=root / "comment-run")
@@ -969,6 +967,14 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         self.assertIn(b"x = 1728\t# x\r\n", settings.read_bytes())
         self.assertTrue(live_session.restore_settings(record)["restored"])
         self.assertEqual(settings.read_bytes(), commented)
+        settings.write_bytes(
+            b"graphics={\r\n\tsize={\r\n\t\tx=1728\r\n\t\ty=1117\r\n\t}\r\n"
+            b"\tmin_gui={\r\n\t\tx=1280\r\n\t\ty=720\r\n\t}\r\n\tfullScreen=no\r\n"
+            b"\tborderless=yes\r\n}\r\noutliner={\r\n\t2 3 4 5 \r\n}\r\n"
+            b"primary_mapmode_names={\r\n\t{ GFX_mapmode_terrain }\r\n}\r\n")
+        self.assertTrue(live_session.restore_settings(record)["restored"])
+        for line in (b"fullScreen=yes", b"borderless=no", b"x=0", b"y=0", b"x=1280", b"outliner={"):
+            self.assertIn(line, settings.read_bytes())
         malformed = (
             ("missing", b"graphics={\n    size={\n        x=1\n        y=2\n    }\n}\n"),
             ("nested", b"graphics={\n    size={\n        x=1\n        y=2\n        fullScreen=no\n    }\n}\n"),
@@ -994,43 +1000,37 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
         lib.write_bytes(b"lib")
         records = {name: {"path": str(path), "sha256": sha256_file(path)}
                    for name, path in (("exe", exe), ("lib", lib))}
-        operator, _target, primary, alternate, _display, _lease, mocks = (
+        operator, _target, primary, _display, _lease, mocks = (
             support.operator_fixture(root, records["exe"], records["lib"]))
         prepared = {"executable": str(exe), "display": {
             f"{role}_sha256": records["lib"]["sha256"] for role in
             ("placement_library", "isolation_library", "window_probe")}}
-        return root, operator, primary, alternate, mocks, prepared
+        return root, operator, primary, mocks, prepared
 
     def test_settings_handoff_conflicts_preserve_edits_and_recovery(self):
         real_write = live_session._atomic_write
-        windowed = (b"graphics={\n    fullScreen=no\n    size={\n        x=1728\n"
-                    b"        y=1117\n    }\n}\nlanguage=english\n")
+        windowed = (b"graphics={\n    fullScreen=no\n    borderless=no\n    size={\n"
+                    b"        x=1728\n        y=1117\n    }\n}\nlanguage=english\n")
         cases = (
-            ("pre-replacement", "primary", support.SETTINGS_ORIGINAL,
-             lambda p, a: p.write_bytes(support.SETTINGS_ORIGINAL.replace(
+            ("pre-replacement", support.SETTINGS_ORIGINAL,
+             lambda p: p.write_bytes(support.SETTINGS_ORIGINAL.replace(
                  b"language=english", b"language=german"))),
-            ("after-backup", "primary", windowed,
-             lambda p, a: p.write_bytes(windowed.replace(b"fullScreen=no", b"fullScreen=yes"))),
-            ("alternate-present", "alternate", support.SETTINGS_ORIGINAL,
-             lambda p, a: a.write_bytes(b"independent-gog")),
-            ("alternate-absent", "alternate", support.SETTINGS_ORIGINAL,
-             lambda p, a: a.write_bytes(b"independent-gog")),
+            ("after-backup", windowed,
+             lambda p: p.write_bytes(windowed.replace(b"fullScreen=no", b"fullScreen=yes"))),
         )
-        for name, conflict, initial, edit in cases:
+        for name, initial, edit in cases:
             with self.subTest(case=name):
-                root, operator, primary, alternate, mocks, prepared = (
+                root, operator, primary, mocks, prepared = (
                     self._bounded_fixture(f"settings-handoff-{name}-"))
                 primary.write_bytes(initial)
-                present = name == "alternate-present"
-                if name == "alternate-absent": alternate.unlink()
 
                 def race(path, payload, **options):
                     real_write(path, payload, **options)
                     if Path(path).name == "settings.txt.original":
-                        edit(primary, alternate)
+                        edit(primary)
 
                 with (support.patch_live(mocks),
-                      mock.patch.object(original_process, "DEFAULT_SETTINGS", alternate),
+                      mock.patch.object(original_process, "DEFAULT_SETTINGS", primary),
                       mock.patch.object(original_process, "prepare", return_value=prepared),
                       mock.patch.object(live_session, "_atomic_write", side_effect=race),
                       live_session.bounded(operator, root=root / "run") as session):
@@ -1041,25 +1041,10 @@ class LiveLaunchEnvelopeTests(unittest.TestCase):
                 display = root / "run/display"
                 restoration = json.loads((root / "run/display-restoration.json").read_text())
                 self.assertFalse(restoration["restored"])
-                self.assertEqual((restoration["primary"].get("conflict", False),
-                                  restoration["alternate"].get("conflict", False)),
-                                 (conflict == "primary", conflict == "alternate"))
+                self.assertTrue(restoration["primary"].get("conflict", False))
                 self.assertEqual((display / "settings.txt.original").read_bytes(),
                                  initial)
-                if conflict == "primary":
-                    self.assertNotEqual(primary.read_bytes(), initial)
-                    self.assertEqual((restoration["alternate"]["restored"],
-                                      alternate.read_bytes()), (True, b"original"))
-                else:
-                    self.assertEqual((primary.read_bytes(), alternate.read_bytes()),
-                                     (initial, b"independent-gog"))
-                    self.assertTrue(restoration["primary"]["restored"])
-                    backup = display / "settings.txt.alternate.original"
-                    marker = display / "settings.txt.alternate.absent"
-                    self.assertEqual((backup.exists(), marker.exists()),
-                                     (present, not present))
-                    if present: self.assertEqual(backup.read_bytes(), b"original")
-
+                self.assertNotEqual(primary.read_bytes(), initial)
 
 if __name__ == "__main__":
     unittest.main()

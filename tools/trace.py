@@ -248,8 +248,9 @@ def _validate_selectors(function: str, rva: str, registers: list[str],
 def _failure_result(root: Path | None, mode: str, request: dict | None,
                     problems: list[str], *, outcome: str = "unsettled",
                     settled: bool = False,
-                    scientific_problems: tuple[str, ...] = ()) -> dict:
-    return {
+                    scientific_problems: tuple[str, ...] = (),
+                    request_error: bool = False) -> dict:
+    result = {
         "ok": False, "mode": mode, "status": "failed",
         "acquisition": str(root) if root is not None else None,
         "selectors": _selector_summary(request),
@@ -258,6 +259,9 @@ def _failure_result(root: Path | None, mode: str, request: dict | None,
         "scientific": {"status": "unestablished",
                        "problems": list(scientific_problems), "diagnostics": []},
     }
+    if request_error:
+        result["request_error"] = True
+    return result
 
 
 def observe(binding: dict, function: str, rva: str, *, registers: list[str],
@@ -295,7 +299,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
     except (TraceError, ValueError, TypeError, KeyError, OSError) as error:
         return _failure_result(
             None, mode if isinstance(mode, str) else "gl",
-            None, [str(error)], outcome="not_started", settled=True)
+            None, [str(error)], outcome="not_started", settled=True,
+            request_error=True)
     cancelled, restore_signal = live_session.watch_sigterm()
     effective, effective_bytes, run_error = None, None, None
     session = {"launch_state": "not_started", "restored": False,
@@ -416,8 +421,11 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             if uncertain:
                 problems.append("display or settings restoration was not verified")
             retained = root if preserve else None
-            result = _failure_result(retained, mode, effective, problems,
-                                     outcome=outcome, settled=settled)
+            result = _failure_result(
+                retained, mode, effective, problems,
+                outcome=outcome, settled=settled,
+                request_error=isinstance(error, (TraceError, capture.CaptureError,
+                                                 EvidenceError, artifacts.Refused)))
             if root is not None and settled and not preserve:
                 shutil.rmtree(root, ignore_errors=True)
             return result
@@ -1231,7 +1239,7 @@ def _parser() -> argparse.ArgumentParser:
 def _cli_refusal(mode: str, message: str) -> int:
     result = _failure_result(
         None, mode if isinstance(mode, str) else "gl", None, [message],
-        outcome="not_started", settled=True)
+        outcome="not_started", settled=True, request_error=True)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1
 
