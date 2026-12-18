@@ -7,7 +7,7 @@ source_batch: `gfx-batch-00043.zip`
 static_status: `success`
 decomp_status: `success`
 semantic_status: `reconstructed`
-migration_role: `undetermined`
+migration_role: `retain-original`
 
 ## Static evidence
 
@@ -26,19 +26,38 @@ interface. A GL enumeration in memory alone establishes no GL API call.
 ## Live evidence and limits
 
 [Continuation `dsh-metal-0rrns4rn`](_GfxSetVertexBuffers.md#next-metal-guard)
-stopped at the guard from caller `0xedfc90` after the corrected clear.
-The guard intercepted entry. This observation supplies no result from the
-original setter under Metal. The selector for this invocation, validity of
-the conversion table under Metal, consequential return-register use and
-downstream consumption remain unestablished. The offscreen caller is distinct.
+stopped at the Metal guard from caller `0xedfc90` after the corrected clear.
 
-## Open architectural alternatives
+**Admitted original observation (`dsh-trace-mp9fgfgr`, 2026-12-18).** The
+authentic original setter executed in `gl` mode at entry `0x15ea76f` with
+`ShowBasicLoadText` as caller and verified return RVA `0xedfc90`: entry
+`RSI = 4`, master `+0x08` dword `4 → 5`, exit `RAX = 5`; returned, settled and
+restored. This is authentic-original evidence of the retained CPU-only contract,
+not exclusive-Metal dispatch.
 
-Retaining the original store could let a draw consumer translate the token
-locally. A substitution could instead translate at the state boundary if
-all retained readers still see the required values. Whether either choice
-avoids extra state or conversion machinery depends on the actual readers and
-initialization dependencies. No intervention boundary is established.
+**Selector-9 emulation.** The supplementary emulated-original experiment with
+`RDI` master, `RSI = 9`, 64 steps and the declared writable master region
+completes 16 instructions with `RAX = 4` and leaves master `+0x08 = 4`
+(default-table lookup), with zero undeclared accesses. That is
+emulated-original evidence and is separate from both admitted observations.
+
+**Admitted exclusive-Metal observation (`dsh-metal-jd4nko98`, 2026-12-18).**
+The authorized continuation reached the expected unsupported boundary
+`_GfxSetShader` (`0x15ebbb0`) after the retained primitive setter, with
+`handoff_verified`, `init_succeeded`, `context_active`, 56 events, operational
+`settled: true`, placed/foreground/one-window checks true, owned termination
+and settings restoration. This establishes observed continuation through the
+retained setter; it does not establish general equivalence or independent
+Metal effect measurements.
+
+## Retention disposition
+
+The earlier open alternatives (retain the original store, or substitute at the
+state boundary) are resolved by the verified static contract and the admitted
+original observation: the original CPU-only setter is retained. Substituting it
+would duplicate the mapping table and conversion state without removing a GL
+object or API dependency. No separate reconstructed or Metal implementation is
+planned.
 
 ## Verified static contract and retention disposition (2026-12-18)
 
@@ -73,8 +92,9 @@ unchanged. The caller calls `_GfxSetShader` at `0xedfc96` next, so after the
 retained setter the expected load-screen boundary is `_GfxSetShader`
 (`0x15ebbb0`), not a draw.
 
-**Limits.** The mapping is static evidence; the retained setter has not yet
-been observed executing inside exclusive Metal. The 2026-12-18 continuation
-attempt refused before launch with `settings_missing` and produced no
-acquisition. Return-register use, other callers and downstream usage of
-selectors outside the supported subset remain unestablished.
+**Limits.** The mapping is static evidence; the retained setter has been
+observed executing authentically in the original configuration
+(`dsh-trace-mp9fgfgr`) and passed through under exclusive Metal
+(`dsh-metal-jd4nko98`). Direct per-function Metal effect measurements,
+return-register use, other callers and downstream usage of selectors outside
+the supported subset remain unestablished.

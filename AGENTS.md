@@ -476,7 +476,7 @@ The session integration terminates immediately on a dedicated tool's operational
 
 When dedicated tooling fails operationally, do not switch to an offline migration mode, replace the tool with improvised shell scripts, implement a temporary replacement, retry a deterministic failure repeatedly, or continue unrelated reverse engineering or documentation writing merely to consume the remaining time. Bash remains appropriate for compilation, executable-data inspection and targeted disassembly, but not as a substitute for broken dedicated tools.
 
-Use Git for meaningful checkpoints and recovery. Preserve the distinction between an ordinary candidate checkpoint and an independently qualified checkpoint. Preserve cancellation and practical worker cleanup; do not claim lifecycle guarantees that have not been demonstrated. Native DSH checkpointing owns round commits; do not create a separate automatic commit mechanism in the agent workflow.
+Use Git for meaningful checkpoints and recovery. Preserve the distinction between an ordinary candidate checkpoint and an independently qualified checkpoint. Preserve cancellation and practical worker cleanup; do not claim lifecycle guarantees that have not been demonstrated. Native DSH checkpointing owns round commits; leave candidate staging, commits and branch movement to it, including manual `git add` and `git commit`. Ordinary Git inspection (`git status`, `git diff`, `git log`, `git show`) remains available. Do not create a separate automatic commit mechanism in the agent workflow.
 
 ### Standing authorization for live EU4 execution
 
@@ -529,7 +529,7 @@ Explicit operator approval remains required to:
 - perform actions outside the authorized migration mission;
 - promote or merge an accepted candidate under the existing integration policy.
 
-A session authorization does not override technical admission requirements. If an admitted configuration or required trusted capability is unavailable, report the exact limitation and continue other meaningful authorized work where possible.
+A session authorization does not override technical admission requirements. If an admitted configuration or required trusted capability is unavailable, report the exact operational limitation and terminate under the operational-failure rule above. Continuation applies only to valid scientific results and correctable requests.
 
 Do not seek operator approval simply because the next function, experiment, scientific selector, implementation decision or candidate artifact was not individually specified.
 
@@ -577,7 +577,7 @@ Do not modify expected outputs to match the candidate.
 
 Do not treat an unavailable prerequisite as authorization to change the scientific requirement.
 
-If blocked, report the exact missing prerequisite, the affected requirement and the work that remains incomplete. Continue unrelated approved work where possible.
+If blocked, report the exact missing prerequisite, the affected requirement and the work that remains incomplete. An unavailable operational prerequisite terminates under §12; continuation applies only to valid scientific results and correctable requests.
 
 Keep native dependencies explicit and builds reproducible.
 

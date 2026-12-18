@@ -78,8 +78,9 @@ exact path. A known baseline for provisioning is retained at
 operator may copy that baseline into the user-data directory explicitly:
 
 ```sh
-cp dsh/live-settings.txt \
-  "$HOME/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt"
+test -e "$HOME/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt" ||
+  cp dsh/live-settings.txt \
+    "$HOME/Documents/Paradox Interactive/Europa Universalis IV GOG/settings.txt"
 ```
 
 The envelope does not search other directories or historical copies
@@ -206,7 +207,7 @@ capabilities has not yet been demonstrated and is not claimed.
 | `eu4_compare` | `tools.compare` | candidate worktree | confined diagnostic |
 | `eu4_translate` | `tools.shader_translate` | candidate worktree | confined candidate diagnostic |
 | `eu4_function_compare` | `tools.function_differential` | candidate worktree | confined candidate diagnostic |
-| `eu4_inspect` | `tools.workload_view`, `tools.evidence` | candidate worktree | confined diagnostic |
+| `eu4_inspect` | `tools.evidence` | candidate worktree | confined diagnostic |
 | `eu4_live_compare` | `validation.function_compare` | candidate worktree | confined diagnostic |
 | `eu4_capture` | `tools.capture acquire` | integration checkout | privileged operational owner |
 | `eu4_trace` | `tools.trace` | integration checkout | privileged operational owner |
@@ -237,9 +238,9 @@ when a candidate-relative input is required; `evidence:<path>` always means
 | Emulate original function | `{"request":".build/experiments/emulate.json","out":".build/experiments/emulate"}` |
 | Function differential | `{"function":"gfx_set_constant_buffer","experiment":".build/experiments/cb.json","out":".build/experiments/cb-diff"}` |
 | Compare authentic observations | `{"reference":"evidence:dsh-trace-jzgioqvu","candidate":"evidence:dsh-trace-fl2bn5r7","out":".build/experiments/live-diff"}` |
-| Observe original function | `{"function":"_GfxSetPrimitiveType","rva":"0x15ea76f","mode":"gl","registers":["rdi","rsi","rax"],"memory":["handle=rdi:0:8","state=rdi:8:12:indirect"],"invocation":1,"count":1}` |
-| Observe reconstructed function | same with `"mode":"gl-live","replacement":"eu4_gl_live_set_vertex_buffers","site":"vertex_buffers"` for `_GfxSetVertexBuffers` at `0x15ebf41` |
-| Prepare and acquire original capture | `tools.capture prepare --out .build/experiments/capture --executable "$EU4_EXE" --library .build/x86_64/libeu4-gl-capture.dylib --caller-rva 0xed7ba9 --count 4 --expected-width 864 --expected-height 558 --first 0 --mode 5 --max-bytes 201326592 --max-operations 512 --submissions 3 --duration-ms 55000 --require-target`, then `{"request":".build/experiments/capture"}` |
+| Observe original function | `{"function":"_GfxSetPrimitiveType","rva":"0x15ea76f","mode":"gl","registers":["rdi","rsi","rax"],"memory":["handle=rdi:0:8","state=rdi:8:12:indirect"],"invocation":1,"count":1}` (the tested primitive-setter observation; it is a boundary trace, not a complete function-comparison experiment) |
+| Observe reconstructed function | exact O/G pair used for the vertex-binding comparison: `{"function":"_GfxSetVertexBuffers","rva":"0x15ebf41","mode":"gl","registers":["rdi","rsi","rdx","rcx","r8","r9","rax","rbp","rsp","rip"],"memory":["handle=rdi:0:8","master=rdi:100:269:indirect","buffer_element=rdx:0:8","buffer_header=rdx:0:12:indirect"],"invocation":1,"count":1}` for O (`evidence:dsh-trace-jzgioqvu`); add `"mode":"gl-live","replacement":"eu4_gl_live_set_vertex_buffers","site":"vertex_buffers"` for G (`evidence:dsh-trace-fl2bn5r7`) |
+| Prepare and acquire original capture | `python3.14 -m tools.capture prepare --out .build/experiments/capture --executable "/Applications/EuropaUniversalisIV/eu4.app/Contents/MacOS/eu4" --library "/Users/fabian/Projects/MiniProjects/eu4-mac-perf/eu4-mac-perf/.build/x86_64/libeu4-gl-capture.dylib" --caller-rva 0xed7ba9 --count 4 --expected-width 864 --expected-height 558 --first 0 --mode 5 --max-bytes 201326592 --max-operations 512 --submissions 3 --duration-ms 55000 --require-target`, then `{"request":".build/experiments/capture"}`. Use the exact operator-bound executable and `live.capture.files.library` observer paths; the launcher does not set `EU4_EXE`, and a candidate-relative observer differs from the operator binding. |
 | Qualify settled checkpoint | `{}` or `{"case":"synthetic-gl"}` |
 
 The verified `_GfxSetPrimitiveType` emulation request is:
@@ -253,10 +254,31 @@ The verified `_GfxSetPrimitiveType` emulation request is:
 
 It executes 16 original instructions, returns normally with `RAX=4`, and leaves
 `master+8 = 4`; the equivalent request without the writable master region is
-refused as `unsupported` with one undeclared access. A function-differential
-experiment JSON is the request used by `eu4_function_compare`: it declares
-`entry_rva`, `end_rva`, `max_steps`, `scope`, `return_rva`, `original`,
-`registers` and `regions` for the candidate host.
+refused as `unsupported` with one undeclared access. This selector-9 result is
+emulated-original evidence; the admitted original observation
+`dsh-trace-mp9fgfgr` is separate (entry `RSI=4`, `master+8` dword `4 → 5`,
+exit `RAX=5`), and exclusive-Metal observation remains pending.
+
+A function-differential experiment used by `eu4_function_compare` is a complete
+JSON object including `function`; the tested `gfx_set_constant_buffer`
+experiment is:
+
+```json
+{"function":"gfx_set_constant_buffer","entry_rva":"0x15ec36a","end_rva":"0x15ec3b5",
+ "max_steps":64,"scope":"function_invocation","return_rva":"0x15ec3b5",
+ "original":{"name":"_GfxSetConstantBuffer","scope":"function"},
+ "regions":[{"address":"0x101de4000","bytes":"0041de0101000000","access":"read"},
+            {"address":"0x101de4100","size":512,"fill":0,"access":"read_write"},
+            {"address":"0x101de4300","bytes":"10000000000000000000000000000000","access":"read"}],
+ "registers":{"RDI":"0x101de4000","RSI":"0x101de4300","RCX":"0x0","R9":"0xffffffff",
+              "RDX":"0x2","RAX":"0x6000007c7140","RBP":"0x306fe0180"}}
+```
+
+The `_GfxSetPrimitiveType` trace selectors omit inputs required by the
+`_GfxSetVertexBuffers` comparator in `validation/function_compare.py`; use the
+complete O/G vertex-binding selectors above for function comparison. Exit-only
+memory is selected with `name@exit=source:offset:size[:indirect]`; other memory
+selectors capture both entry and exit.
 
 Diagnostic operations execute the candidate revision under confinement so a
 candidate can develop, run and checkpoint a new scientific scope or comparison
@@ -443,7 +465,9 @@ exists after the call (the returned object read from `rax`).
 The tool separates operational identity, integrity and cleanup from scientific
 admissibility. Missing or malformed observations and reports are structured
 scientific findings with the preserved acquisition reference rather than
-unhandled errors; refusal before launch remains exit 2. Dispatch is proven by
+unhandled errors; genuine selector refusals are structured settled
+`request_error` results, while missing bindings, refused trusted destinations,
+failed launches and unsettled restoration terminate operationally. Dispatch is proven by
 resolving the retained patched original entry through `resolve_dispatch` to the
 observed replacement, not by the module merely being loaded.
 
