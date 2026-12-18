@@ -412,7 +412,14 @@ static-analysis leads, not proof that the original binary lacks or performs a
 behavior; absent results are limited to the retained export and tokenization.
 `function` reports only retained metadata and never fabricates body extents,
 ABI descriptions or inferred types; instruction counts and decoded bytes do not
-establish contiguous function ranges. `decompile` never substitutes an empty
+establish contiguous function ranges. Where the indexed `call_edges` table
+records a callsite inside a function, `resolve` may report that reliable
+containment with the requested address, actual entry, identity and
+`relation: interior-callsite`; arbitrary interior addresses are not assigned a
+containing function from the nearest preceding entry. Live evidence remains
+bound to the observed artifact and its unverified source association; later
+candidate source or build changes require proportionate reacquisition of affected
+authentic observations rather than retrospective attribution. `decompile` never substitutes an empty
 body for a failed decompilation. `--out <fresh-dir>` admits one fresh output
 directory and writes one `query.json`; exploratory queries produce no retained
 artifact. Established findings belong in `docs/knowledge/`, not in a

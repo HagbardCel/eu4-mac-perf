@@ -147,6 +147,22 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
         "inventory_bundle_digest": expected["inventory_bundle_digest"]}
 
 
+def function_names(entry_rva: int) -> set[str]:
+    """Return retained corpus name spellings for one exact entry, if admitted."""
+    try:
+        connection, _ = _open_corpus(_target()[0])
+        try:
+            rows = connection.execute(
+                "SELECT name_mangled, name_demangled FROM functions WHERE entry_rva_int = ?",
+                (entry_rva,))
+            return {name for row in rows for name in row if isinstance(name, str) and name}
+        finally:
+            connection.close()
+    except (ResearchError, evidence.EvidenceError, OSError, ValueError, TypeError,
+            sqlite3.Error):
+        return set()
+
+
 def _status(document: dict, status: str, detail: str) -> dict:
     document.update(status=status, detail=detail, result=None)
     return document
@@ -236,6 +252,23 @@ def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
                                 "matches": [_resolve_row(r) for r in page]})
         _set_page(document, offset, limit, len(page), offset + len(page) < total, total)
         return document
+    if kind == "rva" and offset == 0:
+        rows = list(connection.execute(
+            f"SELECT DISTINCT {_COLUMNS} FROM call_edges e JOIN functions f "
+            "ON f.entry_rva = e.caller_rva WHERE e.callsite_rva = ?",
+            (f"0x{int(value, 16):016x}",)))
+        if len(rows) == 1:
+            row = rows[0]
+            document.update(status="present", result={"match": "interior", "requested_rva": value,
+                "actual_entry_rva": _rva(row["entry_rva_int"]), "relation": "interior-callsite",
+                "matches": [_resolve_row(row)]})
+            _set_page(document, offset, limit, 1, False, 1)
+            return document
+        if len(rows) > 1:
+            return _status(document, "ambiguous", "multiple recorded callsite owners match")
+    if kind == "rva":
+        return _status(document, "absent",
+                       f"no exact function entry or recorded callsite for {value}")
     match = "rva"
     if kind != "rva":
         pattern = f"%{value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"

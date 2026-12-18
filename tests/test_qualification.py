@@ -194,8 +194,6 @@ class QualificationTests(unittest.TestCase):
                 with self.assertRaises(qualify.QualificationProblem) as refused:
                     qualify.check_native_status(status, code, "control")
                 self.assertEqual(refused.exception.status, expected)
-
-    def test_admission_refusals(self):
         clean, dirty = self.worktree(), self.worktree()
         (dirty / "untracked.txt").write_text("dirty\n")
         head = self.head(clean)
@@ -399,8 +397,6 @@ except PermissionError: print('child-denied')
                                             "trusted interface"):
                     qualify.materialise(candidate, commit, support.scratch(self))
                 path.write_text(original)
-
-    def test_json_summary_cli_contract(self):
         output = support.scratch(self)
         for extra, verdict, code in (
                 ([], "pass", 0),

@@ -1,5 +1,19 @@
 # Source budget
 
+
+
+## Current policy: role-separated source budget (2026-12-18)
+
+Numerical maintained-source budgets apply to the **harness-development agent** developing and maintaining the harness, scientific tools and reusable workbench. They do not apply to the **autonomous migration agent** implementing reconstructed OpenGL, native Metal functionality, narrowly scoped engine semantics, function-specific observation/comparison contracts, regression tests, justified temporary replacements and consolidation. The 29,500 LOC architectural target remains a harness-design complexity aspiration.
+
+For harness development, the approved numerical allowance remains **54,448 maintained LOC including tests** (with up to 500 LOC intermediate overlap where an identified replacement and retirement test apply), governed by the reconciliation and approval rules below. Harness-development changes must continue to measure and report their census and stay within that applicable allowance.
+
+For autonomous migration, there is **no numerical global LOC ceiling, zero-net-growth requirement, deletion-funded allowance, temporary-overlap allowance, LOC-based continuation permission, or LOC-based checkpoint, promotion or merge rejection**. Migration source growth is **informational only**: reuse the existing working-tree census below when useful, do not require repeated hand-authored census scripts or per-round budget reconciliation, and do not require unrelated deletions. The migration agent remains bound by the scientific, architectural, simplicity and operational requirements in [AGENTS.md](../AGENTS.md).
+
+Historical approvals and measurements below remain historical records at their recorded revisions. They are not a migration gate and are not rewritten to conform to this policy.
+
+### Historical allowance records (harness-development budget; not migration gates)
+
 ## Approved source allowance and reconciliation
 
 **Baseline and permanent ceiling.** The reviewed baseline `e251536e` is **51,490 maintained LOC including tests**. On 2026-12-16 the operator approved a one-time revised permanent operating ceiling of **51,740 maintained LOC including tests** for the reviewed plan 03 scientific-tools functionality (PR #365), a **+250 LOC** adjustment recorded below. On 2026-12-17 the operator approved the final Phase 6 measured allowance of **54,448 maintained LOC including tests** for the integrated #370/#371 stack, a further **+2,708 LOC** adjustment recorded below. The current approved permanent ceiling is therefore **54,448 LOC**. Zero net growth applies across sessions and PRs under the applicable approved ceiling, including adoption, launcher and trace work. The architectural target remains **29,500 LOC** as a complexity target; removing replaced code to reach the ceiling does not change that target.

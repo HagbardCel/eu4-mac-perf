@@ -21,15 +21,21 @@ GL and diagnostic artifacts may retain OpenGL dependencies. Removing temporary
 dependencies follows demonstrated need and does not gate unrelated work.
 
 The permanent mission and its execution-driven loop are in
-[AGENTS.md](../AGENTS.md#1-objective). For every replaced function or replaced
-portion of a mixed function, the O/G/M procedure is a scientific dependency for
-claiming migrated correctness, not a chronological development order:
-reverse-engineer the original, establish a faithful reconstructed OpenGL
-implementation validated against O, implement or reuse the corresponding Metal
-behavior, and establish applicable O/M and G/M equivalence. Exploratory M
-execution may precede G qualification; temporary substitutions remain scoped,
-limited, experimental and subject to the applicable comparisons before any
-correctness claim.
+[AGENTS.md](../AGENTS.md#1-objective). For each replaced function or coherent
+replaced portion of a mixed function, the ordinary chronological workflow is
+**O → G → M**: identify the relevant boundary from authentic M execution,
+recover original semantics, decide retention or replacement, establish faithful
+reconstructed G behavior and actual G dispatch, establish applicable O/G
+correspondence, implement or reuse corresponding native M behavior and actual M
+dispatch, establish applicable G/M and direct O/M correspondence, record scope
+and limitations, then continue execution. Exploratory M execution before G
+completion is permitted only for a concrete scientific or architectural question
+where the normal order is unsuitable (for example discovering an unknown
+boundary or dependency); state the reason, keep the implementation and evidence
+explicitly experimental, and return to missing G reconstruction and comparisons
+before treating the capability as complete. Related functions may form one
+coherent capability. Temporary substitutions remain scoped, limited, experimental
+and subject to the applicable comparisons before any correctness claim.
 
 Equivalence is defined by the applicable consequential effects: ABI, state,
 resource identity and effective contents, update and submission order, earlier
@@ -62,6 +68,17 @@ Use retained Ghidra pseudocode as the default interface for understanding origin
 Authentic observations of the running original executable remain the primary
 authority. Offline replay, emulation and static analysis support investigation
 and regression testing; they do not establish live equivalence on their own.
+Static research resolves exact function entries and recorded callsites; it does
+not guess containing functions from nearby entries without reliable extent
+information. Live function identity uses the verified executable, exact entry
+RVA, observed frame and replacement/module identity; corresponding short,
+qualified, mangled and demangled names are accepted only when they denote that
+verified function, while arbitrary substrings, wrong entries, distinct
+overloads and wrong replacement symbols or modules are refused. Prepared
+association references use the existing authorized evidence-root conventions.
+Observations remain bound to the artifact and source association actually
+observed; a later source change does not retroactively attach earlier evidence
+to a new candidate build.
 A capability is claimed only within the tier that actually demonstrated it.
 Report exploratory reach, diagnostic findings, unavailable observations and
 independent qualification separately. Optimize measured bottlenecks on

@@ -366,7 +366,8 @@ export const DEFINITIONS = [
       registers: { type: 'array', items: { type: 'string' } },
       memory: { type: 'array', items: { type: 'string' } },
       site: { type: 'string', description: 'Bounded reconstructed-GL installation selector.' },
-      prepared_association: { type: 'string' },
+      prepared_association: { type: 'string',
+        description: 'Admitted prepared association: evidence:<path>, candidate-relative or authorized absolute path.' },
       invocation: { type: 'integer' },
       count: { type: 'integer' },
     },
@@ -413,14 +414,14 @@ export const DEFINITIONS = [
       for (const [flag, key] of [['--observe-register', 'registers'], ['--observe-memory', 'memory']])
         for (const item of args[key] === undefined ? [] : strings(args[key], key)) argv.push(flag, item)
       if (args.prepared_association !== undefined) argv.push('--prepared-association',
-        source(args.prepared_association, 'prepared_association', config, 'directory'))
+        required(args.prepared_association, 'prepared_association'))
       return optional(optional(argv, '--invocation', args.invocation), '--count', args.count)
     },
   },
   {
     name: 'eu4_inspect',
     description: 'Inspect a retained workload, operation, resource or program from declared metadata; no input '
-      + 'enumerates evidence (limit/offset); input is candidate-relative or evidence:<path>, with diagnostic/source provenance.',
+      + 'enumerates evidence (limit/offset) including concise function-observation summaries; input is candidate-relative or evidence:<path>, with diagnostic/source provenance.',
     parameters: {
       input: { type: 'string' },
       operation: { type: 'integer' },

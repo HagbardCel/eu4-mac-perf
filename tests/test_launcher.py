@@ -117,11 +117,13 @@ class LauncherPathTests(unittest.TestCase):
             expected = (
                 f"Candidate {paths['candidate']} on b at {'b' * 40}",
                 f"Validator {paths['validator']} at {'a' * 40}",
-                f"Envelope {minutes} minutes, deadline {utc}, {mode}, 54,448 LOC permanent ceiling including tests",
+                f"Envelope {minutes} minutes, deadline {utc}, {mode}",
+                f"Source policy {LAUNCHER.SOURCE_POLICY}",
                 f"Locations evidence {paths['evidence']}, DSH_HOME {paths['home']}, sessions {paths['home'] / 'sessions'}",
                 "URL reported by DSH", f"workspace {paths['candidate'].name} ({paths['candidate']})")
             for line in expected:
                 self.assertIn(line, output)
+            self.assertNotIn("permanent ceiling", output)
             self.assertEqual([line for line in output.splitlines()
                               if line.startswith("/goal ")], [command])
             self.assertNotIn("sentinel-secret", output)
@@ -134,7 +136,8 @@ class LauncherPathTests(unittest.TestCase):
                 "candidate": {"path": str(paths["candidate"]), "branch": "b", "head": "b" * 40},
                 "validator": {"path": str(paths["validator"]), "commit": "a" * 40},
                 "envelope": {"minutes": minutes, "deadline": utc,
-                             "live": mode == "live-enabled", "ceiling": 54448},
+                             "live": mode == "live-enabled",
+                             "source_policy": LAUNCHER.SOURCE_POLICY},
                 "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(paths["home"] / "sessions")},
                 "disposition": "awaiting_submission",
             }

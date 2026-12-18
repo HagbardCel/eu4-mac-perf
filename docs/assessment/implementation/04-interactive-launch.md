@@ -13,7 +13,7 @@
 | Output | Source and acceptance condition |
 | --- | --- |
 | Candidate and validator | Resolved candidate path, admitted branch and starting full SHA. Distinct validator path and verified full `args.validator_commit`. |
-| Envelope | Authorized minutes and the same absolute deadline rendered in UTC. Identify live-enabled or offline-only operation from the admitted bindings. Show the 54,448 LOC permanent ceiling including tests. Never present [temporary overlap](02-authority-and-source-budget.md#reconcile-a-checkpoint) as available permanent budget. |
+| Envelope | Authorized minutes and the same absolute deadline rendered in UTC. Identify live-enabled or offline-only operation from the admitted bindings. State the role-separated source policy without presenting a numerical migration ceiling or [temporary overlap](02-authority-and-source-budget.md#reconcile-a-checkpoint) as a migration gate; harness-development budget applies only to harness changes. |
 | Locations | Resolved evidence root, dedicated home actually passed as `DSH_HOME` and its native `sessions/` location for the pinned profile. Honor `EU4_DSH_HOME` and `EU4_EVIDENCE_ROOT`. Do not guess a future session ID. |
 | Operator action | Direct the operator to the URL reported by DSH, the named workspace and a fresh session. Print the linked command verbatim on one unprefixed line. No shell quoting, prompt symbol, interpolated task, credentials or bindings dump. |
 

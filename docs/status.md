@@ -15,11 +15,14 @@ interruption, not completion of the mission.
 
 - **Integrated starting revision:** `a4e9a59c` (PR #370 and PR #371 integrated
   on `redevelopment`).
-- **Maintained-source census:** **54,448 LOC** including tests, matching the
-  approved permanent ceiling of **54,448 LOC**. The approved temporary overlap
-  remains **500 LOC** (interim maximum **54,948 LOC**); outstanding overlap at
-  activation is **0**. The architectural target remains **29,500 LOC**. The
-  launcher summary reports the same permanent ceiling.
+- **Source policy and census:** the corrective harness pass reduces the
+  maintained-source census to **54,443 LOC** including tests, **5 LOC below**
+  the **54,448 LOC** harness-development permanent ceiling (outstanding overlap
+  **0**). Numerical source budgets apply to harness development only; autonomous
+  migration source growth is informational under the role-separated policy in
+  [budget.md](budget.md#current-policy-role-separated-source-budget-2026-12-18).
+  The launcher reports that role-separated policy without a migration LOC gate.
+  The architectural target remains **29,500 LOC**.
 - **Orientation:** the latest documented Metal continuation acquisition
   `dsh-metal-0rrns4rn` reached `_GfxSetPrimitiveType` at RVA `0x15ea76f`.
   See [the knowledge entry](knowledge/gfx/buffers/_GfxSetPrimitiveType.md),
@@ -29,6 +32,61 @@ interruption, not completion of the mission.
   continuation, checkpointing, termination, history recovery and D6
   requirements are evaluated externally from normal autonomous work. They are
   not an additional objective for the autonomous agent.
+
+## Corrective harness pass after the 2026-12-18 migration session
+
+The reviewed autonomous session on `phase7/continuous-migration-next` reached
+the shader-setter experiment and stopped after the source ceiling blocked
+further work; its checkpoints remain untouched on that branch. This focused
+harness PR corrects the policy, tooling and verification causes without
+implementing a new Metal migration capability.
+
+- **Role-separated source budget:** numerical harness-development discipline
+  (54,448 LOC ceiling, 500 LOC approved intermediate overlap and reconciliation)
+  remains applicable to harness work only; autonomous migration has no LOC
+  ceiling, zero-net, overlap, deletion-funding, continuation or
+  checkpoint/promotion/merge gate. Launcher summary/record and active policy
+  documents state the separation; historical budget records are preserved.
+- **Ordinary O → G → M workflow:** standing instructions and active plans make
+  O → G → M the default chronological order, permit exploratory M only for a
+  recorded concrete scientific/architectural question, and classify the
+  existing `_GfxSetShader` experiment as experimental until G reconstruction
+  and authentic differentials exist.
+- **Identity and static resolution:** trace admission accepts corresponding
+  short, qualified, mangled and demangled names only at the verified executable
+  entry/observed frame/replacement module while rejecting substrings, distinct
+  overloads and wrong entries; `eu4_research resolve` reports recorded callsite
+  interior containment (`match: interior`, requested and actual entry) and does
+  not guess from nearby entries or unreliable extents. `eu4_research` remains
+  the retrieval-first read-only path.
+- **Prepared associations and evidence references:** capture preparation and
+  trace share the existing `evidence:<path>`/candidate-relative/authorized-root
+  resolution and reject external or escaping paths; capture and trace results
+  include existing observation/report, receipt, lifecycle, restoration and
+  artifact locations plus the retained source association (`source`). Evidence
+  remains bound to the observed artifact; ordinary reacquisition after
+  consequential source changes is documented rather than automated.
+- **Native execution verification:** README/guide require both arm64 and x86-64
+  build artifacts before broad native suites, report missing prerequisites as
+  skips and architecture-specific host failures explicitly, and preserve real
+  test/background exit status. Historical Rosetta live-host crashes
+  (`eu4-live-host`, translated CoreAnimation frames, `default_target_and_resource_registries`
+  passes then signal 11) were reproduced from retained diagnostics and 20
+  quiet-host runs passed; the historical unmodified-baseline reproduction
+  remains the evidence for the external Rosetta/CA flake, with no repository
+  lifetime defect identified and no retry/suppression added.
+- **Bounded continuation:** operational dedicated-tool failures continue to
+  block the native goal immediately through the goal service (the model-facing
+  minimum-round threshold is for self-reported blocks only); deadline exhaustion
+  remains normal bounded termination, genuine mission-wide blockers remain
+  explicit, and no-progress rounds are not justified by LOC limits.
+- **Verification:** focused Python suites (`test_research`, `test_evidence`,
+  `test_launcher`, `test_trace`, `test_capture`, `test_live`,
+  `test_function_differential`) and the DSH plugin tests pass; authentic
+  retained O/G vertex-buffer acquisition comparison reports `exact`; old
+  retained M acquisitions remain historical/incomplete under the current
+  admission schema rather than being restated as current evidence. The
+  maintained-source census is **54,443 LOC** (harness-development compliance).
 
 ## Corrective readiness pass and PR #372 review corrections (2026-12-18)
 

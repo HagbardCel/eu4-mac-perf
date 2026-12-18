@@ -66,7 +66,8 @@ def _original_scope(experiment: dict, observation: dict | None = None) -> dict:
                 shown = trace.observed_function_identity(frame)
             except trace.TraceError as error:
                 raise DifferentialError(str(error)) from None
-            if not trace.same_function_identity(shown, original["name"]):
+            if not trace.same_function_identity(
+                    shown, original["name"], rva=frame.get("entry_rva")):
                 raise DifferentialError(
                     "the observed frame is not the declared original function")
             if (not isinstance(frame.get("entry_rva"), str)

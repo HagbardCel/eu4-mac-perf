@@ -236,6 +236,11 @@ class ResearchRetrievalTests(unittest.TestCase):
              "unresolved_other", None, None))
         self.assertEqual(self._q("callers", "0x5000")["result"]["callers"], [])
         self.assertEqual(self._q("callers", "0x9999")["status"], "absent")
+        interior = self._q("resolve", "0x2101")["result"]
+        self.assertEqual((interior["match"], interior["requested_rva"], interior["actual_entry_rva"],
+                          interior["relation"], interior["matches"][0]["entry_rva"]),
+                         ("interior", "0x2101", "0x2100", "interior-callsite", "0x2100"))
+        self.assertEqual(self._q("resolve", "0x1005")["status"], "absent")
 
     def test_pagination_is_stable_and_complete(self):
         first = self._q("resolve", "rate100", limit=1)

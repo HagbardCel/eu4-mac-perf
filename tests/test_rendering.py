@@ -857,8 +857,6 @@ class RenderingTests(unittest.TestCase):
         program = support.translated(self, directory, document)
         self.assert_backend_exact(
             directory, program, bytes([255, 0, 0, 255]) * 16)
-
-    def test_translated_vertex_stage_sampling(self):
         support.hosts(self)
         directory, document, identities = self.sampled_workload(
             support.nearest_sampler(), [bytes([255, 0, 0, 255])])
@@ -881,8 +879,6 @@ class RenderingTests(unittest.TestCase):
         program = support.translated(self, directory, document)
         self.assert_backend_exact(
             directory, program, bytes([255, 0, 0, 255]) * 16)
-
-    def test_translated_target_sampler_parameter(self):
         support.hosts(self)
         directory, document, reference = support.ordered_continuity(
             support.scratch(self))
@@ -1526,8 +1522,6 @@ vertex vout vertex_main(vin in [[stage_in]],
             with self.subTest(case=build.__name__):
                 directory, _document, reference = build(support.scratch(self))
                 self.assert_backend_exact(directory, None, reference)
-
-    def test_metal_omission_domain_refusals(self):
         support.host(self, "metal")
         ordered, _document, _reference = support.ordered_continuity(
             support.scratch(self))
@@ -1545,8 +1539,6 @@ vertex vout vertex_main(vin in [[stage_in]],
                              ("unsupported", 3), report)
             self.assertIn("omission", report["reason"])
             self.assertFalse((out / "result.bgra").exists())
-
-    def test_single_draw_and_ordered_execution_are_equivalent(self):
         support.hosts(self)
         single_dir, single = support.copy("tiny-gl", support.scratch(self))
         ordered_dir, ordered = support.copy("tiny-gl", support.scratch(self))

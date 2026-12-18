@@ -332,9 +332,9 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
                     if prepared_association is not None:
                         association_root, research = capture.authorized_prepared_root(
                             str(prepared_association), workspace, evidence_root())
-                        info = capture.prepared_association(
-                            association_root, destination=root / "prepared",
-                            report_root=research)
+                        info = capture._association_closure(
+                            association_root, None, report_root=research,
+                            destination=root / "prepared")
                         submitted["prepared_programs"] = {
                             "directory": str(root / "prepared"),
                             "association_sha256": info["association_sha256"]}
@@ -454,6 +454,8 @@ def _public_summary(report: dict, root: Path, mode: str,
                 set(admitted["memory"].get("entry") or {}) |
                 set(admitted["memory"].get("exit") or {}))
         result["observation"] = summary
+    result["references"] = capture.acquisition_references(root, report.get("request") or request)
+    result["source"] = result["references"]["source"]
     return result
 
 
@@ -640,8 +642,8 @@ def _admit_metal(directory: Path, request: dict, record: dict, pid: int | None,
             prepared_dir = Path(prepared["directory"]).resolve(strict=True)
             if directory not in prepared_dir.parents:
                 integrity.append("the prepared association snapshot is outside the acquisition")
-            elif (info := capture.prepared_association(
-                    prepared_dir, report_root=evidence_root() / "research")
+            elif (info := capture._association_closure(
+                    prepared_dir, None, report_root=evidence_root() / "research")
                   )["association_sha256"] != prepared["association_sha256"]:
                 integrity.append("the prepared association snapshot identity differs")
         except (capture.CaptureError, KeyError, OSError, EvidenceError, TypeError) as error:
@@ -902,9 +904,41 @@ def observed_function_identity(function: object) -> str | None:
     return normalized_function_name(function.get("frame"))
 
 
-def same_function_identity(observed: object, expected: object) -> bool:
-    left, right = normalized_function_name(observed), normalized_function_name(expected)
-    return left is not None and right is not None and left == right
+def same_function_identity(observed: object, expected: object, *,
+                           rva: str | None = None) -> bool:
+    """Whether two spellings name the same function at the verified entry."""
+    def parts(value: object) -> tuple[str, str, str] | None:
+        text = normalized_function_name(value)
+        if text is None or text.startswith("Z"):
+            return None
+        base, _, params = text.partition("(")
+        base = base.replace(" ", "").lstrip(":")
+        return (base, base.rsplit("::", 1)[-1],
+                " ".join(params[:-1].replace(" ,", ",").split()) if params.endswith(")") else "")
+
+    def agree(one: object, two: object) -> bool:
+        left, right = normalized_function_name(one), normalized_function_name(two)
+        if left == right and left is not None:
+            return True
+        a, b = parts(one), parts(two)
+        return bool(a and b and (a[0] in (b[0], b[1]) or b[0] in (a[0], a[1]))
+                    and (not a[2] or not b[2] or a[2] == b[2]))
+
+    if agree(observed, expected):
+        return True
+    if rva is None:
+        return False
+    try:
+        from tools import research
+        names = research.function_names(int(rva, 16))
+    except (ImportError, OSError, ValueError, TypeError, RuntimeError):
+        return False
+    targets = {normalized_function_name(name) for name in names}
+    return (any(normalized_function_name(value) in targets
+                for value in (observed, expected)) and
+            all(any(normalized_function_name(value) == normalized_function_name(name)
+                    or agree(value, name) for name in names)
+                for value in (observed, expected)))
 
 
 def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
@@ -914,7 +948,8 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     function = record.get("function") or {}
     candidate = candidate_binding(request)
     expected_frame = candidate["symbol"] if candidate else request["function"]
-    if not same_function_identity(observed_function_identity(function), expected_frame):
+    if not same_function_identity(observed_function_identity(function), expected_frame,
+                                  rva=None if candidate else request["rva"]):
         raise TraceError("the observed frame is not the declared function")
     try:
         requested_entry = int(request["rva"], 16)

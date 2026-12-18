@@ -1182,8 +1182,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         assert_refused(self, result, "mode is not supported")
         self.assertIsNone(result["acquisition"])
         self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
-
-    def test_direct_cleanup_mutation_is_refused_on_fresh_and_reopened_verify(self):
         _result, seen = self.run_acquire(self.fixture(gl_live=True))
         raw = seen["raw"]
         receipt = json.loads((raw / "launch-receipt.json").read_text())
@@ -1196,8 +1194,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertEqual(fresh["operational"], reopened["operational"])
         self.assertIn("consistent owned termination",
                       " ".join(fresh["operational"]["problems"]))
-
-    def test_direct_pre_launch_refusal_restores_settings(self):
         fixture = self.fixture(gl_live=True)
         observed = {}
 

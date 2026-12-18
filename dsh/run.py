@@ -31,7 +31,8 @@ GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-policy")
 DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverables",
             "ui-sidebar-terminal")
-CEILING = 54448
+SOURCE_POLICY = ("harness-development source budget applies to harness work; "
+                 "autonomous migration source growth is informational")
 GOAL = ("/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md "
         "within the authorized session envelope. Resume from the current repository state. Continue "
         "autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful "
@@ -372,7 +373,8 @@ def main(argv: list[str] | None = None) -> int:
     record = {
         "candidate": {"path": str(paths["candidate"]), "branch": identity["branch"], "head": identity["head"]},
         "validator": {"path": str(paths["validator"]), "commit": args.validator_commit},
-        "envelope": {"minutes": args.minutes, "deadline": utc, "live": live is not None, "ceiling": CEILING},
+        "envelope": {"minutes": args.minutes, "deadline": utc, "live": live is not None,
+                     "source_policy": SOURCE_POLICY},
         "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(paths["home"] / "sessions")},
         "disposition": "expired" if expired else "awaiting_submission",
     }
@@ -381,8 +383,8 @@ def main(argv: list[str] | None = None) -> int:
         f"Candidate {record['candidate']['path']} on {record['candidate']['branch']} at {record['candidate']['head']}\n"
         f"Validator {record['validator']['path']} at {record['validator']['commit']}\n"
         f"Envelope {record['envelope']['minutes']} minutes, deadline {record['envelope']['deadline']}, "
-        f"{'live-enabled' if record['envelope']['live'] else 'offline-only'}, "
-        f"{record['envelope']['ceiling']:,} LOC permanent ceiling including tests\n"
+        f"{'live-enabled' if record['envelope']['live'] else 'offline-only'}\n"
+        f"Source policy {record['envelope']['source_policy']}\n"
         f"Locations evidence {record['locations']['evidence']}, DSH_HOME {record['locations']['home']}, sessions {record['locations']['sessions']}")
     if expired:
         print(f"{summary}\nWindow expired before launch; no fresh goal is offered.", flush=True)

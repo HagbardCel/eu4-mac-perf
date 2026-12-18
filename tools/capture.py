@@ -104,7 +104,11 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
         destination.mkdir(parents=True, exist_ok=True)
         request["mode"] = "metal-live"
         if prepared_programs is not None:
-            root = Path(prepared_programs).expanduser().resolve()
+            root = Path(prepared_programs).expanduser()
+            if str(prepared_programs).startswith("evidence:"):
+                root = authorized_prepared_root(
+                    str(prepared_programs), Path.cwd(), artifacts.evidence_root())[0]
+            root = root.resolve()
             info = _association_closure(root, None)
             request["prepared_programs"] = {
                 "directory": str(root),
@@ -260,33 +264,26 @@ def authorized_prepared_root(directory: object, workspace: Path | str,
     """Resolve one prepared association root authorized by workspace or research."""
     if not isinstance(directory, str) or not directory:
         raise CaptureError("the prepared association root is malformed")
-    raw = Path(directory)
+    workspace = Path(workspace).resolve()
+    research = (Path(evidence) / "research").resolve(strict=True)
+    if directory.startswith("evidence:"):
+        relative = directory[len("evidence:"):]
+        if not relative or Path(relative).is_absolute() or ".." in Path(relative).parts:
+            raise CaptureError("the prepared association reference is malformed")
+        raw = research / relative
+    else:
+        raw = Path(directory)
+        if not raw.is_absolute():
+            raw = workspace / raw
     try:
         if raw.is_symlink():
             raise CaptureError("the prepared association root is a symlink")
         source = raw.resolve(strict=True)
     except (OSError, ValueError, TypeError) as error:
         raise CaptureError(f"the prepared association root is unavailable: {error}") from error
-    workspace = Path(workspace).resolve()
-    research = (evidence / "research").resolve(strict=True)
     if not source.is_dir() or (workspace not in source.parents and research not in source.parents):
         raise CaptureError("the prepared association root is not authorized")
     return source, research
-
-
-def prepared_association(root: Path | str, *, destination: Path | None = None,
-                         report_root: Path | None = None) -> dict:
-    """Validate and optionally retain one prepared association closure.
-
-    ``_association_closure`` remains the one admission owner; this wrapper only
-    resolves the identity and forwards the retention destination.
-    """
-    try:
-        root = Path(root).expanduser().resolve()
-    except (OSError, ValueError, TypeError) as error:
-        raise CaptureError(f"the prepared association root is unavailable: {error}") from error
-    return _association_closure(root, None, report_root=report_root,
-                                destination=destination)
 
 
 def load_request(directory: Path | str) -> dict:
@@ -324,13 +321,42 @@ def _mapping(value, name: str, problems: list[str]) -> dict:
     return value
 
 
+def acquisition_references(directory: Path | str, request: dict | None) -> dict:
+    """Existing retained locations for one acquisition; absent files stay null."""
+    directory = Path(directory)
+    def locate(*names: str) -> str | None:
+        return next((str(directory / name) for name in names
+                     if (directory / name).is_file()), None)
+    library = request.get("library") if isinstance(request, dict) else None
+    admission = next((base / "artifact-admission.json" for base in (directory, directory.parent)
+                      if (base / "artifact-admission.json").is_file()), None)
+    source = None
+    if admission is not None:
+        try:
+            source = json.loads(admitted_output_file(
+                admission, admission.parent).read_bytes()).get("source")
+        except (AttributeError, EvidenceError, OSError, ValueError):
+            source = None
+    return {"acquisition": str(directory), "source": source if isinstance(source, dict) else None,
+            "artifact": library if isinstance(library, dict) else None,
+            "request": locate("native/request.json", "request.json"),
+            "observation": locate("native/observation.json", "observation.json"),
+            "report": locate("metal-report.json", "milestone-report.json"),
+            "receipt": locate("acquisition.json", "launch-receipt.json"),
+            "lifecycle": locate("native/lifecycle.json"),
+            "restoration": locate("display-restoration.json")}
+
+
 def verify(directory: Path | str, *, current: bool = False) -> dict:
     """Validate one completed raw acquisition against its own request.
 
     `current` additionally re-verifies the installed executable and library
     files; retained evidence is otherwise bound by the prepared digests only.
     """
-    return _verify(directory, current=current)[0]
+    summary, request, _ = _verify(directory, current=current)
+    summary["references"] = acquisition_references(directory, request)
+    summary["source"] = summary["references"]["source"]
+    return summary
 
 
 def _verify(directory: Path | str, *, current: bool = False

@@ -156,8 +156,6 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertIn("fetch(MapSampler, true, v_coord)", effective)
         self.assertIn("texture(map, eu4_orient_uv(uv, map_flip))", effective)
         self.assertTrue((output / "fragment.metal").read_text())
-
-    def test_sampler_parameter_overload_positions(self):
         fragment = (
             b"#version 120\n"
             b"uniform sampler2D MapSampler;\n"

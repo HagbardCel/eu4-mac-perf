@@ -74,9 +74,15 @@ output of the current revision.
 
 ## Limitations
 
-- Two functions are wired. A new function needs its declared roles, a typed C++
-  ABI adapter and a regression; it does not add another serializer, parser or
-  comparator.
+- Two functions are wired. A new live function work item uses the same
+  ordinary O → G → M workflow: implement the reconstructed G entry and install
+  it through `renderer/live/eu4_gl_live.cpp` with an explicit bounded site,
+  extend the typed contract in `validation/function_compare.py` using the shared
+  host serializer, observation parser and effect comparator, and reacquire
+  authentic observations after consequential source changes. Live observations
+  report the observed artifact and unverified source association separately
+  from the current candidate and durable checkpoint. A new function adds its
+  typed adapter and regression, not another serializer, parser or comparator.
 - Emulated-original plus candidate execution is not native/live evidence and not
   independent qualification.
 - Independent qualification compiles `validation/function_compare.py` and the

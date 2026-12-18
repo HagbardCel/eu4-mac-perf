@@ -152,7 +152,7 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
       operator: { ...traceBase, candidate: capture.candidate, candidateRole: 'metal' },
       args: [...base, '--mode', 'metal-live', '--replacement-symbol',
         'eu4_metal_live_create_depth_stencil_state', ...observe(['rsi', 'rax'], memory),
-        '--prepared-association', association] },
+        '--prepared-association', 'evidence:association'] },
   ]
   for (const { input, operator, args } of cases) {
     await routing.execute('eu4_trace', input)
