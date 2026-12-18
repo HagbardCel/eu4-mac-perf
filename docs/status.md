@@ -17,11 +17,11 @@ interruption, not completion of the mission.
   on `redevelopment`).
 - **Source policy and census:** role separation is anchored at `bd719b90`
   (`B0 = 54,390` maintained LOC including tests). The review-corrected harness
-  PR measures `H = 55,238 LOC` (`ΔH = +848` from `B0`; total census `C = 55,238`
+  PR measures `H = 55,320 LOC` (`ΔH = +930` from `B0`; total census `C = 55,320`
   because it contains harness work only). The previously approved 54,448
   total-equivalent ceiling corresponds to a +58 cumulative harness allowance;
   this PR explicitly requires operator approval of a cumulative harness
-  allowance of at least **+848 LOC** (total-equivalent 55,238), rather than
+  allowance of at least **+930 LOC** (total-equivalent 55,320), rather than
   compressing or deleting independent regression controls. Numerical source
   budgets apply to harness development only; autonomous migration source growth
   is a separate informational account under the role-separated policy in
@@ -52,11 +52,11 @@ accounting, identity, extensibility, inspection and termination requirements.
   migration is the separate informational account `M_t = ΣΔM_i`, with total
   census `C_t = H_t + M_t` reported separately for architectural oversight.
   Migration growth/deletion neither consumes nor creates harness capacity.
-  Historical allowance records are unchanged. This PR measures `ΔH = +848`
-  (`H = 55,238`) and reports the required cumulative harness allowance increase
-  to at least +848 explicitly for operator approval; no increase is
+  Historical allowance records are unchanged. This PR measures `ΔH = +930`
+  (`H = 55,320`) and reports the required cumulative harness allowance increase
+  to at least +930 explicitly for operator approval; no increase is
   self-approved and no tests were compressed to fit. Against `bd719b90` the
-  maintained-source diff is +1,014 / −166 (net +848).
+  maintained-source diff is +1,101 / −171 (net +930).
 - **Ordinary O → G → M workflow:** standing instructions and active plans make
   O → G → M the default chronological order, permit exploratory M only for a
   recorded concrete scientific/architectural question, and keep the existing
@@ -70,10 +70,14 @@ accounting, identity, extensibility, inspection and termination requirements.
   identity; `function`/`decompile` do not silently select a name-only overload.
   Live canonical identity preserves explicit signatures and trailing qualifiers,
   distinguishes absent from explicit-empty parameters (`Foo` vs `Foo()`),
-  validates corpus aliases against any explicit alias signature, normalizes one
-  Mach-O leading underscore only, reconciles differing original spellings only
-  through exact-entry retained corpus aliases, and requires exact normalized
-  replacement symbols. Required unavailable or mismatched identity-corpus
+  normalizes one Mach-O leading underscore exactly once (observed extraction
+  returns the raw LLDB spelling), and requires exact normalized replacement
+  symbols. A same-base observed explicit signature can reconcile a requested
+  short name; an explicitly requested signature is accepted only when
+  established by a compatible explicit corpus alias (or matching observed
+  explicit signature), never inferred from signature-less aliases. Any known
+  explicit matching corpus alias that contradicts the request refuses even with
+  a short alias present. Required unavailable or mismatched identity-corpus
   prerequisites propagate as operational errors through `eu4_trace` and
   `eu4_live_compare` (including DSH goal block/disarm controls), while genuine
   identity mismatches remain scientific refusals. Comparison admission and
@@ -132,14 +136,15 @@ accounting, identity, extensibility, inspection and termination requirements.
   not conclusively established as external, and no retry/suppression or code
   workaround was added. 20 quiet-host runs passed and the current x86-64
   `eu4-live-host` control passed 257 checks with 0 failures.
-- **Verification:** full Python discovery passes **234 tests** (220 retained
-  baseline methods plus 14 independent controls; the redundant combined host
+- **Verification:** full Python discovery passes **236 tests** (220 retained
+  baseline methods plus 16 independent controls; the redundant combined host
   method was deliberately retired) with 4 expected Ghidra/JDK skips; the Node
   plugin suite passes **28 tests**. Focused review controls, authentic
-  blend-state O/G/M comparisons, retained depth/vertex comparisons and both
-  architecture live-host controls also pass. The maintained-source census is
-  **55,238 LOC** (`ΔH = +848` from `B0`, gross +1,014/−166); merge requires the
-  explicit operator allowance decision recorded above.
+  blend-state O/G/M comparisons, retained depth/vertex comparisons, valid
+  short-name authentic observations and both architecture live-host controls
+  also pass. The maintained-source census is **55,320 LOC** (`ΔH = +930` from
+  `B0`, gross +1,101/−171); merge requires the explicit operator allowance
+  decision recorded above.
 
 ## Corrective readiness pass and PR #372 review corrections (2026-12-18)
 

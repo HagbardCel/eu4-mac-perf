@@ -913,13 +913,14 @@ def normalized_function_name(value: object) -> str | None:
 
 
 def observed_function_identity(function: object) -> str | None:
-    """The LLDB symbol identity; frame display text is only a legacy fallback."""
+    """The raw LLDB symbol spelling; frame display text is only a legacy fallback."""
     if not isinstance(function, dict):
         return None
-    symbol = normalized_function_name(function.get("symbol_name"))
-    if symbol is not None:
-        return symbol
-    return normalized_function_name(function.get("frame"))
+    for key in ("symbol_name", "frame"):
+        value = function.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
 
 
 def _spelling(value: object) -> tuple[str, str, tuple[str, str] | None] | None:
@@ -970,47 +971,55 @@ def _corpus_aliases(rva: str) -> set[str]:
 
 
 def _identity_match(observed: object, expected: object,
-                    rva: str | None) -> tuple[bool, str | None]:
-    raw_observed, raw_expected = normalized_function_name(observed), normalized_function_name(expected)
+                    rva: str | None) -> bool:
+    raw_observed = normalized_function_name(observed)
+    raw_expected = normalized_function_name(expected)
     if raw_observed is None or raw_expected is None:
-        return False, None
+        return False
     if raw_observed == raw_expected:
-        return True, None
+        return True
     one, two = _spelling(observed), _spelling(expected)
     if one is None or two is None:
-        return False, None
+        return False
     if (one[2] is not None and two[2] is not None and one[2] != two[2]):
-        return False, None
-    if one[0] == two[0] and (one[2] is None) == (two[2] is None):
-        if one[2] is None or one[2] == two[2]:
-            return True, None
+        return False
+    if one[0] == two[0] and (one[2] is None and two[2] is None
+                             or one[2] is not None and one[2] == two[2]):
+        return True
     if rva is None:
-        return False, None
+        return False
+    if one[0] == two[0] and one[2] is not None and two[2] is None:
+        return True
     aliases = _corpus_aliases(rva)
     forms = [form for alias in aliases if (form := _spelling(alias)) is not None]
     if not forms:
-        return False, None
-
-    def covered(form: tuple[str, str, tuple[str, str] | None]) -> bool:
-        for alias in forms:
-            if not (form[0] == alias[0] or
-                    ("::" not in form[0] and form[0] == alias[1])):
-                continue
-            if (form[2] is not None and alias[2] is not None
-                    and form[2] != alias[2]):
-                continue
-            return True
         return False
 
-    if not (covered(one) and covered(two)):
-        return False, None
-    return True, None
+    def covered(form: tuple[str, str, tuple[str, str] | None],
+                established: bool) -> bool:
+        matching = [alias for alias in forms
+                    if form[0] == alias[0] or
+                    ("::" not in form[0] and form[0] == alias[1])]
+        if not matching:
+            return False
+        if form[2] is None:
+            return True
+        explicit = [alias for alias in matching if alias[2] is not None]
+        if any(alias[2] != form[2] for alias in explicit):
+            return False
+        return bool(explicit) or established
+
+    observed_explicit = one[2] is not None
+    expected_explicit = two[2] is not None
+    return (covered(one, observed_explicit) and
+            covered(two, observed_explicit and expected_explicit
+                    and one[2] == two[2]))
 
 
 def same_function_identity(observed: object, expected: object, *,
                            rva: str | None = None) -> bool:
     """Whether two spellings name the same function at the verified entry."""
-    return _identity_match(observed, expected, rva)[0]
+    return _identity_match(observed, expected, rva)
 
 
 def _exact_replacement_identity(observed: object, expected: object) -> bool:
@@ -1030,8 +1039,7 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
         if not _exact_replacement_identity(observed, expected_frame):
             raise TraceError("the observed frame is not the declared replacement symbol")
     else:
-        matched, _reason = _identity_match(observed, expected_frame, request["rva"])
-        if not matched:
+        if not _identity_match(observed, expected_frame, request["rva"]):
             raise TraceError("the observed frame is not the declared original function")
     try:
         requested_entry = int(request["rva"], 16)

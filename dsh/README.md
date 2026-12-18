@@ -416,10 +416,19 @@ signatures with parameters resolve to the corresponding retained identity when
 unambiguous. Identity matching distinguishes an absent signature from an
 explicit empty signature (`Foo` vs `Foo()`) and preserves parameter lists and
 trailing qualifiers (`const`, `volatile`); distinct overloads and namespaces are
-not conflated. A short, qualified, mangled or demangled original spelling is
-reconciled only through the exact-entry retained corpus aliases after verified
-executable, exact entry and observed-frame checks; an unavailable corpus is an
-explicit refusal, never a successful identity resolution. Replacement symbols
+not conflated. LLDB extraction returns the raw observed spelling and
+normalization happens once in comparison/replacement checks, removing only one
+Mach-O leading underscore. A same-base observed explicit signature can
+reconcile a requested short name (for example an authentic full-signature frame
+with a short request); an explicitly requested signature must be established by
+the observed explicit identity or a compatible explicit corpus alias and is
+never inferred solely from signature-less aliases. If a known explicit matching
+corpus alias contradicts the request, a short alias cannot override that
+contradiction. A short, qualified, mangled or demangled original spelling is
+reconciled through the exact-entry retained corpus aliases after verified
+executable, exact entry and observed-frame checks; a required unavailable or
+identity-mismatched corpus is an operational prerequisite failure, never a
+successful identity resolution or ordinary incomparability. Replacement symbols
 require exact normalized identity. Comparison and contract selection use the
 same canonical identity (`trace.same_function_identity`) rather than raw string
 equality. `search_text` queries the

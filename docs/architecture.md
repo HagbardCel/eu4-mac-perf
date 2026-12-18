@@ -75,14 +75,18 @@ entry RVA, observed frame and replacement/module identity. Parsed spelling
 preserves explicit signatures and trailing qualifiers: an absent signature and
 an explicit empty parameter list are distinct (`Foo` vs `Foo()`), different
 parameter lists or qualifiers never match, and different namespaces/overloads
-are refused. A differing original spelling is reconciled only through aliases
-from the pinned exact-entry retained corpus, and an explicit corpus alias
-signature must not contradict the queried spelling; a required unavailable or
-identity-mismatched corpus is an operational prerequisite failure rather than a
-successful identity resolution or ordinary scientific mismatch. One Mach-O
-leading underscore is normalized, not all leading underscores. Static research
-also gives exact full-signature matches precedence over potential name-only
-candidates. Replacement exports require exact normalized symbol identity. The
+are refused. Observed extraction returns the raw LLDB spelling and comparison
+normalizes exactly one Mach-O leading underscore once. A same-base observed
+explicit signature can reconcile a requested short name; an explicitly
+requested signature requires an established observed or compatible explicit
+corpus alias and is never inferred solely from signature-less aliases. A
+differing original spelling is reconciled through aliases from the pinned
+exact-entry retained corpus, and a known explicit alias signature that
+contradicts the request refuses even where a short alias also matches; a
+required unavailable or identity-mismatched corpus is an operational
+prerequisite failure rather than a successful identity resolution or ordinary
+scientific mismatch. Static research also gives exact full-signature matches
+precedence over potential name-only candidates. Replacement exports require exact normalized symbol identity. The
 same canonical identity governs admitted comparison and selection of the
 function-specific comparison contract; effect-exclusion metadata belongs only
 to the comparison contract that applied it. Prepared association references use the

@@ -230,20 +230,48 @@ class TraceRequestTests(unittest.TestCase):
         self.assertFalse(trace.same_function_identity("Foo(int) const", "Foo(int) volatile"))
         self.assertFalse(trace.same_function_identity("NS::Foo(int)", "Other::Foo(int)"))
         self.assertFalse(trace.same_function_identity("__ZN3Foo3BarEv", "Foo::Bar()"))
+        self.assertTrue(trace.same_function_identity(
+            "Foo(int)", "Foo", rva="0x15ebc40"))
         aliases = {"Foo", "SetAll", "SShaderOpenGL::SetAll",
                    "__ZN13SShaderOpenGL6SetAllEv"}
         with mock.patch("tools.research.function_names", return_value=aliases):
             self.assertTrue(trace.same_function_identity(
                 "Foo(int)", "Foo", rva="0x15ebc40"))
+            self.assertFalse(trace.same_function_identity(
+                "Foo", "Foo(int)", rva="0x15ebc40"))
+            self.assertFalse(trace.same_function_identity(
+                "Foo", "Foo()", rva="0x15ebc40"))
             self.assertTrue(trace.same_function_identity(
+                "Foo()", "Foo", rva="0x15ebc40"))
+            self.assertFalse(trace.same_function_identity(
                 "SetAll", "SShaderOpenGL::SetAll()", rva="0x15ebc40"))
             self.assertTrue(trace.same_function_identity(
+                "SShaderOpenGL::SetAll()", "SetAll", rva="0x15ebc40"))
+            self.assertFalse(trace.same_function_identity(
                 "__ZN13SShaderOpenGL6SetAllEv", "SShaderOpenGL::SetAll()",
                 rva="0x15ebc40"))
             self.assertFalse(trace.same_function_identity(
                 "Other::SetAll()", "SShaderOpenGL::SetAll", rva="0x15ebc40"))
             self.assertFalse(trace.same_function_identity(
                 "SetAll(int)", "SShaderOpenGL::SetAll()", rva="0x15ebc40"))
+        with mock.patch("tools.research.function_names",
+                        return_value={"Foo", "Foo(int)"}):
+            self.assertTrue(trace.same_function_identity(
+                "Foo", "Foo(int)", rva="0x15ebc40"))
+            self.assertTrue(trace.same_function_identity(
+                "Foo(int)", "Foo", rva="0x15ebc40"))
+        with mock.patch("tools.research.function_names",
+                        return_value={"Foo", "Foo(float)"}):
+            self.assertFalse(trace.same_function_identity(
+                "Foo", "Foo(int)", rva="0x15ebc40"))
+            self.assertTrue(trace.same_function_identity(
+                "Foo(int)", "Foo", rva="0x15ebc40"))
+        with mock.patch("tools.research.function_names",
+                        return_value={"__ZN13SShaderOpenGL6SetAllEv",
+                                      "SShaderOpenGL::SetAll()"}):
+            self.assertTrue(trace.same_function_identity(
+                "__ZN13SShaderOpenGL6SetAllEv", "SShaderOpenGL::SetAll()",
+                rva="0x15ebc40"))
         with mock.patch("tools.research.function_names",
                         return_value={"NS::Foo()"}):
             self.assertFalse(trace.same_function_identity(
@@ -274,6 +302,29 @@ class TraceRequestTests(unittest.TestCase):
         self.assertFalse(trace._exact_replacement_identity(
             "short_name", "namespace::full_replacement"))
 
+    def test_observed_extraction_is_not_normalized_twice(self):
+        self.assertEqual(trace.observed_function_identity(
+            {"symbol_name": "__foo", "frame": "ignored"}), "__foo")
+        self.assertEqual(trace.observed_function_identity(
+            {"frame": "__foo"}), "__foo")
+        self.assertIsNone(trace.observed_function_identity(
+            {"symbol_name": "", "frame": ""}))
+        request, base = self.admission_fixture(function="__ZN2NS3FooEv")
+        document = observation(base)
+        document["invocations"][0]["function"]["symbol_name"] = "__ZN2NS3FooEv"
+        self.assertEqual(trace._admit(document, request, Path("/tmp"))["status"],
+                         "observed")
+        request, base = self.admission_fixture()
+        document = observation(base)
+        document["invocations"][0]["function"]["symbol_name"] = "_GfxSetConstantBuffer"
+        self.assertEqual(trace._admit(document, request, Path("/tmp"))["status"],
+                         "observed")
+        request, base = self.admission_fixture(function="_foo")
+        document = observation(base)
+        document["invocations"][0]["function"]["symbol_name"] = "__foo"
+        with mock.patch("tools.research.function_names", return_value={"_foo"}):
+            self.refuses(document, request, pattern="declared original function")
+
     def test_original_admission_uses_verified_identity_aliases(self):
         request, base = self.admission_fixture()
         short = "InternalSetTextureAndSamplerState"
@@ -289,8 +340,8 @@ class TraceRequestTests(unittest.TestCase):
                              "observed")
         with mock.patch.object(trace, "_corpus_aliases",
                                side_effect=trace.TracePrerequisiteError("corpus unavailable")):
-            with self.assertRaisesRegex(trace.TracePrerequisiteError, "corpus unavailable"):
-                trace._admit(document, request, Path("/tmp"))
+            self.assertEqual(trace._admit(document, request, Path("/tmp"))["status"],
+                             "observed")
         wrong_request = dict(request, function="InternalSetTextureAndSamplerState(unsigned int)")
         with self.assertRaises(trace.TraceError):
             trace._admit(document, wrong_request, Path("/tmp"))
@@ -1200,7 +1251,7 @@ class ProducerVerifierTests(unittest.TestCase):
         evidence = self.evidence()
         produced = produce(self, mode="gl", evidence=evidence)
         root = Path(produced["acquisition"])
-        self._rewrite_observation_function(root, "_GfxCreateDepthStencilState(int)")
+        self._rewrite_observation_function(root, "_GfxOther")
         with mock.patch.object(trace, "evidence_root", return_value=evidence), \
                 mock.patch.object(trace, "TARGET", evidence / "target.json"):
             with mock.patch.object(
@@ -1216,7 +1267,6 @@ class ProducerVerifierTests(unittest.TestCase):
                                      for problem in report["scientific"]["problems"]))
                 with self.assertRaises(trace.TracePrerequisiteError):
                     trace.admit_acquisition(root)
-            self._rewrite_observation_function(root, "_GfxOther")
             with mock.patch("tools.research.function_names",
                             return_value={"_GfxCreateDepthStencilState"}):
                 report = trace.acquisition_report(root)
@@ -1856,6 +1906,11 @@ class CandidateObservationTests(unittest.TestCase):
         self.assertEqual(admitted["function"]["symbol_name"], REPLACEMENT)
         Path(request["display"]["placement_library"]).write_bytes(b"changed")
         self.assertEqual(self.admit(request, document, root)["status"], "observed")
+        document["invocations"][0]["function"]["symbol_name"] = "_" + REPLACEMENT
+        self.assertEqual(self.admit(request, document, root)["status"], "observed")
+        document["invocations"][0]["function"]["symbol_name"] = "__" + REPLACEMENT
+        with self.assertRaisesRegex(trace.TraceError, "replacement symbol"):
+            self.admit(request, document, root)
 
     def test_candidate_negative_controls(self):
         cases = {

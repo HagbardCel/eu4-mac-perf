@@ -346,6 +346,25 @@ class FunctionDifferentialTests(unittest.TestCase):
         with self.assertRaisesRegex(fd.DifferentialError, "incomparable"):
             self._evaluate(experiment, observation=observation)
 
+    def test_authentic_mangled_symbol_normalized_once(self):
+        experiment = _set_experiment()
+        experiment["original"] = {"name": "__ZN2NS3FooEv", "scope": "function"}
+        observation = self._authentic_observation()
+        observation["function"] = {
+            "symbol_name": "__ZN2NS3FooEv", "frame": "legacy-display-name",
+            "entry_rva": experiment["entry_rva"]}
+        scope = fd._original_scope(experiment, observation)
+        self.assertTrue(scope["authentic"])
+        self.assertEqual(scope["name"], "__ZN2NS3FooEv")
+        self.assertEqual(fd.trace.observed_function_identity(observation["function"]),
+                         "__ZN2NS3FooEv")
+        wrong = self._authentic_observation()
+        wrong["function"] = {
+            "symbol_name": "__GfxSetConstantBuffer", "frame": "_GfxSetConstantBuffer",
+            "entry_rva": experiment["entry_rva"]}
+        with self.assertRaisesRegex(fd.DifferentialError, "declared original function"):
+            fd._original_scope(_set_experiment(), wrong)
+
     def test_wireframe_interior_pointer_scope_and_host_input(self):
         size, offset, value = 0x1B0, 0x10, 0x7F
         pattern = bytes((index * 13 + 5) & 0xFF for index in range(size))
