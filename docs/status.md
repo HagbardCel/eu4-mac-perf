@@ -33,9 +33,9 @@ interruption, not completion of the mission.
 ## Corrective readiness pass and PR #372 review corrections (2026-12-18)
 
 This pass followed the first Phase 7 autonomous session (started at
-`7d1ea7ce`) and three reviews of PR #372 at heads `fdc85426`, `857881e3` and
-`a09a3cee`. It changed no scientific acceptance requirement, validator identity
-or migration objective.
+`7d1ea7ce`) and four reviews of PR #372 at heads `fdc85426`, `857881e3`,
+`a09a3cee` and `c4d656e5`. It changed no scientific acceptance requirement,
+validator identity or migration objective.
 The reviewed session's checkpoint commits `5c512bfa`, `4a72882f`, `b4a42a23`,
 `6cbcf27d` and `ce6617da` remain on the original candidate branch
 `phase7/continuous-migration`; they are outside this PR's ancestry. PR #372
@@ -92,8 +92,14 @@ carries selected changes from that work in `c1f81cba`; the review correction is
   and restoration-cancellation assertions in existing tests. It also
   consolidated duplicated request/operational error representation,
   classification/settlement helpers, result contracts and test scaffolding,
-  reducing maintained source to 54,352 LOC (96 below the ceiling). No offline
-  fallback, replacement tooling or new orchestration layer was added.
+  reducing maintained source to 54,352 LOC (96 below the ceiling). The fourth
+  review propagated nested Ghidra timeouts through function comparison,
+  narrowed candidate/evidence path admission so unexpected filesystem errors
+  remain operational while invalid or nonexistent agent inputs stay
+  correctable, restored the identical-image fast path in pixel comparison, and
+  added the missing aggregate-failure assertion to the capture cancellation
+  control. Final maintained source is 54,390 LOC (58 below the ceiling). No
+  offline fallback, replacement tooling or new orchestration layer was added.
 - **One admission owner.** The duplicate tool-inventory guard is removed. The
   session guard receives the authoritative definition list from `tools.js`,
   checks live availability through `ctx.tools.executable(name, agent,
@@ -142,7 +148,7 @@ configuration):
 | `eu4_live_compare` | `_GfxSetVertexBuffers` O/G disposition `exact` on fresh observations |
 | `eu4_capture` | Authentic GL acquisition `dsh-capture-m4vy5lsz`: `complete`, `original-eu4`, settled, restoration `controlled_fields_restored`. Authorized exclusive-Metal attempt `dsh-metal-jd4nko98`: settled expected unsupported boundary `_GfxSetShader` (`0x15ebbb0`) after initialization |
 | `eu4_trace` | Authentic observations `dsh-trace-mp9fgfgr` (`_GfxSetPrimitiveType`, gl), `dsh-trace-jzgioqvu` (O `_GfxSetVertexBuffers`) and `dsh-trace-fl2bn5r7` (G, gl-live), all observed and settled; invalid selectors are settled request errors; missing binding/refused destination/failed launch are operational |
-| `eu4_qualify` | Approved validator `951c4e45…` at clean candidate `fb172f8f…`: `pass`, `independent: true`, `focused: false`, all 14 mandatory cases `exact`; receipt `$EU4_EVIDENCE_ROOT/qualification/review3-fb17/qualification.json`, SHA-256 `0ed54da5ebc8efa82854f582339421f26d11b22b0f494abb575fc6b241062e68` |
+| `eu4_qualify` | Approved validator `951c4e45…` at clean candidate `d4fafcd3…`: `pass`, `independent: true`, `focused: false`, all 14 mandatory cases `exact`; receipt `$EU4_EVIDENCE_ROOT/qualification/review4-d4fa/qualification.json`, SHA-256 `ba618c73cbad634b2e41e046e46b902e51102933363b05e0fffd27c6b3671548` |
 
 **Authorized live Metal continuation check.** After the corrected regression
 checks passed, the operator-authorized live-enabled harness prepared
@@ -185,23 +191,22 @@ workspace-write Seatbelt profile (221 passed, 15 skipped: the unprovisioned
 four, three trusted-validator confinement controls that cannot nest Seatbelt,
 and eight host-process-state controls where the sandbox prevents reading
 another process). The Node plugin suite passed **25 tests**. Fresh independent
-qualification of the third corrected code commit `fb172f8f` passed all 14
+qualification of the final correction commit `d4fafcd3` passed all 14
 mandatory cases with the approved validator `951c4e45`; receipt
-`$EU4_EVIDENCE_ROOT/qualification/review3-fb17/qualification.json`, SHA-256
-`0ed54da5ebc8efa82854f582339421f26d11b22b0f494abb575fc6b241062e68`. Against
+`$EU4_EVIDENCE_ROOT/qualification/review4-d4fa/qualification.json`, SHA-256
+`ba618c73cbad634b2e41e046e46b902e51102933363b05e0fffd27c6b3671548`. Against
 the reviewed head `fdc85426` (54,448 maintained source), final committed blobs
-measure **54,352** (line-count change **+342/−438**, net **−96**: tests
-**−238**, agent **+103**, acquisition **+34**, research **+20**, shared
-**−1**, qualification **+1**, shader **−15**; workload, engine, gl, metal,
+measure **54,390** (line-count change **+368/−426**, net **−58**: tests
+**−220**, agent **+112**, acquisition **+34**, research **+20**, shared
+**+10**, qualification **+1**, shader **−15**; workload, engine, gl, metal,
 live and build are unchanged). Against the previous reviewed head `a09a3cee`
-(54,948) the reduction is **−596** (actual changed source lines
-+1,688/−2,284). The final census is **96 LOC below** the 54,448 permanent
-ceiling; temporary overlap is **0**, and the previous 500-line overlap is
-fully retired. No merge or promotion is claimed. Historical trace acquisitions
-that predate the current request `mode` and display expectations do not
-cold-admit; fresh authentic O/G observations were used. No `_GfxSetShader`
-implementation was attempted; the observed exclusive-Metal frontier is the
-expected unsupported guard at `_GfxSetShader`.
+(54,948) the reduction is **−558** (actual changed source lines
++1,724/−2,282). The final census is **58 LOC below** the 54,448 permanent
+ceiling; temporary overlap is **0**. No merge or promotion is claimed.
+Historical trace acquisitions that predate the current request `mode` and
+display expectations do not cold-admit; fresh authentic O/G observations were
+used. No `_GfxSetShader` implementation was attempted; the observed
+exclusive-Metal frontier is the expected unsupported guard at `_GfxSetShader`.
 
 ## A4.3 `_GfxSetPrimitiveType` retention (2026-12-18)
 
