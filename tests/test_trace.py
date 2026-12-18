@@ -245,15 +245,32 @@ class TraceRequestTests(unittest.TestCase):
             self.assertFalse(trace.same_function_identity(
                 "SetAll(int)", "SShaderOpenGL::SetAll()", rva="0x15ebc40"))
         with mock.patch("tools.research.function_names",
-                        side_effect=research.ResearchError("corpus unavailable")):
+                        return_value={"NS::Foo()"}):
             self.assertFalse(trace.same_function_identity(
-                "SetAll", "SShaderOpenGL::SetAll()", rva="0x15ebc40"))
-            matched, reason = trace._identity_match(
-                "SetAll", "SShaderOpenGL::SetAll()", "0x15ebc40")
-            self.assertFalse(matched)
-            self.assertIn("corpus unavailable", reason)
+                "NS::Foo", "NS::Foo(int)", rva="0x15ebc40"))
+            self.assertTrue(trace.same_function_identity(
+                "NS::Foo", "NS::Foo()", rva="0x15ebc40"))
+        with mock.patch("tools.research.function_names",
+                        return_value={"__ZN2NS3FooEv", "NS::Foo()"}):
+            self.assertFalse(trace.same_function_identity(
+                "NS::Foo(int)", "__ZN2NS3FooEv", rva="0x15ebc40"))
+        with mock.patch("tools.research.function_names",
+                        side_effect=research.ResearchError("corpus unavailable")):
+            with self.assertRaisesRegex(trace.TracePrerequisiteError,
+                                        "required function-identity prerequisite"):
+                trace.same_function_identity(
+                    "SetAll", "SShaderOpenGL::SetAll()", rva="0x15ebc40")
+            with self.assertRaisesRegex(trace.TracePrerequisiteError,
+                                        "corpus unavailable"):
+                trace._identity_match(
+                    "SetAll", "SShaderOpenGL::SetAll()", "0x15ebc40")
+        self.assertEqual(trace.normalized_function_name("__foo"), "_foo")
+        self.assertEqual(trace.normalized_function_name("_foo"), "foo")
+        self.assertFalse(trace.same_function_identity("__foo", "_foo"))
         self.assertTrue(trace._exact_replacement_identity(
             "_replacement", "replacement"))
+        self.assertFalse(trace._exact_replacement_identity(
+            "__replacement", "_replacement"))
         self.assertFalse(trace._exact_replacement_identity(
             "short_name", "namespace::full_replacement"))
 
@@ -271,8 +288,8 @@ class TraceRequestTests(unittest.TestCase):
             self.assertEqual(trace._admit(document, request, Path("/tmp"))["status"],
                              "observed")
         with mock.patch.object(trace, "_corpus_aliases",
-                               side_effect=trace.TraceError("corpus unavailable")):
-            with self.assertRaisesRegex(trace.TraceError, "corpus unavailable"):
+                               side_effect=trace.TracePrerequisiteError("corpus unavailable")):
+            with self.assertRaisesRegex(trace.TracePrerequisiteError, "corpus unavailable"):
                 trace._admit(document, request, Path("/tmp"))
         wrong_request = dict(request, function="InternalSetTextureAndSamplerState(unsigned int)")
         with self.assertRaises(trace.TraceError):
@@ -293,8 +310,8 @@ class TraceRequestTests(unittest.TestCase):
             self.assertEqual(trace._admit(alias_document, alias_request, Path("/tmp"))["status"],
                              "observed")
         with mock.patch.object(trace, "_corpus_aliases",
-                               side_effect=trace.TraceError("corpus unavailable")):
-            with self.assertRaisesRegex(trace.TraceError, "corpus unavailable"):
+                               side_effect=trace.TracePrerequisiteError("corpus unavailable")):
+            with self.assertRaisesRegex(trace.TracePrerequisiteError, "corpus unavailable"):
                 trace._admit(alias_document, alias_request, Path("/tmp"))
 
     def test_current_format_admission_and_selection(self):
@@ -1162,6 +1179,87 @@ class ProducerVerifierTests(unittest.TestCase):
                               function="GfxCreateDepthStencilState", rva="0x15e9d62")
         result = compare_acquisitions(original, wrong_entry, evidence)
         self.assertEqual(result["disposition"], "incomparable", result)
+
+    def _rewrite_observation_function(self, root: Path, symbol: str) -> None:
+        observation_path = root / "native/observation.json"
+        observation = json.loads(observation_path.read_bytes())
+        for invocation in observation["invocations"]:
+            invocation["function"].update(symbol_name=symbol, frame=symbol)
+        data = json.dumps(observation, indent=2, sort_keys=True).encode() + b"\n"
+        observation_path.write_bytes(data)
+        record_path = root / "acquisition.json"
+        record = json.loads(record_path.read_bytes())
+        record["observation_sha256"] = trace.sha256_bytes(data)
+        record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+        request = json.loads((root / "native/request.json").read_bytes())
+        (root.parent.parent / "target.json").write_text(json.dumps({
+            "sha256": request["executable_sha256"],
+            "text_rva": {"start": "0x0", "end": "0x100000000"}}))
+
+    def test_identity_prerequisite_classification_is_operational(self):
+        evidence = self.evidence()
+        produced = produce(self, mode="gl", evidence=evidence)
+        root = Path(produced["acquisition"])
+        self._rewrite_observation_function(root, "_GfxCreateDepthStencilState(int)")
+        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                mock.patch.object(trace, "TARGET", evidence / "target.json"):
+            with mock.patch.object(
+                    trace, "_corpus_aliases",
+                    side_effect=trace.TracePrerequisiteError(
+                        f"{trace.IDENTITY_PREREQUISITE}: corpus unavailable")):
+                report = trace.acquisition_report(root)
+                self.assertEqual(report["scientific"]["status"], "unavailable")
+                self.assertFalse(report["operational"]["ok"])
+                self.assertTrue(any(problem.startswith(trace.IDENTITY_PREREQUISITE)
+                                    for problem in report["operational"]["problems"]))
+                self.assertFalse(any(trace.IDENTITY_PREREQUISITE in problem
+                                     for problem in report["scientific"]["problems"]))
+                with self.assertRaises(trace.TracePrerequisiteError):
+                    trace.admit_acquisition(root)
+            self._rewrite_observation_function(root, "_GfxOther")
+            with mock.patch("tools.research.function_names",
+                            return_value={"_GfxCreateDepthStencilState"}):
+                report = trace.acquisition_report(root)
+                self.assertTrue(report["operational"]["ok"], report)
+                self.assertTrue(report["scientific"]["problems"])
+                with self.assertRaises(trace.TraceError) as caught:
+                    trace.admit_acquisition(root)
+                self.assertNotIsInstance(caught.exception, trace.TracePrerequisiteError)
+
+    def test_comparison_prerequisite_is_operational_and_mismatch_scientific(self):
+        evidence = self.evidence()
+        original = produce(self, mode="gl", evidence=evidence)
+        candidate = produce(self, mode="gl-live", evidence=evidence,
+                            function="_GfxOtherEntry")
+        request = json.loads((Path(original["acquisition"]) / "native/request.json").read_text())
+        (evidence / "target.json").write_text(json.dumps({
+            "sha256": request["executable_sha256"],
+            "text_rva": {"start": "0x0", "end": "0x100000000"}}))
+        patches = (mock.patch.object(trace, "evidence_root", return_value=evidence),
+                   mock.patch.object(trace, "TARGET", evidence / "target.json"),
+                   mock.patch.object(trace.original_process, "_library_uuid",
+                                     return_value=MODULE_UUID))
+        with patches[0], patches[1], patches[2]:
+            with mock.patch("tools.research.function_names",
+                            side_effect=research.ResearchError("corpus unavailable")):
+                with self.assertRaises(trace.TracePrerequisiteError):
+                    fc.compare_retained(original["acquisition"], candidate["acquisition"])
+                out = support.scratch(self, prefix="trace-compare-op-") / "out"
+                with contextlib.redirect_stdout(stream := io.StringIO()):
+                    code = fc.main(["--reference", original["acquisition"],
+                                    "--candidate", candidate["acquisition"],
+                                    "--out", str(out)])
+                self.assertEqual(code, 1)
+                document = json.loads(stream.getvalue())
+                self.assertEqual(document["status"], "unavailable")
+                self.assertFalse(document["operational"]["ok"])
+                self.assertTrue(document["operational"]["problems"][0].startswith(
+                    trace.IDENTITY_PREREQUISITE))
+            with mock.patch("tools.research.function_names",
+                            return_value={"_GfxCreateDepthStencilState"}):
+                result = fc.compare_retained(original["acquisition"],
+                                             candidate["acquisition"])
+                self.assertEqual(result["disposition"], "incomparable", result)
 
     def test_depth_state_semantics_are_compared_from_admitted_states(self):
         evidence, original, candidate = self.pair()
@@ -2050,14 +2148,23 @@ class BlendStateContractTests(unittest.TestCase):
 
     def test_blend_contract_exact_and_divergent(self):
         original = self._state("gl")
-        self.assertEqual(fc.compare_blend_state(
-            original, self._state("gl-live", candidate=True))["disposition"], "exact")
+        exact = fc.compare_blend_state(original, self._state("gl-live", candidate=True))
+        self.assertEqual((exact["disposition"], exact["excluded_offsets"]),
+                         ("exact", ["0x3"]))
         self.assertEqual(fc.compare_blend_state(
             original, self._state("metal-live", candidate=True))["disposition"], "exact")
         divergent = fc.compare_blend_state(
             original, self._state("gl-live", candidate=True,
                                   object_mutation=lambda b: b.__setitem__(0x04, 0x7F)))
-        self.assertEqual(divergent["disposition"], "divergent", divergent)
+        self.assertEqual((divergent["disposition"], divergent["excluded_offsets"]),
+                         ("divergent", ["0x3"]))
+        different = self._state("gl-live", candidate=True)
+        other_descriptor = bytes(range(1, 0x25)).hex()
+        for phase in ("entry", "exit"):
+            different["observation"]["memory"][phase]["description"]["bytes"] = other_descriptor
+        incomparable = fc.compare_blend_state(original, different)
+        self.assertEqual((incomparable["disposition"], incomparable["excluded_offsets"]),
+                         ("incomparable", []))
         padding = self._state("metal-live", candidate=True,
                               object_mutation=lambda b: b.__setitem__(0x03, 0x11))
         self.assertEqual(fc.compare_blend_state(original, padding)["disposition"], "exact")

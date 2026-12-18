@@ -403,8 +403,11 @@ identity or export revision.
 
 Operations are `resolve`, `search_text`, `function`, `decompile`, `callers` and
 `callees`. `resolve` accepts an exact symbol or 0x-prefixed function-entry RVA
-and returns exact matches before partial candidates; partial matches are
-explicitly marked and are not verified identities. For an RVA that is not an
+and returns exact matches before partial candidates; partial matches and
+name-only candidates (where the retained corpus has no signature information for
+an explicitly signed query) are explicitly marked and are not verified
+identities. Exact full signatures take precedence and an explicitly incompatible
+corpus signature or qualifier is never transformed into an exact match. For an RVA that is not an
 exact entry but is a recorded callsite in `call_edges`, `resolve` reports the
 requested address, actual containing entry, function identity and
 `relation: interior-callsite`; it does not guess an owner from the nearest
@@ -468,10 +471,12 @@ indexed retrieval.
 
 `eu4_inspect` summarizes a workload, operation, resource or program from declared
 metadata without reading payload bodies. With no input it enumerates admitted
-evidence; retained native-trace entries include a concise `function_observation`
-summary (`acquisition`, `mode`, `function`, `rva`, `replacement`, `status`,
-`evidence_tier`) read from the declared acquisition/request/observation
-metadata, with normal `--limit`/`--offset` pagination. For example:
+evidence; the research listing is paginated from directory metadata first, then
+selected native-trace entries include a concise `function_observation` summary
+(`acquisition`, `mode`, `function`, `rva`, `replacement`, `status`,
+`evidence_tier`) read from declared acquisition/request/lifecycle metadata
+without reading observation payload documents, with normal `--limit`/`--offset`
+pagination. For example:
 `python3.14 -m tools.evidence --limit 5 --offset 147` shows the retained
 `dsh-trace-dt6mc_u4` blend observation. Raw acquisition, request and
 observation files remain the detailed record; no duplicate trace-summary tool
@@ -862,7 +867,8 @@ and `.build/x86_64` so `eu4-gl-host`, `eu4-metal-host`, `eu4-function-host`,
 `eu4-live-host`, the x86-64 trace/capture/GL-live/Metal-live dylibs and the
 window probe exist. Missing artifacts produce explicit test skips, not passes;
 record which prerequisites were absent and which architecture a failure
-affected. Do not launch a broad test run before the relevant build artifacts
+affected; the two architecture-specific host controls are independent methods,
+with no combined duplicate execution. Do not launch a broad test run before the relevant build artifacts
 exist, and do not hide a test or background job's exit status behind a shell
 wrapper, pipeline or final successful command.
 

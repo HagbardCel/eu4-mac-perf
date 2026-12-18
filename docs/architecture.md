@@ -76,11 +76,16 @@ preserves explicit signatures and trailing qualifiers: an absent signature and
 an explicit empty parameter list are distinct (`Foo` vs `Foo()`), different
 parameter lists or qualifiers never match, and different namespaces/overloads
 are refused. A differing original spelling is reconciled only through aliases
-from the pinned exact-entry retained corpus; a required unavailable corpus
-fails explicitly rather than becoming a successful identity resolution.
-Replacement exports require exact normalized symbol identity. The same
-canonical identity governs admitted comparison and selection of the
-function-specific comparison contract. Prepared association references use the
+from the pinned exact-entry retained corpus, and an explicit corpus alias
+signature must not contradict the queried spelling; a required unavailable or
+identity-mismatched corpus is an operational prerequisite failure rather than a
+successful identity resolution or ordinary scientific mismatch. One Mach-O
+leading underscore is normalized, not all leading underscores. Static research
+also gives exact full-signature matches precedence over potential name-only
+candidates. Replacement exports require exact normalized symbol identity. The
+same canonical identity governs admitted comparison and selection of the
+function-specific comparison contract; effect-exclusion metadata belongs only
+to the comparison contract that applied it. Prepared association references use the
 existing authorized evidence-root conventions. Observations remain bound to the
 artifact and source association actually observed; a later source change does
 not retroactively attach earlier evidence to a new candidate build.

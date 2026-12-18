@@ -17,11 +17,11 @@ interruption, not completion of the mission.
   on `redevelopment`).
 - **Source policy and census:** role separation is anchored at `bd719b90`
   (`B0 = 54,390` maintained LOC including tests). The review-corrected harness
-  PR measures `H = 54,950 LOC` (`ΔH = +560` from `B0`; total census `C = 54,950`
+  PR measures `H = 55,238 LOC` (`ΔH = +848` from `B0`; total census `C = 55,238`
   because it contains harness work only). The previously approved 54,448
   total-equivalent ceiling corresponds to a +58 cumulative harness allowance;
   this PR explicitly requires operator approval of a cumulative harness
-  allowance of at least **+560 LOC** (total-equivalent 54,950), rather than
+  allowance of at least **+848 LOC** (total-equivalent 55,238), rather than
   compressing or deleting independent regression controls. Numerical source
   budgets apply to harness development only; autonomous migration source growth
   is a separate informational account under the role-separated policy in
@@ -52,25 +52,37 @@ accounting, identity, extensibility, inspection and termination requirements.
   migration is the separate informational account `M_t = ΣΔM_i`, with total
   census `C_t = H_t + M_t` reported separately for architectural oversight.
   Migration growth/deletion neither consumes nor creates harness capacity.
-  Historical allowance records are unchanged. This PR measures `ΔH = +560`
-  (`H = 54,950`) and reports the required cumulative harness allowance increase
-  to at least +560 explicitly for operator approval; no increase is
-  self-approved and no tests were compressed to fit.
+  Historical allowance records are unchanged. This PR measures `ΔH = +848`
+  (`H = 55,238`) and reports the required cumulative harness allowance increase
+  to at least +848 explicitly for operator approval; no increase is
+  self-approved and no tests were compressed to fit. Against `bd719b90` the
+  maintained-source diff is +1,014 / −166 (net +848).
 - **Ordinary O → G → M workflow:** standing instructions and active plans make
   O → G → M the default chronological order, permit exploratory M only for a
   recorded concrete scientific/architectural question, and keep the existing
   `_GfxSetShader` work explicitly experimental until G reconstruction and
   authentic differentials exist.
-- **Identity and static resolution:** canonical identity matching preserves
-  explicit signatures and trailing qualifiers, distinguishes absent from
-  explicit-empty parameters (`Foo` vs `Foo()`), refuses distinct overloads and
-  namespaces, reconciles differing original spellings only through exact-entry
-  retained corpus aliases, and reports unavailable corpus dependencies as
-  explicit failures rather than successful resolution. Replacement symbols
-  require exact normalized identity. Comparison admission and contract
-  selection use the same canonical identity. `eu4_research resolve` reports
-  recorded callsite interior containment (`match: interior`, requested and
-  actual entry) without guessing from nearby entries or unreliable extents.
+- **Identity and static resolution:** static `resolve` gives exact
+  full-signature matches precedence, never transforms an explicit signature
+  into a zero-argument or unspecified candidate, refuses explicitly incompatible
+  corpus signatures, and reports corpus records lacking signature information
+  only as potential `match: name-only` correspondence rather than exact
+  identity; `function`/`decompile` do not silently select a name-only overload.
+  Live canonical identity preserves explicit signatures and trailing qualifiers,
+  distinguishes absent from explicit-empty parameters (`Foo` vs `Foo()`),
+  validates corpus aliases against any explicit alias signature, normalizes one
+  Mach-O leading underscore only, reconciles differing original spellings only
+  through exact-entry retained corpus aliases, and requires exact normalized
+  replacement symbols. Required unavailable or mismatched identity-corpus
+  prerequisites propagate as operational errors through `eu4_trace` and
+  `eu4_live_compare` (including DSH goal block/disarm controls), while genuine
+  identity mismatches remain scientific refusals. Comparison admission and
+  contract selection use the same canonical identity. `eu4_research resolve`
+  also reports recorded callsite interior containment (`match: interior`,
+  requested and actual entry) without guessing from nearby entries or
+  unreliable extents. Unit controls cover overload precedence, incompatible
+  qualifiers and signature-less corpus records; the retained corpus was also
+  verified directly (`SShaderOpenGL::SetAll` exact, signed query `name-only`).
 - **Prepared associations and evidence references:** capture preparation and
   trace share the existing `evidence:<path>`/candidate-relative/authorized-root
   resolution and reject external or escaping paths; results include existing
@@ -82,7 +94,9 @@ accounting, identity, extensibility, inspection and termination requirements.
   and one `LIVE_CONTRACTS` table reuse shared provenance, identity, invocation
   and effect comparison helpers. `_GfxCreateBlendState` (`0x15e9d11`) was added
   through the existing engine reconstruction and generic create-state
-  comparator plus exported G/M replacement symbols. Authentic
+  comparator plus exported G/M replacement symbols; only the applied
+  create-state comparison reports its contract exclusions, while early
+  uncompared exits report none. Authentic
   `eu4_trace` acquisitions `dsh-trace-_qhjctvr` (O), `dsh-trace-eyvpfz2i`
   (G, `blend_state`) and `dsh-trace-dt6mc_u4` (M) were compared with the
   dedicated `eu4_live_compare` CLI: O/G, G/M and O/M all report `exact`, with
@@ -92,35 +106,40 @@ accounting, identity, extensibility, inspection and termination requirements.
   exact; old M vertex-buffer acquisition `dsh-trace-ellpnh9l` remains
   historical/incomplete rather than restated as current evidence. These are
   scoped diagnostic live observations, not independent qualification.
-- **Inspection:** `eu4_inspect` (`tools.evidence`) now emits concise
-  `function_observation` summaries for retained trace entries from declared
-  acquisition/request/observation metadata and paginates its research listing
-  consistently. Verified on retained authentic acquisition `dsh-trace-dt6mc_u4`
-  through the existing inventory interface; no second trace-summary API or
+- **Inspection:** `eu4_inspect` (`tools.evidence`) enumerates research
+  directory metadata and applies pagination before enriching only the selected
+  page with concise `function_observation` summaries derived from declared
+  acquisition/request/lifecycle metadata; observation payload documents are not
+  read. Verified on retained authentic acquisition `dsh-trace-dt6mc_u4` through
+  the existing inventory interface; no second trace-summary API, cache or
   duplicate inspection subsystem was added.
-- **Bounded termination:** the existing pre-step guard now refuses a
-  continuation round when fewer than 15 seconds remain, settles pending work
-  through the existing flush/checkpoint path, disarms the goal, cancels through
-  the existing terminal path and records `expired`; the deadline timer and
-  operator cancellation remain unchanged. A focused DSH integration control
-  demonstrates the settled checkpoint and terminal disposition. Dedicated-tool
-  operational failures still block immediately through the goal service.
+- **Bounded termination:** the existing pre-step guard refuses admission of a
+  genuinely new continuation round (`admittedTurn !== turn`) when fewer than 15
+  seconds remain, settles pending work through the existing flush/checkpoint
+  path, disarms the goal, cancels through the existing terminal path and records
+  `expired`; repeated pre-step execution within an already admitted active round
+  is not interrupted, and the deadline timer/operator cancellation remain
+  unchanged. Focused DSH integration controls demonstrate the settled checkpoint,
+  terminal disposition and active-round re-entry. Dedicated-tool operational
+  failures still block immediately through the goal service.
 - **Native execution verification:** x86-64/arm64 build prerequisites are
-  documented and architecture-specific host controls are independently
-  identifiable with explicit exit signals in failures. The intermittent
+  documented and the two architecture-specific host controls are independent
+  discovery methods with explicit exit signals in failures; the redundant
+  combined host discovery method was retired. The intermittent
   x86-64 native-host signal 11 observed in retained
   `eu4-live-host-2026-12-18` diagnostics is a pre-existing
   Rosetta/CoreAnimation host failure whose root cause remains unresolved; it is
   not conclusively established as external, and no retry/suppression or code
   workaround was added. 20 quiet-host runs passed and the current x86-64
   `eu4-live-host` control passed 257 checks with 0 failures.
-- **Verification:** full Python discovery passes **231 independent tests**
-  (all 221 restored baseline methods plus 10 new independent controls) with 4
-  expected Ghidra/JDK skips; the Node plugin suite passes **26 tests**. The
-  focused review controls, authentic blend-state O/G/M comparisons and
-  x86-64 live-host checks also pass. The maintained-source census is
-  **54,950 LOC** (`ΔH = +560` from `B0`); merge requires the explicit operator
-  allowance decision recorded above.
+- **Verification:** full Python discovery passes **234 tests** (220 retained
+  baseline methods plus 14 independent controls; the redundant combined host
+  method was deliberately retired) with 4 expected Ghidra/JDK skips; the Node
+  plugin suite passes **28 tests**. Focused review controls, authentic
+  blend-state O/G/M comparisons, retained depth/vertex comparisons and both
+  architecture live-host controls also pass. The maintained-source census is
+  **55,238 LOC** (`ΔH = +848` from `B0`, gross +1,014/−166); merge requires the
+  explicit operator allowance decision recorded above.
 
 ## Corrective readiness pass and PR #372 review corrections (2026-12-18)
 

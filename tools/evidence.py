@@ -106,38 +106,43 @@ def _verification(path: Path) -> dict:
 
 
 def _trace_summary(directory: Path) -> dict | None:
-    """Concise retained trace metadata from declared acquisition documents."""
+    """Concise retained trace metadata from declared acquisition metadata only."""
     try:
         record = json.loads(admitted_output_file(
             directory / "acquisition.json", directory).read_bytes())
         request = json.loads(admitted_output_file(
             directory / "native/request.json", directory).read_bytes())
-        observation_path = directory / "native/observation.json"
-        observation = (json.loads(admitted_output_file(
-            observation_path, directory).read_bytes())
-            if observation_path.is_file() else {})
+        lifecycle_path = directory / "native/lifecycle.json"
+        lifecycle = (json.loads(admitted_output_file(
+            lifecycle_path, directory).read_bytes())
+            if lifecycle_path.is_file() else {})
     except (EvidenceError, OSError, ValueError):
         return None
     if not (isinstance(record, dict) and record.get("kind") == "native-trace"
-            and isinstance(request, dict) and isinstance(observation, dict)):
+            and isinstance(request, dict) and isinstance(lifecycle, dict)):
         return None
+    mode = record.get("mode", request.get("mode"))
+    tier = {"gl": "authentic-original",
+            "gl-live": "authentic-candidate",
+            "metal-live": "authentic-candidate"}.get(mode)
     return {
         "acquisition": str(directory),
-        "mode": record.get("mode", request.get("mode")),
+        "mode": mode,
         "function": request.get("function"),
         "rva": request.get("rva"),
         "replacement": (request.get("replacement") or {}).get("symbol")
             if isinstance(request.get("replacement"), dict) else None,
-        "status": observation.get("status"),
-        "evidence_tier": observation.get("evidence_tier"),
+        "status": lifecycle.get("observation_status"),
+        "evidence_tier": tier,
     }
 
 
 def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
     """Enumerate declared evidence metadata, bounded and pageable.
 
-    The listing reads declared metadata, including concise retained trace metadata,
-    but no payload bodies. A collection that is absent is reported as
+    The listing reads declared metadata only; retained trace summaries use
+    acquisition/request/lifecycle metadata and never observation payload bodies.
+    A collection that is absent is reported as
     such rather than as an empty verified collection. Import records remain
     declared metadata; their tier and reference members are not independently
     re-verified here.
@@ -192,15 +197,17 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
         except (OSError, ValueError, AttributeError):
             continue
     research = evidence / DIAGNOSTIC_TREE
-    diagnostics = []
-    for entry in (sorted(research.iterdir()) if research.is_dir() else ()):
-        item = {"path": str(entry.relative_to(evidence)),
-                "kind": "directory" if entry.is_dir() else "file"}
-        if entry.is_dir() and (entry / "acquisition.json").is_file():
-            summary = _trace_summary(entry)
+    diagnostics = [
+        {"path": str(entry.relative_to(evidence)),
+         "kind": "directory" if entry.is_dir() else "file"}
+        for entry in (sorted(research.iterdir()) if research.is_dir() else ())]
+    research_page = page(diagnostics, limit, offset)
+    for item in research_page["entries"]:
+        directory = evidence / item["path"]
+        if item["kind"] == "directory" and (directory / "acquisition.json").is_file():
+            summary = _trace_summary(directory)
             if summary is not None:
                 item["function_observation"] = summary
-        diagnostics.append(item)
     collections = {
         name: (evidence / name).is_dir()
         for name in ("workloads", "import", "original", "qualification",
@@ -212,7 +219,7 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
         "workloads": page(workloads, limit, offset),
         "functions": page(functions, limit, offset),
         "rendering": page(rendering, limit, offset),
-        "research": page(diagnostics, limit, offset),
+        "research": research_page,
         "qualification": page(requests),
         "limits": {"payloads_read": False, "trace_metadata_read": True,
                    "listing_limit": limit, "offset": offset},

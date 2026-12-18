@@ -44,6 +44,13 @@ class TraceError(RuntimeError):
     """The live request is invalid or a prerequisite is missing."""
 
 
+class TracePrerequisiteError(TraceError):
+    """A required identity-resolution prerequisite is unavailable or broken."""
+
+
+IDENTITY_PREREQUISITE = "required function-identity prerequisite"
+
+
 def _memory_selector(selector: object, names: set[str]) -> dict:
     """Validate one parsed memory selector and its unique identity."""
     if not isinstance(selector, dict):
@@ -683,6 +690,7 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
     diagnostics: list[str] = []
     execution_outcome = "unavailable"
     settled = False
+    identity_prerequisite = False
     try:
         research = evidence_root() / "research"
         if research.is_symlink() or not research.is_dir():
@@ -823,6 +831,9 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
                 admitted = _admit(observation, request, directory,
                                   selected=selected, verified_artifact=True,
                                   operational=integrity)
+            except TracePrerequisiteError as error:
+                integrity.append(str(error))
+                identity_prerequisite = True
             except (TraceError, KeyError, TypeError, ValueError, AttributeError,
                     IndexError, OSError) as error:
                 scientific.append(str(error) if isinstance(error, TraceError)
@@ -832,6 +843,8 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         result.update(observation=admitted or observation, admitted=admitted,
                       request=request, record=record, path=str(directory))
         status = (admitted or observation or {}).get("status", "missing")
+        if identity_prerequisite:
+            status = "unavailable"
         incomplete = (admitted is not None and
                       admitted.get("admission", {}).get("complete") is not True)
         if incomplete:
@@ -861,7 +874,10 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
 def admit_acquisition(directory: Path | str, *, selected: int | None = None) -> dict:
     """Admit one retained acquisition as a live observation for comparison."""
     report = acquisition_report(directory, selected=selected)
-    problems = report["operational"]["problems"] + report["scientific"]["problems"]
+    operational = report["operational"]["problems"]
+    if any(problem.startswith(IDENTITY_PREREQUISITE) for problem in operational):
+        raise TracePrerequisiteError(", ".join(operational))
+    problems = operational + report["scientific"]["problems"]
     if problems:
         raise TraceError(", ".join(problems))
     if report.get("admitted") is None:
@@ -890,8 +906,10 @@ def _parse(data: bytes, name: str) -> dict:
 
 
 def normalized_function_name(value: object) -> str | None:
-    """Normalize the Mach-O leading underscore once for identity checks."""
-    return value.lstrip("_") if isinstance(value, str) and value else None
+    """Normalize one Mach-O leading underscore for identity checks."""
+    if not isinstance(value, str) or not value:
+        return None
+    return value[1:] if value.startswith("_") else value
 
 
 def observed_function_identity(function: object) -> str | None:
@@ -941,11 +959,14 @@ def _spelling(value: object) -> tuple[str, str, tuple[str, str] | None] | None:
 def _corpus_aliases(rva: str) -> set[str]:
     try:
         from tools import research
-        return research.function_names(int(rva, 16))
-    except (ImportError, OSError, ValueError, TypeError) as error:
-        raise TraceError(f"function identity corpus is unavailable: {error}") from None
-    except RuntimeError as error:
-        raise TraceError(f"function identity alias resolution failed: {error}") from None
+        aliases = research.function_names(int(rva, 16))
+        if not isinstance(aliases, set) or not all(isinstance(name, str) for name in aliases):
+            raise ValueError("corpus alias lookup returned a malformed result")
+        return aliases
+    except Exception as error:
+        raise TracePrerequisiteError(
+            f"{IDENTITY_PREREQUISITE}: function identity alias resolution is unavailable: {error}"
+        ) from None
 
 
 def _identity_match(observed: object, expected: object,
@@ -965,17 +986,21 @@ def _identity_match(observed: object, expected: object,
             return True, None
     if rva is None:
         return False, None
-    try:
-        aliases = _corpus_aliases(rva)
-    except TraceError as error:
-        return False, str(error)
+    aliases = _corpus_aliases(rva)
     forms = [form for alias in aliases if (form := _spelling(alias)) is not None]
     if not forms:
         return False, None
 
     def covered(form: tuple[str, str, tuple[str, str] | None]) -> bool:
-        return any(form[0] == alias[0] or
-                   ("::" not in form[0] and form[0] == alias[1]) for alias in forms)
+        for alias in forms:
+            if not (form[0] == alias[0] or
+                    ("::" not in form[0] and form[0] == alias[1])):
+                continue
+            if (form[2] is not None and alias[2] is not None
+                    and form[2] != alias[2]):
+                continue
+            return True
+        return False
 
     if not (covered(one) and covered(two)):
         return False, None
@@ -1005,9 +1030,9 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
         if not _exact_replacement_identity(observed, expected_frame):
             raise TraceError("the observed frame is not the declared replacement symbol")
     else:
-        matched, reason = _identity_match(observed, expected_frame, request["rva"])
+        matched, _reason = _identity_match(observed, expected_frame, request["rva"])
         if not matched:
-            raise TraceError(reason or "the observed frame is not the declared original function")
+            raise TraceError("the observed frame is not the declared original function")
     try:
         requested_entry = int(request["rva"], 16)
         observed_entry = int(function.get("entry_rva"), 16) \

@@ -1338,6 +1338,72 @@ test('a continuation near expiry settles work and terminates boundedly', async t
     'renderer/last-work.c')
 })
 
+test('required identity prerequisites block the goal for trace and live compare', { timeout: 10_000 }, async t => {
+  const worker = value => () => ({
+    done: Promise.resolve({ exitCode: 1, signal: null }),
+    collected: { stdout: stream(JSON.stringify(value)), stderr: stream('') },
+    waitForExit: () => Promise.resolve(true),
+  })
+  const prerequisite = 'required function-identity prerequisite: corpus unavailable'
+  const traceFailure = { ok: false, status: 'unavailable', acquisition: '/evidence/research/dsh-trace-x',
+    operational: { ok: false, settled: true, problems: [prerequisite] },
+    scientific: { status: 'unavailable', problems: [] } }
+  const traceSession = await enteredSession(t, { live: { capture: captureFixture() },
+    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: worker(traceFailure) })
+  traceSession.h.setInitiator(traceSession.agent)
+  await assert.rejects(traceSession.h.mounted.get('eu4_trace').execute(
+    { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl' },
+    { agent: traceSession.agent, signal: new AbortController().signal }), /operational failure/)
+  await tick(); await tick()
+  assert.deepEqual([traceSession.h.blocked().length,
+    traceSession.h.blocked()[0].reason.code, traceSession.h.disarmed()],
+  [1, 'operational-error', 1])
+  assert.equal((await traceSession.admit(2)).kind, 'reject')
+
+  const compareFailure = { status: 'unavailable', detail: prerequisite,
+    operational: { ok: false, problems: [prerequisite] } }
+  const { h: compareH, agent: compareAgent } = await enteredSession(t, {
+    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: worker(compareFailure) })
+  for (const name of ['a', 'b'])
+    fs.mkdirSync(path.join(compareH.root, 'evidence', 'research', name), { recursive: true })
+  compareH.setInitiator(compareAgent)
+  await assert.rejects(compareH.mounted.get('eu4_live_compare').execute(
+    { reference: 'evidence:a', candidate: 'evidence:b', out: 'out' },
+    { agent: compareAgent, signal: new AbortController().signal }), /operational failure/)
+  await tick(); await tick()
+  assert.deepEqual([compareH.blocked().length,
+    compareH.blocked()[0].reason.code, compareH.disarmed()],
+  [1, 'operational-error', 1])
+
+  const ordinary = { disposition: 'incomparable',
+    findings: ['the acquisitions are not of the same function and entry'],
+    identity: {}, source: {} }
+  const { h: scientificH, agent: scientificAgent } = await enteredSession(t, {
+    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: worker(ordinary) })
+  for (const name of ['a', 'b'])
+    fs.mkdirSync(path.join(scientificH.root, 'evidence', 'research', name), { recursive: true })
+  scientificH.setInitiator(scientificAgent)
+  const result = await scientificH.mounted.get('eu4_live_compare').execute(
+    { reference: 'evidence:a', candidate: 'evidence:b', out: 'out' },
+    { agent: scientificAgent, signal: new AbortController().signal })
+  assert.equal(result.disposition, 'incomparable')
+  assert.deepEqual([scientificH.blocked().length, scientificH.disarmed()], [0, 0])
+})
+
+test('repeated pre-step in an active round is not cut short near expiry', { timeout: 10_000 }, async t => {
+  const { h, agent, admit, end } = await enteredSession(t, { seconds: 17,
+    goal: { id: 'goal-1', revision: 1 } })
+  end(1)
+  h.finishWriters()
+  assert.equal((await admit(2)).kind, 'enter')
+  await new Promise(resolve => setTimeout(resolve, 2_500))
+  assert.equal((await admit(2)).kind, 'enter')
+  assert.equal(fs.existsSync(h.stopPath), false)
+  assert.equal(h.disarmed(), 0)
+  assert.equal(h.launch().disposition, 'open')
+  end(2)
+})
+
 test('expiry with failed settlement still attempts native persistence', async t => {
   const { h, agent, admit, end } = await enteredSession(t, { seconds: 0.05, failSettlement: true })
   write(h.workspace, 'renderer/expired.c', 'int expired;'); h.runtime.spawn({}); end(1)

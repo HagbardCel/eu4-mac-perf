@@ -454,8 +454,8 @@ export function createSession(ctx, config, scientific = []) {
         flushFailure(error); return { kind: 'reject' }
       }
       if (closed()) return { kind: 'reject' }
-      if (owner && turn > 1 && !wrapupStep(agent, turn, messages)
-          && remainingMs() < 15_000) {
+      if (owner && turn > 1 && admittedTurn !== turn
+          && !wrapupStep(agent, turn, messages) && remainingMs() < 15_000) {
         try { await stop(true, 'expired') } catch (error) { ctx.logger.error(error) }
         return { kind: 'reject' }
       }

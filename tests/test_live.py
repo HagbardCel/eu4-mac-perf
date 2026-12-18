@@ -83,15 +83,6 @@ class LiveMetalTests(unittest.TestCase):
             self.skipTest(f"{architecture} live host is not built: {host}")
         self._assert_host_passes([str(host)], architecture)
 
-    def test_host_controls(self):
-        hosts = [(arch, support.build(arch) / "eu4-live-host")
-                 for arch in ("arm64", "x86_64")]
-        if not any(host.is_file() for _arch, host in hosts):
-            self.skipTest(f"live host is not built: {hosts[0][1]}")
-        for architecture, host in hosts:
-            if host.is_file():
-                self._assert_host_passes([str(host)], architecture)
-
     def test_host_controls_arm64(self):
         self._host_controls("arm64")
 

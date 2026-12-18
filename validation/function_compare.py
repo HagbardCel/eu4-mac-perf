@@ -575,7 +575,7 @@ def native_depth_state(observation: dict, request: dict) -> dict:
 
 
 def _disposition(findings: list[str], kind: str,
-                 excluded: tuple[int, ...] = DEPTH_STATE_UNWRITTEN) -> dict:
+                 excluded: tuple[int, ...] = ()) -> dict:
     return {"disposition": kind, "findings": findings,
             "excluded_offsets": [hex(offset) for offset in excluded]}
 
@@ -691,11 +691,8 @@ def _admitted_provenance(normalized: dict, mode: str | None) -> bool:
 
 def _request_matches(request: dict, function: str, entry: str) -> bool:
     from tools import trace
-    try:
-        return request.get("rva") == entry and trace.same_function_identity(
-            request.get("function"), function, rva=entry)
-    except trace.TraceError:
-        return False
+    return request.get("rva") == entry and trace.same_function_identity(
+        request.get("function"), function, rva=entry)
 
 
 def _normalized_live_pair(reference: dict, candidate: dict, function: str, entry: str,
@@ -874,6 +871,8 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     def admitted(directory: Path | str) -> dict:
         try:
             return trace.admit_acquisition(directory)
+        except trace.TracePrerequisiteError:
+            raise
         except trace.TraceError as error:
             return {"refused": str(error)}
 
@@ -884,19 +883,14 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
                                  f"{document['refused']}"], "incomplete", ())
     first_request, second_request = first["request"], second["request"]
     first_rva = first_request.get("rva")
-    try:
-        same_identity = (first_rva == second_request.get("rva") and
-                         trace.same_function_identity(
-                             first_request.get("function"),
-                             second_request.get("function"), rva=first_rva))
-    except trace.TraceError as error:
-        same_identity = None
-        identity_problem = str(error)
-    else:
-        identity_problem = "the acquisitions are not of the same function and entry"
+    same_identity = (first_rva == second_request.get("rva") and
+                     trace.same_function_identity(
+                         first_request.get("function"),
+                         second_request.get("function"), rva=first_rva))
     if not same_identity:
-        result = _disposition([identity_problem], "incomplete" if same_identity is None
-                              else "incomparable", ())
+        result = _disposition(
+            ["the acquisitions are not of the same function and entry"],
+            "incomparable", ())
     else:
         result = None
         for function, entry, compare in LIVE_CONTRACTS:
@@ -936,12 +930,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path,
                         help="fresh result directory")
     arguments = parser.parse_args(argv)
+    from tools import trace
     try:
         destination = admit_output(arguments.out)
         destination.mkdir(parents=True, exist_ok=True)
         result = compare_retained(arguments.reference, arguments.candidate)
         result = {**result, "diagnostic": True, "source": result.get("identity", {}).get(
             "comparator_source") or artifacts.source(str(REPO_ROOT))}
+    except trace.TracePrerequisiteError as error:
+        print(json.dumps({
+            "status": "unavailable", "detail": str(error),
+            "operational": {"ok": False, "problems": [str(error)]}},
+            indent=2, sort_keys=True))
+        return 1
     except (EvidenceError, ValueError, ObservationError) as error:
         print(json.dumps({"disposition": "error", "findings": [str(error)]},
                          indent=2, sort_keys=True))

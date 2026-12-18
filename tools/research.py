@@ -198,28 +198,12 @@ def _resolve_row(row: sqlite3.Row) -> dict:
     }
 
 
-def _name_variants(value: str) -> tuple[str, ...]:
-    variants = [value]
-    if "(" in value:
-        base = value.split("(", 1)[0].strip()
-        if base:
-            variants += [base, base + "()"]
-    return tuple(dict.fromkeys(variants))
-
-
-def _name_condition(value: str) -> tuple[str, tuple[str, ...]]:
-    variants = _name_variants(value)
-    condition = " OR ".join("f.name_mangled = ? OR f.name_demangled = ?"
-                            for _ in variants)
-    return condition, tuple(item for variant in variants for item in (variant, variant))
-
-
 def _exact_rows(connection: sqlite3.Connection, kind: str, value: str,
                 limit: int, offset: int = 0) -> list[sqlite3.Row]:
     if kind == "rva":
         condition, params = "f.entry_rva = ?", (f"0x{int(value, 16):016x}",)
     else:
-        condition, params = _name_condition(value)
+        condition, params = "f.name_mangled = ? OR f.name_demangled = ?", (value, value)
     return list(connection.execute(
         f"SELECT {_COLUMNS} FROM functions f WHERE {condition} "
         "ORDER BY f.entry_rva_int, f.entry_rva LIMIT ? OFFSET ?",
@@ -227,19 +211,38 @@ def _exact_rows(connection: sqlite3.Connection, kind: str, value: str,
 
 
 def _exact_count(connection: sqlite3.Connection, value: str) -> int:
-    if "(" in value:
-        condition, params = _name_condition(value)
-        return connection.execute(
-            f"SELECT count(*) FROM functions f WHERE {condition}", params).fetchone()[0]
     return connection.execute(
         "SELECT count(*) FROM functions WHERE name_mangled = ? OR name_demangled = ?",
         (value, value)).fetchone()[0]
+
+
+def _incomplete_name_rows(connection: sqlite3.Connection, value: str) -> list[sqlite3.Row]:
+    """Name-only candidates when the query has a signature the corpus lacks.
+
+    Only exact base-name records with no signature text in either retained alias
+    qualify; an explicit incompatible corpus signature is never a potential match.
+    """
+    if "(" not in value:
+        return []
+    base = value.split("(", 1)[0].strip()
+    if not base:
+        return []
+    rows = list(connection.execute(
+        f"SELECT {_COLUMNS} FROM functions f WHERE f.name_mangled = ? OR f.name_demangled = ? "
+        "ORDER BY f.entry_rva_int, f.entry_rva", (base, base)))
+    return [row for row in rows
+            if all(not isinstance(row[key], str) or "(" not in row[key]
+                   for key in ("name_mangled", "name_demangled"))]
 
 
 def _one(connection: sqlite3.Connection, kind: str,
          value: str) -> tuple[sqlite3.Row | None, str, int]:
     rows = _exact_rows(connection, kind, value, 2)
     if not rows:
+        if kind == "name":
+            potential = _incomplete_name_rows(connection, value)
+            if potential:
+                return None, "ambiguous", len(potential)
         return None, "absent", 0
     if len(rows) == 1:
         return rows[0], "present", 1
@@ -273,6 +276,21 @@ def _resolve(connection: sqlite3.Connection, document: dict, kind: str,
                                 "matches": [_resolve_row(r) for r in page]})
         _set_page(document, offset, limit, len(page), offset + len(page) < total, total)
         return document
+    if kind == "name":
+        potential = _incomplete_name_rows(connection, value)
+        if potential:
+            total = len(potential)
+            if offset > total:
+                return _status(document, "invalid", "offset exceeds result size")
+            page = potential[offset:offset + limit]
+            document.update(
+                status="ambiguous",
+                detail=("the retained corpus has no signature information for this name; "
+                        "matches are potential name-only correspondence, not verified exact identities"),
+                result={"match": "name-only",
+                        "matches": [_resolve_row(r) for r in page]})
+            _set_page(document, offset, limit, len(page), offset + len(page) < total, total)
+            return document
     if kind == "rva" and offset == 0:
         rows = list(connection.execute(
             f"SELECT DISTINCT {_COLUMNS} FROM call_edges e JOIN functions f "

@@ -56,6 +56,13 @@ FUNCTIONS = [
     _function("0x9000", "_LongToken"),
     _function("0x5000", "_Failed", "Failed::Decompile()", status="failed"),
     _function("0x6000", "_Thunk", kind="thunk", status=None),
+    _function("0x7000", "_OverloadInt", "Overload::Foo(int)"),
+    _function("0x7100", "_OverloadEmpty", "Overload::Foo()"),
+    _function("0x7200", "_OnlyEmpty", "OnlyEmpty::Foo()"),
+    _function("0x7300", "_IncompleteCall", "Incomplete::Call"),
+    _function("0x7400", "_QualifiedConst", "Qualified::Run() const"),
+    _function("0x7500", "_QualifiedPlain", "Qualified::Run()"),
+    _function("0x7600", "SetAll", "SShaderOpenGL::SetAll"),
 ]
 BODIES = {
     "0x1000": "void Exact::Name() {\n  _glBindTexture(0xde1, 0);\n}\n",
@@ -222,12 +229,38 @@ class ResearchRetrievalTests(unittest.TestCase):
             ("interior", "0x2101", "0x2100", "interior-callsite", "0x2100"))
         self.assertEqual(self._q("resolve", "0x1005")["status"], "absent")
         self.assertEqual(self._q("resolve", "0x2101", offset=1)["status"], "absent")
-        for target, status, rvas in (
-                ("Exact::Name(int)", "present", ["0x1000"]),
-                ("Shared::Name(int)", "ambiguous", ["0x1200", "0x1300"])):
+        for target in ("Exact::Name(int)", "Shared::Name(int)"):
             with self.subTest(target=target):
                 document = self._q("resolve", target)
-                self.assertEqual((document["status"], self._rvas(document)), (status, rvas))
+                self.assertEqual((document["status"], document["result"]["match"],
+                                  self._rvas(document)), ("absent", "none", []))
+
+    def test_overload_precedence_incomplete_names_and_qualifiers(self):
+        for target, status, match, rvas in (
+                ("Overload::Foo(int)", "present", "exact", ["0x7000"]),
+                ("Overload::Foo()", "present", "exact", ["0x7100"]),
+                ("OnlyEmpty::Foo(int)", "absent", "none", []),
+                ("Incomplete::Call", "present", "exact", ["0x7300"]),
+                ("Incomplete::Call(int)", "ambiguous", "name-only", ["0x7300"]),
+                ("Qualified::Run() const", "present", "exact", ["0x7400"]),
+                ("Qualified::Run()", "present", "exact", ["0x7500"]),
+                ("Qualified::Run() volatile", "absent", "none", []),
+                ("SetAll", "present", "exact", ["0x7600"]),
+                ("SShaderOpenGL::SetAll", "present", "exact", ["0x7600"]),
+                ("SShaderOpenGL::SetAll(int)", "ambiguous", "name-only", ["0x7600"])):
+            with self.subTest(target=target):
+                document = self._q("resolve", target)
+                self.assertEqual((document["status"], document["result"]["match"],
+                                  self._rvas(document)), (status, match, rvas))
+        name_only = self._q("resolve", "Incomplete::Call(int)")
+        self.assertIn("not verified exact identities", name_only["detail"])
+        potential = self._q("function", "Incomplete::Call(int)")
+        self.assertEqual((potential["status"], potential["result"]), ("ambiguous", None))
+        despite = self._q("decompile", "OnlyEmpty::Foo(int)")
+        self.assertEqual((despite["status"], despite["result"]), ("absent", None))
+        selected = self._q("resolve", "Overload::Foo(int)")
+        self.assertEqual([row["name_demangled"] for row in selected["result"]["matches"]],
+                         ["Overload::Foo(int)"])
 
     def test_call_edges_preserve_callsites_and_resolution(self):
         callers = self._q("callers", "Target::Run()")

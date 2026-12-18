@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+from pathlib import Path
 import shutil
 import unittest
 from unittest import mock
@@ -78,19 +79,42 @@ class InventoryTests(unittest.TestCase):
         root = support.scratch(self, prefix="evidence-trace-")
         directory = root / "research/dsh-trace-demo"
         (directory / "native").mkdir(parents=True)
-        write(directory / "acquisition.json", {"kind": "native-trace", "mode": "gl"})
+        write(directory / "acquisition.json", {"kind": "native-trace", "mode": "gl-live"})
         write(directory / "native/request.json", {
             "function": "_GfxSetViewPort", "rva": "0x15ea4f8",
             "replacement": {"symbol": "eu4_gl_live_set_viewport"}})
-        write(directory / "native/observation.json", {
-            "status": "observed", "evidence_tier": "authentic-candidate"})
+        write(directory / "native/lifecycle.json", {"observation_status": "observed"})
         with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
             entry = evidence.inventory()["research"]["entries"][0]
         self.assertEqual(entry["function_observation"], {
-            "acquisition": str(directory.resolve()), "mode": "gl",
+            "acquisition": str(directory.resolve()), "mode": "gl-live",
             "function": "_GfxSetViewPort", "rva": "0x15ea4f8",
             "replacement": "eu4_gl_live_set_viewport", "status": "observed",
             "evidence_tier": "authentic-candidate"})
+
+    def test_inventory_paginates_before_trace_metadata(self):
+        root = support.scratch(self, prefix="evidence-paged-traces-")
+        for name in ("a-trace", "b-trace"):
+            directory = root / f"research/{name}"
+            (directory / "native").mkdir(parents=True)
+            write(directory / "acquisition.json", {"kind": "native-trace", "mode": "gl"})
+            write(directory / "native/request.json", {
+                "function": "_GfxCreateDepthStencilState", "rva": "0x15e9d61"})
+            write(directory / "native/lifecycle.json", {"observation_status": "captured"})
+            write(directory / "native/observation.json", {"status": "captured"})
+        reads, real = [], evidence.admitted_output_file
+        def spy(path, directory):
+            reads.append(Path(path))
+            return real(path, directory)
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}), \
+                mock.patch.object(evidence, "admitted_output_file", side_effect=spy):
+            result = evidence.inventory(limit=1, offset=0)
+        entries = result["research"]["entries"]
+        self.assertEqual([entry["path"] for entry in entries], ["research/a-trace"])
+        self.assertIn("function_observation", entries[0])
+        self.assertTrue(reads)
+        self.assertFalse(any(path.name == "observation.json" for path in reads))
+        self.assertFalse(any(path.parent.parent.name == "b-trace" for path in reads))
 
     def test_inventory_shapes_and_pages(self):
         empty = support.scratch(self, prefix="empty-evidence-")

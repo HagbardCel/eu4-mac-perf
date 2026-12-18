@@ -427,12 +427,14 @@ query-artifact store. Static evidence remains distinct from native behavioral
 evidence.
 
 `eu4_inspect` (also `python3.14 -m tools.evidence`) enumerates retained evidence
-metadata without reading payload bodies and pages with `limit`/`offset`. Native
-trace entries carry a concise `function_observation` summary from their declared
-acquisition/request/observation metadata (identity, mode, status, tier and
-replacement), while the raw retained acquisition remains the detailed record.
-The inventory also pages its retained research listing consistently with the
-other collections.
+metadata without reading payload bodies and pages with `limit`/`offset`. The
+research listing is paginated from directory metadata before enrichment, and
+only selected entries read declared acquisition/request/lifecycle metadata for a
+concise `function_observation` summary (identity, mode, status, tier and
+replacement); observation payload documents are not read. The raw retained
+acquisition remains the detailed record. Static `resolve` reports an explicit
+signature mismatch as absent, gives exact full-signature matches precedence, and
+labels signature-less corpus candidates `match: name-only` rather than exact.
 
 ## Raw acquisition artifacts
 
