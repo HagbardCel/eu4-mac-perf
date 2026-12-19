@@ -2,14 +2,30 @@
 
 ## Migration orientation
 
-- **Integrated renderer in this worktree** (`redevelopment`, checked at `66824714`).
-  Exclusive Metal capture `dsh-metal-jd4nko98` continued through the retained
-  primitive setter ([`docs/knowledge/gfx/buffers/_GfxSetPrimitiveType.md`](knowledge/gfx/buffers/_GfxSetPrimitiveType.md))
-  to the shader guard at `0x15ebbb0` ([`docs/knowledge/gfx/shaders/_GfxSetShader.md`](knowledge/gfx/shaders/_GfxSetShader.md)).
-  `renderer/live/eu4_gl_live.cpp` and `validation/function_compare.py` (`LIVE_CONTRACTS`)
-  currently cover depth-stencil creation, blend-state creation and vertex binding
-  ([`docs/knowledge/gfx/buffers/_GfxSetVertexBuffers.md`](knowledge/gfx/buffers/_GfxSetVertexBuffers.md)).
-  Continuation through the primitive setter adds no new equivalence claim.
+- **Current candidate worktree** (checked at `af6a93e`; dirty candidate edits, no commit).
+  `renderer/live/eu4_gl_live.cpp` and `validation/function_compare.py`
+  (`LIVE_CONTRACTS`) cover depth-stencil creation, blend-state creation, vertex
+  binding and `_GfxSetShader`. The shader setter is wired in both live adapters:
+  `eu4_gl_live_set_shader` (`EU4_GL_LIVE_SITE=shader`, direct GL calls) and
+  `eu4_metal_live_set_shader` (shared CPU transition/dirty bytes; Metal per-draw
+  ownership, no persistent GL attribute state).
+- **Current shader-selection evidence (2026-12-19).** Invocation 1 of `_GfxSetShader`
+  (caller return RVA `0xedfc9b`) was acquired as O `dsh-trace-t2s3cpog` (`gl`, clean
+  worktree), G `dsh-trace-7fy49ahc` (`gl-live`, artifact SHA-256
+  `0a546a140aebac89910e6e0c17f6e40702f95c7fcb034753edee7427d7b2631f`, dirty candidate)
+  and M `dsh-trace-kkl7nhpd` (`metal-live`, artifact SHA-256
+  `d58f7ba3ba7d9bb550f8b7fb6c693858f8088ee886c198c302c17cb9709f09c7`, dirty candidate).
+  O/G, G/M and O/M comparisons are `exact`; O/M and G/M report the already-open
+  diagnostic `input_differences: {"master+0xa8": [4, 1]}` (anisotropy capability
+  baseline). The contract covers the observed null-to-new master shader store, both
+  dirty bytes (`+0x128`, `+0x170`), header preservation and absence of unexpected
+  master changes. Exclusive Metal capture `dsh-metal-78hp_pzm` continued past the
+  shader replacement with active context (`ops_executed: 1`) to the next guard
+  `_GfxSetTextures` (`0x15ecbf2`, caller `0xedfcc5`). Old-shader non-null transitions,
+  the GL effect calls themselves, draw-time program use, rendering and independent
+  qualification remain open. Both `eu4-live-host` architectures pass
+  (`253`/`257` checks); focused trace contract tests pass. Earlier capture
+  `dsh-metal-jd4nko98` had stopped at the `_GfxSetShader` guard.
 - **Archived notes from earlier unmerged sessions (`5ef6735d` — NOT in this worktree).**
   None of the `5ef6735d` code exists in this isolated snapshot and there are no
   hidden branches or patches. Its recovered ABI/design notes and diagnostic

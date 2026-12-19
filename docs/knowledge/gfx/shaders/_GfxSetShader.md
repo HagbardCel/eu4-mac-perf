@@ -44,47 +44,59 @@ Indirect call instructions in the body: 1. An indirect site is not a resolved ca
 
 ## Live migration status (2026-12-19)
 
-The [integrated renderer](../../../status.md#migration-orientation) stops at
-this guard. In the separate `472d4759` candidate, the invocation-1 O/G, G/M
-and direct O/M comparisons agreed on the observed null-to-new CPU effects.
-They leave old-shader cleanup, subsequent draw behavior and independent
-qualification open. The master anisotropy value already differed at entry.
-See the [corresponding observations](../init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19)
-before interpreting a later texture-binding difference.
+### Current worktree implementation (candidate edits at `af6a93e`, dirty)
 
-## Phase 7 candidate evidence (2026-12-19)
+- The shared CPU owner `renderer/engine/gfx_set_shader.{hpp,cpp}` implements the
+  full statically recovered transition semantics: null and equal-pointer no-ops,
+  reverse old-attribute disable callback, `SetAll` callback, the store at
+  `master + 0x70`, and dirty bytes `master + 0x128` / `master + 0x170`.
+- The reconstructed OpenGL adapter `eu4_gl_live_set_shader`
+  (`EU4_GL_LIVE_SITE=shader`) adds range guards and issues direct GL calls
+  (`glDisableVertexAttribArray`, `glUseProgram`, `glUniform1i`) in the verified
+  order. The Metal adapter `eu4_metal_live_set_shader` uses the same CPU owner
+  with no GL callbacks and keeps exclusive-Metal active-master/adapter checks.
+- `validation/function_compare.py` registers `compare_set_shader` for
+  `0x15ebbb0`. It normalizes the observed current-shader pointer role, both dirty
+  bytes, shader-header preservation and master/input preservation. Shader-header
+  stage flags are inputs that legitimately differ between GL and Metal paths
+  (O/G `(2, 3)` versus M `(1, 1)`), so each run's preservation is required rather
+  than cross-configuration equality.
+- Loading-screen invocation 1 at HEAD `af6a93e` (caller return RVA `0xedfc9b`):
+  O `dsh-trace-t2s3cpog` (`gl`, artifact clean worktree),
+  G `dsh-trace-7fy49ahc` (`gl-live`, artifact SHA-256
+  `0a546a140aebac89910e6e0c17f6e40702f95c7fcb034753edee7427d7b2631f`, dirty
+  worktree) and M `dsh-trace-kkl7nhpd` (`metal-live`, artifact SHA-256
+  `d58f7ba3ba7d9bb550f8b7fb6c693858f8088ee886c198c302c17cb9709f09c7`, dirty
+  worktree). `eu4_live_compare` reports `exact` for O/G, G/M and O/M; O/M and
+  G/M carry the diagnostic `input_differences: {"master+0xa8": [4, 1]}` (the
+  open anisotropy baseline difference, not a shader transition difference).
+- Exclusive Metal capture `dsh-metal-78hp_pzm` continued past this replacement
+  with an active context (`ops_executed: 1`) and stopped at the next guard
+  `_GfxSetTextures` (`0x15ecbf2`, caller `0xedfcc5`).
+- Both `eu4-live-host` architectures passed (`253` arm64 / `257` x86_64 checks,
+  including the updated `26` replacement / `35` guard site-table counts).
+
+Open: old-shader attribute disable and non-null transitions, null/equal
+transition observations beyond invocation 1, whether the trace observer records
+the G direct GL calls equivalently, draw-time program use, rendering and
+independent qualification.
+
+### Archived Phase 7 candidate evidence (2026-12-19)
 
 The following observations apply to the unmerged Phase 7 candidate retained at
-`5ef6735d`. The admitted acquisitions identify the observed artifacts.
-Source-to-binary associations were unverified and several acquisitions used a
-dirty worktree. The current integrated frontier is recorded in
-[status](../../../status.md#migration-orientation).
-
-The earlier unmerged candidate (not present in this worktree) replaced this function in both live libraries:
-`eu4_gl_live_set_shader` (`gl-live`, site `shader`) and
-`eu4_metal_live_set_shader` (`metal-live`, prepared association
-`e3b-consolidated-association`). The Metal settings walk now reports
-anisotropy capability `16` (within `MTLSamplerDescriptor.maxAnisotropy`), so
-the configured limit clamps to the same `4` in O, G and M. See the
-[settings notes](../init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19).
-
-Loading-screen invocation-1 observations at HEAD `0309cb67`: O
-`dsh-trace-byevv23y` (`gl`), G `dsh-trace-d99itss7` (`gl-live`, artifact
-SHA-256 `3dc0c779299aa9eb6605f18d0bb8b5178a37cb646689551d29d2057cd575586c`),
-M `dsh-trace-ap2qvy07` (`metal-live`, artifact SHA-256
-`6eddd0cd1f77d64be5b06441cec32015c7ee816562aa80c5caeecd726338dbcc`).
-`eu4_live_compare` reports `exact` for O/G, G/M and O/M with no
-`input_differences`. The comparisons cover the observed null-to-new-shader
-master store, both dirty bytes, shader-header stages/count preservation and
-the absence of unexpected master changes. The G/M reacquisitions followed a
-test-only edit in `tests/test_trace.py` (worktree dirty, artifact hashes match
-the clean build). Exclusive Metal capture `dsh-metal-vc7d00k3` continued past
-this replacement together with `_GfxSetTextures` and stopped at the next
-observed engine boundary `_GfxDraw` (`0x15ea789`, expected unsupported boundary)
-with an active Metal context.
-
-The old-shader attribute-disable walk, non-null transitions, draw-time
-program use, rendering and independent qualification remain open.
+`5ef6735d` (not present in this worktree). In that candidate the Metal settings
+walk reported anisotropy capability `16` (within `MTLSamplerDescriptor.maxAnisotropy`),
+so the configured limit clamped to the same `4` in O, G and M. Loading-screen
+invocation-1 observations at HEAD `0309cb67` were O `dsh-trace-byevv23y` (`gl`),
+G `dsh-trace-d99itss7` (`gl-live`, artifact SHA-256
+`3dc0c779299aa9eb6605f18d0bb8b5178a37cb646689551d29d2057cd575586c`) and M
+`dsh-trace-ap2qvy07` (`metal-live`, artifact SHA-256
+`6eddd0cd1f77d64be5b06441cec32015c7ee816562aa80c5caeecd726338dbcc`). Those
+comparisons were reported `exact` without `input_differences`, and that
+candidate's capture `dsh-metal-vc7d00k3` continued past this replacement and
+`_GfxSetTextures` to `_GfxDraw`. The old-shader attribute-disable walk,
+non-null transitions, draw-time program use, rendering and independent
+qualification remained open there as well.
 
 ## Installation and callsite facts
 

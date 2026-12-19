@@ -679,6 +679,94 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
     }
 
 
+SET_SHADER_FUNCTION = "_GfxSetShader"
+SET_SHADER_MASTER_SIZE = 0x110
+SET_SHADER_HEADER_SIZE = 0x78
+SET_SHADER_CURRENT_OFFSET = 0x70
+# Region-relative fields the shader setter may change: the current-shader
+# pointer and the two dirty bytes. The rest must be preserved.
+SET_SHADER_CHANGED = ((0x00, 8), (0xB8, 1), (0x100, 1))
+SHADER_COMPARE = ("entry_pointer_role", "exit_pointer_role", "new_shader_nonzero",
+                  "dirty_128_entry", "dirty_170_entry",
+                  "dirty_128_exit", "dirty_170_exit")
+
+
+def _shader_pointer_role(pointer: int, entry_pointer: int, new_pointer: int,
+                         *, at_entry: bool) -> str:
+    if pointer == 0:
+        return "null"
+    if pointer == new_pointer:
+        return "new"
+    if not at_entry and pointer == entry_pointer:
+        return "entry"
+    return "other"
+
+
+def native_set_shader(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxSetShader` observation.
+
+    The contract observes the original CPU transition: the current-shader
+    pointer at `master + 0x70`, the two dirty bytes at `+0x128` / `+0x170`,
+    input preservation and the absence of unexpected master changes. GL calls
+    are not captured by this observation and remain a separate continuation
+    boundary.
+    """
+    image_base, return_address, entry, _final = _admitted_invocation(observation)
+    for name in ("rdi", "rsi"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    (handle_address, handle), (handle_exit_address, handle_exit) = (
+        _native_region(observation, "entry", "handle", 8),
+        _native_region(observation, "exit", "handle", 8))
+    (master_address, master_entry), (master_exit_address, master_exit) = (
+        _native_region(observation, "entry", "master", SET_SHADER_MASTER_SIZE),
+        _native_region(observation, "exit", "master", SET_SHADER_MASTER_SIZE))
+    (header_address, header_entry), (header_exit_address, header_exit) = (
+        _native_region(observation, "entry", "shader_header", SET_SHADER_HEADER_SIZE),
+        _native_region(observation, "exit", "shader_header", SET_SHADER_HEADER_SIZE))
+    if handle_address != entry["rdi"] or _setter_u64(handle, 0) != handle_address:
+        raise ObservationError("the handle is not the RDI master self-pointer")
+    if master_address != handle_address + SET_SHADER_CURRENT_OFFSET or \
+            master_exit_address != master_address:
+        raise ObservationError("the master region identity is not the handle's current-shader slot")
+    if header_address != entry["rsi"] or header_exit_address != header_address:
+        raise ObservationError("the shader header identity is not the RSI argument")
+    allowed = {offset for start, size in SET_SHADER_CHANGED
+               for offset in range(start, start + size)}
+    unexpected = [offset for offset, (before, after)
+                  in enumerate(zip(master_entry, master_exit))
+                  if before != after and offset not in allowed]
+    entry_pointer = _setter_u64(master_entry, 0x00)
+    new_pointer = entry["rsi"]
+    exit_pointer = _setter_u64(master_exit, 0x00)
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "new_shader_nonzero": new_pointer != 0,
+        "entry_pointer_role": _shader_pointer_role(
+            entry_pointer, entry_pointer, new_pointer, at_entry=True),
+        "exit_pointer_role": _shader_pointer_role(
+            exit_pointer, entry_pointer, new_pointer, at_entry=False),
+        "header_stages": (_setter_u32(header_entry, 0x04),
+                          _setter_u32(header_entry, 0x08)),
+        "header_attribute_count": _setter_u32(header_entry, 0x18),
+        "dirty_128_entry": master_entry[0xB8],
+        "dirty_170_entry": master_entry[0x100],
+        "dirty_128_exit": master_exit[0xB8],
+        "dirty_170_exit": master_exit[0x100],
+        "master_preserved": not unexpected,
+        "shader_header_preserved": header_entry == header_exit,
+        "inputs_preserved": (handle == handle_exit and
+                             handle_exit_address == handle_address and
+                             header_entry == header_exit and
+                             header_exit_address == header_address),
+        "unexpected_changes": unexpected,
+    }
+
+
 def _admitted_provenance(normalized: dict, mode: str | None) -> bool:
     if mode == "gl":
         return (normalized["tier"] == "authentic-original"
@@ -809,6 +897,28 @@ def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
     return _disposition(findings, "exact" if not findings else "divergent", ())
 
 
+def compare_set_shader(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped shader-selection contract of two admitted acquisitions."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, SET_SHADER_FUNCTION, SET_SHADER_ENTRY, native_set_shader)
+    if problem:
+        return problem
+    original, replacement = pair
+    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+                for field in SHADER_COMPARE if original[field] != replacement[field]]
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if not state["new_shader_nonzero"]:
+            findings.append(f"the {label} observation supplied no replacement shader")
+        if not state["master_preserved"]:
+            findings.append(f"the {label} changed unexpected master offsets "
+                            f"{[hex(o) for o in state['unexpected_changes']]}")
+        if not state["shader_header_preserved"]:
+            findings.append(f"the {label} modified the supplied shader header")
+        if not state["inputs_preserved"]:
+            findings.append(f"the {label} modified the supplied handle or header identity")
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
 BLEND_STATE_FUNCTION = "_GfxCreateBlendState"
 BLEND_STATE_ENTRY = "0x15e9d11"
 BLEND_STATE_SIZE = 0x48
@@ -884,6 +994,7 @@ def compare_blend_state(reference: dict, candidate: dict) -> dict:
 
 LIVE_CONTRACTS = {
     SETTER_ENTRY: compare_set_vertex_buffers,
+    SET_SHADER_ENTRY: compare_set_shader,
     DEPTH_STATE_ENTRY: compare_depth_state,
     BLEND_STATE_ENTRY: compare_blend_state,
 }

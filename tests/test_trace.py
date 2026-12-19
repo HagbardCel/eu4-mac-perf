@@ -2387,6 +2387,113 @@ class NativeObserverTests(unittest.TestCase):
         self.assertTrue(any("frontmost" in item for item in operational))
 
 
+class SetShaderContractTests(unittest.TestCase):
+    """Scoped `_GfxSetShader` CPU transition and preservation contract."""
+
+    HANDLE = 0x1000
+    SHADER = 0x2000
+
+    @classmethod
+    def _state(cls, mode: str, *, candidate: bool, entry_shader: int = 0,
+               exit_shader: int = SHADER, dirty_entry: int = 0,
+               dirty_exit: int = 1, mutate=None) -> dict:
+        def master(exit_phase: bool) -> dict:
+            data = bytearray(b"\xA5" * 0x110)
+            struct.pack_into("<Q", data, 0x00,
+                             exit_shader if exit_phase else entry_shader)
+            value = dirty_exit if exit_phase else dirty_entry
+            data[0xB8] = value
+            data[0x100] = value
+            return {"address": cls.HANDLE + 0x70, "bytes": data.hex()}
+
+        header = bytearray(b"\xFF" * 0x78)
+        struct.pack_into("<III", header, 0x00, 1, 2, 3)
+        struct.pack_into("<I", header, 0x18, 3)
+        observation = {
+            "status": "observed",
+            "evidence_tier": ("authentic-original" if mode == "gl"
+                              else "authentic-candidate"),
+            "image_base": 0x100000000,
+            "return_address": 0x100000000 + 0xEDFC9B,
+            "invocation": 1, "admission": {"complete": True},
+            "registers": {"entry": {"rdi": cls.HANDLE, "rsi": cls.SHADER, "rax": 5},
+                          "exit": {"rdi": 0, "rsi": 259, "rax": 0}},
+            "memory": {
+                "entry": {
+                    "handle": {"address": cls.HANDLE,
+                               "bytes": struct.pack("<Q", cls.HANDLE).hex()},
+                    "master": master(False),
+                    "shader_header": {"address": cls.SHADER, "bytes": header.hex()},
+                },
+                "exit": {
+                    "handle": {"address": cls.HANDLE,
+                               "bytes": struct.pack("<Q", cls.HANDLE).hex()},
+                    "master": master(True),
+                    "shader_header": {"address": cls.SHADER, "bytes": header.hex()},
+                },
+            },
+        }
+        if mutate:
+            mutate(observation)
+        symbol = ("eu4_gl_live_set_shader" if mode == "gl-live"
+                  else "eu4_metal_live_set_shader")
+        return {
+            "request": {
+                "function": "_GfxSetShader", "rva": "0x15ebbb0",
+                "executable_sha256": "a" * 64,
+                "replacement": ({"symbol": symbol} if candidate else None),
+            },
+            "observation": observation,
+            "record": {"mode": mode},
+        }
+
+    @staticmethod
+    def _patch(observation, region: str, offset: int, value: int, size: int = 4,
+               phase: str = "exit"):
+        record = observation["memory"][phase][region]
+        data = bytearray.fromhex(record["bytes"])
+        data[offset:offset + size] = value.to_bytes(size, "little")
+        record["bytes"] = data.hex()
+
+    def test_null_to_new_transition_is_exact_across_modes(self):
+        original = self._state("gl", candidate=False)
+        for mode in ("gl-live", "metal-live"):
+            result = fc.compare_set_shader(original, self._state(mode, candidate=True))
+            self.assertEqual(result["disposition"], "exact")
+
+    def test_same_shader_is_an_exact_noop(self):
+        original = self._state("gl", candidate=False, entry_shader=self.SHADER,
+                               exit_shader=self.SHADER, dirty_entry=0, dirty_exit=0)
+        candidate = self._state("gl-live", candidate=True, entry_shader=self.SHADER,
+                                exit_shader=self.SHADER, dirty_entry=0, dirty_exit=0)
+        self.assertEqual(fc.compare_set_shader(original, candidate)["disposition"], "exact")
+
+    def test_preserved_header_differences_are_input_diagnostics(self):
+        original = self._state("gl", candidate=False)
+        candidate = self._state("metal-live", candidate=True)
+        for phase in ("entry", "exit"):
+            self._patch(candidate["observation"], "shader_header", 0x04, 1, 4, phase)
+            self._patch(candidate["observation"], "shader_header", 0x08, 1, 4, phase)
+        self.assertEqual(fc.compare_set_shader(original, candidate)["disposition"], "exact")
+
+    def test_effect_and_preservation_mutations_diverge(self):
+        original = self._state("gl", candidate=False)
+        cases = (
+            lambda o: self._patch(o, "master", 0x00, 0, 8),
+            lambda o: self._patch(o, "master", 0xB8, 0, 1),
+            lambda o: self._patch(o, "master", 0x100, 0, 1),
+            lambda o: self._patch(o, "master", 0x08, 0x7F, 1, "exit"),
+            lambda o: self._patch(o, "shader_header", 0x08, 0x7F, 1),
+            lambda o: self._patch(o, "shader_header", 0x04, 4, 4, "entry"),
+            lambda o: self._patch(o, "handle", 0x00, 0x9999, 8),
+        )
+        for mutate in cases:
+            with self.subTest(mutant=mutate):
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                result = fc.compare_set_shader(original, candidate)
+                self.assertEqual(result["disposition"], "divergent")
+
+
 class BlendStateContractTests(unittest.TestCase):
     def _state(self, mode, *, candidate=False, object_mutation=None):
         descriptor = bytes(range(0x24))

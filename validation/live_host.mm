@@ -503,7 +503,7 @@ void control_site_table_guards_and_hardening() {
     };
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 111 && repl == 25 && dest == 3 && call == 3 && guard == 36 && trap == 44 &&
+    check(count == 111 && repl == 26 && dest == 3 && call == 3 && guard == 35 && trap == 44 &&
               all_present && find_site(sites, count, "_GfxSetPrimitiveType") == nullptr,
           c, "111-row site table counts, required R1 entries or retained primitive setter mismatch");
     check(eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f00u) &&
@@ -1371,7 +1371,7 @@ void control_first_engine_clear_checkpoint() {
     const Eu4LiveSite *begin = find_site(sites, count, "_GfxBeginScene");
     const Eu4LiveSite *clear = find_site(sites, count, "_GfxClear");
     const Eu4LiveSite *setter = find_site(sites, count, "_GfxSetVertexBuffers");
-    const Eu4LiveSite *next_guard = find_site(sites, count, "_GfxSetShader");
+    const Eu4LiveSite *next_guard = find_site(sites, count, "_GfxSetTextures");
     const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
     const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
     check(begin != nullptr && clear != nullptr && setter != nullptr &&
@@ -1483,7 +1483,7 @@ void control_first_engine_clear_checkpoint() {
               [report[@"checkpoint_reached"] boolValue] &&
               [report[@"ops_executed"] longLongValue] == 2 &&
               [report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
-              [report[@"boundary"] isEqual:@"_GfxSetShader"],
+              [report[@"boundary"] isEqual:@"_GfxSetTextures"],
           c, "the clear did not continue to the next guarded boundary with ordered ops");
     NSString *image_name = report[@"checkpoint_image"];
     check([image_name isKindOfClass:NSString.class], c,

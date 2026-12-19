@@ -1,19 +1,27 @@
 // Minimal live reconstructed-OpenGL seam. This dylib installs exactly one explicitly
 // selected replacement through the shared transactional patcher: the qualified
 // `_GfxCreateDepthStencilState` by default, `_GfxCreateBlendState` for
-// `EU4_GL_LIVE_SITE=blend_state`, or the narrowed `_GfxSetVertexBuffers` for
-// `EU4_GL_LIVE_SITE=vertex_buffers`. Unknown selections are refused.
+// `EU4_GL_LIVE_SITE=blend_state`, the narrowed `_GfxSetVertexBuffers` for
+// `EU4_GL_LIVE_SITE=vertex_buffers`, or `_GfxSetShader` for
+// `EU4_GL_LIVE_SITE=shader`. Unknown selections are refused.
 //
 // Activation is the pinned digest in `EU4_GL_LIVE_EXECUTABLE_SHA256`; without it the
 // library is inert, and a failed precondition terminates rather than running the original.
 //
 // Verified original contracts (pinned 1.37.5): `_GfxCreateDepthStencilState`
 // (`0x15e9d61`) fills a 0x4c-byte header and returns it; `_GfxSetVertexBuffers`
-// (`0x15ebf41`) stores the master bindings. The authentic loading-screen invocation has
-// a null current shader, so its attribute-disable walk does not execute; the narrowed
-// replacement admits only that null-shader domain and refuses other shader states. The
-// statically recovered walk remains in the dossier and in Git history.
+// (`0x15ebf41`) stores the master bindings; `_GfxSetShader` (`0x15ebbb0`) performs
+// the old-shader attribute disable walk, `SShaderOpenGL::SetAll`, the current-shader
+// store and both dirty-byte writes. The vertex-binding replacement admits only the
+// authentic loading-screen null-shader domain; the shader replacement preserves the
+// full transition semantics through direct GL calls.
 
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/OpenGL.h>
+#include <OpenGL/gl.h>
+#include <OpenGL/glext.h>
+
+#include "engine/gfx_set_shader.hpp"
 #include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_state.hpp"
 #include "live/live_patch.h"
@@ -42,6 +50,8 @@ namespace {
 
 constexpr uint32_t kDepthStateRva = 0x15e9d61;
 constexpr uint8_t kDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
+constexpr uint32_t kSetShaderRva = 0x15ebbb0;
+constexpr uint8_t kSetShaderPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 constexpr uint32_t kSetVertexBuffersRva = 0x15ebf41;
 constexpr uint8_t kSetVertexBuffersPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 constexpr uint32_t kCreateBlendStateRva = 0x15e9d11;
@@ -64,7 +74,82 @@ constexpr uint8_t kCreateBlendPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56}
     return value;
 }
 
+[[nodiscard]] std::int32_t load_i32(const void *base, std::size_t offset) {
+    std::int32_t value = 0;
+    std::memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof value);
+    return value;
+}
+
+void gl_disable_vertex_attribute(void *, std::uint32_t location) {
+    glDisableVertexAttribArray(static_cast<GLuint>(location));
+}
+
+void gl_set_shader_all(void *, const void *shader) {
+    using namespace eu4::re::gfx;
+    if (load_u32(shader, kGfxShaderStageFlag0Offset) == 0 ||
+        load_u32(shader, kGfxShaderStageFlag1Offset) == 0) {
+        return;
+    }
+    glUseProgram(static_cast<GLuint>(load_u32(shader, kGfxShaderProgramOffset)));
+    for (std::uint32_t i = 0; i < kGfxShaderSamplerLocationCount; ++i) {
+        glUniform1i(load_i32(shader, kGfxShaderSamplerLocationOffset + 4u * i),
+                    static_cast<GLint>(i));
+    }
+    glUniform1i(load_i32(shader, kGfxShaderVertexSamplerLocationOffset), 15);
+}
+
 }  // namespace
+
+extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_shader(
+    void **handle, void *shader) {
+    using namespace eu4::re::gfx;
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the engine handle is unreadable");
+    }
+    void *master = *handle;
+    if (master == nullptr ||
+        !eu4_live_range_readable(master, kGfxDrawVertexDirtyOffset + 1)) {
+        refuse("the engine master is null or unreadable");
+    }
+    if (shader != nullptr) {
+        const void *previous = load_pointer(master, kGfxDrawShaderOffset);
+        if (previous != shader) {
+            if (previous != nullptr) {
+                if (!eu4_live_range_readable(
+                        previous, kGfxShaderAttributeCountOffset + sizeof(std::uint32_t))) {
+                    refuse("the old shader header is unreadable");
+                }
+                const std::uint32_t count =
+                    load_u32(previous, kGfxShaderAttributeCountOffset);
+                if (load_i32(previous, kGfxShaderAttributeCountOffset) > 0) {
+                    const void *records =
+                        load_pointer(previous, kGfxShaderAttributeBaseOffset);
+                    const std::uint64_t bytes =
+                        static_cast<std::uint64_t>(count) * kGfxShaderAttributeStride;
+                    if (records == nullptr || bytes > SIZE_MAX ||
+                        !eu4_live_range_readable(records, static_cast<std::size_t>(bytes))) {
+                        refuse("the old shader attribute array is unreadable");
+                    }
+                }
+            }
+            if (!eu4_live_range_readable(
+                    shader, kGfxShaderStageFlag1Offset + sizeof(std::uint32_t))) {
+                refuse("the shader stage flags are unreadable");
+            }
+            if (load_u32(shader, kGfxShaderStageFlag0Offset) != 0 &&
+                load_u32(shader, kGfxShaderStageFlag1Offset) != 0 &&
+                !eu4_live_range_readable(shader, kGfxShaderHeaderSize)) {
+                refuse("the shader location table is unreadable");
+            }
+        }
+    }
+    GfxShaderEffects effects = {nullptr, gl_disable_vertex_attribute, gl_set_shader_all};
+    char reason[192] = "";
+    if (gfx_set_shader(static_cast<void *const *>(handle), shader, &effects, reason,
+                       sizeof reason) != EU4_OK) {
+        refuse(reason[0] ? reason : "shader replacement refused");
+    }
+}
 
 extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_buffers(
     void **handle, std::int32_t count, void *const *buffers, std::uint32_t first_slot,
@@ -140,6 +225,9 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         {"vertex_buffers", kSetVertexBuffersRva, "_GfxSetVertexBuffers",
          static_cast<uint8_t>(sizeof kSetVertexBuffersPrologue), kSetVertexBuffersPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_set_vertex_buffers)},
+        {"shader", kSetShaderRva, "_GfxSetShader",
+         static_cast<uint8_t>(sizeof kSetShaderPrologue), kSetShaderPrologue,
+         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_shader)},
         {"blend_state", kCreateBlendStateRva, "_GfxCreateBlendState",
          static_cast<uint8_t>(sizeof kCreateBlendPrologue), kCreateBlendPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_create_blend_state)},
