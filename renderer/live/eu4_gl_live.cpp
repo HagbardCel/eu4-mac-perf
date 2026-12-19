@@ -2,8 +2,9 @@
 // selected replacement through the shared transactional patcher: the qualified
 // `_GfxCreateDepthStencilState` by default, `_GfxCreateBlendState` for
 // `EU4_GL_LIVE_SITE=blend_state`, the narrowed `_GfxSetVertexBuffers` for
-// `EU4_GL_LIVE_SITE=vertex_buffers`, or `_GfxSetShader` for
-// `EU4_GL_LIVE_SITE=shader`. Unknown selections are refused.
+// `EU4_GL_LIVE_SITE=vertex_buffers`, `_GfxSetShader` for
+// `EU4_GL_LIVE_SITE=shader`, or `_GfxSetTextures` for
+// `EU4_GL_LIVE_SITE=set_textures`. Unknown selections are refused.
 //
 // Activation is the pinned digest in `EU4_GL_LIVE_EXECUTABLE_SHA256`; without it the
 // library is inert, and a failed precondition terminates rather than running the original.
@@ -12,9 +13,12 @@
 // (`0x15e9d61`) fills a 0x4c-byte header and returns it; `_GfxSetVertexBuffers`
 // (`0x15ebf41`) stores the master bindings; `_GfxSetShader` (`0x15ebbb0`) performs
 // the old-shader attribute disable walk, `SShaderOpenGL::SetAll`, the current-shader
-// store and both dirty-byte writes. The vertex-binding replacement admits only the
-// authentic loading-screen null-shader domain; the shader replacement preserves the
-// full transition semantics through direct GL calls.
+// store and both dirty-byte writes; `_GfxSetTextures` (`0x15ecbf2`) walks the
+// pointer arrays and, through `InternalSetTextureAndSamplerState`, binds each
+// texture/sampler and updates the texture cache signature. The vertex-binding
+// replacement admits only the authentic loading-screen null-shader domain; the
+// shader and texture replacements preserve the full transition semantics through
+// direct GL calls.
 
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/OpenGL.h>
@@ -22,6 +26,7 @@
 #include <OpenGL/glext.h>
 
 #include "engine/gfx_set_shader.hpp"
+#include "engine/gfx_set_textures.hpp"
 #include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_state.hpp"
 #include "live/live_patch.h"
@@ -52,6 +57,8 @@ constexpr uint32_t kDepthStateRva = 0x15e9d61;
 constexpr uint8_t kDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
 constexpr uint32_t kSetShaderRva = 0x15ebbb0;
 constexpr uint8_t kSetShaderPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
+constexpr uint32_t kSetTexturesRva = 0x15ecbf2;
+constexpr uint8_t kSetTexturesPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 constexpr uint32_t kSetVertexBuffersRva = 0x15ebf41;
 constexpr uint8_t kSetVertexBuffersPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 constexpr uint32_t kCreateBlendStateRva = 0x15e9d11;
@@ -78,6 +85,42 @@ constexpr uint8_t kCreateBlendPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56}
     std::int32_t value = 0;
     std::memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof value);
     return value;
+}
+
+[[nodiscard]] float load_float(const void *base, std::size_t offset) {
+    float value = 0.0f;
+    std::memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof value);
+    return value;
+}
+
+void gl_set_texture_sampler(void *,
+                            const eu4::re::gfx::GfxTextureBindEffect *effect) {
+    using namespace eu4::re::gfx;
+    const GLenum target = effect->cube ? 0x8513u : 0x0de1u;
+    glActiveTexture(static_cast<GLenum>(0x84c0u + effect->unit));
+    glBindTexture(target, static_cast<GLuint>(effect->texture_name));
+    const void *sampler = effect->sampler;
+    if (sampler == nullptr) return;
+    glTexEnvf(0x8500u, 0x8501u, load_float(sampler, kGfxSamplerEnvModeOffset));
+    if (!effect->cache_miss) return;
+    GLint min_filter = 0;
+    if (effect->lod_range) {
+        glTexParameteri(target, 0x813au,
+                        load_i32(sampler, kGfxSamplerMinLodOffset));
+        glTexParameteri(target, 0x813bu, effect->max_level);
+        glTexParameteri(target, 0x813du, effect->max_level);
+        min_filter = load_i32(sampler, kGfxSamplerMipFilterOffset);
+    } else {
+        min_filter = load_i32(sampler, kGfxSamplerMinFilterOffset);
+    }
+    glTexParameteri(target, 0x2801u, min_filter);
+    glTexParameteri(target, 0x2802u, load_i32(sampler, kGfxSamplerWrapSOffset));
+    glTexParameteri(target, 0x2803u, load_i32(sampler, kGfxSamplerWrapTOffset));
+    glTexParameteri(target, 0x2800u, load_i32(sampler, kGfxSamplerMagFilterOffset));
+    if (effect->anisotropy) {
+        glTexParameterf(target, 0x84feu,
+                        load_float(sampler, kGfxSamplerAnisotropyOffset));
+    }
 }
 
 void gl_disable_vertex_attribute(void *, std::uint32_t location) {
@@ -148,6 +191,57 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_shader(
     if (gfx_set_shader(static_cast<void *const *>(handle), shader, &effects, reason,
                        sizeof reason) != EU4_OK) {
         refuse(reason[0] ? reason : "shader replacement refused");
+    }
+}
+
+extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_textures(
+    void **handle, std::uint32_t count, void *const *textures, std::uint32_t flags,
+    std::uint32_t base_unit, void *const *samplers) {
+    using namespace eu4::re::gfx;
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the engine handle is unreadable");
+    }
+    void *master = *handle;
+    if (master == nullptr ||
+        !eu4_live_range_readable(master, kGfxSetTexturesMasterExtent)) {
+        refuse("the engine master is null or unreadable");
+    }
+    if ((flags & 3u) != 0 && count != 0) {
+        if (textures == nullptr) refuse("the texture array is null");
+        const std::uint64_t bytes =
+            static_cast<std::uint64_t>(count) * sizeof(void *);
+        if (bytes > SIZE_MAX ||
+            !eu4_live_range_readable(textures, static_cast<std::size_t>(bytes))) {
+            refuse("the texture array is unreadable");
+        }
+        if (samplers != nullptr &&
+            !eu4_live_range_readable(samplers, static_cast<std::size_t>(bytes))) {
+            refuse("the sampler array is unreadable");
+        }
+        const void *fallback =
+            load_pointer(master, kGfxMasterFallbackTextureOffset);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const void *texture = textures[i];
+            if (texture == nullptr) texture = fallback;
+            if (texture == nullptr ||
+                !eu4_live_range_readable(texture, kGfxTextureHeaderSize)) {
+                refuse("a texture header is null or unreadable");
+            }
+            if (samplers != nullptr) {
+                const void *sampler = samplers[i];
+                if (sampler != nullptr &&
+                    !eu4_live_range_readable(sampler, kGfxSamplerHeaderSize)) {
+                    refuse("a sampler header is unreadable");
+                }
+            }
+        }
+    }
+    GfxTextureEffects effects = {nullptr, gl_set_texture_sampler};
+    char reason[192] = "";
+    if (gfx_set_textures(static_cast<void *const *>(handle), count,
+                         textures, flags, base_unit, samplers, &effects, reason,
+                         sizeof reason) != EU4_OK) {
+        refuse(reason[0] ? reason : "texture binding refused");
     }
 }
 
@@ -228,6 +322,9 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         {"shader", kSetShaderRva, "_GfxSetShader",
          static_cast<uint8_t>(sizeof kSetShaderPrologue), kSetShaderPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_set_shader)},
+        {"set_textures", kSetTexturesRva, "_GfxSetTextures",
+         static_cast<uint8_t>(sizeof kSetTexturesPrologue), kSetTexturesPrologue,
+         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_textures)},
         {"blend_state", kCreateBlendStateRva, "_GfxCreateBlendState",
          static_cast<uint8_t>(sizeof kCreateBlendPrologue), kCreateBlendPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_create_blend_state)},

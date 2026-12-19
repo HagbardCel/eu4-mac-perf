@@ -2,13 +2,13 @@
 
 ## Migration orientation
 
-- **Current candidate worktree** (checked at `af6a93e`; dirty candidate edits, no commit).
+- **Current candidate worktree** (checkpoint `55769bf` plus uncommitted edits).
   `renderer/live/eu4_gl_live.cpp` and `validation/function_compare.py`
   (`LIVE_CONTRACTS`) cover depth-stencil creation, blend-state creation, vertex
-  binding and `_GfxSetShader`. The shader setter is wired in both live adapters:
-  `eu4_gl_live_set_shader` (`EU4_GL_LIVE_SITE=shader`, direct GL calls) and
-  `eu4_metal_live_set_shader` (shared CPU transition/dirty bytes; Metal per-draw
-  ownership, no persistent GL attribute state).
+  binding, `_GfxSetShader` and `_GfxSetTextures`. Both shader and texture setters
+  are wired in the reconstructed GL adapter and contracted; `_GfxSetTextures`
+  has shared CPU reconstruction `renderer/engine/gfx_set_textures.{hpp,cpp}` and
+  `eu4_gl_live_set_textures` (`EU4_GL_LIVE_SITE=set_textures`, direct GL calls).
 - **Current shader-selection evidence (2026-12-19).** Invocation 1 of `_GfxSetShader`
   (caller return RVA `0xedfc9b`) was acquired as O `dsh-trace-t2s3cpog` (`gl`, clean
   worktree), G `dsh-trace-7fy49ahc` (`gl-live`, artifact SHA-256
@@ -26,6 +26,18 @@
   qualification remain open. Both `eu4-live-host` architectures pass
   (`253`/`257` checks); focused trace contract tests pass. Earlier capture
   `dsh-metal-jd4nko98` had stopped at the `_GfxSetShader` guard.
+- **Current texture-binding evidence (2026-12-19), O/G only.** Invocation 1 of
+  `_GfxSetTextures` was compared using authentic O `dsh-trace-6naxp852` (`gl`,
+  matching selectors) and G `dsh-trace-4k7ntyii` (`gl-live`, artifact SHA-256
+  `575dc50eb92526a96f09c6754366aa7217753b714b789a891cb5b796df47efe8`, site
+  `set_textures`, dirty candidate worktree). O/G is `exact` with no findings or
+  input differences. The contract covers the single-texture base-unit domain,
+  ABI/array/master/sampler preservation and the texture cache signature becoming
+  the sampler signature. Metal replacement, exclusive continuation past the
+  `_GfxSetTextures` guard, G/M and O/M comparisons, the direct GL call effects and
+  unreached branches remain open. Focused trace contract tests pass; both host
+  binaries build. Full `tests.test_trace` retains its existing environment
+  failures (`retained research destination is temporary storage`).
 - **Archived notes from earlier unmerged sessions (`5ef6735d` — NOT in this worktree).**
   None of the `5ef6735d` code exists in this isolated snapshot and there are no
   hidden branches or patches. Its recovered ABI/design notes and diagnostic

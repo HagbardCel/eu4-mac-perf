@@ -897,6 +897,159 @@ def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
     return _disposition(findings, "exact" if not findings else "divergent", ())
 
 
+SET_TEXTURES_FUNCTION = "_GfxSetTextures"
+SET_TEXTURES_MASTER_START = 0x98
+SET_TEXTURES_MASTER_SIZE = 0xF0
+SET_TEXTURES_TEXTURE_HEADER_SIZE = 0x44
+SET_TEXTURES_SAMPLER_HEADER_SIZE = 0x2C
+TEXTURES_COMPARE = ("count", "flags", "base_unit", "texture_array_nonzero",
+                    "sampler_array_nonzero", "fallback_texture_nonzero",
+                    "texture_name_nonzero", "sampler_signature_nonzero",
+                    "texture_signature_initial_mismatch",
+                    "texture_signature_changed",
+                    "texture_signature_matches_sampler")
+
+
+def native_set_textures(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxSetTextures` observation.
+
+    The contract observes the original pointer walks, resolved single-texture
+    arguments, preserved handle/master/arrays/sampler, and the texture cache
+    signature becoming the sampler signature. Backend GL calls are outside this
+    trace's memory observation and remain a separate continuation boundary.
+    """
+    image_base, return_address, entry, _final = _admitted_invocation(observation)
+    for name in ("rdi", "rsi", "rdx", "rcx", "r8", "r9"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    (handle_address, handle), (handle_exit_address, handle_exit) = (
+        _native_region(observation, "entry", "handle", 8),
+        _native_region(observation, "exit", "handle", 8))
+    (master_address, master_entry), (master_exit_address, master_exit) = (
+        _native_region(observation, "entry", "master", SET_TEXTURES_MASTER_SIZE),
+        _native_region(observation, "exit", "master", SET_TEXTURES_MASTER_SIZE))
+    (textures_address, textures), (textures_exit_address, textures_exit) = (
+        _native_region(observation, "entry", "textures", 16),
+        _native_region(observation, "exit", "textures", 16))
+    (samplers_address, samplers), (samplers_exit_address, samplers_exit) = (
+        _native_region(observation, "entry", "samplers", 16),
+        _native_region(observation, "exit", "samplers", 16))
+    (texture_address, texture_entry), (texture_exit_address, texture_exit) = (
+        _native_region(observation, "entry", "texture_header",
+                       SET_TEXTURES_TEXTURE_HEADER_SIZE),
+        _native_region(observation, "exit", "texture_header",
+                       SET_TEXTURES_TEXTURE_HEADER_SIZE))
+    (sampler_address, sampler_entry), (sampler_exit_address, sampler_exit) = (
+        _native_region(observation, "entry", "sampler_header",
+                       SET_TEXTURES_SAMPLER_HEADER_SIZE),
+        _native_region(observation, "exit", "sampler_header",
+                       SET_TEXTURES_SAMPLER_HEADER_SIZE))
+    if handle_address != entry["rdi"] or _setter_u64(handle, 0) != handle_address:
+        raise ObservationError("the handle is not the RDI master self-pointer")
+    if master_address != handle_address + SET_TEXTURES_MASTER_START or \
+            master_exit_address != master_address:
+        raise ObservationError(
+            "the master region identity is not the handle's fallback slot")
+    if textures_address != entry["rdx"] or textures_exit_address != textures_address:
+        raise ObservationError("the texture array identity is not the RDX argument")
+    if samplers_address != entry["r9"] or samplers_exit_address != samplers_address:
+        raise ObservationError("the sampler array identity is not the R9 argument")
+    texture_pointer = _setter_u64(textures, 0)
+    sampler_pointer = _setter_u64(samplers, 0)
+    if texture_pointer == 0 or texture_address != texture_pointer or \
+            texture_exit_address != texture_address:
+        raise ObservationError(
+            "the texture header identity is not the first texture element")
+    if sampler_pointer == 0 or sampler_address != sampler_pointer or \
+            sampler_exit_address != sampler_address:
+        raise ObservationError(
+            "the sampler header identity is not the first sampler element")
+    unexpected = [offset for offset, (before, after)
+                  in enumerate(zip(master_entry, master_exit))
+                  if before != after]
+    fallback = _setter_u64(master_entry, 0)
+    texture_signature_entry = _setter_u32(texture_entry, 0x00)
+    texture_signature_exit = _setter_u32(texture_exit, 0x00)
+    sampler_signature = _setter_u32(sampler_entry, 0x00)
+    handle_preserved = (handle == handle_exit and
+                        handle_exit_address == handle_address)
+    arrays_preserved = (textures == textures_exit and
+                        textures_exit_address == textures_address and
+                        samplers == samplers_exit and
+                        samplers_exit_address == samplers_address)
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "count": entry["rsi"] & 0xFFFFFFFF,
+        "flags": entry["rcx"] & 0xFFFFFFFF,
+        "base_unit": entry["r8"] & 0xFFFFFFFF,
+        "texture_array_nonzero": entry["rdx"] != 0,
+        "sampler_array_nonzero": entry["r9"] != 0,
+        "fallback_texture_nonzero": fallback != 0,
+        "texture_name_nonzero": _setter_u32(texture_entry, 0x04) != 0,
+        "sampler_signature_nonzero": sampler_signature != 0,
+        "master_anisotropy_entry": _setter_u32(master_entry, 0x10),
+        "master_anisotropy_exit": _setter_u32(master_exit, 0x10),
+        "texture_signature_entry": texture_signature_entry,
+        "texture_signature_exit": texture_signature_exit,
+        "texture_signature_initial_mismatch":
+            texture_signature_entry != sampler_signature,
+        "texture_signature_changed":
+            texture_signature_exit != texture_signature_entry,
+        "texture_signature_matches_sampler":
+            texture_signature_exit == sampler_signature,
+        "master_preserved": not unexpected,
+        "texture_header_preserved": texture_entry[4:] == texture_exit[4:],
+        "sampler_preserved": sampler_entry == sampler_exit,
+        "handle_preserved": handle_preserved,
+        "arrays_preserved": arrays_preserved,
+        "inputs_preserved": handle_preserved and arrays_preserved,
+        "unexpected_changes": unexpected,
+    }
+
+
+def compare_set_textures(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped single-texture binding contract of two acquisitions."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, SET_TEXTURES_FUNCTION, SET_TEXTURES_ENTRY,
+        native_set_textures)
+    if problem:
+        return problem
+    original, replacement = pair
+    domain = (1, 1, 0, True, True, True, True, True, True)
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        observed = (state["count"], state["flags"], state["base_unit"],
+                    state["texture_array_nonzero"], state["sampler_array_nonzero"],
+                    state["fallback_texture_nonzero"],
+                    state["texture_name_nonzero"], state["sampler_signature_nonzero"],
+                    state["texture_signature_initial_mismatch"])
+        if observed != domain:
+            return _disposition(
+                [f"the {label} observation is outside the admitted single-texture "
+                 "base-unit sampled domain"], "unsupported", ())
+    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+                for field in TEXTURES_COMPARE if original[field] != replacement[field]]
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if state["unexpected_changes"]:
+            findings.append(f"the {label} changed unexpected master offsets "
+                            f"{[hex(o) for o in state['unexpected_changes']]}")
+        if not state["texture_header_preserved"]:
+            findings.append(f"the {label} modified texture header bytes outside "
+                            "the cache signature")
+        if not state["sampler_preserved"]:
+            findings.append(f"the {label} modified the sampler header")
+        if not state["inputs_preserved"]:
+            findings.append(f"the {label} modified the supplied handle or arrays")
+        if not state["texture_signature_changed"] or \
+                not state["texture_signature_matches_sampler"]:
+            findings.append(f"the {label} texture cache signature did not become "
+                            "the sampler signature")
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
 def compare_set_shader(reference: dict, candidate: dict) -> dict:
     """Compare the scoped shader-selection contract of two admitted acquisitions."""
     pair, problem = _normalized_live_pair(
@@ -995,6 +1148,7 @@ def compare_blend_state(reference: dict, candidate: dict) -> dict:
 LIVE_CONTRACTS = {
     SETTER_ENTRY: compare_set_vertex_buffers,
     SET_SHADER_ENTRY: compare_set_shader,
+    SET_TEXTURES_ENTRY: compare_set_textures,
     DEPTH_STATE_ENTRY: compare_depth_state,
     BLEND_STATE_ENTRY: compare_blend_state,
 }

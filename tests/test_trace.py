@@ -2494,6 +2494,150 @@ class SetShaderContractTests(unittest.TestCase):
                 self.assertEqual(result["disposition"], "divergent")
 
 
+class SetTexturesContractTests(unittest.TestCase):
+    """Scoped `_GfxSetTextures` single-texture cache-signature contract."""
+
+    HANDLE = 0x1000
+    TEXTURES = 0x4000
+    SAMPLERS = 0x4100
+    TEXTURE = 0x5000
+    SAMPLER = 0x6000
+    FALLBACK = 0x3000
+
+    @classmethod
+    def _state(cls, mode: str, *, candidate: bool, texture_signature_entry: int = 0,
+               texture_signature_exit: int = 1, sampler_signature: int = 1,
+               master_anisotropy: int = 4, sampler_anisotropy: float = 4.0,
+               mutate=None) -> dict:
+        def master(exit_phase: bool) -> dict:
+            data = bytearray(b"\xA5" * 0xF0)
+            struct.pack_into("<Q", data, 0x00, cls.FALLBACK)
+            struct.pack_into("<I", data, 0x10, master_anisotropy)
+            return {"address": cls.HANDLE + 0x98, "bytes": data.hex()}
+
+        textures = struct.pack("<QQ", cls.TEXTURE, 0)
+        samplers = struct.pack("<QQ", cls.SAMPLER, 0)
+
+        def texture(exit_phase: bool) -> dict:
+            data = bytearray(b"\x5A" * 0x44)
+            struct.pack_into("<II", data, 0x00,
+                             texture_signature_exit if exit_phase
+                             else texture_signature_entry,
+                             2)
+            data[0x18] = 0
+            struct.pack_into("<I", data, 0x40, 1)
+            return {"address": cls.TEXTURE, "bytes": data.hex()}
+
+        sampler = bytearray(b"\x00" * 0x2C)
+        struct.pack_into("<IIII", sampler, 0x00, sampler_signature, 0, 0, 0x400)
+        struct.pack_into("<I", sampler, 0x10, 0)
+        struct.pack_into("<f", sampler, 0x14, sampler_anisotropy)
+        struct.pack_into("<IIIII", sampler, 0x18, 0x2901, 0x2901,
+                         0x2601, 0x2601, 0x2701)
+        sampler_record = {"address": cls.SAMPLER, "bytes": sampler.hex()}
+        def handle_record() -> dict:
+            return {"address": cls.HANDLE,
+                    "bytes": struct.pack("<Q", cls.HANDLE).hex()}
+        observation = {
+            "status": "observed",
+            "evidence_tier": ("authentic-original" if mode == "gl"
+                              else "authentic-candidate"),
+            "image_base": 0x100000000,
+            "return_address": 0x100000000 + 0xEDFCC5,
+            "invocation": 1, "admission": {"complete": True},
+            "registers": {
+                "entry": {"rdi": cls.HANDLE, "rsi": 1, "rdx": cls.TEXTURES,
+                          "rcx": 1, "r8": 0, "r9": cls.SAMPLERS, "rax": 5},
+                "exit": {"rdi": 0, "rsi": 1, "rdx": 0, "rcx": 0,
+                         "r8": 0, "r9": 0, "rax": 0},
+            },
+            "memory": {
+                "entry": {
+                    "handle": handle_record(),
+                    "master": master(False),
+                    "textures": {"address": cls.TEXTURES, "bytes": textures.hex()},
+                    "samplers": {"address": cls.SAMPLERS, "bytes": samplers.hex()},
+                    "texture_header": texture(False),
+                    "sampler_header": dict(sampler_record),
+                },
+                "exit": {
+                    "handle": handle_record(),
+                    "master": master(True),
+                    "textures": {"address": cls.TEXTURES, "bytes": textures.hex()},
+                    "samplers": {"address": cls.SAMPLERS, "bytes": samplers.hex()},
+                    "texture_header": texture(True),
+                    "sampler_header": dict(sampler_record),
+                },
+            },
+        }
+        if mutate:
+            mutate(observation)
+        symbol = ("eu4_gl_live_set_textures" if mode == "gl-live"
+                  else "eu4_metal_live_set_textures")
+        return {
+            "request": {
+                "function": "_GfxSetTextures", "rva": "0x15ecbf2",
+                "executable_sha256": "a" * 64,
+                "replacement": ({"symbol": symbol} if candidate else None),
+            },
+            "observation": observation,
+            "record": {"mode": mode},
+        }
+
+    @staticmethod
+    def _patch(observation, region: str, offset: int, value: int, size: int = 4,
+               phase: str = "exit"):
+        record = observation["memory"][phase][region]
+        data = bytearray.fromhex(record["bytes"])
+        data[offset:offset + size] = value.to_bytes(size, "little")
+        record["bytes"] = data.hex()
+
+    def test_single_texture_cache_signature_is_exact_across_modes(self):
+        original = self._state("gl", candidate=False)
+        for mode in ("gl-live", "metal-live"):
+            result = fc.compare_set_textures(original, self._state(mode, candidate=True))
+            self.assertEqual(result["disposition"], "exact")
+
+    def test_preserved_anisotropy_input_differences_are_diagnostics(self):
+        original = self._state("gl", candidate=False)
+        candidate = self._state("metal-live", candidate=True,
+                                master_anisotropy=1, sampler_anisotropy=1.0)
+        self.assertEqual(fc.compare_set_textures(original, candidate)["disposition"],
+                         "exact")
+
+    def test_effect_and_preservation_mutations_diverge(self):
+        original = self._state("gl", candidate=False)
+        cases = (
+            lambda o: self._patch(o, "texture_header", 0x00, 0),
+            lambda o: self._patch(o, "texture_header", 0x00, 2),
+            lambda o: self._patch(o, "texture_header", 0x1C, 0x7F, 1),
+            lambda o: self._patch(o, "sampler_header", 0x14, 0x3F800000),
+            lambda o: self._patch(o, "master", 0x10, 7),
+            lambda o: self._patch(o, "master", 0x00, 0, 8),
+            lambda o: self._patch(o, "handle", 0x00, 0x9999, 8),
+            lambda o: self._patch(o, "textures", 0x08, self.TEXTURE, 8),
+            lambda o: self._patch(o, "samplers", 0x08, self.SAMPLER, 8),
+        )
+        for mutate in cases:
+            with self.subTest(mutant=mutate):
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                result = fc.compare_set_textures(original, candidate)
+                self.assertEqual(result["disposition"], "divergent")
+
+    def test_outside_single_texture_domain_is_unsupported(self):
+        original = self._state("gl", candidate=False)
+        for changes in ({"count": 2}, {"flags": 3}, {"base_unit": 1}):
+            with self.subTest(changes=changes):
+                def mutate(o, changes=changes):
+                    observation = o
+                    key, value = next(iter(changes.items()))
+                    register = {"count": "rsi", "flags": "rcx", "base_unit": "r8"}[key]
+                    observation["registers"]["entry"][register] = value
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                self.assertEqual(fc.compare_set_textures(original, candidate)["disposition"],
+                                 "unsupported")
+
+
 class BlendStateContractTests(unittest.TestCase):
     def _state(self, mode, *, candidate=False, object_mutation=None):
         descriptor = bytes(range(0x24))
@@ -2632,7 +2776,7 @@ class SetterTrustedPathTests(unittest.TestCase):
             state["observation"]["registers"]["entry"]["r9"] = self.ELEMENT
             state["request"].update(rva="0x15ecbf2", function="_GfxSetTextures")
         result = compare()
-        self.assertEqual(result["disposition"], "unsupported")
+        self.assertEqual(result["disposition"], "incomplete")
         self.assertEqual(result["input_differences"]["sampler+0x14"], [4.0, 1.0])
         metal["observation"]["invocation"] = 2
         self.assertNotIn("input_differences", compare())

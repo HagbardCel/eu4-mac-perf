@@ -27,6 +27,40 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 - Replacing this function also means replacing the GL or SDL-GL effect it performs. A CPU-side store that feeds that effect is not optional.
 - Runtime execution of every branch is `unknown` unless a record is named below.
 
+## Live migration status (2026-12-19)
+
+### Current worktree O/G implementation (candidate edits on checkpoint `55769bf`)
+
+- `renderer/engine/gfx_set_textures.{hpp,cpp}` reconstructs the full static
+  transition: flags bit 0 / bit 1 pointer walks, sampler unit override (`+0x04`),
+  fallback texture substitution (`master+0x98`), anisotropy gate
+  (`master+0xa8 > 1`), texture target/name resolution, and the sampler-to-texture
+  cache signature store. The `InternalSetTextureAndSamplerState` field offsets
+  and GL call order were confirmed against targeted original disassembly.
+- `eu4_gl_live_set_textures` (`EU4_GL_LIVE_SITE=set_textures`) adds readable-range
+  guards and issues direct GL calls in the original order: `glActiveTexture`,
+  `glBindTexture`, `glTexEnvf`, conditional `glTexParameteri` LOD/min-filter/
+  wrap/mag calls, and conditional `glTexParameterf` anisotropy.
+- `validation/function_compare.py` registers `compare_set_textures` at
+  `0x15ecbf2` for the observed single-texture base-unit domain. It checks the
+  resolved ABI arguments, handle/master/array/sampler preservation, texture
+  cache signature becoming the sampler signature, and texture-header preservation
+  outside the signature. Anisotropy values (`master+0xa8`, `sampler+0x14`) are
+  preserved inputs reported separately as diagnostics when modes differ.
+- Authentic O reference `dsh-trace-6naxp852` (`gl`, matching selectors) and G
+  `dsh-trace-4k7ntyii` (`gl-live`, artifact SHA-256
+  `575dc50eb92526a96f09c6754366aa7217753b714b789a891cb5b796df47efe8`,
+  replacement `eu4_gl_live_set_textures`, site `set_textures`, dirty candidate
+  worktree). `eu4_live_compare` reports O/G `exact` with no findings and no input
+  differences. The trace does not capture the direct GL calls themselves.
+- Focused contract tests (`SetTexturesContractTests`, `SetShaderContractTests`,
+  `SetterTrustedPathTests`) pass; both architectures build. Exclusive Metal
+  implementation and capture remain pending at the `_GfxSetTextures` guard.
+
+Open: Metal adapter/capture and O/M/G/M comparisons, observed coverage of the
+unreached flags-bit-1/fallback/cube/mip/cache-hit branches, replay/GL effect
+equivalence, draw-time sampler application, rendering and qualification.
+
 ## Phase 7 candidate evidence (2026-12-19)
 
 The following observations apply to the unmerged Phase 7 candidate retained at
