@@ -24,6 +24,7 @@ PROTECTED_TREES = ("workloads", "import", "original")
 DIAGNOSTIC_TREE = "research"
 DISCOVERY_LIMIT = 40
 TRACE_METADATA_BYTES = 64 * 1024
+TRACE_OBSERVATION_BYTES = 256 * 1024
 
 
 class EvidenceError(RuntimeError):
@@ -130,29 +131,43 @@ def _verification(path: Path) -> dict:
     }
 
 
-def _trace_summary(directory: Path) -> dict | None:
-    """Concise retained trace metadata from declared acquisition metadata only."""
+def _admitted_json(path: Path, directory: Path, max_bytes: int = TRACE_METADATA_BYTES) -> tuple[bytes, dict]:
+    with admitted_output_file(path, directory).open("rb") as stream:
+        data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes or not isinstance(document := json.loads(data), dict):
+        raise EvidenceError(f"invalid or oversized metadata: {path.name}")
+    return data, document
+
+
+def _optional_fields(path: Path, directory: Path, keys: tuple[str, ...]) -> dict | None:
+    if not (path.exists() or path.is_symlink()):
+        return None
+    _, document = _admitted_json(path, directory)
+    return {k: document[k] for k in keys if k in document}
+
+
+def _trace_header(directory: Path) -> tuple[bytes, str, dict]:
+    if directory.is_symlink() or not directory.is_dir():
+        raise EvidenceError(f"trace directory is not admitted: {directory}")
     native = directory / "native"
     if native.is_symlink() or not native.is_dir():
-        return None
+        raise EvidenceError("trace acquisition has no native directory")
+    raw, record = _admitted_json(directory / "acquisition.json", directory)
+    mode = record.get("mode")
+    if record.get("format", 1) != 1 or record.get("kind") != "native-trace" or mode not in ("gl", "gl-live", "metal-live"):
+        raise EvidenceError("acquisition is not a supported native-trace record")
+    _, request = _admitted_json(native / "request.json", directory)
+    return raw, mode, request
 
-    def metadata(path: Path) -> dict:
-        with admitted_output_file(path, directory).open("rb") as stream:
-            data = stream.read(TRACE_METADATA_BYTES + 1)
-        if len(data) > TRACE_METADATA_BYTES or not isinstance(document := json.loads(data), dict):
-            raise EvidenceError("invalid or oversized trace metadata")
-        return document
 
+def _trace_summary(directory: Path) -> dict | None:
+    """Concise retained trace metadata from declared acquisition metadata only."""
     try:
-        record = metadata(directory / "acquisition.json")
-        mode = record.get("mode")
-        if record.get("kind") != "native-trace" or mode not in ("gl", "gl-live", "metal-live"):
-            return None
-        request = metadata(native / "request.json")
-        lifecycle = native / "lifecycle.json"
-        status = metadata(lifecycle).get("observation_status") if lifecycle.exists() else None
+        _, mode, request = _trace_header(directory)
+        lifecycle = _optional_fields(directory / "native/lifecycle.json", directory, ("observation_status",))
     except (EvidenceError, OSError, ValueError, RecursionError):
         return None
+    status = None if lifecycle is None else lifecycle.get("observation_status")
     if request.get("mode", mode) != mode or (mode == "gl" and "replacement" in request):
         return None
     replacement = request.get("replacement", {})
@@ -168,6 +183,55 @@ def _trace_summary(directory: Path) -> dict | None:
         "acquisition": str(directory), "mode": mode, "function": function,
         "rva": rva, "replacement": symbol, "status": status,
         "evidence_tier": "authentic-original" if mode == "gl" else "authentic-candidate",
+    }
+
+
+def _memory_selector(item: object) -> str | None:
+    if not isinstance(item, dict):
+        return None
+    name, source, offset, size = (item.get(k) for k in ("name", "source", "offset", "size"))
+    if not (isinstance(name, str) and isinstance(source, str) and type(offset) is int and type(size) is int):
+        return None
+    return f"{name}{'@exit' if item.get('phase') == 'exit' else ''}={source}:{offset}:{size}{':indirect' if item.get('indirection') else ''}"
+
+
+def inspect_trace(directory: Path | str, *, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
+    """Summarize one retained native-trace acquisition with bounded observations."""
+    input_dir = Path(directory)
+    raw, mode, request = _trace_header(input_dir)
+    replacement = request.get("replacement") if isinstance(request.get("replacement"), dict) else {}
+    prepared = request.get("prepared_programs") if isinstance(request.get("prepared_programs"), dict) else {}
+    obs_path, observation = input_dir / "native/observation.json", None
+    if obs_path.exists() or obs_path.is_symlink():
+        if admitted_output_file(obs_path, input_dir).stat().st_size > TRACE_OBSERVATION_BYTES:
+            observation = {"omitted": f"observation exceeds {TRACE_OBSERVATION_BYTES}-byte bound"}
+        else:
+            _, obs = _admitted_json(obs_path, input_dir, TRACE_OBSERVATION_BYTES)
+            paged = page(obs.get("invocations") if isinstance(obs.get("invocations"), list) else [], limit, offset)
+            compact = [{**{k: inv[k] for k in ("invocation", "status", "detail", "caller", "return_address", "registers", "memory") if k in inv},
+                        **({"dispatch": {k: inv["dispatch"][k] for k in ("matched", "target", "entry_bytes") if k in inv["dispatch"]}}
+                           if isinstance(inv.get("dispatch"), dict) else {})}
+                       for inv in paged["entries"] if isinstance(inv, dict)]
+            observation = {"status": obs.get("status"), "detail": obs.get("detail"), "image_base": obs.get("image_base"),
+                           "invocations": {**paged, "entries": compact}}
+    return {
+        "input": str(input_dir), "sha256": sha256_bytes(raw), "kind": "native-trace", "mode": mode,
+        "evidence_tier": "authentic-original" if mode == "gl" else "authentic-candidate",
+        "request": {
+            "function": request.get("function"), "rva": request.get("rva"), "mode": request.get("mode", mode),
+            "replacement": replacement.get("symbol"), "site": request.get("site"),
+            "invocation": request.get("invocation", 1), "count": request.get("count", 1),
+            "registers": request.get("registers", []),
+            "memory": [sel for item in (request.get("memory") if isinstance(request.get("memory"), list) else [])
+                       if (sel := _memory_selector(item)) is not None],
+            "prepared_association_sha256": prepared.get("association_sha256"),
+        },
+        "lifecycle": _optional_fields(input_dir / "native/lifecycle.json", input_dir, (
+            "observation_status", "debuggee_state", "debuggee_exit_status", "lldb_return_code", "timed_out", "interrupted")),
+        "metal_report": _optional_fields(input_dir / "metal-report.json", input_dir, (
+            "status", "boundary_kind", "boundary_disposition", "boundary", "boundary_rva", "checkpoint_reached", "ops_executed")),
+        "observation": observation,
+        "limits": {"listing_limit": limit, "offset": offset, "observation_max_bytes": TRACE_OBSERVATION_BYTES},
     }
 
 
@@ -375,9 +439,9 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Enumerate declared evidence metadata or inspect one retained workload.")
+        description="Enumerate declared evidence metadata or inspect one workload or native trace.")
     parser.add_argument("--input", type=Path,
-                        help="inspect one workload instead of enumerating evidence")
+                        help="inspect one workload or native-trace acquisition instead of enumerating evidence")
     parser.add_argument("--operation", type=int)
     parser.add_argument("--resource")
     parser.add_argument("--program")
@@ -393,6 +457,16 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("inspection selectors require input")
             result = inventory(limit=DISCOVERY_LIMIT if arguments.limit is None else arguments.limit,
                                offset=arguments.offset)
+        elif not (arguments.input / "workload.json").exists() and (
+                (arguments.input / "acquisition.json").exists()
+                or (arguments.input / "acquisition.json").is_symlink()):
+            if any(value is not None for value in
+                   (arguments.operation, arguments.resource, arguments.program)):
+                raise ValueError("workload selectors do not apply to trace acquisitions")
+            result = inspect_trace(
+                arguments.input,
+                limit=DISCOVERY_LIMIT if arguments.limit is None else arguments.limit,
+                offset=arguments.offset)
         else:
             from tools.workload_view import MAX_REFERENCES, inspect as inspect_workload
             result = inspect_workload(
@@ -416,4 +490,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("tools.evidence", sys.modules[__name__])
     raise SystemExit(main(sys.argv[1:]))

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 import unittest
 import struct
 
@@ -495,6 +497,57 @@ class InspectionTests(unittest.TestCase):
             inspect(single, resource="absent")
         with self.assertRaises(EvidenceError):
             inspect(support.scratch(self))
+
+    def test_evidence_cli_subprocess_handles_non_workload_and_native_trace(self):
+        run_cli = lambda *argv: subprocess.run(
+            [sys.executable, "-E", "-s", "-B", "-m", "tools.evidence", *argv],
+            cwd=support.REPO_ROOT, capture_output=True, text=True, timeout=30)
+        bad = run_cli("--input", str(support.scratch(self)))
+        self.assertEqual((bad.returncode, bad.stdout), (2, ""), bad.stderr)
+        self.assertIn("evidence:", bad.stderr)
+        self.assertNotIn("Traceback", bad.stderr)
+
+        trace = support.scratch(self)
+        native = trace / "native"
+        native.mkdir()
+        acq_bytes = json.dumps({"format": 1, "kind": "native-trace", "mode": "metal-live"}).encode()
+        (trace / "acquisition.json").write_bytes(acq_bytes)
+        (native / "request.json").write_text(json.dumps({
+            "function": "_GfxSetTextures", "rva": "0x15ecbf2", "mode": "metal-live",
+            "replacement": {"symbol": "eu4_metal_live_set_textures"}, "invocation": 1, "count": 2,
+            "registers": ["rdi", "rsi"], "prepared_programs": {"association_sha256": "a" * 64},
+            "memory": [
+                {"name": "handle", "source": "rdi", "offset": 0, "size": 8, "phase": "both", "indirection": False},
+                {"name": "master", "source": "rdi", "offset": 152, "size": 240, "phase": "exit", "indirection": True}],
+        }))
+        (native / "lifecycle.json").write_text(json.dumps({"observation_status": "captured", "lldb_return_code": 0}))
+        (trace / "metal-report.json").write_text(json.dumps({"status": "boundary", "boundary": "_GfxResolve", "ops_executed": 2}))
+        (native / "observation.json").write_text(json.dumps({
+            "status": "captured", "image_base": 4294967296, "invocations": [
+                {"invocation": 1, "status": "captured", "registers": {"entry": {"rdi": 1}}, "memory": {},
+                 "loaded_libraries": ["noise.dylib"], "dispatch": {"matched": True, "target": 123, "extra": "ignored"}},
+                {"invocation": 2, "status": "captured", "registers": {"entry": {"rdi": 2}}, "memory": {}}],
+        }))
+        ok = run_cli("--input", str(trace), "--limit", "1", "--offset", "1")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        doc = json.loads(ok.stdout)
+        self.assertEqual((doc["diagnostic"], doc["sha256"], doc["kind"]), (True, sha256_bytes(acq_bytes), "native-trace"))
+        self.assertEqual(doc["request"]["memory"], ["handle=rdi:0:8", "master@exit=rdi:152:240:indirect"])
+        self.assertEqual((doc["request"]["prepared_association_sha256"], doc["metal_report"]["boundary"]), ("a" * 64, "_GfxResolve"))
+        self.assertEqual((doc["observation"]["invocations"]["count"], [e["invocation"] for e in doc["observation"]["invocations"]["entries"]]), (2, [2]))
+        inv0 = json.loads(run_cli("--input", str(trace), "--limit", "1", "--offset", "0").stdout)["observation"]["invocations"]["entries"][0]
+        self.assertNotIn("loaded_libraries", inv0)
+        self.assertEqual(inv0["dispatch"], {"matched": True, "target": 123})
+        self.assertEqual(run_cli("--input", str(trace), "--operation", "0").returncode, 2)
+        (native / "observation.json").write_text("x" * (256 * 1024 + 10))
+        self.assertIn("omitted", json.loads(run_cli("--input", str(trace)).stdout)["observation"])
+        outside = support.scratch(self) / "secret.json"
+        outside.write_text("{}")
+        (native / "observation.json").unlink()
+        (native / "observation.json").symlink_to(outside)
+        self.assertEqual(run_cli("--input", str(trace)).returncode, 2)
+        (trace / "acquisition.json").write_text(json.dumps({"format": 1, "kind": "capture", "mode": "gl"}))
+        self.assertEqual(run_cli("--input", str(trace)).returncode, 2)
 
     def test_historical_preparation_preserves_source_and_receipt(self):
         source, document = support.copy("tiny-gl", support.scratch(self))

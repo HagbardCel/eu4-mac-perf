@@ -46,6 +46,8 @@
   disabled: true
 - id: ui-deliverables
   disabled: true
+- id: deliverable-file-references
+  disabled: true
 - id: ui-sidebar-terminal
   disabled: true
 - id: agent-team

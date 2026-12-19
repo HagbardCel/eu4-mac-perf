@@ -369,9 +369,15 @@ test('scientific tools route to their execution roots with confinement', async t
   const p = value => path.join(routing.workspace, value)
   const lastArgv = () => routing.spawned.at(-1).argv.slice(6)
   setEnv(t, 'EU4_RESEARCH_CORPUS', '/retained/static-corpus')
+  for (const [toolName, { parameters: s }] of routing.mounted) {
+    assert.deepEqual([s.type, s.additionalProperties, typeof s.properties], ['object', false, 'object'], toolName)
+    assert.ok(Object.values(s.properties).every(spec => !('required' in spec)), toolName)
+  }
   const definition = routing.mounted.get('eu4_research')
-  assert.deepEqual(definition.parameters.operation.enum,
+  assert.deepEqual(definition.parameters.properties.operation.enum,
     ['resolve', 'search_text', 'function', 'decompile', 'callers', 'callees'])
+  assert.deepEqual(definition.parameters.required, ['operation', 'target'])
+  assert.deepEqual(routing.mounted.get('eu4_trace').parameters.required, ['function', 'rva', 'mode'])
   assert.match(definition.description, /symbol or 0x RVA/)
   assert.match(definition.description, /Ghidra pseudocode/)
   fs.writeFileSync(p('in'), '{}')
@@ -721,6 +727,26 @@ test('the owner guard checks registration order, availability and job tools', as
   for (const blocked of ['skill', 'subagent', 'workflow', 'web_search', 'present']) {
     assert.match(check(blocked), /confined foreground tools/)
   }
+  const researchDir = path.join(h.repo.root, 'evidence', 'research')
+  const workloadsDir = path.join(h.repo.root, 'evidence', 'workloads')
+  fs.mkdirSync(researchDir, { recursive: true }); fs.mkdirSync(workloadsDir, { recursive: true })
+  fs.writeFileSync(path.join(researchDir, 'note.json'), '{}')
+  fs.writeFileSync(path.join(workloadsDir, 'protected.json'), '{}')
+  fs.symlinkSync(workloadsDir, path.join(h.workspace, 'escape-link'))
+  for (const [tool, args] of [['read', { file_path: 'AGENTS.migration.md' }],
+    ['read', { file_path: 'missing-in-workspace.txt' }], ['read', { file_path: path.join(researchDir, 'note.json') }],
+    ['grep', { pattern: 'foo' }], ['grep', { pattern: 'foo', path: researchDir }], ['glob', { pattern: '*.md' }]]) {
+    assert.equal(check(tool, args), undefined)
+  }
+  for (const [tool, args] of [
+    ['grep', { pattern: 'x', path: path.join(h.repo.root, 'evidence') }], ['grep', { pattern: 'x', path: workloadsDir }],
+    ['read', { file_path: path.join(workloadsDir, 'protected.json') }], ['read', { file_path: '~/Documents/logs/system.log' }],
+    ['read', { file_path: '../outside.txt' }], ['read', { file_path: 'escape-link/protected.json' }],
+    ['read', { file_path: 'escape-link/../workloads/protected.json' }],
+    ['read_image', { file_path: path.join(workloadsDir, 'protected.json') }], ['glob', { pattern: '*', path: h.repo.root }]]) {
+    assert.match(check(tool, args), /candidate workspace or retained research evidence/, `${tool} ${JSON.stringify(args)}`)
+  }
+  fs.unlinkSync(path.join(h.workspace, 'escape-link'))
   const other = agentFor(h.workspace, () => {}, 'other')
   assert.match(guard({ agent: other, name: 'eu4_research', arguments: {} }), /closed admission/)
   assert.equal(h.blocked().length, 0)

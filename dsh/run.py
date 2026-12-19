@@ -33,7 +33,7 @@ MIGRATION_INSTRUCTIONS, MAX_INSTRUCTION_BYTES, PRESET = "AGENTS.migration.md", 6
 REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-policy",
             "agent-preset-registry", "preset-standard")
 DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverables",
-            "ui-sidebar-terminal", "agent-instructions",
+            "deliverable-file-references", "ui-sidebar-terminal", "agent-instructions",
             "agent-team", "tool-agent-team", "ui-agent-team",
             "skill-office", "office-kit", "tool-working-directory",
             "harness-dev-context",
@@ -244,6 +244,14 @@ def verify_migration_instructions(candidate: Path) -> None:
     if not (entry.startswith(("100644 blob ", "100755 blob "))
             and entry.endswith(f"\t{MIGRATION_INSTRUCTIONS}")):
         raise SystemExit(f"run: candidate {MIGRATION_INSTRUCTIONS} must be tracked as a regular file")
+    try:
+        integration = (ROOT / MIGRATION_INSTRUCTIONS).read_bytes()
+    except OSError as exc:
+        raise SystemExit(f"run: integration {MIGRATION_INSTRUCTIONS} is unreadable: {exc}") from None
+    if raw != integration:
+        raise SystemExit(
+            f"run: candidate {MIGRATION_INSTRUCTIONS} differs from integration checkout; "
+            "rebase or sync the candidate branch before launching")
 
 
 def admit(paths: dict, args) -> dict:

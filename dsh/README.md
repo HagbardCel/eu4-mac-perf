@@ -50,7 +50,8 @@ The launcher refuses to start unless:
 
 - the candidate is a clean, registered linked worktree on a named branch
   tracking a readable, non-empty, non-symlink `AGENTS.migration.md` brief
-  within the 65,536-byte instruction limit;
+  within the 65,536-byte instruction limit that matches the integration
+  checkout's `AGENTS.migration.md` byte-for-byte;
 - the validator is a distinct, clean checkout at exactly the approved commit;
 - the candidate and the integration checkout do not overlap; the candidate,
   validator, evidence root, dedicated DSH home, trusted interpreter and shared
@@ -62,10 +63,11 @@ The launcher refuses to start unless:
 - the composed profile enables the native goal, goal driver, sandbox,
   `agent-preset-registry` (defaulting to `standard`), `preset-standard` and EU4
   rows, disables scheduling, terminals, extra workspace roots, host-plane
-  `agent-instructions`, Agent Teams (`agent-team`, `tool-agent-team`,
-  `ui-agent-team`), Office skills/kit (`skill-office`, `office-kit`),
-  `tool-working-directory`, `harness-dev-context`, and all other agent presets
-  (`preset-ptc`, `preset-minimal`, `preset-cordis` or custom presets), disables
+  `agent-instructions`, `deliverable-file-references`, Agent Teams
+  (`agent-team`, `tool-agent-team`, `ui-agent-team`), Office skills/kit
+  (`skill-office`, `office-kit`), `tool-working-directory`,
+  `harness-dev-context`, and all other agent presets (`preset-ptc`,
+  `preset-minimal`, `preset-cordis` or custom presets), disables
   `web-runtime.surfaceContext`, caps `spill-policy.maxInlineTokens` at `3000`,
   selects the confined `workspace-write`/`never` permission preset, and
   configures `preset-standard` to load only `AGENTS.migration.md` with
@@ -282,7 +284,7 @@ hosts normally run on arm64.
 | --- | --- |
 | `eu4_research` | `{"operation":"decompile","target":"_GfxSetPrimitiveType","limit":1200}` or `{"operation":"resolve","target":"0x15ea76f"}` |
 | `eu4_inspect` inventory including trace summaries | `{"limit":5,"offset":0}` |
-| Inspect retained workload | `{"input":".build/experiments/workload"}` (omit `input` to enumerate evidence) |
+| Inspect retained workload or trace | `{"input":".build/experiments/workload"}` or `{"input":"evidence:dsh-trace-6naxp852"}` (omit `input` to enumerate evidence) |
 | Replay workload | `{"backend":"gl","input":".build/experiments/workload","out":".build/experiments/replay"}` |
 | Compare images | `{"reference":".build/experiments/expected.bgra","actual":".build/experiments/replay/result.bgra","width":4,"height":4,"reference_origin":"lower_left","actual_origin":"lower_left"}` |
 | Translate shader input | `{"input":".build/experiments/workload","out":".build/experiments/translate"}` |
@@ -366,7 +368,12 @@ operations.
 
 The bounded session guard admits only confined scientific and development
 tools, including `eu4_capture`, `eu4_trace` and `eu4_live_compare`; unconfined
-tools are refused and other tools may not start background work. Confined
+tools are refused, native `read`/`grep`/`glob`/`read_image` paths are confined
+to the candidate workspace and `$EU4_EVIDENCE_ROOT/research` (refusing protected
+evidence trees and unrelated host paths), and other tools may not start
+background work. All 11 `eu4_*` tools expose standard JSON Schema object
+parameter definitions (`type: "object"`, `properties`, `required`,
+`additionalProperties: false`). Confined
 `bash` commands may use DSH's existing managed background job interface
 (`run_in_background`, with `job_output`/`job_kill`) for long-running offline
 diagnostics; settlement kills and confirms those jobs before checkpointing.
@@ -508,9 +515,13 @@ emulated-original evidence. Ghidra is also used by the supplementary function
 differential's exact function-body scope check; neither is part of routine
 indexed retrieval.
 
-`eu4_inspect` summarizes a workload, operation, resource or program from declared
-metadata without reading payload bodies. With no input it enumerates admitted
-evidence; the research listing is paginated from directory metadata first, then
+`eu4_inspect` summarizes a workload (operation, resource or program) or a
+retained `native-trace` acquisition (`acquisition.json` digest, `eu4_trace`-ready
+request selectors, lifecycle, optional Metal report summary and bounded paged
+invocations) from declared metadata without reading workload payload bodies;
+other directories return a correctable exit-2 request refusal. With no input it
+enumerates admitted evidence; the research listing is paginated from directory
+metadata first, then
 selected native-trace entries include a concise `function_observation` summary
 (`acquisition`, `mode`, `function`, `rva`, `replacement`, `status`,
 `evidence_tier`) read from declared acquisition/request/lifecycle metadata

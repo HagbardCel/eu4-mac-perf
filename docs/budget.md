@@ -16,6 +16,47 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### `eu4_inspect` trace support, tool JSON Schemas, and DSH visibility controls (2026-12-19)
+
+The `phase7/continuous-migration-60` session (`session-8d67961d`, checkpoint
+`a2cbd0d7`) terminated operationally at minute 24.03 when `eu4_inspect` was
+invoked on `evidence:dsh-trace-6naxp852`, because `python -m tools.evidence`
+loaded `tools/evidence.py` as `__main__` while `tools.workload_view` raised
+`tools.evidence.EvidenceError`, bypassing `main()`'s `except` clause and
+exiting `1` with empty stdout. The trace also exposed non-JSON-Schema flat
+parameter maps on all 11 `eu4_*` tools, 26 ad-hoc `bash` Python scripts reading
+retained traces, dead `deliverable-file-references` (`present`) prompt text,
+unrestricted native `read`/`grep`/`glob`/`read_image` sweeps into protected
+`workloads/` and host logs, and candidate/integration `AGENTS.migration.md`
+drift.
+
+Extend `tools/evidence.py`, `dsh/plugin/tools.js`, `dsh/plugin/session.js`,
+`dsh/plugin/index.js`, `dsh/profile/cordis.patch.yml`, `dsh/run.py`, and the
+existing workload, launcher, and plugin suites without adding subsystems,
+dependencies, controllers, or validator changes. On 2026-12-19 the operator
+approved the full Option A plan (initial estimate +199/−14, net +185 LOC,
+projected 56,732 LOC) and the protected `dsh/` and `tools/evidence.py`
+boundaries.
+
+| Harness responsibility | Added from `66824714` | Removed | Net | Cumulative vs `bd719b90` |
+| --- | ---: | ---: | ---: | ---: |
+| Shared (`tools/evidence.py`) | +93 | −18 | +75 | +183 |
+| Build (`dsh/profile/cordis.patch.yml`) | +2 | −0 | +2 | +31 |
+| Agent (`dsh/plugin/index.js`, `session.js`, `tools.js`, `dsh/run.py`) | +61 | −14 | +47 | +201 |
+| Tests (`tests/test_workload.py`, `tests/test_launcher.py`, `dsh/plugin/tests/integration.test.js`) | +134 | −46 | +88 | +1,445 |
+| **Total** | **+290** | **−78** | **+212** | **+2,369** |
+
+The [tracked census](#reproducing-the-census) gives H = C = **56,759 LOC**
+and M = 0 (+212 net from `66824714`'s 56,547; +27 LOC above the +185 estimate,
+all in `tools/evidence.py` for clean symlink/size-bound hardening of
+`inspect_trace` while `agent` (+47), `build` (+2) and `tests` (+88 vs +90)
+matched or beat estimates; temporary overlap 0). The cumulative harness change
+from `bd719b90` (B0 = 54,390) is +2,873/−504, net **+2,369 LOC**. Documentation
+updates (`AGENTS.migration.md` at 11,818 bytes, `docs/status.md`,
+`dsh/README.md`) are outside the maintained source census. No promotion or
+merge is claimed; final approval of the +27 LOC actual-vs-estimate variance
+(`56,759` vs `56,732`) remains with the operator.
+
 ### Pre-window trace isolation and DSH context pruning (2026-12-19)
 
 The `phase7/continuous-migration-60` session (`session-705ddb83`, checkpoint

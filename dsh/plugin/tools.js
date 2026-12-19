@@ -6,9 +6,9 @@
  */
 import { randomBytes } from 'node:crypto'
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
-import { confined, ToolError } from './session.js'
+import { confined, inside, ToolError } from './session.js'
 
 const ENVIRONMENT = new Set(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM',
   'JAVA_HOME', 'GHIDRA_INSTALL', 'EU4_RESEARCH_CORPUS'])
@@ -117,10 +117,6 @@ const required = (value, name) => {
 const present = (value, name) => {
   if (value === undefined || value === null) throw new ToolError(`${name} is required`)
   return String(value)
-}
-function inside(root, path) {
-  const location = relative(root, path)
-  return !isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep)
 }
 const invalidPath = error => ['ENOENT', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG', 'EINVAL']
   .includes(error?.code)
@@ -422,8 +418,9 @@ export const DEFINITIONS = [
   },
   {
     name: 'eu4_inspect',
-    description: 'Inspect a retained workload, operation, resource or program from declared metadata; no input '
-      + 'lists evidence including trace summaries, e.g. {"limit":5,"offset":0}. Workload input is candidate-relative or evidence:<path>.',
+    description: 'Inspect a retained workload (operation, resource or program) or retained native-trace acquisition '
+      + '(request selectors, lifecycle, metal report, bounded observations) from declared metadata; omit input to '
+      + 'list evidence with trace summaries, e.g. {"limit":5,"offset":0}. Input is candidate-relative or evidence:<path>.',
     parameters: {
       input: { type: 'string' },
       operation: { type: 'integer' },
@@ -494,11 +491,22 @@ function environment(definition, config) {
     ...(config.researchCorpus ? { EU4_RESEARCH_CORPUS: config.researchCorpus } : {}) }
 }
 
+function parameterSchema(spec) {
+  const properties = {}, required = []
+  for (const [key, field] of Object.entries(spec ?? {})) {
+    const { required: isRequired, ...schema } = field
+    properties[key] = schema
+    if (isRequired) required.push(key)
+  }
+  return { type: 'object', properties, ...(required.length ? { required } : {}),
+    additionalProperties: false }
+}
+
 export function mountTools(ctx, config) {
   for (const definition of DEFINITIONS) {
     ctx.effect(() => ctx.tools.register({
       name: definition.name, description: definition.description,
-      parameters: definition.parameters,
+      parameters: parameterSchema(definition.parameters),
       output: { schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (args, exec) => invoke(ctx, config, definition, args ?? {}, exec),

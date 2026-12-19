@@ -4,8 +4,8 @@
  * admitted. Qualification consumes the last settled commit; it never commits.
  */
 import { execFile } from 'node:child_process'
-import { copyFileSync, existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { copyFileSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -157,13 +157,41 @@ function instructionWrite(exec) {
     instructionFile(target.split(/[\\/]/).at(-1))
 }
 
+export function inside(root, path) {
+  const location = relative(root, path)
+  return !isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep)
+}
+
+function realRoot(path) {
+  try { return realpathSync(path) } catch { return resolve(path) }
+}
+
+function outsideReadScope(exec, workspace, evidenceRoot) {
+  const key = exec.name === 'read' || exec.name === 'read_image' ? 'file_path'
+    : exec.name === 'grep' || exec.name === 'glob' ? 'path' : null
+  const raw = key && exec.arguments?.[key]
+  if (typeof raw !== 'string' || !raw) return false
+  if (raw.startsWith('~') || raw.includes('\0')) return true
+  const roots = [realRoot(workspace), ...(evidenceRoot ? [realRoot(join(realRoot(evidenceRoot), 'research'))] : [])]
+  let resolved
+  try {
+    resolved = realpathSync(isAbsolute(raw) ? raw : `${workspace}${sep}${raw}`)
+  } catch (error) {
+    if (error?.code !== 'ENOENT' || raw.split(/[\\/]/).includes('..')) return true
+    let ancestor = resolve(workspace, raw)
+    while (ancestor !== dirname(ancestor) && !lstatSync(ancestor, { throwIfNoEntry: false })) ancestor = dirname(ancestor)
+    try { resolved = realpathSync(ancestor) } catch { return true }
+  }
+  return !roots.some(root => inside(root, resolved))
+}
+
 export function confined(policy, workspace) {
   return policy.mode === 'workspace-write' && policy.workspaceRoot === workspace
     && !policy.additionalWritableRoots?.length
 }
 
 export function createSession(ctx, config, scientific = []) {
-  const { workspace, head, deadline, stopPath } = config
+  const { workspace, head, deadline, stopPath, evidenceRoot } = config
   const scientificTools = new Set(scientific)
   for (const name of ['subprocess', 'sandbox', 'sandboxPolicy', 'jobs', 'agentPresets']) {
     if (!ctx.get(name)) throw new Error(`the bounded EU4 session requires the ${name} service`)
@@ -514,6 +542,9 @@ export function createSession(ctx, config, scientific = []) {
     }
     if (instructionWrite(exec)) {
       return 'policy proposals belong in ordinary documentation, not auto-loaded instruction files'
+    }
+    if (outsideReadScope(exec, workspace, evidenceRoot)) {
+      return 'read and search paths must stay inside the candidate workspace or retained research evidence (use eu4_inspect for evidence)'
     }
     return undefined
   }))

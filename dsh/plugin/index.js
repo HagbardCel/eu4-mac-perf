@@ -14,7 +14,7 @@ export function apply(ctx, config) {
       || typeof qualifierEnvironment !== 'object' || qualifierEnvironment === null) {
     throw new Error('the EU4 plugin requires the launcher-bound session configuration')
   }
-  const session = createSession(ctx, native, DEFINITIONS.map(definition => definition.name))
+  const session = createSession(ctx, { ...native, evidenceRoot }, DEFINITIONS.map(definition => definition.name))
   mountTools(ctx, { python, validatorCommit, evidenceRoot, researchCorpus, qualifierEnvironment, session,
     roots: { candidate: native.workspace, integration: infra, validator },
     live: config?.live ?? null })

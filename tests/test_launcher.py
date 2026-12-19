@@ -241,52 +241,60 @@ class LauncherPathTests(unittest.TestCase):
         paths = {"candidate": candidate, "validator": validator,
                  "git_dir": LAUNCHER.git(candidate, "rev-parse", "--absolute-git-dir").strip()}
         args = mock.Mock(validator_commit=LAUNCHER.git(validator, "rev-parse", "HEAD").strip())
-        self.assertEqual(LAUNCHER.admit(paths, args)["branch"], "cand")
+        with mock.patch.object(LAUNCHER, "ROOT", repo):
+            self.assertEqual(LAUNCHER.admit(paths, args)["branch"], "cand")
 
-        brief = candidate / "AGENTS.migration.md"
-        for label, mutate, message in (
-            ("missing", lambda: brief.unlink(), "readable regular non-symlink file"),
-            ("symlink", lambda: (brief.unlink(), brief.symlink_to("AGENTS.md")), "readable regular non-symlink file"),
-            ("directory", lambda: (brief.unlink(), brief.mkdir()), "regular file"),
-            ("empty", lambda: brief.write_text("  \n", encoding="utf-8"), "non-empty"),
-            ("oversized", lambda: brief.write_bytes(b"a" * (LAUNCHER.MAX_INSTRUCTION_BYTES + 1)), "<= 65536"),
-            ("invalid-utf8", lambda: brief.write_bytes(b"\xff\xfe"), "valid UTF-8"),
-        ):
-            with self.subTest(case=label):
-                try:
-                    mutate()
-                    with self.assertRaisesRegex(SystemExit, message):
-                        LAUNCHER.verify_migration_instructions(candidate)
-                finally:
-                    if brief.is_dir() and not brief.is_symlink():
-                        brief.rmdir()
-                    elif brief.exists() or brief.is_symlink():
-                        brief.unlink()
-                    LAUNCHER.git(candidate, "checkout", "--", "AGENTS.migration.md")
-        brief.chmod(0)
-        try:
-            with self.assertRaisesRegex(SystemExit, "readable regular non-symlink file"):
-                LAUNCHER.verify_migration_instructions(candidate)
-        finally:
-            brief.chmod(0o644)
-        for label, setup in (
-            ("untracked-ignored", lambda: (
-                LAUNCHER.git(candidate, "rm", "-q", "AGENTS.migration.md"),
-                (candidate / ".gitignore").write_text("AGENTS.migration.md\n", encoding="utf-8"),
-                commit(candidate, "drop", ".gitignore"),
-                brief.write_text("# Untracked brief\n", encoding="utf-8"),
-            )),
-            ("tracked-symlink", lambda: (
-                (candidate / ".gitignore").write_text("", encoding="utf-8"),
-                brief.unlink(),
-                brief.symlink_to("AGENTS.md"),
-                commit(candidate, "link", ".gitignore", "AGENTS.migration.md"),
-            )),
-        ):
-            with self.subTest(case=label):
-                setup()
-                with self.assertRaisesRegex(SystemExit, "tracked as a regular file|readable regular non-symlink file"):
-                    LAUNCHER.admit(paths, args)
+            brief = candidate / "AGENTS.migration.md"
+            for label, mutate, message in (
+                ("missing", lambda: brief.unlink(), "readable regular non-symlink file"),
+                ("symlink", lambda: (brief.unlink(), brief.symlink_to("AGENTS.md")), "readable regular non-symlink file"),
+                ("directory", lambda: (brief.unlink(), brief.mkdir()), "regular file"),
+                ("empty", lambda: brief.write_text("  \n", encoding="utf-8"), "non-empty"),
+                ("oversized", lambda: brief.write_bytes(b"a" * (LAUNCHER.MAX_INSTRUCTION_BYTES + 1)), "<= 65536"),
+                ("invalid-utf8", lambda: brief.write_bytes(b"\xff\xfe"), "valid UTF-8"),
+                ("drifted", lambda: brief.write_text("# Stale brief\n", encoding="utf-8"), "differs from integration checkout"),
+            ):
+                with self.subTest(case=label):
+                    try:
+                        mutate()
+                        with self.assertRaisesRegex(SystemExit, message):
+                            LAUNCHER.verify_migration_instructions(candidate)
+                    finally:
+                        if brief.is_dir() and not brief.is_symlink():
+                            brief.rmdir()
+                        elif brief.exists() or brief.is_symlink():
+                            brief.unlink()
+                        LAUNCHER.git(candidate, "checkout", "--", "AGENTS.migration.md")
+            brief.chmod(0)
+            try:
+                with self.assertRaisesRegex(SystemExit, "readable regular non-symlink file"):
+                    LAUNCHER.verify_migration_instructions(candidate)
+            finally:
+                brief.chmod(0o644)
+            for label, setup in (
+                ("untracked-ignored", lambda: (
+                    LAUNCHER.git(candidate, "rm", "-q", "AGENTS.migration.md"),
+                    (candidate / ".gitignore").write_text("AGENTS.migration.md\n", encoding="utf-8"),
+                    commit(candidate, "drop", ".gitignore"),
+                    brief.write_text("# Untracked brief\n", encoding="utf-8"),
+                )),
+                ("tracked-symlink", lambda: (
+                    (candidate / ".gitignore").write_text("", encoding="utf-8"),
+                    brief.unlink(),
+                    brief.symlink_to("AGENTS.md"),
+                    commit(candidate, "link", ".gitignore", "AGENTS.migration.md"),
+                )),
+                ("committed-drift", lambda: (
+                    brief.unlink(),
+                    brief.write_text("# Old candidate brief\n", encoding="utf-8"),
+                    commit(candidate, "drift", "AGENTS.migration.md"),
+                )),
+            ):
+                with self.subTest(case=label):
+                    setup()
+                    with self.assertRaisesRegex(
+                            SystemExit, "tracked as a regular file|readable regular non-symlink file|differs from integration checkout"):
+                        LAUNCHER.admit(paths, args)
 
         dsh_bin = shutil.which("dsh")
         self.assertIsNotNone(dsh_bin, "pinned dsh must be installed")
@@ -312,6 +320,7 @@ class LauncherPathTests(unittest.TestCase):
             ("wrong-candidate", std_instr + "          instructionFileCandidates: [AGENTS.md]\n          localInstructionFileCandidates: []\n", "load only AGENTS.migration.md"),
             ("local-overlay", std_instr + "          instructionFileCandidates: [AGENTS.migration.md]\n          localInstructionFileCandidates: [AGENTS.local.md]\n", "load only AGENTS.migration.md"),
             ("re-enable-agent-team", "- id: tool-agent-team\n  disabled: false\n", "tool-agent-team must be disabled"),
+            ("re-enable-deliverables", "- id: deliverable-file-references\n  disabled: false\n", "deliverable-file-references must be disabled"),
             ("re-enable-harness-dev", "- id: harness-dev-context\n  disabled: false\n", "harness-dev-context must be disabled"),
             ("re-enable-surface", "- id: web-runtime\n  config:\n    surfaceContext: true\n", "surfaceContext"),
             ("raise-spill", "- id: spill-policy\n  config:\n    maxInlineTokens: 12500\n", "maxInlineTokens"),
