@@ -58,8 +58,11 @@ third argument as the count. Walk the same records in place and preserve
 their order, count and other bytes. Keep the original sample-count
 eligibility walk and use the temporary device's
 `supportsTextureSampleCount:` for the supported-count check. Write support
-as 0 or 1 to each visited record. Update the documented settings scalars and
-write anisotropy as 0. The Metal device has no equivalent anisotropy query.
+as 0 or 1 to each visited record. Update the documented settings scalars.
+The current implementation writes anisotropy as 0. This provisional capability
+report may change the retained caller's effective setting. See the
+[observations and producer chain](init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19)
+before relying on that value.
 
 ## Capability span
 

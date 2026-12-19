@@ -1,8 +1,25 @@
 # Status
 
-Functional status of the current repository. Evidence tiers, qualification
-scope and limitations are stated once here; other documents link to this
-section.
+## Migration orientation
+
+- **Integrated renderer** (`redevelopment`, checked at `5d21038f`).
+  Exclusive Metal capture `dsh-metal-jd4nko98` continued through the retained
+  [primitive setter](knowledge/gfx/buffers/_GfxSetPrimitiveType.md) to the
+  [shader guard](knowledge/gfx/shaders/_GfxSetShader.md) at `0x15ebbb0`.
+  [Vertex binding](knowledge/gfx/buffers/_GfxSetVertexBuffers.md) has scoped
+  differential evidence. Continuation through the primitive setter adds no
+  new equivalence claim.
+- **Unmerged experiment** (`phase7/continuous-migration-30`, `472d4759`).
+  Shader O/G, G/M and O/M agreed on the observed null-to-new CPU effects.
+  Capture `dsh-metal-qk8rghaw` reached the texture guard at `0x15ecbf2`.
+  A later exploratory M trace `dsh-trace-qxvyq_d1` returned from the setter.
+  Texture O/G was exact in scope. G/M and O/M remain incomparable.
+  [Trace IDs, input differences and the settings hypothesis](knowledge/gfx/init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19)
+  explain why an incoming zero is still unproven. No independent qualification.
+- Match the current checkout and observed artifacts before reuse. Candidate
+  builds had dirty or unverified source associations. The checkpoint identifies
+  saved work. Check binary digests separately. The experiment's replacements are absent from
+  the integrated renderer. Follow authentic execution under [§1](../AGENTS.md#1-objective).
 
 ## Phase 7 activation (2026-12-17)
 
@@ -19,11 +36,7 @@ interruption, not completion of the mission.
   accounts for harness development cumulatively from `bd719b90` (54,390 LOC
   including tests). The launcher reports autonomous migration growth separately
   as information. The architectural target remains **29,500 LOC**.
-- **Orientation:** the latest documented Metal continuation acquisition
-  `dsh-metal-0rrns4rn` reached `_GfxSetPrimitiveType` at RVA `0x15ea76f`.
-  See [the knowledge entry](knowledge/gfx/buffers/_GfxSetPrimitiveType.md),
-  [the inventory](knowledge/gfx/inventory.md) and the A4.2 record below. This is
-  orientation, not an assigned work package.
+- [Current orientation](#migration-orientation) supersedes historical starting points.
 - **Operational acceptance:** the deferred Phase 4–6 native launch, productive
   continuation, checkpointing, termination, history recovery and D6
   requirements are evaluated externally from normal autonomous work. They are
@@ -38,8 +51,8 @@ PR corrects the policy, tooling and verification causes. Review corrections
 retained all restored independent tests and completed the role-separated
 accounting, identity, extensibility, inspection and termination requirements.
 
-- **Merge requires operator approval.** The corrected PR measures
-  `H = C = 56,021 LOC` (`ΔH = +1,631`, `ΔM = 0`). This exceeds the approved
+- **Historical merge request.** The corrected PR measured
+  `H = C = 56,021 LOC` (`ΔH = +1,631`, `ΔM = 0`). This exceeded the recorded
   harness allowance by **1,573 LOC**. The [budget reconciliation](budget.md)
   accounts for the changes by responsibility.
 - **Ordinary O → G → M workflow:** standing instructions and active plans make

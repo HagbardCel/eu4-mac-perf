@@ -34,6 +34,57 @@ support byte. The record pointer, count, order and other bytes are
 preserved. The [Metal init specification](../metal-init-interface.md#_gfxgetgraphicssettings)
 defines the Metal device check for this in-place operation.
 
+## Anisotropy across initialization and texture binding (2026-12-19)
+
+**Observed.** The following invocation-1 loading-screen traces belong to
+the investigation ending at candidate `472d4759` and its retained original
+references. Each ID below is relative to `evidence:dsh-trace-`. The six
+pre-launch settings backups have the same digest and `maxanisotropy=4`.
+This establishes a common configuration on disk. The runtime argument remains unknown.
+
+| Entry | O | G | M | Master dword +0xa8 at entry and exit, O / G / M |
+| --- | --- | --- | --- | --- |
+| [Shader](../shaders/_GfxSetShader.md) | `byevv23y` | `c5dds69r` | `98fobh77` | 4 / 4 / 1 |
+| [Textures](../textures/_GfxSetTextures.md) | `6naxp852` | `1iezmtim` | `qxvyq_d1` | 4 / 4 / 1 |
+
+Decode the little-endian dword at +0x38 in the shader master slice
+(base +0x70) or +0x10 in the texture slice (base +0x98). The texture
+call's sampler header float at +0x14 is **4.0 / 4.0 / 1.0**, unchanged
+across each call. The difference predates the texture setter. Preservation
+within a call does not establish equality of its inputs across runs.
+The shader differential covered a null-to-new store and associated CPU
+effects. The texture contract reported exact O/G but incomparable G/M and
+O/M. No draw-time sampler application or independent qualification follows.
+
+**Static producer chain.** Retained pseudocode and targeted disassembly
+of the [pinned executable](../../target.json) identify the following path.
+
+1. `_GfxGetGraphicsSettings` writes the capability at output +0x14, initially
+   zero and conditionally updated from `glGetFloatv(0x84ff)`. The Metal
+   [settings walk](../../../../renderer/live/metal_live_adapter.mm) writes zero.
+2. `CGraphicsSettings::Init` calls it at RVA `0x14a1a80`, copies the limit to
+   +0xe4 and clamps negative or excessive +0xe8 to the nonnegative limit
+   (`0x14a1d01..0x14a1d1b`). `GetAnisotropicFiltering` reads +0xe8 at
+   `0x14a2862`.
+3. `CGraphics::InitGfx` stores the getter result at argument +0x18
+   (`0x149a8f7..0x149a8fc`, call at `0x149ada9`). Original `_GfxInit`
+   (`0x15e91e7..0x15e91f5`) and [Metal fill](../../../../renderer/engine/gfx_init_metal.cpp)
+   store a nonzero input unchanged and substitute 1 for zero. Metal sampler
+   creation uses that master value to bound anisotropy.
+
+**Hypothesis.** Reporting zero capability may clamp the setting before
+initialization. This supersedes the zero-argument inference in candidate
+`472d4759`. Both 0 and 1 map to 1. Neither the incoming word nor the
+absence of intervening writes was observed.
+
+To distinguish the causes in an authorized run, compare corresponding
+settings outputs, retained getter results, init arguments and resulting
+master values, then recheck sampler creation and use. Verify actual dispatch
+and caller identity at each observed boundary. The candidate's settings and
+init wrappers are local symbols. Check trace eligibility before requesting a
+replacement by name. Keep the existing incomparable results until the relevant
+inputs correspond. Do not hard-code the observed 4 or waive sampler semantics.
+
 ## Dependencies
 
 Non-logging calls, in first-seen order: `indirect`, `_SDL_WasInit`, `_SDL_InitSubSystem`, `_SDL_GL_SetAttribute`, `_SDL_GL_SetSwapInterval`, `_SDL_GL_SetAttribute`, `_SDL_CreateWindow`, `_SDL_GL_CreateContext`, `_glewInit`, `_glewGetErrorString`, `indirect`, `_glGetFloatv`, `_glGetIntegerv`, `indirect`, `_glGetIntegerv`, `indirect`, `_SDL_GL_DeleteContext`, `_SDL_DestroyWindow`, `_SDL_QuitSubSystem`, `indirect`.

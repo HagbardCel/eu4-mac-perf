@@ -48,6 +48,15 @@
   disabled: true
 - id: ui-sidebar-terminal
   disabled: true
+- id: agent-preset-registry
+  config:
+    default: standard
+- id: preset-ptc
+  disabled: true
+- id: preset-minimal
+  disabled: true
+- id: preset-cordis
+  disabled: true
 - id: bash-sandbox
   config:
     graceMs: 12000

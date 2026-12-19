@@ -211,7 +211,8 @@ export const DEFINITIONS = [
   {
     name: 'eu4_research',
     description: 'Static research over retained Ghidra pseudocode: resolve (symbol or 0x RVA), search_text, '
-      + 'function, decompile, callers, callees. present/absent/ambiguous/not_decompiled/invalid are scientific or request outcomes; unavailable/identity_mismatch is an operational corpus failure.',
+      + 'function, decompile, callers, callees. Try {"operation":"decompile","target":"_GfxInit","limit":1200}. '
+      + 'Only unavailable/identity_mismatch indicate corpus failure.',
     parameters: {
       operation: { type: 'string', enum: OPERATIONS, required: true,
         description: 'resolve/function/callers/callees: exact symbol or 0x RVA; '
@@ -219,7 +220,7 @@ export const DEFINITIONS = [
       target: { type: 'string', required: true,
         description: 'Exact symbol, 0x-prefixed function-entry RVA, or FTS5 search expression.' },
       offset: { type: 'integer', description: 'Zero-based page offset or pseudocode character offset.' },
-      limit: { type: 'integer', description: 'Page rows (or pseudocode characters for decompile).' },
+      limit: { type: 'integer', description: 'Rows 1–256 (default 20 for resolve/search, otherwise 100), decompile characters 1–16384 (default 8000).' },
       out: { type: 'string', description: 'Fresh candidate-relative directory for retained result JSON.' },
     },
     module: 'tools.research',
@@ -325,8 +326,8 @@ export const DEFINITIONS = [
   },
   {
     name: 'eu4_live_compare',
-    description: 'Diagnostically compare two retained authentic function observations (reference, candidate: '
-      + 'evidence:<path>; out) under O/G, O/M or G/M correspondence; disposition exact/divergent/incomparable/incomplete/unsupported.',
+    description: 'Diagnostic O/G, G/M or O/M comparison. {"reference":"evidence:dsh-trace-<id>","candidate":"evidence:dsh-trace-<id>","out":".build/new-pair"}. '
+      + 'Check disposition before porting. input_differences are entry values [reference,candidate] to investigate upstream.',
     parameters: {
       reference: { type: 'string', required: true },
       candidate: { type: 'string', required: true },
@@ -357,7 +358,8 @@ export const DEFINITIONS = [
     name: 'eu4_trace',
     live: true,
     description: 'Acquire one function observation in the operator-authorized session: mode gl|gl-live|metal-live; '
-      + 'function and 0x function-entry rva; registers and memory selectors name[@exit]=source:offset:size[:indirect] (both phases unless @exit), invocation, count; gl-live/metal-live need replacement.',
+      + 'function and 0x function-entry rva. gl-live/metal-live need replacement. Memory name[@exit]=source:offset:size[:indirect] covers both phases unless @exit. '
+      + 'Example fields {"registers":["rdi"],"memory":["handle=rdi:0:8"]}. Omit invocation and count for the first call.',
     parameters: {
       function: { type: 'string', required: true },
       rva: { type: 'string', required: true },
@@ -368,8 +370,8 @@ export const DEFINITIONS = [
       site: { type: 'string', description: 'Bounded reconstructed-GL installation selector.' },
       prepared_association: { type: 'string',
         description: 'Admitted prepared association: evidence:<path>, candidate-relative or authorized absolute path.' },
-      invocation: { type: 'integer' },
-      count: { type: 'integer' },
+      invocation: { type: 'integer', description: 'JSON integer 1–1000000, default 1.' },
+      count: { type: 'integer', description: 'JSON integer 1–64, default 1.' },
     },
     module: 'tools.trace',
     root: config => config.roots.integration,
@@ -408,7 +410,7 @@ export const DEFINITIONS = [
       for (const [key, maximum] of [['invocation', 1000000], ['count', 64]]) {
         if (args[key] !== undefined &&
             (!Number.isInteger(args[key]) || args[key] < 1 || args[key] > maximum)) {
-          throw new ToolError(`${key} is outside its bounds`)
+          throw new ToolError(`${key} must be a JSON integer from 1 to ${maximum} (omit for default 1 or use an unquoted number)`)
         }
       }
       for (const [flag, key] of [['--observe-register', 'registers'], ['--observe-memory', 'memory']])
@@ -421,7 +423,7 @@ export const DEFINITIONS = [
   {
     name: 'eu4_inspect',
     description: 'Inspect a retained workload, operation, resource or program from declared metadata; no input '
-      + 'enumerates evidence (limit/offset) including concise function-observation summaries; input is candidate-relative or evidence:<path>, with diagnostic/source provenance.',
+      + 'lists evidence including trace summaries, e.g. {"limit":5,"offset":0}. Workload input is candidate-relative or evidence:<path>.',
     parameters: {
       input: { type: 'string' },
       operation: { type: 'integer' },

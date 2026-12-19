@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import { apply } from '../index.js'
 import { ToolError, checkpoint } from '../session.js'
@@ -120,17 +121,18 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
   const routing = toolHarness(t, { live })
   const traceBase = { ...capture }
   delete traceBase.candidate
-  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
-    mode: 'gl-live' }), /replacement is required/)
-  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
-    mode: 'gl', memory: [''] }), /array of strings/)
-  await assert.rejects(routing.execute('eu4_trace', { function: 'f', rva: '0x15e9d61',
-    mode: 'gl', memory: 'not-json' }), /array of strings/)
-
-  const association = path.join(routing.evidence, 'research', 'association')
-  fs.mkdirSync(association, { recursive: true })
   const baseInput = { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61' }
   const input = (mode, fields = {}) => ({ ...baseInput, mode, ...fields })
+  await assert.rejects(routing.execute('eu4_trace', input('gl-live')), /replacement is required/)
+  for (const [fields, problem] of [
+    [{ memory: [''] }, /array of strings/], [{ memory: 'not-json' }, /array of strings/],
+    [{ invocation: '1' }, /invocation.*JSON integer.*1000000.*default 1/],
+    [{ invocation: 1000001 }, /invocation.*1000000/],
+    [{ count: 0 }, /count.*1 to 64.*default 1/], [{ count: 65 }, /count.*1 to 64/],
+  ]) await assert.rejects(routing.execute('eu4_trace', input('gl', fields)), problem)
+  assert.equal(routing.spawned.length, 0)
+  const association = path.join(routing.evidence, 'research', 'association')
+  fs.mkdirSync(association, { recursive: true })
   const base = ['--function', baseInput.function, '--rva', baseInput.rva]
   const memory = ['description=rsi:0:40', 'object@exit=rax:0:76']
   const observe = (registers, selectors) => [
@@ -366,11 +368,22 @@ test('scientific tools route to their execution roots with confinement', async t
   const routing = toolHarness(t)
   const p = value => path.join(routing.workspace, value)
   const lastArgv = () => routing.spawned.at(-1).argv.slice(6)
+  setEnv(t, 'EU4_RESEARCH_CORPUS', '/retained/static-corpus')
+  const definition = routing.mounted.get('eu4_research')
+  assert.deepEqual(definition.parameters.operation.enum,
+    ['resolve', 'search_text', 'function', 'decompile', 'callers', 'callees'])
+  assert.match(definition.description, /symbol or 0x RVA/)
+  assert.match(definition.description, /Ghidra pseudocode/)
   fs.writeFileSync(p('in'), '{}')
   fs.mkdirSync(path.join(routing.evidence, 'research', 'trace-acquisition'), { recursive: true })
   fs.symlinkSync(routing.evidence, p('external'))
   fs.symlinkSync(p('missing'), p('dangling'))
   for (const [name, args, module, cwd, expected] of [
+    ['eu4_research', { operation: 'function', target: '0x15ec36a' }, 'tools.research',
+      routing.workspace, ['function', '0x15ec36a']],
+    ['eu4_research', { operation: 'callers', target: '_GfxSetConstantBuffer', offset: 30,
+      limit: 30 }, 'tools.research', routing.workspace,
+      ['callers', '_GfxSetConstantBuffer', '--offset', '30', '--limit', '30']],
     ['eu4_research', { operation: 'search_text', target: 'glBindTexture', offset: 1,
       limit: 2, out: 'out/r' }, 'tools.research', routing.workspace,
       ['search_text', 'glBindTexture', '--offset', '1', '--limit', '2', '--out', p('out/r')]],
@@ -400,6 +413,7 @@ test('scientific tools route to their execution roots with confinement', async t
     assert.deepEqual(spawn.argv.slice(6), expected)
     assert.equal(spawn.cwd, cwd)
     assert.equal(spawn.env.G1_SENTINEL, undefined)
+    if (name === 'eu4_research') assert.equal(spawn.env.EU4_RESEARCH_CORPUS, '/retained/static-corpus')
     if (name === 'eu4_emulate') {
       assert.equal(spawn.env.JAVA_HOME, '/java')
       assert.equal(spawn.env.GHIDRA_INSTALL, '/ghidra')
@@ -461,7 +475,8 @@ test('scientific tools route to their execution roots with confinement', async t
     first_operation: 0 })
   assert.ok(lastArgv().includes('--first-operation'))
   assert.ok(lastArgv().includes(path.join(routing.evidence, 'research', 'diagnostic.bgra')))
-  assert.equal(routing.spawned.length, 16)
+  const beforeRefusals = routing.spawned.length
+  assert.equal(beforeRefusals, 18)
   for (const [key, value] of [['input', p('in')], ['input', '../evidence'],
     ['input', 'external'], ['out', 'external/absent/output'], ['input', 'dangling']]) {
     await assert.rejects(routing.execute('eu4_replay', {
@@ -492,7 +507,7 @@ test('scientific tools route to their execution roots with confinement', async t
   } finally {
     fs.chmodSync(blocked, 0o755); fs.chmodSync(denied, 0o755)
   }
-  assert.equal(routing.spawned.length, 16)
+  assert.equal(routing.spawned.length, beforeRefusals)
   setEnv(t, 'JAVA_HOME', '/java')
   const harness = toolHarness(t, { researchCorpus: '/bound/static-corpus' })
   await harness.execute('eu4_qualify', { case: 'synthetic-gl',
@@ -510,28 +525,6 @@ test('scientific tools route to their execution roots with confinement', async t
   assert.deepEqual([harness.spawned[0].env.PATH, harness.spawned[0].env.HOME,
     harness.spawned[0].env.TMPDIR], ['/usr/bin:/bin', harness.root, harness.root])
   assert.equal(harness.spawned[0].env.EU4_RESEARCH_CORPUS, '/bound/static-corpus')
-})
-
-test('eu4_research advertises indexed retrieval and binds the corpus', async t => {
-  const harness = toolHarness(t)
-  setEnv(t, 'EU4_RESEARCH_CORPUS', '/retained/static-corpus')
-  const definition = harness.mounted.get('eu4_research')
-  assert.deepEqual(definition.parameters.operation.enum,
-    ['resolve', 'search_text', 'function', 'decompile', 'callers', 'callees'])
-  assert.match(definition.description, /symbol or 0x RVA/)
-  assert.match(definition.description, /Ghidra pseudocode/)
-  await harness.execute('eu4_research', { operation: 'function', target: '0x15ec36a' })
-  let spawn = harness.spawned.at(-1)
-  assert.deepEqual(spawn.argv.slice(0, 6), [PYTHON, '-E', '-s', '-B', '-m', 'tools.research'])
-  assert.deepEqual(spawn.argv.slice(6), ['function', '0x15ec36a'])
-  assert.equal(spawn.env.EU4_RESEARCH_CORPUS, '/retained/static-corpus')
-  assert.equal(harness.confined.length, 1)
-  await harness.execute('eu4_research', { operation: 'callers', target: '_GfxSetConstantBuffer',
-    offset: 30, limit: 30 })
-  spawn = harness.spawned.at(-1)
-  assert.deepEqual(spawn.argv.slice(6),
-    ['callers', '_GfxSetConstantBuffer', '--offset', '30', '--limit', '30'])
-  assert.equal(harness.confined.length, 2)
 })
 
 test('scientific results survive disagreement but not malformed execution', { timeout: 10_000 }, async t => {
@@ -582,7 +575,9 @@ function repository(t) {
   git(repo, 'init', '-q')
   write(repo, '.gitignore', '.build/\nnode_modules/\n*.log\n')
   write(repo, 'AGENTS.md', 'active instructions\n')
-  write(repo, 'tools/rename.py', 'rename = 1\n'); git(repo, 'add', '.gitignore', 'AGENTS.md', 'tools/rename.py')
+  write(repo, 'AGENTS.migration.md', 'migration instructions\n')
+  write(repo, 'tools/rename.py', 'rename = 1\n')
+  git(repo, 'add', '.gitignore', 'AGENTS.md', 'AGENTS.migration.md', 'tools/rename.py')
   git(repo, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'start')
   git(repo, 'worktree', 'add', '-qb', 'candidate', workspace)
   const gitDir = git(workspace, 'rev-parse', '--absolute-git-dir')
@@ -590,9 +585,9 @@ function repository(t) {
   return { root, workspace, gitDir, head, config: { workspace, branch: 'candidate', gitDir, head } }
 }
 
-function agentFor(workspace, cancel = () => {}, id = 'fixture', events = []) {
-  return { session: { id, header: { cwd: workspace }, snapshotEvents: () => events },
-    status: 'running', cancel }
+function agentFor(workspace, cancel = () => {}, id = 'fixture', events = [], preset = 'standard') {
+  return { ctx: { preset }, session: { id, header: { cwd: workspace, agentPreset: preset },
+    snapshotEvents: () => events }, status: 'running', cancel }
 }
 
 function flowFor(h, agent = agentFor(h.workspace, h.cancel)) {
@@ -615,7 +610,7 @@ const wrapupMessage = kind => ({ role: 'user', source: { kind: 'tool-goal', form
 
 function sessionHarness(t, { seconds = 30, failSettlement = false, goal, terminals = [],
   repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false,
-  live, worker } = {}) {
+  live, worker, agentPresets } = {}) {
   const evidence = path.join(repo.root, 'evidence')
   fs.mkdirSync(evidence, { recursive: true })
   if (lockRef) fs.writeFileSync(path.resolve(repo.gitDir, '../../refs/heads/candidate.lock'), '')
@@ -652,6 +647,10 @@ function sessionHarness(t, { seconds = 30, failSettlement = false, goal, termina
       wait: async id => { const job = jobs.find(item => item.id === id); if (job) job.finishedAt = Date.now() },
     },
     terminals: { list: () => terminals },
+    ...(agentPresets === null ? {} : { agentPresets: agentPresets ?? {
+      composedPreset: agentCtx => agentCtx?.preset,
+      presetForSession: session => session?.header?.agentPreset ?? null,
+    } }),
   }
   let nativeFlushFailure, nativeFlushGate, pluginFlush, flushes = 0
   const sessions = { flush: async session => {
@@ -735,18 +734,36 @@ test('the owner guard checks registration order, availability and job tools', as
     assert.equal(h.blocked()[0].reason.code, 'operational-error')
     assert.equal((await admit(2)).kind, 'reject')
   }
+
+  assert.throws(() => sessionHarness(t, { agentPresets: null }), /requires the agentPresets service/)
+  const presetSession = sessionHarness(t)
+  const admitStep = presetSession.handlers.get('agent/pre-step')
+  for (const agent of [
+    agentFor(presetSession.workspace, () => {}, 'ptc', [], 'ptc'),
+    agentFor(presetSession.workspace, () => {}, 'minimal', [], 'minimal'),
+    agentFor(presetSession.workspace, () => {}, 'unset', [], null),
+    { ...agentFor(presetSession.workspace, () => {}, 'mismatch', [], 'standard'),
+      session: { id: 'mismatch', header: { cwd: presetSession.workspace, agentPreset: 'ptc' }, snapshotEvents: () => [] } },
+  ]) assert.equal((await admitStep({ agent, turn: 1 }, async () => ({ kind: 'enter' }))).kind, 'reject')
+  assert.deepEqual(presetSession.launch(), presetSession.launchFacts)
+  const drifted = await enteredSession(t)
+  drifted.agent.ctx.preset = 'ptc'
+  assert.equal((await drifted.admit(2)).kind, 'reject')
+  assert.match(sessionGuard(drifted.h)({ agent: drifted.agent, name: 'read', arguments: {} }),
+    /standard agent preset/)
 })
 
+const workerHandle = (done, value) => ({ done,
+  collected: { stdout: stream(typeof value === 'string' ? value : JSON.stringify(value)),
+    stderr: stream('') },
+  waitForExit: () => Promise.resolve(true) })
+const failedExit = { exitCode: 1, signal: null }
+const settledWorker = (value, outcome = failedExit) => () => workerHandle(Promise.resolve(outcome), value)
+
 test('live acquisition settlement is joined before checkpointing', { timeout: 15_000 }, async t => {
-  const worker = (done, value) => () => ({ done,
-    collected: { stdout: stream(typeof value === 'string' ? value : JSON.stringify(value)),
-      stderr: stream('') },
-    waitForExit: () => Promise.resolve(true) })
-  const result = (value, outcome = { exitCode: 1, signal: null }) =>
-    worker(Promise.resolve(outcome), value)
   const delayed = value => {
     const gate = deferred()
-    return { finish: gate.resolve, worker: worker(gate.promise, value) }
+    return { finish: gate.resolve, worker: () => workerHandle(gate.promise, value) }
   }
   const capture = (h, flow, signal) => h.mounted.get('eu4_capture').execute(
     { request: 'prepared' }, { agent: flow.agent, signal: signal ?? new AbortController().signal })
@@ -769,7 +786,7 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
     { ok: false, status: 'failed', operational: { ok: false, settled: true,
       problems: ['settings_missing: no settings.txt'] } },
   ]) {
-    const settledFailure = await opened({ worker: result(failure) })
+    const settledFailure = await opened({ worker: settledWorker(failure) })
     const operational = failure.operational.ok === false && failure.request_error !== true
     if (operational) settledFailure.h.jobs.push({ id: 'job-op' })
     const pending = capture(settledFailure.h, settledFailure)
@@ -795,7 +812,7 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
       assert.doesNotMatch(launch.operational.message, /execution frontier unchanged/)
     }
   }
-  const guard = await opened({ worker: result({ ok: false, status: 'unsupported',
+  const guard = await opened({ worker: settledWorker({ ok: false, status: 'unsupported',
     operational: { ok: true, settled: true, problems: [] },
     scientific: { status: 'unsupported', problems: [], diagnostics: [] } }) })
   const guarded = await capture(guard.h, guard)
@@ -817,7 +834,7 @@ test('live acquisition settlement is joined before checkpointing', { timeout: 15
     ['interrupted without result', '', { exitCode: null, signal: 'SIGTERM' }],
   ]) {
     await t.test(name, async () => {
-      const { h, agent, admit, end } = await opened({ worker: result(value, outcome) })
+      const { h, agent, admit, end } = await opened({ worker: settledWorker(value, outcome) })
       const pending = capture(h, { agent })
       await assert.rejects(pending, /operational failure/)
       await tick(); await tick()
@@ -926,13 +943,15 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
   fs.writeFileSync(path.join(repo.gitDir, 'index.lock'), 'foreign')
   await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /active Git operation: index\.lock/)
   assert.equal(fs.readFileSync(path.join(repo.gitDir, 'index.lock'), 'utf8'), 'foreign'); fs.rmSync(path.join(repo.gitDir, 'index.lock'))
-  write(repo.workspace, 'renderer/new.c', 'new')
-  write(repo.workspace, 'AGENTS.md', 'changed\n')
-  git(repo.workspace, 'add', 'renderer/new.c', 'AGENTS.md')
-  await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /outside the admitted scope/)
-  assert.equal(git(repo.workspace, 'rev-parse', 'HEAD'), repo.head)
-  git(repo.workspace, 'reset', '-q'); git(repo.workspace, 'checkout', '--', 'AGENTS.md')
-  fs.rmSync(path.join(repo.workspace, 'renderer/new.c'))
+  for (const instruction of ['AGENTS.md', 'AGENTS.migration.md']) {
+    write(repo.workspace, 'renderer/new.c', 'new')
+    write(repo.workspace, instruction, 'changed\n')
+    git(repo.workspace, 'add', 'renderer/new.c', instruction)
+    await assert.rejects(checkpoint(repo.config, 'probe', repo.head), /outside the admitted scope/)
+    assert.equal(git(repo.workspace, 'rev-parse', 'HEAD'), repo.head)
+    git(repo.workspace, 'reset', '-q'); git(repo.workspace, 'checkout', '--', instruction)
+    fs.rmSync(path.join(repo.workspace, 'renderer/new.c'))
+  }
   const nested = path.join(repo.workspace, 'renderer', 'sub')
   fs.mkdirSync(nested); git(nested, 'init', '-q')
   write(nested, 'file', 'nested')
@@ -961,12 +980,12 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
   write(h.workspace, 'tools/build/feature.py', 'FEATURE = 1\n')
   write(h.workspace, '.build/diagnostics/result.bin', 'disposable')
   write(h.workspace, '.build/experiments/log.txt', 'disposable')
-  assert.match(sessionGuard(h)({ agent, name: 'write',
-    arguments: { file_path: path.join(h.workspace, 'docs/agents.md') } }),
-  /ordinary documentation/)
-  assert.match(sessionGuard(h)({ agent, name: 'edit',
-    arguments: { file_path: path.join(h.workspace, 'tools/claude.local.md') } }),
-  /ordinary documentation/)
+  for (const [tool, rel] of [['write', 'docs/agents.md'], ['edit', 'tools/claude.local.md'],
+    ['write', 'AGENTS.migration.md'], ['edit', 'docs/AGENTS.migration.md'],
+    ['write', 'renderer/sub/agents.migration.md']]) {
+    assert.match(sessionGuard(h)({ agent, name: tool,
+      arguments: { file_path: path.join(h.workspace, rel) } }), /ordinary documentation/)
+  }
   assert.equal(sessionGuard(h)({ agent, name: 'write',
     arguments: { file_path: path.join(h.workspace, 'docs/proposal.md') } }), undefined)
   end(2)
@@ -981,13 +1000,16 @@ test('checkpoint admission refuses dangling links, gitlinks and moved history', 
   assert.equal(git(h.workspace, 'rev-parse', 'HEAD') !== baseline, true)
   assert.ok(fs.existsSync(path.join(h.workspace, '.build/diagnostics/result.bin')))
 
-  const before = git(h.workspace, 'rev-parse', 'HEAD')
-  assert.equal((await admit(3)).kind, 'enter')
-  write(h.workspace, 'docs/agents.md', 'proposed policy\n')
-  end(3)
-  await assert.rejects(flushSession(h, agent), /outside the admitted scope/)
-  assert.equal(git(h.workspace, 'rev-parse', 'HEAD'), before)
-  fs.rmSync(path.join(h.workspace, 'docs/agents.md'))
+  for (const nestedInstruction of ['docs/agents.md', 'docs/AGENTS.migration.md',
+    'renderer/sub/agents.migration.md']) {
+    const { h: guarded, agent: gAgent, admit: gAdmit, end: gEnd } = await enteredSession(t)
+    const before = git(guarded.workspace, 'rev-parse', 'HEAD')
+    write(guarded.workspace, nestedInstruction, 'proposed policy\n')
+    gEnd(1)
+    await assert.rejects(flushSession(guarded, gAgent), /outside the admitted scope/)
+    assert.equal(git(guarded.workspace, 'rev-parse', 'HEAD'), before)
+    assert.equal((await gAdmit(2)).kind, 'reject')
+  }
 
   for (const [staged, content, rejection, options] of [
     ['dsh/plugin/node_modules/pkg/index.js', 'generated\n', /outside the admitted scope/],
@@ -1323,24 +1345,6 @@ test('native persistence failure closes admission and preserves an earlier termi
   assert.equal((await externalFlow.admit(2)).kind, 'reject')
 })
 
-test('a continuation near expiry settles work and terminates boundedly', async t => {
-  const { h, agent, admit, end } = await enteredSession(t, { seconds: 10,
-    goal: { id: 'goal-1', revision: 1 } })
-  write(h.workspace, 'renderer/last-work.c', 'int last_work;')
-  h.runtime.spawn({})
-  end(1)
-  h.finishWriters()
-  const next = await admit(2)
-  assert.equal(next.kind, 'reject')
-  assert.ok(fs.existsSync(h.stopPath))
-  assert.equal(h.launch().disposition, 'expired')
-  assert.equal(h.disarmed(), 1)
-  assert.equal(git(h.workspace, 'status', '--porcelain'), '')
-  assert.notEqual(git(h.workspace, 'rev-parse', 'HEAD'), h.head)
-  assert.equal(git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD'),
-    'renderer/last-work.c')
-})
-
 test('malformed prepared references remain correctable live requests', { timeout: 10_000 }, async t => {
   const results = [
     { ok: false, status: 'failed', acquisition: null, request_error: true,
@@ -1351,13 +1355,8 @@ test('malformed prepared references remain correctable live requests', { timeout
       operational: { ok: true, settled: true, problems: [] },
       scientific: { status: 'observed', problems: [] } },
   ]
-  let index = 0
-  const worker = () => ({
-    done: Promise.resolve({ exitCode: 1, signal: null }),
-    collected: { stdout: stream(JSON.stringify(results[Math.min(index++, 1)])),
-      stderr: stream('') },
-    waitForExit: () => Promise.resolve(true),
-  })
+  const worker = () => workerHandle(Promise.resolve(failedExit), results.shift())
+
   const { h, agent } = await enteredSession(t, {
     live: { capture: captureFixture(undefined, binding('/candidate/.build/x86_64/libeu4-metal-live.dylib')) },
     goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker })
@@ -1378,94 +1377,81 @@ test('malformed prepared references remain correctable live requests', { timeout
 })
 
 test('required identity prerequisites block the goal for trace and live compare', { timeout: 10_000 }, async t => {
-  const worker = value => () => ({
-    done: Promise.resolve({ exitCode: 1, signal: null }),
-    collected: { stdout: stream(JSON.stringify(value)), stderr: stream('') },
-    waitForExit: () => Promise.resolve(true),
-  })
   const prerequisite = 'required function-identity prerequisite: corpus unavailable'
   const traceFailure = { ok: false, status: 'unavailable', acquisition: '/evidence/research/dsh-trace-x',
     operational: { ok: false, settled: true, problems: [prerequisite] },
     scientific: { status: 'unavailable', problems: [] } }
-  const traceSession = await enteredSession(t, { live: { capture: captureFixture() },
-    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: worker(traceFailure) })
-  traceSession.h.setInitiator(traceSession.agent)
-  await assert.rejects(traceSession.h.mounted.get('eu4_trace').execute(
-    { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl' },
-    { agent: traceSession.agent, signal: new AbortController().signal }), /operational failure/)
-  await tick(); await tick()
-  assert.deepEqual([traceSession.h.blocked().length,
-    traceSession.h.blocked()[0].reason.code, traceSession.h.disarmed()],
-  [1, 'operational-error', 1])
-  assert.equal((await traceSession.admit(2)).kind, 'reject')
-
   const compareFailure = { status: 'unavailable', detail: prerequisite,
     operational: { ok: false, problems: [prerequisite] } }
-  const { h: compareH, agent: compareAgent } = await enteredSession(t, {
-    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: worker(compareFailure) })
-  for (const name of ['a', 'b'])
-    fs.mkdirSync(path.join(compareH.root, 'evidence', 'research', name), { recursive: true })
-  compareH.setInitiator(compareAgent)
-  await assert.rejects(compareH.mounted.get('eu4_live_compare').execute(
-    { reference: 'evidence:a', candidate: 'evidence:b', out: 'out' },
-    { agent: compareAgent, signal: new AbortController().signal }), /operational failure/)
-  await tick(); await tick()
-  assert.deepEqual([compareH.blocked().length,
-    compareH.blocked()[0].reason.code, compareH.disarmed()],
-  [1, 'operational-error', 1])
-
   const ordinary = { disposition: 'incomparable',
     findings: ['the acquisitions are not of the same function and entry'],
     identity: {}, source: {} }
-  const { h: scientificH, agent: scientificAgent } = await enteredSession(t, {
-    goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: worker(ordinary) })
-  for (const name of ['a', 'b'])
-    fs.mkdirSync(path.join(scientificH.root, 'evidence', 'research', name), { recursive: true })
-  scientificH.setInitiator(scientificAgent)
-  const result = await scientificH.mounted.get('eu4_live_compare').execute(
-    { reference: 'evidence:a', candidate: 'evidence:b', out: 'out' },
-    { agent: scientificAgent, signal: new AbortController().signal })
-  assert.equal(result.disposition, 'incomparable')
-  assert.deepEqual([scientificH.blocked().length, scientificH.disarmed()], [0, 0])
+  for (const response of [traceFailure, compareFailure, ordinary]) {
+    const trace = response === traceFailure
+    const { h, agent, admit } = await enteredSession(t, {
+      live: trace ? { capture: captureFixture() } : undefined,
+      goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: settledWorker(response) })
+    if (!trace) for (const name of ['a', 'b'])
+      fs.mkdirSync(path.join(h.root, 'evidence', 'research', name), { recursive: true })
+    h.setInitiator(agent)
+    const call = h.mounted.get(trace ? 'eu4_trace' : 'eu4_live_compare').execute(trace
+      ? { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl' }
+      : { reference: 'evidence:a', candidate: 'evidence:b', out: 'out' },
+    { agent, signal: new AbortController().signal })
+    if (response === ordinary) {
+      assert.equal((await call).disposition, 'incomparable')
+      assert.deepEqual([h.blocked().length, h.disarmed()], [0, 0])
+    } else {
+      await assert.rejects(call, /operational failure/)
+      await tick(); await tick()
+      assert.deepEqual([h.blocked().length, h.blocked()[0].reason.code, h.disarmed()],
+        [1, 'operational-error', 1])
+      assert.equal((await admit(2)).kind, 'reject')
+    }
+  }
 })
 
-test('the time reserve is rechecked after pre-step awaits', { timeout: 10_000 }, async t => {
-  const realNow = Date.now, realPerformanceNow = performance.now
-  let offset = 0
-  Date.now = () => realNow() + offset
-  performance.now = () => realPerformanceNow.call(performance) + offset
-  t.after(() => { Date.now = realNow; performance.now = realPerformanceNow })
-  const { h, agent, admit, end } = await enteredSession(t, { seconds: 30,
-    goal: { id: 'goal-1', revision: 1, phase: 'active' } })
-  write(h.workspace, 'renderer/settled-work.c', 'int settled_work;')
-  end(1)
-  const next = await admit(2, async () => { offset += 21_000; return { kind: 'enter' } })
-  assert.equal(next.kind, 'reject')
-  const settled = git(h.workspace, 'rev-parse', 'HEAD')
-  assert.notEqual(settled, h.head)
-  assert.equal(git(h.workspace, 'status', '--porcelain'), '')
-  assert.equal(h.api.open(), false)
-  assert.equal(h.disarmed(), 1)
-  assert.equal(h.launch().disposition, 'expired')
-  assert.equal(h.launch().settled, settled)
-  assert.equal(fs.existsSync(h.stopPath), true)
-  const terminal = h.launch()
-  assert.equal((await admit(2)).kind, 'reject')
-  assert.deepEqual(h.launch(), terminal)
-})
-
-test('repeated pre-step in an active round is not cut short near expiry', { timeout: 10_000 }, async t => {
-  const { h, agent, admit, end } = await enteredSession(t, { seconds: 17,
-    goal: { id: 'goal-1', revision: 1 } })
-  end(1)
-  h.finishWriters()
-  assert.equal((await admit(2)).kind, 'enter')
-  await new Promise(resolve => setTimeout(resolve, 2_500))
-  assert.equal((await admit(2)).kind, 'enter')
-  assert.equal(fs.existsSync(h.stopPath), false)
-  assert.equal(h.disarmed(), 0)
-  assert.equal(h.launch().disposition, 'open')
-  end(2)
+test('the reserve applies to new rounds before and after awaits, never active steps', async t => {
+  const now = performance.now.bind(performance)
+  let elapsed = 0
+  t.mock.method(performance, 'now', () => now() + elapsed)
+  for (const when of ['before', 'during', 'active']) {
+    const { h, admit, end } = await enteredSession(t, { seconds: 30,
+      goal: { id: 'goal-1', revision: 1, phase: 'active' } })
+    write(h.workspace, 'renderer/last-work.c', 'int last_work;')
+    h.runtime.spawn({})
+    end(1)
+    h.finishWriters()
+    if (when === 'active') assert.equal((await admit(2)).kind, 'enter')
+    if (when !== 'during') elapsed += 21_000
+    const next = await admit(2, async () => {
+      assert.notEqual(when, 'before')
+      if (when === 'during') elapsed += 21_000
+      return { kind: 'enter' }
+    })
+    if (when === 'active') {
+      assert.equal(next.kind, 'enter')
+      assert.equal(fs.existsSync(h.stopPath), false)
+      assert.equal(h.disarmed(), 0)
+      assert.equal(h.launch().disposition, 'open')
+      end(2)
+      continue
+    }
+    assert.equal(next.kind, 'reject')
+    const settled = git(h.workspace, 'rev-parse', 'HEAD')
+    assert.notEqual(settled, h.head)
+    assert.equal(git(h.workspace, 'status', '--porcelain'), '')
+    assert.equal(git(h.workspace, 'show', '--pretty=format:', '--name-only', 'HEAD'),
+      'renderer/last-work.c')
+    assert.equal(h.api.open(), false)
+    assert.equal(h.disarmed(), 1)
+    assert.ok(fs.existsSync(h.stopPath))
+    const terminal = h.launch()
+    assert.equal(terminal.disposition, 'expired')
+    assert.equal(terminal.settled, settled)
+    assert.equal((await admit(2)).kind, 'reject')
+    assert.deepEqual(h.launch(), terminal)
+  }
 })
 
 test('expiry with failed settlement still attempts native persistence', async t => {
@@ -1480,4 +1466,35 @@ test('expiry with failed settlement still attempts native persistence', async t 
   assert.equal(h.launch().disposition, 'expired')
   assert.ok(fs.existsSync(path.join(h.workspace, 'renderer/expired.c')))
   assert.equal((await admit(2)).kind, 'reject')
+})
+
+test('pinned DSH instruction loader renders only AGENTS.migration.md without truncation', async t => {
+  const dshBin = fs.realpathSync(execFileSync('/usr/bin/which', ['dsh'], { encoding: 'utf8' }).trim())
+  const loader = await import(pathToFileURL(path.resolve(path.dirname(dshBin),
+    '../node_modules/@deepseek-ai/dsh-agent-instructions/lib/index.js')).href)
+  const root = scratch(t), dshHome = path.join(root, 'dsh'), agentsHome = path.join(root, 'agents')
+  const config = { dshHome, agentsHome, maxBytes: 65536,
+    instructionFileCandidates: ['AGENTS.migration.md'], localInstructionFileCandidates: [] }
+  const candidate = path.join(root, 'candidate')
+  fs.mkdirSync(path.join(candidate, '.git'), { recursive: true })
+  write(candidate, 'AGENTS.md', 'DEV_SENTINEL\n')
+  write(candidate, 'AGENTS.local.md', 'LOCAL_DEV_SENTINEL\n')
+  write(candidate, 'CLAUDE.md', 'CLAUDE_SENTINEL\n')
+  write(candidate, 'CLAUDE.local.md', 'CLAUDE_LOCAL_SENTINEL\n')
+  write(candidate, 'AGENTS.migration.md', 'MIGRATION_SENTINEL\n')
+  assert.deepEqual((await loader.discoverBaselineInstructionFiles({ cwd: candidate, ...config }))
+    .map(file => file.displayPath), ['AGENTS.migration.md'])
+  const synthetic = await loader.loadBaselineInstructions({ cwd: candidate, ...config })
+  assert.deepEqual([synthetic.omitted, synthetic.truncated], [[], []])
+  assert.match(synthetic.text, /MIGRATION_SENTINEL/)
+  for (const excluded of ['DEV_SENTINEL', 'LOCAL_DEV_SENTINEL', 'CLAUDE_SENTINEL', 'CLAUDE_LOCAL_SENTINEL'])
+    assert.doesNotMatch(synthetic.text, new RegExp(excluded))
+
+  const repoDiscovered = await loader.discoverBaselineInstructionFiles({ cwd: INFRA, ...config })
+  assert.deepEqual(repoDiscovered.map(file => file.displayPath), ['AGENTS.migration.md'])
+  const actual = await loader.loadBaselineInstructions({ cwd: INFRA, ...config })
+  assert.deepEqual([actual.omitted, actual.truncated], [[], []])
+  assert.ok(Buffer.byteLength(actual.text, 'utf8') <= 12 * 1024)
+  assert.ok(actual.text.includes(fs.readFileSync(path.join(INFRA, 'AGENTS.migration.md'), 'utf8').trim()))
+  assert.doesNotMatch(actual.text, /# EU4 workbench development|## 7\. Source budget/)
 })

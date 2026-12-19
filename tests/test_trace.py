@@ -881,20 +881,18 @@ def assert_settled_refusal(test, result, message, *, request_error=False):
     test.assertIn(message, " ".join(result["operational"]["problems"]))
 
 
-def compare_acquisitions(original, candidate, evidence: Path) -> dict:
-    """Compare two produced acquisitions through the trusted admission."""
-    from validation import function_compare as fc
+@contextlib.contextmanager
+def retained_trace(evidence: Path):
+    """Reuse the producer's pinned test target when reopening its observations."""
+    with (mock.patch.object(trace, "evidence_root", return_value=evidence),
+          mock.patch.object(trace, "TARGET", evidence / "target.json"),
+          mock.patch.object(trace.original_process, "_library_uuid", return_value=MODULE_UUID)):
+        yield
 
-    request = json.loads((_acquisition(original) / "native/request.json").read_text())
-    target = Path(evidence) / "target.json"
-    target.write_text(json.dumps({"sha256": request["executable_sha256"],
-        "text_rva": {"start": "0x0", "end": "0x100000000"}}))
-    with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-            mock.patch.object(trace, "TARGET", target), \
-            mock.patch.object(trace.original_process, "_library_uuid",
-                              return_value=MODULE_UUID):
-        return fc.compare_retained(str(_acquisition(original)),
-                                   str(_acquisition(candidate)))
+
+def compare_acquisitions(original, candidate, evidence: Path) -> dict:
+    with retained_trace(evidence):
+        return fc.compare_retained(_acquisition(original), _acquisition(candidate))
 
 
 class ProducerVerifierTests(unittest.TestCase):
@@ -1284,20 +1282,10 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(result["disposition"], "incomparable", result)
 
     def _rewrite_observation_function(self, root: Path, symbol: str) -> None:
-        observation_path = root / "native/observation.json"
-        observation = json.loads(observation_path.read_bytes())
-        for invocation in observation["invocations"]:
-            invocation["function"].update(symbol_name=symbol, frame=symbol)
-        data = json.dumps(observation, indent=2, sort_keys=True).encode() + b"\n"
-        observation_path.write_bytes(data)
-        record_path = root / "acquisition.json"
-        record = json.loads(record_path.read_bytes())
-        record["observation_sha256"] = trace.sha256_bytes(data)
-        record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
-        request = json.loads((root / "native/request.json").read_bytes())
-        (root.parent.parent / "target.json").write_text(json.dumps({
-            "sha256": request["executable_sha256"],
-            "text_rva": {"start": "0x0", "end": "0x100000000"}}))
+        def rename(observation):
+            for invocation in observation["invocations"]:
+                invocation["function"].update(symbol_name=symbol, frame=symbol)
+        _rewrite_retained(root, "native/observation.json", "observation_sha256", rename)
 
     def test_identity_prerequisite_classification_is_operational(self):
         evidence = self.evidence()
@@ -1335,10 +1323,6 @@ class ProducerVerifierTests(unittest.TestCase):
         (root.parent / "artifact-admission.json").write_text(json.dumps({
             "source": {"head": "UNRELATED", "build_association": "verified"}}))
         (root / "metal-report.json").write_text("{}")
-        request = json.loads((root / "native/request.json").read_text())
-        (evidence / "target.json").write_text(json.dumps({
-            "sha256": request["executable_sha256"],
-            "text_rva": {"start": "0x0", "end": "0x100000000"}}))
         with mock.patch.object(trace, "evidence_root", return_value=evidence), \
                 mock.patch.object(trace, "TARGET", evidence / "target.json"):
             fresh = trace.acquisition_report(root)
@@ -1447,15 +1431,7 @@ class ProducerVerifierTests(unittest.TestCase):
         original = produce(self, mode="gl", evidence=evidence)
         candidate = produce(self, mode="gl-live", evidence=evidence,
                             function="_GfxOtherEntry")
-        request = json.loads((Path(original["acquisition"]) / "native/request.json").read_text())
-        (evidence / "target.json").write_text(json.dumps({
-            "sha256": request["executable_sha256"],
-            "text_rva": {"start": "0x0", "end": "0x100000000"}}))
-        patches = (mock.patch.object(trace, "evidence_root", return_value=evidence),
-                   mock.patch.object(trace, "TARGET", evidence / "target.json"),
-                   mock.patch.object(trace.original_process, "_library_uuid",
-                                     return_value=MODULE_UUID))
-        with patches[0], patches[1], patches[2]:
+        with retained_trace(evidence):
             with mock.patch("tools.research.function_names",
                             side_effect=research.ResearchError("corpus unavailable")):
                 with self.assertRaises(trace.TracePrerequisiteError):
@@ -1479,10 +1455,7 @@ class ProducerVerifierTests(unittest.TestCase):
 
     def test_depth_state_semantics_are_compared_from_admitted_states(self):
         evidence, original, candidate = self.pair()
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"), \
-                mock.patch.object(trace.original_process, "_library_uuid",
-                                  return_value=MODULE_UUID):
+        with retained_trace(evidence):
             first = trace.admit_acquisition(original["acquisition"])
             second = trace.admit_acquisition(candidate["acquisition"])
 
@@ -1997,10 +1970,7 @@ class ProducerVerifierTests(unittest.TestCase):
 
 
 def _cold_report(evidence: Path, root: Path) -> dict:
-    with (mock.patch.object(trace, "evidence_root", return_value=evidence),
-          mock.patch.object(trace, "TARGET", evidence / "target.json"),
-          mock.patch.object(trace.original_process, "_library_uuid",
-                            return_value=MODULE_UUID)):
+    with retained_trace(evidence):
         return trace.acquisition_report(root)
 
 
@@ -2448,14 +2418,44 @@ class SetterTrustedPathTests(unittest.TestCase):
                 "observation": observation, "record": {"mode": mode}}
 
     @staticmethod
-    def _patch(observation, region: str, offset: int, value: int, size: int = 4):
-        data = bytearray(bytes.fromhex(
-            observation["memory"]["exit"][region]["bytes"]))
+    def _patch(observation, region: str, offset: int, value: int, size: int = 4, phase="exit"):
+        record = observation["memory"][phase][region]
+        data = bytearray.fromhex(record["bytes"])
         data[offset:offset + size] = value.to_bytes(size, "little")
-        observation["memory"]["exit"][region]["bytes"] = bytes(data).hex()
+        record["bytes"] = data.hex()
 
-    def compare(self, original, candidate):
-        return fc.compare_set_vertex_buffers(original, candidate)
+    def test_incoming_binding_differences_are_diagnostic_only(self):
+        original, metal = self._state("gl", candidate=False), self._state("metal-live", candidate=True)
+
+        def compare():
+            with mock.patch.object(trace, "admit_acquisition", side_effect=[original, metal]):
+                return fc.compare_retained("original", "metal")
+
+        for state, value in ((original, 4), (metal, 1)):
+            state["path"] = state["record"]["mode"]
+            observation = state["observation"]
+            entry = observation["memory"]["entry"]
+            entry["samplers"] = entry["buffer_element"]
+            entry["sampler_header"] = {"address": self.HEADER,
+                                       "bytes": (bytes(20) + struct.pack("<f", value)).hex()}
+            state["request"].update(registers=["rdi", "r9"], memory=[{"name": k} for k in entry])
+            for phase in ("entry", "exit"):
+                self._patch(observation, "master", 0xA8 - 0x64, value, phase=phase)
+        result = compare()
+        self.assertEqual(result["disposition"], "exact")
+        self.assertEqual(result["input_differences"], {"master+0xa8": [4, 1]})
+        for state in (original, metal):
+            state["observation"]["registers"]["entry"]["r9"] = self.ELEMENT
+            state["request"].update(rva="0x15ecbf2", function="_GfxSetTextures")
+        result = compare()
+        self.assertEqual(result["disposition"], "unsupported")
+        self.assertEqual(result["input_differences"]["sampler+0x14"], [4.0, 1.0])
+        metal["observation"]["invocation"] = 2
+        self.assertNotIn("input_differences", compare())
+        metal["observation"]["invocation"] = 1
+        metal["observation"]["memory"]["entry"]["sampler_header"]["address"] += 1
+        metal["request"]["memory"] = [{"name": "samplers"}, {"name": "sampler_header"}]
+        self.assertNotIn("input_differences", compare())
 
     def test_candidate_effective_request_selection_is_explicit(self):
         base = {"function": "_GfxCreateDepthStencilState", "rva": "0x15e9d61",
@@ -2476,10 +2476,9 @@ class SetterTrustedPathTests(unittest.TestCase):
 
     def test_selected_domain_and_preservation(self):
         original = self._state("gl", candidate=False)
-        self.assertEqual(self.compare(original, self._state("gl-live", candidate=True))
-                         ["disposition"], "exact")
-        self.assertEqual(self.compare(original, self._state("metal-live", candidate=True))
-                         ["disposition"], "exact")
+        for mode in ("gl-live", "metal-live"):
+            result = fc.compare_set_vertex_buffers(original, self._state(mode, candidate=True))
+            self.assertEqual(result["disposition"], "exact")
         cases = (
             (lambda o: self._patch(o, "master", 0x00, 0), "divergent"),
             (lambda o: self._patch(o, "master", 0xCC, 0x9999, 8), "divergent"),
@@ -2490,7 +2489,7 @@ class SetterTrustedPathTests(unittest.TestCase):
         for mutate, kind in cases:
             with self.subTest(kind=kind):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
-                self.assertEqual(self.compare(original, candidate)["disposition"], kind)
+                self.assertEqual(fc.compare_set_vertex_buffers(original, candidate)["disposition"], kind)
 
     def test_prepared_association_is_independent_of_setter_identity(self):
         request = {"function": "_GfxOtherEntry", "rva": "0x15ed123",

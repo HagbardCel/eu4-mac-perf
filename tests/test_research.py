@@ -8,6 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
+from dsh import run as launcher
 from tests import support
 from tools import emulate, evidence, research
 
@@ -332,9 +333,13 @@ class ResearchRetrievalTests(unittest.TestCase):
         self.assertEqual(search, self._q("search_text", "glBindTexture", limit=1))
 
     def test_corpus_binding_identity_and_read_only(self):
+        def preflight():
+            return launcher.research_corpus(self.root / "candidate", set())
+
         self.assertEqual((self._q("callers", "0x3000")["limit"], self._q("resolve", "x")["limit"]),
                          (100, 20))
         before = {path.name: path.read_bytes() for path in self.corpus.iterdir()}
+        self.assertEqual(preflight(), self.corpus.resolve())
         with mock.patch.object(research.process, "run",
                                side_effect=AssertionError("static retrieval launched a process")):
             for operation, target in (("resolve", "Exact::Name()"), ("decompile", "0x1000"),
@@ -346,7 +351,7 @@ class ResearchRetrievalTests(unittest.TestCase):
         with self.assertRaises(evidence.EvidenceError): evidence.admit_output(self.corpus / "retained")
         if (alias := self.corpus.parent / self.corpus.name.upper()).exists() and alias.samefile(self.corpus):
             with self.assertRaises(evidence.EvidenceError): evidence.admit_output(alias / "retained")
-        connection, identity = research._open_corpus(TARGET)
+        connection, identity = research.open_corpus(TARGET)
         self.assertEqual(identity["inventory_bundle_digest"], "bundle-digest")
         with self.assertRaises(sqlite3.OperationalError):
             connection.execute("CREATE TABLE injected (id INTEGER)")
@@ -355,6 +360,8 @@ class ResearchRetrievalTests(unittest.TestCase):
                                    ("", "absolute"), ("relative/corpus", "absolute")):
             with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": configured}):
                 document = self._q("resolve", "Exact::Name()")
+                with self.assertRaisesRegex(SystemExit, detail):
+                    preflight()
             self.assertEqual((document["status"], detail in document["detail"]), ("unavailable", True))
         self.assertFalse((self.root / "missing").exists())
         for name, wal, status in (("wal", b"pending", "unavailable"), ("zero", b"", "present")):
@@ -362,6 +369,9 @@ class ResearchRetrievalTests(unittest.TestCase):
             (directory / "index.sqlite-wal").write_bytes(wal)
             with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(directory)}):
                 document = self._q("resolve", "Exact::Name()")
+                if wal:
+                    with self.assertRaisesRegex(SystemExit, "WAL"):
+                        preflight()
             self.assertEqual((document["status"], bool(wal) and "WAL" in document["detail"]),
                              (status, bool(wal)))
         for name in ("index.sqlite", "provenance.json"):
@@ -369,19 +379,26 @@ class ResearchRetrievalTests(unittest.TestCase):
             (directory / name).symlink_to(self.root / "wal" / name)
         with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(directory)}):
             self.assertEqual(self._q("resolve", "Exact::Name()")["status"], "unavailable")
+            with self.assertRaisesRegex(SystemExit, "regular files required"):
+                preflight()
         for name, options, detail in (("wrong", {"executable_sha": "0" * 64}, "executable identity"),
                                       ("stale", {"bundle": "new", "stored_bundle": "old"},
                                        "inventory_bundle_digest")):
             directory = _write_corpus(self.root / name, **options)
             with mock.patch.dict(os.environ, {"EU4_RESEARCH_CORPUS": str(directory)}):
                 document = self._q("resolve", "Exact::Name()")
+                with self.assertRaisesRegex(SystemExit, detail):
+                    preflight()
             self.assertEqual((document["status"], document["result"]), ("identity_mismatch", None))
             self.assertIn(detail, document["detail"])
         checkout = self.root / "checkout"
         checkout.mkdir()
-        self.corpus.rename(checkout / "static-research")
         os.environ.pop("EU4_RESEARCH_CORPUS", None)
         with mock.patch.object(evidence, "REPO_ROOT", checkout):
+            with self.assertRaisesRegex(SystemExit, "unavailable"):
+                preflight()
+            self.corpus.rename(checkout / "static-research")
+            self.assertEqual(preflight(), (checkout / "static-research").resolve())
             self.assertEqual(self._q("resolve", "Exact::Name()")["status"], "present")
 
     def test_invalid_queries_and_cli_are_structured(self):

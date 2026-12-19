@@ -27,6 +27,16 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 - Replacing this function also means replacing the GL or SDL-GL effect it performs. A CPU-side store that feeds that effect is not optional.
 - Runtime execution of every branch is `unknown` unless a record is named below.
 
+## Candidate observations (2026-12-19)
+
+The experimental replacement in `472d4759` returned on the loading-screen
+path. The retained O/G comparison agreed within its observed scope. Both
+comparisons involving M were incomparable. Inspect the
+[master and sampler inputs](../init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19)
+before changing the setter. The candidate's unit table alone does not
+demonstrate application of these bindings by a draw. See the
+[integrated scope](../../../status.md#migration-orientation).
+
 ## Behavior
 
 - `static-verified`: 81 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First call in the body is `InternalSetTextureAndSamplerState` at instruction `0x00000000015ecc6d`. Non-logging calls, in first-seen order: `InternalSetTextureAndSamplerState`.

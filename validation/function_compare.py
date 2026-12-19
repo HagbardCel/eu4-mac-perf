@@ -14,7 +14,9 @@ reference identity, not the historical capture-time qualification.
 from __future__ import annotations
 
 import json
+import math
 import re
+import struct
 import subprocess
 import tempfile
 from functools import cache
@@ -569,12 +571,6 @@ def native_create_state(observation: dict, request: dict, descriptor_size: int,
     }
 
 
-def native_depth_state(observation: dict, request: dict) -> dict:
-    """Normalize one admitted live `_GfxCreateDepthStencilState` observation."""
-    return native_create_state(observation, request, DEPTH_DESCRIPTOR_SIZE,
-                               DEPTH_STATE_SIZE)
-
-
 def _disposition(findings: list[str], kind: str,
                  excluded: tuple[int, ...] = ()) -> dict:
     return {"disposition": kind, "findings": findings,
@@ -592,6 +588,8 @@ def _execution_mode(state: dict) -> str | None:
 ALLOWED_PAIRS = (("gl", "gl-live"), ("gl", "metal-live"), ("gl-live", "metal-live"))
 
 
+SET_SHADER_ENTRY = "0x15ebbb0"
+SET_TEXTURES_ENTRY = "0x15ecbf2"
 SETTER_ENTRY = "0x15ebf41"
 SETTER_FUNCTION = "_GfxSetVertexBuffers"
 SETTER_REGION_SIZE = 0x10D
@@ -738,7 +736,7 @@ def _identity_problem(first: dict, second: dict, function: str | None = None,
 
 
 def _normalized_live_pair(reference: dict, candidate: dict, function: str, entry: str,
-                          normalize):
+                          normalize, *sizes):
     if problem := _identity_problem(reference, candidate, function, entry):
         return None, problem
     modes = (_execution_mode(reference), _execution_mode(candidate))
@@ -747,8 +745,9 @@ def _normalized_live_pair(reference: dict, candidate: dict, function: str, entry
             ["the execution configurations are not an admitted comparison pair"],
             "unsupported", ())
     try:
-        original = normalize(reference)
-        replacement = normalize(candidate)
+        original, replacement = (
+            {**normalize(state["observation"], state["request"], *sizes), "mode": mode}
+            for state, mode in zip((reference, candidate), modes))
     except ObservationError as error:
         return None, _disposition([str(error)], "incomplete", ())
     if not _admitted_provenance(original, modes[0]):
@@ -775,16 +774,10 @@ def _normalized_live_pair(reference: dict, candidate: dict, function: str, entry
     return (original, replacement), None
 
 
-def _setter_state(state: dict) -> dict:
-    mode = _execution_mode(state)
-    return {**native_set_vertex_buffers(state["observation"], state["request"]),
-            "mode": mode}
-
-
 def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
     """Compare the scoped vertex-binding contract of two admitted acquisitions."""
     pair, problem = _normalized_live_pair(
-        reference, candidate, SETTER_FUNCTION, SETTER_ENTRY, _setter_state)
+        reference, candidate, SETTER_FUNCTION, SETTER_ENTRY, native_set_vertex_buffers)
     if problem:
         return problem
     original, replacement = pair
@@ -822,21 +815,11 @@ BLEND_DESCRIPTOR_SIZE = 0x24
 BLEND_STATE_UNWRITTEN = (0x03,)
 
 
-def _state_contract_state(state: dict, descriptor_size: int,
-                          object_size: int) -> dict:
-    return {**native_create_state(state["observation"], state["request"],
-                                  descriptor_size, object_size),
-            "mode": _execution_mode(state)}
-
-
 def _compare_create_state(reference: dict, candidate: dict, function: str, entry: str,
                           descriptor_size: int, object_size: int, descriptor_offset: int,
                           unwritten: tuple[int, ...], label: str) -> dict:
-    def normalize(state: dict) -> dict:
-        return _state_contract_state(state, descriptor_size, object_size)
-
     pair, problem = _normalized_live_pair(
-        reference, candidate, function, entry, normalize)
+        reference, candidate, function, entry, native_create_state, descriptor_size, object_size)
     if problem:
         return problem
     original, replacement = pair
@@ -904,27 +887,73 @@ LIVE_CONTRACTS = {
 }
 
 
+def _binding_inputs(state: dict) -> dict:
+    """Read only observed entry fields whose pointer roles can be established."""
+    observation, request = state["observation"], state["request"]
+    registers = {reg: observation["registers"]["entry"][reg] for reg in request.get("registers", ())}
+    memory = {m["name"]: observation["memory"]["entry"][m["name"]]
+              for m in request["memory"] if m.get("phase") != "exit"}
+    fields = {}
+    for region, register, offset, name in (("handle", "rdi", 0xA8, "master"),
+                                           ("samplers", "r9", 0x14, "sampler_header")):
+        if region == "samplers" and request["rva"] != SET_TEXTURES_ENTRY:
+            continue
+        pointer, data = memory.get(region), memory.get(name)
+        if (not pointer or not data or not registers.get(register)
+                or pointer["address"] != registers[register]):
+            continue
+        raw = bytes.fromhex(pointer["bytes"])
+        if len(raw) < 8:
+            continue
+        base = _setter_u64(raw, 0)
+        expected = pointer["address"] if region == "handle" else data["address"]
+        if not base or base != expected:
+            continue
+        index = base + offset - data["address"]
+        payload = bytes.fromhex(data["bytes"])
+        if 0 <= index <= len(payload) - 4:
+            if name == "master":
+                fields["master+0xa8"] = _setter_u32(payload, index)
+            else:
+                value, = struct.unpack_from("<f", payload, index)
+                fields["sampler+0x14"] = value if math.isfinite(value) else payload[index:index+4].hex()
+    return fields
+
+
 def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     """Compare two retained acquisitions through their trusted acquisition admission."""
     from tools import trace
 
-    def admitted(directory: Path | str) -> dict:
+    admitted, refusals = [], []
+    for name, directory in (("reference", reference), ("candidate", candidate)):
         try:
-            return trace.admit_acquisition(directory)
+            admitted.append(trace.admit_acquisition(directory))
         except trace.TracePrerequisiteError:
             raise
         except trace.TraceError as error:
-            return {"refused": str(error)}
-
-    first, second = admitted(reference), admitted(candidate)
-    for name, document in (("reference", first), ("candidate", second)):
-        if "refused" in document:
-            return _disposition([f"the {name} acquisition is not admitted: "
-                                 f"{document['refused']}"], "incomplete", ())
-    first_request, second_request = first["request"], second["request"]
-    first_rva = first_request.get("rva")
-    compare = LIVE_CONTRACTS.get(first_rva) if first_rva == second_request.get("rva") else None
+            refusals.append(f"the {name} acquisition is not admitted: {error}")
+    if refusals:
+        return _disposition(refusals[:1], "incomplete")
+    first, second = admitted
+    left, right = first["request"], second["request"]
+    rva = left.get("rva") if left.get("rva") == right.get("rva") else None
+    compare = LIVE_CONTRACTS.get(rva)
     result = compare(first, second) if compare else _identity_problem(first, second)
+    # A preserved input can already differ before the setter. No new effect
+    # contract or verdict follows from these entry values.
+    a, b = first["observation"], second["observation"]
+    if (rva in (SETTER_ENTRY, SET_SHADER_ENTRY, SET_TEXTURES_ENTRY)
+            and left["function"] == right["function"]
+            and left["executable_sha256"] == right["executable_sha256"]
+            and tuple(map(_execution_mode, admitted)) in ALLOWED_PAIRS
+            and a["invocation"] == b["invocation"]
+            and a["return_address"] - a["image_base"] == b["return_address"] - b["image_base"]):
+        ref_inputs, candidate_inputs = map(_binding_inputs, admitted)
+        differences = {key: [value, candidate_inputs[key]] for key, value in ref_inputs.items()
+                       if key in candidate_inputs and value != candidate_inputs[key]}
+        if differences:
+            result["input_differences"] = differences
+
     result["identity"] = {
         "format": 1,
         "comparator": "validation/function_compare.py",

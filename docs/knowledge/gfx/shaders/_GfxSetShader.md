@@ -42,18 +42,15 @@ Indirect call instructions in the body: 1. An indirect site is not a resolved ca
 - `static-verified` (`SShaderOpenGL::SetAll`, entry `0x15ebc40`, 0x15ebc40..0x15ebca5): if either dword at `this + 4` or `this + 8` is zero, return immediately. Otherwise call `glewUseProgramObjectARB(*(this + 0))`, then for `i = 0..15` call `glewUniform1i(*(int *)(this + 0x34 + 4*i), i)`, and finally call `glewUniform1i(*(int *)(this + 0x74), 15)`. The target disassembly at `0x15ebc86..0x15ebc99` shows the final operation is a real tail call (`jmpq *%rax`) to the `glewUniform1i` pointer. The decompiler warning at `0x1015ebc99` describes that indirect tail jump as an indirect jump/call; it is not an extra unknown branch, and the 16-entry loop plus the `+0x74` sampler operation is the complete verified body.
 - `inferred`: which branches run in a real frame, and which callers depend on the return register, are not established by the static body.
 
-## Live migration status (2026-12-18)
+## Live migration status (2026-12-19)
 
-Any Metal replacement installed at `_GfxSetShader` (`0x15ebbb0`) is
-**experimental** until its faithful reconstructed OpenGL implementation and
-applicable authentic O/G, G/M and direct O/M differentials are established. An
-exploratory replacement may establish the reached boundary or continuation and
-must state that concrete purpose; successful native continuation alone does not
-qualify the capability. The next migration session should reconcile this
-incomplete scientific work before accumulating unrelated exploratory
-replacements. The permanent reconstruction and differential procedure in
-[AGENTS.md](../../../../AGENTS.md#1-objective) applies; no separate
-function-specific migration campaign is created.
+The [integrated renderer](../../../status.md#migration-orientation) stops at
+this guard. In the separate `472d4759` candidate, the invocation-1 O/G, G/M
+and direct O/M comparisons agreed on the observed null-to-new CPU effects.
+They leave old-shader cleanup, subsequent draw behavior and independent
+qualification open. The master anisotropy value already differed at entry.
+See the [corresponding observations](../init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19)
+before interpreting a later texture-binding difference.
 
 ## Installation and callsite facts
 

@@ -95,9 +95,13 @@ def _rva_text(value: str | None) -> str | None:
     return None if not value else _rva(int(value, 16))
 
 
-def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
-    try: directory = evidence.research_corpus()
-    except evidence.EvidenceError as exc: raise _Unavailable(str(exc)) from None
+def open_corpus(target: dict, directory: Path | None = None) -> tuple[sqlite3.Connection, dict]:
+    """Open the bound read-only corpus and verify its provenance. Caller closes it."""
+    if directory is None:
+        try:
+            directory = evidence.research_corpus()
+        except evidence.EvidenceError as exc:
+            raise _Unavailable(str(exc)) from None
     database, declared_path = directory / "index.sqlite", directory / "provenance.json"
     if any(path.is_symlink() or not path.is_file() for path in (database, declared_path)):
         raise _Unavailable(f"static corpus files unavailable (regular files required): {directory}")
@@ -150,7 +154,7 @@ def _open_corpus(target: dict) -> tuple[sqlite3.Connection, dict]:
 def function_names(entry_rva: int) -> set[str]:
     """Return retained corpus aliases for one exact entry; raise if unavailable."""
     try:
-        connection, _ = _open_corpus(_target()[0])
+        connection, _ = open_corpus(_target()[0])
     except (ResearchError, evidence.EvidenceError, OSError, ValueError, TypeError) as error:
         raise ResearchError(f"static corpus identity is unavailable: {error}") from None
     try:
@@ -510,7 +514,7 @@ def _query(operation: str, target: str, *, offset: int = 0,
     if type(limit) is not int or not 0 < limit <= maximum:
         return _status(document, "invalid", f"limit must be from 1 to {maximum} for {operation}")
     try:
-        connection, identity = _open_corpus(target_document)
+        connection, identity = open_corpus(target_document)
     except _Unavailable as exc:
         return _status(document, "unavailable", str(exc))
     except _Mismatch as exc:

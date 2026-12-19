@@ -48,7 +48,9 @@ python3.14 dsh/run.py \
 
 The launcher refuses to start unless:
 
-- the candidate is a clean, registered linked worktree on a named branch;
+- the candidate is a clean, registered linked worktree on a named branch
+  tracking a readable, non-empty, non-symlink `AGENTS.migration.md` brief
+  within the 65,536-byte instruction limit;
 - the validator is a distinct, clean checkout at exactly the approved commit;
 - the candidate and the integration checkout do not overlap; the candidate,
   validator, evidence root, dedicated DSH home, trusted interpreter and shared
@@ -57,9 +59,17 @@ The launcher refuses to start unless:
   inside the integration checkout or validator;
 - the web profile is provisioned from the tracked patch and `@eu4/dsh`
   resolves to this checkout;
-- the composed profile enables the native goal, goal driver, sandbox and EU4
-  rows, disables scheduling, terminals and extra workspace roots, and selects
-  the confined `workspace-write`/`never` permission preset;
+- the composed profile enables the native goal, goal driver, sandbox,
+  `agent-preset-registry` (defaulting to `standard`), `preset-standard` and EU4
+  rows, disables scheduling, terminals, extra workspace roots, host-plane
+  `agent-instructions` and all other agent presets (`preset-ptc`,
+  `preset-minimal`, `preset-cordis` or custom presets), selects the confined
+  `workspace-write`/`never` permission preset, and configures
+  `preset-standard`'s `dsh-agent-instructions` to discover only
+  `AGENTS.migration.md` with project-local overlays disabled
+  (`localInstructionFileCandidates: []`);
+- the read-only [static corpus](#scientific-tools) opens and its provenance
+  matches the index and pinned executable;
 - the bound Python interpreter imports NumPy, and the qualifier's `PATH`,
   `HOME` and `TMPDIR` are not candidate-controlled;
 - all trusted paths, the dedicated profile and the actual lock destinations are
@@ -91,8 +101,10 @@ game-normalized `borderless` value are handled without losing the original
 controlled values. Restoration conflicts keep the file and report an
 unsettled operational failure.
 
-The launcher imports `tools.evidence.root()` directly, rewrites the profile
-overlay from the tracked file, and binds one JSON session object
+The launcher imports `tools.evidence.root()` directly, composes the profile
+overlay from the tracked `dsh/profile/cordis.patch.yml` plus the
+`preset-standard` instruction override derived from `--dump-default-config`,
+verifies the resulting `--dump-config`, and binds one JSON session object
 (`EU4_DSH_BINDINGS`) containing the interpreter, integration root, validator,
 evidence root, trusted qualifier environment and native session identity. It
 holds nonblocking locks on the dedicated home and the candidate's Git worktree
@@ -129,7 +141,7 @@ by DSH. Open that URL, start a fresh session in the configured candidate
 workspace and submit once:
 
 ```text
-/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
+/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.migration.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
 ```
 
 The operator sets the envelope; the agent chooses investigations and continues
@@ -142,18 +154,14 @@ interruptions distinct from scientific results.
 
 ### Ordinary O → G → M workflow and live tool usability
 
-For each replacement capability the ordinary chronological order is O → G → M:
-identify the boundary from authentic M execution, recover original semantics,
-decide retention or replacement, implement or reuse faithful reconstructed G
-behavior and establish actual G dispatch, establish O/G correspondence,
-implement or reuse native M behavior and establish actual M dispatch, establish
-applicable G/M and direct O/M correspondence, then record scope and continue M
-execution. Exploratory M execution before G completion requires a concrete
-scientific or architectural question recorded in existing notes; keep it
-explicitly experimental and return to missing G reconstruction and comparisons
-before claiming completion. Do not accumulate unrelated exploratory
-replacements. Current `_GfxSetShader` exploratory work remains experimental
-until its reconstructed GL implementation and authentic differentials exist.
+Start at the [current orientation](../docs/status.md#migration-orientation)
+and check the active branch and binary identities. Use the
+[reconstruction procedure](../AGENTS.md#mandatory-reconstruction-and-differential-procedure).
+After establishing G dispatch, **run and evaluate O/G before porting or
+reusing M**. Resolve missing evidence or discrepancies. If a concrete
+question requires earlier exploratory M, record why, label the experiment
+and return to the missing reconstruction and comparisons. Check corresponding
+entry inputs before attributing a mismatch to a setter.
 
 Adding a new G/M function reuses the existing infrastructure: implement or
 reuse the faithful reconstructed engine entry, add one bounded row to the typed
@@ -248,33 +256,34 @@ capabilities has not yet been demonstrated and is not claimed.
 | `eu4_trace` | `tools.trace` | integration checkout | privileged operational owner |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout | independent qualification |
 
-Every tool description distinguishes operational prerequisites from scientific
-findings and gives a concise verified example; the canonical live requests are
-`{"request": "<prepared-dir>"}` for capture and
-`{"function": "<symbol>", "rva": "0x<rva>", "mode": "gl"|"gl-live"|"metal-live",
-"replacement": "<symbol>", "memory": ["name=register:offset:size[:indirect]"]}`
-for trace. Retained research references are `evidence:<path>` relative to
-`$EU4_EVIDENCE_ROOT/research/`; ordinary workload inputs may instead be
-candidate-relative directories.
-
 ### Canonical scientific requests (verified against the interfaces)
 
-Copy a retained workload directory under the candidate `.build/experiments/`
-when a candidate-relative input is required; `evidence:<path>` always means
-`$EU4_EVIDENCE_ROOT/research/<path>`.
+Use the smallest request that answers the question. Follow a known trace
+reference directly. To discover evidence, start with a small page and advance
+only as needed. `evidence:<path>` resolves under `$EU4_EVIDENCE_ROOT/research/`.
+Use a fresh candidate-relative output directory for each retained result.
+
+For `eu4_trace`, send register and memory selectors as arrays. A normal
+selector captures both phases. Use `@exit` for newly returned objects.
+Omit `invocation` and `count` for a single first call or supply unquoted JSON
+integers (1–1,000,000 and 1–64 respectively). Only G takes `site`.
+For native controls and the full suite, [build both architectures](../README.md#build).
+Live libraries and the original executable are x86-64. The development
+hosts normally run on arm64.
 
 | Workflow | Request |
 | --- | --- |
-| Recover static semantics | `{"operation":"decompile","target":"_GfxSetPrimitiveType"}` or `{"operation":"resolve","target":"0x15ea76f"}` |
+| `eu4_research` | `{"operation":"decompile","target":"_GfxSetPrimitiveType","limit":1200}` or `{"operation":"resolve","target":"0x15ea76f"}` |
+| `eu4_inspect` inventory including trace summaries | `{"limit":5,"offset":0}` |
 | Inspect retained workload | `{"input":".build/experiments/workload"}` (omit `input` to enumerate evidence) |
 | Replay workload | `{"backend":"gl","input":".build/experiments/workload","out":".build/experiments/replay"}` |
 | Compare images | `{"reference":".build/experiments/expected.bgra","actual":".build/experiments/replay/result.bgra","width":4,"height":4,"reference_origin":"lower_left","actual_origin":"lower_left"}` |
 | Translate shader input | `{"input":".build/experiments/workload","out":".build/experiments/translate"}` |
 | Emulate original function | `{"request":".build/experiments/emulate.json","out":".build/experiments/emulate"}` |
 | Function differential | `{"function":"gfx_set_constant_buffer","experiment":".build/experiments/cb.json","out":".build/experiments/cb-diff"}` |
-| Compare authentic observations | `{"reference":"evidence:dsh-trace-jzgioqvu","candidate":"evidence:dsh-trace-fl2bn5r7","out":".build/experiments/live-diff"}` |
-| Observe original function | `{"function":"_GfxSetPrimitiveType","rva":"0x15ea76f","mode":"gl","registers":["rdi","rsi","rax"],"memory":["handle=rdi:0:8","state=rdi:8:12:indirect"],"invocation":1,"count":1}` (the tested primitive-setter observation; it is a boundary trace, not a complete function-comparison experiment) |
-| Observe reconstructed function | exact O/G pair used for the vertex-binding comparison: `{"function":"_GfxSetVertexBuffers","rva":"0x15ebf41","mode":"gl","registers":["rdi","rsi","rdx","rcx","r8","r9","rax","rbp","rsp","rip"],"memory":["handle=rdi:0:8","master=rdi:100:269:indirect","buffer_element=rdx:0:8","buffer_header=rdx:0:12:indirect"],"invocation":1,"count":1}` for O (`evidence:dsh-trace-jzgioqvu`); add `"mode":"gl-live","replacement":"eu4_gl_live_set_vertex_buffers","site":"vertex_buffers"` for G (`evidence:dsh-trace-fl2bn5r7`) |
+| `eu4_live_compare` | `{"reference":"evidence:dsh-trace-jzgioqvu","candidate":"evidence:dsh-trace-fl2bn5r7","out":".build/experiments/live-diff"}` |
+| `eu4_trace` original | `{"function":"_GfxSetPrimitiveType","rva":"0x15ea76f","mode":"gl","registers":["rdi","rsi","rax"],"memory":["handle=rdi:0:8","state=rdi:8:12:indirect"],"invocation":1,"count":1}` (the tested primitive-setter observation; it is a boundary trace, not a complete function-comparison experiment) |
+| `eu4_trace` reconstructed | exact O/G pair used for the vertex-binding comparison: `{"function":"_GfxSetVertexBuffers","rva":"0x15ebf41","mode":"gl","registers":["rdi","rsi","rdx","rcx","r8","r9","rax","rbp","rsp","rip"],"memory":["handle=rdi:0:8","master=rdi:100:269:indirect","buffer_element=rdx:0:8","buffer_header=rdx:0:12:indirect"],"invocation":1,"count":1}` for O (`evidence:dsh-trace-jzgioqvu`); change `mode` to `"gl-live"` and add `"replacement":"eu4_gl_live_set_vertex_buffers","site":"vertex_buffers"` for G (`evidence:dsh-trace-fl2bn5r7`) |
 | Prepare and acquire original capture | `python3.14 -m tools.capture prepare --out .build/experiments/capture --executable "/Applications/EuropaUniversalisIV/eu4.app/Contents/MacOS/eu4" --library "/Users/fabian/Projects/MiniProjects/eu4-mac-perf/eu4-mac-perf/.build/x86_64/libeu4-gl-capture.dylib" --caller-rva 0xed7ba9 --count 4 --expected-width 864 --expected-height 558 --first 0 --mode 5 --max-bytes 201326592 --max-operations 512 --submissions 3 --duration-ms 55000 --require-target`, then `{"request":".build/experiments/capture"}`. Use the exact operator-bound executable and `live.capture.files.library` observer paths; the launcher does not set `EU4_EXE`, and a candidate-relative observer differs from the operator binding. |
 | Qualify settled checkpoint | `{}` or `{"case":"synthetic-gl"}` |
 
@@ -392,9 +401,12 @@ rebuilds the index or writes the database. The corpus directory is
 `EU4_RESEARCH_CORPUS` when set (an absolute retained export directory holding
 `index.sqlite` and `provenance.json`), otherwise the ignored `static-research/`
 directory of the primary checkout, resolved identically from every branch and
-linked worktree. The launcher requires the resolved directory to exist outside
-the candidate workspace and temporary storage, and passes its absolute path
-through the bound environment to confined candidate execution. The operator
+linked worktree. Before acquiring locks or starting the clock the launcher
+protects the resolved location against candidate and temporary storage overlap,
+then opens and closes the same immutable database used by retrieval. Missing
+files, pending WAL data, incomplete schema and mismatched provenance stop
+preparation here. The launcher passes the absolute path through the bound
+environment to confined candidate execution. The operator
 may set `EU4_RESEARCH_CORPUS` to override the shared default. The retained
 `index.sqlite` and `provenance.json` must be regular non-symlink files; WAL
 inspection and SQLite access use the same resolved database path.
@@ -550,6 +562,15 @@ confinement; the candidate supplies observations, never an independent verdict.
 The result is `exact`, `divergent`, `incomparable`, `incomplete` or
 `unsupported`, labelled diagnostic even for `exact`. An unsupported function or
 entry effect is reported explicitly rather than mapped to another comparator.
+
+For corresponding vertex, shader and texture setter calls, an optional
+`input_differences` field reports observed entry values as
+`[reference, candidate]`. It covers the master dword at +0xa8 and, for the
+texture setter, the first sampler's float at +0x14 when the named regions
+and pointer roles are available. See the [anisotropy investigation](../docs/knowledge/gfx/init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19).
+A missing value cannot establish equality. This diagnostic can accompany
+an unsupported effect or an exact scoped result. It never changes the
+disposition or qualifies a function.
 
 Prepared associations use one reference resolver for both
 `tools.capture prepare --prepared-programs` and `eu4_trace`
@@ -742,6 +763,13 @@ bounded deadline terminate rather than consuming rounds with no-progress
 reports; never mark the permanent migration mission complete. Ordinary
 scientific failures remain scientific findings and do not terminate the goal.
 
+The 15-second reserve applies to admission of new continuation rounds.
+Allow for the operation, cleanup and verification. In the December 19 session,
+traces took about 46–49 seconds and a capture about 19 seconds. A round
+starting with 43 seconds left still saved an edit. These examples inform
+judgment, without setting a minimum time for all work. Report unchanged
+results once and allow native settlement. Do not poll the clock.
+
 The launcher retains sanitized launch facts in the dedicated home's `state/`
 beside the unique stop marker: candidate, branch and starting SHA; validator
 path and commit; minutes, UTC deadline, live authority and role-separated cumulative source policy;
@@ -780,7 +808,9 @@ Git commands all use the same hook, fsmonitor and signing overrides; the
 checkpoint's Git invocation is bounded. The stop
 marker under the dedicated home records admission closure only; it is not a
 shutdown receipt. The services used by the bounded session (subprocess, sandbox,
-sandbox policy and jobs) are required at plugin activation.
+sandbox policy, jobs and `agentPresets`) are required at plugin activation;
+session admission and tool guards reject any agent not composed and recorded
+under the `standard` preset.
 
 A changed round is committed once as an ordinary candidate commit before the
 next round is admitted; unchanged rounds create no commit, including a round
@@ -809,15 +839,18 @@ edits from replacing it; terminal failure also
 disarms continuation through the stop path. The positive
 allowlist admits candidate `renderer/`, `tools/`, `validation/`, `dsh/`,
 `tests/`, ordinary documentation under `docs/` and `README.md`, plus
-`CMakeLists.txt`, `requirements.txt` and `.gitignore`. The DSH instruction
-loader auto-loads `AGENTS.md`, `CLAUDE.md`, `AGENTS.local.md` and
-`CLAUDE.local.md` at project and nested scopes and refreshes them on file-tool
-touches; those names are refused by the checkpoint at every depth. The bounded
-guard also refuses direct `write`/`edit` calls to them as a convenience for
-accidental edits, but it does not inspect shell commands or patch tools, so
-full same-session write interception is not claimed: the working policy remains
-that instruction proposals stay in ordinary documentation until reviewed and
-adopted. Generated dependencies are ignored
+`CMakeLists.txt`, `requirements.txt` and `.gitignore`. In the dedicated EU4
+profile, `preset-standard` configures DSH's instruction loader to discover only
+`AGENTS.migration.md` with project-local overlays disabled
+(`localInstructionFileCandidates: []`), leaving development instructions
+(`AGENTS.md`) unloaded in autonomous sessions. Both `AGENTS.migration.md` and
+the default DSH filenames (`AGENTS.md`, `CLAUDE.md`, `AGENTS.local.md` and
+`CLAUDE.local.md`) are refused by the checkpoint at every depth. The bounded
+guard also refuses direct `write`/`edit` calls to all five names as a
+convenience for accidental edits, but it does not inspect shell commands or
+patch tools, so full same-session write interception is not claimed: the working
+policy remains that instruction proposals stay in ordinary documentation until
+reviewed and adopted. Generated dependencies are ignored
 through Git conventions (`node_modules/` and the existing `.gitignore` patterns);
 staged ignored paths, generated dependency directories and staged binary
 artifacts are refused, while maintained source under directories such as
@@ -868,6 +901,23 @@ worker exit.
 
 Inspect prior workers and retained changes, then start a fresh bounded session.
 Reconnecting to an existing session is not a new authorisation window.
+
+### Assessing session efficiency
+
+Review normal sessions externally from the existing event pairs. For example,
+the December 19 session made 28 calls and received 207,886 tool-result text
+characters before the first dedicated scientific call, 104 seconds after the
+goal. Count tool-result text once per call, excluding the first scientific
+call itself. This measures reading volume, not model tokens.
+
+For subsequent comparable launches, look for fewer than 80,000 characters
+and under 60 seconds to the first relevant scientific request, intact project
+instructions, no avoidable selector errors or branch changes, and at most one
+unchanged closing summary. Check whether O/G was actually evaluated before
+M, whether existing evidence was reused and whether the conclusion survived
+review. Record a reason when extra context was necessary. These are review
+targets only. Never rush an observation, bypass a prerequisite or add runtime
+quotas to meet them.
 
 ## Honest limits
 

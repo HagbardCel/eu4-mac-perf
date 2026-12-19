@@ -2,17 +2,93 @@
 
 ## Current policy: role-separated cumulative source budget (2026-12-18)
 
-Numerical maintained-source budgets apply to the **harness-development agent** developing and maintaining the harness, scientific tools and reusable workbench. They do not apply to the **autonomous migration agent** implementing reconstructed OpenGL, native Metal functionality, narrowly scoped engine semantics, function-specific observation/comparison contracts, regression tests, justified temporary replacements and consolidation. The 29,500 LOC architectural target remains a harness-design complexity aspiration.
+This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS.md#7-source-budget). Use it before changing the harness, scientific tools or reusable workbench. Autonomous migration follows [§7](../AGENTS.md#7-source-budget) directly. The architectural aspiration is 29,500 maintained LOC.
 
-**Agreed baseline and cumulative harness account.** Role separation is anchored at the agreed baseline commit **`bd719b90`**, whose total maintained-source census is **B0 = 54,390 LOC including tests**. Let `ΔH_i` be the net maintained-source change attributable to harness-development work at checkpoint `i` (scientific production code, enabling infrastructure, build/integration and tests; ordinary documentation is excluded) and `ΔM_i` the separate net change attributable to autonomous migration work. The accounts are:
+**Cumulative accounting.** At `bd719b90`, B0 = 54,390 maintained LOC including tests. Exclude ordinary documentation. Use the existing [Git census](#reproducing-the-census). Report gross additions, removals and net by responsibility from the previous checkpoint and cumulatively from B0.
 
-- Harness-development account: `H_t = B0 + Σ ΔH_i`.
-- Migration account (informational): `M_t = Σ ΔM_i`.
-- Total maintained-source census (recorded separately for architectural oversight and source references): `C_t = H_t + M_t`.
+- Harness account `H_t = B0 + Σ ΔH_i` includes only harness changes.
+- Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
+- Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-Migration changes never enter `H_t`; migration deletions create no harness budget credit, and migration growth neither consumes harness allowance nor requires harness compensation or unrelated deletions. Conversely, harness-development growth is governed only by the approved cumulative harness allowance and remains binding. The prior absolute total-tree ceiling **54,448 LOC** was measured before role separation; at `B0 = 54,390` its equivalent harness net-growth allowance is **+58 LOC**. The approved 500-LOC temporary overlap remains available to harness development only under its recorded replacement/retirement conditions and never converts migration changes into harness capacity.
+**Harness limits.** The approved +58 LOC from B0 gives a permanent harness ceiling of 54,448 LOC. Only measured harness savings free capacity. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
 
-**PR #373 requires operator approval before merge.** The corrected tree measures
+The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
+
+**Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Role-specific instructions (2026-12-19)
+
+The shared file sends development procedures to every migration session.
+Use DSH's installed instruction loader on the standard preset with a brief
+tracked in the candidate. Extend the existing launcher, session guard and
+checkpoint protections. A goal link alone would still load the development
+instructions and could silently miss the brief. Retire that shared loading
+behavior. No added dependency, controller, validator or live permission.
+
+The starting harness census is 56,079 LOC. The initial estimate was +125/−25
+LOC, net +100 (enabling +40, tests +60, scientific 0). Because DSH's `web`
+profile mounts `dsh-agent-instructions` inside `preset-standard` rather than
+the host plane, the launcher derives the `preset-standard` override from
+`--dump-default-config` instead of duplicating the 173-line preset, enforces
+full `--dump-config` tampering checks and fail-closed candidate brief
+admission (`O_NOFOLLOW`, `fstat`, UTF-8, size cap and tracked-blob checks),
+and tests all refusal paths plus the pinned DSH loader directly.
+
+| Harness responsibility | Change from 56,079 | Combined from `5d21038f` (+/−, net) |
+| --- | ---: | ---: |
+| DSH profile (`dsh/profile/cordis.patch.yml`) | +9 | +9/−0 (+9) |
+| DSH launcher and plugin (`dsh/run.py`, `dsh/plugin/`) | +84 | +128/−42 (+86) |
+| Tests including DSH (`tests/test_launcher.py`, `dsh/plugin/tests/`) | +158 | +370/−249 (+121) |
+| Earlier efficiency review (`tools/research.py`, `validation/function_compare.py`) | 0 | +77/−44 (+33) |
+| **Total** | **+251** | **+584/−335 (+249)** |
+
+The [tracked census](#reproducing-the-census) gives H = C = **56,330 LOC**
+and M = 0 (+251 net from 56,079; enabling +93, tests +158, scientific 0; +151
+over the +100 initial estimate). The cumulative harness change from `bd719b90`
+(B0 = 54,390) is +2,370/−430, net **+1,940 LOC** (**+1,882 LOC** above the
+prior +58 allowance / 54,448 ceiling). On 2026-12-19 the operator approved the
+revised cumulative harness total (**56,330 LOC**, +1,940 from `bd719b90`,
+temporary overlap 0) and the protected DSH launch/admission changes for this
+scope; no further capacity is conferred.
+
+### Migration session efficiency review (2026-12-19)
+
+The tracked census at `5d21038f` is H = C = 56,081, M = 0. This is +1,691
+from `bd719b90`, 1,633 above the recorded +58 allowance. The unmerged
+`472d4759` candidate is separate. This measurement grants no extra capacity.
+
+The December 18–19 sessions exposed a failed first research request, a
+misleading selector error and a sampler input difference already present in
+earlier captures. Reuse the read-only SQLite checks in `tools.research` at
+launch, replace the directory-only check, clarify existing DSH tool contracts
+and report relevant input differences alongside the live differential.
+Use the existing comparison admission and Python binary decoding, Node and
+unittest. Documentation alone would leave the missing preflight and diagnostic
+blind spot. No new dependency, controller, validator or live authority is needed.
+
+The initial estimate was +120/−20 lines, net +100 (scientific diagnostics
++35, enabling +15, tests +50). Reusing the test fixtures, consolidating
+live-pair normalization and exercising the deadline with a controlled clock
+removed more duplication than expected. No new maintained files were needed.
+
+| Harness responsibility | Added from `5d21038f` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Live comparison in `validation/function_compare.py` | 68 | 39 | +29 |
+| Static retrieval | 9 | 5 | +4 |
+| DSH launcher and tool descriptions | 27 | 25 | +2 |
+| Tests including DSH | 186 | 223 | −37 |
+| **Total** | **290** | **292** | **−2** |
+
+The [tracked census](#reproducing-the-census) gives H = C = **56,079 LOC**
+and M = 0. The cumulative harness change from `bd719b90` is +2,076/−387,
+net **+1,689 LOC**. The previously recorded overrun shrank by two lines.
+Accepting this total still requires operator approval for **1,631 LOC**
+above the recorded +58 allowance. This work assumes no increase or temporary
+overlap. The original, larger estimate is no longer needed.
+
+### Historical PR #373 approval request
+
+The corrected tree measured
 `H = C = 56,021 LOC` and `M = 0`. The cumulative harness allowance must reach
 **+1,631 LOC** from `bd719b90`, an increase of **1,573 LOC** over the approved
 +58. The review corrections reduced the tree by 88 LOC from `4ed5a4a5`.
@@ -43,9 +119,7 @@ while retaining the independent controls.
 
 The example's harness-only correction passes `H_t ≤ 54,390 + 58 = 54,448` even though total census is above the former total ceiling. A migration deletion does not free harness capacity.
 
-For autonomous migration, there is **no numerical global LOC ceiling, zero-net-growth requirement, deletion-funded allowance, temporary-overlap allowance, LOC-based continuation permission, or LOC-based checkpoint, promotion or merge rejection**. Migration source growth is **informational only**: reuse the existing working-tree census below when useful, do not require repeated hand-authored census scripts or per-round budget reconciliation, and do not require unrelated deletions. The migration agent remains bound by the scientific, architectural, simplicity and operational requirements in [AGENTS.md](../AGENTS.md).
-
-Historical approvals and measurements below remain historical records at their recorded revisions. They are not a migration gate and are not rewritten to conform to this policy. Reuse the existing Git working-tree census below; no new accounting service, policy engine, role registry or census hook is required. Report `ΔH`, `ΔM`, `H_t` and total `C_t` separately by responsibility. Repairing a census or removing migration code grants no harness capacity.
+The [migration rules](../AGENTS.md#7-source-budget) apply independently of the historical measurements below. Preserve approvals and measurements at their recorded revisions. A census correction grants no additional capacity.
 
 ### Historical allowance records (harness-development budget; not migration gates)
 

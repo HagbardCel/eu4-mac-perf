@@ -5,7 +5,10 @@ from __future__ import annotations
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import time
 import unittest
 from unittest import mock
@@ -30,21 +33,10 @@ class LauncherPathTests(unittest.TestCase):
             with self.subTest(path=str(path)), self.assertRaises(SystemExit):
                 LAUNCHER.protect(path, candidate, roots, overlap=True)
         with mock.patch.dict(LAUNCHER.ENV, {"EU4_RESEARCH_CORPUS": str(trusted)}):
-            self.assertEqual(LAUNCHER.research_corpus(), trusted)
-        for configured in ("", "relative", str(root / "missing")):
-            with mock.patch.dict(LAUNCHER.ENV, {"EU4_RESEARCH_CORPUS": configured}):
-                with self.assertRaises(SystemExit):
-                    LAUNCHER.research_corpus()
-        checkout = root / "checkout"
-        checkout.mkdir()
-        with mock.patch.object(LAUNCHER.evidence_store, "REPO_ROOT", checkout), \
-                mock.patch.dict(LAUNCHER.ENV, {}):
-            LAUNCHER.ENV.pop("EU4_RESEARCH_CORPUS", None)
-            with self.assertRaises(SystemExit):
-                LAUNCHER.research_corpus()
-            (checkout / "static-research").mkdir()
-            self.assertEqual(LAUNCHER.research_corpus(),
-                             (checkout / "static-research").resolve())
+            with self.assertRaisesRegex(SystemExit, "static corpus files unavailable"):
+                LAUNCHER.research_corpus(candidate, {temp})
+            with self.assertRaisesRegex(SystemExit, "candidate-controlled"):
+                LAUNCHER.research_corpus(trusted, {temp})
 
     def test_live_capture_mode_binding(self):
         root = support.scratch(self).resolve()
@@ -76,8 +68,9 @@ class LauncherPathTests(unittest.TestCase):
         def run_cli(argv):
             last.clear()
             resolved = {**paths, "git_dir": str(paths["git_dir"]), "git_common": root,
-                        "profile": paths["home"] / "profiles/eu4", "research_corpus": corpus}
-            trusted = {"qualification_tmp": paths["tmp"], "home": paths["home"], "path": "/usr/bin:/bin", "dsh": paths["dsh"]}
+                        "profile": paths["home"] / "profiles/eu4"}
+            trusted = {"qualification_tmp": paths["tmp"], "home": paths["home"],
+                       "path": "/usr/bin:/bin", "dsh": paths["dsh"], "research_corpus": corpus}
             output = io.StringIO()
             with (mock.patch.multiple(LAUNCHER,
                     resolve=mock.Mock(return_value=resolved),
@@ -109,7 +102,7 @@ class LauncherPathTests(unittest.TestCase):
             for fragment in fragments:
                 self.assertIn(fragment, str(caught.exception))
 
-        command = "/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved."
+        command = "/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.migration.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved."
         with mock.patch.dict(LAUNCHER.ENV, {"OPENCODE_GO_API_KEY": "sentinel-secret"}):
             live = run_cli(live_argv("--minutes", "30"))
             live_output = last["stdout"]
@@ -225,3 +218,98 @@ class LauncherPathTests(unittest.TestCase):
             refused(live_argv(), "settings_malformed", str(settings))
         settings.unlink()
         refused(live_argv(), "live settings prerequisite missing", "settings_missing", str(settings))
+
+    def test_migration_instructions_and_profile_composition(self):
+        root = support.scratch(self).resolve()
+        repo, candidate, validator = (root / name for name in ("repo", "candidate", "validator"))
+
+        def commit(directory, message, *files):
+            if files:
+                LAUNCHER.git(directory, "add", *files)
+            LAUNCHER.git(directory, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", message)
+
+        for directory in (repo, validator):
+            directory.mkdir()
+            LAUNCHER.git(directory, "init", "-q")
+            (directory / "README.md").write_text("base\n", encoding="utf-8")
+            commit(directory, "init", "README.md")
+        (repo / "AGENTS.md").write_text("# Dev instructions\n", encoding="utf-8")
+        (repo / "AGENTS.migration.md").write_text("# Migration brief\n", encoding="utf-8")
+        commit(repo, "brief", "AGENTS.md", "AGENTS.migration.md")
+        LAUNCHER.git(repo, "worktree", "add", "-qb", "cand", str(candidate))
+        paths = {"candidate": candidate, "validator": validator,
+                 "git_dir": LAUNCHER.git(candidate, "rev-parse", "--absolute-git-dir").strip()}
+        args = mock.Mock(validator_commit=LAUNCHER.git(validator, "rev-parse", "HEAD").strip())
+        self.assertEqual(LAUNCHER.admit(paths, args)["branch"], "cand")
+
+        brief = candidate / "AGENTS.migration.md"
+        for label, mutate, message in (
+            ("missing", lambda: brief.unlink(), "readable regular non-symlink file"),
+            ("symlink", lambda: (brief.unlink(), brief.symlink_to("AGENTS.md")), "readable regular non-symlink file"),
+            ("directory", lambda: (brief.unlink(), brief.mkdir()), "regular file"),
+            ("empty", lambda: brief.write_text("  \n", encoding="utf-8"), "non-empty"),
+            ("oversized", lambda: brief.write_bytes(b"a" * (LAUNCHER.MAX_INSTRUCTION_BYTES + 1)), "<= 65536"),
+            ("invalid-utf8", lambda: brief.write_bytes(b"\xff\xfe"), "valid UTF-8"),
+        ):
+            with self.subTest(case=label):
+                try:
+                    mutate()
+                    with self.assertRaisesRegex(SystemExit, message):
+                        LAUNCHER.verify_migration_instructions(candidate)
+                finally:
+                    if brief.is_dir() and not brief.is_symlink():
+                        brief.rmdir()
+                    elif brief.exists() or brief.is_symlink():
+                        brief.unlink()
+                    LAUNCHER.git(candidate, "checkout", "--", "AGENTS.migration.md")
+        brief.chmod(0)
+        try:
+            with self.assertRaisesRegex(SystemExit, "readable regular non-symlink file"):
+                LAUNCHER.verify_migration_instructions(candidate)
+        finally:
+            brief.chmod(0o644)
+        for label, setup in (
+            ("untracked-ignored", lambda: (
+                LAUNCHER.git(candidate, "rm", "-q", "AGENTS.migration.md"),
+                (candidate / ".gitignore").write_text("AGENTS.migration.md\n", encoding="utf-8"),
+                commit(candidate, "drop", ".gitignore"),
+                brief.write_text("# Untracked brief\n", encoding="utf-8"),
+            )),
+            ("tracked-symlink", lambda: (
+                (candidate / ".gitignore").write_text("", encoding="utf-8"),
+                brief.unlink(),
+                brief.symlink_to("AGENTS.md"),
+                commit(candidate, "link", ".gitignore", "AGENTS.migration.md"),
+            )),
+        ):
+            with self.subTest(case=label):
+                setup()
+                with self.assertRaisesRegex(SystemExit, "tracked as a regular file|readable regular non-symlink file"):
+                    LAUNCHER.admit(paths, args)
+
+        dsh_bin = shutil.which("dsh")
+        self.assertIsNotNone(dsh_bin, "pinned dsh must be installed")
+        home = root / "dsh-home"
+        env = {**os.environ, "DSH_HOME": str(home)}
+        subprocess.check_call([dsh_bin, "--profile", "eu4", "--from-default-profile", "web", "--dump-config"],
+                              env=env, stdout=subprocess.DEVNULL)
+        profile = home / "profiles/eu4"
+        (profile / "node_modules/@eu4").mkdir(parents=True, exist_ok=True)
+        (profile / "node_modules/@eu4/dsh").symlink_to(LAUNCHER.PLUGIN)
+        LAUNCHER.compose({"profile": profile, "dsh": Path(dsh_bin)}, env)
+        std_instr = ("- id: preset-standard\n  config:\n    id: standard\n    plugins:\n"
+                     "      - id: agent-instructions\n        name: '@deepseek-ai/dsh-agent-instructions'\n"
+                     "        config:\n          maxBytes: 65536\n")
+        for label, home_patch, message in (
+            ("re-enable-ptc", "- id: preset-ptc\n  disabled: false\n", "preset-ptc must be disabled"),
+            ("re-enable-host-instr", "- id: agent-instructions\n  disabled: false\n", "agent-instructions must be disabled"),
+            ("wrong-default-preset", "- id: agent-preset-registry\n  config:\n    default: ptc\n", "default to standard"),
+            ("custom-preset", "- insert:\n    - id: preset-custom\n      name: '@deepseek-ai/dsh-agent-preset'\n      config:\n        id: custom\n        plugins: []\n", "preset-custom must be disabled"),
+            ("wrong-candidate", std_instr + "          instructionFileCandidates: [AGENTS.md]\n          localInstructionFileCandidates: []\n", "load only AGENTS.migration.md"),
+            ("local-overlay", std_instr + "          instructionFileCandidates: [AGENTS.migration.md]\n          localInstructionFileCandidates: [AGENTS.local.md]\n", "load only AGENTS.migration.md"),
+        ):
+            with self.subTest(tamper=label):
+                (home / "cordis.patch.yml").write_text(home_patch, encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, message):
+                    LAUNCHER.compose({"profile": profile, "dsh": Path(dsh_bin)}, env)
+        (home / "cordis.patch.yml").unlink()

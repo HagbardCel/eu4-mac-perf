@@ -18,8 +18,9 @@ const SHA = /^[0-9a-f]{40}$/
 const ADMITTED_TREES = ['renderer/', 'tools/', 'validation/', 'dsh/', 'tests/', 'docs/']
 const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt', '.gitignore',
   'README.md'])
-const INSTRUCTION_FILES = new Set(['agents.md', 'claude.md', 'agents.local.md',
-  'claude.local.md'])
+const INSTRUCTION_FILES = new Set(['agents.md', 'agents.migration.md', 'claude.md',
+  'agents.local.md', 'claude.local.md'])
+const REQUIRED_PRESET = 'standard'
 const instructionFile = name => typeof name === 'string' &&
   INSTRUCTION_FILES.has(name.toLowerCase())
 const GENERATED_DIRECTORIES = new Set(['node_modules', '.build'])
@@ -164,7 +165,7 @@ export function confined(policy, workspace) {
 export function createSession(ctx, config, scientific = []) {
   const { workspace, head, deadline, stopPath } = config
   const scientificTools = new Set(scientific)
-  for (const name of ['subprocess', 'sandbox', 'sandboxPolicy', 'jobs']) {
+  for (const name of ['subprocess', 'sandbox', 'sandboxPolicy', 'jobs', 'agentPresets']) {
     if (!ctx.get(name)) throw new Error(`the bounded EU4 session requires the ${name} service`)
   }
   const remaining = Number(deadline) * 1000 - Date.now()
@@ -189,6 +190,12 @@ export function createSession(ctx, config, scientific = []) {
   const timeExpired = () => performance.now() >= expires || Date.now() >= Number(deadline) * 1000
   const expired = () => stopped || timeExpired()
   const owns = agent => Boolean(owner && agent && agent.session === owner.session)
+  const compatiblePreset = agent => {
+    const presets = ctx.get('agentPresets')
+    return Boolean(presets && agent
+      && presets.composedPreset?.(agent.ctx) === REQUIRED_PRESET
+      && presets.presetForSession?.(agent.session) === REQUIRED_PRESET)
+  }
   const admitted = () => !expired() && admittedTurn !== undefined && pending === undefined
     && !writing && !failure && !stopController.signal.aborted
   const nativeWrapup = messages => Array.isArray(messages) && messages.length === 1
@@ -439,7 +446,7 @@ export function createSession(ctx, config, scientific = []) {
   })
   ctx.on('agent/pre-step', async ({ agent, turn, messages }, next) => {
     const closed = () => failure || (expired() && !wrapupStep(agent, turn, messages))
-    if (closed() || agent.session.header.cwd !== workspace
+    if (closed() || agent.session.header.cwd !== workspace || !compatiblePreset(agent)
         || (owner ? !owns(agent) : claimant && claimant !== agent)) return { kind: 'reject' }
     if (!owner && agent.session.snapshotEvents().some(event => event.type === 'user/message')) return { kind: 'reject' }
     if (!owner) claimant = agent
@@ -463,7 +470,7 @@ export function createSession(ctx, config, scientific = []) {
       if (reserveExpired()) return expireReserve()
       const decision = await next()
       await awaitFlushes()
-      if (decision.kind === 'reject' || closed()) return { kind: 'reject' }
+      if (decision.kind === 'reject' || closed() || !compatiblePreset(agent)) return { kind: 'reject' }
       if (reserveExpired()) return expireReserve()
       if (!owner) {
         if (claimant !== agent) return { kind: 'reject' }
@@ -484,6 +491,7 @@ export function createSession(ctx, config, scientific = []) {
 
   ctx.effect(() => ctx.tools.guard(exec => {
     if (!owns(exec.agent) || !admitted()) return 'the bounded EU4 session has closed admission'
+    if (!compatiblePreset(exec.agent)) return 'the bounded EU4 session requires the standard agent preset'
     if (!confined(ctx.get('sandboxPolicy').resolve({ session: exec.agent.session }), workspace)) {
       return 'the bounded EU4 session requires confined workspace writes'
     }

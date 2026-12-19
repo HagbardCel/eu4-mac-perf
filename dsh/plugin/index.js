@@ -3,7 +3,7 @@ import { createSession } from './session.js'
 import { DEFINITIONS, mountTools } from './tools.js'
 
 export const name = 'eu4'
-export const inject = ['tools', 'goals', 'agents', 'sessions']
+export const inject = ['tools', 'goals', 'agents', 'sessions', 'agentPresets']
 
 export function apply(ctx, config) {
   const { python, infra, validator, validatorCommit, evidenceRoot, researchCorpus,

@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -28,19 +29,31 @@ PATCH, PLUGIN = ROOT / "dsh/profile/cordis.patch.yml", ROOT / "dsh/plugin"
 SHA, ENV = re.compile(r"[0-9a-f]{40}"), os.environ
 GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                "-c", "commit.gpgSign=false"]
-REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-policy")
+MIGRATION_INSTRUCTIONS, MAX_INSTRUCTION_BYTES, PRESET = "AGENTS.migration.md", 65536, "standard"
+REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-policy",
+            "agent-preset-registry", "preset-standard")
 DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverables",
-            "ui-sidebar-terminal")
+            "ui-sidebar-terminal", "agent-instructions",
+            "preset-ptc", "preset-minimal", "preset-cordis")
+PRESET_INSTRUCTIONS = re.compile(
+    r"(?ms)^      - id: agent-instructions\n(.*?)(?=^      - id: |\Z)")
+PRESET_INSTRUCTIONS_BLOCK = (
+    "        name: '@deepseek-ai/dsh-agent-instructions'\n"
+    "        config:\n"
+    f"          maxBytes: {MAX_INSTRUCTION_BYTES}\n"
+    "          instructionFileCandidates:\n"
+    f"            - {MIGRATION_INSTRUCTIONS}\n"
+    "          localInstructionFileCandidates: []\n")
 SOURCE_POLICY = ("harness-development source budget applies cumulatively to harness work "
                  "from the agreed role-separation baseline; autonomous migration source "
                  "growth is informational")
-GOAL = ("/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.md "
-        "within the authorized session envelope. Resume from the current repository state. Continue "
-        "autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful "
-        "authorized progress, or the mission is achieved.")
+GOAL = (f"/goal Drive the autonomous native Metal migration of authentic EU4 defined in "
+        f"{MIGRATION_INSTRUCTIONS} within the authorized session envelope. Resume from the "
+        "current repository state. Continue autonomously until the envelope is exhausted, a "
+        "genuine blocker prevents further meaningful authorized progress, or the mission is achieved.")
 
 sys.path.insert(0, str(ROOT))
-from tools import evidence as evidence_store, live_session, process as bounded_run  # noqa: E402
+from tools import evidence as evidence_store, live_session, process as bounded_run, research  # noqa: E402
 from tools.evidence import sha256_file  # noqa: E402
 
 
@@ -82,11 +95,13 @@ def writable_roots() -> set[Path]:
     return roots
 
 
-def research_corpus() -> Path:
-    try: corpus = evidence_store.research_corpus()
-    except evidence_store.EvidenceError as exc: raise SystemExit(f"run: {exc}") from None
-    if not corpus.is_dir():
-        raise SystemExit(f"run: the research corpus is missing: {corpus}")
+def research_corpus(candidate: Path, roots: set[Path]) -> Path:
+    try:
+        corpus = protect(evidence_store.research_corpus(), candidate, roots, overlap=True)
+        connection, _ = research.open_corpus(research.load_target(), corpus)
+        connection.close()
+    except (evidence_store.EvidenceError, research.ResearchError, OSError, ValueError) as exc:
+        raise SystemExit(f"run: {exc}") from None
     return corpus
 
 
@@ -139,10 +154,9 @@ def resolve(args) -> dict:
     evidence = evidence_store.root()
     if not evidence.is_dir():
         raise SystemExit(f"run: the evidence root is missing: {evidence}")
-    corpus = research_corpus()
     return {"candidate": candidate, "validator": validator, "git_dir": git_dir,
             "git_common": common, "home": home, "profile": home / "profiles" / PROFILE,
-            "evidence": evidence, "research_corpus": corpus}
+            "evidence": evidence}
 
 
 def validate(paths: dict) -> dict:
@@ -151,7 +165,6 @@ def validate(paths: dict) -> dict:
     protected = ((ROOT, True), (paths["validator"], True), (paths["home"], False),
                  (paths["profile"], False), (Path(paths["git_dir"]), False),
                  (paths["git_common"], True), (paths["evidence"], True),
-                 (paths["research_corpus"], True),
                  (Path(sys.executable), False), (Path(sys.prefix), False),
                  (paths["home"] / "state/launcher.lock", False),
                  (Path(paths["git_dir"]) / "eu4-dsh.lock", False))
@@ -161,10 +174,10 @@ def validate(paths: dict) -> dict:
     if report_link.is_symlink():
         raise SystemExit(f"run: qualification report directory is a symlink: {report_link}")
     protect(report_link, candidate, roots, overlap=True)
-    research = paths["evidence"] / "research"
-    if research.is_symlink() or not research.is_dir():
-        raise SystemExit(f"run: retained research destination is not a directory: {research}")
-    protect(research, candidate, roots, overlap=False)
+    retained = paths["evidence"] / "research"
+    if retained.is_symlink() or not retained.is_dir():
+        raise SystemExit(f"run: retained research destination is not a directory: {retained}")
+    protect(retained, candidate, roots, overlap=False)
     qualification_tmp = protect(paths["home"] / "state/qualification-tmp",
                                 candidate, roots, overlap=False)
     trusted_home = protect(Path(ENV.get("HOME", "/tmp")), candidate, roots, overlap=False)
@@ -184,7 +197,34 @@ def validate(paths: dict) -> dict:
     if candidate not in build.parents:
         raise SystemExit("run: candidate .build must resolve strictly inside the candidate")
     return {"qualification_tmp": qualification_tmp, "home": trusted_home,
-            "path": path, "dsh": dsh}
+            "path": path, "dsh": dsh, "research_corpus": research_corpus(candidate, roots)}
+
+
+def verify_migration_instructions(candidate: Path) -> None:
+    brief = candidate / MIGRATION_INSTRUCTIONS
+    fd = -1
+    try:
+        fd = os.open(brief, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SystemExit(f"run: candidate {MIGRATION_INSTRUCTIONS} must be a regular file")
+        with os.fdopen(fd, "rb") as stream:
+            fd = -1
+            raw = stream.read(MAX_INSTRUCTION_BYTES + 1)
+    except OSError as exc:
+        raise SystemExit(f"run: candidate {MIGRATION_INSTRUCTIONS} must be a readable regular non-symlink file: {exc}") from None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SystemExit(f"run: candidate {MIGRATION_INSTRUCTIONS} must be valid UTF-8") from None
+    if not text.strip() or len(raw) > MAX_INSTRUCTION_BYTES:
+        raise SystemExit(f"run: candidate {MIGRATION_INSTRUCTIONS} must be non-empty and <= {MAX_INSTRUCTION_BYTES} bytes")
+    entry = git(candidate, "ls-tree", "HEAD", "--", MIGRATION_INSTRUCTIONS).strip()
+    if not (entry.startswith(("100644 blob ", "100755 blob "))
+            and entry.endswith(f"\t{MIGRATION_INSTRUCTIONS}")):
+        raise SystemExit(f"run: candidate {MIGRATION_INSTRUCTIONS} must be tracked as a regular file")
 
 
 def admit(paths: dict, args) -> dict:
@@ -203,6 +243,7 @@ def admit(paths: dict, args) -> dict:
         raise SystemExit("run: candidate is not the registered worktree for its branch")
     if git(candidate, "status", "--porcelain").strip():
         raise SystemExit("run: candidate worktree must be clean before a bounded session")
+    verify_migration_instructions(candidate)
     if not SHA.fullmatch(args.validator_commit):
         raise SystemExit("run: --validator-commit must be a full 40-character SHA")
     if git(validator, "rev-parse", "HEAD").strip() != args.validator_commit:
@@ -212,25 +253,48 @@ def admit(paths: dict, args) -> dict:
     return {"branch": branch.removeprefix("refs/heads/"), "head": head}
 
 
+def dump_rows(text: str) -> dict[str, str]:
+    return dict(re.findall(r"(?ms)^- id: ([^\n]+)\n(.*?)(?=^- id: |\Z)", text))
+
+
+def standard_preset_patch(default_config: str) -> str:
+    body = re.sub(r"(?m)^#.*\n?", "", dump_rows(default_config).get("preset-standard", ""))
+    matches = list(PRESET_INSTRUCTIONS.finditer(body))
+    if (len(matches) != 1 or "        name: '@deepseek-ai/dsh-agent-instructions'\n" not in matches[0].group(1)
+            or f"          maxBytes: {MAX_INSTRUCTION_BYTES}\n" not in matches[0].group(1)
+            or re.search(r"(?m)^        disabled: (?!false\s*$)", matches[0].group(1))):
+        raise SystemExit("run: default standard preset has an unexpected agent-instructions row")
+    return (f"- id: preset-standard\n{body[:matches[0].start()]}"
+            f"      - id: agent-instructions\n{PRESET_INSTRUCTIONS_BLOCK}"
+            f"{body[matches[0].end():]}").rstrip("\n") + "\n"
+
+
 def compose(paths: dict, environment: dict) -> None:
     profile = paths["profile"]
     if not profile.is_dir():
         raise SystemExit("run: the dedicated profile is absent; run dsh/provision.sh")
-    profile.joinpath("cordis.patch.yml").write_bytes(PATCH.read_bytes())
     link = profile / "node_modules/@eu4/dsh"
     if not link.exists() or link.resolve() != PLUGIN:
         raise SystemExit("run: the EU4 plugin is not linked from the trusted checkout")
     if run_once([str(paths["dsh"]), "--version"], env=environment).strip() != DSH:
         raise SystemExit(f"run: install the pinned DSH {DSH}")
-    rows = dict(re.findall(r"(?ms)^- id: ([^\n]+)\n(.*?)(?=^- id: |\Z)",
-                           run_once([str(paths["dsh"]), "--profile", PROFILE,
-                                     "--dump-config"], env=environment)))
+    default_config = run_once([str(paths["dsh"]), "--profile", PROFILE,
+                               "--dump-default-config"], env=environment)
+    overlay = PATCH.read_text(encoding="utf-8").rstrip() + "\n" + standard_preset_patch(default_config)
+    profile.joinpath("cordis.patch.yml").write_text(overlay, encoding="utf-8")
+    rows = dump_rows(run_once([str(paths["dsh"]), "--profile", PROFILE,
+                               "--dump-config"], env=environment))
     for name in REQUIRED:
         row = rows.get(name, "")
         if not row or re.search(r"(?m)^  disabled: (?!false\s*$)", row):
             raise SystemExit(f"run: {name} is unavailable in the composed profile")
     for name in DISABLED:
-        if "  disabled: true\n" not in rows.get(name, ""):
+        if not re.search(r"(?m)^  disabled: true\s*$", rows.get(name, "")):
+            raise SystemExit(f"run: {name} must be disabled in the composed profile")
+    for name, row in rows.items():
+        if (name != "preset-standard"
+                and re.search(r"(?m)^  name: ['\"]?@deepseek-ai/dsh-agent-(?:preset|instructions)['\"]?\s*$", row)
+                and not re.search(r"(?m)^  disabled: true\s*$", row)):
             raise SystemExit(f"run: {name} must be disabled in the composed profile")
     if "config: !!js JSON.parse(process.env.EU4_DSH_BINDINGS)" not in rows.get("eu4", ""):
         raise SystemExit("run: unexpected EU4 plugin configuration binding")
@@ -238,6 +302,18 @@ def compose(paths: dict, environment: dict) -> None:
         raise SystemExit("run: the bounded profile must not wait for interactive approval")
     if "defaultPreset: autonomous" not in rows.get("permission", ""):
         raise SystemExit("run: the bounded permission preset is not configured")
+    registry = rows.get("agent-preset-registry", "")
+    selected = re.search(r"(?m)^    selectedDefault:\s*(\S+)", registry)
+    if (not re.search(rf"(?m)^    default: {PRESET}\s*$", registry)
+            or (selected and selected.group(1) != PRESET)):
+        raise SystemExit(f"run: agent-preset-registry must default to {PRESET}")
+    standard = re.sub(r"(?m)^#.*\n?", "", rows.get("preset-standard", ""))
+    instr = PRESET_INSTRUCTIONS.findall(standard)
+    if (not re.search(rf"(?m)^    id: {PRESET}\s*$", standard)
+            or standard.count("@deepseek-ai/dsh-agent-instructions") != 1
+            or len(instr) != 1 or instr[0].rstrip("\n") + "\n" != PRESET_INSTRUCTIONS_BLOCK):
+        raise SystemExit(f"run: preset-standard must load only {MIGRATION_INSTRUCTIONS} "
+                         "with project-local overlays disabled")
 
 
 def same_artifact(first: str, second: str) -> bool:
@@ -357,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
         "evidenceRoot": str(paths["evidence"]),
-        "researchCorpus": str(paths["research_corpus"]),
+        "researchCorpus": str(trusted["research_corpus"]),
         "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]), "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C"},
         "native": {"workspace": str(paths["candidate"]), "branch": identity["branch"],
                    "gitDir": paths["git_dir"], "head": identity["head"],
@@ -367,7 +443,7 @@ def main(argv: list[str] | None = None) -> int:
                    "DSH_PERMISSION_MODE": "workspace-write",
                    "EU4_DSH_BINDINGS": json.dumps(session),
                    "EU4_EVIDENCE_ROOT": str(paths["evidence"]),
-                   "EU4_RESEARCH_CORPUS": str(paths["research_corpus"])}
+                   "EU4_RESEARCH_CORPUS": str(trusted["research_corpus"])}
     compose(paths, environment)
     register_workspace(paths["home"], paths["candidate"])
     utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(deadline))
