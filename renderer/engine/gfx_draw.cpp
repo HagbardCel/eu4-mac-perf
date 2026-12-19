@@ -73,38 +73,42 @@ Eu4Status gfx_draw_prepare(const void *const *handle, std::int32_t count_arg,
         return fail(reason, reason_size, EU4_UNSUPPORTED, "inactive shader program handle");
     }
 
-    std::int32_t slot1_loc = -1;
+    std::int32_t active_loc = -1;
+    std::uint32_t active_slot = 0;
+    std::size_t active_slots = 0;
     for (std::size_t s = 0; s < kSlotCount; s++) {
         const auto loc = load_at<std::int32_t>(shader, kGfxDrawShaderSlotLocationsOffset + s * 4u);
-        if (s != 1 && loc >= 0) {
-            return fail(reason, reason_size, EU4_UNSUPPORTED, "extra constant-buffer slot active");
-        }
-        if (s == 1) slot1_loc = loc;
+        if (loc < 0) continue;
+        active_slots++;
+        active_slot = static_cast<std::uint32_t>(s);
+        active_loc = loc;
     }
-    if (slot1_loc < 0) {
-        return fail(reason, reason_size, EU4_UNSUPPORTED, "slot 1 uniform location inactive");
+    if (active_slots == 0) {
+        return fail(reason, reason_size, EU4_UNSUPPORTED, "no active uniform slot");
     }
-    if (inputs->uniform.location < 0 || slot1_loc != inputs->uniform.location) {
-        return fail(reason, reason_size, EU4_INVALID_INPUT, "mismatched slot 1 uniform location");
+    if (active_slots != 1) {
+        return fail(reason, reason_size, EU4_UNSUPPORTED, "extra constant-buffer slot active");
+    }
+    if (inputs->uniform.slot >= kSlotCount || active_slot != inputs->uniform.slot) {
+        return fail(reason, reason_size, EU4_UNSUPPORTED, "mismatched active uniform slot");
+    }
+    if (inputs->uniform.location < 0 || active_loc != inputs->uniform.location) {
+        return fail(reason, reason_size, EU4_INVALID_INPUT, "mismatched active uniform location");
     }
 
     if (inputs->layout_count > 0 && inputs->layouts == nullptr) {
         return fail(reason, reason_size, EU4_INVALID_INPUT, "null vertex layout array");
     }
-    if (inputs->layout_count != 1) {
-        return fail(reason, reason_size, EU4_UNSUPPORTED, "requires one slot-0 vertex layout");
+    if (inputs->layout_count == 0) {
+        return fail(reason, reason_size, EU4_UNSUPPORTED, "requires a slot-0 vertex layout");
     }
-    const GfxVertexLayout &layout = inputs->layouts[0];
-    if (layout.slot != 0 || layout.divisor != 0 || layout.integer) {
-        return fail(reason, reason_size, EU4_UNSUPPORTED, "unsupported vertex layout mode");
+    if (inputs->layout_count > kGfxDrawMaxAttributes) {
+        return fail(reason, reason_size, EU4_UNSUPPORTED, "too many vertex layout attributes");
     }
-    if (!valid_c_name(layout.name) || layout.components == 0 || layout.components > 4 ||
-        eu4_gfx_gl_type_size(layout.gl_type) == 0 || layout.element_offset < 0) {
-        return fail(reason, reason_size, EU4_INVALID_INPUT, "invalid vertex layout attribute fields");
-    }
-
     const void *target = load_at<const void *>(master, kGfxDrawTargetOffset);
-    if (inputs->target == nullptr || target != inputs->target || inputs->target_index == EU4_NO_TARGET) {
+    /* A null engine target pointer resolves to the adapter's default back buffer;
+       both the master and caller view must agree on that default. */
+    if (target != inputs->target || inputs->target_index == EU4_NO_TARGET) {
         return fail(reason, reason_size, EU4_INVALID_INPUT, "null or mismatched render target binding");
     }
     const void *vb = load_at<const void *>(master, kGfxDrawVertexBuffer0Offset);
@@ -116,10 +120,36 @@ Eu4Status gfx_draw_prepare(const void *const *handle, std::int32_t count_arg,
     const auto bound_off = load_at<std::uint32_t>(master, kGfxDrawVertexOffset0Offset);
     const auto stride = load_at<std::uint32_t>(master, kGfxDrawVertexStride0Offset);
     constexpr auto kIntMax = static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
-    const std::uint64_t total_off = static_cast<std::uint64_t>(bound_off) +
-                                    static_cast<std::uint64_t>(layout.element_offset);
-    if (bound_off > kIntMax || stride == 0 || stride > kIntMax || total_off > kIntMax) {
+    if (bound_off > kIntMax || stride == 0 || stride > kIntMax) {
         return fail(reason, reason_size, EU4_INVALID_INPUT, "vertex offset or stride out of range");
+    }
+    std::uint32_t seen_locations = 0;
+    for (std::size_t i = 0; i < inputs->layout_count; i++) {
+        const GfxVertexLayout &layout = inputs->layouts[i];
+        if (layout.slot != 0 || layout.divisor != 0 || layout.integer) {
+            return fail(reason, reason_size, EU4_UNSUPPORTED, "unsupported vertex layout mode");
+        }
+        if (!valid_c_name(layout.name) || layout.components == 0 || layout.components > 4 ||
+            eu4_gfx_gl_type_size(layout.gl_type) == 0 || layout.element_offset < 0) {
+            return fail(reason, reason_size, EU4_INVALID_INPUT,
+                        "invalid vertex layout attribute fields");
+        }
+        if (layout.location >= 32u) {
+            return fail(reason, reason_size, EU4_INVALID_INPUT,
+                        "vertex layout attribute location out of range");
+        }
+        const std::uint32_t bit = 1u << layout.location;
+        if ((seen_locations & bit) != 0) {
+            return fail(reason, reason_size, EU4_INVALID_INPUT,
+                        "duplicate vertex layout attribute location");
+        }
+        seen_locations |= bit;
+        const std::uint64_t total_off = static_cast<std::uint64_t>(bound_off) +
+                                        static_cast<std::uint64_t>(layout.element_offset);
+        if (total_off > kIntMax) {
+            return fail(reason, reason_size, EU4_INVALID_INPUT,
+                        "vertex attribute offset out of range");
+        }
     }
 
     const std::int32_t master_count = load_at<std::int32_t>(master, kGfxDrawCountOffset);
@@ -159,15 +189,19 @@ Eu4Status gfx_draw_prepare(const void *const *handle, std::int32_t count_arg,
     const std::uint8_t cb_dirty = load_at<std::uint8_t>(master, kDirtyOffset);
     const std::uint8_t vb_dirty = load_at<std::uint8_t>(master, kGfxDrawVertexDirtyOffset);
     if (cb_dirty != 0) {
-        const auto slot_vec4s = load_at<std::uint32_t>(master, kWordCountBase + kSlotStride);
-        const void *slot_cb = load_at<const void *>(master, kBufferBase + kSlotStride);
+        const std::size_t slot_word_offset = kWordCountBase +
+            static_cast<std::size_t>(inputs->uniform.slot) * kSlotStride;
+        const std::size_t slot_buffer_offset = kBufferBase +
+            static_cast<std::size_t>(inputs->uniform.slot) * kSlotStride;
+        const auto slot_vec4s = load_at<std::uint32_t>(master, slot_word_offset);
+        const void *slot_cb = load_at<const void *>(master, slot_buffer_offset);
         if (slot_cb == nullptr || inputs->uniform.cb_header == nullptr ||
             slot_cb != inputs->uniform.cb_header ||
             inputs->uniform.cb_header_size < kGfxDrawCbHeaderMinSize) {
             return fail(reason, reason_size, EU4_INVALID_INPUT, "invalid or mismatched CB header");
         }
         if (slot_vec4s != vec4s) {
-            return fail(reason, reason_size, EU4_UNSUPPORTED, "partial slot-1 constant upload");
+            return fail(reason, reason_size, EU4_UNSUPPORTED, "partial constant upload");
         }
         const auto dwords = load_at<std::uint32_t>(slot_cb, 0);
         const void *payload = load_at<const void *>(slot_cb, 8);
@@ -186,17 +220,26 @@ Eu4Status gfx_draw_prepare(const void *const *handle, std::int32_t count_arg,
     }
     scratch->uniform_used_bytes = req_bytes;
 
-    scratch->attribute = {.location = layout.location, .enabled = true,
-                          .normalized = layout.normalized, .components = layout.components,
-                          .gl_type = layout.gl_type, .stride = static_cast<std::int32_t>(stride),
-                          .offset = static_cast<std::int32_t>(total_off),
-                          .buffer_index = inputs->vertex_buffer_index};
-    std::memcpy(scratch->attribute.name, layout.name, sizeof(scratch->attribute.name));
+    for (std::size_t i = 0; i < inputs->layout_count; i++) {
+        const GfxVertexLayout &layout = inputs->layouts[i];
+        const std::uint64_t total_off = static_cast<std::uint64_t>(bound_off) +
+                                        static_cast<std::uint64_t>(layout.element_offset);
+        scratch->attributes[i] = {.location = layout.location, .enabled = true,
+                                  .normalized = layout.normalized,
+                                  .components = layout.components,
+                                  .gl_type = layout.gl_type,
+                                  .stride = static_cast<std::int32_t>(stride),
+                                  .offset = static_cast<std::int32_t>(total_off),
+                                  .buffer_index = inputs->vertex_buffer_index};
+        std::memcpy(scratch->attributes[i].name, layout.name,
+                    sizeof(scratch->attributes[i].name));
+    }
 
     scratch->uniform = {.scalar = EU4_UNIFORM_FLOAT, .rows = 4, .columns = 1,
                         .elements = vec4s,
                         .data = {scratch->uniform_bytes.data(), req_bytes}};
-    std::memcpy(scratch->uniform.name, kGfxDrawSlot1UniformName, sizeof(kGfxDrawSlot1UniformName));
+    std::snprintf(scratch->uniform.name, sizeof(scratch->uniform.name),
+                  "UNIFORM%u[0]", inputs->uniform.slot);
 
     Eu4DrawOperation draw_op = {};
     draw_op.target = inputs->target_index;
@@ -205,8 +248,8 @@ Eu4Status gfx_draw_prepare(const void *const *handle, std::int32_t count_arg,
                     .first = first_arg, .count = static_cast<std::uint32_t>(eff_count),
                     .index_buffer = EU4_NO_BUFFER, .instance_count = 1};
     draw_op.state = inputs->state;
-    draw_op.attributes = &scratch->attribute;
-    draw_op.attribute_count = 1;
+    draw_op.attributes = scratch->attributes.data();
+    draw_op.attribute_count = inputs->layout_count;
     draw_op.uniforms = &scratch->uniform;
     draw_op.uniform_count = 1;
     if (inputs->sampler_count == 1) {

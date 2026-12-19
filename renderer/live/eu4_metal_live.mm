@@ -907,6 +907,18 @@ uint32_t load_u32_at(const void *base, size_t offset) {
     return value;
 }
 
+int32_t load_i32_at(const void *base, size_t offset) {
+    int32_t value = 0;
+    std::memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof value);
+    return value;
+}
+
+float load_f32_at(const void *base, size_t offset) {
+    float value = 0.0f;
+    std::memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof value);
+    return value;
+}
+
 void store_ptr_at(void *base, size_t offset, const void *value) {
     std::memcpy(static_cast<uint8_t *>(base) + offset, &value, sizeof value);
 }
@@ -1606,6 +1618,320 @@ void wrapper_clear(void *handle, uint32_t flags, const float *color) {
     (void)ra;
 }
 
+void wrapper_draw(void *handle, int32_t count_arg, int32_t first_arg) {
+    constexpr uint64_t rva = 0x15ea789;
+    using namespace eu4::re::gfx;
+    const void *ra = __builtin_return_address(0);
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                "the engine handle is unreadable", ra);
+    }
+    void *master = require_active_master(handle, true, rva, "_GfxDraw", ra);
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxDraw", ra));
+    if (!eu4_live_range_readable(master, kGfxDrawMasterMinSize)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                "the engine master is unreadable", ra);
+    }
+    const void *shader = gfx_load_pointer(master, kGfxDrawShaderOffset);
+    if (shader == nullptr) {
+        @autoreleasepool {
+            record_event("draw_without_shader", rva, "_GfxDraw", "returned_without_effect");
+        }
+        return;
+    }
+    if (!eu4_live_range_readable(shader, kGfxDrawShaderMinSize)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                "the current shader header is unreadable", ra);
+    }
+    char reason[256] = "";
+    EngineAttributeLayout engine_layout = {};
+    if (!decode_attribute_layout(shader, &engine_layout, reason, sizeof reason)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                reason[0] ? reason : "the engine attribute layout is unreadable", ra);
+    }
+    uint32_t program_index = EU4_NO_PROGRAM;
+    const Eu4MetalProgram *program = nullptr;
+    if (eu4_live_metal_shader_program(adapter, shader, &program_index, &program,
+                                      reason, sizeof reason) != EU4_OK ||
+        program == nullptr) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                reason[0] ? reason : "the shader has no linked Metal program", ra);
+    }
+
+    GfxVertexLayout layouts[kGfxDrawMaxAttributes] = {};
+    size_t layout_count = 0;
+    for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX; location++) {
+        const Eu4MetalAttribute &required = program->attributes[location];
+        if (required.components == 0) continue;
+        const EngineAttribute *record = nullptr;
+        for (size_t i = 0; i < engine_layout.count; i++) {
+            if (engine_layout.records[i].location == location) {
+                record = &engine_layout.records[i];
+                break;
+            }
+        }
+        if (record == nullptr || record->components < required.components) {
+            stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                    "a program attribute has no compatible engine layout record", ra);
+        }
+        if (layout_count >= kGfxDrawMaxAttributes ||
+            record->element_offset > static_cast<uint32_t>(INT32_MAX)) {
+            stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                    "the engine attribute layout exceeds the draw seam capacity", ra);
+        }
+        GfxVertexLayout &layout = layouts[layout_count++];
+        layout.slot = record->slot;
+        layout.location = record->location;
+        const char *name = required.name[0] != '\0' ? required.name : record->name;
+        std::snprintf(layout.name, sizeof layout.name, "%s", name);
+        layout.components = record->components;
+        layout.gl_type = record->gl_type;
+        layout.normalized = record->normalized;
+        layout.integer = false;
+        layout.divisor = record->divisor;
+        layout.element_offset = static_cast<int32_t>(record->element_offset);
+    }
+    if (layout_count == 0) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                "the linked program declares no vertex attributes", ra);
+    }
+
+    int32_t active_location = -1;
+    uint32_t active_slot = 0;
+    size_t active_slots = 0;
+    for (uint32_t slot = 0; slot < kSlotCount; slot++) {
+        const int32_t location =
+            load_i32_at(shader, kGfxDrawShaderSlotLocationsOffset + slot * 4u);
+        if (location < 0) continue;
+        active_slots++;
+        active_slot = slot;
+        active_location = location;
+    }
+    if (active_slots != 1) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                active_slots == 0 ? "no active shader uniform slot"
+                                  : "multiple active shader uniform slots", ra);
+    }
+
+    GfxUniformBinding uniform = {};
+    uniform.slot = active_slot;
+    uniform.location = active_location;
+    uniform.vec4_count =
+        load_u32_at(master, kWordCountBase + active_slot * kSlotStride);
+    const bool cb_dirty =
+        static_cast<const uint8_t *>(master)[kDirtyOffset] != 0;
+    if (cb_dirty) {
+        const void *cb_header =
+            gfx_load_pointer(master, kBufferBase + active_slot * kSlotStride);
+        if (cb_header == nullptr ||
+            !eu4_live_range_readable(cb_header, kGfxDrawCbHeaderMinSize)) {
+            stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                    "the active constant-buffer header is unreadable", ra);
+        }
+        if (uniform.vec4_count == 0 ||
+            uniform.vec4_count > kGfxDrawMaxUniformVec4s) {
+            stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                    "the active constant-buffer extent is outside the seam domain", ra);
+        }
+        const uint32_t dwords = load_u32_at(cb_header, 0);
+        const void *payload = gfx_load_pointer(cb_header, 8);
+        const uint64_t payload_bytes =
+            static_cast<uint64_t>(uniform.vec4_count) * 16u;
+        if (payload == nullptr ||
+            static_cast<uint64_t>(dwords) * 4u < payload_bytes ||
+            !eu4_live_range_readable(payload, static_cast<size_t>(payload_bytes))) {
+            stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                    "the active constant-buffer payload is unreadable", ra);
+        }
+        uniform.cb_header = cb_header;
+        uniform.cb_header_size = kGfxDrawCbHeaderMinSize;
+        uniform.cb_payload = payload;
+        uniform.cb_payload_size = static_cast<size_t>(payload_bytes);
+    } else {
+        GfxRetainedUniforms *retained = eu4_live_metal_retained_uniforms(adapter);
+        if (uniform.vec4_count == 0 && retained != nullptr && retained->initialized &&
+            retained->shader == shader && retained->program_index == program_index &&
+            retained->byte_count != 0 && retained->byte_count % 16u == 0) {
+            uniform.vec4_count =
+                static_cast<uint32_t>(retained->byte_count / 16u);
+        }
+    }
+
+    const void *master_target = gfx_load_pointer(master, kGfxDrawTargetOffset);
+    if (master_target != nullptr) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                "offscreen render targets are outside the admitted draw path", ra);
+    }
+    uint32_t target_index = EU4_NO_TARGET;
+    if (eu4_live_metal_default_target(adapter, &target_index, reason,
+                                      sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                reason[0] ? reason : "the default target is unavailable", ra);
+    }
+
+    const void *vertex_buffer =
+        gfx_load_pointer(master, kGfxDrawVertexBuffer0Offset);
+    if (vertex_buffer == nullptr ||
+        !eu4_live_range_readable(vertex_buffer, kGfxVertexBufferHeaderSize)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                "the slot-0 vertex buffer header is unreadable", ra);
+    }
+    const uint32_t vb_index = eu4_live_metal_lookup_buffer(adapter, vertex_buffer);
+    if (vb_index == EU4_NO_BUFFER) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                "the slot-0 vertex buffer is not a registered Metal resource", ra);
+    }
+
+    Eu4State state = {};
+    state.gl_captured = true;
+    const uint8_t *blend = static_cast<const uint8_t *>(master) +
+                           kGfxInitBlendSnapshotOffset;
+    const uint8_t *depth = static_cast<const uint8_t *>(master) +
+                           kGfxInitDepthSnapshotOffset;
+    const uint8_t *raster = static_cast<const uint8_t *>(master) +
+                            kGfxInitRasterSnapshotOffset;
+    state.blend = blend[0] != 0;
+    state.alpha_test = blend[1] != 0;
+    state.alpha_ref = 0.0f;
+    state.alpha_func = load_u32_at(blend, 0x1c);
+    state.blend_src_rgb = load_u32_at(blend, 0x04);
+    state.blend_dst_rgb = load_u32_at(blend, 0x08);
+    state.blend_eq_rgb = load_u32_at(blend, 0x0c);
+    state.blend_src_alpha = load_u32_at(blend, 0x10);
+    state.blend_dst_alpha = load_u32_at(blend, 0x14);
+    state.blend_eq_alpha = load_u32_at(blend, 0x18);
+    for (size_t i = 0; i < 4; i++) state.color_mask[i] = blend[0x20 + i];
+
+    state.depth_test = depth[0] != 0;
+    state.depth_write = depth[1] != 0;
+    state.depth_func = load_u32_at(depth, 0x04);
+    state.depth_range[0] = 0.0f;
+    state.depth_range[1] = 1.0f;
+    state.stencil_test = depth[0x08] != 0;
+    state.stencil_value_mask = load_u32_at(depth, 0x0c);
+    state.stencil_write_mask = load_u32_at(depth, 0x10);
+    state.stencil_func = load_u32_at(depth, 0x14);
+    state.stencil_fail = load_u32_at(depth, 0x18);
+    state.stencil_zfail = load_u32_at(depth, 0x1c);
+    state.stencil_zpass = load_u32_at(depth, 0x20);
+    state.stencil_ref = 0;
+
+    state.cull_mode = load_u32_at(raster, 0x00);
+    state.polygon_mode_front = load_u32_at(raster, 0x04);
+    state.polygon_mode_back = state.polygon_mode_front;
+    state.front_face = load_u32_at(raster, 0x08);
+    state.scissor = raster[0x0c] != 0;
+    state.cull = raster[0x0d] != 0;
+    if (state.scissor) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                "the master retains no scissor rectangle for the draw", ra);
+    }
+    state.dither = true;
+    state.multisample = true;
+    state.viewport[0] = load_i32_at(master, kGfxInitViewportOffset + 0x10);
+    state.viewport[1] = load_i32_at(master, kGfxInitViewportOffset + 0x14);
+    state.viewport[2] = load_i32_at(master, kGfxInitViewportOffset + 0x04);
+    state.viewport[3] = load_i32_at(master, kGfxInitViewportOffset + 0x00);
+
+    Eu4SamplerBinding sampler_binding = {};
+    Eu4TextureBinding texture_binding = {};
+    size_t sampler_count = 0;
+    for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
+        const Eu4MetalSampler &required = program->samplers[unit];
+        if (required.name[0] == '\0') continue;
+        if (++sampler_count > 1) {
+            stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                    "multiple program samplers are outside the draw seam", ra);
+        }
+        Eu4LiveMetalTextureBinding binding = {};
+        if (!eu4_live_metal_get_texture_binding(adapter, unit, &binding) ||
+            !binding.bound || binding.texture_index == EU4_NO_TEXTURE_INDEX) {
+            stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                    "a program sampler unit has no bound texture", ra);
+        }
+        if (binding.sampler_header == nullptr ||
+            !eu4_live_range_readable(binding.sampler_header, kGfxSamplerHeaderSize)) {
+            stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                    "a bound sampler header is unreadable", ra);
+        }
+        const float min_lod = load_f32_at(binding.sampler_header, kGfxSamplerMinLodOffset);
+        const float anisotropy =
+            load_f32_at(binding.sampler_header, kGfxSamplerAnisotropyOffset);
+        if (!std::isfinite(min_lod) || !std::isfinite(anisotropy)) {
+            stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                    "the bound sampler carries a non-finite parameter", ra);
+        }
+        std::snprintf(sampler_binding.name, sizeof sampler_binding.name, "%s",
+                      required.name);
+        sampler_binding.unit = unit;
+        texture_binding.unit = unit;
+        texture_binding.texture_index = binding.texture_index;
+        texture_binding.sampler.min_filter =
+            load_u32_at(binding.sampler_header, kGfxSamplerMipFilterOffset);
+        texture_binding.sampler.mag_filter =
+            load_u32_at(binding.sampler_header, kGfxSamplerMagFilterOffset);
+        texture_binding.sampler.wrap_s =
+            load_u32_at(binding.sampler_header, kGfxSamplerWrapSOffset);
+        texture_binding.sampler.wrap_t =
+            load_u32_at(binding.sampler_header, kGfxSamplerWrapTOffset);
+        texture_binding.sampler.wrap_r = texture_binding.sampler.wrap_t;
+        texture_binding.sampler.min_lod = min_lod;
+        texture_binding.sampler.max_lod = 1000.0f;
+        texture_binding.sampler.lod_bias = 0.0f;
+        texture_binding.sampler.compare_mode = 0;
+        texture_binding.sampler.compare_func = 0x207u;
+        texture_binding.sampler.anisotropy = anisotropy;
+        texture_binding.sampler.gl_sampler_captured = true;
+    }
+
+    Eu4Program program_view = {};
+    program_view.constant_count =
+        program->constants_binding == EU4_METAL_NO_BINDING ? 0u : 1u;
+    GfxDrawInputs inputs = {};
+    inputs.master = master;
+    inputs.master_size = kGfxDrawMasterMinSize;
+    inputs.shader = shader;
+    inputs.shader_size = kGfxDrawShaderMinSize;
+    inputs.program_index = program_index;
+    inputs.program = &program_view;
+    inputs.target = master_target;
+    inputs.target_index = target_index;
+    inputs.vertex_buffer = vertex_buffer;
+    inputs.vertex_buffer_index = vb_index;
+    inputs.layouts = layouts;
+    inputs.layout_count = layout_count;
+    inputs.uniform = uniform;
+    if (sampler_count == 1) {
+        inputs.samplers = &sampler_binding;
+        inputs.sampler_count = 1;
+        inputs.texture_bindings = &texture_binding;
+        inputs.texture_binding_count = 1;
+    }
+    inputs.state = state;
+
+    GfxRetainedUniforms *retained = eu4_live_metal_retained_uniforms(adapter);
+    GfxDrawScratch scratch = {};
+    GfxDrawPrepared prepared = {};
+    Eu4Status status = gfx_draw_prepare(
+        static_cast<void *const *>(handle), count_arg, first_arg, &inputs,
+        retained, &scratch, &prepared, reason, sizeof reason);
+    if (status != EU4_OK) {
+        stop_ex(StopKind::Boundary, rva, "_GfxDraw",
+                reason[0] ? reason : "the canonical draw could not be prepared", ra);
+    }
+    if (!prepared.has_operation) return;
+    status = eu4_live_metal_submit_op(adapter, &prepared.operation, reason,
+                                      sizeof reason);
+    if (status != EU4_OK) {
+        stop_ex(status == EU4_EXECUTION_ERROR ? StopKind::ExecutionFailed
+                                              : StopKind::Boundary,
+                rva, "_GfxDraw",
+                reason[0] ? reason : "the canonical draw was rejected by Metal", ra);
+    }
+    gfx_draw_commit_state(static_cast<void *const *>(handle), retained, &prepared);
+}
+
 // ---------------------------------------------------------------------------
 // Single-source GL import traps (__DATA,__interpose) & guarded entries
 // ---------------------------------------------------------------------------
@@ -1665,7 +1991,6 @@ __attribute__((used)) static const struct {
 
 #define EU4_GUARD_SITES(X)                                                                           \
     X(guard_present, 0x15ea6cb, "_GfxPresent", 11, kPresent11, StopKind::Boundary)                   \
-    X(guard_draw, 0x15ea789, "_GfxDraw", 6, kPrologue6, StopKind::Boundary)                          \
     X(guard_draw_indexed, 0x15eaa77, "_GfxDrawIndexed", 6, kPrologue6, StopKind::Boundary)           \
     X(guard_draw_indexed_inst, 0x15eac9c, "_GfxDrawIndexedInstanced", 6, kPrologue6, StopKind::Boundary) \
     X(guard_draw_2d_lines, 0x15ead87, "_GfxDraw2dLines", 6, kPrologue6, StopKind::Boundary)          \
@@ -1736,6 +2061,11 @@ EU4_GUARD_SITES(EU4_LIVE_GUARD)
  * The debugger observer resolves this exported entry and independently follows
  * the installed original entry to it; the returned object, caller capture and
  * active-master/descriptor/ownership checks stay in the one wrapper body. */
+extern "C" __attribute__((visibility("default")))
+void eu4_metal_live_draw(void *handle, int32_t count_arg, int32_t first_arg) {
+    wrapper_draw(handle, count_arg, first_arg);
+}
+
 extern "C" __attribute__((visibility("default")))
 void *eu4_metal_live_create_depth_stencil_state(void *handle,
                                                 const void *description) {
@@ -1978,6 +2308,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15e9db2, "_GfxCreateRasterizerState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_raster)},
         {0x15ea6df, "_GfxBeginScene", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_begin_scene)},
         {0x15ea552, "_GfxClear", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_clear)},
+        {0x15ea789, "_GfxDraw", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_draw)},
         {0x15ea4f8, "_GfxSetViewPort", 8, kSetViewPort8, 0, "replacement", "replacement", FN_PTR(wrapper_set_viewport)},
         {0x15eae97, "_GfxCreateShader", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_create_shader)},
         {0x1511f65, "_GfxAddVertexLayout callsite", 5, nullptr, 0x15eaec7, "callsite", "replacement", FN_PTR(wrapper_add_vertex_layout)},

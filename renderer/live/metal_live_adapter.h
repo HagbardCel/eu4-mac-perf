@@ -28,6 +28,10 @@ extern "C" {
 typedef struct Eu4LiveMetalAdapter Eu4LiveMetalAdapter;
 typedef struct Eu4MetalResources Eu4MetalResources;
 
+#ifdef __cplusplus
+namespace eu4::re::gfx { struct GfxRetainedUniforms; }
+#endif
+
 typedef struct {
     const char *checkpoint_out_dir;  /* retained clear diagnostics directory */
 } Eu4LiveMetalConfig;
@@ -150,10 +154,21 @@ Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
                                      const Eu4MetalProgram *program,
                                      uint32_t *program_index, char *reason,
                                      size_t reason_size);
+Eu4Status eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
+                                        const void *header,
+                                        uint32_t *program_index,
+                                        const Eu4MetalProgram **program,
+                                        char *reason, size_t reason_size);
 Eu4Status eu4_live_metal_match_prepared(
     const Eu4LiveMetalAdapter *adapter, const void *header,
     const char *engine_attributes_sha256, const Eu4MetalProgram **program,
     char *reason, size_t reason_size);
+#endif
+
+#ifdef __cplusplus
+/* Adapter-owned retained ordinary-uniform bytes shared across draws. */
+eu4::re::gfx::GfxRetainedUniforms *eu4_live_metal_retained_uniforms(
+    Eu4LiveMetalAdapter *adapter);
 #endif
 
 /* Execute one canonical operation on the adapter's current command buffer. */

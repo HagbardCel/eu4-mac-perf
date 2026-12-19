@@ -92,6 +92,7 @@ set(EU4_LIVE_SOURCES
   renderer/engine/gfx_init_metal.cpp
   renderer/engine/gfx_state.cpp
   renderer/engine/gfx_clear.cpp
+  renderer/engine/gfx_draw.cpp
   renderer/engine/gfx_set_shader.cpp
   renderer/engine/gfx_set_textures.cpp
   renderer/engine/gfx_set_vertex_buffers.cpp

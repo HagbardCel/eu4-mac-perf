@@ -2,11 +2,29 @@
 
 ## Migration orientation
 
-- **Current candidate worktree** (checkpoint `0b993f3` plus uncommitted Metal
-  edits). `renderer/live/eu4_gl_live.cpp` and `validation/function_compare.py`
-  (`LIVE_CONTRACTS`) cover depth-stencil creation, blend-state creation, vertex
-  binding, `_GfxSetShader` and `_GfxSetTextures`. Both shader and texture setters
-  are wired in the reconstructed GL and Metal adapters and contracted.
+- **Current candidate worktree** (HEAD `9737633` plus uncommitted round-4
+  edits, dirty worktree). The active frontier `_GfxDraw` now has a shared
+  engine seam extended for the observed loading-screen draw (dynamic active
+  uniform slot 0..5, multiple slot-0 vertex attributes, default-target null
+  pointer) and a faithful exclusive Metal replacement
+  `eu4_metal_live_draw`. Authentic O `dsh-trace-7mrgqt_j`, G
+  `dsh-trace-dr2sdpxk` and M `dsh-trace-na_zpj_l` compare `exact` for O/G, O/M
+  and G/M with no findings or input differences. Exclusive Metal capture
+  `dsh-metal-w1yfnyzk` continued past the draw with active context
+  (`ops_executed: 2`) to the next engine boundary `_GfxSetDepthStencilState`
+  (`0x15ea261`, expected unsupported-state invariant), and is a reach record,
+  not qualification. Both `eu4-live-host` architectures pass (253 arm64 / 257
+  x86_64 checks), both direct engine-draw unit controls pass, and focused trace
+  contract tests pass; full `tests.test_trace` retains its pre-existing
+  environmental failures (`retained research destination is temporary
+  storage`: 88 tests, 27 failures, 52 errors, 9 skipped). Details and limits:
+  [`_GfxDraw`](knowledge/gfx/draw/_GfxDraw.md#current-candidate-round-4-evidence-2026-12-19).
+- **Retained earlier candidate evidence (same checkpoint base `9737633`, prior
+  round edits).** `renderer/live/eu4_gl_live.cpp` and
+  `validation/function_compare.py` (`LIVE_CONTRACTS`) cover depth-stencil
+  creation, blend-state creation, vertex binding, `_GfxSetShader` and
+  `_GfxSetTextures`. Both shader and texture setters are wired in the
+  reconstructed GL and Metal adapters and contracted.
   `_GfxSetTextures` has shared CPU reconstruction
   `renderer/engine/gfx_set_textures.{hpp,cpp}`, `eu4_gl_live_set_textures`
   (`EU4_GL_LIVE_SITE=set_textures`, direct GL calls), and

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "adapter_metal_common.h"
+#include "engine/gfx_draw.hpp"
 #include "process_identity.h"
 #include "sha256.h"
 #include "workload_io.h"
@@ -63,6 +64,7 @@ struct ShaderRecord {
     size_t fragment_size = 0;
     char fragment_sha256[65] = "";
     uint32_t program_index = EU4_NO_PROGRAM;
+    const Eu4MetalProgram *program = nullptr;
     bool reserved = false;
     bool linked = false;
     bool layout_written = false;
@@ -110,6 +112,7 @@ struct Eu4LiveMetalAdapter {
     uint32_t fallback_texture = EU4_NO_TEXTURE_INDEX;
     uint32_t backbuffer_width = 0;
     uint32_t backbuffer_height = 0;
+    eu4::re::gfx::GfxRetainedUniforms retained_uniforms = {};
     char checkpoint_dir[1024] = "";
     Eu4LiveMetalReport report = {};
 };
@@ -848,10 +851,37 @@ Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
     if (status != EU4_OK) return status;
     record->linked = true;
     record->program_index = index;
+    record->program = program;
     *program_index = index;
     return EU4_OK;
 }
+
+Eu4Status eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
+                                        const void *header,
+                                        uint32_t *program_index,
+                                        const Eu4MetalProgram **program,
+                                        char *reason, size_t reason_size) {
+    if (adapter == nullptr || program_index == nullptr || program == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader program lookup inputs are incomplete");
+    }
+    *program_index = EU4_NO_PROGRAM;
+    *program = nullptr;
+    const ShaderRecord *record = find_shader(adapter, header);
+    if (record == nullptr || !record->linked || record->program == nullptr) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "the shader has no admitted linked Metal program");
+    }
+    *program_index = record->program_index;
+    *program = record->program;
+    return EU4_OK;
+}
 #endif
+
+eu4::re::gfx::GfxRetainedUniforms *eu4_live_metal_retained_uniforms(
+    Eu4LiveMetalAdapter *adapter) {
+    return adapter != nullptr ? &adapter->retained_uniforms : nullptr;
+}
 
 Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
                                    const Eu4Operation *op, char *reason,

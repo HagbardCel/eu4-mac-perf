@@ -2638,6 +2638,120 @@ class SetTexturesContractTests(unittest.TestCase):
                                  "unsupported")
 
 
+class DrawContractTests(unittest.TestCase):
+    """Scoped `_GfxDraw` dirty-state, argument and preservation contract."""
+
+    HANDLE = 0x1000
+    SHADER = 0x7000
+    TARGET = 0x8000
+    CB = 0x9000
+    VERTEX_BUFFER = 0xA000
+
+    @classmethod
+    def _state(cls, mode: str, *, candidate: bool, count_arg: int = 0,
+               first_arg: int = 0, fallback: int = 4, dirty_cb_entry: int = 1,
+               dirty_vb_entry: int = 1, dirty_cb_exit: int = 0,
+               dirty_vb_exit: int = 0, mutate=None) -> dict:
+        def master(exit_phase: bool) -> dict:
+            data = bytearray(b"\xA5" * 0x171)
+            struct.pack_into("<Q", data, 0x00, cls.HANDLE)
+            struct.pack_into("<I", data, 0x08, 5)
+            struct.pack_into("<i", data, 0x64, fallback)
+            struct.pack_into("<Q", data, 0x70, cls.SHADER)
+            struct.pack_into("<Q", data, 0x78, cls.TARGET)
+            struct.pack_into("<I", data, 0xD8, 9)
+            struct.pack_into("<Q", data, 0xE0, cls.CB)
+            struct.pack_into("<Q", data, 0x130, cls.VERTEX_BUFFER)
+            struct.pack_into("<I", data, 0x150, 0)
+            struct.pack_into("<I", data, 0x160, 8)
+            data[0x128] = dirty_cb_exit if exit_phase else dirty_cb_entry
+            data[0x170] = dirty_vb_exit if exit_phase else dirty_vb_entry
+            return {"address": cls.HANDLE, "bytes": data.hex()}
+
+        handle = {"address": cls.HANDLE,
+                  "bytes": struct.pack("<Q", cls.HANDLE).hex()}
+        observation = {
+            "status": "observed",
+            "evidence_tier": ("authentic-original" if mode == "gl"
+                              else "authentic-candidate"),
+            "image_base": 0x100000000,
+            "return_address": 0x100000000 + 0xEDFCD1,
+            "invocation": 1, "admission": {"complete": True},
+            "registers": {
+                "entry": {"rdi": cls.HANDLE, "rsi": count_arg,
+                          "rdx": first_arg, "rax": 1},
+                "exit": {"rdi": 0, "rsi": 105553138778304, "rdx": 0, "rax": 1},
+            },
+            "memory": {
+                "entry": {"handle": dict(handle), "master": master(False)},
+                "exit": {"handle": dict(handle), "master": master(True)},
+            },
+        }
+        if mutate:
+            mutate(observation)
+        symbol = ("eu4_gl_live_draw" if mode == "gl-live"
+                  else "eu4_metal_live_draw")
+        return {
+            "request": {
+                "function": "_GfxDraw", "rva": "0x15ea789",
+                "executable_sha256": "a" * 64,
+                "replacement": ({"symbol": symbol} if candidate else None),
+            },
+            "observation": observation,
+            "record": {"mode": mode},
+        }
+
+    @staticmethod
+    def _patch(observation, region: str, offset: int, value: int, size: int = 4,
+               phase: str = "exit"):
+        record = observation["memory"][phase][region]
+        data = bytearray.fromhex(record["bytes"])
+        data[offset:offset + size] = value.to_bytes(size, "little")
+        record["bytes"] = data.hex()
+
+    def test_dirty_draw_transition_is_exact_across_modes(self):
+        original = self._state("gl", candidate=False)
+        for mode in ("gl-live", "metal-live"):
+            result = fc.compare_draw(original, self._state(mode, candidate=True))
+            self.assertEqual(result["disposition"], "exact", result)
+
+    def test_explicit_count_and_first_arguments_are_compared(self):
+        original = self._state("gl", candidate=False, count_arg=7, first_arg=3)
+        self.assertEqual(fc.compare_draw(
+            original, self._state("gl-live", candidate=True, count_arg=7,
+                                  first_arg=3))["disposition"], "exact")
+        mismatch = self._state("metal-live", candidate=True, count_arg=8, first_arg=3)
+        self.assertEqual(fc.compare_draw(original, mismatch)["disposition"], "divergent")
+
+    def test_effect_and_preservation_mutations_diverge(self):
+        original = self._state("gl", candidate=False)
+        cases = (
+            lambda o: self._patch(o, "master", 0x128, 1, 1),
+            lambda o: self._patch(o, "master", 0x170, 1, 1),
+            lambda o: self._patch(o, "master", 0x70, 0x7100, 8),
+            lambda o: self._patch(o, "master", 0x08, 4),
+            lambda o: self._patch(o, "master", 0x00, 0, 8),
+            lambda o: self._patch(o, "master", 0x10, 0x7F, 1),
+            lambda o: self._patch(o, "master", 0x78, 0, 8, "entry"),
+            lambda o: self._patch(o, "handle", 0x00, 0x9999, 8),
+            lambda o: o["registers"]["entry"].__setitem__("rsi", 2),
+            lambda o: self._patch(o, "master", 0x64, 5, 4, "entry"),
+        )
+        for mutate in cases:
+            with self.subTest(mutant=mutate):
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                result = fc.compare_draw(original, candidate)
+                self.assertEqual(result["disposition"], "divergent", result)
+
+    def test_outside_dirty_shader_domain_is_unsupported_or_divergent(self):
+        original = self._state("gl", candidate=False)
+        no_shader = self._state(
+            "gl-live", candidate=True,
+            mutate=lambda o: self._patch(o, "master", 0x70, 0, 8, "entry"))
+        self.assertEqual(fc.compare_draw(original, no_shader)["disposition"],
+                         "divergent")
+
+
 class BlendStateContractTests(unittest.TestCase):
     def _state(self, mode, *, candidate=False, object_mutation=None):
         descriptor = bytes(range(0x24))

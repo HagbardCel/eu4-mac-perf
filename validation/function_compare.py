@@ -1050,6 +1050,112 @@ def compare_set_textures(reference: dict, candidate: dict) -> dict:
     return _disposition(findings, "exact" if not findings else "divergent", ())
 
 
+DRAW_FUNCTION = "_GfxDraw"
+DRAW_ENTRY = "0x15ea789"
+DRAW_MASTER_SIZE = 0x171
+DRAW_ALLOWED_CHANGES = (0x128, 0x170)
+DRAW_COMPARE = ("count_arg", "first_arg", "effective_count", "fallback_count",
+                "draw_mode", "shader_nonzero", "shader_pointer_preserved",
+                "target_nonzero", "cb_slot1_present", "cb_slot1_word_count",
+                "vertex_buffer0_present", "vertex_offset0", "vertex_stride0",
+                "dirty_cb_entry", "dirty_vb_entry", "dirty_cb_exit",
+                "dirty_vb_exit")
+
+
+def _draw_s32(value: int) -> int:
+    value &= 0xFFFFFFFF
+    return value - 0x100000000 if value & 0x80000000 else value
+
+
+def native_draw(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxDraw` loading-screen invocation.
+
+    The observation covers the ABI arguments, effective count selection, draw
+    mode, non-null shader/target/buffer roles, dirty-byte clearing and
+    preservation of every other master byte. Direct GL call effects and GPU
+    submission remain outside this memory trace.
+    """
+    image_base, return_address, entry, _final = _admitted_invocation(observation)
+    for name in ("rdi", "rsi", "rdx"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    (handle_address, handle), (handle_exit_address, handle_exit) = (
+        _native_region(observation, "entry", "handle", 8),
+        _native_region(observation, "exit", "handle", 8))
+    (master_address, master_entry), (master_exit_address, master_exit) = (
+        _native_region(observation, "entry", "master", DRAW_MASTER_SIZE),
+        _native_region(observation, "exit", "master", DRAW_MASTER_SIZE))
+    if handle_address != entry["rdi"] or _setter_u64(handle, 0) != handle_address:
+        raise ObservationError("the handle is not the RDI master self-pointer")
+    if master_address != handle_address or master_exit_address != master_address:
+        raise ObservationError("the master region identity is not the handle's master")
+    unexpected = [offset for offset, (before, after)
+                  in enumerate(zip(master_entry, master_exit))
+                  if before != after and offset not in DRAW_ALLOWED_CHANGES]
+    count_arg = _draw_s32(entry["rsi"])
+    first_arg = _draw_s32(entry["rdx"])
+    fallback_count = _draw_s32(_setter_u32(master_entry, 0x64))
+    shader = _setter_u64(master_entry, 0x70)
+    target = _setter_u64(master_entry, 0x78)
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "count_arg": count_arg,
+        "first_arg": first_arg,
+        "fallback_count": fallback_count,
+        "effective_count": count_arg if count_arg >= 1 else fallback_count,
+        "draw_mode": _setter_u32(master_entry, 0x08),
+        "shader_nonzero": shader != 0,
+        "shader_pointer_preserved": master_entry[0x70:0x78] == master_exit[0x70:0x78],
+        "target_nonzero": target != 0,
+        "cb_slot1_present": _setter_u64(master_entry, 0xE0) != 0,
+        "cb_slot1_word_count": _setter_u32(master_entry, 0xD8),
+        "vertex_buffer0_present": _setter_u64(master_entry, 0x130) != 0,
+        "vertex_offset0": _setter_u32(master_entry, 0x150),
+        "vertex_stride0": _setter_u32(master_entry, 0x160),
+        "dirty_cb_entry": master_entry[0x128],
+        "dirty_vb_entry": master_entry[0x170],
+        "dirty_cb_exit": master_exit[0x128],
+        "dirty_vb_exit": master_exit[0x170],
+        "master_preserved": not unexpected,
+        "handle_preserved": (handle == handle_exit and
+                             handle_exit_address == handle_address),
+        "inputs_preserved": (handle == handle_exit and
+                             handle_exit_address == handle_address and
+                             master_exit_address == master_address),
+        "unexpected_changes": unexpected,
+    }
+
+
+def compare_draw(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped loading-screen `_GfxDraw` CPU-state contract."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, DRAW_FUNCTION, DRAW_ENTRY, native_draw)
+    if problem:
+        return problem
+    original, replacement = pair
+    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+                for field in DRAW_COMPARE if original[field] != replacement[field]]
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if not state["shader_nonzero"]:
+            findings.append(f"the {label} draw has no current shader")
+        if not state["shader_pointer_preserved"]:
+            findings.append(f"the {label} draw modified the current shader pointer")
+        if state["dirty_cb_exit"] != 0:
+            findings.append(f"the {label} draw left the dirty constant-buffer byte set")
+        if state["dirty_vb_exit"] != 0:
+            findings.append(f"the {label} draw left the dirty vertex byte set")
+        if not state["master_preserved"]:
+            findings.append(f"the {label} draw changed unexpected master offsets "
+                            f"{[hex(offset) for offset in state['unexpected_changes']]}")
+        if not state["inputs_preserved"]:
+            findings.append(f"the {label} draw modified the supplied handle or master identity")
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
 def compare_set_shader(reference: dict, candidate: dict) -> dict:
     """Compare the scoped shader-selection contract of two admitted acquisitions."""
     pair, problem = _normalized_live_pair(
@@ -1149,6 +1255,7 @@ LIVE_CONTRACTS = {
     SETTER_ENTRY: compare_set_vertex_buffers,
     SET_SHADER_ENTRY: compare_set_shader,
     SET_TEXTURES_ENTRY: compare_set_textures,
+    DRAW_ENTRY: compare_draw,
     DEPTH_STATE_ENTRY: compare_depth_state,
     BLEND_STATE_ENTRY: compare_blend_state,
 }
