@@ -30,6 +30,7 @@
 
 #include "engine/gfx_clear.hpp"
 #include "engine/gfx_init_metal.hpp"
+#include "engine/gfx_set_depth_state.hpp"
 #include "engine/gfx_set_shader.hpp"
 #include "engine/gfx_set_textures.hpp"
 #include "engine/gfx_set_vertex_buffers.hpp"
@@ -676,10 +677,36 @@ int wrapper_set_blend(void *handle, void *state) {
                 eu4::re::gfx::gfx_apply_blend, 0x15ea0bf, "_GfxSetBlendState", __builtin_return_address(0));
     return 1;
 }
-int wrapper_set_depth(void *handle, void *state) {
-    apply_state(handle, state, eu4::re::gfx::kGfxInitDepthSlotOffset,
-                eu4::re::gfx::gfx_apply_depth, 0x15ea261, "_GfxSetDepthStencilState", __builtin_return_address(0));
-    return 1;
+void metal_depth_noop_bool(void *, bool) {}
+void metal_depth_noop_u32(void *, uint32_t) {}
+void metal_depth_noop_stencil_func(void *, uint32_t, uint32_t) {}
+void metal_depth_noop_stencil_op(void *, uint32_t, uint32_t, uint32_t) {}
+
+extern "C" __attribute__((visibility("default")))
+void eu4_metal_live_set_depth_state(void *handle, void *state) {
+    using namespace eu4::re::gfx;
+    const void *ret_addr = __builtin_return_address(0);
+    void *master = require_active_master(handle, true, 0x15ea261,
+                                         "_GfxSetDepthStencilState", ret_addr);
+    if (state == nullptr) {
+        state = gfx_load_pointer(master, kGfxInitDepthSlotOffset);
+    }
+    if (state == nullptr ||
+        !eu4_live_range_readable(state, kGfxDepthSnapshotSize) ||
+        !eu4_live_range_readable(master, kGfxDepthMasterExtent)) {
+        stop_ex(StopKind::Boundary, 0x15ea261, "_GfxSetDepthStencilState",
+                "the depth-state header or master is unreadable", ret_addr);
+    }
+    const GfxDepthStateEffects effects = {
+        nullptr, metal_depth_noop_bool, metal_depth_noop_bool,
+        metal_depth_noop_u32, metal_depth_noop_bool, metal_depth_noop_u32,
+        metal_depth_noop_stencil_func, metal_depth_noop_stencil_op};
+    char reason[192] = "";
+    if (gfx_set_depth_state(reinterpret_cast<void *const *>(handle), state,
+                            &effects, reason, sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::Boundary, 0x15ea261, "_GfxSetDepthStencilState",
+                reason[0] ? reason : "the depth-state update was refused", ret_addr);
+    }
 }
 int wrapper_set_raster(void *handle, void *state) {
     apply_state(handle, state, eu4::re::gfx::kGfxInitRasterSlotOffset,
@@ -2298,7 +2325,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ed388, "_GfxGetGraphicsSettings", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_settings)},
         {0x15e8ea0, "_GfxInit", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_init)},
         {0x15ea0bf, "_GfxSetBlendState", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_blend)},
-        {0x15ea261, "_GfxSetDepthStencilState", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_depth)},
+        {0x15ea261, "_GfxSetDepthStencilState", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_set_depth_state)},
         {0x15ea35a, "_GfxSetRasterizerState", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_raster)},
         {0x15ec3dd, "_GfxDestroyBlendState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_blend)},
         {0x15ec419, "_GfxDestroyDepthStencilState", 7, kDestroyState7, 0, "destroy_guard", "expected_unsupported_engine_boundary", FN_PTR(wrapper_destroy_depth)},

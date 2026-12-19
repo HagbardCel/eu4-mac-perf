@@ -2638,6 +2638,124 @@ class SetTexturesContractTests(unittest.TestCase):
                                  "unsupported")
 
 
+class SetDepthStateContractTests(unittest.TestCase):
+    """Scoped `_GfxSetDepthStencilState` snapshot copy and preservation contract."""
+
+    HANDLE = 0x1000
+    STATE = 0x2000
+
+    @classmethod
+    def _state(cls, mode: str, *, candidate: bool, depth_test: int = 0,
+               depth_write: int = 0, padding: tuple[int, ...] = (0, 0, 0, 0, 0),
+               mutate=None) -> dict:
+        state = bytearray(0x24)
+        state[0] = depth_test
+        state[1] = depth_write
+        struct.pack_into("<I", state, 0x04, 0x0203)
+        state[8] = 0
+        for offset, value in zip(fc.SET_DEPTH_STATE_PADDING, padding):
+            state[offset] = value
+        struct.pack_into("<II", state, 0x0C, 0xFFFFFFFF, 0xFFFFFFFF)
+        struct.pack_into("<I", state, 0x14, 0x0207)
+        struct.pack_into("<III", state, 0x18, 0x1E00, 0x1E00, 0x1E00)
+
+        def master(exit_phase: bool) -> dict:
+            data = bytearray(b"\xA5" * fc.SET_DEPTH_STATE_MASTER_SIZE)
+            struct.pack_into("<Q", data, 0x00, cls.HANDLE)
+            snapshot = bytes(state) if exit_phase else bytes.fromhex(
+                "010100000302000000000000ffffffffffffffff07020000"
+                "1e0000001e0000001e000000")
+            data[fc.SET_DEPTH_STATE_SNAPSHOT_OFFSET:
+                 fc.SET_DEPTH_STATE_SNAPSHOT_OFFSET + 0x24] = snapshot
+            return {"address": cls.HANDLE, "bytes": data.hex()}
+
+        handle = {"address": cls.HANDLE,
+                  "bytes": struct.pack("<Q", cls.HANDLE).hex()}
+        state_record = {"address": cls.STATE, "bytes": bytes(state).hex()}
+        observation = {
+            "status": "observed",
+            "evidence_tier": ("authentic-original" if mode == "gl"
+                              else "authentic-candidate"),
+            "image_base": 0x100000000,
+            "return_address": 0x100000000 + 0x149D061,
+            "invocation": 3,
+            "admission": {"complete": True},
+            "registers": {
+                "entry": {"rdi": cls.HANDLE, "rsi": cls.STATE, "rax": cls.HANDLE},
+                "exit": {"rdi": 0x1E00, "rsi": 0x1E00, "rax": 0x84},
+            },
+            "memory": {
+                "entry": {"handle": dict(handle), "master": master(False),
+                          "state": dict(state_record)},
+                "exit": {"handle": dict(handle), "master": master(True),
+                         "state": dict(state_record)},
+            },
+        }
+        if mutate:
+            mutate(observation)
+        symbol = ("eu4_gl_live_set_depth_state" if mode == "gl-live"
+                  else "eu4_metal_live_set_depth_state")
+        return {
+            "request": {
+                "function": "_GfxSetDepthStencilState", "rva": "0x15ea261",
+                "executable_sha256": "a" * 64,
+                "replacement": ({"symbol": symbol} if candidate else None),
+            },
+            "observation": observation,
+            "record": {"mode": mode},
+        }
+
+    @staticmethod
+    def _patch(observation, region: str, offset: int, value: int, size: int = 4,
+               phase: str = "exit"):
+        record = observation["memory"][phase][region]
+        data = bytearray.fromhex(record["bytes"])
+        data[offset:offset + size] = value.to_bytes(size, "little")
+        record["bytes"] = data.hex()
+
+    def test_depth_snapshot_transition_is_exact_across_modes(self):
+        original = self._state("gl", candidate=False)
+        for mode in ("gl-live", "metal-live"):
+            result = fc.compare_set_depth_state(
+                original, self._state(mode, candidate=True))
+            self.assertEqual(result["disposition"], "exact", result)
+            self.assertEqual(result["excluded_offsets"],
+                             ["0x32", "0x33", "0x39", "0x3a", "0x3b"])
+
+    def test_copied_constructor_padding_is_excluded(self):
+        original = self._state("gl", candidate=False)
+        candidate = self._state("metal-live", candidate=True,
+                                padding=(0xA, 0xB, 0xC, 0xD, 0xE))
+        result = fc.compare_set_depth_state(original, candidate)
+        self.assertEqual(result["disposition"], "exact", result)
+
+    def test_explicit_post_init_invocation_shift_is_admitted(self):
+        original = {**self._state("gl", candidate=False),
+                    "allow_invocation_shift": True}
+        candidate = self._state("metal-live", candidate=True)
+        candidate["observation"]["invocation"] = 1
+        candidate["allow_invocation_shift"] = True
+        self.assertEqual(fc.compare_set_depth_state(original, candidate)["disposition"],
+                         "exact")
+
+    def test_effect_and_preservation_mutations_diverge(self):
+        original = self._state("gl", candidate=False)
+        cases = (
+            lambda o: self._patch(o, "state", 0x04, 0x0202),
+            lambda o: self._patch(o, "master", 0x00, 0x9999, 8),
+            lambda o: self._patch(o, "master", 0x30, 0x01, 1),
+            lambda o: self._patch(o, "master", 0x80, 0x7F, 1),
+        )
+        for mutate in cases:
+            with self.subTest(mutant=mutate):
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                self.assertEqual(fc.compare_set_depth_state(original, candidate)["disposition"],
+                                 "divergent")
+        changed = self._state("gl-live", candidate=True, depth_test=1, depth_write=1)
+        self.assertEqual(fc.compare_set_depth_state(original, changed)["disposition"],
+                         "divergent")
+
+
 class DrawContractTests(unittest.TestCase):
     """Scoped `_GfxDraw` dirty-state, argument and preservation contract."""
 

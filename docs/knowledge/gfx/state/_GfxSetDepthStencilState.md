@@ -74,3 +74,58 @@ calls remains open: O/G `gl` tracing starts at process launch and a `count:3`
 request for the later `Setup2dGraphics` call exceeded the bounded trace budget,
 while `metal-live` tracing begins after initialization. Old/new state
 transitions, wireframe interaction and independent qualification remain open.
+
+## Current worktree round-5 evidence (2026-12-19)
+
+The current worktree (HEAD `99ffd14` plus round-5 edits) implements the
+reconstructed CPU transition once in
+`renderer/engine/gfx_set_depth_state.{hpp,cpp}` and shares it between G and M:
+
+- **Original behavior.** `_GfxSetDepthStencilState` compares the supplied
+  `0x24`-byte state header with the master snapshot at `+0x30` (null selects
+  the current state pointer at master `+0x88`). It issues each corresponding
+  GL depth/stencil setter only when that field changed, then copies all
+  `0x24` bytes (including the five constructor padding bytes) to master
+  `+0x30`, preserving all other master bytes and the supplied state object.
+- **G.** `eu4_gl_live_set_depth_state` performs direct OpenGL setter calls in
+  the original order and conditionally skips unchanged fields; selector
+  `set_depth_state` is registered at `0x15ea261` (six-byte prologue
+  `55 48 89 e5 41 57`).
+- **M.** `eu4_metal_live_set_depth_state` (exported replacement at
+  `0x15ea261`) uses the same shared transition with no-op effect callbacks;
+  the master snapshot is consumed by the Metal draw backend when it prepares
+  the depth/stencil descriptor. The earlier default-only depth check is no
+  longer an admission restriction for this setter.
+- **Comparator.** `compare_set_depth_state` in
+  `validation/function_compare.py` verifies handle/master/state identities,
+  preservation, snapshot copy, and consequential bytes at entry/exit while
+  excluding only the five indeterminate copied padding bytes
+  (master offsets `0x32`, `0x33`, `0x39`, `0x3a`, `0x3b`).
+
+Authentic O trace `dsh-trace-xa1wjj7f` (`gl`, invocation 3,
+`CGraphics::Setup2dGraphics`, caller RVA `0x149d061`) is matched by G trace
+`dsh-trace-vdw1ygc3` (`gl-live`, site `set_depth_state`, artifact SHA-256
+`f20cae9b7c1c1a70c581cd79b85c3d12dbb28cbe95400b4bab557a8501bd3a2c`, dirty
+round-5 candidate) and M trace `dsh-trace-e2jwyjih` (`metal-live`, replacement
+`eu4_metal_live_set_depth_state`, artifact SHA-256
+`44d86e700929643ad13c20d439342fa3cb44a66c4d650ec9f588f414627c21f3`, prepared
+association `e3b-consolidated-association`, dirty round-5 candidate). O/G
+(`reference_invocation=3`, `candidate_invocation=3`), O/M and G/M (explicit
+post-init shift to M invocation 1) are all `exact` with `excluded_offsets
+["0x32","0x33","0x39","0x3a","0x3b"]` in
+`.build/compare-set-depth-{og,om,gm}/live-differential.json`.
+
+Exclusive Metal capture `dsh-metal-vn_2d3gg/metal-live` continued past the
+depth setter with active context (`ops_executed: 2`) and stopped at the next
+guarded boundary `_GfxPresent` (`0x15ea6cb`, caller RVA `0x149db0e`, expected
+unsupported engine boundary). This is a reach record, not qualification. Both
+architectures build; `eu4-live-host` passes (253 arm64 / 257 x86_64 checks),
+direct engine-draw controls pass, focused contract tests including
+`SetDepthStateContractTests` pass 16 tests; full `tests.test_trace` retains
+only its pre-existing environmental failures (92 tests: 27 failures, 52
+errors, 9 skipped, all `the retained research destination is temporary
+storage`). Limits: O invocations 1 and 2 (`GfxInit` /
+`GfxOnResetMasterContext`) are pre-M-init only and are not paired with M;
+G direct GL setter effects are established by static reconstruction and
+execution, not rendered pixel comparison; old-state non-default transitions,
+wireframe interaction and qualification remain open.

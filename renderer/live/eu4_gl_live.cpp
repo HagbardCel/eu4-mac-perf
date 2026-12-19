@@ -4,7 +4,8 @@
 // `EU4_GL_LIVE_SITE=blend_state`, the narrowed `_GfxSetVertexBuffers` for
 // `EU4_GL_LIVE_SITE=vertex_buffers`, `_GfxSetShader` for
 // `EU4_GL_LIVE_SITE=shader`, `_GfxSetTextures` for
-// `EU4_GL_LIVE_SITE=set_textures`, or `_GfxDraw` for
+// `EU4_GL_LIVE_SITE=set_textures`, `_GfxSetDepthStencilState` for
+// `EU4_GL_LIVE_SITE=set_depth_state`, or `_GfxDraw` for
 // `EU4_GL_LIVE_SITE=draw`. Unknown selections are refused.
 //
 // Activation is the pinned digest in `EU4_GL_LIVE_EXECUTABLE_SHA256`; without it the
@@ -27,6 +28,7 @@
 #include <OpenGL/glext.h>
 
 #include "engine/gfx_draw.hpp"
+#include "engine/gfx_set_depth_state.hpp"
 #include "engine/gfx_set_shader.hpp"
 #include "engine/gfx_set_textures.hpp"
 #include "engine/gfx_set_vertex_buffers.hpp"
@@ -57,6 +59,8 @@ namespace {
 
 constexpr uint32_t kDepthStateRva = 0x15e9d61;
 constexpr uint8_t kDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
+constexpr uint32_t kSetDepthStateRva = 0x15ea261;
+constexpr uint8_t kSetDepthStatePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 constexpr uint32_t kSetShaderRva = 0x15ebbb0;
 constexpr uint8_t kSetShaderPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 constexpr uint32_t kSetTexturesRva = 0x15ecbf2;
@@ -129,6 +133,38 @@ void gl_set_texture_sampler(void *,
 
 void gl_disable_vertex_attribute(void *, std::uint32_t location) {
     glDisableVertexAttribArray(static_cast<GLuint>(location));
+}
+
+void gl_depth_mask(void *, bool enabled) {
+    glDepthMask(enabled ? GL_TRUE : GL_FALSE);
+}
+
+void gl_depth_enable(void *, bool enabled) {
+    if (enabled) glEnable(GL_DEPTH_TEST);
+    else glDisable(GL_DEPTH_TEST);
+}
+
+void gl_depth_func(void *, std::uint32_t func) {
+    glDepthFunc(static_cast<GLenum>(func));
+}
+
+void gl_stencil_enable(void *, bool enabled) {
+    if (enabled) glEnable(GL_STENCIL_TEST);
+    else glDisable(GL_STENCIL_TEST);
+}
+
+void gl_stencil_mask(void *, std::uint32_t mask) {
+    glStencilMask(static_cast<GLuint>(mask));
+}
+
+void gl_stencil_func(void *, std::uint32_t func, std::uint32_t value_mask) {
+    glStencilFunc(static_cast<GLenum>(func), 0, static_cast<GLuint>(value_mask));
+}
+
+void gl_stencil_op(void *, std::uint32_t fail, std::uint32_t zfail,
+                   std::uint32_t zpass) {
+    glStencilOp(static_cast<GLenum>(fail), static_cast<GLenum>(zfail),
+                static_cast<GLenum>(zpass));
 }
 
 void gl_set_shader_all(void *, const void *shader) {
@@ -335,6 +371,36 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_textures(
     }
 }
 
+extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_depth_state(
+    void **handle, const void *state) {
+    using namespace eu4::re::gfx;
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the engine handle is unreadable");
+    }
+    void *master = *handle;
+    if (master == nullptr || !eu4_live_range_readable(master, kGfxDepthMasterExtent)) {
+        refuse("the engine master is null or unreadable");
+    }
+    const void *effective = state;
+    if (effective == nullptr) {
+        effective = load_pointer(master, kGfxDepthCurrentStateOffset);
+        if (effective == nullptr ||
+            !eu4_live_range_readable(effective, kGfxDepthSnapshotSize)) {
+            refuse("the current depth state is null or unreadable");
+        }
+    } else if (!eu4_live_range_readable(effective, kGfxDepthSnapshotSize)) {
+        refuse("the depth state header is unreadable");
+    }
+    GfxDepthStateEffects effects = {
+        nullptr, gl_depth_mask, gl_depth_enable, gl_depth_func,
+        gl_stencil_enable, gl_stencil_mask, gl_stencil_func, gl_stencil_op};
+    char reason[192] = "";
+    if (gfx_set_depth_state(reinterpret_cast<void *const *>(handle), effective,
+                            &effects, reason, sizeof reason) != EU4_OK) {
+        refuse(reason[0] ? reason : "depth-state replacement refused");
+    }
+}
+
 extern "C" __attribute__((visibility("default"))) void eu4_gl_live_draw(
     void **handle, std::int32_t count_arg, std::int32_t first_arg) {
     using namespace eu4::re::gfx;
@@ -456,6 +522,9 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         {"draw", kDrawRva, "_GfxDraw",
          static_cast<uint8_t>(sizeof kDrawPrologue), kDrawPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_draw)},
+        {"set_depth_state", kSetDepthStateRva, "_GfxSetDepthStencilState",
+         static_cast<uint8_t>(sizeof kSetDepthStatePrologue), kSetDepthStatePrologue,
+         reinterpret_cast<void (*)(void)>(eu4_gl_live_set_depth_state)},
         {"blend_state", kCreateBlendStateRva, "_GfxCreateBlendState",
          static_cast<uint8_t>(sizeof kCreateBlendPrologue), kCreateBlendPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_create_blend_state)},

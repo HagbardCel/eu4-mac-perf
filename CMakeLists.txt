@@ -93,6 +93,7 @@ set(EU4_LIVE_SOURCES
   renderer/engine/gfx_state.cpp
   renderer/engine/gfx_clear.cpp
   renderer/engine/gfx_draw.cpp
+  renderer/engine/gfx_set_depth_state.cpp
   renderer/engine/gfx_set_shader.cpp
   renderer/engine/gfx_set_textures.cpp
   renderer/engine/gfx_set_vertex_buffers.cpp
@@ -136,6 +137,7 @@ add_library(eu4-gl-live SHARED
   renderer/live/eu4_gl_live.cpp
   renderer/live/live_patch.cpp
   renderer/engine/gfx_state.cpp
+  renderer/engine/gfx_set_depth_state.cpp
   renderer/engine/gfx_set_shader.cpp
   renderer/engine/gfx_set_textures.cpp
   renderer/engine/gfx_set_vertex_buffers.cpp)

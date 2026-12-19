@@ -1251,6 +1251,102 @@ def compare_blend_state(reference: dict, candidate: dict) -> dict:
         BLEND_STATE_UNWRITTEN, "blend-state")
 
 
+SET_DEPTH_STATE_FUNCTION = "_GfxSetDepthStencilState"
+SET_DEPTH_STATE_ENTRY = "0x15ea261"
+SET_DEPTH_STATE_MASTER_SIZE = 0x8C
+SET_DEPTH_STATE_STATE_SIZE = 0x24
+SET_DEPTH_STATE_SNAPSHOT_OFFSET = 0x30
+# The five constructor padding bytes copied verbatim by the original snapshot copy.
+SET_DEPTH_STATE_PADDING = (0x02, 0x03, 0x09, 0x0A, 0x0B)
+SET_DEPTH_STATE_EXCLUDED = tuple(SET_DEPTH_STATE_SNAPSHOT_OFFSET + offset
+                                 for offset in SET_DEPTH_STATE_PADDING)
+
+
+def _depth_consequential(payload: bytes) -> bytes:
+    return bytes(value for offset, value in enumerate(payload)
+                 if offset not in SET_DEPTH_STATE_PADDING)
+
+
+def native_set_depth_state(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxSetDepthStencilState` observation.
+
+    The contract covers the verified original body: the supplied state header
+    is preserved, each field is compared with the master snapshot to skip
+    unchanged GL setters, and all 0x24 state bytes are copied to master+0x30.
+    The five constructor padding bytes are indeterminate across executions and
+    are excluded from cross-run comparison only.
+    """
+    image_base, return_address, entry, _final = _admitted_invocation(observation)
+    for name in ("rdi", "rsi"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    (handle_address, handle), (handle_exit_address, handle_exit) = (
+        _native_region(observation, "entry", "handle", 8),
+        _native_region(observation, "exit", "handle", 8))
+    (master_address, master_entry), (master_exit_address, master_exit) = (
+        _native_region(observation, "entry", "master", SET_DEPTH_STATE_MASTER_SIZE),
+        _native_region(observation, "exit", "master", SET_DEPTH_STATE_MASTER_SIZE))
+    (state_address, state_entry), (state_exit_address, state_exit) = (
+        _native_region(observation, "entry", "state", SET_DEPTH_STATE_STATE_SIZE),
+        _native_region(observation, "exit", "state", SET_DEPTH_STATE_STATE_SIZE))
+    if handle_address != entry["rdi"] or handle_exit_address != handle_address:
+        raise ObservationError("the handle identity is not the RDI argument")
+    if _setter_u64(handle, 0) != master_address or master_exit_address != master_address:
+        raise ObservationError("the master identity is not the handle master pointer")
+    if state_address != entry["rsi"] or state_exit_address != state_address:
+        raise ObservationError("the depth-state identity is not the RSI argument")
+    snapshot_entry = master_entry[SET_DEPTH_STATE_SNAPSHOT_OFFSET:
+                                  SET_DEPTH_STATE_SNAPSHOT_OFFSET + SET_DEPTH_STATE_STATE_SIZE]
+    snapshot_exit = master_exit[SET_DEPTH_STATE_SNAPSHOT_OFFSET:
+                                SET_DEPTH_STATE_SNAPSHOT_OFFSET + SET_DEPTH_STATE_STATE_SIZE]
+    outside_preserved = (
+        master_entry[:SET_DEPTH_STATE_SNAPSHOT_OFFSET] ==
+        master_exit[:SET_DEPTH_STATE_SNAPSHOT_OFFSET] and
+        master_entry[SET_DEPTH_STATE_SNAPSHOT_OFFSET + SET_DEPTH_STATE_STATE_SIZE:] ==
+        master_exit[SET_DEPTH_STATE_SNAPSHOT_OFFSET + SET_DEPTH_STATE_STATE_SIZE:])
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "handle_preserved": handle == handle_exit,
+        "state_preserved": state_entry == state_exit,
+        "state_consequential": _depth_consequential(state_entry),
+        "snapshot_copied": snapshot_exit == state_entry,
+        "snapshot_entry": _depth_consequential(snapshot_entry),
+        "snapshot_exit": _depth_consequential(snapshot_exit),
+        "outside_preserved": outside_preserved,
+    }
+
+
+def compare_set_depth_state(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped `_GfxSetDepthStencilState` transition contract."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, SET_DEPTH_STATE_FUNCTION, SET_DEPTH_STATE_ENTRY,
+        native_set_depth_state)
+    if problem:
+        return problem
+    original, replacement = pair
+    findings = []
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if not state["handle_preserved"]:
+            findings.append(f"{label} modified the handle slot")
+        if not state["state_preserved"]:
+            findings.append(f"{label} modified the supplied depth-state header")
+        if not state["outside_preserved"]:
+            findings.append(f"{label} changed master bytes outside the depth snapshot")
+        if not state["snapshot_copied"]:
+            findings.append(f"{label} did not copy the 0x24-byte depth state into the master")
+    for field, label in (("state_consequential", "supplied depth-state header"),
+                         ("snapshot_entry", "entry master depth snapshot"),
+                         ("snapshot_exit", "exit master depth snapshot")):
+        if original[field] != replacement[field]:
+            findings.append(f"the {label} consequential bytes differ")
+    return _disposition(findings, "exact" if not findings else "divergent",
+                        SET_DEPTH_STATE_EXCLUDED)
+
+
 LIVE_CONTRACTS = {
     SETTER_ENTRY: compare_set_vertex_buffers,
     SET_SHADER_ENTRY: compare_set_shader,
@@ -1258,6 +1354,7 @@ LIVE_CONTRACTS = {
     DRAW_ENTRY: compare_draw,
     DEPTH_STATE_ENTRY: compare_depth_state,
     BLEND_STATE_ENTRY: compare_blend_state,
+    SET_DEPTH_STATE_ENTRY: compare_set_depth_state,
 }
 
 

@@ -2,25 +2,30 @@
 
 ## Migration orientation
 
-- **Current candidate worktree** (HEAD `9737633` plus uncommitted round-4
-  edits, dirty worktree). The active frontier `_GfxDraw` now has a shared
-  engine seam extended for the observed loading-screen draw (dynamic active
-  uniform slot 0..5, multiple slot-0 vertex attributes, default-target null
-  pointer) and a faithful exclusive Metal replacement
-  `eu4_metal_live_draw`. Authentic O `dsh-trace-7mrgqt_j`, G
-  `dsh-trace-dr2sdpxk` and M `dsh-trace-na_zpj_l` compare `exact` for O/G, O/M
-  and G/M with no findings or input differences. Exclusive Metal capture
-  `dsh-metal-w1yfnyzk` continued past the draw with active context
-  (`ops_executed: 2`) to the next engine boundary `_GfxSetDepthStencilState`
-  (`0x15ea261`, expected unsupported-state invariant), and is a reach record,
-  not qualification. Both `eu4-live-host` architectures pass (253 arm64 / 257
-  x86_64 checks), both direct engine-draw unit controls pass, and focused trace
-  contract tests pass; full `tests.test_trace` retains its pre-existing
+- **Current candidate worktree** (HEAD `99ffd14` plus uncommitted round-5
+  edits, dirty worktree; round-4 `_GfxDraw` is committed in HEAD and its O/G/M
+  evidence remains `exact`: O `dsh-trace-7mrgqt_j`, G `dsh-trace-dr2sdpxk`, M
+  `dsh-trace-na_zpj_l`). The active frontier
+  `_GfxSetDepthStencilState` (`0x15ea261`) now has a shared reconstructed
+  transition `renderer/engine/gfx_set_depth_state.{hpp,cpp}`, G direct-GL
+  replacement `eu4_gl_live_set_depth_state` (`set_depth_state`), M replacement
+  `eu4_metal_live_set_depth_state`, and comparator `compare_set_depth_state`
+  (excludes only the five indeterminate copied padding offsets). Authentic O
+  `dsh-trace-xa1wjj7f` (invocation 3), G `dsh-trace-vdw1ygc3` (invocation 3)
+  and M `dsh-trace-e2jwyjih` (post-init invocation 1, explicit shift) compare
+  `exact` for O/G, O/M and G/M in `.build/compare-set-depth-{og,om,gm}`.
+  Exclusive Metal capture `dsh-metal-vn_2d3gg/metal-live` continued past the
+  setter with active context (`ops_executed: 2`) and stopped at the next
+  guarded boundary `_GfxPresent` (`0x15ea6cb`, caller `0x149db0e`, expected
+  unsupported engine boundary); it is a reach record, not qualification. Both
+  `eu4-live-host` architectures pass (253 arm64 / 257 x86_64 checks), both
+  direct engine-draw unit controls pass, focused trace contract tests pass
+  (16 tests), and full `tests.test_trace` retains its pre-existing
   environmental failures (`retained research destination is temporary
-  storage`: 88 tests, 27 failures, 52 errors, 9 skipped). Details and limits:
-  [`_GfxDraw`](knowledge/gfx/draw/_GfxDraw.md#current-candidate-round-4-evidence-2026-12-19).
-- **Retained earlier candidate evidence (same checkpoint base `9737633`, prior
-  round edits).** `renderer/live/eu4_gl_live.cpp` and
+  storage`: 92 tests, 27 failures, 52 errors, 9 skipped). Details and limits:
+  [`_GfxSetDepthStencilState`](knowledge/gfx/state/_GfxSetDepthStencilState.md#current-worktree-round-5-evidence-2026-12-19).
+- **Retained earlier candidate evidence (present in `99ffd14`, prior rounds).**
+  `renderer/live/eu4_gl_live.cpp` and
   `validation/function_compare.py` (`LIVE_CONTRACTS`) cover depth-stencil
   creation, blend-state creation, vertex binding, `_GfxSetShader` and
   `_GfxSetTextures`. Both shader and texture setters are wired in the
