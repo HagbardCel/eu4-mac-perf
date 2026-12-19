@@ -30,5 +30,13 @@ Indirect call instructions in the body: 4. An indirect site is not a resolved ca
 ## Behavior
 
 - `static-verified`: 56 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First call in the body is `indirect` at instruction `0x00000000015ece91`. Non-logging calls, in first-seen order: `indirect`, `_glViewport`.
-- `inferred`: If source and dest are the same object and a byte at dest+0x1b is clear, it returns. Otherwise it binds two framebuffers, blits, then rebinds the current target at master+0x78 and resets the viewport from that target's size.
+- `static-verified` in the pinned executable's indexed original: RSI is the destination and RDX is the source. When both refer to the same header and byte `+0x1b` is zero, return without issuing a transfer. Otherwise bind the read FBO from source `+0x0c` and the draw FBO from destination `+0x08`. Blit colour with `GL_NEAREST` from the source dimensions to the destination dimensions (width `+0x28`, height `+0x2c`). Rebind the FBO from the current target `(*handle)+0x78` at target `+0x08` and restore its full viewport. These operand roles follow the read and draw target tokens in the original body. The M6 report at `23e8b99c` transposed the source and destination FBO labels.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
+
+The historical Metal no-op relied on single-sample targets. It supplies no
+evidence for a distinct-source blit or multisample resolve. A backend
+representation derived from a target's contents is valid only for the target
+generation it represents. M6 saw stale sampling after abandoned submissions
+and missed invalidations. Only completed conversion can publish a reusable
+representation, and clear, draw, initialization and resolve writes must
+invalidate it in order. The current backend owns the representation.

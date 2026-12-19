@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import site
 import stat
 import sys
 import tempfile
@@ -29,6 +30,13 @@ PATCH, PLUGIN = ROOT / "dsh/profile/cordis.patch.yml", ROOT / "dsh/plugin"
 SHA, ENV = re.compile(r"[0-9a-f]{40}"), os.environ
 GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                "-c", "commit.gpgSign=false"]
+SANDBOX = "/usr/bin/sandbox-exec"
+RUNNER_ERROR = "eu4-seatbelt:"
+RUNNER_ARGS = ["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid",
+               "--proc", "/proc", "--die-with-parent"]
+# Seatbelt's regex engine needs explicit repetitions for the mkdtemp suffix.
+ACQUISITION = r"dsh-(trace|metal|gl|capture)-" + "[a-z0-9_]" * 8
+DIAGNOSTICS = ("e3b-consolidated-association", "g2/menu-frame/input")
 MIGRATION_INSTRUCTIONS, MAX_INSTRUCTION_BYTES, PRESET = "AGENTS.migration.md", 65536, "standard"
 REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-policy",
             "agent-preset-registry", "preset-standard")
@@ -95,6 +103,108 @@ def run_once(command: list[str], *, env: dict | None = None, cwd: Path = ROOT,
 def git(directory: Path, *arguments: str) -> str:
     return run_once([GIT, "-C", str(directory), *GIT_OPTIONS, *arguments], cwd=directory,
                     env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": ENV.get("HOME", "/tmp")})
+
+
+def seed_candidate(destination: Path, revision: str) -> None:
+    if not SHA.fullmatch(revision):
+        raise SystemExit("run: --revision must be a full commit SHA")
+    destination.mkdir(mode=0o700, parents=False, exist_ok=False)
+    store = destination / "candidate.git"
+    git(destination, "init", "--bare", "--initial-branch=candidate", str(store))
+    git(store, "fetch", "--no-tags", "--depth=1", "--",
+        ROOT.as_uri(), f"{revision}:refs/heads/candidate")
+    git(store, "worktree", "add", str(destination / "workspace"), "candidate")
+
+
+def isolated_repository(paths: dict, branch: str, head: str) -> str:
+    common, candidate = paths["git_common"], paths["candidate"]
+    def refuse():
+        raise SystemExit("run: candidate needs an independent shallow Git store containing only its checkpoint chain")
+    shallow = common / "shallow"
+    if (not shallow.is_file() or shallow.is_symlink()
+            or git(common, "rev-parse", "--is-bare-repository").strip() != "true"
+            or git(common, "for-each-ref", "--format=%(refname)").splitlines() != [branch]
+            or git(common, "remote").strip()
+            or len(git(common, "worktree", "list", "--porcelain").strip().split("\n\n")) != 2):
+        refuse()
+    anchor = shallow.read_text().strip()
+    if not SHA.fullmatch(anchor) or anchor not in git(candidate, "rev-list", "--first-parent", head).splitlines():
+        refuse()
+    for path in (common / "objects").rglob("*"):
+        if (path.is_symlink() or path.name in ("alternates", "http-alternates")
+                or path.suffix == ".promisor" or (path.is_file() and path.stat().st_nlink != 1)):
+            refuse()
+    reachable = {row.split()[0] for row in git(candidate, "rev-list", "--objects", head).splitlines()}
+    stored = set(git(candidate, "cat-file", "--batch-all-objects",
+                     "--batch-check=%(objectname)").splitlines())
+    if reachable != stored or git(candidate, "rev-list", "--merges", head).strip():
+        refuse()
+    return anchor
+
+
+def sandbox_profile(paths: dict, trusted: dict) -> str:
+    workspace = paths["candidate"]
+    research_root = (paths["evidence"] / "research").resolve()
+    static = [research_root / name for name in DIAGNOSTICS]
+    for directory in (*static, *(p for p in research_root.iterdir() if re.fullmatch(ACQUISITION, p.name))):
+        if directory.exists() and (directory.resolve() != directory or any(directory.rglob(".git"))):
+            raise SystemExit(f"run: diagnostic evidence includes a checkout or redirected root: {directory}")
+    toolchain = [Path(p) for p in (
+        "/bin", "/sbin", "/usr", "/System", "/dev", "/private/etc",
+        "/Library/Developer", "/Library/Apple/usr", "/Applications/Xcode.app",
+        "/Library/Preferences/com.apple.dt.Xcode.plist",
+        "/private/var/db/oah", "/opt/homebrew/bin", "/opt/homebrew/Cellar",
+        "/opt/homebrew/opt", "/opt/homebrew/lib", "/opt/homebrew/include", "/opt/homebrew/share",
+        "/opt/homebrew/Library/Homebrew",
+    )]
+    toolchain += [Path(p).resolve() for p in (*site.getsitepackages(), sys.prefix, sys.base_prefix)]
+    toolchain += [Path(ENV[name]).resolve() for name in ("JAVA_HOME", "GHIDRA_INSTALL") if ENV.get(name)]
+    toolchain += [Path(tool).resolve() for name in ("rg", "cmake", "ninja") if (tool := shutil.which(name))]
+    pinned = json.loads(TARGET.read_text()).get("default_executable")
+    reads = [workspace, paths["git_common"], trusted["research_corpus"],
+             *static, *toolchain, *([Path(pinned).resolve()] if pinned else [])]
+    if any(nested(path, forbidden) for path in toolchain
+           for forbidden in (ROOT, paths["validator"], paths["evidence"], paths["home"])):
+        raise SystemExit("run: compiler or interpreter roots overlap operator data")
+    read_forms = " ".join(
+        f'({"subpath" if path.is_dir() else "literal"} {json.dumps(str(path), ensure_ascii=False)})'
+        for path in dict.fromkeys(reads))
+    acquisitions = f"^{re.escape(str(research_root))}/{ACQUISITION}(/|$)"
+    return "\n".join((
+        "(version 3)", "(allow default)", "(deny file-read*)", '(import "dyld-support.sb")',
+        "(allow file-read-metadata)",
+        f"(allow file-read* file-map-executable {read_forms})",
+        f"(allow file-read* (literal {json.dumps(str(research_root))}) (regex {json.dumps(acquisitions)}))",
+        "(deny file-write*)", f"(allow file-write* (subpath {json.dumps(str(workspace))}) (literal \"/dev/null\"))",
+        f"(deny file-write* (literal {json.dumps(str(workspace / '.git'))}))",
+        "(deny network*)",
+    ))
+
+
+def compiler_environment() -> dict:
+    clang, clangxx = (run_once(["/usr/bin/xcrun", "--find", name]).strip()
+                      for name in ("clang", "clang++"))
+    sdk = run_once(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"]).strip()
+    return {"CC": clang, "CXX": clangxx, "OBJCXX": clangxx, "SDKROOT": sdk}
+
+
+def sandbox_worker(workspace: str, profile: str, compiler_env: str, arguments: list[str]) -> None:
+    expected = [*RUNNER_ARGS, "--tmpfs", "/tmp", "--bind", workspace, workspace, "--"]
+    if arguments[:len(expected)] != expected or len(arguments) == len(expected):
+        raise SystemExit(f"{RUNNER_ERROR} unexpected DSH sandbox arguments")
+    scratch = str(Path(workspace) / ".build")
+    safe = {key: ENV[key] for key in ("PATH", "LC_ALL", "LANG", "JAVA_HOME", "GHIDRA_INSTALL",
+            "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS") if key in ENV}
+    safe.update(HOME=scratch, TMPDIR=scratch, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
+    safe.update(HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1")
+    compilers = json.loads(compiler_env)
+    if compilers:
+        safe.update(compilers, PATH=f"{Path(compilers['CC']).parent}:{safe.get('PATH', '/bin:/usr/bin')}")
+    safe["EU4_AGENT_EVIDENCE"] = json.dumps([ACQUISITION, *DIAGNOSTICS])
+    try:
+        os.execve(SANDBOX, [SANDBOX, "-p", profile, *arguments[len(expected):]], safe)
+    except OSError as error:
+        raise SystemExit(f"{RUNNER_ERROR} {error}") from None
 
 
 def nested(first: Path, second: Path) -> bool:
@@ -282,7 +392,8 @@ def admit(paths: dict, args) -> dict:
         raise SystemExit("run: validator HEAD is not the approved validator commit")
     if git(validator, "status", "--porcelain").strip():
         raise SystemExit("run: validator checkout must be clean")
-    return {"branch": branch.removeprefix("refs/heads/"), "head": head}
+    anchor = isolated_repository(paths, branch, head)
+    return {"branch": branch.removeprefix("refs/heads/"), "head": head, "anchor": anchor}
 
 
 def dump_rows(text: str) -> dict[str, str]:
@@ -359,6 +470,13 @@ def compose(paths: dict, environment: dict) -> None:
             raise SystemExit(f"run: {name} must be disabled in the composed profile")
     if "config: !!js JSON.parse(process.env.EU4_DSH_BINDINGS)" not in rows.get("eu4", ""):
         raise SystemExit("run: unexpected EU4 plugin configuration binding")
+    sandbox = rows.get("sandbox", "")
+    if ("@deepseek-ai/dsh-sandbox-local" not in sandbox
+            or "runnerCommand: !!js JSON.parse(process.env.EU4_DSH_RUNNER)" not in sandbox
+            or f"runnerFailureSignatures:\n      - '{RUNNER_ERROR}'\n      - 'sandbox-exec: '\n" not in sandbox
+            or "dsh-bash-sandbox" not in rows.get("bash-sandbox", "")
+            or "disabled: true" in rows.get("bash-sandbox", "")):
+        raise SystemExit("run: the composed profile must use the bound Seatbelt runner")
     if "policy: never" not in rows.get("approval", ""):
         raise SystemExit("run: the bounded profile must not wait for interactive approval")
     if "defaultPreset: autonomous" not in rows.get("permission", ""):
@@ -422,6 +540,15 @@ def hold_lock(path: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv and argv[0] == "--sandbox-worker":
+        sandbox_worker(argv[1], argv[2], argv[3], argv[4:])
+    if argv and argv[0] == "seed":
+        preparation = argparse.ArgumentParser(prog="dsh.run seed")
+        preparation.add_argument("destination", type=Path)
+        preparation.add_argument("--revision", required=True)
+        selection = preparation.parse_args(argv[1:])
+        seed_candidate(selection.destination.expanduser().resolve(), selection.revision)
+        return 0
     parser = argparse.ArgumentParser(description="Launch one bounded EU4 native DSH session.")
     parser.add_argument("--workspace", required=True, help="linked candidate worktree")
     parser.add_argument("--validator", required=True, help="separate trusted validator checkout")
@@ -452,6 +579,18 @@ def main(argv: list[str] | None = None) -> int:
     trusted["qualification_tmp"].mkdir(parents=True, exist_ok=True)
     python = sys.executable
     run_once([python, "-E", "-s", "-c", "import numpy"], timeout=30)
+    paths["candidate"].joinpath(".build").mkdir(exist_ok=True)
+    workspace = str(paths["candidate"])
+    runner = [python, "-I", "-B", str(Path(__file__).resolve()), "--sandbox-worker",
+              workspace, sandbox_profile(paths, trusted), json.dumps(compiler_environment())]
+    probe = ("import pathlib,sys\n"
+             "assert pathlib.Path('AGENTS.migration.md').read_bytes()\n"
+             "try: pathlib.Path(sys.argv[1]).read_bytes()\n"
+             "except PermissionError: pass\n"
+             "else: sys.exit('operator checkout was readable')")
+    run_once([*runner, *RUNNER_ARGS, "--tmpfs", "/tmp", "--bind", workspace, workspace,
+              "--", python, "-I", "-B", "-c", probe, str(Path(__file__).resolve())],
+             cwd=paths["candidate"], timeout=30)
     deadline = time.time() + args.minutes * 60
     stop = paths["home"] / "state" / f"stopped-{uuid.uuid4().hex}"
     live = None
@@ -510,6 +649,7 @@ def main(argv: list[str] | None = None) -> int:
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
         "evidenceRoot": str(paths["evidence"]),
         "researchCorpus": str(trusted["research_corpus"]),
+        "diagnostics": list(DIAGNOSTICS), "acquisitionPattern": ACQUISITION,
         "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]), "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C"},
         "native": {"workspace": str(paths["candidate"]), "branch": identity["branch"],
                    "gitDir": paths["git_dir"], "head": identity["head"],
@@ -517,15 +657,17 @@ def main(argv: list[str] | None = None) -> int:
     }
     environment = {**ENV, "PATH": trusted["path"], "DSH_HOME": str(paths["home"]),
                    "DSH_PERMISSION_MODE": "workspace-write",
+                   "EU4_DSH_RUNNER": json.dumps(runner),
                    "EU4_DSH_BINDINGS": json.dumps(session),
                    "EU4_EVIDENCE_ROOT": str(paths["evidence"]),
                    "EU4_RESEARCH_CORPUS": str(trusted["research_corpus"])}
+    environment.pop("RIPGREP_CONFIG_PATH", None)
     compose(paths, environment)
     register_workspace(paths["home"], paths["candidate"])
     utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(deadline))
     expired = time.time() >= deadline
     record = {
-        "candidate": {"path": str(paths["candidate"]), "branch": identity["branch"], "head": identity["head"]},
+        "candidate": {"path": workspace, **identity},
         "validator": {"path": str(paths["validator"]), "commit": args.validator_commit},
         "envelope": {"minutes": args.minutes, "deadline": utc, "live": live is not None,
                      "source_policy": SOURCE_POLICY},

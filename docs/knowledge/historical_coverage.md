@@ -35,6 +35,67 @@ historical file. Its purpose is to prevent redevelopment of knowledge that the
 historical implementation already established, without restoring historical
 orchestration or architecture.
 
+### Recovery for the autonomous candidate (2026-12-19)
+
+The original executable identity is pinned in [target.json](target.json).
+The archived semantic inventory matches all 92 maintained dossiers by RVA.
+The 44 archived native entry patches break down as follows. An entry patch
+establishes an implementation boundary. Its behavior and evidence scope come
+from the linked dossier.
+
+| Archived entries | Recovered behavior and disposition |
+| --- | --- |
+| 6 initialization and lifecycle entries (settings, init, shutdown, reset, reset notification, begin scene) | Reuse the current init and state owners and the [init dossiers](gfx/README.md#subsystems). Recover the [settings producer chain](gfx/init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19). Preserve the distinction between retained CPU state, required GL effects and Metal-owned resources. Verify reset and shutdown at the reached boundary. |
+| 9 vertex and index buffer entries (vertex create, destroy, update, multi-update and bind, plus index create, destroy, update and bind) | Reuse canonical identity, ordered updates and native storage. Preserve the separate slot origin, stride, count and element offset. The [indexed draw dossier](gfx/draw/_GfxDrawIndexed.md#recovered-implementation-findings) records the historical fetch and sparse capture controls. Retire the duplicate thread-bound registry. |
+| 6 shader entries (create, add vertex, add pixel, link, destroy and set) | Reuse current offline translation and layout knowledge. Recover the [lifecycle and link findings](gfx/shaders/_GfxLinkShader.md#recovered-lifecycle-and-translation-findings) and the [shader-setter observations](gfx/shaders/_GfxSetShader.md#phase-7-candidate-evidence-2026-12-19). Retire source-marker recognition and the archive's separate registry and cache. |
+| 9 texture and target entries (texture init, update, clear and bind, render-target init and create, select, resolve and resolve texture) | Reuse canonical texture ownership. Recover compressed-format handling only with a reached format and corresponding observation. Verify mip levels and sampler use independently. Keep the [actual resolve ABI](gfx/textures/_GfxResolveTexture.md) and [binding evidence](gfx/textures/_GfxSetTextures.md#phase-7-candidate-evidence-2026-12-19). The old resolve no-ops cannot stand in for a live transfer. |
+| 6 state and clear entries (blend, depth, raster, viewport, scissor and clear) | Reuse the shared snapshots and backend state application. The original blend descriptor stores four R/G/B/A enables at `+0x20..+0x23`, copied to `master+0x2c`. Validate disabled-channel preservation through pixels. Historical raster snapshots place cull mode, polygon mode, front face, polygon-offset enable and cull enable at `+0x54`, `+0x58`, `+0x5c`, `+0x60` and `+0x61`. Keep unsupported state explicit. The [depth dossier](gfx/state/_GfxSetDepthStencilState.md#phase-7-candidate-evidence-2026-12-19) bounds the candidate evidence. |
+| 3 draw entries (array, indexed and indexed instanced) | Recover [draw ABI](gfx/e0a-draw-abi.md), [indexed draw](gfx/draw/_GfxDrawIndexed.md) and [Sprite evidence](gfx/draw/_GfxDraw.md#historical-sprite-draw). Native backends consume the same canonical ordered workload. Retire the historical parallel draw encoders. |
+| 5 presentation entries (`_GfxPresent`, `PresentScene`, SDL swap and two Cocoa driver entries) | Keep the [call paths, drawable lifecycle and CPU comparisons](gfx/init/_GfxPresent.md). Reuse the verified transfer steps in the current adapter after review. Retire historical window hooks and the diagnostic run-loop hold. Observe completion and visibility independently. |
+
+Operator review covered the four divergent Phase 7 tips `ce6617da`,
+`ce2011fc`, `472d4759` and `5ef6735d`. The current branch already
+retains the primitive-setter decision and the scoped vertex-binding result.
+The later work adds diagnostic texture, shader, draw, depth, presentation
+and link observations. Where later corresponding observations resolve an
+earlier mismatch, the dossiers retain both results and explain the cause.
+
+The renderer and knowledge changes reachable only from divergent refs
+include development and review revisions of ordered replay, typed shader
+translation, function comparison, and the E.0 research dossiers. The
+maintained owners and their dispositions are recorded below. Preserve
+distinct ABI findings and negative controls. Historical corruption controls,
+experiment-only changes and alternate capture or campaign frontends do
+not supply production functionality. In particular, M7 reported exact event
+0 and a divergence at event 1 on RGB target 433 (23 pixels, maximum channel
+error 1). That result describes its recorded prefix. Later ordered replay
+perturbations showed texture 433 was irrelevant to the final composite in
+the [current retained workload](renderer/menu_frame_reconstruction.md).
+
+Two later historical diagnostics give useful negative controls. Checkpoint
+capture at `55623a5f` distinguished unused depth or stencil from missing
+data for an enabled test. The follow-up at `bd277442` aligned comparison
+mask coordinates with the attachment origin and required corresponding
+event, resource, timing, dimensions and complete selected coverage for a
+conclusive value comparison. A partial selection with zero observed
+mismatches is inconclusive. Keep these controls when extending the current
+acquisition and comparison owners.
+
+Candidate code review should start with the shader/texture pair and the
+settings producer, then the loading draw and the presentation slice.
+Transfer the CPU/layout and native submission details into the current owners
+and reacquire affected observations on the reviewed build. The following
+receipts let the operator check each proposed transfer without asking the
+agent to search a branch.
+
+| Port review | Candidate source provenance | First remaining acceptance work |
+| --- | --- | --- |
+| Shader and texture selection | `0100a9e0` for the scoped shader setter, with the texture and settings follow-up retained in `5ef6735d` | Recheck corresponding initialization and setter inputs, dispatch, and same- and changed-shader transitions. Keep texture identity and effective sampler application in the consuming draw. |
+| Loading draw | `2f4bfab9`, with comparator corrections in the candidate chain | Reacquire the selected live submission and its current attachment. Verify resource and uniform values, dirty-state transitions and a meaningful omission control. Retain the distinct offline reference. |
+| Depth-stencil | `553c9ae4` | Pair traces by the post-init caller, then check the snapshot and effective backend state. Initialization-only O/G cannot be paired with a render-time M call. |
+| Presentation | `44bcfdce` | Recheck corresponding O/G, G/M and O/M for the reviewed build, then observe transfer, visibility and consecutive-frame continuity. |
+| Shader linkage | `418c4972` through `5ef6735d` are experimental | Establish the original and G live link effects and failure paths before reusing Metal. Verify dynamic compilation from a fresh pair and that existing draw inputs and output agree. |
+
 **Audit basis (verified from Git objects):**
 
 - The historical implementation is the pre-split line pinned at
@@ -95,6 +156,11 @@ This is not an exhaustive file-by-file proof: historical experiment code outside
 the listed capability families was not assessed.
 The retained evidence collections and their identities are owned by
 [evidence.md](../evidence.md#retained-original-collections).
+
+The capability tables below preserve the December 9 audit baseline.
+Later integration and candidate observations are tracked in
+[migration orientation](../status.md#migration-orientation) and the function
+dossiers.
 
 ### A. Engine ABI and binary integration
 

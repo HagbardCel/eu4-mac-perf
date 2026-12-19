@@ -27,14 +27,40 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 - Replacing this function also means replacing the GL or SDL-GL effect it performs. A CPU-side store that feeds that effect is not optional.
 - Runtime execution of every branch is `unknown` unless a record is named below.
 
-## Candidate observations (2026-12-19)
+## Phase 7 candidate evidence (2026-12-19)
 
-The experimental replacement in `472d4759` returned on the loading-screen
-path. The retained O/G comparison agreed within its observed scope. Both
-comparisons involving M were incomparable. Inspect the
-[master and sampler inputs](../init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19)
-before changing the setter. The candidate's unit table alone does not
-demonstrate application of these bindings by a draw. See the
+The following observations apply to the unmerged Phase 7 candidate retained at
+`5ef6735d`. The admitted acquisitions identify the observed artifacts.
+Source-to-binary associations were unverified and several acquisitions used a
+dirty worktree. The current integrated frontier is recorded in
+[status](../../../status.md#migration-orientation).
+
+The candidate worktree replaces this function in both live libraries:
+`eu4_gl_live_set_textures` (`gl-live`, site `set_textures`) and
+`eu4_metal_live_set_textures` (`metal-live`, prepared association
+`e3b-consolidated-association`). Earlier M comparisons on the loading screen
+were incomparable because the Metal settings walk reported zero anisotropy
+capability (`master+0xa8 = 1`, `sampler+0x14 = 1.0`) while O/G reported `4` and
+`4.0`. See the
+[master and sampler inputs](../init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19).
+The settings walk now reports capability `16`, which clamps to `4` like O/G.
+
+Loading-screen invocation-1 observations at HEAD `0309cb67`: O
+`dsh-trace-6naxp852` (`gl`), G `dsh-trace-nmxetpcg` (`gl-live`, artifact
+SHA-256 `3dc0c779299aa9eb6605f18d0bb8b5178a37cb646689551d29d2057cd575586c`),
+M `dsh-trace-wrlcvbg0` (`metal-live`, artifact SHA-256
+`6eddd0cd1f77d64be5b06441cec32015c7ee816562aa80c5caeecd726338dbcc`).
+`eu4_live_compare` reports `exact` for O/G, G/M and O/M with no
+`input_differences`: the single-texture base-unit binding arguments and
+source agree, master/handle/arrays/sampler are preserved, the texture header
+cache signature becomes the sampler signature, and the remaining texture
+header bytes are preserved. Exclusive Metal capture `dsh-metal-vc7d00k3`
+continued past this setter (and `_GfxSetShader`) and stopped at `_GfxDraw`
+(`0x15ea789`, expected unsupported boundary) with an active Metal context.
+
+The reconstructed Metal binding table alone does not demonstrate
+application by a draw, old-shader cleanup, rendering or independent
+qualification. See the
 [integrated scope](../../../status.md#migration-orientation).
 
 ## Behavior

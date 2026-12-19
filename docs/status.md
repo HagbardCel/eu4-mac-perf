@@ -9,16 +9,20 @@
   Vertex binding ([`docs/knowledge/gfx/buffers/_GfxSetVertexBuffers.md`](knowledge/gfx/buffers/_GfxSetVertexBuffers.md))
   has scoped differential evidence. Continuation through the primitive setter
   adds no new equivalence claim.
-- **Unmerged candidate leads** (absent from `redevelopment`; treat strictly as
-  diagnostic leads recorded in dossiers, never diff-mine other Git branches):
-  - Shader replacement (`0100a9e0`): exact O/G (`byevv23y`/`jlwh7mjh`), G/M
-    (`jlwh7mjh`/`0_hkeitr`), and O/M (`byevv23y`/`0_hkeitr`) on null-to-new CPU
-    effects; exclusive Metal capture `dsh-metal-cpm0j09s` reached the
-    `_GfxSetTextures` guard (`0x15ecbf2`).
-  - Texture exploration (`472d4759`): texture O/G was exact in scope; G/M and
-    O/M remained incomparable on entry `master+0xa8` anisotropy. See
-    [`docs/knowledge/gfx/init/_GfxGetGraphicsSettings.md`](knowledge/gfx/init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19)
-    for trace IDs, input differences (`master+0xa8`), and the settings hypothesis.
+- **Unmerged candidate evidence** (retained through `5ef6735d`).
+  Scoped diagnostic comparisons cover [shader selection](knowledge/gfx/shaders/_GfxSetShader.md#phase-7-candidate-evidence-2026-12-19),
+  [texture binding](knowledge/gfx/textures/_GfxSetTextures.md#phase-7-candidate-evidence-2026-12-19),
+  [loading draw submission](knowledge/gfx/draw/_GfxDraw.md#phase-7-candidate-evidence-2026-12-19)
+  and the [present CPU contract](knowledge/gfx/init/_GfxPresent.md#phase-7-candidate-evidence-2026-12-19).
+  The earlier [anisotropy mismatch](knowledge/gfx/init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19)
+  resolved downstream in subsequent candidate traces. Depth-stencil needs a
+  corresponding Metal comparison. The experimental Sprite links stopped at
+  [another shader interface](knowledge/gfx/shaders/_GfxLinkShader.md#phase-7-experimental-sprite-links)
+  and lack authentic O/G link comparisons. Presented-frame equality remains open.
+- **Research starting point.** Use the relevant local function dossier,
+  then the linked subsystem knowledge and indexed original code. The
+  [historical coverage audit](knowledge/historical_coverage.md#recovery-for-the-autonomous-candidate-2026-12-19)
+  records reuse and the outstanding evidence without requiring archive access.
 - **Known host caveats:** Under Rosetta on this host, `.build/x86_64/eu4-live-host`
   has a known pre-existing intermittent CoreAnimation `SIGSEGV`
   ([`docs/status-history.md`](status-history.md#pre-existing-native-flake),

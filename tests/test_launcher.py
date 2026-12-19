@@ -7,8 +7,10 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
+import sys
 import time
 import unittest
 from unittest import mock
@@ -19,6 +21,70 @@ from tools.evidence import sha256_file
 
 
 class LauncherPathTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS Seatbelt")
+    def test_candidate_sandbox_reads_and_writes(self):
+        root = support.scratch(self).resolve()
+        workspace, objects, archive, evidence, corpus = [
+            root / name for name in ("candidate", "store", "archive", "evidence", "corpus")]
+        for directory in (workspace / ".build", objects, archive, corpus,
+                          evidence / "research/dsh-trace-abcdefgh", evidence / "research/old-worktree"):
+            directory.mkdir(parents=True)
+            (directory / "sentinel").write_text("present")
+        (workspace / ".git").write_text("metadata")
+        (workspace / "alias").symlink_to(archive / "sentinel")
+        args = dict(candidate=workspace, git_common=objects, evidence=evidence,
+                    validator=archive, home=root / "home")
+        profile = LAUNCHER.sandbox_profile(args, {"research_corpus": corpus})
+        runner = [sys.executable, "-I", "-B", str(LAUNCHER.ROOT / "dsh/run.py"),
+                  "--sandbox-worker", str(workspace), profile, "{}"]
+        installed = Path(shutil.which("dsh")).resolve().parents[1] / "node_modules/@deepseek-ai"
+        provider = """
+import { pathToFileURL } from 'node:url';
+const [modules, workspace, runner] = process.argv.slice(1);
+const load = name => import(pathToFileURL(`${modules}/${name}/lib/index.js`));
+const { Context } = await load('cordis');
+const { default: Sandbox } = await load('dsh-sandbox-local');
+const ctx = new Context();
+ctx.plugin(Sandbox, { runnerCommand: JSON.parse(runner), runnerFailureSignatures: ['eu4-seatbelt:'] });
+await new Promise(resolve => setImmediate(resolve));
+const { argv } = await ctx.sandbox.confine(['/bin/true'], { workspaceRoot: workspace, mode: 'workspace-write' });
+process.stdout.write(JSON.stringify(argv.slice(0, -1)));
+"""
+        wrapped = json.loads(subprocess.check_output(
+            ["node", "--input-type=module", "-e", provider, str(installed),
+             str(workspace), json.dumps(runner)], text=True))
+        allowed = [objects / "sentinel", corpus / "sentinel",
+                   evidence / "research/dsh-trace-abcdefgh/sentinel"]
+        denied = [archive / "sentinel", workspace / "alias",
+                  evidence / "research/old-worktree/sentinel"]
+        probe = """
+import pathlib, sys
+for p in sys.argv[1:4]:
+    assert pathlib.Path(p).read_text() == "present"
+for p in sys.argv[4:]:
+    try:
+        pathlib.Path(p).read_bytes()
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError(p)
+"""
+        child = [sys.executable, "-I", "-c", probe, *map(str, allowed + denied)]
+        result = subprocess.run([*wrapped, *child], cwd=workspace, capture_output=True, text=True)
+        if result.returncode == 71 and "sandbox_apply: Operation not permitted" in result.stderr:
+            self.skipTest("outer sandbox disallows nested Seatbelt")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = shlex.join(child)
+        for shell in (command, f"{command} & wait $!", "printf changed > .git"):
+            with self.subTest(shell=shell[:40]):
+                completed = subprocess.run([*wrapped, "/bin/bash", "-c", shell],
+                                           cwd=workspace, capture_output=True, text=True)
+                self.assertEqual(completed.returncode == 0, shell != "printf changed > .git",
+                                 completed.stderr)
+        self.assertEqual((workspace / ".git").read_text(), "metadata")
+        rejected = subprocess.run([*runner, "--", "/bin/true"], capture_output=True, text=True)
+        self.assertIn(LAUNCHER.RUNNER_ERROR, rejected.stderr)
+
     def test_trusted_path_admission(self):
         root = support.scratch(self).resolve()
         candidate, trusted, temp = (root / name for name in ("candidate", "trusted", "temp"))
@@ -78,6 +144,8 @@ class LauncherPathTests(unittest.TestCase):
                     writable_roots=mock.Mock(return_value=set()),
                     hold_lock=mock.Mock(return_value=0),
                     admit=mock.Mock(return_value={"branch": "b", "head": "b" * 40}),
+                    sandbox_profile=mock.Mock(return_value="(version 1)"),
+                    compiler_environment=mock.Mock(return_value={}),
                     run_once=mock.Mock(return_value=""),
                     compose=mock.Mock(), register_workspace=mock.Mock(), TARGET=target),
                   mock.patch.object(LAUNCHER.live_session.original_process,
@@ -179,7 +247,7 @@ class LauncherPathTests(unittest.TestCase):
                             combined["live"]["candidateGl"]["path"])
         refused(offline_argv + ["--live-candidate-gl", ".build/x86_64/libeu4-gl-live.dylib"],
                 "live bindings require")
-        (paths["candidate"] / ".build").mkdir()
+        (paths["candidate"] / ".build").mkdir(exist_ok=True)
         (root / "outside.dylib").write_bytes(b"outside")
         (paths["candidate"] / ".build/escape.dylib").symlink_to(root / "outside.dylib")
         (paths["candidate"] / ".build/both.dylib").write_bytes(b"both")
@@ -237,12 +305,25 @@ class LauncherPathTests(unittest.TestCase):
         (repo / "AGENTS.md").write_text("# Dev instructions\n", encoding="utf-8")
         (repo / "AGENTS.migration.md").write_text("# Migration brief\n", encoding="utf-8")
         commit(repo, "brief", "AGENTS.md", "AGENTS.migration.md")
-        LAUNCHER.git(repo, "worktree", "add", "-qb", "cand", str(candidate))
+        revision = LAUNCHER.git(repo, "rev-parse", "HEAD").strip()
+        with mock.patch.object(LAUNCHER, "ROOT", repo):
+            LAUNCHER.seed_candidate(candidate, revision)
+        common = candidate / "candidate.git"
+        candidate = candidate / "workspace"
         paths = {"candidate": candidate, "validator": validator,
+                 "git_common": common,
                  "git_dir": LAUNCHER.git(candidate, "rev-parse", "--absolute-git-dir").strip()}
         args = mock.Mock(validator_commit=LAUNCHER.git(validator, "rev-parse", "HEAD").strip())
         with mock.patch.object(LAUNCHER, "ROOT", repo):
-            self.assertEqual(LAUNCHER.admit(paths, args)["branch"], "cand")
+            self.assertEqual(LAUNCHER.admit(paths, args)["anchor"], revision)
+            self.assertEqual(LAUNCHER.git(candidate, "rev-list", "--count", "HEAD").strip(), "1")
+            old = LAUNCHER.git(repo, "rev-parse", "HEAD^").strip()
+            with self.assertRaises(SystemExit):
+                LAUNCHER.git(candidate, "cat-file", "-e", old)
+            LAUNCHER.git(candidate, "tag", "unrelated")
+            with self.assertRaisesRegex(SystemExit, "independent shallow Git store"):
+                LAUNCHER.admit(paths, args)
+            LAUNCHER.git(candidate, "tag", "-d", "unrelated")
 
             brief = candidate / "AGENTS.migration.md"
             for label, mutate, message in (
@@ -299,7 +380,7 @@ class LauncherPathTests(unittest.TestCase):
         dsh_bin = shutil.which("dsh")
         self.assertIsNotNone(dsh_bin, "pinned dsh must be installed")
         home = root / "dsh-home"
-        env = {**os.environ, "DSH_HOME": str(home)}
+        env = {**os.environ, "DSH_HOME": str(home), "EU4_DSH_RUNNER": '["/usr/bin/false"]'}
         subprocess.check_call([dsh_bin, "--profile", "eu4", "--from-default-profile", "web", "--dump-config"],
                               env=env, stdout=subprocess.DEVNULL)
         profile = home / "profiles/eu4"
@@ -323,6 +404,8 @@ class LauncherPathTests(unittest.TestCase):
             ("re-enable-deliverables", "- id: deliverable-file-references\n  disabled: false\n", "deliverable-file-references must be disabled"),
             ("re-enable-harness-dev", "- id: harness-dev-context\n  disabled: false\n", "harness-dev-context must be disabled"),
             ("re-enable-surface", "- id: web-runtime\n  config:\n    surfaceContext: true\n", "surfaceContext"),
+            ("wrong-runner", "- id: sandbox\n  config:\n    runnerCommand: []\n",
+             "bound Seatbelt runner"),
             ("raise-spill", "- id: spill-policy\n  config:\n    maxInlineTokens: 12500\n", "maxInlineTokens"),
             ("re-enable-preset-skill", composed_preset.replace(
                 "      - id: skill-filesystem\n" + dict(LAUNCHER.PRESET_PLUGINS.findall(composed_preset))["skill-filesystem"],

@@ -704,6 +704,7 @@ function sessionHarness(t, { seconds = 900, failSettlement = false, goal, termin
   t.after(() => { for (const dispose of disposers.reverse()) dispose?.() })
   const api = apply(ctx, { python: PYTHON, infra: INFRA, validator: VALIDATOR, validatorCommit: COMMIT,
     evidenceRoot: evidence, researchCorpus: path.join(repo.root, 'corpus'),
+    diagnostics: [], acquisitionPattern: 'dsh-trace-[a-z0-9_]{8}',
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
     ...(live ? { live } : {}),
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
@@ -748,18 +749,22 @@ test('the owner guard checks registration order, availability and job tools', as
   fs.writeFileSync(path.join(workloadsDir, 'protected.json'), '{}')
   fs.symlinkSync(workloadsDir, path.join(h.workspace, 'escape-link'))
   for (const [tool, args] of [['read', { file_path: 'AGENTS.migration.md' }],
-    ['read', { file_path: 'missing-in-workspace.txt' }], ['read', { file_path: path.join(researchDir, 'note.json') }],
-    ['grep', { pattern: 'foo' }], ['grep', { pattern: 'foo', path: researchDir }], ['glob', { pattern: '*.md' }]]) {
+    ['read', { file_path: 'missing-in-workspace.txt' }],
+    ['grep', { pattern: 'foo' }], ['glob', { pattern: '*.md' }]]) {
     assert.equal(check(tool, args), undefined)
   }
   for (const [tool, args] of [
+    ['read', { file_path: path.join(researchDir, 'note.json') }],
+    ['grep', { pattern: 'foo', path: researchDir }],
     ['grep', { pattern: 'x', path: path.join(h.repo.root, 'evidence') }], ['grep', { pattern: 'x', path: workloadsDir }],
     ['read', { file_path: path.join(workloadsDir, 'protected.json') }], ['read', { file_path: '~/Documents/logs/system.log' }],
     ['read', { file_path: '../outside.txt' }], ['read', { file_path: 'escape-link/protected.json' }],
     ['read', { file_path: 'escape-link/../workloads/protected.json' }],
     ['read_image', { file_path: path.join(workloadsDir, 'protected.json') }], ['glob', { pattern: '*', path: h.repo.root }]]) {
-    assert.match(check(tool, args), /candidate workspace or retained research evidence/, `${tool} ${JSON.stringify(args)}`)
+    assert.match(check(tool, args), /inside the candidate workspace/, `${tool} ${JSON.stringify(args)}`)
   }
+  assert.match(check('write', { file_path: '.git' }), /metadata/)
+  assert.match(check('apply_patch', { input: '*** Begin Patch\n*** Delete File: .git\n*** End Patch' }), /metadata/)
   fs.unlinkSync(path.join(h.workspace, 'escape-link'))
   const other = agentFor(h.workspace, () => {}, 'other')
   assert.match(guard({ agent: other, name: 'eu4_research', arguments: {} }), /closed admission/)
@@ -1434,12 +1439,12 @@ test('required identity prerequisites block the goal for trace and live compare'
     const { h, agent, admit } = await enteredSession(t, {
       live: trace ? { capture: captureFixture() } : undefined,
       goal: { id: 'goal-1', revision: 1, phase: 'active' }, worker: settledWorker(response) })
-    if (!trace) for (const name of ['a', 'b'])
+    if (!trace) for (const name of ['dsh-trace-aaaaaaaa', 'dsh-trace-bbbbbbbb'])
       fs.mkdirSync(path.join(h.root, 'evidence', 'research', name), { recursive: true })
     h.setInitiator(agent)
     const call = h.mounted.get(trace ? 'eu4_trace' : 'eu4_live_compare').execute(trace
       ? { function: '_GfxCreateDepthStencilState', rva: '0x15e9d61', mode: 'gl' }
-      : { reference: 'evidence:a', candidate: 'evidence:b', out: 'out' },
+      : { reference: 'evidence:dsh-trace-aaaaaaaa', candidate: 'evidence:dsh-trace-bbbbbbbb', out: 'out' },
     { agent, signal: new AbortController().signal })
     if (response === ordinary) {
       assert.equal((await call).disposition, 'incomparable')

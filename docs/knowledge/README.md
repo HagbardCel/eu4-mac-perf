@@ -16,4 +16,11 @@ Ownership of the live implementation lives in the code and in
 [docs/status.md](../status.md); this tree holds what is established about the
 original engine and what remains uncertain.
 
+Start from the execution boundary in [migration orientation](../status.md#migration-orientation)
+and read its dossier. The [historical recovery audit](historical_coverage.md#recovery-for-the-autonomous-candidate-2026-12-19)
+links recovered implementation findings and distinguishes integrated behavior,
+candidate observations and results limited to older builds. Revision and
+artifact references identify the source of a finding. The dossiers carry the
+contracts and limitations needed during a migration session.
+
 Historical mandatory-policy and scientific-finding dispositions: [historical coverage](historical_coverage.md).

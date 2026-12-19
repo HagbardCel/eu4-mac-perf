@@ -35,6 +35,20 @@ normally carries the same references as the normal DSH home; export
 
 ## Launch one bounded session
 
+Seed a candidate from the committed revision selected for the session. Use a
+new directory outside the operator and validator checkouts.
+
+```sh
+python3.14 dsh/run.py seed <new-session-directory> --revision <full-commit-sha>
+```
+
+The command creates `candidate.git` and its linked `workspace`. The latter
+is the `--workspace` argument. The shallow Git store starts at the selected
+SHA and retains subsequent DSH checkpoints. To recover completed work after
+settlement, fetch the candidate branch by local file URL into a new operator
+review branch using `git fetch file://<absolute-path>/candidate.git
+refs/heads/candidate:refs/heads/<review-branch>`.
+
 ```sh
 python3.14 dsh/run.py \
     --workspace <linked-candidate-worktree> \
@@ -48,19 +62,20 @@ python3.14 dsh/run.py \
 
 The launcher refuses to start unless:
 
-- the candidate is a clean, registered linked worktree on a named branch
+- the candidate is a clean, registered linked worktree on the single branch
+  of an independent shallow Git store with only the candidate chain, and is
   tracking a readable, non-empty, non-symlink `AGENTS.migration.md` brief
   within the 65,536-byte instruction limit that matches the integration
   checkout's `AGENTS.migration.md` byte-for-byte;
 - the validator is a distinct, clean checkout at exactly the approved commit;
 - the candidate and the integration checkout do not overlap; the candidate,
-  validator, evidence root, dedicated DSH home, trusted interpreter and shared
+  validator, evidence root, dedicated DSH home, trusted interpreter and candidate
   Git metadata are not inside writable temporary storage;
 - trusted components are not inside the candidate, and the candidate is not
   inside the integration checkout or validator;
 - the web profile is provisioned from the tracked patch and `@eu4/dsh`
   resolves to this checkout;
-- the composed profile enables the native goal, goal driver, sandbox,
+- the composed profile binds the tested Seatbelt runner and enables the native goal, goal driver, sandbox,
   `agent-preset-registry` (defaulting to `standard`), `preset-standard` and EU4
   rows, disables scheduling, terminals, extra workspace roots, host-plane
   `agent-instructions`, `deliverable-file-references`, Agent Teams
@@ -365,10 +380,13 @@ operations.
 
 The bounded session guard admits only confined scientific and development
 tools, including `eu4_capture`, `eu4_trace` and `eu4_live_compare`; unconfined
-tools are refused, native `read`/`grep`/`glob`/`read_image` paths are confined
-to the candidate workspace and `$EU4_EVIDENCE_ROOT/research` (refusing protected
-evidence trees and unrelated host paths), and other tools may not start
-background work. All 11 `eu4_*` tools expose standard JSON Schema object
+tools are refused. Native `read`/`grep`/`glob`/`read_image` paths are confined
+to the candidate workspace. Use the scientific tools for admitted diagnostic
+evidence. The macOS runner used for shell jobs and candidate science admits
+read access to the candidate, its isolated Git store, the static corpus,
+selected diagnostic data and the required platform tools. Candidate
+subprocesses have workspace writes and no network access. All 11 `eu4_*`
+tools expose standard JSON Schema object
 parameter definitions (`type: "object"`, `properties`, `required`,
 `additionalProperties: false`). Confined
 `bash` commands may use DSH's existing managed background job interface
@@ -534,15 +552,12 @@ exceed the worker's 512,000-byte limit, reduce `--limit` and continue with
 `python3.14 -m tools.evidence --limit 5 --offset 147` showed the retained
 `dsh-trace-dt6mc_u4` blend observation. Offsets change as entries are added.
 
-Reference inputs may name the agent-readable diagnostic class as
-`evidence:<path>` under `$EU4_EVIDENCE_ROOT/research/`. The agent may inspect
-protected original observations, expected images, inputs and reference values
-diagnostically through ordinary read-only access, preserving independently
-sourced immutable evidence and write protection. Protected references are not
-supplied to candidate execution, and inspection does not authorize selecting
-behavior by case identity or substituting expected values. Extending
-tool-mediated access requires a demonstrated diagnostic need; `evidence:` remains
-relative to `research/`.
+Use `evidence:<path>` for trusted DSH acquisitions, the consolidated loading
+shader association and the retained menu-frame input. Paths are relative to
+`$EU4_EVIDENCE_ROOT/research/`. For example, inspect the menu workload with
+`evidence:g2/menu-frame/input`. The independent validator retains its own
+protected references and operates from the trusted checkout. If additional
+diagnostic data is needed, curate an extract with its evidence identity.
 
 `eu4_replay` accepts an ordered `<operation>:<target>` observation schedule.
 `eu4_compare` forwards the supplied arguments to the one exact comparator, which
@@ -971,9 +986,10 @@ quotas to meet them.
   outside this integration.
 - Workers deliberately detached beyond DSH's process-group observation, or
   killed by an unconditional `SIGKILL`, are outside the cancellation guarantee.
-- `workspace-write` restricts writes; it is not a filesystem-read boundary.
-  It is practical containment for cooperative scientific development, not
-  protection against arbitrary malicious code.
+- The dedicated profile adds its Seatbelt read rules and native path checks
+  to DSH's workspace-write policy. Trusted acquisition, checkpointing,
+  qualification and the operator's Git access use their existing owners.
+  The independent validator's in-process isolation limits still apply.
 - This directory does not commit or provision the secret; DSH resolves it from the dedicated home or the launch environment.
 
 ## Verification

@@ -50,6 +50,22 @@ namespace {
 
 int g_checks = 0, g_failures = 0, g_stop_caught = 0;
 std::jmp_buf g_stop_jmp;
+
+bool scratch_template(char *path, size_t size, const char *prefix) {
+    const char *tmp = std::getenv("TMPDIR");
+    const int written = std::snprintf(path, size, "%s/%sXXXXXX", tmp && *tmp ? tmp : "/tmp", prefix);
+    return written >= 0 && static_cast<size_t>(written) < size;
+}
+
+void scratch_report(char (&path)[PATH_MAX], const char *prefix) {
+    const int fd = scratch_template(path, sizeof path, prefix) ? mkstemp(path) : -1;
+    if (fd < 0) {
+        std::fprintf(stderr, "FAIL: cannot create native host report in temporary directory\n");
+        std::exit(1);
+    }
+    close(fd);
+}
+
 [[noreturn]] void unexpected_stop() {
     std::fprintf(stderr, "FAIL: unexpected stop_ex during host test\n");
     _exit(1);
@@ -298,9 +314,8 @@ void control_init_abi_witness_and_state_refusals() {
         mbytes[kGfxInitWireframeOffset] = 0;
         check(gfx_apply_raster(master, raster, 1) == 0, c, "cleared wireframe must apply normally");
 
-        char rpath[] = "/tmp/eu4-live-witness-XXXXXX";
-        int fd = mkstemp(rpath);
-        if (fd >= 0) close(fd);
+        char rpath[PATH_MAX];
+        scratch_report(rpath, "eu4-live-witness-");
         int sc = 0;
         const Eu4LiveSite *sites = eu4_live_sites(&sc);
         const Eu4LiveSite *vb = find_site(sites, sc, "_GfxCreateVertexBuffer");
@@ -382,9 +397,8 @@ void control_partial_failure_and_retry() {
     const Eu4LiveSite *fn_init = find_site(sites, sc, "_GfxInit");
     const Eu4LiveSite *fn_shut = find_site(sites, sc, "_GfxShutdown");
     const Eu4LiveSite *fn_reset = find_site(sites, sc, "_GfxReset");
-    char rpath[] = "/tmp/eu4-live-r13-XXXXXX";
-    int fd = mkstemp(rpath);
-    if (fd >= 0) close(fd);
+    char rpath[PATH_MAX];
+    scratch_report(rpath, "eu4-live-r13-");
     eu4_live_test_set_state(false, false, false, rpath);
     uint8_t ok_byte = 1;
     void *m1 = reinterpret_cast<void *(*)(void *, uint8_t *)>(fn_init->wrapper)(handle, &ok_byte);
@@ -497,9 +511,8 @@ void control_site_table_guards_and_hardening() {
               !eu4_live_test_gl_vendor_admitted(0x1234u, 0x1f00u),
           c, "the GL vendor reader must admit only the verified BuildGLSL query");
 
-    char rpath[] = "/tmp/eu4-live-host-report-XXXXXX";
-    int fd = mkstemp(rpath);
-    if (fd >= 0) close(fd);
+    char rpath[PATH_MAX];
+    scratch_report(rpath, "eu4-live-host-report-");
 
     const Eu4LiveSite *vb = find_site(sites, count, "_GfxCreateVertexBuffer");
     void *unmapped = reinterpret_cast<void *>(0x100);
@@ -628,8 +641,7 @@ CAMetalLayer *make_layer() {
 }
 
 int mkdir_temp(char *path, size_t size, const char *prefix) {
-    std::snprintf(path, size, "/tmp/%sXXXXXX", prefix);
-    return mkdtemp(path) != nullptr ? 0 : 1;
+    return scratch_template(path, size, prefix) && mkdtemp(path) != nullptr ? 0 : 1;
 }
 
 void control_default_target_and_resource_registries() {
@@ -812,9 +824,8 @@ void control_engine_resource_creation() {
     const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
     const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
     const Eu4LiveSite *create_sampler = find_site(sites, count, "_GfxCreateSampler");
-    char report_path[] = "/tmp/eu4-live-resource-report-XXXXXX";
-    int fd = mkstemp(report_path);
-    if (fd >= 0) close(fd);
+    char report_path[PATH_MAX];
+    scratch_report(report_path, "eu4-live-resource-report-");
     void *slot = master;
     uint8_t payload[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
     uint32_t good_description[5] = {2, 2, 1, 9, 0};
@@ -1326,7 +1337,7 @@ void control_shader_registry_and_projection() {
 void control_first_engine_clear_checkpoint() {
     const char *c = "first_engine_clear_checkpoint";
     const int base = g_failures;
-    char out_dir[128] = "";
+    char out_dir[PATH_MAX] = "";
     if (mkdir_temp(out_dir, sizeof out_dir, "eu4-live-checkpoint-") != 0) {
         check(false, c, "cannot create the checkpoint directory");
         return;
@@ -1372,9 +1383,8 @@ void control_first_engine_clear_checkpoint() {
         HostAlloc::cur = nullptr;
         return;
     }
-    char report_path[] = "/tmp/eu4-live-clear-report-XXXXXX";
-    int fd = mkstemp(report_path);
-    if (fd >= 0) close(fd);
+    char report_path[PATH_MAX];
+    scratch_report(report_path, "eu4-live-clear-report-");
     void *slot = master;
     eu4_live_test_set_state(true, true, true, report_path);
     eu4_live_test_set_witness(master, &slot, init.window, adapter,
@@ -1443,7 +1453,7 @@ void control_first_engine_clear_checkpoint() {
         NSString *first_path = [@(out_dir) stringByAppendingPathComponent:@"checkpoint-clear.bgra"];
         NSData *saved = [NSData dataWithContentsOfFile:first_path];
         NSData *sentinel = [@"sentinel" dataUsingEncoding:NSUTF8StringEncoding];
-        check(saved != nil && [sentinel writeToFile:first_path atomically:YES],
+        check(saved != nil && [sentinel writeToFile:first_path atomically:NO],
               c, "cannot stage the first-clear image control");
         uint32_t target_index = EU4_NO_TARGET;
         char target_reason[160] = "";
@@ -1465,7 +1475,8 @@ void control_first_engine_clear_checkpoint() {
         NSData *after = [NSData dataWithContentsOfFile:first_path];
         check(after != nil && [after isEqualToData:sentinel], c,
               "a second clear overwrote the retained first-clear image");
-        [saved writeToFile:first_path atomically:YES];
+        check([saved writeToFile:first_path atomically:NO], c,
+              "cannot restore the first-clear image after the control");
         reinterpret_cast<void (*)(void)>(next_guard->wrapper)();
     });
     check(report != nil && [report[@"status"] isEqual:@"stopped"] &&

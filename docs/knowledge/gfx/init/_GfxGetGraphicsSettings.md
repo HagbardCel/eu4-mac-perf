@@ -77,13 +77,15 @@ initialization. This supersedes the zero-argument inference in candidate
 `472d4759`. Both 0 and 1 map to 1. Neither the incoming word nor the
 absence of intervening writes was observed.
 
-To distinguish the causes in an authorized run, compare corresponding
-settings outputs, retained getter results, init arguments and resulting
-master values, then recheck sampler creation and use. Verify actual dispatch
-and caller identity at each observed boundary. The candidate's settings and
-init wrappers are local symbols. Check trace eligibility before requesting a
-replacement by name. Keep the existing incomparable results until the relevant
-inputs correspond. Do not hard-code the observed 4 or waive sampler semantics.
+**Later candidate observation.** The Phase 7 candidate retained at
+`5ef6735d` reported a Metal capability of `16` at output `+0x14`. In the
+subsequent loading-screen observations, `master+0xa8` was 4 and
+`sampler+0x14` was 4.0 in all three modes. See the candidate trace identities
+in the [shader](../shaders/_GfxSetShader.md#phase-7-candidate-evidence-2026-12-19)
+and [texture](../textures/_GfxSetTextures.md#phase-7-candidate-evidence-2026-12-19)
+dossiers. The subsequent comparisons resolve the entry mismatch within that
+scope. The original queried capability and sampler behavior during drawing
+remain open. Keep the configured value and the capability separate.
 
 ## Dependencies
 

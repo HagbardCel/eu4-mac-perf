@@ -16,6 +16,30 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Candidate-only migration access (2026-12-19)
+
+The operator approved the [candidate isolation scope](assessment/implementation/06-termination-and-traces.md#approval-scope-under-agentsmd-78)
+with an estimate of +360 harness LOC from 57,240. The implementation uses
+Git's shallow local transfer and DSH's existing sandbox runner interface.
+It replaces shared Git store admission and broad subprocess reads for
+autonomous migration. Host controls now use the candidate's temporary
+directory for their report fixtures. No temporary overlap was used.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| DSH launcher and plugin | 168 | 20 | +148 |
+| Profile and shared evidence discovery | 10 | 0 | +10 |
+| Launcher, plugin and native host tests | 128 | 29 | +99 |
+| **Total** | **306** | **49** | **+257** |
+
+The tracked census is **57,497 harness LOC**, **0 migration LOC** and
+**57,497 total**, with cumulative harness growth of **+3,107** from B0.
+Actual net growth is 103 LOC below the approved estimate. The real Seatbelt
+control, 28 DSH tests, 29 Python checks with one additional Ghidra case
+skipped, both architecture builds and the native hosts (254 arm64 checks and
+258 x86-64 checks) passed. This verification used disposable candidates and
+offline controls.
+
 ### DSH compaction tuning, `eu4_inspect` Metal/association support, direct Metal capture, and invocation pairing (2026-12-19)
 
 The `phase7/continuous-migration-60` session (`session-536760c8`, 4 checkpoints

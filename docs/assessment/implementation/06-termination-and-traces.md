@@ -1,5 +1,83 @@
 # 6. Verify termination, cleanup and native history
 
+## Candidate-only repository access
+
+The operator wants bounded autonomous sessions to work from the recovered
+knowledge in the candidate snapshot and to see only that snapshot and their
+own checkpoints. The shared Git common directory exposes local and remote
+refs and historical objects. The archived migration is also an ancestor of
+the current branch. DSH's installed macOS workspace-write provider restricts
+writes and leaves reads open. Several retained research directories contain
+old worktrees. Both the Git and filesystem boundaries need to change.
+
+### Approval scope under AGENTS.md §§7–8
+
+- Extend the existing operator launcher and admission in `dsh/run.py`.
+  Prepare an independent bare Git store with ordinary Git's shallow
+  `file://` transfer of the selected committed revision, anchored at that
+  commit with its original SHA. Keep the existing registered linked
+  candidate worktree and native checkpoint publisher. Remove the seed
+  remote, reject extraneous refs, tags, worktrees, alternates, promisor
+  objects, replace refs and unrelated objects. Bind the shallow anchor in
+  the launch record and validate it before starting the clock. Resumption
+  may retain the existing candidate checkpoint chain. The operator retrieves
+  it from the isolated store using ordinary Git.
+- Extend the dedicated DSH profile's existing sandbox service for model
+  subprocesses. The installed provider supports a launcher-bound
+  `runnerCommand` used by both the shell and scientific tools. Use a small
+  adapter that validates the pinned runner argument contract and invokes
+  macOS Seatbelt. Default to denied filesystem data reads and network access.
+  Bind canonical read paths for the candidate, its read-only Git store,
+  scoped temporary storage, SDK, compiler and interpreter dependencies,
+  immutable static corpus, and admitted diagnostic evidence. Retain the
+  existing write restrictions and explicitly protect candidate Git metadata.
+  Probe that native DSH jobs run with this profile before admission. Keep
+  model transport, trusted live acquisition, checkpoint publication and
+  qualification in their existing owner processes.
+- Enforce the same evidence read boundary in native tools and candidate
+  diagnostics without exposing worktrees embedded in the research tree.
+  Admit declared evidence collections plus newly created tool-owned
+  acquisitions. Keep operator checkouts, private history, protected qualifier
+  references and network retrieval outside the agent's read scope. Build
+  the approved evidence view from existing collection identities and tool
+  outputs. Avoid a catalog or a second agent runtime. Review existing
+  policy text that permits diagnostic reads of protected originals and
+  keep any required observations available as admitted diagnostic extracts.
+- Replace shared-store admission and broad subprocess reads for autonomous
+  sessions. Keep operator Git, evidence contents and the trusted live
+  authority in place. The existing read-tool path check remains necessary
+  for calls executed in the DSH process. Avoid command blacklists and
+  avoid modifying the installed DSH packages. Instructions alone or ref
+  pruning leave Git objects and other worktrees accessible.
+- The enabling and build estimate is 255 additions, 25 removals and
+  net +230. The test estimate is 150 additions, 20 removals and net +130. Scientific and
+  migration source delta 0. Combined +405/−45, net +360, projected
+  harness census 57,600 from 57,240. No temporary overlap. The estimate
+  includes replacing old launch and profile checks and extending their
+  existing fixtures. Justification for the net enabling growth is that the
+  approved write sandbox cannot implement the required read boundary and
+  the launcher needs a verified independent Git object store. Obtain approval
+  for the safeguards and measured budget before implementing the change.
+
+Extend the launcher and native session controls with a disposable operator
+repository containing an older ancestor, another branch, a tag and a
+sentinel worktree under research. Verify actual macOS denial from native
+file tools, foreground and background shell jobs and an ordinary candidate
+scientific subprocess, including exact old SHA lookups and path aliases.
+Confirm the selected SHA, first and subsequent checkpoint ancestry,
+normal build and diagnostic access, operator recovery, timeout and
+cancellation, unchanged live isolation and unchanged validator authority.
+Require a real confined offline control before using the profile in a
+separately approved live session.
+
+A disposable Git control preserved the starting SHA, excluded the archived
+ancestor and published two commits with the existing DSH checkpoint
+function. The operator clone imported that chain with its original ancestry
+and kept its checked-out branch. A separate shallow clone from redevelopment
+contained only the 319 objects reachable from the selected snapshot.
+These controls cover Git storage and checkpoint interoperability. Filesystem
+read isolation still requires the Seatbelt and native-tool controls above.
+
 [Roadmap](../realignment-roadmap.md#implementation-plans) · D1 and D6 · Operational checks and independent legacy removal
 
 **Readiness.** Verify bounded operation and recovery with the approved launch procedure in use. D6 has separate acceptance below. Its completion does not gate the first useful session. Operational checks below are evaluated externally from normal autonomous work as described in the [execution sequence](../realignment-roadmap.md#implementation-completion-and-deferred-operational-acceptance); implementation completion is verified deterministically. This is not an additional objective for the autonomous agent.

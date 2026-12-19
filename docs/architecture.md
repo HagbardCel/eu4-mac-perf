@@ -360,13 +360,11 @@ formats remain refused precisely.
 Evidence discovery (`tools/evidence.inventory`) reads the root's existing
 records; it writes no index and reads no payload. Bounded workload inspection
 (`tools/workload_view.inspect`) normalizes through the canonical view and reads
-declared metadata only. The agent may inspect original observations, expected
-images, inputs and reference values diagnostically, including protected
-references, while preserving independently sourced immutable evidence and write
-protection. Candidate execution receives only admitted inputs and a bounded
-output destination; protected references are not supplied to it. Inspection
-rights do not authorize selecting behavior by case identity or substituting
-expected values.
+declared metadata only. The bounded migration agent uses admitted diagnostic
+observations and inputs. Operator review can inspect protected references
+and admit a provenance-bound extract for diagnostics. Candidate execution
+receives admitted inputs and a bounded output destination. Keep behavior
+driven by engine state and resources when using observations.
 
 Evidence staging (`tools/capture.py`) is the one boundary between a verified raw
 acquisition and the protected input/reference layout. It copies the canonical
@@ -522,11 +520,8 @@ replay adapter, tests, comparison and candidate copies of `validation/` are
 diagnostics and are never part of a qualification build or verdict.
 
 Candidate execution receives only the required admitted inputs and a bounded
-output destination; protected references are not supplied to it. The agent may
-inspect original observations, expected images, inputs and reference values
-diagnostically, preserving independently sourced immutable evidence. Inspection
-does not authorize selecting behavior by case identity, substituting expected
-values or writing protected evidence. Changing validator identity, verdict
+output destination. The operator owns access to protected reference values.
+Diagnostic extracts preserve source identity and write protection. Changing validator identity, verdict
 meaning, exactness or tolerance, or materially weakening a continuing claim
 requires explicit operator approval.
 
@@ -549,11 +544,11 @@ Static analysis, emulated original execution, authentic original EU4 execution, 
 ## Reference-corpus limitations (accepted)
 
 Routine development runs under the same user identity as the trusted validator.
-Diagnostic inspection of original observations, expected images, inputs and
-reference values is permitted. The installed DSH sandbox restricts writes, not
-reads; tool-level path admission governs only the native scientific tools.
-Additional agent-wide read isolation is not established and is not a completion
-requirement.
+The [bounded migration profile](../dsh/README.md#launch-one-bounded-session)
+restricts the agent to an independent shallow candidate store and explicit
+diagnostic and toolchain reads. Trusted operator and validator processes retain
+their normal read access. The restricted profile does not make the reference
+corpus a blinded holdout.
 
 The operator accepts this limitation for autonomous migration. The qualification
 corpus is a regression and independent-execution reference corpus, not a

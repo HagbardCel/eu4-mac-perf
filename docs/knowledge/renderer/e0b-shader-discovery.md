@@ -21,6 +21,14 @@ Workload paths below are relative to `$EU4_EVIDENCE_ROOT`.
 | `research/continuous-frame-runs-7k8xaw0f/offscreen-confirmation` | `dd32d30b2173b4686edc94ea9dd59d095d361a401b16cd09e7ee4e367b007189` | 2 programs, 2 draws translated |
 | `research/g2/menu-frame/input` | `95710e4aeda7e9d0a67c9e1627e58f484954f7109d4e545f138e36865a273e1e` | 15 programs and 310 draws translated. 2 programs and 7 draws refused. |
 
+Use `evidence:g2/menu-frame/input` with `eu4_inspect`. The `evidence:`
+prefix already selects the research directory. The old five-program
+`translation-inventory.json` in that collection predates the current
+translator and is retained for provenance. In the current translator
+`prog-43` succeeds because the reachable uniform accesses fit within the
+captured six-element prefix. The authentic menu-frame inventory test
+guards this coverage and both refusals.
+
 Across these inputs there are 20 workload-local program entries and 17
 distinct original-stage digest pairs. The isolated program repeats
 `prog-352`, and the two confirmation programs repeat `prog-352` and

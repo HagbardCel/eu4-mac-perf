@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -421,6 +422,11 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
     if research.is_symlink():
         raise EvidenceError("the retained research root is a symlink")
     research_entries = sorted(research.iterdir()) if research.is_dir() else []
+    if binding := os.environ.get("EU4_AGENT_EVIDENCE"):
+        pattern, *collections = json.loads(binding)
+        roots = {name.split("/")[0] for name in collections}
+        research_entries = [entry for entry in research_entries
+                            if entry.name in roots or re.fullmatch(pattern, entry.name)]
     diagnostics = [
         {"path": str(entry.relative_to(evidence)),
          "kind": ("symlink" if entry.is_symlink() else

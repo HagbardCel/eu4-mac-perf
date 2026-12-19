@@ -151,11 +151,13 @@ function admitted(path) {
   return ADMITTED_FILES.has(path) || ADMITTED_TREES.some(item => path.startsWith(item))
 }
 
-function instructionWrite(exec) {
-  if (exec.name !== 'write' && exec.name !== 'edit') return false
-  const target = exec.arguments?.file_path
-  return typeof target === 'string' &&
-    instructionFile(target.split(/[\\/]/).at(-1))
+function protectedWrite(exec) {
+  const { file_path, input } = exec.arguments ?? {}
+  const targets = exec.name === 'apply_patch' && typeof input === 'string'
+    ? [...input.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)].map(m => m[1])
+    : ['write', 'edit'].includes(exec.name) && typeof file_path === 'string' ? [file_path] : []
+  return targets.some(target => target.trim().split(/[\\/]/)
+    .some(part => part.toLowerCase() === '.git' || instructionFile(part)))
 }
 
 export function inside(root, path) {
@@ -167,13 +169,12 @@ function realRoot(path) {
   try { return realpathSync(path) } catch { return resolve(path) }
 }
 
-function outsideReadScope(exec, workspace, evidenceRoot) {
+function outsideReadScope(exec, workspace) {
   const key = exec.name === 'read' || exec.name === 'read_image' ? 'file_path'
     : exec.name === 'grep' || exec.name === 'glob' ? 'path' : null
   const raw = key && exec.arguments?.[key]
   if (typeof raw !== 'string' || !raw) return false
   if (raw.startsWith('~') || raw.includes('\0')) return true
-  const roots = [realRoot(workspace), ...(evidenceRoot ? [realRoot(join(realRoot(evidenceRoot), 'research'))] : [])]
   let resolved
   try {
     resolved = realpathSync(isAbsolute(raw) ? raw : `${workspace}${sep}${raw}`)
@@ -183,7 +184,7 @@ function outsideReadScope(exec, workspace, evidenceRoot) {
     while (ancestor !== dirname(ancestor) && !lstatSync(ancestor, { throwIfNoEntry: false })) ancestor = dirname(ancestor)
     try { resolved = realpathSync(ancestor) } catch { return true }
   }
-  return !roots.some(root => inside(root, resolved))
+  return !inside(realRoot(workspace), resolved)
 }
 
 export function confined(policy, workspace) {
@@ -192,7 +193,7 @@ export function confined(policy, workspace) {
 }
 
 export function createSession(ctx, config, scientific = []) {
-  const { workspace, head, deadline, stopPath, evidenceRoot } = config
+  const { workspace, head, deadline, stopPath } = config
   const scientificTools = new Set(scientific)
   for (const name of ['subprocess', 'sandbox', 'sandboxPolicy', 'jobs', 'agentPresets']) {
     if (!ctx.get(name)) throw new Error(`the bounded EU4 session requires the ${name} service`)
@@ -541,11 +542,11 @@ export function createSession(ctx, config, scientific = []) {
         || (args.sandbox_permissions && args.sandbox_permissions !== 'workspace-write')) {
       return 'use confined foreground tools or a background bash job for offline diagnostics'
     }
-    if (instructionWrite(exec)) {
-      return 'policy proposals belong in ordinary documentation, not auto-loaded instruction files'
+    if (protectedWrite(exec)) {
+      return 'Git metadata and auto-loaded instructions are protected. Put policy proposals in ordinary documentation.'
     }
-    if (outsideReadScope(exec, workspace, evidenceRoot)) {
-      return 'read and search paths must stay inside the candidate workspace or retained research evidence (use eu4_inspect for evidence)'
+    if (outsideReadScope(exec, workspace)) {
+      return 'read and search paths must stay inside the candidate workspace (use eu4_inspect for evidence)'
     }
     return undefined
   }))

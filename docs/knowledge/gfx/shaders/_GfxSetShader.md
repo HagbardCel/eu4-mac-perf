@@ -52,6 +52,40 @@ qualification open. The master anisotropy value already differed at entry.
 See the [corresponding observations](../init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19)
 before interpreting a later texture-binding difference.
 
+## Phase 7 candidate evidence (2026-12-19)
+
+The following observations apply to the unmerged Phase 7 candidate retained at
+`5ef6735d`. The admitted acquisitions identify the observed artifacts.
+Source-to-binary associations were unverified and several acquisitions used a
+dirty worktree. The current integrated frontier is recorded in
+[status](../../../status.md#migration-orientation).
+
+The candidate worktree replaces this function in both live libraries:
+`eu4_gl_live_set_shader` (`gl-live`, site `shader`) and
+`eu4_metal_live_set_shader` (`metal-live`, prepared association
+`e3b-consolidated-association`). The Metal settings walk now reports
+anisotropy capability `16` (within `MTLSamplerDescriptor.maxAnisotropy`), so
+the configured limit clamps to the same `4` in O, G and M. See the
+[settings notes](../init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19).
+
+Loading-screen invocation-1 observations at HEAD `0309cb67`: O
+`dsh-trace-byevv23y` (`gl`), G `dsh-trace-d99itss7` (`gl-live`, artifact
+SHA-256 `3dc0c779299aa9eb6605f18d0bb8b5178a37cb646689551d29d2057cd575586c`),
+M `dsh-trace-ap2qvy07` (`metal-live`, artifact SHA-256
+`6eddd0cd1f77d64be5b06441cec32015c7ee816562aa80c5caeecd726338dbcc`).
+`eu4_live_compare` reports `exact` for O/G, G/M and O/M with no
+`input_differences`. The comparisons cover the observed null-to-new-shader
+master store, both dirty bytes, shader-header stages/count preservation and
+the absence of unexpected master changes. The G/M reacquisitions followed a
+test-only edit in `tests/test_trace.py` (worktree dirty, artifact hashes match
+the clean build). Exclusive Metal capture `dsh-metal-vc7d00k3` continued past
+this replacement together with `_GfxSetTextures` and stopped at the next
+observed engine boundary `_GfxDraw` (`0x15ea789`, expected unsupported boundary)
+with an active Metal context.
+
+The old-shader attribute-disable walk, non-null transitions, draw-time
+program use, rendering and independent qualification remain open.
+
 ## Installation and callsite facts
 
 - The six entry bytes at `0x15ebbb0` are `55 48 89 e5 41 57` (the maintained `kPrologue6` guard shape).

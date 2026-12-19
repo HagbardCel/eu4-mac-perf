@@ -6,7 +6,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { confined, inside, ToolError } from './session.js'
 
@@ -161,6 +161,9 @@ function source(value, name, config, kind = 'file') {
   }
   const realBase = realpathSync(base)
   if (!inside(realBase, resolved)) throw refused()
+  const member = relative(realBase, resolved)
+  if (config.acquisition && !config.acquisition.test(member.split(sep)[0])
+      && !config.diagnostics.some(root => inside(resolve(realBase, root), resolved))) throw refused()
   if (kind === 'directory') verifyEvidenceTree(resolved, realBase, refused)
   return path
 }
@@ -177,7 +180,7 @@ function verifyEvidenceTree(root, base, refused) {
   while (pending.length) {
     const current = pending.pop()
     for (const entry of readdirSync(current, { withFileTypes: true })) {
-      if (++entries > 20000 || entry.isSymbolicLink()) throw refused()
+      if (++entries > 20000 || entry.isSymbolicLink() || entry.name.toLowerCase() === '.git') throw refused()
       const child = join(current, entry.name)
       const real = realpathSync(child)
       if (!inside(base, real)) throw refused()
