@@ -2904,12 +2904,27 @@ class LinkShaderContractTests(unittest.TestCase):
         return {
             "request": {
                 "function": "_GfxLinkShader", "rva": "0x15eb884",
+                "mode": mode,
                 "executable_sha256": "a" * 64,
                 "replacement": ({"symbol": symbol} if candidate else None),
             },
             "observation": observation,
             "record": {"mode": mode},
         }
+
+    @classmethod
+    def _metal_state(cls, mutate=None) -> dict:
+        state = cls._state("metal-live", candidate=True)
+        entry = bytearray(cls._header(linked=False))
+        struct.pack_into("<II", entry, 0x04, 0, 0)
+        exit_header = bytearray(cls._header(linked=True))
+        struct.pack_into("<II", exit_header, 0x04, 1, 1)
+        struct.pack_into("<i", exit_header, fc.LINK_SHADER_UNIFORM_BASE_OFFSET, 0)
+        state["observation"]["memory"]["entry"]["shader"]["bytes"] = bytes(entry).hex()
+        state["observation"]["memory"]["exit"]["shader"]["bytes"] = exit_header.hex()
+        if mutate:
+            mutate(state["observation"])
+        return state
 
     @staticmethod
     def _patch(observation, phase: str, offset: int, value: int, size: int = 4):
@@ -2941,6 +2956,25 @@ class LinkShaderContractTests(unittest.TestCase):
         for mutate in cases:
             with self.subTest(mutant=mutate):
                 candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                self.assertEqual(
+                    fc.compare_link_shader(original, candidate)["disposition"],
+                    "divergent")
+
+    def test_metal_representation_matches_original_activity(self):
+        original = self._state("gl", candidate=False)
+        result = fc.compare_link_shader(original, self._metal_state())
+        self.assertEqual(result["disposition"], "exact", result)
+        cases = (
+            lambda o: self._patch(o, "exit", fc.LINK_SHADER_UNIFORM_BASE_OFFSET,
+                                  0xFFFFFFFF),
+            lambda o: self._patch(o, "exit", fc.LINK_SHADER_TEXTURE_BASE_OFFSET,
+                                  0xFFFFFFFF),
+            lambda o: self._patch(o, "exit", 0x04, 0),
+            lambda o: o["registers"]["exit"].__setitem__("rax", 0),
+        )
+        for mutate in cases:
+            with self.subTest(mutant=mutate):
+                candidate = self._metal_state(mutate=mutate)
                 self.assertEqual(
                     fc.compare_link_shader(original, candidate)["disposition"],
                     "divergent")

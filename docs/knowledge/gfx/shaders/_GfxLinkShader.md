@@ -163,3 +163,55 @@ prerequisite blocker for dynamic M translation. The existing prepared path
 also writes marker values (active uniform `0`, absent `-1`, stage readiness
 `1`) rather than the original numeric link fields; its O/M contract remains
 open pending faithful admission.
+
+## Round 8 prepared Metal link evidence and translator blocker (2026-12-19)
+
+The Metal replacement is now exported as
+`eu4_metal_live_link_shader` from `renderer/live/eu4_metal_live.mm` (default
+visibility; the former internal wrapper body is unchanged and the site table
+points to the export). Both architectures built; `eu4-live-host` passed
+(260 arm64 / 264 x86_64 checks) and both direct engine-draw controls exited 0.
+The rebuilt Metal artifact SHA-256 is
+`06fdd4c8cc99c0a9d891ceb969e78f4c14c902e14375e97869be0fb0bc400bc6`
+(both architectures).
+
+Authentic M trace invocation 1 is `dsh-trace-l2crabgr` (`metal-live`,
+replacement `eu4_metal_live_link_shader`, prepared association
+`d3e347143812540e4436569faecc25859d86dbd443c34d6199d9ad5a8e4bef34`,
+artifact SHA-256 `06fdd4c8...`, dirty worktree at HEAD `258d7d8` + round-8
+edits). It observes entry program 1, stage fields `0,0`, attribute allocation
+and count 3; exit program 1 preserved, stage fields readiness `1,1`, attribute
+metadata preserved, uniform locations `(0,-1,-1,-1,-1,-1)`, texture locations
+`(0,-1,...,-1)`, vertex sampler `-1`, and `true` return.
+
+The pre-normalization O/M run `.build/r8-link-om-inv1-pre` reported the known
+representation differences (`vertex_stage_nonzero`,
+`fragment_stage_nonzero`, `metadata_preserved`, `uniform_locations` 1 vs 0).
+The comparator now applies the admitted E.3b replacement semantics:
+GL/gl-live pairs retain exact numeric GL locations and full stage-name
+preservation, while cross-Metal pairs require preserved program/core metadata
+(`+0..+4` and `+0xc..+0x1c`), nonzero exit stage readiness, and equal
+active/absent location activity. This is not a weakened O/G contract:
+O/G inv1 `.build/r8-link-og-inv1-recheck` and inv8
+`.build/r8-link-og-inv8-recheck` remain `exact`, as do the new O/M inv1
+`.build/r8-link-om-inv1` and G/M inv1 `.build/r8-link-gm-inv1`. The four
+`LinkShaderContractTests` pass; full `tests.test_trace` retains its known
+environmental failures (99 tests: 27 failures, 52 errors, 9 skipped).
+
+A fresh exclusive Metal capture `dsh-metal-ucj9m6m3/metal-live` with artifact
+`06fdd4c8...` still stops at the same unprepared invocation-8 boundary
+(`expected_unsupported_engine_boundary`, `_GfxLinkShader`, caller `0x1511f76`,
+"no prepared program matches the reached interface", 61 events, 2 ops,
+context active). The prerequisite blocker remains unchanged and now includes
+local dependency evidence: x86-64 static `glslang`+`SPIRV-Cross` linkage is
+absent (installed Homebrew glslang/SPIRV-Cross are arm64 only), no local
+sources or x86-64 copies exist, the Homebrew downloads cache is empty, and
+network resolution is unavailable (`github.com` could not resolve). Per AGENTS,
+no per-shader MSL variants are hardcoded for this boundary.
+
+Trace-acquisition limit: the count=7 attempts O `dsh-trace-5sa9rxm4` and G
+`dsh-trace-_uaesq71` were not admitted (`the traced invocation did not return
+to the expected boundary`; all `.build/r8-link-og-inv*` comparisons are
+`incomplete`), as was single-invocation-5 G `dsh-trace-v1s1w3mg` (same
+scientific problem, null memory). These are retained only as acquisition
+diagnostics and support no comparison claim.

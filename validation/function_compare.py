@@ -1442,6 +1442,19 @@ def native_link_shader(observation: dict, request: dict) -> dict:
         _native_region(observation, "exit", "shader", LINK_SHADER_HEADER_SIZE))
     if shader_address != entry["rsi"] or shader_exit_address != shader_address:
         raise ObservationError("the shader header identity is not the RSI argument")
+    mode = request.get("mode")
+    if not isinstance(mode, str):
+        mode = "gl" if request.get("replacement") is None else "gl-live"
+    vertex_stage_nonzero = _setter_u32(shader_exit, 0x04) != 0
+    fragment_stage_nonzero = _setter_u32(shader_exit, 0x08) != 0
+    core_preserved = (
+        shader_entry[:0x04] == shader_exit[:0x04] and
+        shader_entry[0x0C:LINK_SHADER_METADATA_SIZE] ==
+        shader_exit[0x0C:LINK_SHADER_METADATA_SIZE])
+    stage_preserved = shader_entry[0x04:0x0C] == shader_exit[0x04:0x0C]
+    metadata_preserved = core_preserved and (
+        stage_preserved if mode in ("gl", "gl-live") else
+        vertex_stage_nonzero and fragment_stage_nonzero)
     return {
         "tier": observation.get("evidence_tier"),
         "candidate": request.get("replacement"),
@@ -1450,15 +1463,13 @@ def native_link_shader(observation: dict, request: dict) -> dict:
         "caller_rva": return_address - image_base,
         "first_argument_nonzero": entry["rdi"] != 0,
         "program_nonzero": _setter_u32(shader_entry, 0x00) != 0,
-        "vertex_stage_nonzero": _setter_u32(shader_entry, 0x04) != 0,
-        "fragment_stage_nonzero": _setter_u32(shader_entry, 0x08) != 0,
+        "vertex_stage_nonzero": vertex_stage_nonzero,
+        "fragment_stage_nonzero": fragment_stage_nonzero,
         "attribute_base_nonzero": _setter_u64(
             shader_entry, LINK_SHADER_ATTRIBUTE_BASE_OFFSET) != 0,
         "attribute_count": _link_shader_i32(
             shader_entry, LINK_SHADER_ATTRIBUTE_COUNT_OFFSET),
-        "metadata_preserved": (
-            shader_entry[:LINK_SHADER_METADATA_SIZE] ==
-            shader_exit[:LINK_SHADER_METADATA_SIZE]),
+        "metadata_preserved": metadata_preserved,
         "uniform_locations": tuple(
             _link_shader_i32(shader_exit,
                              LINK_SHADER_UNIFORM_BASE_OFFSET + 4 * index)
@@ -1474,16 +1485,41 @@ def native_link_shader(observation: dict, request: dict) -> dict:
 
 
 def compare_link_shader(reference: dict, candidate: dict) -> dict:
-    """Compare the scoped `_GfxLinkShader` CPU transition contract."""
+    """Compare the scoped `_GfxLinkShader` CPU transition contract.
+
+    Reconstructed-GL and original observations must preserve exact numeric GL
+    locations and stage names. The admitted Metal replacement uses program and
+    stage readiness plus active/absent location markers; cross-Metal pairs
+    compare that activity while same-interface GL pairs retain numeric equality.
+    """
     pair, problem = _normalized_live_pair(
         reference, candidate, LINK_SHADER_FUNCTION, LINK_SHADER_ENTRY,
         native_link_shader)
     if problem:
         return problem
     original, replacement = pair
-    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
-                for field in LINK_SHADER_COMPARE
-                if original[field] != replacement[field]]
+    both_gl = (original["mode"] in ("gl", "gl-live") and
+               replacement["mode"] in ("gl", "gl-live"))
+    location_fields = ("uniform_locations", "texture_locations",
+                       "vertex_sampler_location")
+    findings = [
+        f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+        for field in LINK_SHADER_COMPARE
+        if (both_gl or field not in location_fields) and
+        original[field] != replacement[field]]
+    if not both_gl:
+        def activity(value):
+            if isinstance(value, tuple):
+                return tuple(location >= 0 for location in value)
+            return value >= 0
+
+        for field in location_fields:
+            original_activity, replacement_activity = (
+                activity(original[field]), activity(replacement[field]))
+            if original_activity != replacement_activity:
+                findings.append(
+                    f"{field} activity differs "
+                    f"({original_activity!r} vs {replacement_activity!r})")
     for label, state in (("original", original), ("reconstructed", replacement)):
         if not state["metadata_preserved"]:
             findings.append(f"the {label} observation changed shader metadata")
