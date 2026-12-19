@@ -122,6 +122,17 @@ application by a draw, old-shader cleanup, rendering or independent
 qualification. See the
 [integrated scope](../../../status.md#migration-orientation).
 
+### Integrated anisotropy resolution (2026-12-19)
+
+After updating `eu4_live_metal_settings_walk` to report Metal anisotropy
+capability `16` at `+0x14`, live Metal invocation-1 trace `dsh-trace-7zauts_x`
+(artifact SHA-256 `9dc4ad34462108b317f1114aba14428a6511f632620ba3dc39e3c540217dd853`,
+observation SHA-256 `81a74cceafe109bf78f2281a071952788cfb57dba6b41f5fe02f2b876567ab9d`)
+compares `exact` via `validation/function_compare.py` against both O
+(`dsh-trace-6naxp852`) and G (`dsh-trace-1iezmtim`) with zero findings, zero
+excluded offsets, and zero `input_differences` (`master+0xa8 = 4`,
+`sampler+0x14 = 4.0`).
+
 ## Behavior
 
 - `static-verified`: 81 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First call in the body is `InternalSetTextureAndSamplerState` at instruction `0x00000000015ecc6d`. Non-logging calls, in first-seen order: `InternalSetTextureAndSamplerState`.

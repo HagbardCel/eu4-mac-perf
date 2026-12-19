@@ -239,7 +239,8 @@ def inspect_trace(directory: Path | str, *, limit: int = DISCOVERY_LIMIT, offset
 METAL_REPORT_FIELDS = (
     "status", "phase", "boundary", "boundary_kind", "boundary_disposition",
     "boundary_rva", "caller_rva", "ops_executed", "checkpoint_reached",
-    "checkpoint_image_sha256", "gl_trap_count", "prohibited_gl_count",
+    "checkpoint_image_sha256", "presented_reached", "presented_image",
+    "presented_image_sha256", "gl_trap_count", "prohibited_gl_count",
     "invariant_failure_count", "premature_stop_count", "init_attempted",
     "init_succeeded", "handoff_verified", "context_active", "shutdown_entered",
     "shutdown_completed", "terminal_failure", "init_witness")

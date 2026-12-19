@@ -453,7 +453,7 @@ void control_settings_walk() {
     check(eu4_live_metal_settings_walk(4, settings) == 0 &&
               records[4] == 1 && records[16] == 0 && records[28] == 0 && records[40] == 1 &&
               all_bytes(records + 12, 5, 7, 0x7au) && settings[0x10] == 1 &&
-              read_u32(settings, 0x14) == 0 && read_u32(settings, 0x20) == 0x400u &&
+              read_u32(settings, 0x14) == 16u && read_u32(settings, 0x20) == 0x400u &&
               read_u32(settings, 0x18) == 0x300u && read_u32(settings, 0x1c) == 0x300u,
           c, "signed settings walk threshold or trailing bytes failed");
     if (g_failures == base) pass(c);
@@ -729,8 +729,13 @@ void control_native_presentation_refusals() {
     CAMetalLayer *layer = make_layer();
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     layer.framebufferOnly = NO;
+    char out_dir[PATH_MAX];
+    check(scratch_template(out_dir, sizeof out_dir, "eu4-live-present-") &&
+              mkdtemp(out_dir) != nullptr,
+          c, "cannot create presentation readback directory");
+    const Eu4LiveMetalConfig cfg = {out_dir};
     Eu4LiveMetalAdapter *adapter = nullptr;
-    check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
+    check(eu4_live_metal_adopt(layer, &cfg, &adapter, reason, sizeof reason) == EU4_OK &&
               adapter != nullptr,
           c, "adapter setup for presentation refusals failed");
     if (adapter == nullptr) return;
@@ -753,6 +758,52 @@ void control_native_presentation_refusals() {
     eu4_live_metal_set_backbuffer_size(adapter, 0, 0);
     check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_INVALID_INPUT,
           c, "a missing backbuffer extent must be refused");
+    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    Eu4Operation clear_op = {};
+    clear_op.kind = EU4_OP_CLEAR;
+    clear_op.value.clear.target = target;
+    clear_op.value.clear.mask = EU4_CLEAR_COLOR;
+    clear_op.value.clear.color[0] = 0.0f;
+    clear_op.value.clear.color[1] = 1.0f;
+    clear_op.value.clear.color[2] = 0.0f;
+    clear_op.value.clear.color[3] = 1.0f;
+    clear_op.value.clear.state.gl_captured = true;
+    for (int i = 0; i < 4; ++i) clear_op.value.clear.state.color_mask[i] = 1;
+    clear_op.value.clear.state.viewport[2] = 8;
+    clear_op.value.clear.state.viewport[3] = 4;
+    const Eu4Status submit1 = eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason);
+    const Eu4Status pres1 = submit1 == EU4_OK
+        ? eu4_live_metal_present(adapter, reason, sizeof reason) : submit1;
+    check(pres1 == EU4_OK, c, pres1 == EU4_OK ? "ok" : reason);
+    Eu4LiveMetalReport rep = {};
+    eu4_live_metal_get_report(adapter, &rep);
+    const std::filesystem::path present_path =
+        std::filesystem::path(out_dir) / "checkpoint-present.bgra";
+    NSData *present_data = [NSData dataWithContentsOfFile:@(present_path.c_str())];
+    bool green = present_data.length == 8u * 4u * 4u;
+    if (green) {
+        const uint8_t *px = static_cast<const uint8_t *>(present_data.bytes);
+        for (size_t i = 0; i < 128; i += 4) {
+            green = green && px[i] == 0 && px[i + 1] == 255 && px[i + 2] == 0 && px[i + 3] == 255;
+        }
+    }
+    char first_sha[65] = "";
+    std::memcpy(first_sha, rep.presented_image_sha256, sizeof first_sha);
+    check(rep.presented_reached &&
+              std::strcmp(rep.presented_image, "checkpoint-present.bgra") == 0 &&
+              green && present_data != nil &&
+              eu4_sha256_bytes(present_data.bytes, present_data.length, reason) &&
+              std::strcmp(first_sha, reason) == 0,
+          c, "first presented readback image or digest mismatch");
+    clear_op.value.clear.color[0] = 1.0f;
+    clear_op.value.clear.color[1] = 0.0f;
+    check(eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_OK,
+          c, "second native presentation failed");
+    NSData *after_data = [NSData dataWithContentsOfFile:@(present_path.c_str())];
+    check(after_data != nil && [after_data isEqualToData:present_data],
+          c, "second presentation overwrote the retained first-present image");
+    std::filesystem::remove_all(out_dir);
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr, c, "the presentation refusal adapter did not shut down");
     if (g_failures == base) pass(c);

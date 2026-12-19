@@ -246,6 +246,10 @@ bool write_report_locked() {
         payload[@"checkpoint_image"] = ns_str_or_null(live.checkpoint_image);
         payload[@"checkpoint_image_sha256"] =
             ns_str_or_null(live.checkpoint_image_sha256);
+        payload[@"presented_reached"] = @(live.presented_reached);
+        payload[@"presented_image"] = ns_str_or_null(live.presented_image);
+        payload[@"presented_image_sha256"] =
+            ns_str_or_null(live.presented_image_sha256);
         if (g_rt.init_witness != nil) payload[@"init_witness"] = g_rt.init_witness;
         NSData *json = [NSJSONSerialization dataWithJSONObject:payload
                                                        options:NSJSONWritingSortedKeys

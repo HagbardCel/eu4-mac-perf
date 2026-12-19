@@ -9,6 +9,17 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
+if(NOT DEFINED EU4_SHADER_DEPS_PREFIX OR EU4_SHADER_DEPS_PREFIX STREQUAL "")
+  if(DEFINED ENV{EU4_SHADER_DEPS_PREFIX} AND NOT "$ENV{EU4_SHADER_DEPS_PREFIX}" STREQUAL "")
+    set(EU4_SHADER_DEPS_PREFIX "$ENV{EU4_SHADER_DEPS_PREFIX}" CACHE PATH "Universal static glslang/SPIRV-Cross prefix")
+  elseif(EXISTS "$ENV{HOME}/.local/share/eu4-shader-deps/include")
+    set(EU4_SHADER_DEPS_PREFIX "$ENV{HOME}/.local/share/eu4-shader-deps" CACHE PATH "Universal static glslang/SPIRV-Cross prefix")
+  endif()
+endif()
+if(EU4_SHADER_DEPS_PREFIX AND EXISTS "${EU4_SHADER_DEPS_PREFIX}/include")
+  list(PREPEND CMAKE_PREFIX_PATH "${EU4_SHADER_DEPS_PREFIX}")
+endif()
+
 # The OpenGL backend as qualification executes it: every draw entry point is
 # renamed so the trusted observer sees the submission.
 add_library(eu4-gl-observed OBJECT renderer/gl/backend.c)

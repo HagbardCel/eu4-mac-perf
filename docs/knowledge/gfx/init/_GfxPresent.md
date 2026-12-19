@@ -241,3 +241,34 @@ presented-frame pixel/frame equality, `addPresentedHandler:` lifetime,
 consecutive-frame continuity, resizing, nil/occluded drawables, other
 invocations or independent qualification. `_GfxLinkShader` program matching is
 the next reached frontier.
+
+### First-frame presented pixel readback (2026-12-19)
+
+`eu4_live_metal_present` (`renderer/live/metal_live_adapter.mm`) now retains
+the first presented default-target image via shared
+`eu4_metal_submit_and_read_digest` as `checkpoint-present.bgra` (1728×1117
+BGRA8, without overwriting on subsequent presentations), published via
+`presented_reached`, `presented_image`, and `presented_image_sha256` in
+`milestone-report.json` (`eu4_metal_live.mm`) and `tools/evidence.py`
+(`METAL_REPORT_FIELDS`), and covered by `validation/live_host.mm::control_native_presentation_refusals`
+(265 arm64 / 269 x86_64 checks pass).
+
+Live exclusive-Metal capture `dsh-metal-3k842kjl/metal-live` (artifact SHA-256
+`9dc4ad34462108b317f1114aba14428a6511f632620ba3dc39e3c540217dd853`, `ops_executed: 2`,
+`gl_trap_count: 0`, `prohibited_gl_count: 0`) retained both:
+- `checkpoint-clear.bgra` (`137637b6a69b02841cdd04a748ab6cdcb739299bd10b934b2e1bf4ea571524ba`,
+  all-black `0x000000ff` post-clear).
+- `checkpoint-present.bgra` (`c668b054e87ea92eea7de6161adc7eeeeef07ea19bfcbde0ef02f069ba77fe14`,
+  1,930,154 / 1,930,176 non-black pixels, visually verified as the full-screen
+  right-side-up gold-on-navy **Europa Universalis IV** title splash screen).
+
+Pixel-exact O/M comparison against an authentic original OpenGL frame-0
+drawable remains open due to two pinned GL-interposer limits observed during
+attempting capture: `--frames 1 --startup` (`dsh-capture-gr5kt3qh`) binds
+`_GfxGetGraphicsSettings`'s temporary 128×128 detection context on the first
+`makeCurrentContext`, and `--start-clear --submissions 2` (`dsh-capture-xfe7qze6`)
+hits `drawable_back_buffer_unobserved buffer=0x405 extent=0x0 samples=4 cgl=0`
+in `tools/capture/gl_observation.c` because `multi_sampling=4` produces a
+4-sample default framebuffer and `drawable_view_extent` fallback applies only in
+`observe_present`. Modifying `tools/capture/` requires operator approval under
+`AGENTS.md §8`.

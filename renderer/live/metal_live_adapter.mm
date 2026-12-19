@@ -424,7 +424,7 @@ int eu4_live_metal_settings_walk(int count, void *settings) {
         }
     }
     uint8_t one = 1;
-    uint32_t anisotropy = 0, constant = 0x400;
+    uint32_t anisotropy = device != nil ? 16u : 0u, constant = 0x400;
     uint64_t span = 0x30000000300ULL;
     std::memcpy(static_cast<uint8_t *>(settings) + 0x10, &one, 1);
     std::memcpy(static_cast<uint8_t *>(settings) + 0x14, &anisotropy, sizeof anisotropy);
@@ -532,15 +532,34 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
         destinationOrigin:MTLOriginMake(0, 0, 0)];
     [blit endEncoding];
     [adapter->command presentDrawable:drawable];
-    status = eu4_metal_submit_command(adapter->command, reason, reason_size);
-    if (status == EU4_OK) {
-        status = metal_incremental_complete(adapter->resources, adapter->command,
-                                            reason, reason_size);
+    const bool capture_present =
+        adapter->checkpoint_dir[0] != '\0' && !adapter->report.presented_reached;
+    char digest[65] = {0};
+    if (capture_present) {
+        status = eu4_metal_submit_and_read_digest(
+            adapter->resources, adapter->command, target,
+            adapter->backbuffer_width, adapter->backbuffer_height,
+            adapter->checkpoint_dir, "checkpoint-present.bgra", digest, nullptr,
+            reason, reason_size);
+    } else {
+        status = eu4_metal_submit_command(adapter->command, reason, reason_size);
+        if (status == EU4_OK) {
+            status = metal_incremental_complete(adapter->resources, adapter->command,
+                                                reason, reason_size);
+        }
     }
     adapter->command = nil;
     if (status != EU4_OK) {
         adapter->report.terminal_failure = true;
         return status;
+    }
+    if (capture_present) {
+        adapter->report.presented_reached = true;
+        std::snprintf(adapter->report.presented_image,
+                      sizeof adapter->report.presented_image,
+                      "checkpoint-present.bgra");
+        std::snprintf(adapter->report.presented_image_sha256,
+                      sizeof adapter->report.presented_image_sha256, "%s", digest);
     }
     return EU4_OK;
 }

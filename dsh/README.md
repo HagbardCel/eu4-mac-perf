@@ -393,9 +393,12 @@ evidence. The macOS runner used for shell jobs and candidate science admits
 read access to the candidate (excluding those harness-development docs), its isolated Git store, the static corpus,
 selected diagnostic data and the required platform tools (prepending the
 launcher-resolved compiler and `git` directories to `PATH` so `git`, `llvm-objdump` and
-candidate source provenance bypass the `/usr/bin` `xcrun` shim, and isolating
+candidate source provenance bypass the `/usr/bin` `xcrun` shim, isolating
 `HOME`/`TMPDIR` under `.build/.sandbox-{home,tmp}` so sibling `.build/` test
-evidence roots are not rejected as temporary storage). Candidate
+evidence roots are not rejected as temporary storage, and exposing the optional
+read-only universal (`arm64`/`x86_64`) static `glslang`+`SPIRV-Cross` prefix
+via `EU4_SHADER_DEPS_PREFIX`, defaulting to `~/.local/share/eu4-shader-deps`
+when present). Candidate
 subprocesses have workspace writes and no network access. All 11 `eu4_*`
 tools expose standard JSON Schema object
 parameter definitions (`type: "object"`, `properties`, `required`,

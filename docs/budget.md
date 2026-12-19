@@ -16,6 +16,23 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Universal shader dependency prefix (2c), anisotropy fix and first-frame presented readback (2b) (2026-12-19)
+
+Exposed the host-provisioned universal (`arm64`+`x86_64`) static `glslang 16.7.0` + `SPIRV-Cross 1.4.370.0` prefix (`~/.local/share/eu4-shader-deps`) read-only inside Seatbelt (`EU4_SHADER_DEPS_PREFIX` in `dsh/run.py`) and `CMakeLists.txt` (Workstream 2c), fixed Metal anisotropy capability `16` at `+0x14` in `_GfxGetGraphicsSettings`, and wired first-present `checkpoint-present.bgra` readback across `metal_live_adapter.*`, `eu4_metal_live.mm`, `tools/evidence.py`, and `validation/live_host.mm` (Workstream 2b). On 2026-12-19 the operator approved both Workstreams 2b and 2c.
+
+| Role / Responsibility | Added from `46edc146` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Agent (`dsh/run.py`) | +12 | −1 | +11 |
+| Harness — Build (`CMakeLists.txt`) | +11 | −0 | +11 |
+| Harness — Shared (`tools/evidence.py`) | +2 | −1 | +1 |
+| Harness — Tests (`tests/test_launcher.py`) | +24 | −9 | +15 |
+| **Total Harness (ΔH)** | **+49** | **−11** | **+38** |
+| Migration — Live (`renderer/live/{eu4_metal_live.mm,metal_live_adapter.*}`) | +31 | −5 | +26 |
+| Migration — Host controls (`validation/live_host.mm`) | +53 | −2 | +51 |
+| **Total Migration (ΔM, informational)** | **+84** | **−7** | **+77** |
+
+The tracked census is **57,910 harness LOC** (H_t; +38 net from `46edc146`, cumulative **+3,520** from B0 `54,390`, temporary overlap 0), **3,379 migration LOC** (M_t, informational), and **61,289 total LOC** (C_t). Documentation updates (`AGENTS.migration.md` at 11,759 bytes, `dsh/README.md`, `docs/status.md`, `docs/budget.md`, and four dossiers) are outside the census.
+
 ### Integration of autonomous migration candidate `phase7-180b` (`25ba590b`, 2026-12-19)
 
 Integrated the 9 reviewed checkpoints from `session-0a9b29b3` (`review/phase7-180b`, `55769bfb`..`25ba590b`) covering `_GfxSetShader`, `_GfxSetTextures`, `_GfxDraw` (inv 1), `_GfxSetDepthStencilState` (inv 3↔1), `_GfxPresent` (inv 1), and `_GfxLinkShader` (inv 1 O/G/M, inv 8 O/G). Under the role-separated policy, this change is 100% autonomous migration (**ΔH = 0**, **ΔM = +3,302**; informational only).

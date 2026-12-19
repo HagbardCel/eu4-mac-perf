@@ -251,3 +251,17 @@ readers, not merely in a convenient marker match:
 - `vertextex0` at `+0x74`: both traces observe `-1` (inactive); the original
   unit-15 rule remains open for any later admitted active vertex sampler
   interface and is not claimed here.
+
+### Universal static shader translator prefix provisioned (2026-12-19)
+
+The host prerequisite blocker recorded in rounds 7–8 is resolved on this host:
+universal (`arm64` + `x86_64`) static libraries and headers for `glslang`
+`16.7.0` (`d1af4663be4afac702c852479b233a93272165b9`) and `SPIRV-Cross`
+`vulkan-sdk-1.4.370.0` (`9386697ee5848b5244ebd39009568822a9d915bb`) are
+installed outside the repository at `~/.local/share/eu4-shader-deps`
+(`provenance.json`, `include/{glslang,spirv_cross}`, `lib/lib*.a`,
+`lib/cmake/glslang`, `share/spirv_cross_*/cmake`). `dsh/run.py` exports
+`EU4_SHADER_DEPS_PREFIX` read-only inside Seatbelt (refusing any overlap with
+operator/validator/evidence/home paths) and `CMakeLists.txt` prepends it to
+`CMAKE_PREFIX_PATH` on both architectures, unblocking dynamic live GLSL→MSL
+translation in `_GfxLinkShader`.

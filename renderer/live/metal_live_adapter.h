@@ -39,11 +39,14 @@ typedef struct {
 typedef struct {
     uint64_t ops_executed;
     bool checkpoint_reached;
+    bool presented_reached;
     bool terminal_failure;
     uint32_t checkpoint_width;
     uint32_t checkpoint_height;
     char checkpoint_image[64];
     char checkpoint_image_sha256[65];
+    char presented_image[64];
+    char presented_image_sha256[65];
 } Eu4LiveMetalReport;
 
 #ifdef __OBJC__

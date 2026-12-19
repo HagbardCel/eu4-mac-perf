@@ -37,6 +37,7 @@ RUNNER_ARGS = ["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid",
 # Seatbelt's regex engine needs explicit repetitions for the mkdtemp suffix.
 ACQUISITION = r"dsh-(trace|metal|gl|capture)-" + "[a-z0-9_]" * 8
 DIAGNOSTICS = ("e3b-consolidated-association", "g2/menu-frame/input")
+SHADER_DEPS_DEFAULT = Path("~/.local/share/eu4-shader-deps")
 HARNESS_DOC_FILES = ("AGENTS.md", "docs/budget.md")
 HARNESS_DOC_TREES = ("docs/assessment", "docs/plans")
 MIGRATION_INSTRUCTIONS, MAX_INSTRUCTION_BYTES, PRESET = "AGENTS.migration.md", 65536, "standard"
@@ -156,6 +157,12 @@ def isolated_repository(paths: dict, branch: str, head: str) -> str:
     return anchor
 
 
+def shader_deps_prefix() -> Path | None:
+    raw = ENV.get("EU4_SHADER_DEPS_PREFIX", "").strip()
+    candidate = Path(raw).expanduser() if raw else SHADER_DEPS_DEFAULT.expanduser()
+    return candidate.resolve() if candidate.is_dir() else None
+
+
 def sandbox_profile(paths: dict, trusted: dict) -> str:
     workspace = paths["candidate"]
     research_root = (paths["evidence"] / "research").resolve()
@@ -174,6 +181,8 @@ def sandbox_profile(paths: dict, trusted: dict) -> str:
     toolchain += [Path(p).resolve() for p in (*site.getsitepackages(), sys.prefix, sys.base_prefix)]
     toolchain += [Path(ENV[name]).resolve() for name in ("JAVA_HOME", "GHIDRA_INSTALL") if ENV.get(name)]
     toolchain += [Path(tool).resolve() for name in ("rg", "cmake", "ninja") if (tool := shutil.which(name))]
+    if (shader_deps := shader_deps_prefix()) is not None:
+        toolchain.append(shader_deps)
     pinned = json.loads(TARGET.read_text()).get("default_executable")
     reads = [workspace, paths["git_common"], trusted["research_corpus"],
              *static, *toolchain, *([Path(pinned).resolve()] if pinned else [])]
@@ -216,7 +225,7 @@ def sandbox_worker(workspace: str, profile: str, compiler_env: str, arguments: l
     sandbox_home.mkdir(parents=True, exist_ok=True)
     sandbox_tmp.mkdir(parents=True, exist_ok=True)
     safe = {key: ENV[key] for key in ("PATH", "LC_ALL", "LANG", "JAVA_HOME", "GHIDRA_INSTALL",
-            "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS") if key in ENV}
+            "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS", "EU4_SHADER_DEPS_PREFIX") if key in ENV}
     safe.update(HOME=str(sandbox_home), TMPDIR=str(sandbox_tmp),
                 GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
     safe.update(HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1")
@@ -700,6 +709,8 @@ def main(argv: list[str] | None = None) -> int:
                    "EU4_DSH_BINDINGS": json.dumps(session),
                    "EU4_EVIDENCE_ROOT": str(paths["evidence"]),
                    "EU4_RESEARCH_CORPUS": str(trusted["research_corpus"])}
+    if (shader_deps := shader_deps_prefix()) is not None:
+        environment["EU4_SHADER_DEPS_PREFIX"] = str(shader_deps)
     environment.pop("RIPGREP_CONFIG_PATH", None)
     compose(paths, environment)
     register_workspace(paths["home"], paths["candidate"])

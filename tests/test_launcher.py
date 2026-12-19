@@ -24,9 +24,9 @@ class LauncherPathTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS Seatbelt")
     def test_candidate_sandbox_reads_and_writes(self):
         root = support.scratch(self).resolve()
-        workspace, objects, archive, evidence, corpus = [
-            root / name for name in ("candidate", "store", "archive", "evidence", "corpus")]
-        for directory in (workspace / ".build", objects, archive, corpus,
+        workspace, objects, archive, evidence, corpus, shader_deps = [
+            root / name for name in ("candidate", "store", "archive", "evidence", "corpus", "shader-deps")]
+        for directory in (workspace / ".build", objects, archive, corpus, shader_deps,
                           evidence / "research/dsh-trace-abcdefgh", evidence / "research/old-worktree"):
             directory.mkdir(parents=True)
             (directory / "sentinel").write_text("present")
@@ -38,7 +38,11 @@ class LauncherPathTests(unittest.TestCase):
             target.write_text("harness-only")
         args = dict(candidate=workspace, git_common=objects, evidence=evidence,
                     validator=archive, home=root / "home")
-        profile = LAUNCHER.sandbox_profile(args, {"research_corpus": corpus})
+        with mock.patch.dict(LAUNCHER.ENV, {"EU4_SHADER_DEPS_PREFIX": str(archive)}):
+            with self.assertRaisesRegex(SystemExit, "overlap operator data"):
+                LAUNCHER.sandbox_profile(args, {"research_corpus": corpus})
+        with mock.patch.dict(LAUNCHER.ENV, {"EU4_SHADER_DEPS_PREFIX": str(shader_deps)}):
+            profile = LAUNCHER.sandbox_profile(args, {"research_corpus": corpus})
         runner = [sys.executable, "-I", "-B", str(LAUNCHER.ROOT / "dsh/run.py"),
                   "--sandbox-worker", str(workspace), profile, json.dumps(LAUNCHER.compiler_environment())]
         installed = Path(shutil.which("dsh")).resolve().parents[1] / "node_modules/@deepseek-ai"
@@ -58,22 +62,30 @@ process.stdout.write(JSON.stringify(argv.slice(0, -1)));
             ["node", "--input-type=module", "-e", provider, str(installed),
              str(workspace), json.dumps(runner)], text=True))
         allowed = [objects / "sentinel", corpus / "sentinel",
-                   evidence / "research/dsh-trace-abcdefgh/sentinel"]
+                   evidence / "research/dsh-trace-abcdefgh/sentinel", shader_deps / "sentinel"]
         denied = [archive / "sentinel", workspace / "alias",
                   evidence / "research/old-worktree/sentinel",
                   workspace / "AGENTS.md", workspace / "docs/budget.md",
                   workspace / "docs/assessment/a.md", workspace / "docs/plans/p.md"]
         probe = """
 import os, pathlib, shutil, subprocess, sys
-for p in sys.argv[1:4]:
+for p in sys.argv[1:5]:
     assert pathlib.Path(p).read_text() == "present"
-for p in sys.argv[4:]:
+for p in sys.argv[5:]:
     try:
         pathlib.Path(p).read_bytes()
     except PermissionError:
         pass
     else:
         raise AssertionError(p)
+deps = pathlib.Path(os.environ["EU4_SHADER_DEPS_PREFIX"]).resolve()
+assert deps == pathlib.Path(sys.argv[4]).resolve().parent
+try:
+    (deps / "mutated").write_text("no")
+except PermissionError:
+    pass
+else:
+    raise AssertionError("shader deps prefix was writable")
 git_bin = shutil.which("git")
 assert git_bin and git_bin != "/usr/bin/git", git_bin
 assert subprocess.check_output(["git", "--version"], text=True).startswith("git version ")
@@ -85,7 +97,9 @@ sibling.mkdir(parents=True, exist_ok=True)
 assert (ws / ".build/.sandbox-tmp") not in sibling.parents
 """
         child = [sys.executable, "-I", "-c", probe, *map(str, allowed + denied)]
-        result = subprocess.run([*wrapped, *child], cwd=workspace, capture_output=True, text=True)
+        child_env = {**os.environ, "EU4_SHADER_DEPS_PREFIX": str(shader_deps)}
+        result = subprocess.run([*wrapped, *child], cwd=workspace, env=child_env,
+                                capture_output=True, text=True)
         if result.returncode == 71 and "sandbox_apply: Operation not permitted" in result.stderr:
             self.skipTest("outer sandbox disallows nested Seatbelt")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -93,7 +107,8 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
         for shell in (command, f"{command} & wait $!", "printf changed > .git"):
             with self.subTest(shell=shell[:40]):
                 completed = subprocess.run([*wrapped, "/bin/bash", "-c", shell],
-                                           cwd=workspace, capture_output=True, text=True)
+                                           cwd=workspace, env=child_env,
+                                           capture_output=True, text=True)
                 self.assertEqual(completed.returncode == 0, shell != "printf changed > .git",
                                  completed.stderr)
         self.assertEqual((workspace / ".git").read_text(), "metadata")

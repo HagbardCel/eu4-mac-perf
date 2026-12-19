@@ -87,6 +87,15 @@ dossiers. The subsequent comparisons resolve the entry mismatch within that
 scope. The original queried capability and sampler behavior during drawing
 remain open. Keep the configured value and the capability separate.
 
+**Integrated fix (2026-12-19).** `eu4_live_metal_settings_walk` in
+`renderer/live/metal_live_adapter.mm` now writes capability `16` at output
+`+0x14` when a Metal device is present (matching `MTLSamplerDescriptor.maxAnisotropy`
+and covered by `validation/live_host.mm::control_settings_walk`). Live Metal
+`_GfxSetTextures` trace `dsh-trace-7zauts_x` (artifact SHA-256
+`9dc4ad34462108b317f1114aba14428a6511f632620ba3dc39e3c540217dd853`) now compares
+`exact` against both retained O (`dsh-trace-6naxp852`) and G (`dsh-trace-1iezmtim`)
+with zero `input_differences` (`master+0xa8 = 4`, `sampler+0x14 = 4.0`).
+
 ## Dependencies
 
 Non-logging calls, in first-seen order: `indirect`, `_SDL_WasInit`, `_SDL_InitSubSystem`, `_SDL_GL_SetAttribute`, `_SDL_GL_SetSwapInterval`, `_SDL_GL_SetAttribute`, `_SDL_CreateWindow`, `_SDL_GL_CreateContext`, `_glewInit`, `_glewGetErrorString`, `indirect`, `_glGetFloatv`, `_glGetIntegerv`, `indirect`, `_glGetIntegerv`, `indirect`, `_SDL_GL_DeleteContext`, `_SDL_DestroyWindow`, `_SDL_QuitSubSystem`, `indirect`.
