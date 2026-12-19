@@ -100,8 +100,68 @@ def _probe_window(display, process, deadline):
         return annotated, None, failure
 
 
-def _capture(debugger, spec, process, target, thread, deadline, error, candidate,
-             image_base):
+def _wait_for_stop(process, breakpoint, deadline, *, last_stop=None,
+                   thread_id=None, expected_rsp=None, poll=0.05):
+    bp_id = breakpoint.GetID()
+    while time.monotonic() < deadline:
+        state = process.GetState()
+        if state in (lldb.eStateExited, lldb.eStateDetached, lldb.eStateCrashed):
+            return None, f"process {lldb.SBDebugger.StateAsCString(state).lower()} before return"
+        if state == lldb.eStateStopped and (last_stop is None or process.GetStopID() != last_stop):
+            last_stop = process.GetStopID()
+            for index in range(process.GetNumThreads()):
+                cand = process.GetThreadAtIndex(index)
+                if thread_id is not None and cand.GetThreadID() != thread_id:
+                    continue
+                if (cand.GetStopReason() != lldb.eStopReasonBreakpoint
+                        or cand.GetStopReasonDataCount() < 1
+                        or cand.GetStopReasonDataAtIndex(0) != bp_id):
+                    continue
+                if expected_rsp is not None and _register_value(cand.GetSelectedFrame(), "rsp") != expected_rsp:
+                    continue
+                return cand, None
+            process.Continue()
+        time.sleep(poll)
+    return None, "return capture exceeded trace deadline"
+
+
+def _wait_for_return(debugger, process, target, thread, entry_bp,
+                     return_address, entry_rsp, deadline):
+    """Wait for the exact entry invocation to return without Rosetta StepOut skips."""
+    if (not isinstance(return_address, int) or return_address <= 0
+            or not isinstance(entry_rsp, int)):
+        step_error = thread.StepOut()
+        return thread, (None if step_error is None or step_error.Success()
+                        else str(step_error))
+    entry_tid = thread.GetThreadID()
+    ret_bp = target.BreakpointCreateByAddress(return_address)
+    if ret_bp.GetNumLocations() == 0:
+        target.BreakpointDelete(ret_bp.GetID())
+        return thread, "return breakpoint did not bind"
+    ret_bp.SetThreadID(entry_tid)
+    if entry_bp is not None:
+        entry_bp.SetEnabled(False)
+    try:
+        last_stop = process.GetStopID()
+        debugger.SetAsync(True)
+        process.Continue()
+        matched, err = _wait_for_stop(
+            process, ret_bp, deadline, last_stop=last_stop,
+            thread_id=entry_tid, expected_rsp=entry_rsp + 8, poll=0.01)
+        if matched is not None:
+            return matched, None
+        if err == "return capture exceeded trace deadline":
+            process.Stop()
+        return thread, err
+    finally:
+        debugger.SetAsync(False)
+        target.BreakpointDelete(ret_bp.GetID())
+        if entry_bp is not None:
+            entry_bp.SetEnabled(True)
+
+
+def _capture(debugger, spec, process, target, thread, breakpoint, deadline,
+             error, candidate, image_base):
     """Capture one breakpoint invocation as an authentic observation record."""
     record = {}
     debugger.SetAsync(False)
@@ -164,16 +224,20 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
 
         record["dispatch"] = resolve_dispatch(
             read, image_base, int(spec["rva"], 16), frame.GetPC())
-    stack_pointer = frame.FindRegister("rsp")
-    if stack_pointer.IsValid():
-        return_bytes = process.ReadMemory(stack_pointer.GetValueAsUnsigned(), 8,
-                                          error)
+    entry_rsp = _register_value(frame, "rsp")
+    record["entry_rsp"] = entry_rsp
+    if isinstance(entry_rsp, int):
+        return_bytes = process.ReadMemory(entry_rsp, 8, error)
         record["return_address"] = (int.from_bytes(return_bytes, "little")
                                     if error.Success() else None)
     record["sequence"] = 1
     record["registers"] = {
         "entry": _registers(frame, spec["registers"]),
     }
+    entry_addresses = _addresses(process, frame, spec["memory"],
+                                 ("entry", "both"), error)
+    record["memory"] = {
+        "entry": _memory(process, entry_addresses, spec["memory"], error)}
     display = spec.get("display") or {}
     window_probe = display.get("window_probe")
     entry_window_state = None
@@ -184,13 +248,10 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
             record["status"] = "incomplete"
             record["detail"] = failure
             return record, failure
-    entry_addresses = _addresses(process, frame, spec["memory"],
-                                 ("entry", "both"), error)
-    record["memory"] = {
-        "entry": _memory(process, entry_addresses, spec["memory"], error)}
-    entry_rsp = _register_value(frame, "rsp")
-    record["entry_rsp"] = entry_rsp
-    step_error = thread.StepOut()
+    thread, step_error = _wait_for_return(
+        debugger, process, target, thread, breakpoint,
+        record.get("return_address"), entry_rsp, deadline)
+    process.SetSelectedThread(thread)
     frame = thread.GetSelectedFrame()
     record["registers"]["exit"] = _registers(frame, spec["registers"])
     record["caller"] = frame.GetFunctionName()
@@ -199,10 +260,8 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
         _addresses(process, frame, spec["memory"], ("exit",), error))
     record["memory"]["exit"] = _memory(
         process, exit_addresses, spec["memory"], error)
-    record["step_out_error"] = (None if step_error is None
-                                or step_error.Success()
-                                else str(step_error))
-    record["returned"] = record["step_out_error"] is None
+    record["step_out_error"] = step_error
+    record["returned"] = step_error is None
     record["return_pc"] = frame.GetPC()
     record["return_thread_id"] = thread.GetThreadID()
     exit_rsp = _register_value(frame, "rsp")
@@ -224,24 +283,8 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
     return record, None
 
 
-def _wait_for_breakpoint(process, breakpoint, deadline):
-    while time.monotonic() < deadline:
-        state = process.GetState()
-        if state in (lldb.eStateExited, lldb.eStateDetached, lldb.eStateCrashed):
-            return None
-        if state == lldb.eStateStopped:
-            for index in range(process.GetNumThreads()):
-                candidate = process.GetThreadAtIndex(index)
-                if candidate.GetStopReason() != lldb.eStopReasonBreakpoint:
-                    continue
-                if candidate.GetStopReasonDataCount() < 1:
-                    continue
-                if candidate.GetStopReasonDataAtIndex(0) != breakpoint.GetID():
-                    continue
-                return candidate
-            process.Continue()
-        time.sleep(0.1)
-    return None
+def _wait_for_breakpoint(process, breakpoint, deadline, last_stop=None):
+    return _wait_for_stop(process, breakpoint, deadline, last_stop=last_stop, poll=0.1)[0]
 
 
 def _resolved_symbol(target, module, name):
@@ -340,14 +383,16 @@ def main(debugger):
             return
         breakpoint.SetIgnoreCount(invocation - 1)
         gate.SetEnabled(False)
+        last_stop = process.GetStopID()
         debugger.SetAsync(True)
         process.Continue()
-        thread = _wait_for_breakpoint(process, breakpoint, deadline)
+        thread = _wait_for_breakpoint(process, breakpoint, deadline, last_stop)
         index = invocation
         aborted = None
         while thread is not None and len(captured) < count:
             record, failure = _capture(debugger, spec, process, target, thread,
-                                       deadline, error, candidate, image_base)
+                                       breakpoint, deadline, error, candidate,
+                                       image_base)
             record["invocation"] = index
             captured.append(record)
             index += 1
@@ -357,9 +402,10 @@ def main(debugger):
                 observation["detail"] = failure
                 break
             if len(captured) < count:
+                last_stop = process.GetStopID()
                 debugger.SetAsync(True)
                 process.Continue()
-                thread = _wait_for_breakpoint(process, breakpoint, deadline)
+                thread = _wait_for_breakpoint(process, breakpoint, deadline, last_stop)
         if not captured and aborted is None:
             observation["status"] = "no-invocation"
     finally:
@@ -399,4 +445,5 @@ def _write(spec, observation):
         file.write("\n")
 
 
-main(lldb.debugger)
+if getattr(lldb, "debugger", None) is not None:
+    main(lldb.debugger)

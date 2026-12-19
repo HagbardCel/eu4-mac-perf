@@ -85,9 +85,9 @@ function classifyStatic(definition, value) {
   }
   if (['unavailable', 'identity_mismatch', 'timeout'].includes(value.status))
     return operationalResult(value.detail || `status ${value.status}`)
-  const prerequisite = Array.isArray(value.cases) && value.cases.find(entry => isRecord(entry) &&
-    ['missing_toolchain', 'missing_evidence', 'inapplicable_environment', 'invalid_provenance']
-      .includes(entry.status))
+  const prerequisite = Array.isArray(value.cases) && value.cases.find(entry => isRecord(entry) && (
+    ['missing_toolchain', 'missing_evidence', 'inapplicable_environment'].includes(entry.status)
+    || (entry.status === 'invalid_provenance' && entry.id !== 'candidate')))
   if (prerequisite)
     return operationalResult(`qualification prerequisite failed: report=${value.report ?? 'unknown'}; `
       + `case=${prerequisite.id}; status=${prerequisite.status}; reason=${
@@ -492,7 +492,8 @@ export const DEFINITIONS = [
   {
     name: 'eu4_qualify',
     description: 'Submit the last settled clean candidate checkpoint to the approved independent validator '
-      + '(launcher-bound identities; optional case id); returns verdict, case statuses and report path; prerequisite cases terminate, scientific differences do not.',
+      + '(offline ALLOWLIST against pinned TRUSTED_ABI; optional case id); host/validator prerequisites terminate, '
+      + 'candidate provenance/scientific failures return fail.',
     parameters: { case: { type: 'string' } },
     module: 'validation.qualify',
     root: config => config.roots.validator,

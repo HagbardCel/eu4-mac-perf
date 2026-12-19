@@ -75,7 +75,7 @@ COMPACTION_BASIC_BLOCK = (
 TOOL_RESULT_PRUNER_BLOCK = (
     "            name: '@deepseek-ai/dsh-compaction-tool-result-pruner'\n"
     "            disabled: true\n")
-TOOL_FS_READ_LIMIT, TOOL_FS_READ_MAX_BYTES = 300, 16384
+TOOL_FS_READ_LIMIT, TOOL_FS_READ_MAX_BYTES = 400, 24576
 PRESET_TOOL_FS_BLOCK = (
     "        name: '@deepseek-ai/dsh-tool-fs'\n"
     "        config:\n"
@@ -211,10 +211,14 @@ def sandbox_worker(workspace: str, profile: str, compiler_env: str, arguments: l
     expected = [*RUNNER_ARGS, "--tmpfs", "/tmp", "--bind", workspace, workspace, "--"]
     if arguments[:len(expected)] != expected or len(arguments) == len(expected):
         raise SystemExit(f"{RUNNER_ERROR} unexpected DSH sandbox arguments")
-    scratch = str(Path(workspace) / ".build")
+    build = Path(workspace) / ".build"
+    sandbox_home, sandbox_tmp = build / ".sandbox-home", build / ".sandbox-tmp"
+    sandbox_home.mkdir(parents=True, exist_ok=True)
+    sandbox_tmp.mkdir(parents=True, exist_ok=True)
     safe = {key: ENV[key] for key in ("PATH", "LC_ALL", "LANG", "JAVA_HOME", "GHIDRA_INSTALL",
             "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS") if key in ENV}
-    safe.update(HOME=scratch, TMPDIR=scratch, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
+    safe.update(HOME=str(sandbox_home), TMPDIR=str(sandbox_tmp),
+                GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
     safe.update(HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1")
     compilers = json.loads(compiler_env)
     if compilers:

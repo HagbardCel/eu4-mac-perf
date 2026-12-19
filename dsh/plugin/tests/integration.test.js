@@ -1,6 +1,7 @@
 /** Native tool routing, result admission, checkpoint sequencing and closure. */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -312,6 +313,16 @@ test('infrastructure failures block independently of scientific and request resu
   const value = await scientific.execute('eu4_qualify', {})
   assert.equal(value.verdict, 'fail')
   assert.equal(scientific.operational.length, 0)
+  const candProv = toolHarness(t, { exitCode: 1, stdout: JSON.stringify(summary([
+    { id: 'candidate', status: 'invalid_provenance',
+      problems: ['candidate redefines the trusted interface renderer/engine/gfx_draw.hpp'] }])) })
+  const candValue = await candProv.execute('eu4_qualify', {})
+  assert.equal(candValue.verdict, 'fail')
+  assert.equal(candProv.operational.length, 0)
+  const candToolchain = toolHarness(t, { exitCode: 1, stdout: JSON.stringify(summary([
+    { id: 'candidate', status: 'missing_toolchain', problems: ['clang missing'] }])) })
+  await assert.rejects(candToolchain.execute('eu4_qualify', {}), /missing_toolchain/)
+  assert.equal(candToolchain.operational.length, 1)
 
   for (const [options, args, error, blocked] of [
     [{ qualificationTarget: () => { throw new ToolError('qualification requires a clean candidate worktree') } },
@@ -658,7 +669,7 @@ const wrapupMessage = kind => ({ role: 'user', source: { kind: 'tool-goal', form
 
 function sessionHarness(t, { seconds = 900, failSettlement = false, goal, terminals = [],
   repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false,
-  live, worker, agentPresets } = {}) {
+  live, worker, agentPresets, spillRoot } = {}) {
   const evidence = path.join(repo.root, 'evidence')
   fs.mkdirSync(evidence, { recursive: true })
   if (lockRef) fs.writeFileSync(path.resolve(repo.gitDir, '../../refs/heads/candidate.lock'), '')
@@ -695,6 +706,7 @@ function sessionHarness(t, { seconds = 900, failSettlement = false, goal, termin
       wait: async id => { const job = jobs.find(item => item.id === id); if (job) job.finishedAt = Date.now() },
     },
     terminals: { list: () => terminals },
+    ...(spillRoot ? { spillStore: { root: spillRoot } } : {}),
     ...(agentPresets === null ? {} : { agentPresets: agentPresets ?? {
       composedPreset: agentCtx => agentCtx?.preset,
       presetForSession: session => session?.header?.agentPreset ?? null,
@@ -756,7 +768,8 @@ async function enteredSession(t, options = {}) {
 }
 
 test('the owner guard checks registration order, availability and job tools', async t => {
-  const { h, flow } = await enteredSession(t, { goal: { id: 'goal-1', revision: 1, phase: 'active' } })
+  const spillBase = path.join(scratch(t), 'dsh-spill-test')
+  const { h, flow } = await enteredSession(t, { goal: { id: 'goal-1', revision: 1, phase: 'active' }, spillRoot: spillBase })
   assert.equal(h.guards.length, 1, 'the session guard is the one authoritative admission guard')
   const guard = sessionGuard(h)
   const check = (name, args = {}) => guard({ agent: flow.agent, name, arguments: args })
@@ -797,6 +810,21 @@ test('the owner guard checks registration order, availability and job tools', as
     assert.match(check('read', { file_path: doc }), /harness-development documentation/)
     assert.match(check('grep', { pattern: 'x', path: doc }), /harness-development documentation/)
     assert.match(check('write', { file_path: doc }), /harness-development docs/)
+  }
+  const ownSpill = path.join(spillBase, `session-${createHash('sha256').update(flow.agent.session.id).digest('hex').slice(0, 12)}`)
+  const otherSpill = path.join(spillBase, 'session-000000000000')
+  fs.mkdirSync(ownSpill, { recursive: true }); fs.mkdirSync(otherSpill, { recursive: true })
+  const spillFile = path.join(ownSpill, 'abc123-bash.txt')
+  const foreignSpill = path.join(otherSpill, 'abc123-bash.txt')
+  fs.writeFileSync(spillFile, 'spilled output\n'); fs.writeFileSync(foreignSpill, 'foreign\n')
+  fs.symlinkSync(path.join(workloadsDir, 'protected.json'), path.join(ownSpill, 'escape.txt'))
+  assert.equal(check('read', { file_path: spillFile }), undefined)
+  assert.equal(check('grep', { pattern: 'spilled', path: spillFile }), undefined)
+  for (const [tool, args] of [
+    ['read', { file_path: foreignSpill }], ['read', { file_path: path.join(ownSpill, 'escape.txt') }],
+    ['read', { file_path: path.join(ownSpill, '../session-000000000000/abc123-bash.txt') }],
+    ['read_image', { file_path: spillFile }], ['glob', { pattern: '*', path: ownSpill }]]) {
+    assert.match(check(tool, args), /inside the candidate workspace/, `${tool} ${JSON.stringify(args)}`)
   }
   fs.unlinkSync(path.join(h.workspace, 'escape-link'))
   assert.equal(check('read', { file_path: 'docs/status.md' }), undefined)

@@ -64,7 +64,7 @@ process.stdout.write(JSON.stringify(argv.slice(0, -1)));
                   workspace / "AGENTS.md", workspace / "docs/budget.md",
                   workspace / "docs/assessment/a.md", workspace / "docs/plans/p.md"]
         probe = """
-import pathlib, shutil, subprocess, sys
+import os, pathlib, shutil, subprocess, sys
 for p in sys.argv[1:4]:
     assert pathlib.Path(p).read_text() == "present"
 for p in sys.argv[4:]:
@@ -77,6 +77,12 @@ for p in sys.argv[4:]:
 git_bin = shutil.which("git")
 assert git_bin and git_bin != "/usr/bin/git", git_bin
 assert subprocess.check_output(["git", "--version"], text=True).startswith("git version ")
+ws = pathlib.Path.cwd().resolve()
+assert pathlib.Path(os.environ["TMPDIR"]).resolve() == ws / ".build/.sandbox-tmp"
+assert pathlib.Path(os.environ["HOME"]).resolve() == ws / ".build/.sandbox-home"
+sibling = ws / ".build/trace-evidence-ok/research"
+sibling.mkdir(parents=True, exist_ok=True)
+assert (ws / ".build/.sandbox-tmp") not in sibling.parents
 """
         child = [sys.executable, "-I", "-c", probe, *map(str, allowed + denied)]
         result = subprocess.run([*wrapped, *child], cwd=workspace, capture_output=True, text=True)
@@ -438,9 +444,9 @@ assert subprocess.check_output(["git", "--version"], text=True).startswith("git 
                 "      - id: tool-todo\n" + dict(LAUNCHER.PRESET_PLUGINS.findall(composed_preset))["tool-todo"],
                 "      - id: tool-todo\n        name: '@deepseek-ai/dsh-tool-todo'\n        disabled: false\n"),
              "preset-standard.tool-todo must be disabled"),
-            ("raise-read-limit", composed_preset.replace("readLimit: 300", "readLimit: 2000"),
+            ("raise-read-limit", composed_preset.replace("readLimit: 400", "readLimit: 2000"),
              "preset-standard.tool-fs must cap readLimit and readMaxBytes"),
-            ("raise-read-bytes", composed_preset.replace("readMaxBytes: 16384", "readMaxBytes: 51200"),
+            ("raise-read-bytes", composed_preset.replace("readMaxBytes: 24576", "readMaxBytes: 51200"),
              "preset-standard.tool-fs must cap readLimit and readMaxBytes"),
         ):
             with self.subTest(tamper=label):

@@ -87,7 +87,7 @@ The launcher refuses to start unless:
   `harness-dev-context`, and all other agent presets (`preset-ptc`,
   `preset-minimal`, `preset-cordis` or custom presets), disables
   `web-runtime.surfaceContext`, caps `spill-policy.maxInlineTokens` at `3000`,
-  caps `preset-standard.tool-fs` at `readLimit: 300` and `readMaxBytes: 16384`,
+  caps `preset-standard.tool-fs` at `readLimit: 400` and `readMaxBytes: 24576`,
   selects the confined `workspace-write`/`never` permission preset, and
   configures `preset-standard` to load only `AGENTS.migration.md` with
   project-local overlays disabled (`localInstructionFileCandidates: []`),
@@ -386,12 +386,16 @@ The bounded session guard admits only confined scientific and development
 tools, including `eu4_capture`, `eu4_trace` and `eu4_live_compare`; unconfined
 tools are refused. Native `read`/`grep`/`glob`/`read_image` paths are confined
 to the candidate workspace and refuse harness-development docs (`AGENTS.md`,
-`docs/budget.md`, `docs/assessment/`, `docs/plans/`). Use the scientific tools for admitted diagnostic
+`docs/budget.md`, `docs/assessment/`, `docs/plans/`); `read` and `grep` also
+admit files strictly inside the active session's private `spillStore` directory
+so spilled tool output remains inspectable without widening host reads. Use the scientific tools for admitted diagnostic
 evidence. The macOS runner used for shell jobs and candidate science admits
 read access to the candidate (excluding those harness-development docs), its isolated Git store, the static corpus,
 selected diagnostic data and the required platform tools (prepending the
-launcher-resolved compiler and `git` directories to `PATH` so `git` and
-candidate source provenance bypass the `/usr/bin` `xcrun` shim). Candidate
+launcher-resolved compiler and `git` directories to `PATH` so `git`, `llvm-objdump` and
+candidate source provenance bypass the `/usr/bin` `xcrun` shim, and isolating
+`HOME`/`TMPDIR` under `.build/.sandbox-{home,tmp}` so sibling `.build/` test
+evidence roots are not rejected as temporary storage). Candidate
 subprocesses have workspace writes and no network access. All 11 `eu4_*`
 tools expose standard JSON Schema object
 parameter definitions (`type: "object"`, `properties`, `required`,
@@ -419,9 +423,14 @@ waiting for repeated blocked goal rounds: a missing or unregistered EU4 tool, a
 tool process that cannot start, hits a Seatbelt/sandbox denial, overflows its
 response buffer, or returns malformed/empty output from a privileged tool or an
 unmodified harness module, an explicitly unavailable prerequisite
-(`status: "unavailable"`, `"identity_mismatch"` or `"timeout"`), or a dedicated
+(`status: "unavailable"`, `"identity_mismatch"` or `"timeout"`, or a
+non-`candidate` qualification prerequisite case `missing_toolchain`,
+`missing_evidence`, `inapplicable_environment` or `invalid_provenance`), or a dedicated
 live tool's operational failure or unsettled acquisition blocks the native goal
-with code `operational-error`. When a non-privileged candidate-worktree tool
+with code `operational-error`. A candidate-side `eu4_qualify` provenance
+refusal (`case.id == "candidate"`, `status: "invalid_provenance"`, e.g. a
+candidate that legitimately evolved a pinned `TRUSTED_ABI` header) returns the
+structured `fail` report normally instead of terminating the session. When a non-privileged candidate-worktree tool
 (`eu4_live_compare`, etc.) fails with an exception or malformed output traceable
 to a Python file modified in the candidate relative to its shallow anchor (with
 no Seatbelt, spawn, buffer-overflow or prerequisite failure), the plugin returns

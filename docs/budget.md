@@ -16,6 +16,21 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Qualification classification, spill-file reads, Seatbelt TMPDIR isolation, and Rosetta trace return capture (2026-12-19)
+
+Post-mortem analysis of `session-0a9b29b3` (`phase7-180b`, 9 checkpoints `55769bf`..`25ba590`, terminated at minute 96.7 of 120 with `operational-error` in `eu4_qualify`) exposed four harness/tooling defects: `dsh/plugin/tools.js` terminating the session as `operational-error` on candidate-side `eu4_qualify` `invalid_provenance` (`renderer/engine/gfx_draw.hpp` in pinned `TRUSTED_ABI`), `dsh/run.py` setting Seatbelt `TMPDIR=.build` so `tools/candidate.py` rejected 79/88 `tests.test_trace` producer/verifier tests as temporary storage, `dsh/plugin/session.js` blocking `read`/`grep` on DSH's own active-session `dsh-spill-*` files (14 spills), and `tools/trace/function_trace.py`'s bare `thread.StepOut()` stopping at `entry+1` under Rosetta during `count > 1` traces of tail-jump functions (`_GfxLinkShader`).
+
+On 2026-12-19 the operator approved the scoped Workstream 1 fixes, the protected `dsh/` and `tools/trace/function_trace.py` boundaries, the +153 net LOC estimate (projected 57,872 LOC), and bumping `preset-standard.tool-fs` from `300 / 16384` to `400 / 24576`.
+
+| Responsibility | Added from `af6a93ea` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Agent (`dsh/plugin/tools.js`, `session.js`, `dsh/run.py`) | +30 | −10 | +20 |
+| Research (`tools/trace/function_trace.py`) | +86 | −39 | +47 |
+| Tests (`dsh/plugin/tests/integration.test.js`, `tests/test_{launcher,trace}.py`) | +91 | −5 | +86 |
+| **Total** | **+207** | **−54** | **+153** |
+
+The tracked census is **57,872 harness LOC**, **0 migration LOC** and **57,872 total**, with cumulative harness growth of **+3,482** from B0 (`54,390`; temporary overlap 0; **0 LOC variance** against the approved +153 estimate). Documentation updates (`AGENTS.migration.md` at 11,844 bytes, `docs/knowledge/renderer/live-seams.md`, `docs/knowledge/gfx/shaders/_GfxLinkShader.md`, `dsh/README.md`, and `docs/budget.md`) are outside the census.
+
 ### Trace-driven tool recovery, Seatbelt git/provenance, `eu4_inspect` receipt fix, and context boundaries (2026-12-19)
 
 Post-mortem analysis of `session-920e9562` (terminated at minute 7.6 of 120 with

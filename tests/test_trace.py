@@ -2386,6 +2386,58 @@ class NativeObserverTests(unittest.TestCase):
         trace._admit(bad_obs, bad_req, bad_dest, verified_artifact=True, operational=operational)
         self.assertTrue(any("frontmost" in item for item in operational))
 
+    def test_wait_for_return_filters_stale_other_thread_and_recursive_stops(self):
+        import importlib.util, types
+        ns = types.SimpleNamespace
+        fake_lldb = ns(
+            debugger=None, eStateExited=1, eStateDetached=2, eStateCrashed=3,
+            eStateStopped=4, eStateRunning=5, eStopReasonBreakpoint=6,
+            SBDebugger=ns(StateAsCString=lambda s: {1: "Exited"}.get(s, "Stopped")))
+        spec = importlib.util.spec_from_file_location("eu4_fn_trace_unit", trace.SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(os.environ, {"EU4_REPO_ROOT": str(support.REPO_ROOT)}), \
+                mock.patch.dict(sys.modules, {"lldb": fake_lldb}):
+            spec.loader.exec_module(mod)
+
+        def mk_thread(tid, reason, bp_id, rsp):
+            reg = ns(IsValid=lambda: rsp is not None, GetValueAsUnsigned=lambda: rsp)
+            frame = ns(FindRegister=lambda n: reg if n == "rsp" else ns(IsValid=lambda: False))
+            return ns(GetThreadID=lambda: tid, GetStopReason=lambda: reason,
+                      GetStopReasonDataCount=lambda: 1, GetStopReasonDataAtIndex=lambda _: bp_id,
+                      GetSelectedFrame=lambda: frame)
+
+        def mk_bp(bid):
+            bp = ns(bid=bid, enabled=True, tid=None)
+            bp.GetID, bp.GetNumLocations = (lambda: bid), (lambda: 1)
+            bp.SetThreadID = lambda t: setattr(bp, "tid", t)
+            bp.SetEnabled = lambda f: setattr(bp, "enabled", f)
+            return bp
+
+        def run_case(stops, entry_t):
+            entry_bp, ret_bp, deleted, idx, conts = mk_bp(7), mk_bp(99), [], [0], [0]
+            target = ns(BreakpointCreateByAddress=lambda _: ret_bp, BreakpointDelete=deleted.append)
+            def cont():
+                conts[0] += 1
+                if idx[0] + 1 < len(stops): idx[0] += 1
+            proc = ns(GetStopID=lambda: stops[idx[0]][0], GetState=lambda: stops[idx[0]][1],
+                      GetNumThreads=lambda: len(stops[idx[0]][2]),
+                      GetThreadAtIndex=lambda i: stops[idx[0]][2][i], Continue=cont, Stop=lambda: None)
+            with mock.patch.object(mod.time, "sleep", lambda _: None):
+                out = mod._wait_for_return(ns(SetAsync=lambda _: None), proc, target, entry_t,
+                                           entry_bp, 0x10100, 0x2000, mod.time.monotonic() + 5.0)
+            return out, entry_bp, ret_bp, deleted, conts[0]
+
+        entry_t = mk_thread(10, 6, 7, 0x2000)
+        (out_t, err), bp, ret_bp, deleted, conts = run_case([
+            (1, 4, [entry_t]), (2, 4, [mk_thread(11, 6, 99, 0x2008)]),
+            (3, 4, [mk_thread(10, 6, 99, 0x1FF0)]), (4, 4, [mk_thread(10, 6, 99, 0x2008)]),
+        ], entry_t)
+        self.assertEqual((err, out_t.GetThreadID(), ret_bp.tid, deleted, bp.enabled, conts),
+                         (None, 10, 10, [99], True, 3))
+        (_, exit_err), bp2, _, deleted2, _ = run_case([(1, 4, [entry_t]), (2, 1, [])], entry_t)
+        self.assertIn("exited before return", exit_err)
+        self.assertEqual((deleted2, bp2.enabled), ([99], True))
+
 
 class BlendStateContractTests(unittest.TestCase):
     def _state(self, mode, *, candidate=False, object_mutation=None):

@@ -4,6 +4,7 @@
  * admitted. Qualification consumes the last settled commit; it never commits.
  */
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -181,7 +182,15 @@ function realRoot(path) {
   try { return realpathSync(path) } catch { return resolve(path) }
 }
 
-function readScopeViolation(exec, workspace) {
+function sessionSpillRoot(ctx, agent) {
+  const root = ctx.get('spillStore')?.root
+  const id = agent?.session?.header?.id ?? agent?.session?.id
+  if (typeof root !== 'string' || !root || typeof id !== 'string' || !id) return undefined
+  const digest = createHash('sha256').update(String(id)).digest('hex').slice(0, 12)
+  return realRoot(join(realRoot(root), `session-${digest}`))
+}
+
+function readScopeViolation(exec, workspace, spillDir) {
   const key = exec.name === 'read' || exec.name === 'read_image' ? 'file_path'
     : exec.name === 'grep' || exec.name === 'glob' ? 'path' : null
   const raw = key && exec.arguments?.[key]
@@ -197,7 +206,13 @@ function readScopeViolation(exec, workspace) {
     try { resolved = realpathSync(ancestor) } catch { return 'outside' }
   }
   const root = realRoot(workspace)
-  if (!inside(root, resolved)) return 'outside'
+  if (!inside(root, resolved)) {
+    if ((exec.name === 'read' || exec.name === 'grep')
+        && !raw.split(/[\\/]/).includes('..') && spillDir && inside(spillDir, resolved)) {
+      return undefined
+    }
+    return 'outside'
+  }
   const candidatePath = resolve(workspace, raw)
   if ((inside(workspace, candidatePath) && harnessDoc(relative(workspace, candidatePath)))
       || harnessDoc(relative(root, resolved))) return 'harness-doc'
@@ -572,7 +587,7 @@ export function createSession(ctx, config, scientific = []) {
     if (protectedWrite(exec, workspace)) {
       return 'Git metadata, auto-loaded instructions and harness-development docs are protected. Put policy proposals in ordinary documentation.'
     }
-    const readIssue = readScopeViolation(exec, workspace)
+    const readIssue = readScopeViolation(exec, workspace, sessionSpillRoot(ctx, exec.agent))
     if (readIssue === 'harness-doc') {
       return 'harness-development documentation (AGENTS.md, docs/budget.md, docs/assessment/, docs/plans/) is outside the autonomous migration scope'
     }

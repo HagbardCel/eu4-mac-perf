@@ -16,26 +16,34 @@ Compact structural map for autonomous migration rounds wiring new `_Gfx*` G/M re
 - **`Eu4SamplerState`:** `min_filter`, `mag_filter`, `wrap_{s,t,r}`, `min_lod`, `max_lod`, `lod_bias`, `compare_mode`, `compare_func`, `anisotropy`, `gl_sampler_captured`.
 - **`Eu4TextureBinding`:** `unit`, `texture_index`, `Eu4SamplerState sampler`. **`Eu4SamplerBinding`:** `name[64]`, `unit`.
 
-### `renderer/metal/backend.h`
+### `renderer/metal/backend.h` & `backend.mm` (~4,100 lines)
 - Bounds: `EU4_METAL_MAX_BUFFER_INDEX = 30`, `EU4_METAL_MAX_SAMPLER_INDEX = 15`, `EU4_METAL_UNIFORM_BINDING = 30`.
 - **`Eu4MetalProgram`:** `vertex`/`fragment` (`Eu4Bytes`), `{vertex,fragment}_{entry,identity}`, `Eu4MetalAttribute attributes[31]` (`name`, `components`; `0` = unused), `Eu4MetalSampler samplers[16]` (`name`, `stages`, `cube`, `flip_v`; empty `name` = unused), `const Eu4MetalUniform *uniforms` / `uniform_count` (`name`, `components`, `stages`, `offset`, `array_length`, `captured_elements`), `uniform_binding`.
 - Incremental entry points (called by `metal_live_adapter.mm`): `metal_prepare_incremental`, `metal_incremental_create_{buffer,texture,program,target}`, `metal_incremental_destroy_target`, `metal_incremental_{execute,complete}`.
+- **`backend.mm` section map** (grep symbol names for exact shifted lines after edits):
+  - GL-to-Metal state & format converters: `primitive_type`..`scissor_full` (~L280–478).
+  - Draw/state/target/program admission: `check_supported_state` (~L583), `check_target_supported` (~L700), `validate_program_metadata` (~L785), `check_program_workload` (~L886).
+  - Shader compilation & reflection checks: `compile_functions` (~L1123), `admit_uniform_argument` (~L1216), `check_reflection` (~L1373).
+  - Buffer/texture/target/program allocation & packing: `prepare_buffers`..`prepare_programs` (~L1483–1908), `pack_uniforms` (~L1909), `validate_sampler_descriptor` (~L1956), `assign_vertex_bindings` (~L2095).
+  - Pipeline & depth-stencil builders: `draw_pipeline_key` (~L2168), `prepare_pipeline` (~L2234), `build_depth_stencil_descriptor` (~L2334), `prepare_draw` (~L2427).
+  - Command execution: `execute_draw` (~L2816), `execute_clear_op` (~L2972), `execute_update` (~L3070), `check_operation` (~L3171).
+  - Incremental live API & readback: `metal_prepare_incremental` (~L3469), `metal_incremental_create_{buffer,texture,program,target}` (~L3599–3806), `metal_incremental_execute` (~L3834), `metal_incremental_complete` (~L3998), `metal_target_texture` (~L4027), `metal_prepare_readback` (~L4053).
 
-## 2. Live Metal Adapter (`renderer/live/metal_live_adapter.h` / `.mm`)
+## 2. Live Metal Adapter (`renderer/live/metal_live_adapter.h` / `.mm`, ~952 lines)
 
-- **Lifecycle & handoff:** `eu4_live_metal_adopt`, `eu4_live_metal_shutdown`, `eu4_live_metal_{device,queue,depth_state,resources,get_report}`.
-- **Default target:** `eu4_live_metal_set_backbuffer_size`, `eu4_live_metal_default_target`.
-- **Buffers & textures:** `eu4_live_metal_{create,destroy,lookup}_buffer`, `eu4_live_metal_create_fallback`, `eu4_live_metal_create_texture`, `eu4_live_metal_lookup_texture`, `eu4_live_metal_lookup_sampleable_texture`, `eu4_live_metal_texture_is_projected`.
-- **Shaders & prepared associations:** `eu4_live_metal_{reserve,cancel,publish}_shader`, `eu4_live_metal_shader_add_stage`, `eu4_live_metal_shader_ready`, `eu4_live_metal_shader_layout_{state,done}`, `eu4_live_metal_prepare_association`, `eu4_live_metal_match_prepared`, `eu4_live_metal_shader_link`.
-- **Submission & readback:** `eu4_live_metal_submit_op(adapter, &op, reason, sizeof reason)`, `eu4_live_metal_commit_pending`, `eu4_live_metal_checkpoint_readback`.
-- **Settings:** `eu4_live_metal_max_texture`, `eu4_live_metal_settings_walk`.
+- **Lifecycle & handoff:** `eu4_live_metal_adopt` (~L161), `eu4_live_metal_shutdown` (~L214), `eu4_live_metal_{device,queue,depth_state,resources,get_report}` (~L241–252, L939).
+- **Default target & settings:** `eu4_live_metal_max_texture` (~L371), `eu4_live_metal_settings_walk` (~L379), `eu4_live_metal_set_backbuffer_size` (~L406), `eu4_live_metal_default_target` (~L413).
+- **Buffers & textures:** `eu4_live_metal_create_{texture,fallback}` (~L269, L304), `eu4_live_metal_lookup_{texture,sampleable_texture}` (~L352–364), `eu4_live_metal_{create,lookup,destroy}_buffer` (~L427, L467, L858).
+- **Shaders & prepared associations:** `eu4_live_metal_{reserve,cancel,publish}_shader` (~L497–543), `eu4_live_metal_shader_{add_stage,ready,layout_state,layout_done}` (~L544–620), `eu4_live_metal_prepare_association` (~L629), `eu4_live_metal_match_prepared` (~L773), `eu4_live_metal_shader_link` (~L789).
+- **Submission & readback:** `eu4_live_metal_submit_op` (~L832), `eu4_live_metal_checkpoint_readback` (~L881), `eu4_live_metal_commit_pending` (~L925).
 
 ## 3. Live Shims & Site Tables
 
-### `renderer/live/eu4_metal_live.mm`
-- **Core helpers (~lines 1–490):** `load_u32_at`, `store_u32_at`, `gfx_load_pointer`, `eu4_live_range_readable`, `remember_created_state_locked` / `take_created_state_locked`, `append_event_locked`, `write_report_locked`, `stop_ex(StopKind, rva, symbol, reason, ra)`, `require_active_master`, `require_active_adapter`.
-- **Wrappers (~lines 490–1606):** init, state creation/setters, buffers, textures, shaders (`decode_attribute_layout`), clear.
-- **GL import traps & guard macro (~lines 1607–1735):** `EU4_GL_IMPORTS(X)`, `EU4_GUARD_SITES(X)`. Moving a function from guard to replacement means:
+### `renderer/live/eu4_metal_live.mm` (~2,056+ lines)
+- **Core helpers (~L1–493):** `eu4_live_range_readable`, `remember_created_state_locked` / `take_created_state_locked`, `append_event_locked`, `write_report_locked`, `stop_ex`, `is_owned_master_header`.
+- **Init, state & buffers (~L494–897):** `wrapper_sdl_create_window` (~L494), `wrapper_settings` (~L544), `wrapper_init` (~L549), `require_active_master`/`apply_state`/`wrapper_set_{blend,depth,raster}` (~L652–695), `create_engine_state` (~L705), `wrapper_{create,destroy}_vertex_buffer` (~L741, L800), `wrapper_shutdown` (~L837).
+- **Shaders, textures & clear (~L898–1637):** `decode_attribute_layout` (~L959), `wrapper_create_shader` (~L1077), `wrapper_add_vertex_layout` (~L1111), `wrapper_create_sampler` (~L1180), `wrapper_{add_vertex,add_pixel,link}_shader` (~L1221–1237), `wrapper_initialize_texture` (~L1327), `wrapper_set_{viewport,render_target}` (~L1514, L1542), `wrapper_clear` (~L1560).
+- **GL import traps, guards & exports (~L1638–1860):** `wrapper_gl_get_string` (~L1638), `EU4_GUARD_SITES(X)` (~L1664), exported `eu4_metal_live_*` (~L1739+), `kSites` (~L1810+). Moving a function from guard to replacement means:
   1. Export `extern "C" __attribute__((visibility("default"))) <ret> eu4_metal_live_<name>(...)`.
   2. Remove its `X(guard_..., ...)` line from `EU4_GUARD_SITES(X)`.
   3. Add its `{rva, "_Gfx...", patch_len, prologue, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_<name>)}` entry in `kSites`.

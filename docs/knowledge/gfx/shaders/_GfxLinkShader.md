@@ -58,8 +58,9 @@ The current offline translator accepts 15 of 17 retained menu programs,
 covering 310 of 317 draws. It translates base Sprite `prog-22` and the
 vertex-offset Sprite `prog-43`. The latter declares seven `UNIFORM0`
 elements, with six captured. Its proven executable bound is within the six
-captured elements. The older five-program
-`g2/menu-frame/translation-inventory.json` reflects an earlier translator.
+captured elements. The older archived five-program
+`translation-inventory.json` note reflects an earlier translator (it is not an
+`eu4_inspect` input; use `evidence:g2/menu-frame/input` below).
 Programs `prog-262` and `prog-346` still lack proof of bounded accesses.
 Use `eu4_inspect` with `evidence:g2/menu-frame/input` and program
 `prog-43` to locate the retained operations. Offline translation alone
