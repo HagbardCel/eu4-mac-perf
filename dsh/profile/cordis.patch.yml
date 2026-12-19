@@ -48,6 +48,26 @@
   disabled: true
 - id: ui-sidebar-terminal
   disabled: true
+- id: agent-team
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: ui-agent-team
+  disabled: true
+- id: skill-office
+  disabled: true
+- id: office-kit
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: harness-dev-context
+  disabled: true
+- id: web-runtime
+  config:
+    surfaceContext: false
+- id: spill-policy
+  config:
+    maxInlineTokens: 3000
 - id: agent-preset-registry
   config:
     default: standard

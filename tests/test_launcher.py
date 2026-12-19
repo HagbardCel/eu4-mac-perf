@@ -102,7 +102,6 @@ class LauncherPathTests(unittest.TestCase):
             for fragment in fragments:
                 self.assertIn(fragment, str(caught.exception))
 
-        command = "/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.migration.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved."
         with mock.patch.dict(LAUNCHER.ENV, {"OPENCODE_GO_API_KEY": "sentinel-secret"}):
             live = run_cli(live_argv("--minutes", "30"))
             live_output = last["stdout"]
@@ -117,6 +116,8 @@ class LauncherPathTests(unittest.TestCase):
                 (offline, 45, "offline-only", offline_output)):
             deadline = bindings["native"]["deadline"]
             utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(deadline)))
+            command = LAUNCHER.GOAL.format(utc=utc)
+            self.assertIn(f"(deadline {utc})", command)
             expected = (
                 f"Candidate {paths['candidate']} on b at {'b' * 40}",
                 f"Validator {paths['validator']} at {'a' * 40}",
@@ -297,6 +298,9 @@ class LauncherPathTests(unittest.TestCase):
         (profile / "node_modules/@eu4").mkdir(parents=True, exist_ok=True)
         (profile / "node_modules/@eu4/dsh").symlink_to(LAUNCHER.PLUGIN)
         LAUNCHER.compose({"profile": profile, "dsh": Path(dsh_bin)}, env)
+        composed_preset = LAUNCHER.standard_preset_patch(
+            subprocess.check_output([dsh_bin, "--profile", "eu4", "--dump-default-config"],
+                                    env=env, text=True))
         std_instr = ("- id: preset-standard\n  config:\n    id: standard\n    plugins:\n"
                      "      - id: agent-instructions\n        name: '@deepseek-ai/dsh-agent-instructions'\n"
                      "        config:\n          maxBytes: 65536\n")
@@ -307,6 +311,16 @@ class LauncherPathTests(unittest.TestCase):
             ("custom-preset", "- insert:\n    - id: preset-custom\n      name: '@deepseek-ai/dsh-agent-preset'\n      config:\n        id: custom\n        plugins: []\n", "preset-custom must be disabled"),
             ("wrong-candidate", std_instr + "          instructionFileCandidates: [AGENTS.md]\n          localInstructionFileCandidates: []\n", "load only AGENTS.migration.md"),
             ("local-overlay", std_instr + "          instructionFileCandidates: [AGENTS.migration.md]\n          localInstructionFileCandidates: [AGENTS.local.md]\n", "load only AGENTS.migration.md"),
+            ("re-enable-agent-team", "- id: tool-agent-team\n  disabled: false\n", "tool-agent-team must be disabled"),
+            ("re-enable-harness-dev", "- id: harness-dev-context\n  disabled: false\n", "harness-dev-context must be disabled"),
+            ("re-enable-surface", "- id: web-runtime\n  config:\n    surfaceContext: true\n", "surfaceContext"),
+            ("raise-spill", "- id: spill-policy\n  config:\n    maxInlineTokens: 12500\n", "maxInlineTokens"),
+            ("re-enable-preset-skill", composed_preset.replace(
+                "      - id: skill-filesystem\n" + dict(LAUNCHER.PRESET_PLUGINS.findall(composed_preset))["skill-filesystem"],
+                "      - id: skill-filesystem\n        name: '@deepseek-ai/dsh-skill-filesystem'\n        disabled: false\n"),
+             "preset-standard.skill-filesystem must be disabled"),
+            ("tamper-compaction", composed_preset.replace("thresholdRatio: 0.14", "thresholdRatio: 0.8"),
+             "bounded compaction-basic policy"),
         ):
             with self.subTest(tamper=label):
                 (home / "cordis.patch.yml").write_text(home_patch, encoding="utf-8")

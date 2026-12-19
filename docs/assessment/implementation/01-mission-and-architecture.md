@@ -24,7 +24,7 @@ Check these [baseline discrepancies](../component-audit-and-consolidation.md#bas
 
 | Document | Correction and check |
 | --- | --- |
-| [Status](../../status.md) | Reconcile the incremental execution summary and open boundaries with [scoped Metal clear](../../status.md#stage-e2a-incremental-metal-lifecycle-and-clear). Keep the GL incremental refusal and limits on live coverage explicit. |
+| [Status](../../status.md) | Reconcile the incremental execution summary and open boundaries with [scoped Metal clear](../../status-history.md#stage-e2a-incremental-metal-lifecycle-and-clear). Keep the GL incremental refusal and limits on live coverage explicit. |
 | [Texture guide](../../workload.md#textures-bindings-and-samplers) | Replace blanket Metal cube and RGBA8-only restrictions with the [backend’s](../../../renderer/metal/backend.mm) admitted shapes, layouts, formats and upload restrictions. Distinguish structural admission from demonstrated rendering. |
 | [Renderer index](../../knowledge/renderer/README.md) | Withdraw the driver attribution for DXT5 and link the [corrected block-order experiment](../../knowledge/renderer/compressed_textures.md#corrected-experiment). |
 | [Root README](../../../README.md#qualify) | Reconcile both the [translation section](../../../README.md#translate-a-shader-program) and qualification list with the approved validator’s [mandatory set](../../../validation/qualify.py). At baseline both list ten and the validator selects fourteen. Keep one list and link to it. |

@@ -34,9 +34,17 @@ REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-pol
             "agent-preset-registry", "preset-standard")
 DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverables",
             "ui-sidebar-terminal", "agent-instructions",
+            "agent-team", "tool-agent-team", "ui-agent-team",
+            "skill-office", "office-kit", "tool-working-directory",
+            "harness-dev-context",
             "preset-ptc", "preset-minimal", "preset-cordis")
-PRESET_INSTRUCTIONS = re.compile(
-    r"(?ms)^      - id: agent-instructions\n(.*?)(?=^      - id: |\Z)")
+PRESET_DISABLED = ("tool-schedule", "skill-filesystem", "tool-skill", "planning",
+                   "delegation", "tool-ask-user", "tool-web", "present",
+                   "tool-office", "tool-plugin-manager")
+PRESET_PLUGINS = re.compile(
+    r"(?ms)^      - id: ([^\n]+)\n(.*?)(?=^      - id: |\Z)")
+PRESET_COMPACTION_BASIC = re.compile(
+    r"(?ms)^          - id: compaction-basic\n(.*?)(?=^          - id: |\Z)")
 PRESET_INSTRUCTIONS_BLOCK = (
     "        name: '@deepseek-ai/dsh-agent-instructions'\n"
     "        config:\n"
@@ -44,13 +52,24 @@ PRESET_INSTRUCTIONS_BLOCK = (
     "          instructionFileCandidates:\n"
     f"            - {MIGRATION_INSTRUCTIONS}\n"
     "          localInstructionFileCandidates: []\n")
+COMPACTION_BASIC_BLOCK = (
+    "            name: '@deepseek-ai/dsh-compaction-basic'\n"
+    "            config:\n"
+    "              modelPolicies:\n"
+    "                - provider: opencode-go\n"
+    "                  model: deepseek-v4.1-flash\n"
+    "                  thresholdRatio: 0.14\n"
+    "                  retainTokens: 32000\n")
+MAX_INLINE_TOKENS = 3000
 SOURCE_POLICY = ("harness-development source budget applies cumulatively to harness work "
                  "from the agreed role-separation baseline; autonomous migration source "
                  "growth is informational")
+
+
 GOAL = (f"/goal Drive the autonomous native Metal migration of authentic EU4 defined in "
-        f"{MIGRATION_INSTRUCTIONS} within the authorized session envelope. Resume from the "
-        "current repository state. Continue autonomously until the envelope is exhausted, a "
-        "genuine blocker prevents further meaningful authorized progress, or the mission is achieved.")
+        f"{MIGRATION_INSTRUCTIONS} within the authorized session envelope (deadline {{utc}}). "
+        "Resume from the current repository state. Continue autonomously until the envelope is "
+        "exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.")
 
 sys.path.insert(0, str(ROOT))
 from tools import evidence as evidence_store, live_session, process as bounded_run, research  # noqa: E402
@@ -259,14 +278,37 @@ def dump_rows(text: str) -> dict[str, str]:
 
 def standard_preset_patch(default_config: str) -> str:
     body = re.sub(r"(?m)^#.*\n?", "", dump_rows(default_config).get("preset-standard", ""))
-    matches = list(PRESET_INSTRUCTIONS.finditer(body))
-    if (len(matches) != 1 or "        name: '@deepseek-ai/dsh-agent-instructions'\n" not in matches[0].group(1)
-            or f"          maxBytes: {MAX_INSTRUCTION_BYTES}\n" not in matches[0].group(1)
-            or re.search(r"(?m)^        disabled: (?!false\s*$)", matches[0].group(1))):
+    matches = list(PRESET_PLUGINS.finditer(body))
+    if not matches:
+        raise SystemExit("run: default standard preset has no plugin entries")
+    seen: list[str] = []
+    parts = [f"- id: preset-standard\n{body[:matches[0].start()]}"]
+    for match in matches:
+        pid, block = match.group(1), match.group(2)
+        seen.append(pid)
+        if pid == "agent-instructions":
+            if ("        name: '@deepseek-ai/dsh-agent-instructions'\n" not in block
+                    or f"          maxBytes: {MAX_INSTRUCTION_BYTES}\n" not in block
+                    or re.search(r"(?m)^        disabled: (?!false\s*$)", block)):
+                raise SystemExit("run: default standard preset has an unexpected agent-instructions row")
+            block = PRESET_INSTRUCTIONS_BLOCK
+        elif pid in PRESET_DISABLED:
+            block = (re.sub(r"(?m)^        disabled:.*$", "        disabled: true", block)
+                     if re.search(r"(?m)^        disabled:", block)
+                     else block.rstrip("\n") + "\n        disabled: true\n")
+        elif pid == "compaction":
+            comp = list(PRESET_COMPACTION_BASIC.finditer(block))
+            if len(comp) != 1 or "@deepseek-ai/dsh-compaction-basic" not in comp[0].group(1):
+                raise SystemExit("run: default standard preset has an unexpected compaction-basic row")
+            block = (f"{block[:comp[0].start()]}          - id: compaction-basic\n"
+                     f"{COMPACTION_BASIC_BLOCK}{block[comp[0].end():]}")
+        parts.append(f"      - id: {pid}\n{block}")
+    if seen.count("agent-instructions") != 1:
         raise SystemExit("run: default standard preset has an unexpected agent-instructions row")
-    return (f"- id: preset-standard\n{body[:matches[0].start()]}"
-            f"      - id: agent-instructions\n{PRESET_INSTRUCTIONS_BLOCK}"
-            f"{body[matches[0].end():]}").rstrip("\n") + "\n"
+    missing = [name for name in (*PRESET_DISABLED, "compaction") if name not in seen]
+    if missing:
+        raise SystemExit(f"run: default standard preset is missing expected plugins: {', '.join(missing)}")
+    return "".join(parts).rstrip("\n") + "\n"
 
 
 def compose(paths: dict, environment: dict) -> None:
@@ -307,13 +349,25 @@ def compose(paths: dict, environment: dict) -> None:
     if (not re.search(rf"(?m)^    default: {PRESET}\s*$", registry)
             or (selected and selected.group(1) != PRESET)):
         raise SystemExit(f"run: agent-preset-registry must default to {PRESET}")
+    if "surfaceContext: false" not in rows.get("web-runtime", ""):
+        raise SystemExit("run: web-runtime must disable surfaceContext in the composed profile")
+    if f"maxInlineTokens: {MAX_INLINE_TOKENS}" not in rows.get("spill-policy", ""):
+        raise SystemExit(f"run: spill-policy must cap maxInlineTokens at {MAX_INLINE_TOKENS}")
     standard = re.sub(r"(?m)^#.*\n?", "", rows.get("preset-standard", ""))
-    instr = PRESET_INSTRUCTIONS.findall(standard)
+    preset_rows = PRESET_PLUGINS.findall(standard)
+    instr = [block for pid, block in preset_rows if pid == "agent-instructions"]
     if (not re.search(rf"(?m)^    id: {PRESET}\s*$", standard)
             or standard.count("@deepseek-ai/dsh-agent-instructions") != 1
             or len(instr) != 1 or instr[0].rstrip("\n") + "\n" != PRESET_INSTRUCTIONS_BLOCK):
         raise SystemExit(f"run: preset-standard must load only {MIGRATION_INSTRUCTIONS} "
                          "with project-local overlays disabled")
+    preset_map = dict(preset_rows)
+    for name in PRESET_DISABLED:
+        if not re.search(r"(?m)^        disabled: true\s*$", preset_map.get(name, "")):
+            raise SystemExit(f"run: preset-standard.{name} must be disabled in the composed profile")
+    comp = PRESET_COMPACTION_BASIC.findall(preset_map.get("compaction", ""))
+    if len(comp) != 1 or comp[0].rstrip("\n") + "\n" != COMPACTION_BASIC_BLOCK:
+        raise SystemExit("run: preset-standard.compaction must configure bounded compaction-basic policy")
 
 
 def same_artifact(first: str, second: str) -> bool:
@@ -469,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("run: the authorized session window has expired")
     print(f"{summary}\nOperator open the URL reported by DSH, start a fresh session in "
           f"workspace {paths['candidate'].name} ({paths['candidate']}), and submit once:"
-          f"\n{GOAL}", flush=True)
+          f"\n{GOAL.format(utc=utc)}", flush=True)
     os.execvpe(str(paths["dsh"]), [str(paths["dsh"]), "--profile", PROFILE,
                                   "--port", str(args.port)], environment)
     return 0

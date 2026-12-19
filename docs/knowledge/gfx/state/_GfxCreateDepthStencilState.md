@@ -123,7 +123,7 @@ kGLAlways` defect is unusable as an M control because the admitted start-up
 descriptor is identical to the pinned default and the mutation aborts the
 initialization witness before an admitted observation. The campaign record is
 `$EU4_EVIDENCE_ROOT/research/a3a-authentic-20261210/`; the acceptance statement
-and limits are in [status.md](../../../status.md#a3a-completion--first-autonomous-ogm-cycle-2026-12-10).
+and limits are in [status.md](../../../status-history.md#a3a-completion--first-autonomous-ogm-cycle-2026-12-10).
 
 ### Corrective admission scope (2026-12-11)
 

@@ -1230,8 +1230,18 @@ def _admit_display(record: dict, request: dict, pid: int) -> None:
     if not isinstance(display.get("window_probe"), str) or not display["window_probe"]:
         raise TraceError("the trace did not retain the required window probe")
     try:
-        original_process.verify_window_observation(
-            record.get("window_observation"), pid, display)
+        state = original_process.verify_window_observation(
+            record.get("window_observation"), pid, display, allow_pre_window=True)
+        exit_sample = record.get("window_observation_exit")
+        if state == "pre_window":
+            if exit_sample is None:
+                raise original_process.LaunchError(
+                    "the pre-window trace did not retain an exit window observation")
+            original_process.verify_window_observation(
+                exit_sample, pid, display, allow_pre_window=True)
+        elif exit_sample is not None:
+            original_process.verify_window_observation(
+                exit_sample, pid, display, allow_pre_window=False)
     except original_process.LaunchError as error:
         raise TraceError(str(error)) from None
 
@@ -1261,16 +1271,18 @@ def _admit(observation: dict, request: dict, destination: Path,
             for record in retained:
                 if not isinstance(record, dict):
                     continue
-                sample = record.get("window_observation")
-                if sample is None:
-                    continue
-                try:
-                    original_process.verify_window_observation(
-                        sample, pid, request.get("display"))
-                except original_process.LaunchError as error:
-                    if operational is None:
-                        raise TraceError(str(error)) from None
-                    operational.append(str(error))
+                for key in ("window_observation", "window_observation_exit"):
+                    sample = record.get(key)
+                    if sample is None:
+                        continue
+                    try:
+                        original_process.verify_window_observation(
+                            sample, pid, request.get("display"),
+                            allow_pre_window=True)
+                    except original_process.LaunchError as error:
+                        if operational is None:
+                            raise TraceError(str(error)) from None
+                        operational.append(str(error))
         return observation
     retained = observation.get("invocations")
     if not isinstance(retained, list) or not retained:
@@ -1321,6 +1333,7 @@ def _admit(observation: dict, request: dict, destination: Path,
                 "caller", "return_address", "return_pc", "thread_id",
                 "return_thread_id", "entry_rsp", "exit_rsp", "registers",
                 "memory", "loaded_libraries", "window_observation",
+                "window_observation_exit",
                 "thread_name", "step_out_error", "return_matched", "stack_matched"):
         if key in chosen:
             observation[key] = chosen[key]

@@ -55,6 +55,19 @@ def _loaded_window(spec: dict, pid: int) -> tuple[dict, dict]:
     return loaded, window
 
 
+def _pre_window_sample(display: dict, pid: int = 51515, **extra) -> dict:
+    return {
+        "pid": pid, "ok": False, "on_display": False, "contained": False,
+        "geometry": False, "frontmost_is_target": False, "frontmost_pid": 1,
+        "window_count": 0, "all_layer_window_count": 0,
+        "windows": [], "conflicting_windows": [], "game_window": None,
+        "display": support.display_observation(display),
+        "checks": {"display": True, "foreground": True,
+                   "one_window": False, "containment": False, "geometry": False},
+        **extra,
+    }
+
+
 def _observation_record(spec: dict, pid: int, *, registers: dict, memory: dict,
                         function: dict) -> dict:
     loaded, window = _loaded_window(spec, pid)
@@ -220,6 +233,43 @@ class TraceRequestTests(unittest.TestCase):
         incomplete = trace._admit(observation(base, status="incomplete"), request,
                                   Path("/tmp"))
         self.assertEqual(incomplete["status"], "incomplete")
+
+    def test_pre_window_isolation_admission_and_exit_controls(self):
+        probed, base = self.admission_fixture()
+        pre_window = lambda **extra: _pre_window_sample(probed["display"], **extra)
+        placed = _loaded_window(base, 51515)[1]
+        for label, exit_sample in (("pre_to_pre", pre_window()), ("pre_to_placed", placed)):
+            with self.subTest(admit=label):
+                doc = observation(base)
+                doc["invocations"][0]["window_observation"] = pre_window()
+                doc["invocations"][0]["window_observation_exit"] = exit_sample
+                admitted = trace._admit(doc, probed, Path("/tmp"))
+                self.assertEqual(admitted["status"], "observed")
+                self.assertEqual(admitted["window_observation_exit"], exit_sample)
+
+        for label, entry_sample, exit_sample, pattern in (
+                ("missing exit", pre_window(), None, "exit window observation"),
+                ("non-zero layer window", pre_window(all_layer_window_count=1), pre_window(), "all_layer_window_count=1"),
+                ("missing all_layer count", {k: v for k, v in pre_window().items() if k != "all_layer_window_count"}, pre_window(), "window_count=0"),
+                ("conflicting window", pre_window(conflicting_windows=[{"layer": 3}]), pre_window(), "failed=containment"),
+                ("frontmost pre-window", pre_window(frontmost_is_target=True), pre_window(), "frontmost"),
+                ("exit misplaced", pre_window(), pre_window(window_count=1, all_layer_window_count=1), "window_count=1"),
+                ("exit frontmost", pre_window(), pre_window(frontmost_is_target=True), "frontmost"),
+                ("placed dropped to pre-window", placed, pre_window(), "window_count=0")):
+            with self.subTest(refuse=label):
+                doc = observation(base)
+                doc["invocations"][0]["window_observation"] = entry_sample
+                if exit_sample is not None:
+                    doc["invocations"][0]["window_observation_exit"] = exit_sample
+                self.refuses(doc, probed, pattern=pattern)
+
+        incomplete = observation(base, status="incomplete")
+        incomplete["invocations"][0]["window_observation"] = pre_window()
+        incomplete["invocations"][0]["window_observation_exit"] = pre_window(
+            window_count=1, all_layer_window_count=1)
+        operational: list[str] = []
+        trace._admit(incomplete, probed, Path("/tmp"), operational=operational)
+        self.assertTrue(any("window_count=1" in item for item in operational))
 
     def test_function_identity_alias_signature_and_corpus_rules(self):
         self.assertFalse(trace.same_function_identity("Foo(int)", "Foo"))
@@ -2187,7 +2237,7 @@ class NativeObserverTests(unittest.TestCase):
     """
 
     def observe(self, *, candidate: bool, variant: str = "", window_probe: bool = False,
-                count: int = 1, interior: bool = False):
+                count: int = 1, interior: bool = False, probe_body: str | None = None):
         if trace.original_process._process_state(os.getpid()) is None:
             self.skipTest("the host process state is unavailable in this environment")
         build = support.build("x86_64")
@@ -2208,9 +2258,9 @@ class NativeObserverTests(unittest.TestCase):
             shutil.copyfile(fixture, retained)
             fixture = retained
         probe = root / "window-probe"
+        body = probe_body or "printf '{\"pid\": %s, \"window_count\": 0, \"ok\": false}\\n' \"$pid\"\n"
         probe.write_text("#!/bin/sh\npid=0\nwhile [ $# -gt 0 ]; do case \"$1\" in "
-                         "--pid) pid=$2; shift 2;; *) shift;; esac; done\n"
-                         "printf '{\"pid\": %s, \"window_count\": 0, \"ok\": false}' \"$pid\"\n")
+                         "--pid) pid=$2; shift 2;; *) shift;; esac; done\n" + body)
         probe.chmod(0o755)
         display_record = {
             "placement_library": str(display),
@@ -2308,6 +2358,33 @@ class NativeObserverTests(unittest.TestCase):
         for key in ("returned", "return_pc", "exit_rsp", "step_out_error",
                     "return_matched", "stack_matched"):
             self.assertNotIn(key, record)
+
+    def test_pre_window_entry_probes_exit_and_stops_on_exit_failure(self):
+        pre = json.dumps(_pre_window_sample(
+            {"id": "8", "origin": "0,0", "size": "1920x1200",
+             "main_display_id": "1", "pixel_width": 1920, "pixel_height": 1200},
+            pid=0)).replace('"pid": 0', '"pid": %s', 1)
+        obs, req, dest = self.observe(
+            candidate=False, window_probe=True,
+            probe_body=f"printf '{pre}\\n' \"$pid\"\n")
+        self.assertEqual(obs["status"], "captured")
+        admitted = trace._admit(obs, req, dest, verified_artifact=True)
+        self.assertEqual(admitted["status"], "observed")
+        self.assertIn("window_observation_exit", admitted)
+
+        fail_body = (
+            "flag=$(dirname \"$0\")/seen\n"
+            f"if [ ! -f \"$flag\" ]; then : > \"$flag\"; printf '{pre}\\n' \"$pid\"; "
+            "else printf '{\"pid\": %s, \"window_count\": 1, \"ok\": false, "
+            "\"frontmost_is_target\": true}\\n' \"$pid\"; fi\n")
+        bad_obs, bad_req, bad_dest = self.observe(
+            candidate=False, window_probe=True, count=2, probe_body=fail_body)
+        self.assertEqual(bad_obs["status"], "incomplete")
+        self.assertEqual(len(bad_obs["invocations"]), 1)
+        self.assertIn("error", bad_obs["invocations"][0]["window_observation_exit"])
+        operational: list[str] = []
+        trace._admit(bad_obs, bad_req, bad_dest, verified_artifact=True, operational=operational)
+        self.assertTrue(any("frontmost" in item for item in operational))
 
 
 class BlendStateContractTests(unittest.TestCase):

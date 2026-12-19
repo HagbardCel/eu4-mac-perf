@@ -16,6 +16,44 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Pre-window trace isolation and DSH context pruning (2026-12-19)
+
+The `phase7/continuous-migration-60` session (`session-705ddb83`, checkpoint
+`0100a9e0`) terminated operationally at minute 11.7 when `eu4_trace` traced
+pre-window `_GfxGetGraphicsSettings` (`0x15ed388`, `dsh-trace-ygcp8jis`),
+because `verify_window_observation` required `window_count == 1` even when
+EU4 had zero onscreen windows and valid display/focus isolation. The trace
+also exposed ~32.7 KB of guard-blocked tools, host-leaked skills
+(`~/.agents/skills/`), and DSH Web GUI/Agent Teams prompts in Step 1, plus
+untriggered auto-compaction on `deepseek-v4.1-flash`'s 1M context window and
+end-of-envelope spin-looping in `session-30`.
+
+Extend the existing window probe, trace admission, DSH profile/preset patcher
+and session reserve without adding subsystems, dependencies, controllers or
+validator changes. On 2026-12-19 the operator approved the plan (initial
+estimate +258/−52, net +206 LOC, projected ~56,536 LOC) and the protected
+pre-window trace and DSH profile/guard boundaries.
+
+| Harness responsibility | Added from `f123fae5` | Removed | Net | Cumulative vs `bd719b90` |
+| --- | ---: | ---: | ---: | ---: |
+| Shared (`tools/window_probe.mm`, `tools/original_process.py`) | +36 | −12 | +24 | +108 |
+| Research (`tools/trace/function_trace.py`, `tools/trace.py`) | +67 | −42 | +25 | +281 |
+| Build (`dsh/profile/cordis.patch.yml`) | +20 | −0 | +20 | +29 |
+| Agent (`dsh/run.py`, `dsh/plugin/session.js`) | +70 | −16 | +54 | +154 |
+| Tests (`tests/test_trace.py`, `tests/test_launcher.py`, `dsh/plugin/tests/integration.test.js`) | +102 | −8 | +94 | +1,357 |
+| **Total** | **+295** | **−78** | **+217** | **+2,157** |
+
+The [tracked census](#reproducing-the-census) gives H = C = **56,547 LOC**
+and M = 0 (+217 net from `f123fae5`'s 56,330; +11 LOC above the +206 estimate;
+enabling +74, shared/research +49, tests +94; temporary overlap 0). The
+cumulative harness change from `bd719b90` (B0 = 54,390) is +2,647/−490, net
+**+2,157 LOC**. Documentation updates (`AGENTS.migration.md` reduced to 11,564
+bytes, `docs/status.md` slimmed to 50 lines with historical archive in
+`docs/status-history.md`, `dsh/README.md`, and 26 retargeted links) are outside
+the maintained source census. No promotion or merge is claimed; final approval
+of the +11 LOC actual-vs-estimate variance (`56,547` vs `56,536`) remains with
+the operator.
+
 ### Role-specific instructions (2026-12-19)
 
 The shared file sends development procedures to every migration session.
@@ -544,7 +582,7 @@ added 9, the workload contract added 6, reverse engineering removed 2, and
 tests added 33. The branch saved **321** lines against the original
 **1,900–3,300** consolidation target, a shortfall of **1,579** lines against
 its lower bound. The frozen implementation has **321** lines of headroom under
-the accepted 34,449 exception. [Review closure and qualification](status.md#post-integration-consolidation-branch-2026-12-05)
+the accepted 34,449 exception. [Review closure and qualification](status-history.md#post-integration-consolidation-branch-2026-12-05)
 
 
 ## Continuous acquisition draft census
@@ -1111,7 +1149,7 @@ reported total.
 This total reconciles with the approved E.3b implementation (46,584) plus the
 40 verification-only W01/W02 lines. **The +40 acknowledgment is not recorded
 as an explicit operator approval** (see
-[status.md](status.md#a0-baseline-and-autonomous-reconstruction-preparation-2026-12-09));
+[status.md](status-history.md#a0-baseline-and-autonomous-reconstruction-preparation-2026-12-09));
 it remains outstanding. A0 itself adds **0 net maintained LOC**: it changes
 documentation only, and this section is outside the census.
 

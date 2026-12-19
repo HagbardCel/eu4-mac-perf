@@ -1,9 +1,9 @@
 # Incremental execution
 
-[E.1 qualification](../../status.md#stage-e1-minimal-engine-seam-and-incremental-qualification)
+[E.1 qualification](../../status-history.md#stage-e1-minimal-engine-seam-and-incremental-qualification)
 covers authentic isolated single-draw Metal replay and separate synthetic
 resource-lifecycle and engine-seam cases.
-[E.2a qualification](../../status.md#stage-e2a-incremental-metal-lifecycle-and-clear)
+[E.2a qualification](../../status-history.md#stage-e2a-incremental-metal-lifecycle-and-clear)
 extends the synthetic lifecycle case to dynamic resources and incremental
 clears.
 

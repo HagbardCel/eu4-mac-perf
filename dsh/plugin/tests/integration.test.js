@@ -608,7 +608,7 @@ const sessionGuard = h => h.guards[0]
 const wrapupMessage = kind => ({ role: 'user', source: { kind: 'tool-goal', form: 'notice',
   summary: 'complete: test' }, content: [{ type: 'text', text: `<${kind}>\nObjective: "test"\n` }] })
 
-function sessionHarness(t, { seconds = 30, failSettlement = false, goal, terminals = [],
+function sessionHarness(t, { seconds = 120, failSettlement = false, goal, terminals = [],
   repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false,
   live, worker, agentPresets } = {}) {
   const evidence = path.join(repo.root, 'evidence')
@@ -718,6 +718,9 @@ test('the owner guard checks registration order, availability and job tools', as
   assert.match(check('read', { run_in_background: true }), /background/)
   for (const name of ['eu4_replay', 'eu4_capture', 'eu4_live_compare',
     'job_list', 'job_output', 'job_kill']) assert.equal(check(name), undefined)
+  for (const blocked of ['skill', 'subagent', 'workflow', 'web_search', 'present']) {
+    assert.match(check(blocked), /confined foreground tools/)
+  }
   const other = agentFor(h.workspace, () => {}, 'other')
   assert.match(guard({ agent: other, name: 'eu4_research', arguments: {} }), /closed admission/)
   assert.equal(h.blocked().length, 0)
@@ -1416,17 +1419,17 @@ test('the reserve applies to new rounds before and after awaits, never active st
   let elapsed = 0
   t.mock.method(performance, 'now', () => now() + elapsed)
   for (const when of ['before', 'during', 'active']) {
-    const { h, admit, end } = await enteredSession(t, { seconds: 30,
+    const { h, admit, end } = await enteredSession(t, { seconds: 90,
       goal: { id: 'goal-1', revision: 1, phase: 'active' } })
     write(h.workspace, 'renderer/last-work.c', 'int last_work;')
     h.runtime.spawn({})
     end(1)
     h.finishWriters()
     if (when === 'active') assert.equal((await admit(2)).kind, 'enter')
-    if (when !== 'during') elapsed += 21_000
+    if (when !== 'during') elapsed += 45_000
     const next = await admit(2, async () => {
       assert.notEqual(when, 'before')
-      if (when === 'during') elapsed += 21_000
+      if (when === 'during') elapsed += 45_000
       return { kind: 'enter' }
     })
     if (when === 'active') {

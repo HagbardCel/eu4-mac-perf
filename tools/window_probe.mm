@@ -165,16 +165,19 @@ int main(int argc, char **argv) {
         NSMutableArray *game_windows = [NSMutableArray array];
         NSMutableArray *conflicting = [NSMutableArray array];
         NSMutableArray *app_windows = [NSMutableArray array];
+        NSUInteger all_layer_count = 0;
         for (NSDictionary *window in windows) {
             NSNumber *owner = window[(id)kCGWindowOwnerPID];
             NSNumber *layer = window[(id)kCGWindowLayer];
-            if (layer == nil || layer.intValue != 0) continue;
+            BOOL is_target = owner != nil && owner.intValue == pid;
+            BOOL is_layer0 = layer != nil && layer.intValue == 0;
+            if (!is_layer0 && !is_target) continue;
             NSDictionary *record = window_record(window);
-            if ([record[@"onscreen"] boolValue]) [app_windows addObject:record];
-            if (owner == nil || owner.intValue != pid) continue;
-            if ([record[@"onscreen"] boolValue]) {
-                [game_windows addObject:record];
-            }
+            if (![record[@"onscreen"] boolValue]) continue;
+            if (is_layer0) [app_windows addObject:record];
+            if (!is_target) continue;
+            all_layer_count++;
+            [is_layer0 ? game_windows : conflicting addObject:record];
         }
         for (NSUInteger index = 1; index < game_windows.count; index++) {
             [conflicting addObject:game_windows[index]];
@@ -213,6 +216,7 @@ int main(int argc, char **argv) {
                            @"title_bar_allowance": @64},
             @"windows": game_windows,
             @"window_count": @(game_windows.count),
+            @"all_layer_window_count": @(all_layer_count),
             @"game_window": primary ?: [NSNull null],
             @"conflicting_windows": conflicting,
             @"app_windows": app_windows,

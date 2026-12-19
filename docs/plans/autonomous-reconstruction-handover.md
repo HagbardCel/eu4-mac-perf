@@ -19,7 +19,7 @@ observation support. That limitation remains.
 
 **Baseline:** `origin/redevelopment` at `7327d712` (PR #356), census **49,830**. The
 preserved Metal-live acceptance and its limits are in
-[status.md](../status.md#a0-baseline-and-autonomous-reconstruction-preparation-2026-12-09).
+[status.md](../status-history.md#a0-baseline-and-autonomous-reconstruction-preparation-2026-12-09).
 The permanent loop and O/G/M definitions are in
 [architecture.md](../architecture.md#reconstruction-methodology); recovery
 dispositions are in
@@ -127,7 +127,7 @@ headless. The operator binding is `--live-candidate-metal`; per-run snapshot,
 closure, effective request and provenance behaviour are documented in
 [dsh/README.md](../../dsh/README.md#scientific-tools). The acceptance record and
 the pending source-budget/boundary approval are in
-[status.md](../status.md#a1-autonomous-live-execution) and
+[status.md](../status-history.md#a1-autonomous-live-execution) and
 [budget.md](../budget.md#a1-autonomous-live-execution-census).
 
 ### Operational limitation
@@ -290,7 +290,7 @@ the clean cycle), a meaningful temporary M defect (`divergent` in both pairs)
 and byte-identical restoration (`exact` again). Trusted M observation is
 limited to the verified depth-state wrapper and entry. The Metal extension and
 the W01–W06 corrective pass are recorded in
-[status.md](../status.md#a3a-completion--first-autonomous-ogm-cycle-2026-12-10),
+[status.md](../status-history.md#a3a-completion--first-autonomous-ogm-cycle-2026-12-10),
 reconciled in
 [knowledge/metal-function-observation-authorization.md](../knowledge/metal-function-observation-authorization.md),
 and the L5 claim has the applicable independent qualification gate at the
@@ -345,7 +345,7 @@ experiment. `_GfxBuildAndAddVertexShader` is not automatically next: PR #353
 already established scoped structural shader admission.
 
 **Status (2026-12-11).** A4.1a authentic research is recorded in
-[status.md](../status.md#a41a-authentic-frontier-research-2026-12-11). The
+[status.md](../status-history.md#a41a-authentic-frontier-research-2026-12-11). The
 original `_GfxUpdateConstantBuffer` and `_GfxSetConstantBuffer` are retained
 (CPU-only, not Metal guards); the immediate package is the clear-semantics
 correction plus a bounded Metal continuation to the actual next guard. A4.1a

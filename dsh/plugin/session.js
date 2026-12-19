@@ -32,7 +32,7 @@ export class ToolError extends Error {
 
 const FOREGROUND_TOOLS = new Set([
   'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image',
-  'skill', 'todo_write', 'get_goal', 'create_goal', 'update_goal',
+  'todo_write', 'get_goal', 'create_goal', 'update_goal',
   'job_output', 'job_kill', 'job_list',
 ])
 
@@ -452,7 +452,7 @@ export function createSession(ctx, config, scientific = []) {
     if (!owner) claimant = agent
     try {
       const reserveExpired = () => owner && turn > 1 && admittedTurn !== turn
-        && !wrapupStep(agent, turn, messages) && remainingMs() < 15_000
+        && !wrapupStep(agent, turn, messages) && remainingMs() < 60_000
       const expireReserve = async () => {
         try { await stop(true, 'expired') } catch (error) { ctx.logger.error(error) }
         return { kind: 'reject' }

@@ -107,7 +107,7 @@ candidate input, validator references and an import record marked
 An authentic launch uses the authorized session configuration and the maintained
 BetterDisplay background isolation; routine launches within that session are
 pre-authorized ([AGENTS.md](AGENTS.md#12-agent-integration-and-autonomy)). [Evidence and staging](docs/evidence.md#raw-acquisition-artifacts)
-and [demonstrated acquisition scope](docs/status.md#continuous-rendering-acquisition).
+and [demonstrated acquisition scope](docs/status-history.md#continuous-rendering-acquisition).
 
 ## Translate a shader program
 

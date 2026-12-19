@@ -69,7 +69,7 @@ No additional sandboxing or authorization machinery is involved.
 
 ## Final acquisition receipts
 
-[Final acquisition acceptance](status.md#final-acquisition-acceptance)
+[Final acquisition acceptance](status-history.md#final-acquisition-acceptance)
 defines the operational and scientific scope. All paths below are relative
 to `$EU4_EVIDENCE_ROOT`. The private raw launch receipt includes window
 probe observations. The worker invocation records the pinned executable,

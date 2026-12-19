@@ -71,6 +71,35 @@ def _memory(process, addresses, records, error):
     return values
 
 
+def _probe_window(display, process, deadline):
+    """Run one window-probe sample and verify placement or pre-window isolation."""
+    sample = None
+    try:
+        repo = os.environ.get("EU4_REPO_ROOT")
+        if repo and repo not in sys.path:
+            sys.path.insert(0, repo)
+        from tools import process as process_owner
+        remaining = deadline - time.monotonic()
+        command = original_process._display_command(display)
+        command[1:1] = ["--pid", str(process.GetProcessID())]
+        probed = process_owner.run(
+            command, timeout=min(10.0, max(0.1, remaining)))
+        if probed.returncode != 0:
+            raise ValueError(
+                f"window probe exited {probed.returncode}: "
+                f"{(probed.stderr or '').strip()[-300:]}")
+        sample = json.loads(probed.stdout)
+        state = original_process.verify_window_observation(
+            sample, process.GetProcessID(), display, allow_pre_window=True)
+        return sample, state, None
+    except (OSError, TimeoutError, ValueError, KeyError,
+            original_process.LaunchError) as exc:
+        failure = str(exc)
+        annotated = ({**sample, "error": failure}
+                     if isinstance(sample, dict) else {"error": failure})
+        return annotated, None, failure
+
+
 def _capture(debugger, spec, process, target, thread, deadline, error, candidate,
              image_base):
     """Capture one breakpoint invocation as an authentic observation record."""
@@ -147,38 +176,14 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
     }
     display = spec.get("display") or {}
     window_probe = display.get("window_probe")
-    failure = None
-    sample = None
+    entry_window_state = None
     if window_probe:
-        try:
-            repo = os.environ.get("EU4_REPO_ROOT")
-            if repo and repo not in sys.path:
-                sys.path.insert(0, repo)
-            from tools import process as process_owner
-            remaining = deadline - time.monotonic()
-            command = original_process._display_command(display)
-            command[1:1] = ["--pid", str(process.GetProcessID())]
-            probed = process_owner.run(
-                command, timeout=min(10.0, max(0.1, remaining)))
-            if probed.returncode != 0:
-                raise ValueError(
-                    f"window probe exited {probed.returncode}: "
-                    f"{(probed.stderr or '').strip()[-300:]}")
-            sample = json.loads(probed.stdout)
-            original_process.verify_window_observation(
-                sample, process.GetProcessID(), display)
-        except (OSError, TimeoutError, ValueError, KeyError,
-                original_process.LaunchError) as exc:
-            failure = str(exc)
-    if failure is not None:
-        record["window_observation"] = ({**sample, "error": failure}
-                                        if isinstance(sample, dict)
-                                        else {"error": failure})
-        record["status"] = "incomplete"
-        record["detail"] = failure
-        return record, failure
-    if window_probe:
+        sample, entry_window_state, failure = _probe_window(display, process, deadline)
         record["window_observation"] = sample
+        if failure is not None:
+            record["status"] = "incomplete"
+            record["detail"] = failure
+            return record, failure
     entry_addresses = _addresses(process, frame, spec["memory"],
                                  ("entry", "both"), error)
     record["memory"] = {
@@ -208,6 +213,13 @@ def _capture(debugger, spec, process, target, thread, deadline, error, candidate
     record["stack_matched"] = (
         isinstance(entry_rsp, int) and isinstance(exit_rsp, int)
         and exit_rsp == entry_rsp + 8)
+    if window_probe and entry_window_state == "pre_window":
+        exit_sample, _exit_state, exit_failure = _probe_window(display, process, deadline)
+        record["window_observation_exit"] = exit_sample
+        if exit_failure is not None:
+            record["status"] = "incomplete"
+            record["detail"] = exit_failure
+            return record, exit_failure
     record["status"] = "captured"
     return record, None
 

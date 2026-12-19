@@ -342,19 +342,39 @@ def verify_display_observation(observed: object, display: dict) -> None:
             raise LaunchError("the window probe display continuity changed")
 
 
-def verify_window_observation(sample: object, pid: int, display: dict) -> None:
-    """Require one acquired window sample to satisfy placement and continuity."""
+def verify_window_observation(sample: object, pid: int, display: dict, *,
+                              allow_pre_window: bool = False) -> str:
+    """Require one acquired window sample to satisfy placement or pre-window isolation."""
     if not isinstance(sample, dict):
         raise LaunchError("the window observation is missing")
     if sample.get("pid") != pid:
         raise LaunchError("the window observation does not establish the acquired process")
-    if sample.get("ok") is not True:
-        raise LaunchError("the window placement checks did not all hold")
-    if sample.get("on_display") is not True:
-        raise LaunchError("the game window is not on the qualified display")
     if sample.get("frontmost_is_target") is not False:
         raise LaunchError("the game window is frontmost during acquisition")
     verify_display_observation(sample.get("display"), display)
+    if sample.get("ok") is True:
+        if sample.get("on_display") is not True:
+            raise LaunchError("the game window is not on the qualified display")
+        return "placed"
+    checks = sample.get("checks")
+    count = sample.get("window_count")
+    all_layers = sample.get("all_layer_window_count")
+    if (allow_pre_window and sample.get("ok") is False and isinstance(checks, dict)
+            and checks.get("display") is True and checks.get("foreground") is True
+            and type(count) is int and count == 0
+            and type(all_layers) is int and all_layers == 0
+            and sample.get("windows") == []
+            and sample.get("conflicting_windows") == []
+            and sample.get("game_window") is None):
+        return "pre_window"
+    failed = (",".join(sorted(key for key, value in checks.items() if value is not True))
+              if isinstance(checks, dict) else "")
+    detail = ", ".join(part for part in (
+        f"window_count={count}" if type(count) is int else "",
+        f"all_layer_window_count={all_layers}" if type(all_layers) is int else "",
+        f"failed={failed}" if failed else "") if part)
+    raise LaunchError(f"the window placement checks did not all hold ({detail})"
+                      if detail else "the window placement checks did not all hold")
 
 def _probe_placement(sample: dict, pid: int | None, placed: bool,
                      display: dict | None = None) -> bool:

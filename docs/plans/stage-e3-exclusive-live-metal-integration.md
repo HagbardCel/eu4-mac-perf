@@ -16,10 +16,10 @@ the consolidated T09 artifact `ab7cf76b` reached and retained `_GfxClear` in run
 executed live in run `dsh-metal-08_85t3f`, which accepted `_GfxClear`; the
 prior `ab7cf76b`/`jf2potu8` acceptance remains historical. The authoritative accepted/candidate
 identities are in
-[status.md](../status.md#final-e3b-identities); no merge or E.3c is authorized.
+[status.md](../status-history.md#final-e3b-identities); no merge or E.3c is authorized.
 Causal draw qualification, presentation and further rendering expansion remain
 open. See
-[status.md](../status.md#stage-e3b-first-engine-driven-boundary-checkpoint).
+[status.md](../status-history.md#stage-e3b-first-engine-driven-boundary-checkpoint).
 
 The immediate admitted experiment is the **first full clear of the undefined
 default back buffer**, retained as an integration checkpoint. Draw checkpoints,

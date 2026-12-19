@@ -62,12 +62,19 @@ The launcher refuses to start unless:
 - the composed profile enables the native goal, goal driver, sandbox,
   `agent-preset-registry` (defaulting to `standard`), `preset-standard` and EU4
   rows, disables scheduling, terminals, extra workspace roots, host-plane
-  `agent-instructions` and all other agent presets (`preset-ptc`,
-  `preset-minimal`, `preset-cordis` or custom presets), selects the confined
-  `workspace-write`/`never` permission preset, and configures
-  `preset-standard`'s `dsh-agent-instructions` to discover only
-  `AGENTS.migration.md` with project-local overlays disabled
-  (`localInstructionFileCandidates: []`);
+  `agent-instructions`, Agent Teams (`agent-team`, `tool-agent-team`,
+  `ui-agent-team`), Office skills/kit (`skill-office`, `office-kit`),
+  `tool-working-directory`, `harness-dev-context`, and all other agent presets
+  (`preset-ptc`, `preset-minimal`, `preset-cordis` or custom presets), disables
+  `web-runtime.surfaceContext`, caps `spill-policy.maxInlineTokens` at `3000`,
+  selects the confined `workspace-write`/`never` permission preset, and
+  configures `preset-standard` to load only `AGENTS.migration.md` with
+  project-local overlays disabled (`localInstructionFileCandidates: []`),
+  disable unused/blocked preset plugins (`tool-schedule`, `skill-filesystem`,
+  `tool-skill`, `planning`, `delegation`, `tool-ask-user`, `tool-web`,
+  `present`, `tool-office`, `tool-plugin-manager`), and bind a
+  `compaction-basic` `modelPolicies` threshold (`thresholdRatio: 0.14`,
+  `retainTokens: 32000`) for `opencode-go/deepseek-v4.1-flash`;
 - the read-only [static corpus](#scientific-tools) opens and its provenance
   matches the index and pinned executable;
 - the bound Python interpreter imports NumPy, and the qualifier's `PATH`,
@@ -141,7 +148,7 @@ by DSH. Open that URL, start a fresh session in the configured candidate
 workspace and submit once:
 
 ```text
-/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.migration.md within the authorized session envelope. Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
+/goal Drive the autonomous native Metal migration of authentic EU4 defined in AGENTS.migration.md within the authorized session envelope (deadline <UTC-deadline>). Resume from the current repository state. Continue autonomously until the envelope is exhausted, a genuine blocker prevents further meaningful authorized progress, or the mission is achieved.
 ```
 
 The operator sets the envelope; the agent chooses investigations and continues
@@ -661,8 +668,19 @@ same launch envelope as rendering capture (`--live-capture-lib` and a 15–120
 second limit) and does not change the original observer binding. A `gl` trace
 never inherits a rendering candidate binding. The operator approves the
 executable, observer, window probe and display libraries by digest. The window
-probe is built from the maintained `tools/window_probe.mm` and reports both
-active displays and the per-window placement and focus checks.
+probe is built from the maintained `tools/window_probe.mm` and reports active
+displays, per-window placement and focus checks, and `all_layer_window_count`
+(onscreen windows owned by the target PID across all WindowServer layers). For
+`eu4_trace` on pre-window initialization functions (such as
+`_GfxGetGraphicsSettings` or `_GfxInit` entry), zero-window isolation is
+admitted only when `window_count == 0`, `all_layer_window_count == 0`,
+`windows == []`, `conflicting_windows == []`, `game_window == null`,
+`checks.display == true`, `checks.foreground == true`,
+`frontmost_is_target == false`, display continuity holds, and both isolation
+dylibs match their approved UUIDs; whenever entry is pre-window, a mandatory
+exit-phase re-probe (`window_observation_exit`) must also satisfy either
+verified zero-window isolation or full single-window placement. Post-window
+traces and `eu4_capture` continue to require full single-window placement.
 `--live-timeout` bounds one launch to 15–120 seconds and the DSH session
 deadline can shorten it.
 
@@ -763,12 +781,12 @@ bounded deadline terminate rather than consuming rounds with no-progress
 reports; never mark the permanent migration mission complete. Ordinary
 scientific failures remain scientific findings and do not terminate the goal.
 
-The 15-second reserve applies to admission of new continuation rounds.
-Allow for the operation, cleanup and verification. In the December 19 session,
-traces took about 46–49 seconds and a capture about 19 seconds. A round
-starting with 43 seconds left still saved an edit. These examples inform
-judgment, without setting a minimum time for all work. Report unchanged
-results once and allow native settlement. Do not poll the clock.
+The 60-second reserve applies to admission of new continuation rounds.
+Allow for the operation, cleanup and verification. In the December 19 sessions,
+traces took about 43–49 seconds and a capture about 19 seconds. Active rounds
+are never interrupted by this reserve; it prevents spinning through no-op
+continuation rounds once insufficient time remains for safe verifiable work.
+Report unchanged results once and allow native settlement. Do not poll the clock.
 
 The launcher retains sanitized launch facts in the dedicated home's `state/`
 beside the unique stop marker: candidate, branch and starting SHA; validator
