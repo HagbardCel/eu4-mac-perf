@@ -16,6 +16,45 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Trace-driven tool recovery, Seatbelt git/provenance, `eu4_inspect` receipt fix, and context boundaries (2026-12-19)
+
+Post-mortem analysis of `session-920e9562` (terminated at minute 7.6 of 120 with
+`operational-error` on a candidate `NameError` in `validation/function_compare.py`)
+and `session-3fb2e8e0` exposed four concrete harness defects: non-privileged
+candidate-modified Python crashes terminating sessions as `operational-error`,
+`/usr/bin/git` (`xcrun` shim) failing with exit 72 under Seatbelt (also leaving
+`tools/candidate.py` provenance `head`/`worktree_dirty` null and adding ~1s per
+confined tool call), `eu4_inspect` rejecting all real `dsh-metal-*` captures
+whose `launch-receipt.json` exceeded 256 KiB (up to 703 KiB), and native `read`
+bypassing `spill-policy` (50 KiB default) alongside visible harness-development
+docs (`AGENTS.md`, `docs/budget.md`, `docs/assessment/`, `docs/plans/`).
+
+On 2026-12-19 the operator approved the scoped candidate-modified crash recovery
+rule, the protected `dsh/` and `tools/` boundaries, the initial +170 net LOC
+estimate (projected ~57,667 LOC), and additionally directed hiding
+harness-development docs (`AGENTS.md`, `docs/budget.md`, `docs/assessment/`,
+`docs/plans/`) from autonomous migration workspaces.
+
+| Responsibility | Added from `526eae85` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Agent (`dsh/plugin/session.js`, `tools.js`, `dsh/run.py`) | +133 | −28 | +105 |
+| Shared (`tools/evidence.py`) | +66 | −52 | +14 |
+| Acquisition (`tools/candidate.py`) | +5 | −2 | +3 |
+| Tests (`dsh/plugin/tests/`, `tests/test_{evidence,launcher,live,workload}.py`) | +108 | −8 | +100 |
+| **Total** | **+312** | **−90** | **+222** |
+
+The tracked census is **57,719 harness LOC**, **0 migration LOC** and
+**57,719 total**, with cumulative harness growth of **+3,329** from B0
+(`54,390`; temporary overlap 0). The **+52 LOC** actual-vs-initial-estimate
+variance (`57,719` vs `57,667`) comes from the operator-added harness-doc
+exclusion across `seed_candidate` sparse-checkout, Seatbelt read/write denials,
+and `session.js` guards (+36 LOC in `dsh/run.py` and `dsh/plugin/session.js`)
+plus traceback-frame attribution in `dsh/plugin/tools.js` (+16 LOC); Shared
+(+14), Acquisition (+3 vs +2) and Tests (+100 vs +101) matched estimates.
+Documentation updates (`AGENTS.migration.md` at 11,860 bytes, `docs/status.md`,
+four Phase-7 dossiers, `dsh/README.md`, and `docs/budget.md`) are outside the
+census. The operator approved the +52 LOC variance on 2026-12-19.
+
 ### Candidate-only migration access (2026-12-19)
 
 The operator approved the [candidate isolation scope](assessment/implementation/06-termination-and-traces.md#approval-scope-under-agentsmd-78)

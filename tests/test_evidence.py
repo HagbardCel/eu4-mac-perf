@@ -244,6 +244,26 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(result["workloads"]["entries"][0]["name"], "broken")
         self.assertIn("error", result["workloads"]["entries"][0])
 
+    def test_confined_inventory_hides_protected_collections_and_sorts_newest_first(self):
+        root = support.scratch(self, prefix="confined-evidence-")
+        shutil.copytree(support.FIXTURES / "tiny-gl", root / "workloads/demo/input")
+        (root / "original/functions/f").mkdir(parents=True)
+        for name, mtime in (("dsh-trace-aaaaaaaa", 1000.0), ("dsh-trace-zzzzzzzz", 2000.0),
+                            ("old-worktree", 3000.0)):
+            directory = root / "research" / name
+            directory.mkdir(parents=True)
+            os.utime(directory, (mtime, mtime))
+        binding = json.dumps([r"dsh-(trace|metal)-[a-z0-9_]{8}"])
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root),
+                                          "EU4_AGENT_EVIDENCE": binding}):
+            result = evidence.inventory()
+        self.assertEqual(result["collections"], {
+            "workloads": False, "import": False, "original": False,
+            "qualification": False, "research": True})
+        self.assertEqual(result["workloads"]["entries"], [])
+        self.assertEqual([entry["path"] for entry in result["research"]["entries"]],
+                         ["research/dsh-trace-zzzzzzzz", "research/dsh-trace-aaaaaaaa"])
+
 
 class CorpusLocationTests(unittest.TestCase):
     def test_default_corpus_resolves_primary_checkout_from_linked_worktree(self):
@@ -252,7 +272,7 @@ class CorpusLocationTests(unittest.TestCase):
         main.mkdir()
 
         def git(*arguments):
-            subprocess.run(["/usr/bin/git", "-C", str(main), *arguments],
+            subprocess.run([shutil.which("git") or "/usr/bin/git", "-C", str(main), *arguments],
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         git("init", "-q")

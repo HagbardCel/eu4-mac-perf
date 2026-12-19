@@ -41,7 +41,7 @@ Source-to-binary associations were unverified and several acquisitions used a
 dirty worktree. The current integrated frontier is recorded in
 [status](../../../status.md#migration-orientation).
 
-The candidate worktree replaces `_GfxDraw` (`0x15ea789`) in both live
+The earlier unmerged candidate (not present in this worktree) replaced `_GfxDraw` (`0x15ea789`) in both live
 libraries: `eu4_gl_live_draw` (`gl-live`, site `draw`) and
 `eu4_metal_live_draw` (`metal-live`, prepared association
 `e3b-consolidated-association`). The Metal replacement decodes the retained

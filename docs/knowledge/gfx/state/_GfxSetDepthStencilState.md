@@ -41,7 +41,7 @@ Source-to-binary associations were unverified and several acquisitions used a
 dirty worktree. The current integrated frontier is recorded in
 [status](../../../status.md#migration-orientation).
 
-The candidate worktree adds the G replacement `eu4_gl_live_set_depth_state`
+The earlier unmerged candidate (not present in this worktree) added the G replacement `eu4_gl_live_set_depth_state`
 (`gl-live`, site `set_depth_state`) and extends the M replacement
 `eu4_metal_live_set_depth_state` (`metal-live`, prepared association
 `e3b-consolidated-association`) to copy any readable `0x24`-byte converted

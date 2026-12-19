@@ -24,6 +24,7 @@ DIAGNOSTIC_TREE = "research"
 DISCOVERY_LIMIT = 40
 TRACE_METADATA_BYTES = 64 * 1024
 TRACE_OBSERVATION_BYTES = 256 * 1024
+RECEIPT_MAX_BYTES = 4 * 1024 * 1024
 
 
 class EvidenceError(RuntimeError):
@@ -293,10 +294,15 @@ def inspect_metal_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT
                     if rep_path.exists() or rep_path.is_symlink() else (None, None))
     if req_raw is None and rep_raw is None:
         raise EvidenceError("metal capture has no request or milestone report")
-    receipt = _optional_fields(
-        raw_dir / "launch-receipt.json", root_dir,
-        ("ok", "pid", "stopping_reason", "isolated", "loaded", "cleanup", "problems"),
-        max_bytes=TRACE_OBSERVATION_BYTES)
+    receipt_path, receipt = raw_dir / "launch-receipt.json", None
+    if receipt_path.exists() or receipt_path.is_symlink():
+        if admitted_output_file(receipt_path, root_dir).stat().st_size > RECEIPT_MAX_BYTES:
+            receipt = {"omitted": f"launch-receipt.json exceeds {RECEIPT_MAX_BYTES}-byte bound"}
+        else:
+            receipt = _optional_fields(
+                receipt_path, root_dir,
+                ("ok", "pid", "stopping_reason", "isolated", "loaded", "cleanup", "problems"),
+                max_bytes=RECEIPT_MAX_BYTES)
     admission = (_optional_fields(root_dir / "artifact-admission.json", root_dir,
                                   ("mode", "source", "library"))
                  if root_dir != raw_dir else None)
@@ -370,63 +376,71 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
     re-verified here.
     """
     evidence = root()
+    binding = os.environ.get("EU4_AGENT_EVIDENCE")
 
     workloads, functions, rendering, requests = [], [], [], []
-    for entry in sorted((evidence / "workloads").glob("*/input/workload.json")):
-        name = entry.parent.parent.name
-        record = {"name": name, "tier": None, "tier_source": None,
-                  "reference": False, "import_record": False}
-        import_path = evidence / "import" / f"{name}.json"
-        if import_path.is_file():
+    if not binding:
+        for entry in sorted((evidence / "workloads").glob("*/input/workload.json")):
+            name = entry.parent.parent.name
+            record = {"name": name, "tier": None, "tier_source": None,
+                      "reference": False, "import_record": False}
+            import_path = evidence / "import" / f"{name}.json"
+            if import_path.is_file():
+                try:
+                    imported = _read_json(import_path)
+                    record["import_record"] = True
+                    record["tier"] = imported.get("evidence_tier")
+                    record["tier_source"] = "import-record"
+                    record["reference"] = bool(imported.get("reference_members"))
+                except (OSError, ValueError):
+                    record["import_record"] = "invalid"
             try:
-                imported = _read_json(import_path)
-                record["import_record"] = True
-                record["tier"] = imported.get("evidence_tier")
-                record["tier_source"] = "import-record"
-                record["reference"] = bool(imported.get("reference_members"))
-            except (OSError, ValueError):
-                record["import_record"] = "invalid"
-        try:
-            record.update(_workload_summary(entry.parent))
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            record["error"] = str(error)
-        workloads.append(record)
-    for section, target in (("functions", functions), ("rendering", rendering)):
-        for manifest in sorted((evidence / "original" / section).glob(
-                "*/verification.json")):
-            item = {"name": manifest.parent.name,
-                    "manifest": str(manifest.relative_to(evidence))}
+                record.update(_workload_summary(entry.parent))
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                record["error"] = str(error)
+            workloads.append(record)
+        for section, target in (("functions", functions), ("rendering", rendering)):
+            for manifest in sorted((evidence / "original" / section).glob(
+                    "*/verification.json")):
+                item = {"name": manifest.parent.name,
+                        "manifest": str(manifest.relative_to(evidence))}
+                try:
+                    item.update(_verification(manifest))
+                except (OSError, ValueError) as error:
+                    item["error"] = str(error)
+                target.append(item)
+        for manifest in sorted((evidence / "qualification").glob(
+                "*/qualification.json"), key=lambda path: path.stat().st_mtime,
+                reverse=True):
             try:
-                item.update(_verification(manifest))
-            except (OSError, ValueError) as error:
-                item["error"] = str(error)
-            target.append(item)
-    for manifest in sorted((evidence / "qualification").glob(
-            "*/qualification.json"), key=lambda path: path.stat().st_mtime,
-            reverse=True):
-        try:
-            record = _read_json(manifest)
-            requests.append({
-                "path": str(manifest.relative_to(evidence)),
-                "verdict": record.get("verdict"),
-                "candidate_commit": record.get("candidate_commit"),
-                "validator_commit": record.get("validator_commit"),
-                "independent": record.get("independent"),
-                "focused": record.get("focused"),
-                "cases": len(record.get("cases", [])),
-                "mandatory": record.get("mandatory"),
-            })
-        except (OSError, ValueError, AttributeError):
-            continue
+                record = _read_json(manifest)
+                requests.append({
+                    "path": str(manifest.relative_to(evidence)),
+                    "verdict": record.get("verdict"),
+                    "candidate_commit": record.get("candidate_commit"),
+                    "validator_commit": record.get("validator_commit"),
+                    "independent": record.get("independent"),
+                    "focused": record.get("focused"),
+                    "cases": len(record.get("cases", [])),
+                    "mandatory": record.get("mandatory"),
+                })
+            except (OSError, ValueError, AttributeError):
+                continue
     research = evidence / DIAGNOSTIC_TREE
     if research.is_symlink():
         raise EvidenceError("the retained research root is a symlink")
     research_entries = sorted(research.iterdir()) if research.is_dir() else []
-    if binding := os.environ.get("EU4_AGENT_EVIDENCE"):
-        pattern, *collections = json.loads(binding)
-        roots = {name.split("/")[0] for name in collections}
+    if binding:
+        pattern, *allowed_collections = json.loads(binding)
+        roots = {name.split("/")[0] for name in allowed_collections}
         research_entries = [entry for entry in research_entries
                             if entry.name in roots or re.fullmatch(pattern, entry.name)]
+        def _mtime_key(entry: Path) -> tuple[float, str]:
+            try:
+                return (-entry.lstat().st_mtime, entry.name)
+            except OSError:
+                return (0.0, entry.name)
+        research_entries.sort(key=_mtime_key)
     diagnostics = [
         {"path": str(entry.relative_to(evidence)),
          "kind": ("symlink" if entry.is_symlink() else
@@ -444,7 +458,7 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
             if summary := _metal_capture_summary(directory):
                 item["metal_capture"] = summary
     collections = {
-        name: (evidence / name).is_dir()
+        name: (False if binding and name != DIAGNOSTIC_TREE else (evidence / name).is_dir())
         for name in ("workloads", "import", "original", "qualification",
                      DIAGNOSTIC_TREE)}
     return {

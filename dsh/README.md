@@ -42,7 +42,10 @@ new directory outside the operator and validator checkouts.
 python3.14 dsh/run.py seed <new-session-directory> --revision <full-commit-sha>
 ```
 
-The command creates `candidate.git` and its linked `workspace`. The latter
+The command creates `candidate.git` and its linked `workspace` (configured with
+Git sparse-checkout excluding harness-development documentation `AGENTS.md`,
+`docs/budget.md`, `docs/assessment/` and `docs/plans/` while preserving their
+untouched blobs in checkpoint trees). The latter
 is the `--workspace` argument. The shallow Git store starts at the selected
 SHA and retains subsequent DSH checkpoints. To recover completed work after
 settlement, fetch the candidate branch by local file URL into a new operator
@@ -84,6 +87,7 @@ The launcher refuses to start unless:
   `harness-dev-context`, and all other agent presets (`preset-ptc`,
   `preset-minimal`, `preset-cordis` or custom presets), disables
   `web-runtime.surfaceContext`, caps `spill-policy.maxInlineTokens` at `3000`,
+  caps `preset-standard.tool-fs` at `readLimit: 300` and `readMaxBytes: 16384`,
   selects the confined `workspace-write`/`never` permission preset, and
   configures `preset-standard` to load only `AGENTS.migration.md` with
   project-local overlays disabled (`localInstructionFileCandidates: []`),
@@ -381,10 +385,13 @@ operations.
 The bounded session guard admits only confined scientific and development
 tools, including `eu4_capture`, `eu4_trace` and `eu4_live_compare`; unconfined
 tools are refused. Native `read`/`grep`/`glob`/`read_image` paths are confined
-to the candidate workspace. Use the scientific tools for admitted diagnostic
+to the candidate workspace and refuse harness-development docs (`AGENTS.md`,
+`docs/budget.md`, `docs/assessment/`, `docs/plans/`). Use the scientific tools for admitted diagnostic
 evidence. The macOS runner used for shell jobs and candidate science admits
-read access to the candidate, its isolated Git store, the static corpus,
-selected diagnostic data and the required platform tools. Candidate
+read access to the candidate (excluding those harness-development docs), its isolated Git store, the static corpus,
+selected diagnostic data and the required platform tools (prepending the
+launcher-resolved compiler and `git` directories to `PATH` so `git` and
+candidate source provenance bypass the `/usr/bin` `xcrun` shim). Candidate
 subprocesses have workspace writes and no network access. All 11 `eu4_*`
 tools expose standard JSON Schema object
 parameter definitions (`type: "object"`, `properties`, `required`,
@@ -409,11 +416,17 @@ Exit status never establishes correctness.
 
 Operational failures terminate the bounded session immediately instead of
 waiting for repeated blocked goal rounds: a missing or unregistered EU4 tool, a
-tool process that cannot start, crashes or returns malformed output, an
-explicitly unavailable prerequisite (`status: "unavailable"` or
-`"identity_mismatch"`), or a dedicated live tool's operational failure or
-unsettled acquisition blocks the native goal with code `operational-error`.
-The blocked reason and the launch record retain the failed tool, request,
+tool process that cannot start, hits a Seatbelt/sandbox denial, overflows its
+response buffer, or returns malformed/empty output from a privileged tool or an
+unmodified harness module, an explicitly unavailable prerequisite
+(`status: "unavailable"`, `"identity_mismatch"` or `"timeout"`), or a dedicated
+live tool's operational failure or unsettled acquisition blocks the native goal
+with code `operational-error`. When a non-privileged candidate-worktree tool
+(`eu4_live_compare`, etc.) fails with an exception or malformed output traceable
+to a Python file modified in the candidate relative to its shallow anchor (with
+no Seatbelt, spawn, buffer-overflow or prerequisite failure), the plugin returns
+a recoverable `ToolError` so the agent can fix its candidate code and re-test
+instead of terminating the session. The blocked reason and the launch record retain the failed tool, request,
 concrete failure, latest durable checkpoint, unresolved operational state
 (including settings restoration), launch record path and session-trace
 location. Valid scientific results — mismatches, divergences, unsupported
@@ -534,12 +547,15 @@ indexed retrieval.
 retained `native-trace` acquisition (`acquisition.json` digest, `eu4_trace`-ready
 request selectors, lifecycle, optional Metal report summary and bounded paged
 invocations), a retained `metal-capture` (`dsh-metal-*` or `dsh-metal-*/metal-live`,
-including receipt, report header with `ops_executed`/`caller_rva`/`init_witness`,
+including receipt header up to 4 MiB or `omitted` if larger, report header with
+`ops_executed`/`caller_rva`/`init_witness`,
 and paged `events`), or a `prepared-association` (`association.json` and paged
 confined `program.json` summaries) from declared metadata without reading
 workload or shader payload bodies;
 other directories return a correctable exit-2 request refusal. With no input it
-enumerates admitted evidence; the research listing is paginated from directory
+enumerates admitted evidence; under autonomous confinement (`EU4_AGENT_EVIDENCE`)
+it suppresses inaccessible protected collections and orders `research` entries
+newest-first. The research listing is paginated from directory
 metadata first, then
 selected native-trace entries include a concise `function_observation` summary
 and Metal captures include a concise `metal_capture` summary (`status`,
@@ -893,7 +909,8 @@ persistence failure (`persistence-failed`) and preventing later expiry or goal
 edits from replacing it; terminal failure also
 disarms continuation through the stop path. The positive
 allowlist admits candidate `renderer/`, `tools/`, `validation/`, `dsh/`,
-`tests/`, ordinary documentation under `docs/` and `README.md`, plus
+`tests/`, ordinary documentation under `docs/` (excluding harness-development
+`docs/budget.md`, `docs/assessment/` and `docs/plans/`) and `README.md`, plus
 `CMakeLists.txt`, `requirements.txt` and `.gitignore`. In the dedicated EU4
 profile, `preset-standard` configures DSH's instruction loader to discover only
 `AGENTS.migration.md` with project-local overlays disabled

@@ -399,11 +399,12 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         candidate_workspace = scratch / "candidate"
         candidate_workspace.mkdir()
         (candidate_workspace / ".gitignore").write_text(".build/\n")
+        git_bin = shutil.which("git") or "/usr/bin/git"
         for args in (["init", "-q"], ["-c", "user.name=T", "-c", "user.email=t@t",
                      "add", ".gitignore"], ["-c", "user.name=T", "-c", "user.email=t@t",
                      "commit", "-qm", "start"]):
-            subprocess.run(["/usr/bin/git", "-C", str(candidate_workspace), *args], check=True)
-        head = subprocess.check_output(["/usr/bin/git", "-C", str(candidate_workspace),
+            subprocess.run([git_bin, "-C", str(candidate_workspace), *args], check=True)
+        head = subprocess.check_output([git_bin, "-C", str(candidate_workspace),
                                         "rev-parse", "HEAD"]).decode().strip()
         exe, gl = scratch / "eu4", scratch / "libeu4-gl-capture.dylib"
         exe.write_bytes(b"exe")

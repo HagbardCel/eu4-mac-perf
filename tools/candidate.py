@@ -11,6 +11,7 @@ prepared shader association handling stay with their existing owners.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -60,11 +61,13 @@ def retained_root(prefix: str, workspace: Path | str) -> Path:
 
 
 def _git_observation(workspace: str, *arguments: str) -> str | None:
+    git_bin = shutil.which("git") or "/usr/bin/git"
+    path_env = os.environ.get("PATH") or "/usr/bin:/bin"
     try:
         completed = bounded_run.run(
-            ["/usr/bin/git", "-C", workspace, *GIT_OPTIONS, *arguments],
+            [git_bin, "-C", workspace, *GIT_OPTIONS, *arguments],
             timeout=10, handle_sigterm=False,
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": str(Path.home())})
+            env={"PATH": path_env, "LC_ALL": "C", "HOME": str(Path.home())})
     except (OSError, TimeoutError):
         return None
     return completed.stdout.strip() if completed.returncode == 0 else None

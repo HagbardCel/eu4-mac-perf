@@ -60,7 +60,7 @@ Source-to-binary associations were unverified and several acquisitions used a
 dirty worktree. The current integrated frontier is recorded in
 [status](../../../status.md#migration-orientation).
 
-The candidate worktree replaces this function in both live libraries:
+The earlier unmerged candidate (not present in this worktree) replaced this function in both live libraries:
 `eu4_gl_live_set_shader` (`gl-live`, site `shader`) and
 `eu4_metal_live_set_shader` (`metal-live`, prepared association
 `e3b-consolidated-association`). The Metal settings walk now reports

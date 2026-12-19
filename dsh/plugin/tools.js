@@ -94,7 +94,7 @@ function classifyStatic(definition, value) {
         Array.isArray(prerequisite.problems) ? prerequisite.problems.map(String).join('; ') : ''}`,
     null, value)
   if (!contracts[definition.name]?.(value))
-    return operationalResult(`${definition.name} returned an unrecognized result`)
+    return { ...operationalResult(`${definition.name} returned an unrecognized result`), candidateOutput: true }
   if (value.status === 'invalid') return { kind: 'request', message: value.detail ?? 'invalid request' }
   return value.request_error === true ? { kind: 'request' } : { kind: 'ok' }
 }
@@ -144,7 +144,7 @@ function source(value, name, config, kind = 'file') {
   const relativePath = value.slice(prefix.length)
   const base = resolve(config.evidenceRoot, 'research')
   const refused = () => new ToolError(
-    `${name} must name an admitted diagnostic reference under evidence:<path>`)
+    `${name} must name an admitted diagnostic reference under evidence:<path> (relative to research/, e.g. evidence:dsh-trace-<id>; omit leading 'research/')`)
   if (!relativePath || isAbsolute(relativePath) ||
       relativePath.split(/[\\/]/).some(part => part === '..')) throw refused()
   const path = resolve(base, relativePath)
@@ -548,6 +548,29 @@ export function mountTools(ctx, config) {
   ctx.logger.info(`Mounted ${DEFINITIONS.length} EU4 scientific tools with ${config.python}`)
 }
 
+const SANDBOX_FAILURE = /eu4-seatbelt:|sandbox-exec:/
+
+function candidateOutputError(message, stderr) {
+  const error = new ToolError(message, true)
+  error.candidateOutput = !SANDBOX_FAILURE.test(stderr)
+  error.stderr = stderr
+  return error
+}
+
+function tracebackPaths(stderr, workspace) {
+  if (!stderr) return []
+  const roots = new Set([workspace])
+  try { roots.add(realpathSync(workspace)) } catch {}
+  const found = []
+  for (const match of stderr.matchAll(/File "([^"]+)"/g)) {
+    const file = match[1]
+    for (const root of roots) {
+      if (inside(root, file)) found.push(relative(root, file).replaceAll('\\', '/'))
+    }
+  }
+  return found
+}
+
 function decodeWorker(definition, worker, outcome) {
   const stdout = worker.collected.stdout.readFrom(0)
   const stderr = worker.collected.stderr.readFrom(0).text
@@ -561,15 +584,15 @@ function decodeWorker(definition, worker, outcome) {
     throw new ToolError(`${definition.name} refused the request (exit 2): ${diagnostic}`)
   }
   if (!stdout.text.trim())
-    throw new ToolError(`${definition.name} produced no result (exit ${outcome.exitCode}): ${stderr.trim()}`, true)
+    throw candidateOutputError(`${definition.name} produced no result (exit ${outcome.exitCode}): ${stderr.trim()}`, stderr)
   let value
   try { value = JSON.parse(stdout.text) } catch {
-    throw new ToolError(`${definition.name} produced malformed JSON (exit ${outcome.exitCode}): ${stderr.trim()}`, true)
+    throw candidateOutputError(`${definition.name} produced malformed JSON (exit ${outcome.exitCode}): ${stderr.trim()}`, stderr)
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value))
-    throw new ToolError(`${definition.name} returned a non-object JSON result`, true)
+    throw candidateOutputError(`${definition.name} returned a non-object JSON result`, stderr)
   if (outcome.exitCode !== 0 && outcome.exitCode !== 1)
-    throw new ToolError(`${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`, true)
+    throw candidateOutputError(`${definition.name} exited with unexpected status ${outcome.exitCode}: ${stderr.trim()}`, stderr)
   return value
 }
 
@@ -635,6 +658,21 @@ async function invoke(ctx, config, definition, args, exec) {
   if (signal.aborted && !terminated) throw signal.reason ?? new Error('aborted')
   const classification = classify(definition, result)
   if (classification.kind === 'operational') {
+    const candidateOutput = !definition.privileged
+      && (result.failure?.candidateOutput === true || classification.candidateOutput === true)
+    if (candidateOutput) {
+      let modified
+      try { modified = await session.modifiedPaths?.() } catch { modified = null }
+      if (modified?.size) {
+        const modulePath = `${moduleName.replaceAll('.', '/')}.py`
+        const hit = modified.has(modulePath)
+          || tracebackPaths(result.failure?.stderr ?? '', config.roots.candidate).some(file => modified.has(file))
+        if (hit) {
+          throw new ToolError(
+            `candidate code error in ${definition.name}: ${classification.failure} — fix the candidate Python code and run unittest before retrying`)
+        }
+      }
+    }
     if (!terminated) fail(classification.failure, classification.settlement, classification)
     throw new ToolError(`operational failure in ${definition.name}: ${classification.failure}`, true)
   }

@@ -37,6 +37,8 @@ RUNNER_ARGS = ["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid",
 # Seatbelt's regex engine needs explicit repetitions for the mkdtemp suffix.
 ACQUISITION = r"dsh-(trace|metal|gl|capture)-" + "[a-z0-9_]" * 8
 DIAGNOSTICS = ("e3b-consolidated-association", "g2/menu-frame/input")
+HARNESS_DOC_FILES = ("AGENTS.md", "docs/budget.md")
+HARNESS_DOC_TREES = ("docs/assessment", "docs/plans")
 MIGRATION_INSTRUCTIONS, MAX_INSTRUCTION_BYTES, PRESET = "AGENTS.migration.md", 65536, "standard"
 REQUIRED = ("eu4", "goal", "goal-round-driver", "tools", "sandbox", "sandbox-policy",
             "agent-preset-registry", "preset-standard")
@@ -73,6 +75,13 @@ COMPACTION_BASIC_BLOCK = (
 TOOL_RESULT_PRUNER_BLOCK = (
     "            name: '@deepseek-ai/dsh-compaction-tool-result-pruner'\n"
     "            disabled: true\n")
+TOOL_FS_READ_LIMIT, TOOL_FS_READ_MAX_BYTES = 300, 16384
+PRESET_TOOL_FS_BLOCK = (
+    "        name: '@deepseek-ai/dsh-tool-fs'\n"
+    "        config:\n"
+    "          applyPatch: false\n"
+    f"          readLimit: {TOOL_FS_READ_LIMIT}\n"
+    f"          readMaxBytes: {TOOL_FS_READ_MAX_BYTES}\n")
 MAX_INLINE_TOKENS = 3000
 SOURCE_POLICY = ("harness-development source budget applies cumulatively to harness work "
                  "from the agreed role-separation baseline; autonomous migration source "
@@ -110,10 +119,15 @@ def seed_candidate(destination: Path, revision: str) -> None:
         raise SystemExit("run: --revision must be a full commit SHA")
     destination.mkdir(mode=0o700, parents=False, exist_ok=False)
     store = destination / "candidate.git"
+    workspace = destination / "workspace"
     git(destination, "init", "--bare", "--initial-branch=candidate", str(store))
     git(store, "fetch", "--no-tags", "--depth=1", "--",
         ROOT.as_uri(), f"{revision}:refs/heads/candidate")
-    git(store, "worktree", "add", str(destination / "workspace"), "candidate")
+    git(store, "worktree", "add", "--no-checkout", str(workspace), "candidate")
+    git(workspace, "sparse-checkout", "init", "--no-cone")
+    exclusions = [*(f"!/{p}" for p in HARNESS_DOC_FILES), *(f"!/{p}/" for p in HARNESS_DOC_TREES)]
+    git(workspace, "sparse-checkout", "set", "--no-cone", "/*", *exclusions)
+    git(workspace, "checkout", "candidate")
 
 
 def isolated_repository(paths: dict, branch: str, head: str) -> str:
@@ -170,22 +184,27 @@ def sandbox_profile(paths: dict, trusted: dict) -> str:
         f'({"subpath" if path.is_dir() else "literal"} {json.dumps(str(path), ensure_ascii=False)})'
         for path in dict.fromkeys(reads))
     acquisitions = f"^{re.escape(str(research_root))}/{ACQUISITION}(/|$)"
+    hidden_forms = " ".join((
+        *(f'(literal {json.dumps(str(workspace / path), ensure_ascii=False)})' for path in HARNESS_DOC_FILES),
+        *(f'(subpath {json.dumps(str(workspace / path), ensure_ascii=False)})' for path in HARNESS_DOC_TREES),
+    ))
     return "\n".join((
         "(version 3)", "(allow default)", "(deny file-read*)", '(import "dyld-support.sb")',
         "(allow file-read-metadata)",
         f"(allow file-read* file-map-executable {read_forms})",
         f"(allow file-read* (literal {json.dumps(str(research_root))}) (regex {json.dumps(acquisitions)}))",
+        f"(deny file-read* {hidden_forms})",
         "(deny file-write*)", f"(allow file-write* (subpath {json.dumps(str(workspace))}) (literal \"/dev/null\"))",
-        f"(deny file-write* (literal {json.dumps(str(workspace / '.git'))}))",
+        f"(deny file-write* (literal {json.dumps(str(workspace / '.git'))}) {hidden_forms})",
         "(deny network*)",
     ))
 
 
 def compiler_environment() -> dict:
-    clang, clangxx = (run_once(["/usr/bin/xcrun", "--find", name]).strip()
-                      for name in ("clang", "clang++"))
+    clang, clangxx, real_git = (run_once(["/usr/bin/xcrun", "--find", name]).strip()
+                                for name in ("clang", "clang++", "git"))
     sdk = run_once(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"]).strip()
-    return {"CC": clang, "CXX": clangxx, "OBJCXX": clangxx, "SDKROOT": sdk}
+    return {"CC": clang, "CXX": clangxx, "OBJCXX": clangxx, "SDKROOT": sdk, "GIT": real_git}
 
 
 def sandbox_worker(workspace: str, profile: str, compiler_env: str, arguments: list[str]) -> None:
@@ -199,7 +218,9 @@ def sandbox_worker(workspace: str, profile: str, compiler_env: str, arguments: l
     safe.update(HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1")
     compilers = json.loads(compiler_env)
     if compilers:
-        safe.update(compilers, PATH=f"{Path(compilers['CC']).parent}:{safe.get('PATH', '/bin:/usr/bin')}")
+        real_git = compilers.pop("GIT", None)
+        bins = list(dict.fromkeys(str(Path(p).parent) for p in (compilers.get("CC"), real_git) if p))
+        safe.update(compilers, PATH=":".join([*bins, safe.get("PATH", "/bin:/usr/bin")]))
     safe["EU4_AGENT_EVIDENCE"] = json.dumps([ACQUISITION, *DIAGNOSTICS])
     try:
         os.execve(SANDBOX, [SANDBOX, "-p", profile, *arguments[len(expected):]], safe)
@@ -416,6 +437,11 @@ def standard_preset_patch(default_config: str) -> str:
                     or re.search(r"(?m)^        disabled: (?!false\s*$)", block)):
                 raise SystemExit("run: default standard preset has an unexpected agent-instructions row")
             block = PRESET_INSTRUCTIONS_BLOCK
+        elif pid == "tool-fs":
+            if ("        name: '@deepseek-ai/dsh-tool-fs'\n" not in block
+                    or re.search(r"(?m)^        disabled: (?!false\s*$)", block)):
+                raise SystemExit("run: default standard preset has an unexpected tool-fs row")
+            block = PRESET_TOOL_FS_BLOCK
         elif pid in PRESET_DISABLED:
             block = (re.sub(r"(?m)^        disabled:.*$", "        disabled: true", block)
                      if re.search(r"(?m)^        disabled:", block)
@@ -435,7 +461,7 @@ def standard_preset_patch(default_config: str) -> str:
         parts.append(f"      - id: {pid}\n{block}")
     if seen.count("agent-instructions") != 1:
         raise SystemExit("run: default standard preset has an unexpected agent-instructions row")
-    missing = [name for name in (*PRESET_DISABLED, "compaction") if name not in seen]
+    missing = [name for name in (*PRESET_DISABLED, "compaction", "tool-fs") if name not in seen]
     if missing:
         raise SystemExit(f"run: default standard preset is missing expected plugins: {', '.join(missing)}")
     return "".join(parts).rstrip("\n") + "\n"
@@ -502,6 +528,8 @@ def compose(paths: dict, environment: dict) -> None:
     for name in PRESET_DISABLED:
         if not re.search(r"(?m)^        disabled: true\s*$", preset_map.get(name, "")):
             raise SystemExit(f"run: preset-standard.{name} must be disabled in the composed profile")
+    if preset_map.get("tool-fs", "").rstrip("\n") + "\n" != PRESET_TOOL_FS_BLOCK:
+        raise SystemExit("run: preset-standard.tool-fs must cap readLimit and readMaxBytes")
     comp = PRESET_COMPACTION_BASIC.findall(preset_map.get("compaction", ""))
     if len(comp) != 1 or comp[0].rstrip("\n") + "\n" != COMPACTION_BASIC_BLOCK:
         raise SystemExit("run: preset-standard.compaction must configure bounded compaction-basic policy")
@@ -583,13 +611,19 @@ def main(argv: list[str] | None = None) -> int:
     workspace = str(paths["candidate"])
     runner = [python, "-I", "-B", str(Path(__file__).resolve()), "--sandbox-worker",
               workspace, sandbox_profile(paths, trusted), json.dumps(compiler_environment())]
-    probe = ("import pathlib,sys\n"
+    probe = ("import pathlib,subprocess,sys\n"
              "assert pathlib.Path('AGENTS.migration.md').read_bytes()\n"
+             "assert len(subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip())==40\n"
              "try: pathlib.Path(sys.argv[1]).read_bytes()\n"
              "except PermissionError: pass\n"
-             "else: sys.exit('operator checkout was readable')")
+             "else: sys.exit('operator checkout was readable')\n"
+             "for hidden in sys.argv[2:]:\n"
+             "  try: pathlib.Path(hidden).read_bytes()\n"
+             "  except (FileNotFoundError,PermissionError): pass\n"
+             "  else: sys.exit(f'harness doc was readable: {hidden}')")
     run_once([*runner, *RUNNER_ARGS, "--tmpfs", "/tmp", "--bind", workspace, workspace,
-              "--", python, "-I", "-B", "-c", probe, str(Path(__file__).resolve())],
+              "--", python, "-I", "-B", "-c", probe, str(Path(__file__).resolve()),
+              *(str(paths["candidate"] / p) for p in HARNESS_DOC_FILES)],
              cwd=paths["candidate"], timeout=30)
     deadline = time.time() + args.minutes * 60
     stop = paths["home"] / "state" / f"stopped-{uuid.uuid4().hex}"
@@ -653,6 +687,7 @@ def main(argv: list[str] | None = None) -> int:
         "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]), "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C"},
         "native": {"workspace": str(paths["candidate"]), "branch": identity["branch"],
                    "gitDir": paths["git_dir"], "head": identity["head"],
+                   "anchor": identity.get("anchor", identity["head"]),
                    "deadline": str(deadline), "stopPath": str(stop)},
     }
     environment = {**ENV, "PATH": trusted["path"], "DSH_HOME": str(paths["home"]),

@@ -18,6 +18,13 @@ const SHA = /^[0-9a-f]{40}$/
 const ADMITTED_TREES = ['renderer/', 'tools/', 'validation/', 'dsh/', 'tests/', 'docs/']
 const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt', '.gitignore',
   'README.md'])
+const HARNESS_DOC_FILES = new Set(['agents.md', 'docs/budget.md'])
+const HARNESS_DOC_TREES = ['docs/assessment/', 'docs/plans/']
+const harnessDoc = path => {
+  const norm = String(path ?? '').replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '').toLowerCase()
+  return HARNESS_DOC_FILES.has(norm)
+    || HARNESS_DOC_TREES.some(prefix => norm === prefix.slice(0, -1) || norm.startsWith(prefix))
+}
 const INSTRUCTION_FILES = new Set(['agents.md', 'agents.migration.md', 'claude.md',
   'agents.local.md', 'claude.local.md'])
 const REQUIRED_PRESET = 'standard'
@@ -145,19 +152,24 @@ async function status(workspace, extra = {}) {
 
 function admitted(path) {
   if (!path || path.startsWith('/') || path.split('/').includes('..')) return false
+  if (harnessDoc(path)) return false
   const parts = path.split('/')
   if (instructionFile(parts.at(-1))) return false
   if (parts.some(part => GENERATED_DIRECTORIES.has(part))) return false
   return ADMITTED_FILES.has(path) || ADMITTED_TREES.some(item => path.startsWith(item))
 }
 
-function protectedWrite(exec) {
+function protectedWrite(exec, workspace) {
   const { file_path, input } = exec.arguments ?? {}
   const targets = exec.name === 'apply_patch' && typeof input === 'string'
     ? [...input.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)].map(m => m[1])
     : ['write', 'edit'].includes(exec.name) && typeof file_path === 'string' ? [file_path] : []
-  return targets.some(target => target.trim().split(/[\\/]/)
-    .some(part => part.toLowerCase() === '.git' || instructionFile(part)))
+  return targets.some(target => {
+    const trimmed = target.trim()
+    if (trimmed.split(/[\\/]/).some(part => part.toLowerCase() === '.git' || instructionFile(part))) return true
+    const resolved = resolve(workspace, trimmed)
+    return inside(workspace, resolved) && harnessDoc(relative(workspace, resolved))
+  })
 }
 
 export function inside(root, path) {
@@ -169,22 +181,27 @@ function realRoot(path) {
   try { return realpathSync(path) } catch { return resolve(path) }
 }
 
-function outsideReadScope(exec, workspace) {
+function readScopeViolation(exec, workspace) {
   const key = exec.name === 'read' || exec.name === 'read_image' ? 'file_path'
     : exec.name === 'grep' || exec.name === 'glob' ? 'path' : null
   const raw = key && exec.arguments?.[key]
-  if (typeof raw !== 'string' || !raw) return false
-  if (raw.startsWith('~') || raw.includes('\0')) return true
+  if (typeof raw !== 'string' || !raw) return undefined
+  if (raw.startsWith('~') || raw.includes('\0')) return 'outside'
   let resolved
   try {
     resolved = realpathSync(isAbsolute(raw) ? raw : `${workspace}${sep}${raw}`)
   } catch (error) {
-    if (error?.code !== 'ENOENT' || raw.split(/[\\/]/).includes('..')) return true
+    if (error?.code !== 'ENOENT' || raw.split(/[\\/]/).includes('..')) return 'outside'
     let ancestor = resolve(workspace, raw)
     while (ancestor !== dirname(ancestor) && !lstatSync(ancestor, { throwIfNoEntry: false })) ancestor = dirname(ancestor)
-    try { resolved = realpathSync(ancestor) } catch { return true }
+    try { resolved = realpathSync(ancestor) } catch { return 'outside' }
   }
-  return !inside(realRoot(workspace), resolved)
+  const root = realRoot(workspace)
+  if (!inside(root, resolved)) return 'outside'
+  const candidatePath = resolve(workspace, raw)
+  if ((inside(workspace, candidatePath) && harnessDoc(relative(workspace, candidatePath)))
+      || harnessDoc(relative(root, resolved))) return 'harness-doc'
+  return undefined
 }
 
 export function confined(policy, workspace) {
@@ -213,6 +230,7 @@ export function createSession(ctx, config, scientific = []) {
   }
   let owner, claimant, admittedTurn, pending, writing, flushBarrier = Promise.resolve(), stopped = false, shutdown, round
   let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false, operational
+  const anchor = SHA.test(String(config.anchor ?? '')) ? config.anchor : head
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
     ? new Error('the EU4 session requires a bound initial commit and deadline') : undefined
   let persistenceFailure
@@ -428,6 +446,15 @@ export function createSession(ctx, config, scientific = []) {
     return lastSettled
   }
 
+  async function modifiedPaths() {
+    const paths = new Set((await status(workspace)).map(entry => entry.path.replace(/\/$/, '')))
+    if (lastSettled !== anchor) {
+      const committed = await git(workspace, ['diff', '--name-only', '-z', anchor, lastSettled])
+      for (const entry of committed.split('\0')) if (entry) paths.add(entry)
+    }
+    return paths
+  }
+
   ctx.effect(() => {
     const timer = setTimeout(() => {
       void (async () => {
@@ -542,10 +569,14 @@ export function createSession(ctx, config, scientific = []) {
         || (args.sandbox_permissions && args.sandbox_permissions !== 'workspace-write')) {
       return 'use confined foreground tools or a background bash job for offline diagnostics'
     }
-    if (protectedWrite(exec)) {
-      return 'Git metadata and auto-loaded instructions are protected. Put policy proposals in ordinary documentation.'
+    if (protectedWrite(exec, workspace)) {
+      return 'Git metadata, auto-loaded instructions and harness-development docs are protected. Put policy proposals in ordinary documentation.'
     }
-    if (outsideReadScope(exec, workspace)) {
+    const readIssue = readScopeViolation(exec, workspace)
+    if (readIssue === 'harness-doc') {
+      return 'harness-development documentation (AGENTS.md, docs/budget.md, docs/assessment/, docs/plans/) is outside the autonomous migration scope'
+    }
+    if (readIssue === 'outside') {
       return 'read and search paths must stay inside the candidate workspace (use eu4_inspect for evidence)'
     }
     return undefined
@@ -563,6 +594,7 @@ export function createSession(ctx, config, scientific = []) {
       return AbortSignal.any(signals)
     },
     qualificationTarget,
+    modifiedPaths,
     trackLive,
   }
 

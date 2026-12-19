@@ -69,7 +69,7 @@ function toolHarness(t, options = {}) {
           signal: options.signal ?? null }),
         collected: { stdout: { readFrom: () => ({ text: option(options.stdout) ??
             JSON.stringify(defaultStdout(spec)), lossy: !!options.lossy }) },
-          stderr: { readFrom: () => ({ text: options.stderr ?? '', lossy: false }) } },
+          stderr: { readFrom: () => ({ text: option(options.stderr) ?? '', lossy: false }) } },
         waitForExit: () => Promise.resolve(true) }
     } },
   }
@@ -92,6 +92,7 @@ function toolHarness(t, options = {}) {
     signal: () => options.sessionSignal ?? new AbortController().signal,
     failOperational: (agent, details) => { operational.push(details); return true },
     qualificationTarget: options.qualificationTarget ?? (async () => SETTLED),
+    ...(options.modifiedPaths ? { modifiedPaths: async () => new Set(options.modifiedPaths) } : {}),
     trackLive: options.trackLive ?? (() => {}) }
   mountTools(ctx, { python: PYTHON,
     roots: { candidate: workspace, integration: INFRA, validator: VALIDATOR },
@@ -582,6 +583,33 @@ test('scientific results survive disagreement but not malformed execution', { ti
   const refused = toolHarness(t, { stdout: '', stderr: 'capture refused', exitCode: 2 })
   await assert.rejects(refused.execute('eu4_compare', COMPARE), /refused the request/)
   assert.equal(refused.operational.length, 0)
+
+  const liveArgs = { reference: 'evidence:workload', candidate: 'evidence:workload', out: '.build/out' }
+  for (const [options, pattern, blocked] of [
+    [{ stdout: '', stderr: 'NameError: handle', exitCode: 1, modifiedPaths: ['validation/function_compare.py'] },
+      /candidate code error/, 0],
+    [{ stdout: '{', stderr: 'debug print', exitCode: 0, modifiedPaths: ['validation/function_compare.py'] },
+      /candidate code error/, 0],
+    [{ stdout: '', stderr: 'NameError: handle', exitCode: 1, modifiedPaths: [] }, /operational failure/, 1],
+    [{ stdout: '', stderr: 'eu4-seatbelt: denied', exitCode: 1, modifiedPaths: ['validation/function_compare.py'] },
+      /operational failure/, 1],
+    [{ stdout: JSON.stringify({ status: 'unavailable', detail: 'corpus unavailable' }), exitCode: 1,
+      modifiedPaths: ['validation/function_compare.py'] }, /operational failure/, 1],
+  ]) {
+    const harness = toolHarness(t, options)
+    await assert.rejects(harness.execute('eu4_live_compare', liveArgs), pattern)
+    assert.equal(harness.operational.length, blocked)
+  }
+  let helperWorkspace
+  const helperHarness = toolHarness(t, { stdout: '', exitCode: 1, modifiedPaths: ['tools/helper.py'],
+    stderr: () => `Traceback (most recent call last):\n  File "${path.join(helperWorkspace, 'tools/helper.py')}", line 9\nNameError: x` })
+  helperWorkspace = helperHarness.workspace
+  await assert.rejects(helperHarness.execute('eu4_live_compare', liveArgs), /candidate code error/)
+  assert.equal(helperHarness.operational.length, 0)
+  const privCrash = toolHarness(t, { stdout: '', stderr: 'Traceback', exitCode: 1,
+    modifiedPaths: ['validation/qualify.py'] })
+  await assert.rejects(privCrash.execute('eu4_qualify', {}), /operational failure/)
+  assert.equal(privCrash.operational.length, 1)
 })
 
 function git(cwd, ...args) {
@@ -765,7 +793,21 @@ test('the owner guard checks registration order, availability and job tools', as
   }
   assert.match(check('write', { file_path: '.git' }), /metadata/)
   assert.match(check('apply_patch', { input: '*** Begin Patch\n*** Delete File: .git\n*** End Patch' }), /metadata/)
+  for (const doc of ['AGENTS.md', 'docs/budget.md', 'docs/assessment/README.md', 'docs/plans/stage.md']) {
+    assert.match(check('read', { file_path: doc }), /harness-development documentation/)
+    assert.match(check('grep', { pattern: 'x', path: doc }), /harness-development documentation/)
+    assert.match(check('write', { file_path: doc }), /harness-development docs/)
+  }
   fs.unlinkSync(path.join(h.workspace, 'escape-link'))
+  assert.equal(check('read', { file_path: 'docs/status.md' }), undefined)
+  write(h.workspace, 'validation/function_compare.py', '# modified\n')
+  assert.ok((await h.api.modifiedPaths()).has('validation/function_compare.py'))
+  flow.end(1); h.finishWriters(); await flushSession(h, flow.agent)
+  assert.ok((await h.api.modifiedPaths()).has('validation/function_compare.py'))
+  assert.equal((await flow.admit(2)).kind, 'enter')
+  write(h.workspace, 'docs/budget.md', '# blocked\n')
+  await assert.rejects(checkpoint(h.config, 'bad', git(h.workspace, 'rev-parse', 'HEAD')), /outside the admitted scope/)
+  fs.unlinkSync(path.join(h.workspace, 'docs/budget.md'))
   const other = agentFor(h.workspace, () => {}, 'other')
   assert.match(guard({ agent: other, name: 'eu4_research', arguments: {} }), /closed admission/)
   assert.equal(h.blocked().length, 0)

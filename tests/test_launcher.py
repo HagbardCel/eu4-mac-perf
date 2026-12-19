@@ -32,11 +32,15 @@ class LauncherPathTests(unittest.TestCase):
             (directory / "sentinel").write_text("present")
         (workspace / ".git").write_text("metadata")
         (workspace / "alias").symlink_to(archive / "sentinel")
+        for hidden in ("AGENTS.md", "docs/budget.md", "docs/assessment/a.md", "docs/plans/p.md"):
+            target = workspace / hidden
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("harness-only")
         args = dict(candidate=workspace, git_common=objects, evidence=evidence,
                     validator=archive, home=root / "home")
         profile = LAUNCHER.sandbox_profile(args, {"research_corpus": corpus})
         runner = [sys.executable, "-I", "-B", str(LAUNCHER.ROOT / "dsh/run.py"),
-                  "--sandbox-worker", str(workspace), profile, "{}"]
+                  "--sandbox-worker", str(workspace), profile, json.dumps(LAUNCHER.compiler_environment())]
         installed = Path(shutil.which("dsh")).resolve().parents[1] / "node_modules/@deepseek-ai"
         provider = """
 import { pathToFileURL } from 'node:url';
@@ -56,9 +60,11 @@ process.stdout.write(JSON.stringify(argv.slice(0, -1)));
         allowed = [objects / "sentinel", corpus / "sentinel",
                    evidence / "research/dsh-trace-abcdefgh/sentinel"]
         denied = [archive / "sentinel", workspace / "alias",
-                  evidence / "research/old-worktree/sentinel"]
+                  evidence / "research/old-worktree/sentinel",
+                  workspace / "AGENTS.md", workspace / "docs/budget.md",
+                  workspace / "docs/assessment/a.md", workspace / "docs/plans/p.md"]
         probe = """
-import pathlib, sys
+import pathlib, shutil, subprocess, sys
 for p in sys.argv[1:4]:
     assert pathlib.Path(p).read_text() == "present"
 for p in sys.argv[4:]:
@@ -68,6 +74,9 @@ for p in sys.argv[4:]:
         pass
     else:
         raise AssertionError(p)
+git_bin = shutil.which("git")
+assert git_bin and git_bin != "/usr/bin/git", git_bin
+assert subprocess.check_output(["git", "--version"], text=True).startswith("git version ")
 """
         child = [sys.executable, "-I", "-c", probe, *map(str, allowed + denied)]
         result = subprocess.run([*wrapped, *child], cwd=workspace, capture_output=True, text=True)
@@ -304,12 +313,20 @@ for p in sys.argv[4:]:
             commit(directory, "init", "README.md")
         (repo / "AGENTS.md").write_text("# Dev instructions\n", encoding="utf-8")
         (repo / "AGENTS.migration.md").write_text("# Migration brief\n", encoding="utf-8")
-        commit(repo, "brief", "AGENTS.md", "AGENTS.migration.md")
+        for rel in ("docs/budget.md", "docs/assessment/a.md", "docs/plans/p.md", "docs/status.md"):
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / rel).write_text(f"# {rel}\n", encoding="utf-8")
+        commit(repo, "brief", "AGENTS.md", "AGENTS.migration.md",
+               "docs/budget.md", "docs/assessment/a.md", "docs/plans/p.md", "docs/status.md")
         revision = LAUNCHER.git(repo, "rev-parse", "HEAD").strip()
         with mock.patch.object(LAUNCHER, "ROOT", repo):
             LAUNCHER.seed_candidate(candidate, revision)
         common = candidate / "candidate.git"
         candidate = candidate / "workspace"
+        for hidden in ("AGENTS.md", "docs/budget.md", "docs/assessment", "docs/plans"):
+            self.assertFalse((candidate / hidden).exists(), hidden)
+        self.assertTrue((candidate / "docs/status.md").is_file())
+        self.assertEqual(LAUNCHER.git(candidate, "status", "--porcelain").strip(), "")
         paths = {"candidate": candidate, "validator": validator,
                  "git_common": common,
                  "git_dir": LAUNCHER.git(candidate, "rev-parse", "--absolute-git-dir").strip()}
@@ -421,6 +438,10 @@ for p in sys.argv[4:]:
                 "      - id: tool-todo\n" + dict(LAUNCHER.PRESET_PLUGINS.findall(composed_preset))["tool-todo"],
                 "      - id: tool-todo\n        name: '@deepseek-ai/dsh-tool-todo'\n        disabled: false\n"),
              "preset-standard.tool-todo must be disabled"),
+            ("raise-read-limit", composed_preset.replace("readLimit: 300", "readLimit: 2000"),
+             "preset-standard.tool-fs must cap readLimit and readMaxBytes"),
+            ("raise-read-bytes", composed_preset.replace("readMaxBytes: 16384", "readMaxBytes: 51200"),
+             "preset-standard.tool-fs must cap readLimit and readMaxBytes"),
         ):
             with self.subTest(tamper=label):
                 (home / "cordis.patch.yml").write_text(home_patch, encoding="utf-8")
