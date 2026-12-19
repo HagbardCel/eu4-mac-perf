@@ -264,6 +264,7 @@ class CorpusLocationTests(unittest.TestCase):
         git("worktree", "add", "-q", "-b", "linked", str(worktree))
         (main / "static-research").mkdir()
         with mock.patch.object(evidence, "REPO_ROOT", worktree), \
+                mock.patch("tools.process.run", side_effect=AssertionError("unexpected subprocess")), \
                 mock.patch.dict(os.environ, {}):
             os.environ.pop("EU4_RESEARCH_CORPUS", None)
             self.assertEqual(evidence.research_corpus(),

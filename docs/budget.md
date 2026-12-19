@@ -62,7 +62,11 @@ qualification/research; temporary overlap 0). The cumulative harness change from
 updates (`AGENTS.migration.md` at 11,654 bytes, new
 `docs/knowledge/renderer/live-seams.md`, `dsh/README.md`, and `docs/budget.md`)
 are outside the maintained source census. On 2026-12-19 the operator approved
-the +210 LOC actual-vs-estimate variance (`57,241` vs `57,031`).
+the +210 LOC actual-vs-estimate variance (`57,241` vs `57,031`). A follow-up
+fix resolving `_primary_checkout()` directly from Git worktree metadata without
+spawning `tools.process.run` (`tools/evidence.py` +11/−13, `tests/test_evidence.py`
++1/−0, net −1 LOC) brings the tracked census to H = C = **57,240 LOC** (M = 0;
+cumulative vs `bd719b90`: **+2,850 LOC**).
 
 ### `eu4_inspect` trace support, tool JSON Schemas, and DSH visibility controls (2026-12-19)
 

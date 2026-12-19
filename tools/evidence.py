@@ -14,8 +14,6 @@ import os
 import sys
 from pathlib import Path
 
-from tools import process
-
 DEFAULT_ROOT = Path.home() / "eu4-science"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROTECTED_TREES = ("workloads", "import", "original")
@@ -39,20 +37,20 @@ def root() -> Path:
 def _primary_checkout() -> Path:
     """Root of the primary checkout, shared by all branches and worktrees."""
     root = REPO_ROOT
-    if not (root / ".git").is_file():
+    marker = root / ".git"
+    if not marker.is_file():
         return root
     try:
-        completed = process.run(
-            ["/usr/bin/git", "-C", str(root), "worktree", "list", "--porcelain"],
-            timeout=5)
-    except (OSError, TimeoutError):
+        line = marker.read_text(encoding="utf-8").splitlines()[0].strip()
+        if not line.startswith("gitdir:"):
+            return root
+        raw_dir = Path(line.removeprefix("gitdir:").strip())
+        gitdir = raw_dir if raw_dir.is_absolute() else (root / raw_dir)
+        common_raw = Path((gitdir / "commondir").read_text(encoding="utf-8").strip())
+        common = (common_raw if common_raw.is_absolute() else (gitdir / common_raw)).resolve()
+    except (OSError, UnicodeError, IndexError):
         return root
-    lines = completed.stdout.splitlines() if completed.returncode == 0 else []
-    if lines and lines[0].startswith("worktree "):
-        primary = Path(lines[0].removeprefix("worktree ")).expanduser()
-        if primary.is_dir():
-            return primary.resolve()
-    return root
+    return common.parent if common.name == ".git" and common.parent.is_dir() else root
 
 
 def research_corpus() -> Path:
