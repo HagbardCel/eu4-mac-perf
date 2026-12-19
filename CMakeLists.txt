@@ -92,6 +92,10 @@ set(EU4_LIVE_SOURCES
   renderer/engine/gfx_init_metal.cpp
   renderer/engine/gfx_state.cpp
   renderer/engine/gfx_clear.cpp
+  renderer/engine/gfx_draw.cpp
+  renderer/engine/gfx_set_depth_state.cpp
+  renderer/engine/gfx_set_shader.cpp
+  renderer/engine/gfx_set_textures.cpp
   renderer/engine/gfx_set_vertex_buffers.cpp
   renderer/metal/backend.mm
   renderer/workload.mm)
@@ -133,12 +137,16 @@ add_library(eu4-gl-live SHARED
   renderer/live/eu4_gl_live.cpp
   renderer/live/live_patch.cpp
   renderer/engine/gfx_state.cpp
+  renderer/engine/gfx_set_depth_state.cpp
+  renderer/engine/gfx_set_shader.cpp
+  renderer/engine/gfx_set_textures.cpp
   renderer/engine/gfx_set_vertex_buffers.cpp)
 set_target_properties(eu4-gl-live PROPERTIES OSX_ARCHITECTURES x86_64)
 target_include_directories(eu4-gl-live PRIVATE renderer tools)
-target_compile_options(eu4-gl-live PRIVATE -Wall)
+target_compile_options(eu4-gl-live PRIVATE -Wall -Wno-deprecated-declarations)
 target_link_options(eu4-gl-live PRIVATE
   -Wl,-map,${CMAKE_CURRENT_BINARY_DIR}/eu4-gl-live.map)
+target_link_libraries(eu4-gl-live PRIVATE "-framework OpenGL")
 
 foreach(target eu4-metal-live eu4-live-host)
   target_include_directories(${target} PRIVATE renderer tools)

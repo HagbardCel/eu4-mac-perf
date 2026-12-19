@@ -2,67 +2,52 @@
 
 ## Migration orientation
 
-- **Integrated renderer in this worktree** (`redevelopment`, checked at `66824714`).
-  Exclusive Metal capture `dsh-metal-jd4nko98` continued through the retained
-  primitive setter ([`docs/knowledge/gfx/buffers/_GfxSetPrimitiveType.md`](knowledge/gfx/buffers/_GfxSetPrimitiveType.md))
-  to the shader guard at `0x15ebbb0` ([`docs/knowledge/gfx/shaders/_GfxSetShader.md`](knowledge/gfx/shaders/_GfxSetShader.md)).
-  `renderer/live/eu4_gl_live.cpp` and `validation/function_compare.py` (`LIVE_CONTRACTS`)
-  currently cover depth-stencil creation, blend-state creation and vertex binding
-  ([`docs/knowledge/gfx/buffers/_GfxSetVertexBuffers.md`](knowledge/gfx/buffers/_GfxSetVertexBuffers.md)).
-  Continuation through the primitive setter adds no new equivalence claim.
-- **Archived notes from earlier unmerged sessions (`5ef6735d` — NOT in this worktree).**
-  None of the `5ef6735d` code exists in this isolated snapshot and there are no
-  hidden branches or patches. Its recovered ABI/design notes and diagnostic
-  observations are summarized in dossiers for
-  [shader selection](knowledge/gfx/shaders/_GfxSetShader.md#phase-7-candidate-evidence-2026-12-19),
-  [texture binding](knowledge/gfx/textures/_GfxSetTextures.md#phase-7-candidate-evidence-2026-12-19),
-  [loading draw submission](knowledge/gfx/draw/_GfxDraw.md#phase-7-candidate-evidence-2026-12-19)
-  and the [present CPU contract](knowledge/gfx/init/_GfxPresent.md#phase-7-candidate-evidence-2026-12-19)
-  (plus the resolved [anisotropy producer note](knowledge/gfx/init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19),
-  depth-stencil open Metal comparison, and experimental Sprite links stopping at
-  [another shader interface](knowledge/gfx/shaders/_GfxLinkShader.md#phase-7-experimental-sprite-links)).
-  Implement each capability cleanly in this worktree following O→G→M, reusing
-  only retained authentic original (`gl`) traces under `evidence:dsh-trace-*`
-  when selectors match. Presented-frame equality remains open.
-- **Research starting point.** Start with the single active frontier dossier,
-  then [`docs/knowledge/renderer/live-seams.md`](knowledge/renderer/live-seams.md)
-  (before touching Metal/backend files) and indexed original code. The
-  [historical coverage audit](knowledge/historical_coverage.md#recovery-for-the-autonomous-candidate-2026-12-19)
-  records reuse and outstanding evidence without requiring archive access.
+- **Integrated renderer on `redevelopment` (`phase7-180b` `25ba590b` integrated).**
+  Exclusive Metal runs from `_GfxInit` through texture upload, 7 prepared shaders,
+  `_GfxClear` (`ops_executed: 1`), `_GfxSetShader`, `_GfxSetTextures`, `_GfxDraw`
+  (`ops_executed: 2`, `CEU3Graphics::ShowBasicLoadText` on the 1728×1117 default
+  back buffer), `_GfxSetDepthStencilState`, and `_GfxPresent`
+  (`drawable_blit_submitted` to `CAMetalLayer`, `gl_trap_count: 0`,
+  `prohibited_gl_count: 0`), stopping at `_GfxLinkShader` invocation 8
+  (`0x15eb884`, caller `0x1511f76`, `"no prepared program matches the reached
+  interface"`, capture `dsh-metal-ucj9m6m3`).
+- **Replaced & O/G/M CPU-compared capabilities (`renderer/live/eu4_{gl,metal}_live.*`,
+  `validation/function_compare.py` `LIVE_CONTRACTS`):**
+  - Depth-stencil create, blend-state create, vertex buffers, retained primitive type.
+  - [Shader selection](knowledge/gfx/shaders/_GfxSetShader.md) (O/G/M `exact`; open entry `input_differences`: `master+0xa8` `[4, 1]`).
+  - [Texture binding](knowledge/gfx/textures/_GfxSetTextures.md) (O/G/M `exact`; open entry `input_differences`: `master+0xa8`/`sampler+0x14` `[4, 1]`).
+  - [Loading draw submission](knowledge/gfx/draw/_GfxDraw.md) (inv 1 O/G/M `exact`; CPU/ABI only).
+  - [Depth-stencil state setter](knowledge/gfx/state/_GfxSetDepthStencilState.md) (inv 3↔1 O/G/M `exact`).
+  - [Presentation](knowledge/gfx/init/_GfxPresent.md) (inv 1 O/G/M `exact`; CPU/ABI + drawable blit).
+  - [Shader linking](knowledge/gfx/shaders/_GfxLinkShader.md) (inv 1 O/G/M `exact` under admitted Metal activity semantics; inv 8 O/G `exact`).
+- **Active open frontiers (in priority order):**
+  1. **First-frame rendered/presented pixel equality:** `checkpoint-clear.bgra`
+     captures only post-clear black (`0x000000ff`) before `_GfxDraw`; post-draw /
+     presented 1728×1117 pixel readback and authentic O/M comparison remain open.
+  2. **Anisotropy input parity (`[4, 1]`):** `_GfxGetGraphicsSettings` Metal walk
+     still writes `0` at output `+0x14` (clamping `master+0xa8` and `sampler+0x14`
+     to `1`); see [anisotropy producer note](knowledge/gfx/init/_GfxGetGraphicsSettings.md#anisotropy-across-initialization-and-texture-binding-2026-12-19).
+  3. **Dynamic GLSL→MSL at `_GfxLinkShader` inv 8+ (`0x1511f76`):** requires
+     x86-64 static `glslang`+`SPIRV-Cross` linkage (standing approval under
+     `AGENTS.md §8`; never hardcode per-shader MSL variants by SHA-256).
+- **Research starting point.** Start with the active frontier dossier, then
+  [`docs/knowledge/renderer/live-seams.md`](knowledge/renderer/live-seams.md)
+  before paging large renderer files, plus indexed original code (`eu4_research`).
+  Historical reuse audit: [`docs/knowledge/historical_coverage.md`](knowledge/historical_coverage.md#recovery-for-the-autonomous-candidate-2026-12-19).
 - **Known host caveats:** Under Rosetta on this host, `.build/x86_64/eu4-live-host`
-  has a known pre-existing intermittent CoreAnimation `SIGSEGV`
+  has an intermittent CoreAnimation `SIGSEGV`
   ([`docs/status-history.md`](status-history.md#pre-existing-native-flake),
-  reproduced on unmodified `8749848a` in 14/30 runs with no repository frames
-  while `arm64` passes). If `.build/arm64/eu4-live-host` passes cleanly and
-  `.build/x86_64/eu4-live-host` exits signal 11, rerun once before assuming a
-  regression; never weaken tests or spend >2 minutes debugging an arm64-clean
-  x86-64 host signal 11.
-- Match the current checkout and observed artifacts before reuse. Earlier
-  unmerged candidate builds had dirty or unverified source associations. Work
-  from this worktree's files and dossiers following authentic O→G→M execution
-  under [`AGENTS.migration.md`](../AGENTS.migration.md).
+  14/30 on unmodified `8749848a`, `arm64` clean). If `arm64` passes and `x86_64`
+  exits signal 11, rerun once before assuming a regression.
+- **Note on prior dirty acquisitions:** Candidate traces from `phase7-180b`
+  (`dsh-trace-*`, `dsh-metal-ucj9m6m3`) were acquired during development rounds
+  (unverified source-to-binary associations); reacquire proportionately after
+  consequential edits.
 
 ## Phase 7 activation (2026-12-17)
 
-Continuous autonomous migration is the normal development environment. Every
-authorized session pursues the same permanent scientific objective defined in
-[`AGENTS.migration.md`](../AGENTS.migration.md) within its own bounded envelope; the
-autonomous agent determines the scientific scope dynamically from the actual
-repository, knowledge and evidence. Session expiry is an operational
-interruption, not completion of the mission.
-
-- **Integrated starting revision:** `a4e9a59c` (PR #370 and PR #371 integrated
-  on `redevelopment`).
-- **Source accounting:** autonomous migration growth is informational only (no
-  numerical ceiling, zero-net gate or per-round census).
-- [Current orientation](#migration-orientation) supersedes historical starting points.
-- **Operational acceptance:** the deferred Phase 4–6 native launch, productive
-  continuation, checkpointing, termination, history recovery and D6
-  requirements are evaluated externally from normal autonomous work. They are
-  not an additional objective for the autonomous agent.
-
-## History
-
-Archived phase logs, corrective harness passes, and historical acceptance
-receipts live in [status-history.md](status-history.md). Do not read the
-archive during routine migration unless a specific historical receipt is needed.
+Continuous autonomous migration is the normal development environment under
+[`AGENTS.migration.md`](../AGENTS.migration.md). Autonomous migration source
+growth is informational only; operational acceptance is evaluated externally.
+Archived phase logs and receipts live in [status-history.md](status-history.md)
+(skip during routine migration).

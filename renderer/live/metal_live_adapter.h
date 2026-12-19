@@ -28,6 +28,10 @@ extern "C" {
 typedef struct Eu4LiveMetalAdapter Eu4LiveMetalAdapter;
 typedef struct Eu4MetalResources Eu4MetalResources;
 
+#ifdef __cplusplus
+namespace eu4::re::gfx { struct GfxRetainedUniforms; }
+#endif
+
 typedef struct {
     const char *checkpoint_out_dir;  /* retained clear diagnostics directory */
 } Eu4LiveMetalConfig;
@@ -80,6 +84,11 @@ Eu4Status eu4_live_metal_default_target(Eu4LiveMetalAdapter *adapter,
                                         uint32_t *out_target_index,
                                         char *reason, size_t reason_size);
 
+/* Copy the defined default colour texture into the current drawable and
+ * present it through the retained layer. */
+Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
+                                size_t reason_size);
+
 /* Reserve-before-publish ordinary buffer/texture identity. */
 Eu4Status eu4_live_metal_create_buffer(Eu4LiveMetalAdapter *adapter,
                                        const void *engine_ptr, Eu4Bytes payload,
@@ -95,6 +104,22 @@ Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
                                         const Eu4Texture *texture,
                                         bool projected, uint32_t *out_index,
                                         char *reason, size_t reason_size);
+
+/* One bounded registry for engine texture bindings on Metal texture units.
+ * The table retains the admitted texture identity and immutable sampler
+ * header reference; draw-time translation/application stays a later seam. */
+#define EU4_LIVE_MAX_TEXTURE_UNITS 32u
+typedef struct {
+    bool bound;
+    uint32_t texture_index;
+    const void *sampler_header;
+} Eu4LiveMetalTextureBinding;
+void eu4_live_metal_set_texture_binding(Eu4LiveMetalAdapter *adapter,
+                                        uint32_t unit, uint32_t texture_index,
+                                        const void *sampler_header);
+bool eu4_live_metal_get_texture_binding(const Eu4LiveMetalAdapter *adapter,
+                                        uint32_t unit,
+                                        Eu4LiveMetalTextureBinding *out);
 
 /* One bounded registry for engine shader headers. A slot is reserved before
  * the engine header is allocated, published once the header exists, and then
@@ -134,10 +159,21 @@ Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
                                      const Eu4MetalProgram *program,
                                      uint32_t *program_index, char *reason,
                                      size_t reason_size);
+Eu4Status eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
+                                        const void *header,
+                                        uint32_t *program_index,
+                                        const Eu4MetalProgram **program,
+                                        char *reason, size_t reason_size);
 Eu4Status eu4_live_metal_match_prepared(
     const Eu4LiveMetalAdapter *adapter, const void *header,
     const char *engine_attributes_sha256, const Eu4MetalProgram **program,
     char *reason, size_t reason_size);
+#endif
+
+#ifdef __cplusplus
+/* Adapter-owned retained ordinary-uniform bytes shared across draws. */
+eu4::re::gfx::GfxRetainedUniforms *eu4_live_metal_retained_uniforms(
+    Eu4LiveMetalAdapter *adapter);
 #endif
 
 /* Execute one canonical operation on the adapter's current command buffer. */

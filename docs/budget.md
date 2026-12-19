@@ -16,6 +16,21 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Integration of autonomous migration candidate `phase7-180b` (`25ba590b`, 2026-12-19)
+
+Integrated the 9 reviewed checkpoints from `session-0a9b29b3` (`review/phase7-180b`, `55769bfb`..`25ba590b`) covering `_GfxSetShader`, `_GfxSetTextures`, `_GfxDraw` (inv 1), `_GfxSetDepthStencilState` (inv 3↔1), `_GfxPresent` (inv 1), and `_GfxLinkShader` (inv 1 O/G/M, inv 8 O/G). Under the role-separated policy, this change is 100% autonomous migration (**ΔH = 0**, **ΔM = +3,302**; informational only).
+
+| Migration responsibility | Added from `dc94cb84` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Engine (`renderer/engine/gfx_{draw,init_metal,set_depth_state,set_shader,set_textures}.*`) | +572 | −36 | +536 |
+| Live (`renderer/live/eu4_{gl,metal}_live.*`, `metal_live_adapter.*`) | +1,273 | −29 | +1,244 |
+| Live contracts & host (`validation/function_compare.py`, `validation/live_host.mm`) | +719 | −4 | +715 |
+| Build (`CMakeLists.txt`) | +9 | −1 | +8 |
+| Tests (`tests/direct_workload.mm`, `tests/test_trace.py`) | +804 | −5 | +799 |
+| **Total Migration (ΔM)** | **+3,377** | **−75** | **+3,302** |
+
+The tracked census is **57,872 harness LOC** (H_t unchanged; ΔH = 0), **3,302 migration LOC** (M_t, informational), and **61,174 total LOC** (C_t).
+
 ### Qualification classification, spill-file reads, Seatbelt TMPDIR isolation, and Rosetta trace return capture (2026-12-19)
 
 Post-mortem analysis of `session-0a9b29b3` (`phase7-180b`, 9 checkpoints `55769bf`..`25ba590`, terminated at minute 96.7 of 120 with `operational-error` in `eu4_qualify`) exposed four harness/tooling defects: `dsh/plugin/tools.js` terminating the session as `operational-error` on candidate-side `eu4_qualify` `invalid_provenance` (`renderer/engine/gfx_draw.hpp` in pinned `TRUSTED_ABI`), `dsh/run.py` setting Seatbelt `TMPDIR=.build` so `tools/candidate.py` rejected 79/88 `tests.test_trace` producer/verifier tests as temporary storage, `dsh/plugin/session.js` blocking `read`/`grep` on DSH's own active-session `dsh-spill-*` files (14 spills), and `tools/trace/function_trace.py`'s bare `thread.StepOut()` stopping at `entry+1` under Rosetta during `count > 1` traces of tail-jump functions (`_GfxLinkShader`).

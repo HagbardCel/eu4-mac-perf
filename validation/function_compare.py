@@ -679,6 +679,94 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
     }
 
 
+SET_SHADER_FUNCTION = "_GfxSetShader"
+SET_SHADER_MASTER_SIZE = 0x110
+SET_SHADER_HEADER_SIZE = 0x78
+SET_SHADER_CURRENT_OFFSET = 0x70
+# Region-relative fields the shader setter may change: the current-shader
+# pointer and the two dirty bytes. The rest must be preserved.
+SET_SHADER_CHANGED = ((0x00, 8), (0xB8, 1), (0x100, 1))
+SHADER_COMPARE = ("entry_pointer_role", "exit_pointer_role", "new_shader_nonzero",
+                  "dirty_128_entry", "dirty_170_entry",
+                  "dirty_128_exit", "dirty_170_exit")
+
+
+def _shader_pointer_role(pointer: int, entry_pointer: int, new_pointer: int,
+                         *, at_entry: bool) -> str:
+    if pointer == 0:
+        return "null"
+    if pointer == new_pointer:
+        return "new"
+    if not at_entry and pointer == entry_pointer:
+        return "entry"
+    return "other"
+
+
+def native_set_shader(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxSetShader` observation.
+
+    The contract observes the original CPU transition: the current-shader
+    pointer at `master + 0x70`, the two dirty bytes at `+0x128` / `+0x170`,
+    input preservation and the absence of unexpected master changes. GL calls
+    are not captured by this observation and remain a separate continuation
+    boundary.
+    """
+    image_base, return_address, entry, _final = _admitted_invocation(observation)
+    for name in ("rdi", "rsi"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    (handle_address, handle), (handle_exit_address, handle_exit) = (
+        _native_region(observation, "entry", "handle", 8),
+        _native_region(observation, "exit", "handle", 8))
+    (master_address, master_entry), (master_exit_address, master_exit) = (
+        _native_region(observation, "entry", "master", SET_SHADER_MASTER_SIZE),
+        _native_region(observation, "exit", "master", SET_SHADER_MASTER_SIZE))
+    (header_address, header_entry), (header_exit_address, header_exit) = (
+        _native_region(observation, "entry", "shader_header", SET_SHADER_HEADER_SIZE),
+        _native_region(observation, "exit", "shader_header", SET_SHADER_HEADER_SIZE))
+    if handle_address != entry["rdi"] or _setter_u64(handle, 0) != handle_address:
+        raise ObservationError("the handle is not the RDI master self-pointer")
+    if master_address != handle_address + SET_SHADER_CURRENT_OFFSET or \
+            master_exit_address != master_address:
+        raise ObservationError("the master region identity is not the handle's current-shader slot")
+    if header_address != entry["rsi"] or header_exit_address != header_address:
+        raise ObservationError("the shader header identity is not the RSI argument")
+    allowed = {offset for start, size in SET_SHADER_CHANGED
+               for offset in range(start, start + size)}
+    unexpected = [offset for offset, (before, after)
+                  in enumerate(zip(master_entry, master_exit))
+                  if before != after and offset not in allowed]
+    entry_pointer = _setter_u64(master_entry, 0x00)
+    new_pointer = entry["rsi"]
+    exit_pointer = _setter_u64(master_exit, 0x00)
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "new_shader_nonzero": new_pointer != 0,
+        "entry_pointer_role": _shader_pointer_role(
+            entry_pointer, entry_pointer, new_pointer, at_entry=True),
+        "exit_pointer_role": _shader_pointer_role(
+            exit_pointer, entry_pointer, new_pointer, at_entry=False),
+        "header_stages": (_setter_u32(header_entry, 0x04),
+                          _setter_u32(header_entry, 0x08)),
+        "header_attribute_count": _setter_u32(header_entry, 0x18),
+        "dirty_128_entry": master_entry[0xB8],
+        "dirty_170_entry": master_entry[0x100],
+        "dirty_128_exit": master_exit[0xB8],
+        "dirty_170_exit": master_exit[0x100],
+        "master_preserved": not unexpected,
+        "shader_header_preserved": header_entry == header_exit,
+        "inputs_preserved": (handle == handle_exit and
+                             handle_exit_address == handle_address and
+                             header_entry == header_exit and
+                             header_exit_address == header_address),
+        "unexpected_changes": unexpected,
+    }
+
+
 def _admitted_provenance(normalized: dict, mode: str | None) -> bool:
     if mode == "gl":
         return (normalized["tier"] == "authentic-original"
@@ -809,6 +897,287 @@ def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
     return _disposition(findings, "exact" if not findings else "divergent", ())
 
 
+SET_TEXTURES_FUNCTION = "_GfxSetTextures"
+SET_TEXTURES_MASTER_START = 0x98
+SET_TEXTURES_MASTER_SIZE = 0xF0
+SET_TEXTURES_TEXTURE_HEADER_SIZE = 0x44
+SET_TEXTURES_SAMPLER_HEADER_SIZE = 0x2C
+TEXTURES_COMPARE = ("count", "flags", "base_unit", "texture_array_nonzero",
+                    "sampler_array_nonzero", "fallback_texture_nonzero",
+                    "texture_name_nonzero", "sampler_signature_nonzero",
+                    "texture_signature_initial_mismatch",
+                    "texture_signature_changed",
+                    "texture_signature_matches_sampler")
+
+
+def native_set_textures(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxSetTextures` observation.
+
+    The contract observes the original pointer walks, resolved single-texture
+    arguments, preserved handle/master/arrays/sampler, and the texture cache
+    signature becoming the sampler signature. Backend GL calls are outside this
+    trace's memory observation and remain a separate continuation boundary.
+    """
+    image_base, return_address, entry, _final = _admitted_invocation(observation)
+    for name in ("rdi", "rsi", "rdx", "rcx", "r8", "r9"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    (handle_address, handle), (handle_exit_address, handle_exit) = (
+        _native_region(observation, "entry", "handle", 8),
+        _native_region(observation, "exit", "handle", 8))
+    (master_address, master_entry), (master_exit_address, master_exit) = (
+        _native_region(observation, "entry", "master", SET_TEXTURES_MASTER_SIZE),
+        _native_region(observation, "exit", "master", SET_TEXTURES_MASTER_SIZE))
+    (textures_address, textures), (textures_exit_address, textures_exit) = (
+        _native_region(observation, "entry", "textures", 16),
+        _native_region(observation, "exit", "textures", 16))
+    (samplers_address, samplers), (samplers_exit_address, samplers_exit) = (
+        _native_region(observation, "entry", "samplers", 16),
+        _native_region(observation, "exit", "samplers", 16))
+    (texture_address, texture_entry), (texture_exit_address, texture_exit) = (
+        _native_region(observation, "entry", "texture_header",
+                       SET_TEXTURES_TEXTURE_HEADER_SIZE),
+        _native_region(observation, "exit", "texture_header",
+                       SET_TEXTURES_TEXTURE_HEADER_SIZE))
+    (sampler_address, sampler_entry), (sampler_exit_address, sampler_exit) = (
+        _native_region(observation, "entry", "sampler_header",
+                       SET_TEXTURES_SAMPLER_HEADER_SIZE),
+        _native_region(observation, "exit", "sampler_header",
+                       SET_TEXTURES_SAMPLER_HEADER_SIZE))
+    if handle_address != entry["rdi"] or _setter_u64(handle, 0) != handle_address:
+        raise ObservationError("the handle is not the RDI master self-pointer")
+    if master_address != handle_address + SET_TEXTURES_MASTER_START or \
+            master_exit_address != master_address:
+        raise ObservationError(
+            "the master region identity is not the handle's fallback slot")
+    if textures_address != entry["rdx"] or textures_exit_address != textures_address:
+        raise ObservationError("the texture array identity is not the RDX argument")
+    if samplers_address != entry["r9"] or samplers_exit_address != samplers_address:
+        raise ObservationError("the sampler array identity is not the R9 argument")
+    texture_pointer = _setter_u64(textures, 0)
+    sampler_pointer = _setter_u64(samplers, 0)
+    if texture_pointer == 0 or texture_address != texture_pointer or \
+            texture_exit_address != texture_address:
+        raise ObservationError(
+            "the texture header identity is not the first texture element")
+    if sampler_pointer == 0 or sampler_address != sampler_pointer or \
+            sampler_exit_address != sampler_address:
+        raise ObservationError(
+            "the sampler header identity is not the first sampler element")
+    unexpected = [offset for offset, (before, after)
+                  in enumerate(zip(master_entry, master_exit))
+                  if before != after]
+    fallback = _setter_u64(master_entry, 0)
+    texture_signature_entry = _setter_u32(texture_entry, 0x00)
+    texture_signature_exit = _setter_u32(texture_exit, 0x00)
+    sampler_signature = _setter_u32(sampler_entry, 0x00)
+    handle_preserved = (handle == handle_exit and
+                        handle_exit_address == handle_address)
+    arrays_preserved = (textures == textures_exit and
+                        textures_exit_address == textures_address and
+                        samplers == samplers_exit and
+                        samplers_exit_address == samplers_address)
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "count": entry["rsi"] & 0xFFFFFFFF,
+        "flags": entry["rcx"] & 0xFFFFFFFF,
+        "base_unit": entry["r8"] & 0xFFFFFFFF,
+        "texture_array_nonzero": entry["rdx"] != 0,
+        "sampler_array_nonzero": entry["r9"] != 0,
+        "fallback_texture_nonzero": fallback != 0,
+        "texture_name_nonzero": _setter_u32(texture_entry, 0x04) != 0,
+        "sampler_signature_nonzero": sampler_signature != 0,
+        "master_anisotropy_entry": _setter_u32(master_entry, 0x10),
+        "master_anisotropy_exit": _setter_u32(master_exit, 0x10),
+        "texture_signature_entry": texture_signature_entry,
+        "texture_signature_exit": texture_signature_exit,
+        "texture_signature_initial_mismatch":
+            texture_signature_entry != sampler_signature,
+        "texture_signature_changed":
+            texture_signature_exit != texture_signature_entry,
+        "texture_signature_matches_sampler":
+            texture_signature_exit == sampler_signature,
+        "master_preserved": not unexpected,
+        "texture_header_preserved": texture_entry[4:] == texture_exit[4:],
+        "sampler_preserved": sampler_entry == sampler_exit,
+        "handle_preserved": handle_preserved,
+        "arrays_preserved": arrays_preserved,
+        "inputs_preserved": handle_preserved and arrays_preserved,
+        "unexpected_changes": unexpected,
+    }
+
+
+def compare_set_textures(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped single-texture binding contract of two acquisitions."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, SET_TEXTURES_FUNCTION, SET_TEXTURES_ENTRY,
+        native_set_textures)
+    if problem:
+        return problem
+    original, replacement = pair
+    domain = (1, 1, 0, True, True, True, True, True, True)
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        observed = (state["count"], state["flags"], state["base_unit"],
+                    state["texture_array_nonzero"], state["sampler_array_nonzero"],
+                    state["fallback_texture_nonzero"],
+                    state["texture_name_nonzero"], state["sampler_signature_nonzero"],
+                    state["texture_signature_initial_mismatch"])
+        if observed != domain:
+            return _disposition(
+                [f"the {label} observation is outside the admitted single-texture "
+                 "base-unit sampled domain"], "unsupported", ())
+    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+                for field in TEXTURES_COMPARE if original[field] != replacement[field]]
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if state["unexpected_changes"]:
+            findings.append(f"the {label} changed unexpected master offsets "
+                            f"{[hex(o) for o in state['unexpected_changes']]}")
+        if not state["texture_header_preserved"]:
+            findings.append(f"the {label} modified texture header bytes outside "
+                            "the cache signature")
+        if not state["sampler_preserved"]:
+            findings.append(f"the {label} modified the sampler header")
+        if not state["inputs_preserved"]:
+            findings.append(f"the {label} modified the supplied handle or arrays")
+        if not state["texture_signature_changed"] or \
+                not state["texture_signature_matches_sampler"]:
+            findings.append(f"the {label} texture cache signature did not become "
+                            "the sampler signature")
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
+DRAW_FUNCTION = "_GfxDraw"
+DRAW_ENTRY = "0x15ea789"
+DRAW_MASTER_SIZE = 0x171
+DRAW_ALLOWED_CHANGES = (0x128, 0x170)
+DRAW_COMPARE = ("count_arg", "first_arg", "effective_count", "fallback_count",
+                "draw_mode", "shader_nonzero", "shader_pointer_preserved",
+                "target_nonzero", "cb_slot1_present", "cb_slot1_word_count",
+                "vertex_buffer0_present", "vertex_offset0", "vertex_stride0",
+                "dirty_cb_entry", "dirty_vb_entry", "dirty_cb_exit",
+                "dirty_vb_exit")
+
+
+def _draw_s32(value: int) -> int:
+    value &= 0xFFFFFFFF
+    return value - 0x100000000 if value & 0x80000000 else value
+
+
+def native_draw(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxDraw` loading-screen invocation.
+
+    The observation covers the ABI arguments, effective count selection, draw
+    mode, non-null shader/target/buffer roles, dirty-byte clearing and
+    preservation of every other master byte. Direct GL call effects and GPU
+    submission remain outside this memory trace.
+    """
+    image_base, return_address, entry, _final = _admitted_invocation(observation)
+    for name in ("rdi", "rsi", "rdx"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    (handle_address, handle), (handle_exit_address, handle_exit) = (
+        _native_region(observation, "entry", "handle", 8),
+        _native_region(observation, "exit", "handle", 8))
+    (master_address, master_entry), (master_exit_address, master_exit) = (
+        _native_region(observation, "entry", "master", DRAW_MASTER_SIZE),
+        _native_region(observation, "exit", "master", DRAW_MASTER_SIZE))
+    if handle_address != entry["rdi"] or _setter_u64(handle, 0) != handle_address:
+        raise ObservationError("the handle is not the RDI master self-pointer")
+    if master_address != handle_address or master_exit_address != master_address:
+        raise ObservationError("the master region identity is not the handle's master")
+    unexpected = [offset for offset, (before, after)
+                  in enumerate(zip(master_entry, master_exit))
+                  if before != after and offset not in DRAW_ALLOWED_CHANGES]
+    count_arg = _draw_s32(entry["rsi"])
+    first_arg = _draw_s32(entry["rdx"])
+    fallback_count = _draw_s32(_setter_u32(master_entry, 0x64))
+    shader = _setter_u64(master_entry, 0x70)
+    target = _setter_u64(master_entry, 0x78)
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "count_arg": count_arg,
+        "first_arg": first_arg,
+        "fallback_count": fallback_count,
+        "effective_count": count_arg if count_arg >= 1 else fallback_count,
+        "draw_mode": _setter_u32(master_entry, 0x08),
+        "shader_nonzero": shader != 0,
+        "shader_pointer_preserved": master_entry[0x70:0x78] == master_exit[0x70:0x78],
+        "target_nonzero": target != 0,
+        "cb_slot1_present": _setter_u64(master_entry, 0xE0) != 0,
+        "cb_slot1_word_count": _setter_u32(master_entry, 0xD8),
+        "vertex_buffer0_present": _setter_u64(master_entry, 0x130) != 0,
+        "vertex_offset0": _setter_u32(master_entry, 0x150),
+        "vertex_stride0": _setter_u32(master_entry, 0x160),
+        "dirty_cb_entry": master_entry[0x128],
+        "dirty_vb_entry": master_entry[0x170],
+        "dirty_cb_exit": master_exit[0x128],
+        "dirty_vb_exit": master_exit[0x170],
+        "master_preserved": not unexpected,
+        "handle_preserved": (handle == handle_exit and
+                             handle_exit_address == handle_address),
+        "inputs_preserved": (handle == handle_exit and
+                             handle_exit_address == handle_address and
+                             master_exit_address == master_address),
+        "unexpected_changes": unexpected,
+    }
+
+
+def compare_draw(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped loading-screen `_GfxDraw` CPU-state contract."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, DRAW_FUNCTION, DRAW_ENTRY, native_draw)
+    if problem:
+        return problem
+    original, replacement = pair
+    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+                for field in DRAW_COMPARE if original[field] != replacement[field]]
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if not state["shader_nonzero"]:
+            findings.append(f"the {label} draw has no current shader")
+        if not state["shader_pointer_preserved"]:
+            findings.append(f"the {label} draw modified the current shader pointer")
+        if state["dirty_cb_exit"] != 0:
+            findings.append(f"the {label} draw left the dirty constant-buffer byte set")
+        if state["dirty_vb_exit"] != 0:
+            findings.append(f"the {label} draw left the dirty vertex byte set")
+        if not state["master_preserved"]:
+            findings.append(f"the {label} draw changed unexpected master offsets "
+                            f"{[hex(offset) for offset in state['unexpected_changes']]}")
+        if not state["inputs_preserved"]:
+            findings.append(f"the {label} draw modified the supplied handle or master identity")
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
+def compare_set_shader(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped shader-selection contract of two admitted acquisitions."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, SET_SHADER_FUNCTION, SET_SHADER_ENTRY, native_set_shader)
+    if problem:
+        return problem
+    original, replacement = pair
+    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+                for field in SHADER_COMPARE if original[field] != replacement[field]]
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if not state["new_shader_nonzero"]:
+            findings.append(f"the {label} observation supplied no replacement shader")
+        if not state["master_preserved"]:
+            findings.append(f"the {label} changed unexpected master offsets "
+                            f"{[hex(o) for o in state['unexpected_changes']]}")
+        if not state["shader_header_preserved"]:
+            findings.append(f"the {label} modified the supplied shader header")
+        if not state["inputs_preserved"]:
+            findings.append(f"the {label} modified the supplied handle or header identity")
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
 BLEND_STATE_FUNCTION = "_GfxCreateBlendState"
 BLEND_STATE_ENTRY = "0x15e9d11"
 BLEND_STATE_SIZE = 0x48
@@ -882,10 +1251,293 @@ def compare_blend_state(reference: dict, candidate: dict) -> dict:
         BLEND_STATE_UNWRITTEN, "blend-state")
 
 
+SET_DEPTH_STATE_FUNCTION = "_GfxSetDepthStencilState"
+SET_DEPTH_STATE_ENTRY = "0x15ea261"
+SET_DEPTH_STATE_MASTER_SIZE = 0x8C
+SET_DEPTH_STATE_STATE_SIZE = 0x24
+SET_DEPTH_STATE_SNAPSHOT_OFFSET = 0x30
+# The five constructor padding bytes copied verbatim by the original snapshot copy.
+SET_DEPTH_STATE_PADDING = (0x02, 0x03, 0x09, 0x0A, 0x0B)
+SET_DEPTH_STATE_EXCLUDED = tuple(SET_DEPTH_STATE_SNAPSHOT_OFFSET + offset
+                                 for offset in SET_DEPTH_STATE_PADDING)
+
+
+def _depth_consequential(payload: bytes) -> bytes:
+    return bytes(value for offset, value in enumerate(payload)
+                 if offset not in SET_DEPTH_STATE_PADDING)
+
+
+def native_set_depth_state(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxSetDepthStencilState` observation.
+
+    The contract covers the verified original body: the supplied state header
+    is preserved, each field is compared with the master snapshot to skip
+    unchanged GL setters, and all 0x24 state bytes are copied to master+0x30.
+    The five constructor padding bytes are indeterminate across executions and
+    are excluded from cross-run comparison only.
+    """
+    image_base, return_address, entry, _final = _admitted_invocation(observation)
+    for name in ("rdi", "rsi"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    (handle_address, handle), (handle_exit_address, handle_exit) = (
+        _native_region(observation, "entry", "handle", 8),
+        _native_region(observation, "exit", "handle", 8))
+    (master_address, master_entry), (master_exit_address, master_exit) = (
+        _native_region(observation, "entry", "master", SET_DEPTH_STATE_MASTER_SIZE),
+        _native_region(observation, "exit", "master", SET_DEPTH_STATE_MASTER_SIZE))
+    (state_address, state_entry), (state_exit_address, state_exit) = (
+        _native_region(observation, "entry", "state", SET_DEPTH_STATE_STATE_SIZE),
+        _native_region(observation, "exit", "state", SET_DEPTH_STATE_STATE_SIZE))
+    if handle_address != entry["rdi"] or handle_exit_address != handle_address:
+        raise ObservationError("the handle identity is not the RDI argument")
+    if _setter_u64(handle, 0) != master_address or master_exit_address != master_address:
+        raise ObservationError("the master identity is not the handle master pointer")
+    if state_address != entry["rsi"] or state_exit_address != state_address:
+        raise ObservationError("the depth-state identity is not the RSI argument")
+    snapshot_entry = master_entry[SET_DEPTH_STATE_SNAPSHOT_OFFSET:
+                                  SET_DEPTH_STATE_SNAPSHOT_OFFSET + SET_DEPTH_STATE_STATE_SIZE]
+    snapshot_exit = master_exit[SET_DEPTH_STATE_SNAPSHOT_OFFSET:
+                                SET_DEPTH_STATE_SNAPSHOT_OFFSET + SET_DEPTH_STATE_STATE_SIZE]
+    outside_preserved = (
+        master_entry[:SET_DEPTH_STATE_SNAPSHOT_OFFSET] ==
+        master_exit[:SET_DEPTH_STATE_SNAPSHOT_OFFSET] and
+        master_entry[SET_DEPTH_STATE_SNAPSHOT_OFFSET + SET_DEPTH_STATE_STATE_SIZE:] ==
+        master_exit[SET_DEPTH_STATE_SNAPSHOT_OFFSET + SET_DEPTH_STATE_STATE_SIZE:])
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "handle_preserved": handle == handle_exit,
+        "state_preserved": state_entry == state_exit,
+        "state_consequential": _depth_consequential(state_entry),
+        "snapshot_copied": snapshot_exit == state_entry,
+        "snapshot_entry": _depth_consequential(snapshot_entry),
+        "snapshot_exit": _depth_consequential(snapshot_exit),
+        "outside_preserved": outside_preserved,
+    }
+
+
+def compare_set_depth_state(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped `_GfxSetDepthStencilState` transition contract."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, SET_DEPTH_STATE_FUNCTION, SET_DEPTH_STATE_ENTRY,
+        native_set_depth_state)
+    if problem:
+        return problem
+    original, replacement = pair
+    findings = []
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if not state["handle_preserved"]:
+            findings.append(f"{label} modified the handle slot")
+        if not state["state_preserved"]:
+            findings.append(f"{label} modified the supplied depth-state header")
+        if not state["outside_preserved"]:
+            findings.append(f"{label} changed master bytes outside the depth snapshot")
+        if not state["snapshot_copied"]:
+            findings.append(f"{label} did not copy the 0x24-byte depth state into the master")
+    for field, label in (("state_consequential", "supplied depth-state header"),
+                         ("snapshot_entry", "entry master depth snapshot"),
+                         ("snapshot_exit", "exit master depth snapshot")):
+        if original[field] != replacement[field]:
+            findings.append(f"the {label} consequential bytes differ")
+    return _disposition(findings, "exact" if not findings else "divergent",
+                        SET_DEPTH_STATE_EXCLUDED)
+
+
+PRESENT_FUNCTION = "_GfxPresent"
+PRESENT_ENTRY = "0x15ea6cb"
+PRESENT_MASTER_SIZE = 0x198
+PRESENT_WINDOW_OFFSET = 0x178
+PRESENT_COMPARE = ("argument_is_master", "self_pointer_matches",
+                   "window_nonzero", "master_preserved", "exit_return")
+
+
+def native_present(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxPresent` observation.
+
+    The verified original body reads the window pointer at master+0x178,
+    calls the real SDL swap, preserves the master and returns 1. The direct
+    master argument is in RDI and its self-pointer is at offset zero.
+    """
+    image_base, return_address, entry, final = _admitted_invocation(observation)
+    master_argument = entry.get("rdi")
+    returned = final.get("rax")
+    if not isinstance(master_argument, int) or not isinstance(returned, int):
+        raise ObservationError("the declared ABI registers were not observed")
+    (master_address, master_entry), (master_exit_address, master_exit) = (
+        _native_region(observation, "entry", "master", PRESENT_MASTER_SIZE),
+        _native_region(observation, "exit", "master", PRESENT_MASTER_SIZE))
+    if master_exit_address != master_address:
+        raise ObservationError("the master identity changed between entry and exit")
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "argument_is_master": master_address == master_argument,
+        "self_pointer_matches": _setter_u64(master_entry, 0) == master_address,
+        "window_nonzero": _setter_u64(master_entry, PRESENT_WINDOW_OFFSET) != 0,
+        "master_preserved": master_entry == master_exit,
+        "exit_return": returned,
+    }
+
+
+def compare_present(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped `_GfxPresent` CPU transition and preservation contract."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, PRESENT_FUNCTION, PRESENT_ENTRY, native_present)
+    if problem:
+        return problem
+    original, replacement = pair
+    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+                for field in PRESENT_COMPARE
+                if original[field] != replacement[field]]
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
+LINK_SHADER_FUNCTION = "_GfxLinkShader"
+LINK_SHADER_ENTRY = "0x15eb884"
+LINK_SHADER_HEADER_SIZE = 0x78
+LINK_SHADER_METADATA_SIZE = 0x1C
+LINK_SHADER_ATTRIBUTE_BASE_OFFSET = 0x10
+LINK_SHADER_ATTRIBUTE_COUNT_OFFSET = 0x18
+LINK_SHADER_UNIFORM_BASE_OFFSET = 0x1C
+LINK_SHADER_UNIFORM_COUNT = 6
+LINK_SHADER_TEXTURE_BASE_OFFSET = 0x34
+LINK_SHADER_TEXTURE_COUNT = 16
+LINK_SHADER_VERTEX_SAMPLER_OFFSET = 0x74
+LINK_SHADER_COMPARE = (
+    "first_argument_nonzero", "program_nonzero",
+    "vertex_stage_nonzero", "fragment_stage_nonzero",
+    "attribute_base_nonzero", "attribute_count", "metadata_preserved",
+    "uniform_locations", "texture_locations", "vertex_sampler_location",
+    "exit_return_true")
+
+
+def _link_shader_i32(region: bytes, offset: int) -> int:
+    return struct.unpack_from("<i", region, offset)[0]
+
+
+def native_link_shader(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxLinkShader` observation.
+
+    The original tail-jumps to `SShaderOpenGL::LinkProgram` with the shader
+    pointer from RSI. The contract covers the shader header metadata
+    preservation and the exit uniform/sampler locations written after a
+    successful link; the boolean return is the caller-visible low byte in AL.
+    """
+    image_base, return_address, entry, final = _admitted_invocation(observation)
+    for name in ("rdi", "rsi"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    returned = final.get("rax")
+    if not isinstance(returned, int):
+        raise ObservationError("the returned register was not observed")
+    (shader_address, shader_entry), (shader_exit_address, shader_exit) = (
+        _native_region(observation, "entry", "shader", LINK_SHADER_HEADER_SIZE),
+        _native_region(observation, "exit", "shader", LINK_SHADER_HEADER_SIZE))
+    if shader_address != entry["rsi"] or shader_exit_address != shader_address:
+        raise ObservationError("the shader header identity is not the RSI argument")
+    mode = request.get("mode")
+    if not isinstance(mode, str):
+        mode = "gl" if request.get("replacement") is None else "gl-live"
+    vertex_stage_nonzero = _setter_u32(shader_exit, 0x04) != 0
+    fragment_stage_nonzero = _setter_u32(shader_exit, 0x08) != 0
+    core_preserved = (
+        shader_entry[:0x04] == shader_exit[:0x04] and
+        shader_entry[0x0C:LINK_SHADER_METADATA_SIZE] ==
+        shader_exit[0x0C:LINK_SHADER_METADATA_SIZE])
+    stage_preserved = shader_entry[0x04:0x0C] == shader_exit[0x04:0x0C]
+    metadata_preserved = core_preserved and (
+        stage_preserved if mode in ("gl", "gl-live") else
+        vertex_stage_nonzero and fragment_stage_nonzero)
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "first_argument_nonzero": entry["rdi"] != 0,
+        "program_nonzero": _setter_u32(shader_entry, 0x00) != 0,
+        "vertex_stage_nonzero": vertex_stage_nonzero,
+        "fragment_stage_nonzero": fragment_stage_nonzero,
+        "attribute_base_nonzero": _setter_u64(
+            shader_entry, LINK_SHADER_ATTRIBUTE_BASE_OFFSET) != 0,
+        "attribute_count": _link_shader_i32(
+            shader_entry, LINK_SHADER_ATTRIBUTE_COUNT_OFFSET),
+        "metadata_preserved": metadata_preserved,
+        "uniform_locations": tuple(
+            _link_shader_i32(shader_exit,
+                             LINK_SHADER_UNIFORM_BASE_OFFSET + 4 * index)
+            for index in range(LINK_SHADER_UNIFORM_COUNT)),
+        "texture_locations": tuple(
+            _link_shader_i32(shader_exit,
+                             LINK_SHADER_TEXTURE_BASE_OFFSET + 4 * index)
+            for index in range(LINK_SHADER_TEXTURE_COUNT)),
+        "vertex_sampler_location": _link_shader_i32(
+            shader_exit, LINK_SHADER_VERTEX_SAMPLER_OFFSET),
+        "exit_return_true": (returned & 0xFF) != 0,
+    }
+
+
+def compare_link_shader(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped `_GfxLinkShader` CPU transition contract.
+
+    Reconstructed-GL and original observations must preserve exact numeric GL
+    locations and stage names. The admitted Metal replacement uses program and
+    stage readiness plus active/absent location markers; cross-Metal pairs
+    compare that activity while same-interface GL pairs retain numeric equality.
+    """
+    pair, problem = _normalized_live_pair(
+        reference, candidate, LINK_SHADER_FUNCTION, LINK_SHADER_ENTRY,
+        native_link_shader)
+    if problem:
+        return problem
+    original, replacement = pair
+    both_gl = (original["mode"] in ("gl", "gl-live") and
+               replacement["mode"] in ("gl", "gl-live"))
+    location_fields = ("uniform_locations", "texture_locations",
+                       "vertex_sampler_location")
+    findings = [
+        f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+        for field in LINK_SHADER_COMPARE
+        if (both_gl or field not in location_fields) and
+        original[field] != replacement[field]]
+    if not both_gl:
+        def activity(value):
+            if isinstance(value, tuple):
+                return tuple(location >= 0 for location in value)
+            return value >= 0
+
+        for field in location_fields:
+            original_activity, replacement_activity = (
+                activity(original[field]), activity(replacement[field]))
+            if original_activity != replacement_activity:
+                findings.append(
+                    f"{field} activity differs "
+                    f"({original_activity!r} vs {replacement_activity!r})")
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if not state["metadata_preserved"]:
+            findings.append(f"the {label} observation changed shader metadata")
+        if state["attribute_count"] > 0 and not state["attribute_base_nonzero"]:
+            findings.append(f"the {label} observation has attributes with no base pointer")
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
 LIVE_CONTRACTS = {
     SETTER_ENTRY: compare_set_vertex_buffers,
+    SET_SHADER_ENTRY: compare_set_shader,
+    SET_TEXTURES_ENTRY: compare_set_textures,
+    DRAW_ENTRY: compare_draw,
     DEPTH_STATE_ENTRY: compare_depth_state,
     BLEND_STATE_ENTRY: compare_blend_state,
+    SET_DEPTH_STATE_ENTRY: compare_set_depth_state,
+    PRESENT_ENTRY: compare_present,
+    LINK_SHADER_ENTRY: compare_link_shader,
 }
 
 

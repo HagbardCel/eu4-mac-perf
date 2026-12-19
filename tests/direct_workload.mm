@@ -1686,6 +1686,18 @@ static int run_engine_draw_unit(NSString *output) {
     check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "shader mismatch");
     bad_in = f.inputs; bad_in.target = &other_byte;
     check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "target mismatch");
+    bad_in = f.inputs; bad_in.target = nullptr;
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained,
+                  "default/null target mismatch");
+    Eu4EngineFixture::Master default_m = f.master;
+    const void *no_target = nullptr;
+    memcpy(reinterpret_cast<uint8_t *>(&default_m) + kGfxDrawTargetOffset, &no_target,
+           sizeof no_target);
+    const void *dmh = &default_m;
+    bad_in = f.inputs; bad_in.master = &default_m; bad_in.target = nullptr;
+    check(prep(&dmh, 0, 0, &bad_in, &f.retained) == EU4_OK && f.prepared.has_operation &&
+              f.prepared.operation.value.draw.target == f.inputs.target_index,
+          "default target pointer null accepted with stable target index");
     bad_in = f.inputs; bad_in.vertex_buffer = &other_byte;
     check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained, "vb mismatch");
 
@@ -1715,11 +1727,44 @@ static int run_engine_draw_unit(NSString *output) {
     const void *m2h = &m2;
     bad_in = f.inputs; bad_in.master = &m2; bad_in.shader = bad_shader;
     check_refusal(EU4_UNSUPPORTED, &m2, &m2h, 0, 0, &bad_in, &f.retained, "extra active slot");
-    bad_in = f.inputs; bad_in.layout_count = 2;
     GfxVertexLayout two[2] = {f.layout, f.layout};
-    bad_in.layouts = two;
-    check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &bad_in, &f.retained, "multi layout");
-    GfxVertexLayout bad_l = f.layout; bad_l.divisor = 1;
+    two[1].location = 1;
+    two[1].components = 4;
+    two[1].gl_type = 0x1406u;
+    two[1].element_offset = 8;
+    std::snprintf(two[1].name, sizeof two[1].name, "%s", "in_COLOR");
+    bad_in = f.inputs; bad_in.layout_count = 2; bad_in.layouts = two;
+    check(prep(&mh, 0, 0, &bad_in, &f.retained) == EU4_OK && f.prepared.has_operation &&
+              f.prepared.operation.value.draw.attribute_count == 2 &&
+              f.prepared.operation.value.draw.attributes[0].location == f.layout.location &&
+              f.prepared.operation.value.draw.attributes[1].location == 1 &&
+              f.prepared.operation.value.draw.attributes[1].components == 4 &&
+              f.prepared.operation.value.draw.attributes[1].offset ==
+                  static_cast<int32_t>(16u + 8u) &&
+              f.prepared.operation.value.draw.attributes[1].stride == 32 &&
+              strcmp(f.prepared.operation.value.draw.attributes[1].name, "in_COLOR") == 0,
+          "multiple slot-0 vertex attributes prepare and preserve order");
+    GfxVertexLayout dup[2] = {f.layout, f.layout};
+    bad_in = f.inputs; bad_in.layout_count = 2; bad_in.layouts = dup;
+    check_refusal(EU4_INVALID_INPUT, &f.master, &mh, 0, 0, &bad_in, &f.retained,
+                  "duplicate layout location");
+    GfxVertexLayout too_many[kGfxDrawMaxAttributes + 1] = {};
+    for (size_t i = 0; i <= kGfxDrawMaxAttributes; i++) {
+        too_many[i] = f.layout;
+        too_many[i].location = static_cast<int32_t>(i);
+    }
+    bad_in = f.inputs; bad_in.layout_count = kGfxDrawMaxAttributes + 1;
+    bad_in.layouts = too_many;
+    check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &bad_in, &f.retained,
+                  "too many layouts");
+    bad_in = f.inputs; bad_in.layout_count = 0;
+    check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &bad_in, &f.retained,
+                  "no vertex layout");
+    GfxVertexLayout bad_l = f.layout; bad_l.slot = 1;
+    bad_in = f.inputs; bad_in.layouts = &bad_l;
+    check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &bad_in, &f.retained,
+                  "nonzero layout slot");
+    bad_l = f.layout; bad_l.divisor = 1;
     bad_in = f.inputs; bad_in.layouts = &bad_l;
     check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &bad_in, &f.retained, "instanced divisor");
     bad_l = f.layout; bad_l.integer = true;
@@ -1795,6 +1840,40 @@ static int run_engine_draw_unit(NSString *output) {
           memcmp(&f.retained, r_snap, sizeof(r_snap)) == 0 &&
           memcmp(guarded.scratch.uniform_bytes.data(), f.payload_a, 144u) == 0,
           "clean uniform draw with absent CPU view reuses retained without mutating state");
+
+    /* Observed loading draw stores its constant buffer in slot 0, not slot 1. */
+    Eu4EngineFixture::Master slot0_m = f.master;
+    void *slot0_slot = &slot0_m;
+    gfx_set_constant_buffer(reinterpret_cast<void *const *>(&slot0_slot), &f.cb_hdr,
+                            0u, kSelectorReadFromBuffer);
+    uint8_t shader0[kGfxDrawShaderMinSize];
+    memcpy(shader0, f.shader, sizeof shader0);
+    const int32_t locs0[6] = {7, -1, -1, -1, -1, -1};
+    memcpy(shader0 + kGfxDrawShaderSlotLocationsOffset, locs0, sizeof locs0);
+    const void *shader0_ptr = shader0;
+    memcpy(reinterpret_cast<uint8_t *>(&slot0_m) + kGfxDrawShaderOffset,
+           &shader0_ptr, sizeof shader0_ptr);
+    const GfxRetainedUniforms slot0_retained = {};
+    const void *const *slot0_handle =
+        reinterpret_cast<const void *const *>(&slot0_slot);
+    bad_in = f.inputs;
+    bad_in.master = &slot0_m;
+    bad_in.shader = shader0;
+    bad_in.uniform.slot = 0;
+    check(prep(slot0_handle, 0, 0, &bad_in, &slot0_retained) == EU4_OK &&
+              f.prepared.has_operation &&
+              strcmp(f.prepared.operation.value.draw.uniforms[0].name, "UNIFORM0[0]") == 0 &&
+              slot0_m.cb.slots[0].word_count == 9u &&
+              slot0_m.cb.slots[0].buffer == &f.cb_hdr &&
+              slot0_m.cb.dirty == 1u,
+          "slot-0 uniform prepare names UNIFORM0[0] and preserves master");
+    GfxRetainedUniforms slot0_after = slot0_retained;
+    gfx_draw_commit_state(reinterpret_cast<void *const *>(&slot0_slot), &slot0_after,
+                          &f.prepared);
+    check(slot0_m.cb.dirty == 0u && slot0_after.initialized &&
+              slot0_after.shader == shader0 && slot0_after.byte_count == 144u &&
+              memcmp(slot0_after.bytes.data(), f.payload_a, 144u) == 0,
+          "slot-0 commit clears the dirty byte and retains the uniform bytes");
 
     const GfxRetainedUniforms saved_retained = f.retained;
     for (uint8_t dirty : {uint8_t{0}, uint8_t{1}}) {

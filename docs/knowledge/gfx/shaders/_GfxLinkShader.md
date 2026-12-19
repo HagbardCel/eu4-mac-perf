@@ -104,3 +104,150 @@ establish neither corresponding link behavior nor the first Sprite draw,
 runtime uniform values or pixel equality. Use the current O/G method before
 reusing the Metal work. The [historical Sprite draw](../draw/_GfxDraw.md#historical-sprite-draw)
 separates shader output from prior framebuffer contents.
+
+## Current worktree round 7 O/G evidence (2026-12-19)
+
+`_GfxLinkShader` (`0x15eb884`, 5 instructions) pushes `rbp`, moves `rsi` to
+`rdi`, pops `rbp`, and tail-jumps to `SShaderOpenGL::LinkProgram`
+(`0x15eb892`). `LinkProgram` requires both stage object names at `+0x04` and
+`+0x08` to be nonzero; otherwise it returns false without linking. It attaches
+the program at `+0` to stage `+0x04` then `+0x08`, iterates attribute records
+from count-1 down to 0 using pointer `+0x10` and count `+0x18` (record stride
+`0x28`: format pointer `+0x00`, semantic index `+0x08`, location `+0x0c`), and
+formats each retained engine name format with `%d` using the semantic index
+before `BindAttribLocation`. It then calls `LinkProgram` operation, reads
+`GL_LINK_STATUS` (`0x8b82`), and on success calls `SetUniformLocations`:
+`UNIFORM0`..`UNIFORM5` locations at `+0x1c`..`+0x30`, `tex0`..`tex15` at
+`+0x34`..`+0x70`, and `vertextex0` at `+0x74`. Success leaves the
+caller-visible boolean `AL` true (the static path writes `al=1`); failure sets
+zero and logs. `CreateEffectFromFileNew` tests `AL` after the call at
+`0x1511f71`.
+
+G replacement `eu4_gl_live_link_shader` (`renderer/live/eu4_gl_live.cpp`,
+selector `link_shader`, 7-byte prologue
+`55 48 89 e5 48 89 f7`) validates the `0x78` header, attaches both stages via
+direct `glAttachShader`, binds attributes in reverse record order through
+`glBindAttribLocation` with bounded format validation, calls `glLinkProgram`
+and `glGetProgramiv(..., 0x8b82)`, and on success writes the 6/16/1 locations
+from `glGetUniformLocation` (`UNIFORM0`..`UNIFORM5`, `tex%d`, `vertextex0`).
+Failure returns false; metadata remains untouched. `validation/function_compare.py`
+adds `native_link_shader` / `compare_link_shader` at `LINK_SHADER_ENTRY`,
+checking metadata preservation, exit location tuples, attribute/interface
+roles and the caller-visible boolean; `LinkShaderContractTests` covers exact,
+mutations and incomplete admission (3 tests pass).
+
+- Invocation 1 (first loading-screen shader): O `dsh-trace-8e6b91i0`, G
+  `dsh-trace-1_t56jqw` (`gl-live`, artifact SHA-256
+  `e1906a2e531a34d7ecc4c42f7b9cf3f04b461b6dfc7d07873fbdb2c227500de2`,
+  dirty worktree), comparison `.build/r7-compare-link-og` is `exact`.
+  Both observe program/stages `(1,2,3)` and attribute count 3 preserved,
+  uniform locations `(1,-1,-1,-1,-1,-1)`, texture locations
+  `(0,-1,...,-1)`, vertex sampler `-1`, and true return.
+- Invocation 8 (reached post-present Sprite pair after M capture): O
+  `dsh-trace-fw2al3q_` (caller `0x1511f76`, program/stages `(22,23,24)`,
+  attribute count 2), G `dsh-trace-8g8d1xro` (`gl-live`, same artifact),
+  comparison `.build/r7-compare-link-og8` is `exact`, with the same location
+  pattern and true return. The stage digests retained by M at this invocation
+  are vertex `ec699d5ff0c9a9cd8b512dccd0ed8b3c5e4eb88130e53a03dd2e21eedeb5485f`
+  and fragment `117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53`.
+
+M has not yet been extended for this frontier. The current prepared-association
+wrapper stops at invocation 8 (`dsh-metal-ejz41vwr`, artifact SHA-256
+`8958c61ea1f030858c2698186edcef93eae9a21bace208772509f096ffeb03d2`) with
+`expected_unsupported_engine_boundary` / "no prepared program matches the
+reached interface". Continuing exclusive Metal across an unprepared reached
+interface needs runtime GLSL-to-MSL translation: x86-64 static
+`glslang`+`SPIRV-Cross` linkage is absent on this host (installed Homebrew
+glslang 16.7.0 dylibs and SPIRV-Cross static archives are arm64 only; no
+x86-64 copies in `/usr/local` or the workspace). This is the recorded
+prerequisite blocker for dynamic M translation. The existing prepared path
+also writes marker values (active uniform `0`, absent `-1`, stage readiness
+`1`) rather than the original numeric link fields; its O/M contract remains
+open pending faithful admission.
+
+## Round 8 prepared Metal link evidence and translator blocker (2026-12-19)
+
+The Metal replacement is now exported as
+`eu4_metal_live_link_shader` from `renderer/live/eu4_metal_live.mm` (default
+visibility; the former internal wrapper body is unchanged and the site table
+points to the export). Both architectures built; `eu4-live-host` passed
+(260 arm64 / 264 x86_64 checks) and both direct engine-draw controls exited 0.
+The rebuilt Metal artifact SHA-256 is
+`06fdd4c8cc99c0a9d891ceb969e78f4c14c902e14375e97869be0fb0bc400bc6`
+(both architectures).
+
+Authentic M trace invocation 1 is `dsh-trace-l2crabgr` (`metal-live`,
+replacement `eu4_metal_live_link_shader`, prepared association
+`d3e347143812540e4436569faecc25859d86dbd443c34d6199d9ad5a8e4bef34`,
+artifact SHA-256 `06fdd4c8...`, dirty worktree at HEAD `258d7d8` + round-8
+edits). It observes entry program 1, stage fields `0,0`, attribute allocation
+and count 3; exit program 1 preserved, stage fields readiness `1,1`, attribute
+metadata preserved, uniform locations `(0,-1,-1,-1,-1,-1)`, texture locations
+`(0,-1,...,-1)`, vertex sampler `-1`, and `true` return.
+
+The pre-normalization O/M run `.build/r8-link-om-inv1-pre` reported the known
+representation differences (`vertex_stage_nonzero`,
+`fragment_stage_nonzero`, `metadata_preserved`, `uniform_locations` 1 vs 0).
+The comparator now applies the admitted E.3b replacement semantics:
+GL/gl-live pairs retain exact numeric GL locations and full stage-name
+preservation, while cross-Metal pairs require preserved program/core metadata
+(`+0..+4` and `+0xc..+0x1c`), nonzero exit stage readiness, and equal
+active/absent location activity. This is not a weakened O/G contract:
+O/G inv1 `.build/r8-link-og-inv1-recheck` and inv8
+`.build/r8-link-og-inv8-recheck` remain `exact`, as do the new O/M inv1
+`.build/r8-link-om-inv1` and G/M inv1 `.build/r8-link-gm-inv1`. The four
+`LinkShaderContractTests` pass; full `tests.test_trace` retains its known
+environmental failures (99 tests: 27 failures, 52 errors, 9 skipped).
+
+A fresh exclusive Metal capture `dsh-metal-ucj9m6m3/metal-live` with artifact
+`06fdd4c8...` still stops at the same unprepared invocation-8 boundary
+(`expected_unsupported_engine_boundary`, `_GfxLinkShader`, caller `0x1511f76`,
+"no prepared program matches the reached interface", 61 events, 2 ops,
+context active). The prerequisite blocker remains unchanged and now includes
+local dependency evidence: x86-64 static `glslang`+`SPIRV-Cross` linkage is
+absent (installed Homebrew glslang/SPIRV-Cross are arm64 only), no local
+sources or x86-64 copies exist, the Homebrew downloads cache is empty, and
+network resolution is unavailable (`github.com` could not resolve). Per AGENTS,
+no per-shader MSL variants are hardcoded for this boundary.
+
+Trace-acquisition limit: the count=7 attempts O `dsh-trace-5sa9rxm4` and G
+`dsh-trace-_uaesq71` were not admitted (`the traced invocation did not return
+to the expected boundary`; all `.build/r8-link-og-inv*` comparisons are
+`incomplete`), as was single-invocation-5 G `dsh-trace-v1s1w3mg` (same
+scientific problem, null memory). These are retained only as acquisition
+diagnostics and support no comparison claim.
+
+### Reader basis for the Metal normalization
+
+The cross-Metal contract above is grounded in the admitted replacement
+readers, not merely in a convenient marker match:
+
+- Program/stage identity at `+0x00/+0x04/+0x08`: the Metal adapter resolves a
+  header through its registry and `eu4_live_metal_shader_link` /
+  `eu4_live_metal_shader_program`, not through a numeric GL program or stage
+  name. After link, shared `renderer/engine/gfx_draw.cpp:71-73` and the
+  Metal draw seam only require the two stage fields to be nonzero; the
+  original GL consumers that use them as GL names remain guarded. The M
+  header preserves program identity at `+0x00` and attribute metadata at
+  `+0x10/+0x18` (verified by the trace), while the exit readiness `1,1`
+  supplies the nonzero fields required by those readers. Original entry stage
+  names were `2,3`; the replacement's entry `0,0` reflects that readiness is
+  held in the owned adapter record before link, so comparing raw entry bytes
+  across O/M would compare unlike representations.
+- Uniform/sampler locations at `+0x1c..+0x30`, `+0x34..+0x70`, `+0x74`:
+  `renderer/live/eu4_metal_live.mm:1727-1747` reads the six entries only as
+  signed activity (`location < 0` inactive), enforces exactly one active
+  slot, copies the active value into `GfxUniformBinding.location`, and
+  `renderer/engine/gfx_draw.cpp:76-97` checks the same one-active invariant
+  and equality with that copied value. Metal backend code consumes vertex
+  attribute `.location` but does not consume `uniform.location`; the Metal
+  `_GfxSetShader` wrapper passes `effects=nullptr` to `gfx_set_shader`
+  (`eu4_metal_live.mm:2228-2229`), so it never reads the location table.
+  The reconstructed GL reader (`eu4_gl_live.cpp:189-192,205`) does submit
+  numeric locations to GL, which is why O/G pairs retain exact numeric
+  equality. The M marker `0` for active `UNIFORM0` and `tex0` with `-1` for
+  inactive entries therefore preserves exactly the activity and sole-slot
+  invariant its readers consume; numeric value `1` is not observable in M.
+- `vertextex0` at `+0x74`: both traces observe `-1` (inactive); the original
+  unit-15 rule remains open for any later admitted active vertex sampler
+  interface and is not claimed here.

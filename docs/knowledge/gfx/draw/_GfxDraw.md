@@ -92,6 +92,94 @@ attachment equality for this live draw, later depth-stencil and rendering
 paths, other `_GfxDraw` invocations and independent qualification remain
 open.
 
+## Current candidate round-4 evidence (2026-12-19)
+
+The current worktree is candidate HEAD `9737633` plus uncommitted round-4
+edits (worktree dirty; source-to-binary association unverified). The shared
+engine seam `renderer/engine/gfx_draw.{hpp,cpp}` now admits the observed
+loading draw's active uniform slot in `0..5` (default slot 1 preserves the
+earlier fixture; slot 0 is admitted and named `UNIFORM0[0]`), up to 16 slot-0
+vertex layout records, and a null engine target pointer resolved through the
+adapter's default target. `Eu4LiveMetalAdapter` retains the shared ordinary
+uniform bytes and exposes the linked Metal program for the active shader.
+`eu4_metal_live_draw` decodes the master state, gathers program-required
+attribute records, uniform slot and retained sampler/texture bindings, submits
+one native non-indexed draw, and clears dirty bytes `master+0x128` and
+`master+0x170` only after successful submission.
+
+Loading-screen invocation 1 (caller `CEU3Graphics::ShowBasicLoadText(CString
+const&, bool, bool)`, return RVA `0xedfcd1`) was acquired with matching
+selectors (`handle=rdi:0:8`, `master=rdi:0:369`, registers
+`rdi,rsi,rdx,rax`):
+
+- O `dsh-trace-7mrgqt_j` (`gl`): observation SHA-256
+  `a0b1189e7e146f36a6b2fe10ddf056be1f8b9c8ea65653f30222ab0061ac5cf2`,
+  request SHA-256
+  `de61912c720b4e0840c4ce724b740b3600d1a37f3f5aed59681ac50244a91fd4`.
+- G `dsh-trace-dr2sdpxk` (`gl-live`, replacement `eu4_gl_live_draw`, artifact
+  SHA-256
+  `6184db4211cb66afec5fdaea21bd9d0be57212d2a46dcd6fd0e11c992778ab3b`):
+  observation SHA-256
+  `e5942a3035b543d6ba307940fc49be35432e213a1c994fe3aeb77c28e1e3d645`,
+  request SHA-256
+  `c959b2632f5df6012d753725ed5d68d021f2b0e5267c175754e14a75e757b2f5`.
+- M `dsh-trace-na_zpj_l` (`metal-live`, replacement
+  `eu4_metal_live_draw`, prepared association
+  `e3b-consolidated-association` SHA-256
+  `d3e347143812540e4436569faecc25859d86dbd443c34d6199d9ad5a8e4bef34`,
+  artifact SHA-256
+  `53e4df458ed690b6c5fabc0b97a67419cdfb797c7726cb026208a21123df241e`):
+  observation SHA-256
+  `983c754672a67309f1dd6410c6bcca271318eb09e360feb6955c87ac314c345c`,
+  request SHA-256
+  `8b1bdcf2e093b80aad6fb1c96520bf4ef34233a0c6ce5324a3319ac05f867f33`.
+
+The observed draw has mode `5`, count argument `0` with master fallback
+`master+0x64 = 4`, first argument `0`, a non-null shader and a null engine
+target pointer (default back buffer, 1728×1117 viewport at `(0,0)`). The
+active shader uniform slot is slot 0 (locations at shader
+`+0x1c + 4*slot`): master slot `0` has `word_count=4` and a non-null CB header,
+while slot 1 is empty (`+0xd8=0`, `+0xe0=0`). The linked program requires
+three attributes (`in_POSITION` location 0, 3 components; `in_TEXCOORD0`
+location 1, 2 components; `in_PDX_COLOR` location 2, 4 components), one
+`UNIFORM0` constant array of 4 vec4s, and one sampler `tex0` at unit 0. The
+master's slot-0 vertex buffer is bound with offset `0` and stride `24`.
+Master blend state is disabled with color mask all ones, alpha test disabled;
+depth test and depth write are enabled with `depth_func=0x203`; stencil test
+is disabled; raster state has cull mode `GL_BACK (0x405)`, fill polygon mode
+`0x1b02`, front face `GL_CW (0x900)`, cull enabled and scissor disabled.
+Entry dirty bytes `master+0x128` and `master+0x170` are both 1 and both are 0
+on exit; every other captured master byte is preserved.
+
+`eu4_live_compare` reports `exact` with no findings for O/G (retained
+`.build/compare-draw-og2/live-differential.json`), O/M
+(`.build/compare-draw-om/live-differential.json`) and G/M
+(`.build/compare-draw-gm/live-differential.json`). Exclusive Metal capture
+`dsh-metal-w1yfnyzk` (`metal-live`, prepared association as above, artifact
+SHA-256 `53e4df458ed690b6c5fabc0b97a67419cdfb797c7726cb026208a21123df241e`)
+continued past the replaced `_GfxDraw` with an active Metal context
+(`context_active=true`, `ops_executed=2`, init/handoff succeeded) and stopped at
+the next engine boundary `_GfxSetDepthStencilState` (`0x15ea261`,
+`engine_invariant_failure`, caller RVA `0x149d061`: "unsupported state or
+wireframe active"). The capture's scientific status is `incomplete` because
+that expected terminal unsupported boundary was reached; this is a migration
+reach record, not qualification. Covered scope is this loading draw's ABI
+inputs, state decode, program/attribute/uniform/sampler binding decode, master
+dirty-byte transition and one native submission. Refusals/limits: offscreen
+render targets, scissor-enabled state, partial slot uploads, unsupported
+layout modes (nonzero slot/divisor/integer/duplicate locations), program
+constant blocks, multiple samplers, unbound/non-sampleable textures and clean
+draws without matching retained uniforms stop at the boundary. GPU attachment
+equality for this live draw, subsequent depth-stencil/rendering paths, other
+invocations and independent qualification remain open.
+
+Both `eu4-live-host` architectures pass (253 arm64 / 257 x86_64 checks), both
+`eu4-direct-workload --engine-draw-unit` architectures pass the updated
+multi-layout, default-target and slot-0 tests, and focused trace contract tests
+pass (12 tests). The full `tests.test_trace` suite retains its pre-existing
+environmental failures (`the retained research destination is temporary
+storage`: 88 tests, 27 failures, 52 errors, 9 skipped).
+
 ## Historical Sprite draw
 
 The M5 original observation `sprite-gl-ref-09` reached the loading-screen

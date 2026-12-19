@@ -21,6 +21,7 @@ inline constexpr std::size_t kGfxDrawShaderMinSize = 0x34;
 inline constexpr std::size_t kGfxDrawCbHeaderMinSize = 0x10;
 inline constexpr std::size_t kGfxDrawMaxUniformVec4s = 9;
 inline constexpr std::size_t kGfxDrawMaxUniformBytes = kGfxDrawMaxUniformVec4s * 16;
+inline constexpr std::size_t kGfxDrawMaxAttributes = 16;
 
 inline constexpr std::size_t kGfxDrawModeOffset = 0x08;
 inline constexpr std::size_t kGfxDrawCountOffset = 0x64;
@@ -34,6 +35,7 @@ inline constexpr std::size_t kGfxDrawVertexOffset0Offset = 0x150;
 inline constexpr std::size_t kGfxDrawVertexStride0Offset = 0x160;
 inline constexpr std::size_t kGfxDrawVertexDirtyOffset = 0x170;
 inline constexpr char kGfxDrawSlot1UniformName[] = "UNIFORM1[0]";
+inline constexpr char kGfxDrawSlot0UniformName[] = "UNIFORM0[0]";
 
 struct GfxVertexLayout final {
     std::uint32_t slot = 0;
@@ -54,6 +56,9 @@ struct GfxUniformBinding final {
     std::size_t cb_header_size = 0;
     const void *cb_payload = nullptr;
     std::size_t cb_payload_size = 0;
+    /* Active shader uniform slot index 0..5; default 1 preserves the original
+       slot-1 seam contract while admitting the loading-screen slot-0 draw. */
+    std::uint32_t slot = 1;
 };
 
 struct GfxDrawInputs final {
@@ -93,7 +98,7 @@ struct GfxRetainedUniforms final {
 };
 
 struct GfxDrawScratch final {
-    Eu4Attribute attribute = {};
+    std::array<Eu4Attribute, kGfxDrawMaxAttributes> attributes = {};
     Eu4Uniform uniform = {};
     Eu4SamplerBinding sampler = {};
     Eu4TextureBinding texture_binding = {};

@@ -498,12 +498,12 @@ void control_site_table_guards_and_hardening() {
         "_GfxUpdateTextureRectangle", "_GfxResolve", "_GfxResolveTexture",
         "_GfxWriteTextureAsTGA", "_GfxGetTextureBuffer", "_GfxDestroyDepthStencilState",
         "_GfxCreateBlendState", "_GfxCreateDepthStencilState", "_GfxCreateRasterizerState",
-        "_GfxBeginScene", "_GfxClear", "_GfxSetRenderTarget",
+        "_GfxBeginScene", "_GfxClear", "_GfxPresent", "_GfxSetRenderTarget",
         "_SDL_GL_SwapWindow_REAL", "_glewInit", "_GfxAddVertexLayout callsite", "_GfxSetShader",
     };
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 111 && repl == 25 && dest == 3 && call == 3 && guard == 36 && trap == 44 &&
+    check(count == 111 && repl == 29 && dest == 3 && call == 3 && guard == 32 && trap == 44 &&
               all_present && find_site(sites, count, "_GfxSetPrimitiveType") == nullptr,
           c, "111-row site table counts, required R1 entries or retained primitive setter mismatch");
     check(eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f00u) &&
@@ -719,6 +719,45 @@ void control_default_target_and_resource_registries() {
     if (g_failures == base) pass(c);
 }
 
+void control_native_presentation_refusals() {
+    const char *c = "native_presentation_refusals";
+    const int base = g_failures;
+    char reason[256] = "";
+    check(eu4_live_metal_present(nullptr, reason, sizeof reason) == EU4_INVALID_INPUT &&
+              reason[0] != '\0',
+          c, "missing adapters must be refused");
+    CAMetalLayer *layer = make_layer();
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.framebufferOnly = NO;
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr,
+          c, "adapter setup for presentation refusals failed");
+    if (adapter == nullptr) return;
+    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED &&
+              std::strstr(reason, "undefined") != nullptr,
+          c, "lazy undefined default target must be refused");
+    uint32_t target = EU4_NO_TARGET;
+    check(eu4_live_metal_default_target(adapter, &target, reason, sizeof reason) == EU4_OK &&
+              target != EU4_NO_TARGET,
+          c, "a presentation refusal must materialize the default target once");
+    layer.framebufferOnly = YES;
+    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED,
+          c, "framebuffer-only layers must be refused");
+    layer.framebufferOnly = NO;
+    layer.pixelFormat = MTLPixelFormatRGBA8Unorm;
+    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED,
+          c, "non-BGRA8Unorm layers must be refused");
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    eu4_live_metal_set_backbuffer_size(adapter, 0, 0);
+    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_INVALID_INPUT,
+          c, "a missing backbuffer extent must be refused");
+    eu4_live_metal_shutdown(&adapter);
+    check(adapter == nullptr, c, "the presentation refusal adapter did not shut down");
+    if (g_failures == base) pass(c);
+}
+
 std::string digest_text(const void *bytes, size_t size) {
     char digest[65] = "";
     if (!eu4_sha256_bytes(bytes, size, digest)) return "";
@@ -824,6 +863,7 @@ void control_engine_resource_creation() {
     const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
     const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
     const Eu4LiveSite *create_sampler = find_site(sites, count, "_GfxCreateSampler");
+    const Eu4LiveSite *set_textures = find_site(sites, count, "_GfxSetTextures");
     char report_path[PATH_MAX];
     scratch_report(report_path, "eu4-live-resource-report-");
     void *slot = master;
@@ -999,6 +1039,28 @@ void control_engine_resource_creation() {
                   read_u32(sampler, 0x24) == 0x2600u &&
                   read_u32(sampler, 0x28) == 0x2700u,
               c, "sampler header translation mismatch");
+        if (set_textures != nullptr && sampler != nullptr) {
+            void *master_slot = master;
+            void *texture_list[1] = {texture};
+            void *sampler_list[1] = {sampler};
+            auto bind_texture = reinterpret_cast<void (*)(
+                void *, uint32_t, void *const *, uint32_t, uint32_t,
+                void *const *)>(set_textures->wrapper);
+            bind_texture(&master_slot, 1, texture_list, 1, 0, sampler_list);
+            Eu4LiveMetalTextureBinding binding = {};
+            check(read_u32(texture, 0) == read_u32(sampler, 0) &&
+                      eu4_live_metal_get_texture_binding(adapter, 0, &binding) &&
+                      binding.bound && binding.texture_index == texture_index &&
+                      binding.sampler_header == sampler,
+                  c, "SetTextures did not record the Metal texture binding");
+            bind_texture(&master_slot, 1, texture_list, 1, 0, nullptr);
+            Eu4LiveMetalTextureBinding unbound = {};
+            check(read_u32(texture, 0) == read_u32(sampler, 0) &&
+                      eu4_live_metal_get_texture_binding(adapter, 0, &unbound) &&
+                      unbound.bound && unbound.texture_index == texture_index &&
+                      unbound.sampler_header == nullptr,
+                  c, "null-sampler SetTextures did not preserve the texture cache signature");
+        }
         ::operator delete(texture);
         if (sampler != nullptr) ::operator delete(sampler);
     });
@@ -1371,7 +1433,7 @@ void control_first_engine_clear_checkpoint() {
     const Eu4LiveSite *begin = find_site(sites, count, "_GfxBeginScene");
     const Eu4LiveSite *clear = find_site(sites, count, "_GfxClear");
     const Eu4LiveSite *setter = find_site(sites, count, "_GfxSetVertexBuffers");
-    const Eu4LiveSite *next_guard = find_site(sites, count, "_GfxSetShader");
+    const Eu4LiveSite *next_guard = find_site(sites, count, "_GfxDrawIndexed");
     const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
     const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
     check(begin != nullptr && clear != nullptr && setter != nullptr &&
@@ -1483,7 +1545,7 @@ void control_first_engine_clear_checkpoint() {
               [report[@"checkpoint_reached"] boolValue] &&
               [report[@"ops_executed"] longLongValue] == 2 &&
               [report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
-              [report[@"boundary"] isEqual:@"_GfxSetShader"],
+              [report[@"boundary"] isEqual:@"_GfxDrawIndexed"],
           c, "the clear did not continue to the next guarded boundary with ordered ops");
     NSString *image_name = report[@"checkpoint_image"];
     check([image_name isKindOfClass:NSString.class], c,
@@ -1710,6 +1772,7 @@ int main() {
         control_partial_failure_and_retry();
         control_settings_walk();
         control_default_target_and_resource_registries();
+        control_native_presentation_refusals();
         control_engine_resource_creation();
         control_shader_registry_and_projection();
         control_first_engine_clear_checkpoint();
