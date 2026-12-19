@@ -215,3 +215,38 @@ to the expected boundary`; all `.build/r8-link-og-inv*` comparisons are
 `incomplete`), as was single-invocation-5 G `dsh-trace-v1s1w3mg` (same
 scientific problem, null memory). These are retained only as acquisition
 diagnostics and support no comparison claim.
+
+### Reader basis for the Metal normalization
+
+The cross-Metal contract above is grounded in the admitted replacement
+readers, not merely in a convenient marker match:
+
+- Program/stage identity at `+0x00/+0x04/+0x08`: the Metal adapter resolves a
+  header through its registry and `eu4_live_metal_shader_link` /
+  `eu4_live_metal_shader_program`, not through a numeric GL program or stage
+  name. After link, shared `renderer/engine/gfx_draw.cpp:71-73` and the
+  Metal draw seam only require the two stage fields to be nonzero; the
+  original GL consumers that use them as GL names remain guarded. The M
+  header preserves program identity at `+0x00` and attribute metadata at
+  `+0x10/+0x18` (verified by the trace), while the exit readiness `1,1`
+  supplies the nonzero fields required by those readers. Original entry stage
+  names were `2,3`; the replacement's entry `0,0` reflects that readiness is
+  held in the owned adapter record before link, so comparing raw entry bytes
+  across O/M would compare unlike representations.
+- Uniform/sampler locations at `+0x1c..+0x30`, `+0x34..+0x70`, `+0x74`:
+  `renderer/live/eu4_metal_live.mm:1727-1747` reads the six entries only as
+  signed activity (`location < 0` inactive), enforces exactly one active
+  slot, copies the active value into `GfxUniformBinding.location`, and
+  `renderer/engine/gfx_draw.cpp:76-97` checks the same one-active invariant
+  and equality with that copied value. Metal backend code consumes vertex
+  attribute `.location` but does not consume `uniform.location`; the Metal
+  `_GfxSetShader` wrapper passes `effects=nullptr` to `gfx_set_shader`
+  (`eu4_metal_live.mm:2228-2229`), so it never reads the location table.
+  The reconstructed GL reader (`eu4_gl_live.cpp:189-192,205`) does submit
+  numeric locations to GL, which is why O/G pairs retain exact numeric
+  equality. The M marker `0` for active `UNIFORM0` and `tex0` with `-1` for
+  inactive entries therefore preserves exactly the activity and sole-slot
+  invariant its readers consume; numeric value `1` is not observable in M.
+- `vertextex0` at `+0x74`: both traces observe `-1` (inactive); the original
+  unit-15 rule remains open for any later admitted active vertex sampler
+  interface and is not claimed here.

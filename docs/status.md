@@ -2,37 +2,34 @@
 
 ## Migration orientation
 
-- **Current candidate worktree** (HEAD `258d7d8` plus uncommitted round-8
-  edits, dirty worktree). Round-7 `_GfxLinkShader` O/G implementation and
-  evidence are committed in HEAD (`renderer/live/eu4_gl_live.cpp`,
-  `validation/function_compare.py`, tests and dossier; retained O/G traces
-  `dsh-trace-8e6b91i0`/`dsh-trace-1_t56jqw` inv1 and
-  `dsh-trace-fw2al3q_`/`dsh-trace-8g8d1xro` inv8). Round 8 exported the
-  prepared Metal replacement as `eu4_metal_live_link_shader`
+- **Current candidate worktree** (HEAD `9899533` plus uncommitted round-9
+  documentation edits, dirty worktree). Round 8's prepared-Metal link work is
+  committed in HEAD: exported `eu4_metal_live_link_shader`
   (`renderer/live/eu4_metal_live.mm`; built artifact SHA-256
   `06fdd4c8cc99c0a9d891ceb969e78f4c14c902e14375e97869be0fb0bc400bc6` both
-  architectures), acquired M invocation 1 `dsh-trace-l2crabgr`
-  (`metal-live`, prepared association `dsh-metal-28jo5l6w/metal-live`), and
-  updated `native_link_shader`/`compare_link_shader` so GL pairs keep exact
-  numeric locations/stages while cross-Metal pairs compare admitted program
-  metadata, exit stage readiness and location activity. O/M inv1
-  `.build/r8-link-om-inv1` and G/M inv1 `.build/r8-link-gm-inv1` are `exact`;
-  O/G inv1/inv8 rechecks remain `exact`; pre-normalization O/M
-  `.build/r8-link-om-inv1-pre` truthfully recorded marker/readiness
-  differences. `LinkShaderContractTests` passes (4 tests), both
-  `eu4-live-host` architectures pass (260/264 checks), both direct
-  engine-draw controls exit 0, and full `tests.test_trace` keeps its known
-  environmental failures (99 tests: 27 failures, 52 errors, 9 skipped).
-  Fresh exclusive Metal capture `dsh-metal-ucj9m6m3/metal-live` (artifact
-  `06fdd4c8...`) stops at invocation-8 `_GfxLinkShader` (caller `0x1511f76`,
-  "no prepared program matches the reached interface", 61 events, 2 ops,
-  context active). Dynamic unprepared translation remains prerequisite-blocked:
-  x86-64 static `glslang`+`SPIRV-Cross` linkage is absent (installed Homebrew
-  libraries arm64-only, no local sources/x86-64 copies, cache empty, network
-  resolution unavailable); no per-shader MSL hardcoding. Count=7 trace
-  acquisitions `dsh-trace-5sa9rxm4`/`dsh-trace-_uaesq71` and G inv5
-  `dsh-trace-v1s1w3mg` had scientific boundary problems and are not admitted
-  evidence. Details and limits:
+  architectures), M invocation-1 trace `dsh-trace-l2crabgr` (`metal-live`,
+  prepared association `dsh-metal-28jo5l6w/metal-live`), and mode-aware
+  `native_link_shader`/`compare_link_shader` (`validation/function_compare.py`).
+  O/M `.build/r8-link-om-inv1`, G/M `.build/r8-link-gm-inv1`, and O/G inv1/inv8
+  rechecks `.build/r8-link-og-inv1-recheck`/`-inv8-recheck` are `exact`; the
+  pre-normalization O/M run `.build/r8-link-om-inv1-pre` records the known
+  marker/readiness differences. Round 9 adds only the dossier reader-basis
+  justification (`_GfxLinkShader.md`) showing how shared draw/prepare and
+  Metal readers consume program/stage readiness and active/absent locations,
+  with no source or artifact change. Both `eu4-live-host` architectures pass
+  (260/264 checks), both direct engine-draw controls exit 0,
+  `LinkShaderContractTests` passes (4 tests), and full `tests.test_trace`
+  retains its known environmental failures (99 tests: 27 failures, 52 errors,
+  9 skipped). Fresh exclusive Metal capture `dsh-metal-ucj9m6m3/metal-live`
+  (artifact `06fdd4c8...`) stops at invocation-8 `_GfxLinkShader` (caller
+  `0x1511f76`, "no prepared program matches the reached interface", 61 events,
+  2 ops, context active). Dynamic unprepared translation remains
+  prerequisite-blocked: x86-64 static `glslang`+`SPIRV-Cross` linkage is
+  absent (installed Homebrew libraries arm64-only, no local sources/x86-64
+  copies, cache empty, network resolution unavailable); no per-shader MSL
+  hardcoding. Count=7 trace acquisitions `dsh-trace-5sa9rxm4`/
+  `dsh-trace-_uaesq71` and G inv5 `dsh-trace-v1s1w3mg` had scientific boundary
+  problems and are not admitted evidence. Details and limits:
   [`_GfxLinkShader`](knowledge/gfx/shaders/_GfxLinkShader.md#round-8-prepared-metal-link-evidence-and-translator-blocker-2026-12-19).
 - **Retained earlier candidate evidence (present in `a193c46`, prior rounds).**
   `renderer/live/eu4_gl_live.cpp`, `renderer/engine/gfx_set_depth_state.{hpp,cpp}`
