@@ -383,6 +383,11 @@ def main(debugger):
             killed = False
         observation["killed"] = killed
         observation["invocations"] = captured
+        observation["requested_count"] = count
+        observation["captured_count"] = len(captured)
+        if 0 < len(captured) < count and observation.get("status") not in ("incomplete", "unknown-function"):
+            observation["detail"] = (
+                f"captured {len(captured)} of {count} requested invocations before trace budget")
         if captured and observation.get("status") not in ("incomplete", "unknown-function"):
             observation["status"] = "captured"
         _write(spec, observation)

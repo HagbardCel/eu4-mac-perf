@@ -16,6 +16,54 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### DSH compaction tuning, `eu4_inspect` Metal/association support, direct Metal capture, and invocation pairing (2026-12-19)
+
+The `phase7/continuous-migration-60` session (`session-536760c8`, 4 checkpoints
+`573c2a9f`..`a598ba04`) progressed across 4 full capabilities, but exposed five
+repeatable friction points: 42 auto-compactions driven by `thresholdRatio: 0.14`
+plus cache-breaking `tool-result-pruner` passes, zero-artifact `eu4_trace`
+timeouts caused by equal inner/outer LLDB deadlines, `eu4_inspect` refusal on
+`dsh-metal-*` captures and prepared program associations, manual `bash`
+`tools.capture prepare --metal` ceremony plus unaligned init-shifted invocation
+comparisons in `eu4_live_compare`, and 3 short end-of-session spin rounds once
+`<10` minutes remained in the envelope.
+
+Extend `dsh/run.py`, `dsh/plugin/session.js`, `dsh/plugin/tools.js`,
+`tools/original_process.py`, `tools/trace/function_trace.py`, `tools/trace.py`,
+`tools/evidence.py`, `tools/capture.py`, `validation/function_compare.py`, and
+existing unit/plugin test suites without adding subsystems, dependencies,
+controllers, or weakened controls. On 2026-12-19 the operator approved Option A
+(initial estimate +234/−22, net +212 LOC), Extension B1 (direct `metal-live`
+capture, initial estimate +25 net LOC), Extension B2 (explicit paired invocation
+selection in `eu4_live_compare`, initial estimate +35 net LOC; combined estimate
++272 net LOC, projected ~57,031 LOC), and raising the inter-round reserve to 10
+minutes (`ROUND_RESERVE_MS = 600_000`) to stop launching new rounds when `<10m`
+remain.
+
+| Harness responsibility | Added from `2e50cbca` | Removed | Net | Cumulative vs `bd719b90` |
+| --- | ---: | ---: | ---: | ---: |
+| Shared (`tools/evidence.py`, `tools/original_process.py`) | +158 | −12 | +146 | +329 |
+| Acquisition (`tools/capture.py`) | +54 | −0 | +54 | +148 |
+| Agent (`dsh/run.py`, `dsh/plugin/tools.js`, `dsh/plugin/session.js`) | +65 | −20 | +45 | +246 |
+| Qualification (`validation/function_compare.py`) | +34 | −9 | +25 | +128 |
+| Research (`tools/trace.py`, `tools/trace/function_trace.py`) | +20 | −0 | +20 | +301 |
+| Tests (`tests/test_workload.py`, `test_trace.py`, `test_live.py`, `test_launcher.py`, `dsh/plugin/tests/integration.test.js`) | +200 | −8 | +192 | +1,637 |
+| **Total** | **+531** | **−49** | **+482** | **+2,851** |
+
+The [tracked census](#reproducing-the-census) gives H = C = **57,241 LOC**
+and M = 0 (+482 net from `2e50cbca`'s 56,759; +210 LOC above the combined +272
+initial estimate, driven by full negative-control test coverage for B1/B2 and
+confinement paths (+94 tests above Option A's +98 estimate), strict symlink and
+size-bound confinement in `tools/evidence.py` (+57 shared above +89), explicit
+operator/request error classification in `tools/capture.py` (+29), and DSH
+preset pruner/schema/reserve guards (+34), partially offset by −4 across
+qualification/research; temporary overlap 0). The cumulative harness change from
+`bd719b90` (B0 = 54,390) is +3,370/−519, net **+2,851 LOC**. Documentation
+updates (`AGENTS.migration.md` at 11,654 bytes, new
+`docs/knowledge/renderer/live-seams.md`, `dsh/README.md`, and `docs/budget.md`)
+are outside the maintained source census. On 2026-12-19 the operator approved
+the +210 LOC actual-vs-estimate variance (`57,241` vs `57,031`).
+
 ### `eu4_inspect` trace support, tool JSON Schemas, and DSH visibility controls (2026-12-19)
 
 The `phase7/continuous-migration-60` session (`session-8d67961d`, checkpoint

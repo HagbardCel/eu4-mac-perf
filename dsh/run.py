@@ -39,12 +39,14 @@ DISABLED = ("schedule", "terminal-controller", "workspace-files", "ui-deliverabl
             "harness-dev-context",
             "preset-ptc", "preset-minimal", "preset-cordis")
 PRESET_DISABLED = ("tool-schedule", "skill-filesystem", "tool-skill", "planning",
-                   "delegation", "tool-ask-user", "tool-web", "present",
-                   "tool-office", "tool-plugin-manager")
+                   "delegation", "tool-ask-user", "tool-todo", "tool-web",
+                   "present", "tool-office", "tool-plugin-manager")
 PRESET_PLUGINS = re.compile(
     r"(?ms)^      - id: ([^\n]+)\n(.*?)(?=^      - id: |\Z)")
 PRESET_COMPACTION_BASIC = re.compile(
     r"(?ms)^          - id: compaction-basic\n(.*?)(?=^          - id: |\Z)")
+PRESET_TOOL_RESULT_PRUNER = re.compile(
+    r"(?ms)^          - id: tool-result-pruner\n(.*?)(?=^          - id: |\Z)")
 PRESET_INSTRUCTIONS_BLOCK = (
     "        name: '@deepseek-ai/dsh-agent-instructions'\n"
     "        config:\n"
@@ -58,8 +60,11 @@ COMPACTION_BASIC_BLOCK = (
     "              modelPolicies:\n"
     "                - provider: opencode-go\n"
     "                  model: deepseek-v4.1-flash\n"
-    "                  thresholdRatio: 0.14\n"
-    "                  retainTokens: 32000\n")
+    "                  thresholdRatio: 0.22\n"
+    "                  retainTokens: 40000\n")
+TOOL_RESULT_PRUNER_BLOCK = (
+    "            name: '@deepseek-ai/dsh-compaction-tool-result-pruner'\n"
+    "            disabled: true\n")
 MAX_INLINE_TOKENS = 3000
 SOURCE_POLICY = ("harness-development source budget applies cumulatively to harness work "
                  "from the agreed role-separation baseline; autonomous migration source "
@@ -305,11 +310,17 @@ def standard_preset_patch(default_config: str) -> str:
                      if re.search(r"(?m)^        disabled:", block)
                      else block.rstrip("\n") + "\n        disabled: true\n")
         elif pid == "compaction":
-            comp = list(PRESET_COMPACTION_BASIC.finditer(block))
-            if len(comp) != 1 or "@deepseek-ai/dsh-compaction-basic" not in comp[0].group(1):
-                raise SystemExit("run: default standard preset has an unexpected compaction-basic row")
-            block = (f"{block[:comp[0].start()]}          - id: compaction-basic\n"
-                     f"{COMPACTION_BASIC_BLOCK}{block[comp[0].end():]}")
+            for pattern, row_id, pkg, replacement in (
+                (PRESET_COMPACTION_BASIC, "compaction-basic",
+                 "@deepseek-ai/dsh-compaction-basic", COMPACTION_BASIC_BLOCK),
+                (PRESET_TOOL_RESULT_PRUNER, "tool-result-pruner",
+                 "@deepseek-ai/dsh-compaction-tool-result-pruner", TOOL_RESULT_PRUNER_BLOCK),
+            ):
+                found = list(pattern.finditer(block))
+                if len(found) != 1 or pkg not in found[0].group(1):
+                    raise SystemExit(f"run: default standard preset has an unexpected {row_id} row")
+                block = (f"{block[:found[0].start()]}          - id: {row_id}\n"
+                         f"{replacement}{block[found[0].end():]}")
         parts.append(f"      - id: {pid}\n{block}")
     if seen.count("agent-instructions") != 1:
         raise SystemExit("run: default standard preset has an unexpected agent-instructions row")
@@ -376,6 +387,9 @@ def compose(paths: dict, environment: dict) -> None:
     comp = PRESET_COMPACTION_BASIC.findall(preset_map.get("compaction", ""))
     if len(comp) != 1 or comp[0].rstrip("\n") + "\n" != COMPACTION_BASIC_BLOCK:
         raise SystemExit("run: preset-standard.compaction must configure bounded compaction-basic policy")
+    pruner = PRESET_TOOL_RESULT_PRUNER.findall(preset_map.get("compaction", ""))
+    if len(pruner) != 1 or not re.search(r"(?m)^            disabled: true\s*$", pruner[0]):
+        raise SystemExit("run: preset-standard.compaction must disable tool-result-pruner")
 
 
 def same_artifact(first: str, second: str) -> bool:

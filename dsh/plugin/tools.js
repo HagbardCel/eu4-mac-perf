@@ -323,23 +323,43 @@ export const DEFINITIONS = [
   {
     name: 'eu4_live_compare',
     description: 'Diagnostic O/G, G/M or O/M comparison. {"reference":"evidence:dsh-trace-<id>","candidate":"evidence:dsh-trace-<id>","out":".build/new-pair"}. '
+      + 'Optional reference_invocation/candidate_invocation pair explicitly shifted post-init invocations with matching caller_rva. '
       + 'Check disposition before porting. input_differences are entry values [reference,candidate] to investigate upstream.',
     parameters: {
       reference: { type: 'string', required: true },
       candidate: { type: 'string', required: true },
       out: { type: 'string', required: true },
+      reference_invocation: { type: 'integer', description: 'Optional 1-based invocation number (1–1000000) selected from reference.' },
+      candidate_invocation: { type: 'integer', description: 'Optional 1-based invocation number (1–1000000) selected from candidate.' },
     },
     module: 'validation.function_compare',
-    argv: (args, config) => ['--reference', retained(args.reference, 'reference', config),
-      '--candidate', retained(args.candidate, 'candidate', config),
-      '--out', candidate(args.out, 'out', config)],
+    argv: (args, config) => {
+      const argv = ['--reference', retained(args.reference, 'reference', config),
+        '--candidate', retained(args.candidate, 'candidate', config),
+        '--out', candidate(args.out, 'out', config)]
+      for (const [key, flag] of [['reference_invocation', '--reference-invocation'],
+        ['candidate_invocation', '--candidate-invocation']]) {
+        if (args[key] !== undefined) {
+          if (!Number.isInteger(args[key]) || args[key] < 1 || args[key] > 1000000)
+            throw new ToolError(`${key} must be a JSON integer from 1 to 1000000`)
+          argv.push(flag, String(args[key]))
+        }
+      }
+      return argv
+    },
   },
   {
     name: 'eu4_capture',
     live: true,
-    description: 'Acquire one prepared rendering request (request: candidate-relative directory from tools.capture '
-      + 'prepare) in the operator-bound background display; reports operational {ok, problems, settled} and scientific status, and operational failure terminates the goal.',
-    parameters: { request: { type: 'string', required: true } },
+    description: 'Acquire one rendering or exclusive-Metal capture in the operator-bound background display. '
+      + 'Pass {"mode":"metal-live","prepared_association":"evidence:e3b-consolidated-association"} for direct Metal '
+      + 'continuation (no tools.capture prepare needed), or {"request":".build/<dir>"} for a prepared request. '
+      + 'Reports operational {ok, problems, settled} and scientific status; operational failure terminates the goal.',
+    parameters: {
+      request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is metal-live).' },
+      mode: { type: 'string', enum: ['metal-live'], description: 'Run exclusive-Metal continuation directly without tools.capture prepare.' },
+      prepared_association: { type: 'string', description: 'Admitted prepared association (evidence:<path> or candidate-relative) for direct metal-live.' },
+    },
     module: 'tools.capture',
     root: config => config.roots.integration,
     privileged: true,
@@ -347,6 +367,15 @@ export const DEFINITIONS = [
       if (!config.live?.capture) throw new ToolError('the operator-bound rendering capture configuration is absent', true)
       const operator = { ...config.live.capture }
       if (config.live.candidateGl) operator.candidateGl = config.live.candidateGl
+      if (args.mode === 'metal-live') {
+        if (args.request !== undefined) throw new ToolError('request cannot be combined with direct mode metal-live')
+        const argv = ['acquire-metal', JSON.stringify(operator)]
+        if (args.prepared_association !== undefined) argv.push('--prepared-association',
+          required(args.prepared_association, 'prepared_association'))
+        return argv
+      }
+      if (args.mode !== undefined) throw new ToolError('mode must be metal-live when supplied')
+      if (args.prepared_association !== undefined) throw new ToolError('prepared_association requires mode metal-live')
       return ['acquire', candidate(args.request, 'request', config), JSON.stringify(operator)]
     },
   },
@@ -418,9 +447,10 @@ export const DEFINITIONS = [
   },
   {
     name: 'eu4_inspect',
-    description: 'Inspect a retained workload (operation, resource or program) or retained native-trace acquisition '
-      + '(request selectors, lifecycle, metal report, bounded observations) from declared metadata; omit input to '
-      + 'list evidence with trace summaries, e.g. {"limit":5,"offset":0}. Input is candidate-relative or evidence:<path>.',
+    description: 'Inspect a retained workload (operation, resource or program), native-trace acquisition (dsh-trace-*), '
+      + 'exclusive-Metal capture (dsh-metal-* or dsh-metal-*/metal-live), or prepared program association (e3b-*) '
+      + 'from declared metadata; omit input to list evidence with trace/Metal summaries, e.g. {"limit":5,"offset":0}. '
+      + 'Input is candidate-relative or evidence:<path>.',
     parameters: {
       input: { type: 'string' },
       operation: { type: 'integer' },

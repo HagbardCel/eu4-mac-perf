@@ -73,10 +73,11 @@ The launcher refuses to start unless:
   configures `preset-standard` to load only `AGENTS.migration.md` with
   project-local overlays disabled (`localInstructionFileCandidates: []`),
   disable unused/blocked preset plugins (`tool-schedule`, `skill-filesystem`,
-  `tool-skill`, `planning`, `delegation`, `tool-ask-user`, `tool-web`,
-  `present`, `tool-office`, `tool-plugin-manager`), and bind a
-  `compaction-basic` `modelPolicies` threshold (`thresholdRatio: 0.14`,
-  `retainTokens: 32000`) for `opencode-go/deepseek-v4.1-flash`;
+  `tool-skill`, `planning`, `delegation`, `tool-ask-user`, `tool-todo`,
+  `tool-web`, `present`, `tool-office`, `tool-plugin-manager`), disable
+  `preset-standard.compaction.tool-result-pruner`, and bind a
+  `compaction-basic` `modelPolicies` threshold (`thresholdRatio: 0.22`,
+  `retainTokens: 40000`) for `opencode-go/deepseek-v4.1-flash`;
 - the read-only [static corpus](#scientific-tools) opens and its provenance
   matches the index and pinned executable;
 - the bound Python interpreter imports NumPy, and the qualifier's `PATH`,
@@ -298,26 +299,22 @@ hosts normally run on arm64.
 
 ### Continue authentic exclusive-Metal execution
 
-After building the admitted x86-64 candidate (`eu4-metal-live`), prepare the
-continuation request with the existing operator-bound executable and candidate
-build output, then invoke `eu4_capture` with its candidate-relative directory:
-
-```sh
-python3.14 -m tools.capture prepare --metal \
-  --prepared-programs "$EU4_EVIDENCE_ROOT/research/e3b-consolidated-association" \
-  --out .build/live-prim-ret
-```
+After building the admitted x86-64 candidate (`eu4-metal-live`), invoke
+`eu4_capture` directly with `mode: "metal-live"` and the admitted prepared
+association (no separate `tools.capture prepare` step required):
 
 ```json
-{"request": ".build/live-prim-ret"}
+{"mode": "metal-live", "prepared_association": "evidence:e3b-consolidated-association"}
 ```
 
+The standalone `tools.capture prepare --metal --out <dir>` + `{"request": "<dir>"}`
+flow remains supported for offline scripts and GL/gl-live captures.
 The pinned executable and fixed observer/display libraries come from the
-current `live.capture.files` binding; `--metal` resolves the authorized
-`.build/x86_64/libeu4-metal-live.dylib` candidate output, and the request must
-use a fresh directory. A settled expected unsupported boundary is returned as
-a normal result and permits the next step; it does not by itself establish
-general equivalence.
+current `live.capture.files` binding; `mode: "metal-live"` resolves the authorized
+`.build/x86_64/libeu4-metal-live.dylib` candidate output. A settled expected
+unsupported boundary is returned as a normal result (with `ops_executed`,
+`caller_rva` and `boundary_reason` in `observed_boundary`) and permits the next
+step; it does not by itself establish general equivalence.
 
 The verified `_GfxSetPrimitiveType` emulation request is:
 
@@ -515,17 +512,21 @@ emulated-original evidence. Ghidra is also used by the supplementary function
 differential's exact function-body scope check; neither is part of routine
 indexed retrieval.
 
-`eu4_inspect` summarizes a workload (operation, resource or program) or a
+`eu4_inspect` summarizes a workload (operation, resource or program), a
 retained `native-trace` acquisition (`acquisition.json` digest, `eu4_trace`-ready
 request selectors, lifecycle, optional Metal report summary and bounded paged
-invocations) from declared metadata without reading workload payload bodies;
+invocations), a retained `metal-capture` (`dsh-metal-*` or `dsh-metal-*/metal-live`,
+including receipt, report header with `ops_executed`/`caller_rva`/`init_witness`,
+and paged `events`), or a `prepared-association` (`association.json` and paged
+confined `program.json` summaries) from declared metadata without reading
+workload or shader payload bodies;
 other directories return a correctable exit-2 request refusal. With no input it
 enumerates admitted evidence; the research listing is paginated from directory
 metadata first, then
 selected native-trace entries include a concise `function_observation` summary
-(`acquisition`, `mode`, `function`, `rva`, `replacement`, `status`,
-`evidence_tier`) read from declared acquisition/request/lifecycle metadata
-without reading observation payload documents. Each metadata file is limited
+and Metal captures include a concise `metal_capture` summary (`status`,
+`boundary`, `boundary_kind`, `ops_executed`, `checkpoint_reached`) read from
+declared metadata without reading observation payload documents. Each metadata file is limited
 to 64 KiB for discovery. Oversized or malformed metadata and linked native
 directories leave the directory listed without a summary. If a response would
 exceed the worker's 512,000-byte limit, reduce `--limit` and continue with
@@ -578,7 +579,13 @@ candidate, and the same acquisition is never a scientific pass. It runs from the
 candidate checkout so candidate comparison changes execute under the same
 confinement; the candidate supplies observations, never an independent verdict.
 The result is `exact`, `divergent`, `incomparable`, `incomplete` or
-`unsupported`, labelled diagnostic even for `exact`. An unsupported function or
+`unsupported`, labelled diagnostic even for `exact`. Optional
+`reference_invocation` and `candidate_invocation` select specific 1-based
+invocations from retained traces and, when both are explicitly supplied, allow
+paired post-init comparisons whose invocation index shifted because Metal
+replaces `_GfxInit` (while still strictly enforcing identical `caller_rva`,
+executable identity, function identity and provenance; recorded in
+`identity.invocation_correspondence`). An unsupported function or
 entry effect is reported explicitly rather than mapped to another comparator.
 
 For corresponding vertex, shader and texture setter calls, an optional
@@ -637,8 +644,12 @@ observation becomes a retained acquisition under the research destination,
 holding the admitted executable, the candidate snapshot and its provenance, the
 process lifecycle, the display/settings restoration and, when present, the
 scientific observation and Metal report. The result is a bounded summary
-(acquisition reference, status, selectors, invocation counts, observed dispatch
-and diagnostic findings); detailed observations remain in the retained files.
+(acquisition reference, status, selectors, invocation counts, observed dispatch,
+`invocations_summary` with `caller` and `caller_rva` when `count > 1`, and
+diagnostic findings); detailed observations remain in the retained files.
+LLDB receives an inner deadline 5 seconds ahead of the outer process budget so
+multi-invocation probes flush captured invocations cleanly before timeout
+instead of losing observations.
 Memory selectors accept `name@exit=register:offset:size` for a region that only
 exists after the call (the returned object read from `rax`).
 
@@ -792,12 +803,12 @@ bounded deadline terminate rather than consuming rounds with no-progress
 reports; never mark the permanent migration mission complete. Ordinary
 scientific failures remain scientific findings and do not terminate the goal.
 
-The 60-second reserve applies to admission of new continuation rounds.
-Allow for the operation, cleanup and verification. In the December 19 sessions,
-traces took about 43–49 seconds and a capture about 19 seconds. Active rounds
-are never interrupted by this reserve; it prevents spinning through no-op
-continuation rounds once insufficient time remains for safe verifiable work.
-Report unchanged results once and allow native settlement. Do not poll the clock.
+The 10-minute (600-second) reserve applies to admission of new continuation
+rounds (`turn > 1`). Active rounds are never interrupted by this reserve; once
+fewer than 10 minutes remain at a round boundary, the previous round's
+checkpoint is flushed and admission closes (`disposition: "expired"`) so DSH
+does not spin through short low-value rounds at the end of an envelope.
+Report results cleanly and allow native settlement. Do not poll the clock.
 
 The launcher retains sanitized launch facts in the dedicated home's `state/`
 beside the unique stop marker: candidate, branch and starting SHA; validator

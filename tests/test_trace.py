@@ -2581,3 +2581,86 @@ class SetterTrustedPathTests(unittest.TestCase):
         self.assertEqual(trace._candidate_problems(request, "metal-live"), [])
         self.assertTrue(trace._candidate_problems(
             {**request, "mode": "gl-live"}, "gl-live"))
+
+    def test_explicit_invocation_selection_and_shift_correspondence(self):
+        original = self._state("gl", candidate=False)
+        metal = self._state("metal-live", candidate=True)
+        original["path"], metal["path"] = "ref", "cand"
+        original["observation"]["invocation"] = 3
+        metal["observation"]["invocation"] = 1
+
+        def run_compare(**kwargs):
+            with mock.patch.object(trace, "admit_acquisition", side_effect=[original, metal]) as admit:
+                return fc.compare_retained("ref", "cand", **kwargs), admit.call_args_list
+
+        default, _ = run_compare()
+        self.assertEqual(default["disposition"], "incomparable")
+        one_sided, _ = run_compare(reference_invocation=3)
+        self.assertEqual(one_sided["disposition"], "incomparable")
+        paired, calls = run_compare(reference_invocation=3, candidate_invocation=1)
+        self.assertEqual(paired["disposition"], "exact")
+        self.assertEqual(
+            (paired["identity"]["reference_invocation"], paired["identity"]["candidate_invocation"],
+             paired["identity"]["invocation_correspondence"]), (3, 1, "explicit_shift"))
+        self.assertEqual([c.kwargs["selected"] for c in calls], [3, 1])
+        metal["observation"]["return_address"] += 4
+        mismatched_caller, _ = run_compare(reference_invocation=3, candidate_invocation=1)
+        self.assertEqual(mismatched_caller["disposition"], "incomparable")
+        for bad in ({"reference_invocation": 0}, {"candidate_invocation": trace.MAX_INVOCATION + 1}):
+            with self.assertRaises(ValueError):
+                fc.compare_retained("ref", "cand", **bad)
+
+    def test_trace_flush_reserve_and_boundary_summary_fields(self):
+        report = {
+            "status": "stopped", "phase": "after_init", "boundary": "_GfxPresent",
+            "boundary_kind": "expected_unsupported_engine_boundary",
+            "boundary_disposition": "expected_unsupported_engine_boundary",
+            "boundary_rva": "0x15ea6cb", "caller_rva": "0x149db0e", "ops_executed": 2,
+            "init_attempted": True, "init_succeeded": True, "handoff_verified": True,
+            "context_active": True, "events": [
+                {"kind": "init_success", "reason": ""},
+                {"kind": "expected_unsupported_engine_boundary", "reason": "guarded entry"}],
+        }
+        summary, issues = original_process.metal_report_observation(report)
+        self.assertEqual(issues, [])
+        self.assertEqual((summary["ops_executed"], summary["caller_rva"], summary["boundary_reason"]),
+                         (2, "0x149db0e", "guarded entry"))
+
+        captured_spec = {}
+        out = support.scratch(self) / "trace-out"
+        exe = support.scratch(self) / "eu4"
+        exe.write_bytes(b"exe")
+        fake_obs = {"status": "no-invocation", "killed": True, "pid": 123, "debuggee_state": "exited"}
+
+        def fake_run(cmd, *, timeout, env, **kwargs):
+            captured_spec["timeout"] = timeout
+            captured_spec["spec"] = json.loads(Path(env["EU4_TRACE_SPEC"]).read_text())
+            captured_spec["now"] = time.monotonic()
+            (out / "observation.json").write_text(json.dumps(fake_obs))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with (mock.patch.object(original_process.process, "run", side_effect=fake_run),
+              mock.patch.object(original_process, "_stop_game", return_value={
+                  "started": True, "identity_known": True, "terminated": True, "reaped": True})):
+            original_process.run(Path("/tmp/script.py"), {"function": "f"}, exe=exe, timeout=40.0,
+                                 out=out, deadline=time.monotonic() + 50.0)
+        self.assertLess(captured_spec["spec"]["deadline_monotonic"] - captured_spec["now"],
+                        captured_spec["timeout"] - 3.5)
+
+        multi = trace._public_summary({
+            "ok": False, "mode": "gl",
+            "operational": {"ok": True, "problems": [], "execution_outcome": "completed", "settled": True},
+            "scientific": {"status": "incomplete", "problems": ["partial"], "diagnostics": []},
+            "request": {"function": "_GfxSetDepthStencilState", "rva": "0x15ea261", "count": 4},
+            "observation": {
+                "status": "captured", "image_base": 0x100000000, "evidence_tier": "authentic-original",
+                "invocations": [
+                    {"invocation": 1, "status": "captured", "caller": "GfxInit",
+                     "return_address": 0x1015ea4dd, "returned": True},
+                    {"invocation": 2, "status": "captured", "caller": "Setup2d",
+                     "return_address": 0x10149aa10, "returned": True}],
+            },
+        }, Path("/tmp/r"), "gl", None)
+        self.assertEqual(
+            [(e["invocation"], e["caller"], e["caller_rva"]) for e in multi["invocations_summary"]],
+            [(1, "GfxInit", "0x15ea4dd"), (2, "Setup2d", "0x149aa10")])

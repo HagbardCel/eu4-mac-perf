@@ -480,6 +480,21 @@ def _public_summary(report: dict, root: Path, mode: str,
                 set(admitted["memory"].get("entry") or {}) |
                 set(admitted["memory"].get("exit") or {}))
         result["observation"] = summary
+    raw_invocations = raw.get("invocations") if isinstance(raw.get("invocations"), list) else None
+    if raw_invocations and (len(raw_invocations) > 1
+                            or (report.get("request") or request or {}).get("count", 1) > 1):
+        base = observed.get("image_base")
+        result["invocations_summary"] = [
+            {
+                "invocation": item.get("invocation"),
+                "status": item.get("status"),
+                "caller": item.get("caller"),
+                **({"caller_rva": hex(item["return_address"] - base)}
+                   if isinstance(base, int) and isinstance(item.get("return_address"), int) else {}),
+                "returned": item.get("returned"),
+            }
+            for item in raw_invocations[:MAX_COUNT] if isinstance(item, dict)
+        ]
     result["references"] = report.get("references")
     result["source"] = report.get("source")
     return result

@@ -763,7 +763,9 @@ def _normalized_live_pair(reference: dict, candidate: dict, function: str, entry
         return None, _disposition(["the two executions are not the same game build"],
                                   "unsupported", ())
     problems = []
-    if original["invocation"] != replacement["invocation"]:
+    allow_shift = bool(reference.get("allow_invocation_shift")
+                       and candidate.get("allow_invocation_shift"))
+    if not allow_shift and original["invocation"] != replacement["invocation"]:
         problems.append(f"the invocation differs ({original['invocation']} vs "
                         f"{replacement['invocation']})")
     if original["caller_rva"] != replacement["caller_rva"]:
@@ -891,8 +893,10 @@ def _binding_inputs(state: dict) -> dict:
     """Read only observed entry fields whose pointer roles can be established."""
     observation, request = state["observation"], state["request"]
     registers = {reg: observation["registers"]["entry"][reg] for reg in request.get("registers", ())}
-    memory = {m["name"]: observation["memory"]["entry"][m["name"]]
-              for m in request["memory"] if m.get("phase") != "exit"}
+    entry_memory = (observation.get("memory") or {}).get("entry") or {}
+    memory = {m["name"]: entry_memory[m["name"]]
+              for m in request.get("memory", ())
+              if m.get("phase") != "exit" and m["name"] in entry_memory}
     fields = {}
     for region, register, offset, name in (("handle", "rdi", 0xA8, "master"),
                                            ("samplers", "r9", 0x14, "sampler_header")):
@@ -920,14 +924,21 @@ def _binding_inputs(state: dict) -> dict:
     return fields
 
 
-def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
+def compare_retained(reference: Path | str, candidate: Path | str, *,
+                     reference_invocation: int | None = None,
+                     candidate_invocation: int | None = None) -> dict:
     """Compare two retained acquisitions through their trusted acquisition admission."""
     from tools import trace
 
+    for label, value in (("reference_invocation", reference_invocation),
+                         ("candidate_invocation", candidate_invocation)):
+        if value is not None and (type(value) is not int or not 1 <= value <= trace.MAX_INVOCATION):
+            raise ValueError(f"{label} must be an integer from 1 to {trace.MAX_INVOCATION}")
     admitted, refusals = [], []
-    for name, directory in (("reference", reference), ("candidate", candidate)):
+    for name, directory, selected in (("reference", reference, reference_invocation),
+                                      ("candidate", candidate, candidate_invocation)):
         try:
-            admitted.append(trace.admit_acquisition(directory))
+            admitted.append(trace.admit_acquisition(directory, selected=selected))
         except trace.TracePrerequisiteError:
             raise
         except trace.TraceError as error:
@@ -935,6 +946,10 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
     if refusals:
         return _disposition(refusals[:1], "incomplete")
     first, second = admitted
+    allow_shift = reference_invocation is not None and candidate_invocation is not None
+    if allow_shift:
+        first = {**first, "allow_invocation_shift": True}
+        second = {**second, "allow_invocation_shift": True}
     left, right = first["request"], second["request"]
     rva = left.get("rva") if left.get("rva") == right.get("rva") else None
     compare = LIVE_CONTRACTS.get(rva)
@@ -946,7 +961,7 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
             and left["function"] == right["function"]
             and left["executable_sha256"] == right["executable_sha256"]
             and tuple(map(_execution_mode, admitted)) in ALLOWED_PAIRS
-            and a["invocation"] == b["invocation"]
+            and (allow_shift or a["invocation"] == b["invocation"])
             and a["return_address"] - a["image_base"] == b["return_address"] - b["image_base"]):
         ref_inputs, candidate_inputs = map(_binding_inputs, admitted)
         differences = {key: [value, candidate_inputs[key]] for key, value in ref_inputs.items()
@@ -954,6 +969,8 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
         if differences:
             result["input_differences"] = differences
 
+    ref_inv = first["observation"].get("invocation")
+    cand_inv = second["observation"].get("invocation")
     result["identity"] = {
         "format": 1,
         "comparator": "validation/function_compare.py",
@@ -965,7 +982,10 @@ def compare_retained(reference: Path | str, candidate: Path | str) -> dict:
                       "request_sha256": second["record"].get("request_sha256"),
                       "observation_sha256": second["record"].get("observation_sha256")},
         "function": first["request"].get("function"),
-        "invocation": first["observation"].get("invocation"),
+        "invocation": ref_inv,
+        "reference_invocation": ref_inv,
+        "candidate_invocation": cand_inv,
+        "invocation_correspondence": "explicit_shift" if allow_shift and ref_inv != cand_inv else "equal",
         "reference_mode": first["record"].get("mode"),
         "candidate_mode": second["record"].get("mode"),
     }
@@ -979,6 +999,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--candidate", required=True, type=Path)
+    parser.add_argument("--reference-invocation", type=int)
+    parser.add_argument("--candidate-invocation", type=int)
     parser.add_argument("--out", required=True, type=Path,
                         help="fresh result directory")
     arguments = parser.parse_args(argv)
@@ -986,7 +1008,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         destination = admit_output(arguments.out)
         destination.mkdir(parents=True, exist_ok=True)
-        result = compare_retained(arguments.reference, arguments.candidate)
+        result = compare_retained(
+            arguments.reference, arguments.candidate,
+            reference_invocation=arguments.reference_invocation,
+            candidate_invocation=arguments.candidate_invocation)
         result = {**result, "diagnostic": True, "source": result.get("identity", {}).get(
             "comparator_source") or artifacts.source(str(REPO_ROOT))}
     except trace.TracePrerequisiteError as error:

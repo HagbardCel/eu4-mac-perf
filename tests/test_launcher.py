@@ -328,8 +328,16 @@ class LauncherPathTests(unittest.TestCase):
                 "      - id: skill-filesystem\n" + dict(LAUNCHER.PRESET_PLUGINS.findall(composed_preset))["skill-filesystem"],
                 "      - id: skill-filesystem\n        name: '@deepseek-ai/dsh-skill-filesystem'\n        disabled: false\n"),
              "preset-standard.skill-filesystem must be disabled"),
-            ("tamper-compaction", composed_preset.replace("thresholdRatio: 0.14", "thresholdRatio: 0.8"),
+            ("tamper-compaction", composed_preset.replace("thresholdRatio: 0.22", "thresholdRatio: 0.8"),
              "bounded compaction-basic policy"),
+            ("re-enable-pruner", composed_preset.replace(
+                "          - id: tool-result-pruner\n" + LAUNCHER.TOOL_RESULT_PRUNER_BLOCK,
+                "          - id: tool-result-pruner\n            name: '@deepseek-ai/dsh-compaction-tool-result-pruner'\n            disabled: false\n"),
+             "must disable tool-result-pruner"),
+            ("re-enable-todo", composed_preset.replace(
+                "      - id: tool-todo\n" + dict(LAUNCHER.PRESET_PLUGINS.findall(composed_preset))["tool-todo"],
+                "      - id: tool-todo\n        name: '@deepseek-ai/dsh-tool-todo'\n        disabled: false\n"),
+             "preset-standard.tool-todo must be disabled"),
         ):
             with self.subTest(tamper=label):
                 (home / "cordis.patch.yml").write_text(home_patch, encoding="utf-8")

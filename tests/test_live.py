@@ -789,6 +789,40 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
         self.assertTrue(any("outside the acquisition artifacts" in problem
                             for problem in problems))
 
+    def test_direct_metal_capture_builds_request_and_enforces_boundaries(self):
+        scratch = support.scratch(self, prefix="metal-direct-").resolve()
+        workspace = scratch / "candidate"
+        (workspace / ".build").mkdir(parents=True)
+        lib = workspace / ".build/libeu4-metal-live.dylib"
+        lib.write_bytes(b"metal-dylib")
+        assoc = support.prepared_association(
+            scratch / "evidence/research/e3b", scratch / "evidence/research/obs")
+        operator = {
+            "modes": ["gl", "metal-live"], "workspace": str(workspace),
+            "candidate": {"path": str(lib), "root": str(workspace / ".build"), "workspace": str(workspace)},
+            "files": {"exe": ["/exe", "e" * 64], "library": ["/obs", "o" * 64]},
+        }
+        seen = {}
+
+        def fake_acquire(req_dir, op):
+            seen["request"] = json.loads((req_dir / "request.json").read_text())
+            seen["operator"] = op
+            return {"ok": True, "mode": "metal-live", "operational": {"ok": True, "settled": True, "problems": []}}
+
+        with (mock.patch.object(capture.artifacts, "evidence_root", return_value=scratch / "evidence"),
+              mock.patch.object(capture, "_acquire", side_effect=fake_acquire)):
+            res = capture._acquire_metal(operator, prepared_association="evidence:e3b")
+            self.assertTrue(res["ok"])
+            self.assertEqual((seen["request"]["mode"], seen["request"]["library"]["path"]), ("metal-live", str(lib)))
+            self.assertEqual(seen["request"]["prepared_programs"]["directory"], str(assoc))
+            bad_ref = capture._acquire_metal(operator, prepared_association="evidence:../outside")
+            self.assertEqual((bad_ref["request_error"], bad_ref["operational"]["settled"]), (True, True))
+        lib.unlink()
+        missing = capture._acquire_metal(operator)
+        self.assertEqual((missing["request_error"], missing["operational"]["settled"]), (True, True))
+        denied = capture._acquire_metal({**operator, "modes": ["gl"]})
+        self.assertEqual((denied["request_error"], denied["operational"]["settled"]), (True, True))
+
 
 class LiveLaunchEnvelopeTests(unittest.TestCase):
     """Host lease, display and settings contract without an external procedure."""

@@ -248,13 +248,20 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
     write(routing.evidence, `research/${name}/native/request.json`, '{}')
   }
   await routing.execute('eu4_live_compare', { reference: 'evidence:dsh-trace-a',
-    candidate: 'evidence:dsh-trace-b', out: '.build/live' })
+    candidate: 'evidence:dsh-trace-b', out: '.build/live',
+    reference_invocation: 3, candidate_invocation: 1 })
   const spawn = routing.spawned.at(-1)
   assert.equal(spawn.cwd, routing.workspace)
   const evidence = routing.evidence
   assert.deepEqual(spawn.argv.slice(6), ['--reference', path.join(evidence, 'research/dsh-trace-a'),
     '--candidate', path.join(evidence, 'research/dsh-trace-b'),
-    '--out', path.join(routing.workspace, '.build/live')])
+    '--out', path.join(routing.workspace, '.build/live'),
+    '--reference-invocation', '3', '--candidate-invocation', '1'])
+  for (const bad of [{ reference_invocation: 0 }, { candidate_invocation: '1' }, { reference_invocation: 1000001 }]) {
+    await assert.rejects(routing.execute('eu4_live_compare',
+      { reference: 'evidence:dsh-trace-a', candidate: 'evidence:dsh-trace-b', out: '.build/live', ...bad }),
+    /JSON integer/)
+  }
   await assert.rejects(routing.execute('eu4_live_compare',
     { reference: 'evidence:../outside', candidate: 'evidence:a', out: 'out' }),
   /admitted diagnostic reference/)
@@ -271,11 +278,18 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
   assert.equal(missing.operational.length, 1)
   const captureRouting = toolHarness(t, { live: { capture, candidateGl } })
   await assert.rejects(captureRouting.execute('eu4_capture', { request: '/outside' }), /candidate-relative/)
+  await assert.rejects(captureRouting.execute('eu4_capture', { mode: 'metal-live', request: 'prepared' }), /cannot be combined/)
+  await assert.rejects(captureRouting.execute('eu4_capture', { prepared_association: 'evidence:e3b' }), /requires mode metal-live/)
   await captureRouting.execute('eu4_capture', { request: 'prepared', operator: { mode: 'gl', limit: 999 },
     candidate: { path: '/evil' }, modes: ['gl'] })
   assert.deepEqual(captureRouting.spawned[0].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
     'acquire', path.join(captureRouting.workspace, 'prepared'),
     JSON.stringify({ ...capture, candidateGl })])
+  await captureRouting.execute('eu4_capture', { mode: 'metal-live',
+    prepared_association: 'evidence:e3b-consolidated-association' })
+  assert.deepEqual(captureRouting.spawned[1].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
+    'acquire-metal', JSON.stringify({ ...capture, candidateGl }),
+    '--prepared-association', 'evidence:e3b-consolidated-association'])
 })
 
 test('infrastructure failures block independently of scientific and request results', async t => {
@@ -614,7 +628,7 @@ const sessionGuard = h => h.guards[0]
 const wrapupMessage = kind => ({ role: 'user', source: { kind: 'tool-goal', form: 'notice',
   summary: 'complete: test' }, content: [{ type: 'text', text: `<${kind}>\nObjective: "test"\n` }] })
 
-function sessionHarness(t, { seconds = 120, failSettlement = false, goal, terminals = [],
+function sessionHarness(t, { seconds = 900, failSettlement = false, goal, terminals = [],
   repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false,
   live, worker, agentPresets } = {}) {
   const evidence = path.join(repo.root, 'evidence')
@@ -724,7 +738,7 @@ test('the owner guard checks registration order, availability and job tools', as
   assert.match(check('read', { run_in_background: true }), /background/)
   for (const name of ['eu4_replay', 'eu4_capture', 'eu4_live_compare',
     'job_list', 'job_output', 'job_kill']) assert.equal(check(name), undefined)
-  for (const blocked of ['skill', 'subagent', 'workflow', 'web_search', 'present']) {
+  for (const blocked of ['skill', 'subagent', 'workflow', 'web_search', 'present', 'todo_write']) {
     assert.match(check(blocked), /confined foreground tools/)
   }
   const researchDir = path.join(h.repo.root, 'evidence', 'research')
@@ -1445,17 +1459,17 @@ test('the reserve applies to new rounds before and after awaits, never active st
   let elapsed = 0
   t.mock.method(performance, 'now', () => now() + elapsed)
   for (const when of ['before', 'during', 'active']) {
-    const { h, admit, end } = await enteredSession(t, { seconds: 90,
+    const { h, admit, end } = await enteredSession(t, { seconds: 720,
       goal: { id: 'goal-1', revision: 1, phase: 'active' } })
     write(h.workspace, 'renderer/last-work.c', 'int last_work;')
     h.runtime.spawn({})
     end(1)
     h.finishWriters()
     if (when === 'active') assert.equal((await admit(2)).kind, 'enter')
-    if (when !== 'during') elapsed += 45_000
+    if (when !== 'during') elapsed += 240_000
     const next = await admit(2, async () => {
       assert.notEqual(when, 'before')
-      if (when === 'during') elapsed += 45_000
+      if (when === 'during') elapsed += 240_000
       return { kind: 'enter' }
     })
     if (when === 'active') {

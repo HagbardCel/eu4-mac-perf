@@ -139,10 +139,11 @@ def _admitted_json(path: Path, directory: Path, max_bytes: int = TRACE_METADATA_
     return data, document
 
 
-def _optional_fields(path: Path, directory: Path, keys: tuple[str, ...]) -> dict | None:
+def _optional_fields(path: Path, directory: Path, keys: tuple[str, ...], *,
+                     max_bytes: int = TRACE_METADATA_BYTES) -> dict | None:
     if not (path.exists() or path.is_symlink()):
         return None
-    _, document = _admitted_json(path, directory)
+    _, document = _admitted_json(path, directory, max_bytes)
     return {k: document[k] for k in keys if k in document}
 
 
@@ -235,6 +236,130 @@ def inspect_trace(directory: Path | str, *, limit: int = DISCOVERY_LIMIT, offset
     }
 
 
+METAL_REPORT_FIELDS = (
+    "status", "phase", "boundary", "boundary_kind", "boundary_disposition",
+    "boundary_rva", "caller_rva", "ops_executed", "checkpoint_reached",
+    "checkpoint_image_sha256", "gl_trap_count", "prohibited_gl_count",
+    "invariant_failure_count", "premature_stop_count", "init_attempted",
+    "init_succeeded", "handoff_verified", "context_active", "shutdown_entered",
+    "shutdown_completed", "terminal_failure", "init_witness")
+
+
+def _metal_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
+    if directory.is_symlink() or not directory.is_dir():
+        return None
+    sub = directory / "metal-live"
+    for root_dir, raw_dir in ((directory, sub), (directory, directory)):
+        if raw_dir.is_symlink() or not raw_dir.is_dir():
+            continue
+        if any((raw_dir / name).exists() or (raw_dir / name).is_symlink()
+               for name in ("milestone-report.json", "metal-live-config.json")):
+            return root_dir, raw_dir
+    return None
+
+
+def _metal_capture_summary(directory: Path) -> dict | None:
+    """Concise retained Metal-capture metadata from declared report metadata."""
+    try:
+        pair = _metal_capture_dirs(directory)
+        if pair is None:
+            return None
+        root_dir, raw_dir = pair
+        report = _optional_fields(
+            raw_dir / "milestone-report.json", root_dir,
+            ("status", "boundary", "boundary_kind", "ops_executed", "checkpoint_reached"),
+            max_bytes=TRACE_OBSERVATION_BYTES)
+    except (EvidenceError, OSError, ValueError, RecursionError):
+        return None
+    if report is None:
+        return None
+    return {"acquisition": str(directory), "mode": "metal-live",
+            "evidence_tier": "authentic-candidate", **report}
+
+
+def inspect_metal_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
+                          offset: int = 0) -> dict:
+    """Summarize one retained exclusive-Metal capture with bounded paged events."""
+    input_dir = Path(directory)
+    if input_dir.is_symlink() or not input_dir.is_dir():
+        raise EvidenceError(f"metal capture directory is not admitted: {input_dir}")
+    pair = _metal_capture_dirs(input_dir)
+    if pair is None:
+        raise EvidenceError("directory is not a supported metal-live capture")
+    root_dir, raw_dir = pair
+    req_path, rep_path = raw_dir / "request.json", raw_dir / "milestone-report.json"
+    req_raw, req = (_admitted_json(req_path, root_dir)
+                    if req_path.exists() or req_path.is_symlink() else (None, {}))
+    rep_raw, rep = (_admitted_json(rep_path, root_dir, TRACE_OBSERVATION_BYTES)
+                    if rep_path.exists() or rep_path.is_symlink() else (None, None))
+    if req_raw is None and rep_raw is None:
+        raise EvidenceError("metal capture has no request or milestone report")
+    receipt = _optional_fields(
+        raw_dir / "launch-receipt.json", root_dir,
+        ("ok", "pid", "stopping_reason", "isolated", "loaded", "cleanup", "problems"),
+        max_bytes=TRACE_OBSERVATION_BYTES)
+    admission = (_optional_fields(root_dir / "artifact-admission.json", root_dir,
+                                  ("mode", "source", "library"))
+                 if root_dir != raw_dir else None)
+    report_summary = ({k: rep[k] for k in METAL_REPORT_FIELDS if k in rep}
+                      if isinstance(rep, dict) else None)
+    raw_events = rep.get("events") if isinstance(rep, dict) and isinstance(rep.get("events"), list) else []
+    return {
+        "input": str(input_dir),
+        "sha256": sha256_bytes(rep_raw if rep_raw is not None else req_raw),
+        "kind": "metal-capture", "mode": "metal-live",
+        "evidence_tier": "authentic-candidate",
+        "request": {k: req[k] for k in ("mode", "executable", "library", "prepared_programs") if k in req},
+        "admission": admission, "receipt": receipt, "report": report_summary,
+        "events": page(raw_events, limit, offset),
+        "limits": {"listing_limit": limit, "offset": offset, "observation_max_bytes": TRACE_OBSERVATION_BYTES},
+    }
+
+
+def inspect_prepared_association(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
+                                 offset: int = 0) -> dict:
+    """Summarize one prepared program association and its confined program metadata."""
+    input_dir = Path(directory)
+    if input_dir.is_symlink() or not input_dir.is_dir():
+        raise EvidenceError(f"prepared association directory is not admitted: {input_dir}")
+    raw, assoc = _admitted_json(input_dir / "association.json", input_dir, TRACE_OBSERVATION_BYTES)
+    programs = assoc.get("programs")
+    if not isinstance(programs, list):
+        raise EvidenceError("prepared association declares no programs list")
+    paged = page(programs, limit, offset)
+    entries = []
+    for entry in paged["entries"]:
+        if not isinstance(entry, dict):
+            continue
+        item = {k: entry[k] for k in ("program", "artifact", "document_sha256", "vertex_sha256",
+                                      "fragment_sha256", "engine_attributes_sha256",
+                                      "storage_uniform_bound") if k in entry}
+        artifact = entry.get("artifact")
+        if isinstance(artifact, str) and artifact:
+            rel = Path(artifact)
+            if rel.is_absolute() or ".." in rel.parts:
+                raise EvidenceError(f"prepared program artifact has an unconfined path: {artifact}")
+            _, doc = _admitted_json(input_dir / rel, input_dir, TRACE_METADATA_BYTES)
+            item["stages"] = {
+                stage: {k: info[k] for k in ("entry_point", "original_sha256", "msl_sha256") if k in info}
+                for stage, info in (doc.get("stages") if isinstance(doc.get("stages"), dict) else {}).items()
+                if isinstance(info, dict)
+            }
+            for key in ("attributes", "uniforms", "samplers"):
+                if key in doc:
+                    item[key] = doc[key]
+        entries.append(item)
+    return {
+        "input": str(input_dir), "sha256": sha256_bytes(raw),
+        "kind": "prepared-association",
+        "format_version": assoc.get("format_version"),
+        "synthetic": assoc.get("synthetic"),
+        "observation": assoc.get("observation"),
+        "programs": {**paged, "entries": entries},
+        "limits": {"listing_limit": limit, "offset": offset, "metadata_max_bytes": TRACE_METADATA_BYTES},
+    }
+
+
 def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
     """Enumerate declared evidence metadata, bounded and pageable.
 
@@ -311,6 +436,9 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
         if not directory.is_symlink() and (directory / "acquisition.json").is_file():
             if summary := _trace_summary(directory):
                 item["function_observation"] = summary
+        elif not directory.is_symlink():
+            if summary := _metal_capture_summary(directory):
+                item["metal_capture"] = summary
     collections = {
         name: (evidence / name).is_dir()
         for name in ("workloads", "import", "original", "qualification",
@@ -459,14 +587,21 @@ def main(argv: list[str] | None = None) -> int:
                                offset=arguments.offset)
         elif not (arguments.input / "workload.json").exists() and (
                 (arguments.input / "acquisition.json").exists()
-                or (arguments.input / "acquisition.json").is_symlink()):
+                or (arguments.input / "acquisition.json").is_symlink()
+                or _metal_capture_dirs(arguments.input) is not None
+                or (arguments.input / "association.json").exists()
+                or (arguments.input / "association.json").is_symlink()):
             if any(value is not None for value in
                    (arguments.operation, arguments.resource, arguments.program)):
-                raise ValueError("workload selectors do not apply to trace acquisitions")
-            result = inspect_trace(
-                arguments.input,
-                limit=DISCOVERY_LIMIT if arguments.limit is None else arguments.limit,
-                offset=arguments.offset)
+                raise ValueError("workload selectors apply only to workloads")
+            limit = DISCOVERY_LIMIT if arguments.limit is None else arguments.limit
+            if ((arguments.input / "acquisition.json").exists()
+                    or (arguments.input / "acquisition.json").is_symlink()):
+                result = inspect_trace(arguments.input, limit=limit, offset=arguments.offset)
+            elif _metal_capture_dirs(arguments.input) is not None:
+                result = inspect_metal_capture(arguments.input, limit=limit, offset=arguments.offset)
+            else:
+                result = inspect_prepared_association(arguments.input, limit=limit, offset=arguments.offset)
         else:
             from tools.workload_view import MAX_REFERENCES, inspect as inspect_workload
             result = inspect_workload(

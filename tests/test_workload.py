@@ -549,6 +549,59 @@ class InspectionTests(unittest.TestCase):
         (trace / "acquisition.json").write_text(json.dumps({"format": 1, "kind": "capture", "mode": "gl"}))
         self.assertEqual(run_cli("--input", str(trace)).returncode, 2)
 
+        metal = support.scratch(self)
+        raw = metal / "metal-live"
+        raw.mkdir()
+        (raw / "request.json").write_text(json.dumps({"format": 1, "mode": "metal-live", "library": {"sha256": "b" * 64}}))
+        (metal / "artifact-admission.json").write_text(json.dumps({"mode": "metal-live", "source": {"head": "c" * 40}}))
+        (raw / "launch-receipt.json").write_text(json.dumps({"ok": True, "pid": 42, "stopping_reason": "complete"}))
+        report_bytes = json.dumps({
+            "status": "stopped", "phase": "after_init", "boundary": "_GfxPresent",
+            "boundary_kind": "expected_unsupported_engine_boundary", "caller_rva": "0x149db0e",
+            "ops_executed": 2, "gl_trap_count": 0, "events": [
+                {"kind": "init_success", "symbol": "_GfxInit"},
+                {"kind": "expected_unsupported_engine_boundary", "symbol": "_GfxPresent", "reason": "guard"}],
+        }).encode()
+        (raw / "milestone-report.json").write_bytes(report_bytes)
+        for target_dir, has_adm in ((metal, True), (raw, False)):
+            res = run_cli("--input", str(target_dir), "--limit", "1", "--offset", "1")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            doc = json.loads(res.stdout)
+            self.assertEqual((doc["kind"], doc["sha256"], doc["report"]["ops_executed"], doc["report"]["caller_rva"]),
+                             ("metal-capture", sha256_bytes(report_bytes), 2, "0x149db0e"))
+            self.assertEqual((doc["events"]["count"], [e["symbol"] for e in doc["events"]["entries"]]), (2, ["_GfxPresent"]))
+            self.assertEqual(doc["admission"] is not None, has_adm)
+        self.assertEqual(run_cli("--input", str(metal), "--operation", "0").returncode, 2)
+        (raw / "milestone-report.json").unlink()
+        (raw / "milestone-report.json").symlink_to(outside)
+        self.assertEqual(run_cli("--input", str(metal)).returncode, 2)
+
+        assoc_root = support.scratch(self)
+        assoc = support.prepared_association(assoc_root / "e3b", assoc_root / "obs")
+        ok_assoc = run_cli("--input", str(assoc), "--limit", "5", "--offset", "0")
+        self.assertEqual(ok_assoc.returncode, 0, ok_assoc.stderr)
+        adoc = json.loads(ok_assoc.stdout)
+        self.assertEqual((adoc["kind"], adoc["programs"]["count"]), ("prepared-association", 1))
+        self.assertIn("in_POSITION", adoc["programs"]["entries"][0]["attributes"])
+        self.assertEqual(run_cli("--input", str(assoc), "--program", "0").returncode, 2)
+        bad_assoc = json.loads((assoc / "association.json").read_text())
+        bad_assoc["programs"][0]["artifact"] = "../escape/program.json"
+        (assoc / "association.json").write_text(json.dumps(bad_assoc))
+        self.assertEqual(run_cli("--input", str(assoc)).returncode, 2)
+
+        ev = support.scratch(self)
+        shutil.copytree(metal, ev / "research/dsh-metal-sample")
+        (ev / "research/dsh-metal-sample/metal-live/milestone-report.json").unlink()
+        (ev / "research/dsh-metal-sample/metal-live/milestone-report.json").write_bytes(report_bytes)
+        inv = subprocess.run(
+            [sys.executable, "-E", "-s", "-B", "-m", "tools.evidence", "--limit", "5"],
+            cwd=support.REPO_ROOT, capture_output=True, text=True, timeout=30,
+            env={**subprocess.os.environ, "EU4_EVIDENCE_ROOT": str(ev)})
+        self.assertEqual(inv.returncode, 0, inv.stderr)
+        entries = json.loads(inv.stdout)["research"]["entries"]
+        self.assertEqual(entries[0]["metal_capture"]["boundary"], "_GfxPresent")
+        self.assertEqual(entries[0]["metal_capture"]["ops_executed"], 2)
+
     def test_historical_preparation_preserves_source_and_receipt(self):
         source, document = support.copy("tiny-gl", support.scratch(self))
         (source / "unrelated.txt").write_text("not a declared resource")

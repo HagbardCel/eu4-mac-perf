@@ -22,6 +22,7 @@ LLDB = Path("/usr/bin/lldb")
 DEFAULT_SETTINGS = (Path.home() / "Documents/Paradox Interactive/Europa Universalis IV GOG"
                     / "settings.txt")
 TERMINATION_GRACE = 5.0
+TRACE_FLUSH_RESERVE = 5.0
 QUALIFIED_DISPLAY = (1920, 1200)
 DEFAULT_WINDOW = (1728, 1117)
 DEFAULT_MARGIN = 27
@@ -808,19 +809,28 @@ def metal_report_observation(report: dict | None) -> tuple[dict, list[str]]:
     """Report the observed native Metal boundary separately from acceptance."""
     if not isinstance(report, dict):
         return {}, ["the native Metal report is missing or unreadable"]
+    events = report.get("events") if isinstance(report.get("events"), list) else None
+    kind = report.get("boundary_kind")
+    terminal = (next((item for item in reversed(events)
+                      if isinstance(item, dict) and item.get("kind") == kind), None)
+                if events and isinstance(kind, str) else None)
+    if terminal is None and events and isinstance(events[-1], dict) and kind is not None:
+        terminal = events[-1]
     summary = {
         "status": report.get("status"), "phase": report.get("phase"),
-        "boundary_kind": report.get("boundary_kind"),
+        "boundary_kind": kind,
         "boundary_disposition": report.get("boundary_disposition"),
         "boundary": report.get("boundary"), "boundary_rva": report.get("boundary_rva"),
+        "caller_rva": report.get("caller_rva"),
+        "ops_executed": report.get("ops_executed"),
+        "boundary_reason": terminal.get("reason") if isinstance(terminal, dict) else None,
         "init_attempted": report.get("init_attempted") is True,
         "init_succeeded": report.get("init_succeeded") is True,
         "handoff_verified": report.get("handoff_verified") is True,
         "context_active": report.get("context_active") is True,
         "shutdown_entered": report.get("shutdown_entered") is True,
         "shutdown_completed": report.get("shutdown_completed") is True,
-        "events": len(report.get("events") or [])
-                  if isinstance(report.get("events"), list) else None,
+        "events": len(events) if events is not None else None,
     }
     issues: list[str] = []
     if report.get("init_attempted") is not True:
@@ -1057,9 +1067,10 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
         with tempfile.TemporaryDirectory(prefix="eu4-original-") as temporary:
             spec_path = Path(temporary) / "spec.json"
             budget = max(1.0, deadline - time.monotonic() - cleanup_reserve)
+            inner_budget = max(1.0, budget - min(TRACE_FLUSH_RESERVE, budget / 4.0))
             spec = dict(request, exe=str(Path(exe).resolve()),
                         out=str(observation_path),
-                        deadline_monotonic=time.monotonic() + budget)
+                        deadline_monotonic=time.monotonic() + inner_budget)
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
             environment = dict(os.environ, EU4_TRACE_SPEC=str(spec_path),
                                EU4_REPO_ROOT=str(REPO_ROOT))

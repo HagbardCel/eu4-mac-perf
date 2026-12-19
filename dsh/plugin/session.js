@@ -21,6 +21,7 @@ const ADMITTED_FILES = new Set(['CMakeLists.txt', 'requirements.txt', '.gitignor
 const INSTRUCTION_FILES = new Set(['agents.md', 'agents.migration.md', 'claude.md',
   'agents.local.md', 'claude.local.md'])
 const REQUIRED_PRESET = 'standard'
+const ROUND_RESERVE_MS = 10 * 60 * 1000
 const instructionFile = name => typeof name === 'string' &&
   INSTRUCTION_FILES.has(name.toLowerCase())
 const GENERATED_DIRECTORIES = new Set(['node_modules', '.build'])
@@ -32,7 +33,7 @@ export class ToolError extends Error {
 
 const FOREGROUND_TOOLS = new Set([
   'bash', 'read', 'edit', 'write', 'apply_patch', 'glob', 'grep', 'read_image',
-  'todo_write', 'get_goal', 'create_goal', 'update_goal',
+  'get_goal', 'create_goal', 'update_goal',
   'job_output', 'job_kill', 'job_list',
 ])
 
@@ -480,7 +481,7 @@ export function createSession(ctx, config, scientific = []) {
     if (!owner) claimant = agent
     try {
       const reserveExpired = () => owner && turn > 1 && admittedTurn !== turn
-        && !wrapupStep(agent, turn, messages) && remainingMs() < 60_000
+        && !wrapupStep(agent, turn, messages) && remainingMs() < ROUND_RESERVE_MS
       const expireReserve = async () => {
         try { await stop(true, 'expired') } catch (error) { ctx.logger.error(error) }
         return { kind: 'reject' }
