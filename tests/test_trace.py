@@ -2841,6 +2841,124 @@ class PresentContractTests(unittest.TestCase):
                          "incomplete")
 
 
+class LinkShaderContractTests(unittest.TestCase):
+    """Scoped `_GfxLinkShader` metadata, location and return contract."""
+
+    SHADER = 0x7000
+    PROGRAM = 22
+    VERTEX = 23
+    FRAGMENT = 24
+    ATTRIBUTES = 0x8000
+    ATTRIBUTE_COUNT = 2
+    UNIFORM_LOCATIONS = (1, -1, -1, -1, -1, -1)
+    TEXTURE_LOCATIONS = (0, *([-1] * 15))
+    VERTEX_SAMPLER = -1
+
+    @classmethod
+    def _header(cls, *, linked: bool) -> bytes:
+        data = bytearray(fc.LINK_SHADER_HEADER_SIZE)
+        struct.pack_into("<IIII", data, 0x00, cls.PROGRAM, cls.VERTEX,
+                         cls.FRAGMENT, 0)
+        struct.pack_into("<Q", data, 0x10, cls.ATTRIBUTES)
+        struct.pack_into("<i", data, 0x18, cls.ATTRIBUTE_COUNT)
+        if linked:
+            for index, location in enumerate(cls.UNIFORM_LOCATIONS):
+                struct.pack_into("<i", data,
+                                 fc.LINK_SHADER_UNIFORM_BASE_OFFSET + 4 * index,
+                                 location)
+            for index, location in enumerate(cls.TEXTURE_LOCATIONS):
+                struct.pack_into("<i", data,
+                                 fc.LINK_SHADER_TEXTURE_BASE_OFFSET + 4 * index,
+                                 location)
+            struct.pack_into("<i", data, fc.LINK_SHADER_VERTEX_SAMPLER_OFFSET,
+                             cls.VERTEX_SAMPLER)
+        return bytes(data)
+
+    @classmethod
+    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
+        entry_header = cls._header(linked=False)
+        exit_header = cls._header(linked=True)
+        observation = {
+            "status": "observed",
+            "evidence_tier": ("authentic-original" if mode == "gl"
+                              else "authentic-candidate"),
+            "image_base": 0x100000000,
+            "return_address": 0x100000000 + 0x1511F76,
+            "invocation": 8,
+            "admission": {"complete": True},
+            "registers": {
+                "entry": {"rdi": 0x6000, "rsi": cls.SHADER, "rax": 0x55},
+                "exit": {"rdi": 0x6008, "rsi": 259, "rax": 1},
+            },
+            "memory": {
+                "entry": {"shader": {"address": cls.SHADER,
+                                     "bytes": entry_header.hex()}},
+                "exit": {"shader": {"address": cls.SHADER,
+                                    "bytes": exit_header.hex()}},
+            },
+        }
+        if mutate:
+            mutate(observation)
+        symbol = ("eu4_gl_live_link_shader" if mode == "gl-live"
+                  else "eu4_metal_live_link_shader")
+        return {
+            "request": {
+                "function": "_GfxLinkShader", "rva": "0x15eb884",
+                "executable_sha256": "a" * 64,
+                "replacement": ({"symbol": symbol} if candidate else None),
+            },
+            "observation": observation,
+            "record": {"mode": mode},
+        }
+
+    @staticmethod
+    def _patch(observation, phase: str, offset: int, value: int, size: int = 4):
+        record = observation["memory"][phase]["shader"]
+        data = bytearray.fromhex(record["bytes"])
+        data[offset:offset + size] = value.to_bytes(size, "little")
+        record["bytes"] = data.hex()
+
+    def test_link_transition_is_exact_across_modes(self):
+        original = self._state("gl", candidate=False)
+        for mode in ("gl-live", "metal-live"):
+            result = fc.compare_link_shader(original,
+                                            self._state(mode, candidate=True))
+            self.assertEqual(result["disposition"], "exact", result)
+
+    def test_location_metadata_and_return_mutations_diverge(self):
+        original = self._state("gl", candidate=False)
+        cases = (
+            lambda o: self._patch(
+                o, "exit", fc.LINK_SHADER_UNIFORM_BASE_OFFSET, 0),
+            lambda o: self._patch(
+                o, "exit", fc.LINK_SHADER_TEXTURE_BASE_OFFSET, 0xFFFFFFFF),
+            lambda o: self._patch(
+                o, "exit", fc.LINK_SHADER_VERTEX_SAMPLER_OFFSET, 0),
+            lambda o: self._patch(o, "exit", 0x00, 99),
+            lambda o: o["registers"]["exit"].__setitem__("rax", 0),
+            lambda o: o["registers"]["entry"].__setitem__("rdi", 0),
+        )
+        for mutate in cases:
+            with self.subTest(mutant=mutate):
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                self.assertEqual(
+                    fc.compare_link_shader(original, candidate)["disposition"],
+                    "divergent")
+
+    def test_incomplete_admission_is_not_compared(self):
+        original = self._state("gl", candidate=False)
+        candidate = self._state("metal-live", candidate=True)
+        candidate["observation"]["admission"]["complete"] = False
+        self.assertEqual(
+            fc.compare_link_shader(original, candidate)["disposition"],
+            "incomplete")
+        identity = self._state("metal-live", candidate=True)
+        identity["observation"]["memory"]["exit"]["shader"]["address"] += 8
+        self.assertEqual(
+            fc.compare_link_shader(original, identity)["disposition"],
+            "incomplete")
+
+
 class DrawContractTests(unittest.TestCase):
     """Scoped `_GfxDraw` dirty-state, argument and preservation contract."""
 

@@ -6,7 +6,8 @@
 // `EU4_GL_LIVE_SITE=shader`, `_GfxSetTextures` for
 // `EU4_GL_LIVE_SITE=set_textures`, `_GfxSetDepthStencilState` for
 // `EU4_GL_LIVE_SITE=set_depth_state`, `_GfxPresent` for
-// `EU4_GL_LIVE_SITE=present`, or `_GfxDraw` for
+// `EU4_GL_LIVE_SITE=present`, `_GfxLinkShader` for
+// `EU4_GL_LIVE_SITE=link_shader`, or `_GfxDraw` for
 // `EU4_GL_LIVE_SITE=draw`. Unknown selections are refused.
 //
 // Activation is the pinned digest in `EU4_GL_LIVE_EXECUTABLE_SHA256`; without it the
@@ -75,6 +76,8 @@ constexpr uint32_t kCreateBlendStateRva = 0x15e9d11;
 constexpr uint8_t kCreateBlendPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
 constexpr uint32_t kPresentRva = 0x15ea6cb;
 constexpr uint8_t kPresentPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b};
+constexpr uint32_t kLinkShaderRva = 0x15eb884;
+constexpr uint8_t kLinkShaderPrologue[7] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0xf7};
 
 [[noreturn]] void refuse(const char *reason) {
     std::fprintf(stderr, "eu4_gl_live: %s\n", reason);
@@ -103,6 +106,10 @@ constexpr uint8_t kPresentPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b};
     float value = 0.0f;
     std::memcpy(&value, static_cast<const uint8_t *>(base) + offset, sizeof value);
     return value;
+}
+
+void store_i32(void *base, std::size_t offset, std::int32_t value) {
+    std::memcpy(static_cast<uint8_t *>(base) + offset, &value, sizeof value);
 }
 
 void gl_set_texture_sampler(void *,
@@ -272,6 +279,99 @@ void gl_enable_vertex_attribute_arrays(void *master, const void *shader) {
 }
 
 }  // namespace
+
+extern "C" __attribute__((visibility("default"))) int eu4_gl_live_link_shader(
+    void *master, void *shader) {
+    using namespace eu4::re::gfx;
+    (void)master;
+    if (shader == nullptr ||
+        !eu4_live_range_readable(shader, kGfxShaderHeaderSize)) {
+        refuse("the shader header is null or unreadable");
+    }
+    const GLuint program =
+        static_cast<GLuint>(load_u32(shader, kGfxShaderProgramOffset));
+    const GLuint vertex_stage =
+        static_cast<GLuint>(load_u32(shader, kGfxShaderStageFlag0Offset));
+    const GLuint fragment_stage =
+        static_cast<GLuint>(load_u32(shader, kGfxShaderStageFlag1Offset));
+    if (vertex_stage == 0 || fragment_stage == 0) return 0;
+    glAttachShader(program, vertex_stage);
+    glAttachShader(program, fragment_stage);
+    const std::int32_t attribute_count =
+        load_i32(shader, kGfxShaderAttributeCountOffset);
+    if (attribute_count > 0) {
+        const std::uint64_t records_bytes =
+            static_cast<std::uint64_t>(attribute_count) * kGfxShaderAttributeStride;
+        const void *records = load_pointer(shader, kGfxShaderAttributeBaseOffset);
+        if (records == nullptr || records_bytes > SIZE_MAX ||
+            !eu4_live_range_readable(records,
+                                     static_cast<std::size_t>(records_bytes))) {
+            refuse("the shader attribute array is unreadable");
+        }
+        for (std::int32_t index = attribute_count - 1; index >= 0; --index) {
+            const auto *record = static_cast<const std::uint8_t *>(records) +
+                                 static_cast<std::size_t>(index) *
+                                     kGfxShaderAttributeStride;
+            const char *format = static_cast<const char *>(load_pointer(record, 0x00u));
+            if (format == nullptr) refuse("the attribute name format is null");
+            std::size_t format_length = 0;
+            while (eu4_live_range_readable(format + format_length, 1) &&
+                   format[format_length] != '\0') {
+                if (format_length == 95) refuse("the attribute name format is too long");
+                ++format_length;
+            }
+            if (!eu4_live_range_readable(format + format_length, 1)) {
+                refuse("the attribute name format is unreadable");
+            }
+            for (std::size_t i = 0; i < format_length; ++i) {
+                if (format[i] != '%') continue;
+                if (i + 1 >= format_length ||
+                    (format[i + 1] != '%' && format[i + 1] != 'd')) {
+                    refuse("the attribute name format is unsupported");
+                }
+                ++i;
+            }
+            char name[104] = {};
+            const int written = std::snprintf(
+                name, sizeof name, format,
+                static_cast<int>(load_u32(record, 0x08u)));
+            if (written < 0 || static_cast<std::size_t>(written) >= sizeof name) {
+                refuse("the attribute name is too long");
+            }
+            glBindAttribLocation(
+                program,
+                static_cast<GLuint>(load_u32(record, kGfxShaderAttributeLocationOffset)),
+                name);
+        }
+    }
+    glLinkProgram(program);
+    GLint linked = 0;
+    glGetProgramiv(program, 0x8B82u, &linked);
+    if (linked == 0) {
+        GLsizei log_length = 0;
+        GLchar info_log[4096] = {};
+        glGetProgramInfoLog(program, 0xFFF, &log_length, info_log);
+        return 0;
+    }
+    static constexpr const char *kUniformNames[] = {
+        "UNIFORM0", "UNIFORM1", "UNIFORM2",
+        "UNIFORM3", "UNIFORM4", "UNIFORM5"};
+    static_assert(sizeof kUniformNames / sizeof kUniformNames[0] == kSlotCount,
+                  "uniform names must match the master uniform slots");
+    for (std::uint32_t index = 0; index < kSlotCount; ++index) {
+        const GLint location = glGetUniformLocation(program, kUniformNames[index]);
+        store_i32(shader, kGfxDrawShaderSlotLocationsOffset + index * 4u, location);
+    }
+    for (std::uint32_t index = 0; index < kGfxShaderSamplerLocationCount; ++index) {
+        char name[16] = {};
+        std::snprintf(name, sizeof name, "tex%d", static_cast<int>(index));
+        const GLint location = glGetUniformLocation(program, name);
+        store_i32(shader, kGfxShaderSamplerLocationOffset + index * 4u, location);
+    }
+    const GLint vertex_location = glGetUniformLocation(program, "vertextex0");
+    store_i32(shader, kGfxShaderVertexSamplerLocationOffset, vertex_location);
+    return 1;
+}
 
 extern "C" __attribute__((visibility("default"))) int eu4_gl_live_present(
     void *master) {
@@ -544,6 +644,9 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         {"present", kPresentRva, "_GfxPresent",
          static_cast<uint8_t>(sizeof kPresentPrologue), kPresentPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_present)},
+        {"link_shader", kLinkShaderRva, "_GfxLinkShader",
+         static_cast<uint8_t>(sizeof kLinkShaderPrologue), kLinkShaderPrologue,
+         reinterpret_cast<void (*)(void)>(eu4_gl_live_link_shader)},
         {"set_depth_state", kSetDepthStateRva, "_GfxSetDepthStencilState",
          static_cast<uint8_t>(sizeof kSetDepthStatePrologue), kSetDepthStatePrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_set_depth_state)},

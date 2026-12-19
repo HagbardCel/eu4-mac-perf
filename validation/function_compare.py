@@ -1399,6 +1399,99 @@ def compare_present(reference: dict, candidate: dict) -> dict:
     return _disposition(findings, "exact" if not findings else "divergent", ())
 
 
+LINK_SHADER_FUNCTION = "_GfxLinkShader"
+LINK_SHADER_ENTRY = "0x15eb884"
+LINK_SHADER_HEADER_SIZE = 0x78
+LINK_SHADER_METADATA_SIZE = 0x1C
+LINK_SHADER_ATTRIBUTE_BASE_OFFSET = 0x10
+LINK_SHADER_ATTRIBUTE_COUNT_OFFSET = 0x18
+LINK_SHADER_UNIFORM_BASE_OFFSET = 0x1C
+LINK_SHADER_UNIFORM_COUNT = 6
+LINK_SHADER_TEXTURE_BASE_OFFSET = 0x34
+LINK_SHADER_TEXTURE_COUNT = 16
+LINK_SHADER_VERTEX_SAMPLER_OFFSET = 0x74
+LINK_SHADER_COMPARE = (
+    "first_argument_nonzero", "program_nonzero",
+    "vertex_stage_nonzero", "fragment_stage_nonzero",
+    "attribute_base_nonzero", "attribute_count", "metadata_preserved",
+    "uniform_locations", "texture_locations", "vertex_sampler_location",
+    "exit_return_true")
+
+
+def _link_shader_i32(region: bytes, offset: int) -> int:
+    return struct.unpack_from("<i", region, offset)[0]
+
+
+def native_link_shader(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxLinkShader` observation.
+
+    The original tail-jumps to `SShaderOpenGL::LinkProgram` with the shader
+    pointer from RSI. The contract covers the shader header metadata
+    preservation and the exit uniform/sampler locations written after a
+    successful link; the boolean return is the caller-visible low byte in AL.
+    """
+    image_base, return_address, entry, final = _admitted_invocation(observation)
+    for name in ("rdi", "rsi"):
+        if not isinstance(entry.get(name), int):
+            raise ObservationError(f"the {name} entry register was not observed")
+    returned = final.get("rax")
+    if not isinstance(returned, int):
+        raise ObservationError("the returned register was not observed")
+    (shader_address, shader_entry), (shader_exit_address, shader_exit) = (
+        _native_region(observation, "entry", "shader", LINK_SHADER_HEADER_SIZE),
+        _native_region(observation, "exit", "shader", LINK_SHADER_HEADER_SIZE))
+    if shader_address != entry["rsi"] or shader_exit_address != shader_address:
+        raise ObservationError("the shader header identity is not the RSI argument")
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "first_argument_nonzero": entry["rdi"] != 0,
+        "program_nonzero": _setter_u32(shader_entry, 0x00) != 0,
+        "vertex_stage_nonzero": _setter_u32(shader_entry, 0x04) != 0,
+        "fragment_stage_nonzero": _setter_u32(shader_entry, 0x08) != 0,
+        "attribute_base_nonzero": _setter_u64(
+            shader_entry, LINK_SHADER_ATTRIBUTE_BASE_OFFSET) != 0,
+        "attribute_count": _link_shader_i32(
+            shader_entry, LINK_SHADER_ATTRIBUTE_COUNT_OFFSET),
+        "metadata_preserved": (
+            shader_entry[:LINK_SHADER_METADATA_SIZE] ==
+            shader_exit[:LINK_SHADER_METADATA_SIZE]),
+        "uniform_locations": tuple(
+            _link_shader_i32(shader_exit,
+                             LINK_SHADER_UNIFORM_BASE_OFFSET + 4 * index)
+            for index in range(LINK_SHADER_UNIFORM_COUNT)),
+        "texture_locations": tuple(
+            _link_shader_i32(shader_exit,
+                             LINK_SHADER_TEXTURE_BASE_OFFSET + 4 * index)
+            for index in range(LINK_SHADER_TEXTURE_COUNT)),
+        "vertex_sampler_location": _link_shader_i32(
+            shader_exit, LINK_SHADER_VERTEX_SAMPLER_OFFSET),
+        "exit_return_true": (returned & 0xFF) != 0,
+    }
+
+
+def compare_link_shader(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped `_GfxLinkShader` CPU transition contract."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, LINK_SHADER_FUNCTION, LINK_SHADER_ENTRY,
+        native_link_shader)
+    if problem:
+        return problem
+    original, replacement = pair
+    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+                for field in LINK_SHADER_COMPARE
+                if original[field] != replacement[field]]
+    for label, state in (("original", original), ("reconstructed", replacement)):
+        if not state["metadata_preserved"]:
+            findings.append(f"the {label} observation changed shader metadata")
+        if state["attribute_count"] > 0 and not state["attribute_base_nonzero"]:
+            findings.append(f"the {label} observation has attributes with no base pointer")
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
 LIVE_CONTRACTS = {
     SETTER_ENTRY: compare_set_vertex_buffers,
     SET_SHADER_ENTRY: compare_set_shader,
@@ -1408,6 +1501,7 @@ LIVE_CONTRACTS = {
     BLEND_STATE_ENTRY: compare_blend_state,
     SET_DEPTH_STATE_ENTRY: compare_set_depth_state,
     PRESENT_ENTRY: compare_present,
+    LINK_SHADER_ENTRY: compare_link_shader,
 }
 
 

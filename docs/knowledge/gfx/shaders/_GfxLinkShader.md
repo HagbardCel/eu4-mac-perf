@@ -103,3 +103,63 @@ establish neither corresponding link behavior nor the first Sprite draw,
 runtime uniform values or pixel equality. Use the current O/G method before
 reusing the Metal work. The [historical Sprite draw](../draw/_GfxDraw.md#historical-sprite-draw)
 separates shader output from prior framebuffer contents.
+
+## Current worktree round 7 O/G evidence (2026-12-19)
+
+`_GfxLinkShader` (`0x15eb884`, 5 instructions) pushes `rbp`, moves `rsi` to
+`rdi`, pops `rbp`, and tail-jumps to `SShaderOpenGL::LinkProgram`
+(`0x15eb892`). `LinkProgram` requires both stage object names at `+0x04` and
+`+0x08` to be nonzero; otherwise it returns false without linking. It attaches
+the program at `+0` to stage `+0x04` then `+0x08`, iterates attribute records
+from count-1 down to 0 using pointer `+0x10` and count `+0x18` (record stride
+`0x28`: format pointer `+0x00`, semantic index `+0x08`, location `+0x0c`), and
+formats each retained engine name format with `%d` using the semantic index
+before `BindAttribLocation`. It then calls `LinkProgram` operation, reads
+`GL_LINK_STATUS` (`0x8b82`), and on success calls `SetUniformLocations`:
+`UNIFORM0`..`UNIFORM5` locations at `+0x1c`..`+0x30`, `tex0`..`tex15` at
+`+0x34`..`+0x70`, and `vertextex0` at `+0x74`. Success leaves the
+caller-visible boolean `AL` true (the static path writes `al=1`); failure sets
+zero and logs. `CreateEffectFromFileNew` tests `AL` after the call at
+`0x1511f71`.
+
+G replacement `eu4_gl_live_link_shader` (`renderer/live/eu4_gl_live.cpp`,
+selector `link_shader`, 7-byte prologue
+`55 48 89 e5 48 89 f7`) validates the `0x78` header, attaches both stages via
+direct `glAttachShader`, binds attributes in reverse record order through
+`glBindAttribLocation` with bounded format validation, calls `glLinkProgram`
+and `glGetProgramiv(..., 0x8b82)`, and on success writes the 6/16/1 locations
+from `glGetUniformLocation` (`UNIFORM0`..`UNIFORM5`, `tex%d`, `vertextex0`).
+Failure returns false; metadata remains untouched. `validation/function_compare.py`
+adds `native_link_shader` / `compare_link_shader` at `LINK_SHADER_ENTRY`,
+checking metadata preservation, exit location tuples, attribute/interface
+roles and the caller-visible boolean; `LinkShaderContractTests` covers exact,
+mutations and incomplete admission (3 tests pass).
+
+- Invocation 1 (first loading-screen shader): O `dsh-trace-8e6b91i0`, G
+  `dsh-trace-1_t56jqw` (`gl-live`, artifact SHA-256
+  `e1906a2e531a34d7ecc4c42f7b9cf3f04b461b6dfc7d07873fbdb2c227500de2`,
+  dirty worktree), comparison `.build/r7-compare-link-og` is `exact`.
+  Both observe program/stages `(1,2,3)` and attribute count 3 preserved,
+  uniform locations `(1,-1,-1,-1,-1,-1)`, texture locations
+  `(0,-1,...,-1)`, vertex sampler `-1`, and true return.
+- Invocation 8 (reached post-present Sprite pair after M capture): O
+  `dsh-trace-fw2al3q_` (caller `0x1511f76`, program/stages `(22,23,24)`,
+  attribute count 2), G `dsh-trace-8g8d1xro` (`gl-live`, same artifact),
+  comparison `.build/r7-compare-link-og8` is `exact`, with the same location
+  pattern and true return. The stage digests retained by M at this invocation
+  are vertex `ec699d5ff0c9a9cd8b512dccd0ed8b3c5e4eb88130e53a03dd2e21eedeb5485f`
+  and fragment `117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53`.
+
+M has not yet been extended for this frontier. The current prepared-association
+wrapper stops at invocation 8 (`dsh-metal-ejz41vwr`, artifact SHA-256
+`8958c61ea1f030858c2698186edcef93eae9a21bace208772509f096ffeb03d2`) with
+`expected_unsupported_engine_boundary` / "no prepared program matches the
+reached interface". Continuing exclusive Metal across an unprepared reached
+interface needs runtime GLSL-to-MSL translation: x86-64 static
+`glslang`+`SPIRV-Cross` linkage is absent on this host (installed Homebrew
+glslang 16.7.0 dylibs and SPIRV-Cross static archives are arm64 only; no
+x86-64 copies in `/usr/local` or the workspace). This is the recorded
+prerequisite blocker for dynamic M translation. The existing prepared path
+also writes marker values (active uniform `0`, absent `-1`, stage readiness
+`1`) rather than the original numeric link fields; its O/M contract remains
+open pending faithful admission.

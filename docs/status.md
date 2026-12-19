@@ -2,37 +2,37 @@
 
 ## Migration orientation
 
-- **Current candidate worktree** (HEAD `a193c46` plus uncommitted round-6
-  edits, dirty worktree; round-5 `_GfxSetDepthStencilState` is committed in
-  HEAD and retains its exact O/G/M evidence in `.build/compare-set-depth-{og,om,gm}`,
-  O `dsh-trace-xa1wjj7f`, G `dsh-trace-vdw1ygc3`, M `dsh-trace-e2jwyjih`, and
-  capture `dsh-metal-vn_2d3gg/metal-live`). The active frontier
-  `_GfxPresent` (`0x15ea6cb`) now has G replacement `eu4_gl_live_present`
-  (`renderer/live/eu4_gl_live.cpp`, selector `present`), comparator
-  `compare_present` (`PRESENT_ENTRY`) and M replacement
-  `eu4_live_metal_present`/`eu4_metal_live_present` in
-  `renderer/live/metal_live_adapter.mm` and `renderer/live/eu4_metal_live.mm`
-  (former guard replaced; 111-row site table is 29 replacements, 32 guards).
-  Authentic O `dsh-trace-kb_v9h56`, G `dsh-trace-tuhtf_d7` and M
-  `dsh-trace-7gug_hbs` (artifact SHA-256
-  `8958c61ea1f030858c2698186edcef93eae9a21bace208772509f096ffeb03d2`) compare
-  `exact` for O/G, O/M and G/M (`.build/compare-present-og`,
-  `.build/r6-compare-present-om2`, `.build/r6-compare-present-gm2`), with no
-  excluded offsets, findings or input differences. Exclusive Metal capture
-  `dsh-metal-ejz41vwr/metal-live` continued past `_GfxPresent` with a retained
-  `presented` event and first-clear checkpoint, and stopped cleanly at the next
-  boundary `_GfxLinkShader` (`0x15eb884`, caller `0x1511f76`, expected
-  unsupported engine boundary, 61 events). The first post-present capture
-  `dsh-metal-hfx78b2c` exposed a created-state live-registry capacity invariant
-  at `_GfxCreateRasterizerState` (`0x15e9db2`); the candidate grew the registry
-  from 32 to 64 and made the bounded 64-event log evict the oldest event so
-  the latest event is preserved. Both `eu4-live-host` architectures pass
-  (260 arm64 / 264 x86_64 checks, including `native_presentation_refusals`),
-  both direct engine-draw unit controls exit 0, `PresentContractTests` passes
-  (3 tests), and full `tests.test_trace` retains its known environmental
-  failures (`the retained research destination is temporary storage`: 95
-  tests, 27 failures, 52 errors, 9 skipped). Details and limits:
-  [`_GfxPresent`](knowledge/gfx/init/_GfxPresent.md#current-worktree-round-6-evidence-2026-12-19).
+- **Current candidate worktree** (HEAD `9789152` plus uncommitted round-7
+  edits, dirty worktree). Round 6 `_GfxPresent` is committed in HEAD and
+  retains its exact O/G/M evidence (`.build/compare-present-og`,
+  `.build/r6-compare-present-om2`, `.build/r6-compare-present-gm2`; O
+  `dsh-trace-kb_v9h56`, G `dsh-trace-tuhtf_d7`, M `dsh-trace-7gug_hbs`, capture
+  `dsh-metal-ejz41vwr/metal-live`). The active round-7 frontier is
+  `_GfxLinkShader` (`0x15eb884`): G replacement `eu4_gl_live_link_shader`
+  (`renderer/live/eu4_gl_live.cpp`, selector `link_shader`) performs direct
+  GL attach/bind/link and original location lookup; comparator
+  `native_link_shader`/`compare_link_shader` (`LINK_SHADER_ENTRY`) and
+  `LinkShaderContractTests` (3 tests) cover the CPU contract. Authentic
+  O/G pairs are `exact` for invocation 1 (O `dsh-trace-8e6b91i0`, G
+  `dsh-trace-1_t56jqw`, `.build/r7-compare-link-og`) and invocation 8
+  (O `dsh-trace-fw2al3q_`, G `dsh-trace-8g8d1xro`,
+  `.build/r7-compare-link-og8`, caller `0x1511f76`, reached post-present
+  Sprite pair `ec699d5f`/`117a1a69`). Both G traces use `gl-live` artifact
+  SHA-256 `e1906a2e531a34d7ecc4c42f7b9cf3f04b461b6dfc7d07873fbdb2c227500de2`.
+  M remains at the prepared-association wrapper: capture `dsh-metal-ejz41vwr`
+  (artifact SHA-256 `8958c61ea1f030858c2698186edcef93eae9a21bace208772509f096ffeb03d2`
+  unchanged) stopped at invocation 8 with `expected_unsupported_engine_boundary`
+  / "no prepared program matches the reached interface". Dynamic GLSL-to-MSL
+  for the unprepared reached interface is prerequisite-blocked: x86-64 static
+  `glslang`+`SPIRV-Cross` linkage is absent (Homebrew glslang/SPIRV-Cross are
+  arm64 only; no x86-64 copies exist), and the prepared wrapper's marker
+  locations/readiness fields also remain open against the new O/G contract.
+  Both `eu4-live-host` architectures pass (260 arm64 / 264 x86_64 checks),
+  both direct engine-draw unit controls exit 0, `LinkShaderContractTests`
+  passes (3 tests), and full `tests.test_trace` retains its known
+  environmental failures (`the retained research destination is temporary
+  storage`: 98 tests, 27 failures, 52 errors, 9 skipped). Details and limits:
+  [`_GfxLinkShader`](knowledge/gfx/shaders/_GfxLinkShader.md#current-worktree-round-7-og-evidence-2026-12-19).
 - **Retained earlier candidate evidence (present in `a193c46`, prior rounds).**
   `renderer/live/eu4_gl_live.cpp`, `renderer/engine/gfx_set_depth_state.{hpp,cpp}`
   and `validation/function_compare.py` (`LIVE_CONTRACTS`) cover depth-stencil
