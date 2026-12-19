@@ -2,33 +2,42 @@
 
 ## Migration orientation
 
-- **Current candidate worktree** (HEAD `99ffd14` plus uncommitted round-5
-  edits, dirty worktree; round-4 `_GfxDraw` is committed in HEAD and its O/G/M
-  evidence remains `exact`: O `dsh-trace-7mrgqt_j`, G `dsh-trace-dr2sdpxk`, M
-  `dsh-trace-na_zpj_l`). The active frontier
-  `_GfxSetDepthStencilState` (`0x15ea261`) now has a shared reconstructed
-  transition `renderer/engine/gfx_set_depth_state.{hpp,cpp}`, G direct-GL
-  replacement `eu4_gl_live_set_depth_state` (`set_depth_state`), M replacement
-  `eu4_metal_live_set_depth_state`, and comparator `compare_set_depth_state`
-  (excludes only the five indeterminate copied padding offsets). Authentic O
-  `dsh-trace-xa1wjj7f` (invocation 3), G `dsh-trace-vdw1ygc3` (invocation 3)
-  and M `dsh-trace-e2jwyjih` (post-init invocation 1, explicit shift) compare
-  `exact` for O/G, O/M and G/M in `.build/compare-set-depth-{og,om,gm}`.
-  Exclusive Metal capture `dsh-metal-vn_2d3gg/metal-live` continued past the
-  setter with active context (`ops_executed: 2`) and stopped at the next
-  guarded boundary `_GfxPresent` (`0x15ea6cb`, caller `0x149db0e`, expected
-  unsupported engine boundary); it is a reach record, not qualification. Both
-  `eu4-live-host` architectures pass (253 arm64 / 257 x86_64 checks), both
-  direct engine-draw unit controls pass, focused trace contract tests pass
-  (16 tests), and full `tests.test_trace` retains its pre-existing
-  environmental failures (`retained research destination is temporary
-  storage`: 92 tests, 27 failures, 52 errors, 9 skipped). Details and limits:
-  [`_GfxSetDepthStencilState`](knowledge/gfx/state/_GfxSetDepthStencilState.md#current-worktree-round-5-evidence-2026-12-19).
-- **Retained earlier candidate evidence (present in `99ffd14`, prior rounds).**
-  `renderer/live/eu4_gl_live.cpp` and
-  `validation/function_compare.py` (`LIVE_CONTRACTS`) cover depth-stencil
-  creation, blend-state creation, vertex binding, `_GfxSetShader` and
-  `_GfxSetTextures`. Both shader and texture setters are wired in the
+- **Current candidate worktree** (HEAD `a193c46` plus uncommitted round-6
+  edits, dirty worktree; round-5 `_GfxSetDepthStencilState` is committed in
+  HEAD and retains its exact O/G/M evidence in `.build/compare-set-depth-{og,om,gm}`,
+  O `dsh-trace-xa1wjj7f`, G `dsh-trace-vdw1ygc3`, M `dsh-trace-e2jwyjih`, and
+  capture `dsh-metal-vn_2d3gg/metal-live`). The active frontier
+  `_GfxPresent` (`0x15ea6cb`) now has G replacement `eu4_gl_live_present`
+  (`renderer/live/eu4_gl_live.cpp`, selector `present`), comparator
+  `compare_present` (`PRESENT_ENTRY`) and M replacement
+  `eu4_live_metal_present`/`eu4_metal_live_present` in
+  `renderer/live/metal_live_adapter.mm` and `renderer/live/eu4_metal_live.mm`
+  (former guard replaced; 111-row site table is 29 replacements, 32 guards).
+  Authentic O `dsh-trace-kb_v9h56`, G `dsh-trace-tuhtf_d7` and M
+  `dsh-trace-7gug_hbs` (artifact SHA-256
+  `8958c61ea1f030858c2698186edcef93eae9a21bace208772509f096ffeb03d2`) compare
+  `exact` for O/G, O/M and G/M (`.build/compare-present-og`,
+  `.build/r6-compare-present-om2`, `.build/r6-compare-present-gm2`), with no
+  excluded offsets, findings or input differences. Exclusive Metal capture
+  `dsh-metal-ejz41vwr/metal-live` continued past `_GfxPresent` with a retained
+  `presented` event and first-clear checkpoint, and stopped cleanly at the next
+  boundary `_GfxLinkShader` (`0x15eb884`, caller `0x1511f76`, expected
+  unsupported engine boundary, 61 events). The first post-present capture
+  `dsh-metal-hfx78b2c` exposed a created-state live-registry capacity invariant
+  at `_GfxCreateRasterizerState` (`0x15e9db2`); the candidate grew the registry
+  from 32 to 64 and made the bounded 64-event log evict the oldest event so
+  the latest event is preserved. Both `eu4-live-host` architectures pass
+  (260 arm64 / 264 x86_64 checks, including `native_presentation_refusals`),
+  both direct engine-draw unit controls exit 0, `PresentContractTests` passes
+  (3 tests), and full `tests.test_trace` retains its known environmental
+  failures (`the retained research destination is temporary storage`: 95
+  tests, 27 failures, 52 errors, 9 skipped). Details and limits:
+  [`_GfxPresent`](knowledge/gfx/init/_GfxPresent.md#current-worktree-round-6-evidence-2026-12-19).
+- **Retained earlier candidate evidence (present in `a193c46`, prior rounds).**
+  `renderer/live/eu4_gl_live.cpp`, `renderer/engine/gfx_set_depth_state.{hpp,cpp}`
+  and `validation/function_compare.py` (`LIVE_CONTRACTS`) cover depth-stencil
+  creation, blend-state creation, depth-stencil state setting, vertex binding,
+  `_GfxSetShader` and `_GfxSetTextures`. Both shader and texture setters are wired in the
   reconstructed GL and Metal adapters and contracted.
   `_GfxSetTextures` has shared CPU reconstruction
   `renderer/engine/gfx_set_textures.{hpp,cpp}`, `eu4_gl_live_set_textures`

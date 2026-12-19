@@ -84,6 +84,11 @@ Eu4Status eu4_live_metal_default_target(Eu4LiveMetalAdapter *adapter,
                                         uint32_t *out_target_index,
                                         char *reason, size_t reason_size);
 
+/* Copy the defined default colour texture into the current drawable and
+ * present it through the retained layer. */
+Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
+                                size_t reason_size);
+
 /* Reserve-before-publish ordinary buffer/texture identity. */
 Eu4Status eu4_live_metal_create_buffer(Eu4LiveMetalAdapter *adapter,
                                        const void *engine_ptr, Eu4Bytes payload,

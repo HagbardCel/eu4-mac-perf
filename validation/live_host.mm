@@ -498,12 +498,12 @@ void control_site_table_guards_and_hardening() {
         "_GfxUpdateTextureRectangle", "_GfxResolve", "_GfxResolveTexture",
         "_GfxWriteTextureAsTGA", "_GfxGetTextureBuffer", "_GfxDestroyDepthStencilState",
         "_GfxCreateBlendState", "_GfxCreateDepthStencilState", "_GfxCreateRasterizerState",
-        "_GfxBeginScene", "_GfxClear", "_GfxSetRenderTarget",
+        "_GfxBeginScene", "_GfxClear", "_GfxPresent", "_GfxSetRenderTarget",
         "_SDL_GL_SwapWindow_REAL", "_glewInit", "_GfxAddVertexLayout callsite", "_GfxSetShader",
     };
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 111 && repl == 28 && dest == 3 && call == 3 && guard == 33 && trap == 44 &&
+    check(count == 111 && repl == 29 && dest == 3 && call == 3 && guard == 32 && trap == 44 &&
               all_present && find_site(sites, count, "_GfxSetPrimitiveType") == nullptr,
           c, "111-row site table counts, required R1 entries or retained primitive setter mismatch");
     check(eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f00u) &&
@@ -716,6 +716,45 @@ void control_default_target_and_resource_registries() {
           c, "a duplicate engine texture header must be refused");
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr && eu4_live_test_active_adapters() == 0, c, "shutdown must clear the adapter");
+    if (g_failures == base) pass(c);
+}
+
+void control_native_presentation_refusals() {
+    const char *c = "native_presentation_refusals";
+    const int base = g_failures;
+    char reason[256] = "";
+    check(eu4_live_metal_present(nullptr, reason, sizeof reason) == EU4_INVALID_INPUT &&
+              reason[0] != '\0',
+          c, "missing adapters must be refused");
+    CAMetalLayer *layer = make_layer();
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.framebufferOnly = NO;
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr,
+          c, "adapter setup for presentation refusals failed");
+    if (adapter == nullptr) return;
+    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED &&
+              std::strstr(reason, "undefined") != nullptr,
+          c, "lazy undefined default target must be refused");
+    uint32_t target = EU4_NO_TARGET;
+    check(eu4_live_metal_default_target(adapter, &target, reason, sizeof reason) == EU4_OK &&
+              target != EU4_NO_TARGET,
+          c, "a presentation refusal must materialize the default target once");
+    layer.framebufferOnly = YES;
+    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED,
+          c, "framebuffer-only layers must be refused");
+    layer.framebufferOnly = NO;
+    layer.pixelFormat = MTLPixelFormatRGBA8Unorm;
+    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED,
+          c, "non-BGRA8Unorm layers must be refused");
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    eu4_live_metal_set_backbuffer_size(adapter, 0, 0);
+    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_INVALID_INPUT,
+          c, "a missing backbuffer extent must be refused");
+    eu4_live_metal_shutdown(&adapter);
+    check(adapter == nullptr, c, "the presentation refusal adapter did not shut down");
     if (g_failures == base) pass(c);
 }
 
@@ -1733,6 +1772,7 @@ int main() {
         control_partial_failure_and_retry();
         control_settings_walk();
         control_default_target_and_resource_registries();
+        control_native_presentation_refusals();
         control_engine_resource_creation();
         control_shader_registry_and_projection();
         control_first_engine_clear_checkpoint();

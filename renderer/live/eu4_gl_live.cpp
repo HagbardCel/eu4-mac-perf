@@ -5,7 +5,8 @@
 // `EU4_GL_LIVE_SITE=vertex_buffers`, `_GfxSetShader` for
 // `EU4_GL_LIVE_SITE=shader`, `_GfxSetTextures` for
 // `EU4_GL_LIVE_SITE=set_textures`, `_GfxSetDepthStencilState` for
-// `EU4_GL_LIVE_SITE=set_depth_state`, or `_GfxDraw` for
+// `EU4_GL_LIVE_SITE=set_depth_state`, `_GfxPresent` for
+// `EU4_GL_LIVE_SITE=present`, or `_GfxDraw` for
 // `EU4_GL_LIVE_SITE=draw`. Unknown selections are refused.
 //
 // Activation is the pinned digest in `EU4_GL_LIVE_EXECUTABLE_SHA256`; without it the
@@ -42,6 +43,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 
 extern "C" __attribute__((visibility("default"))) void *
 eu4_gl_live_create_depth_stencil_state(void *handle, const void *description) {
@@ -71,6 +73,8 @@ constexpr uint32_t kSetVertexBuffersRva = 0x15ebf41;
 constexpr uint8_t kSetVertexBuffersPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 constexpr uint32_t kCreateBlendStateRva = 0x15e9d11;
 constexpr uint8_t kCreateBlendPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56};
+constexpr uint32_t kPresentRva = 0x15ea6cb;
+constexpr uint8_t kPresentPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b};
 
 [[noreturn]] void refuse(const char *reason) {
     std::fprintf(stderr, "eu4_gl_live: %s\n", reason);
@@ -268,6 +272,21 @@ void gl_enable_vertex_attribute_arrays(void *master, const void *shader) {
 }
 
 }  // namespace
+
+extern "C" __attribute__((visibility("default"))) int eu4_gl_live_present(
+    void *master) {
+    if (!eu4_live_range_readable(master, 0x178u + sizeof(void *))) {
+        refuse("the engine master is unreadable");
+    }
+    void *window = const_cast<void *>(load_pointer(master, 0x178));
+    if (window == nullptr) refuse("the SDL window pointer is null");
+    using SwapWindow = void (*)(void *);
+    static const SwapWindow swap_window =
+        reinterpret_cast<SwapWindow>(dlsym(RTLD_DEFAULT, "SDL_GL_SwapWindow"));
+    if (swap_window == nullptr) refuse("SDL_GL_SwapWindow is unavailable");
+    swap_window(window);
+    return 1;
+}
 
 extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_shader(
     void **handle, void *shader) {
@@ -522,6 +541,9 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         {"draw", kDrawRva, "_GfxDraw",
          static_cast<uint8_t>(sizeof kDrawPrologue), kDrawPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_draw)},
+        {"present", kPresentRva, "_GfxPresent",
+         static_cast<uint8_t>(sizeof kPresentPrologue), kPresentPrologue,
+         reinterpret_cast<void (*)(void)>(eu4_gl_live_present)},
         {"set_depth_state", kSetDepthStateRva, "_GfxSetDepthStencilState",
          static_cast<uint8_t>(sizeof kSetDepthStatePrologue), kSetDepthStatePrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_set_depth_state)},

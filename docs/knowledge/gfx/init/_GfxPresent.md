@@ -157,3 +157,87 @@ this first invocation only. Presented-frame GPU pixel/frame equality,
 and occluded-window handling, the shadow-map caller, other invocations, and
 independent qualification remain open. `_GfxLinkShader` program matching is the
 next reached frontier.
+
+## Current worktree round 6 evidence (2026-12-19)
+
+This evidence is from the current candidate worktree at HEAD `a193c46` plus
+uncommitted round-6 edits; all source-to-binary associations remain
+`unverified` and the worktree is dirty.
+
+- G: `renderer/live/eu4_gl_live.cpp` adds `eu4_gl_live_present` (selector
+  `present`, `kPresentRva = 0x15ea6cb`) requiring a readable master through
+  `+0x178 + sizeof(void *)`, loading the window pointer at `+0x178`, resolving
+  `SDL_GL_SwapWindow` via `dlsym(RTLD_DEFAULT, ...)`, calling it with that
+  pointer, and returning 1 while preserving the master. The comparator
+  (`validation/function_compare.py`, `PRESENT_ENTRY`) registers
+  `compare_present` for `_GfxPresent`; `tests/test_trace.py` covers it in
+  `PresentContractTests` (3 tests pass).
+- Authentic O `dsh-trace-kb_v9h56` (observation SHA-256
+  `b3a1a4ee0f4ee28d6fcd331bf0da1ba6d6ea49ec728b6358b600fdf4d7f1e134`,
+  request SHA-256 `1cabfbef1f022d553e3b0f6f1fc6a428ab8f36cbbc24661c6838672838f4dd90`)
+  and G `dsh-trace-tuhtf_d7` (artifact SHA-256
+  `230c74a5efcec1eaeb8eaf0a2f8785790a03eeeffd745e4c75f5941abaeb7d94`,
+  observation SHA-256
+  `f1eb91c276fdc3644274d1e51189d5721e4c452d5bad590450b1e8fb4344024c`,
+  request SHA-256
+  `50cce1862756c6ff2c7de96853153d1c71cba5fe84843fc32b84266ae35340fd`)
+  compare `exact` for O/G in `.build/compare-present-og/live-differential.json`
+  with no excluded offsets, findings or input differences.
+- M: `renderer/live/metal_live_adapter.mm` retains the adopted `CAMetalLayer`
+  for the adapter lifetime. `eu4_live_metal_present` validates the layer's
+  BGRA8Unorm pixel format, non-`framebufferOnly` transfer capability and device,
+  refuses terminal/undefined targets, materializes the lazy default target once
+  when needed, sets `drawableSize` to the back-buffer extent, acquires
+  `nextDrawable`, verifies exact drawable extent/format, encodes a full blit
+  from the default colour texture into the drawable texture, schedules
+  `presentDrawable:`, waits for completion via `eu4_metal_submit_command`, and
+  closes the incremental submission with `metal_incremental_complete`.
+  `eu4_metal_live_present` in `renderer/live/eu4_metal_live.mm` is the installed
+  `_GfxPresent` replacement (the guard row was replaced; the 111-row site table
+  now has 29 replacements and 32 guards). It requires the active master, a
+  master readable through `+0x178`, the active init window identity and active
+  adapter, records a `presented` event and returns 1 without altering master.
+- Current authentic M trace `dsh-trace-7gug_hbs` (`metal-live`, replacement
+  `eu4_metal_live_present`, prepared association
+  `evidence:e3b-consolidated-association`, selectors `master=rdi:0:408`,
+  `rdi,rax`, invocation 1) has artifact SHA-256
+  `8958c61ea1f030858c2698186edcef93eae9a21bace208772509f096ffeb03d2` (UUID
+  `777B5AFA-001F-3BC9-B919-E764820E5454`), caller `CGraphics::PresentScene()`,
+  return address `0x149db0e`, observation SHA-256
+  `03b6ec17db54d1e57b7e4971964d09f4faa89d5757ad21b5148d6e3575df1238`, request
+  SHA-256 `9f333136ee2220044b98f25fb2f7a78419042d5b7a240d2a0e899158ff269859`.
+  `eu4_live_compare` is `exact` for O/M
+  (`.build/r6-compare-present-om2/live-differential.json`) and G/M
+  (`.build/r6-compare-present-gm2/live-differential.json`), with no excluded
+  offsets, findings or input differences.
+- Exclusive Metal capture `dsh-metal-ejz41vwr/metal-live` (artifact SHA-256
+  `8958c61ea1f030858c2698186edcef93eae9a21bace208772509f096ffeb03d2`, prepared
+  association `e3b-consolidated-association`) continued past `_GfxPresent`
+  with a retained `presented` event and first-clear checkpoint (image SHA-256
+  `137637b6a69b02841cdd04a748ab6cdcb739299bd10b934b2e1bf4ea571524ba`), and
+  stopped with no scientific problems at the next boundary `_GfxLinkShader`
+  (`0x15eb884`, `expected_unsupported_engine_boundary`, reason "no prepared
+  program matches the reached interface", caller RVA `0x1511f76`). The first
+  post-present capture `dsh-metal-hfx78b2c/metal-live` exposed a live-shim
+  capacity invariant at `_GfxCreateRasterizerState` (`0x15e9db2`,
+  `engine_invariant_failure`, "state header could not be registered;
+  caller_rva=0x1511e46"). The candidate grew the created-state live registry
+  from 32 to 64 entries and changed the bounded 64-event log to evict the oldest
+  event so the latest event is retained; the next capture recorded 61 events
+  including both `presented` and the terminal boundary.
+- Native controls: `validation/live_host.mm` adds
+  `control_native_presentation_refusals` covering missing adapters, lazy
+  undefined default targets, single default-target materialization,
+  framebuffer-only and non-BGRA8Unorm layers, and zero back-buffer extent. Both
+  architectures pass `eu4-live-host` (ARM64 260 checks, x86_64 264 checks, 0
+  failures). Both `eu4-direct-workload --engine-draw-unit` controls exit 0.
+  Full `tests.test_trace` retains its known environmental failures
+  (`the retained research destination is temporary storage`: 95 tests, 27
+  failures, 52 errors, 9 skipped).
+
+Open limits remain the archived list above: this establishes the CPU
+observation contract, drawable transfer and one presented invocation, not
+presented-frame pixel/frame equality, `addPresentedHandler:` lifetime,
+consecutive-frame continuity, resizing, nil/occluded drawables, other
+invocations or independent qualification. `_GfxLinkShader` program matching is
+the next reached frontier.

@@ -2756,6 +2756,91 @@ class SetDepthStateContractTests(unittest.TestCase):
                          "divergent")
 
 
+class PresentContractTests(unittest.TestCase):
+    """Scoped `_GfxPresent` master preservation, window read and return contract."""
+
+    MASTER = 0x1000
+    WINDOW = 0x5000
+
+    @classmethod
+    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
+        def master() -> dict:
+            data = bytearray(b"\xA5" * fc.PRESENT_MASTER_SIZE)
+            struct.pack_into("<Q", data, 0x00, cls.MASTER)
+            struct.pack_into("<Q", data, fc.PRESENT_WINDOW_OFFSET, cls.WINDOW)
+            return {"address": cls.MASTER, "bytes": data.hex()}
+
+        observation = {
+            "status": "observed",
+            "evidence_tier": ("authentic-original" if mode == "gl"
+                              else "authentic-candidate"),
+            "image_base": 0x100000000,
+            "return_address": 0x100000000 + 0x149DB0E,
+            "invocation": 1,
+            "admission": {"complete": True},
+            "registers": {
+                "entry": {"rdi": cls.MASTER, "rax": 0x55},
+                "exit": {"rdi": 0, "rax": 1},
+            },
+            "memory": {"entry": {"master": master()},
+                       "exit": {"master": master()}},
+        }
+        if mutate:
+            mutate(observation)
+        symbol = ("eu4_gl_live_present" if mode == "gl-live"
+                  else "eu4_metal_live_present")
+        return {
+            "request": {
+                "function": "_GfxPresent", "rva": "0x15ea6cb",
+                "executable_sha256": "a" * 64,
+                "replacement": ({"symbol": symbol} if candidate else None),
+            },
+            "observation": observation,
+            "record": {"mode": mode},
+        }
+
+    @staticmethod
+    def _patch(observation, phase: str, offset: int, value: int, size: int = 8):
+        record = observation["memory"][phase]["master"]
+        data = bytearray.fromhex(record["bytes"])
+        data[offset:offset + size] = value.to_bytes(size, "little")
+        record["bytes"] = data.hex()
+
+    def test_present_transition_is_exact_across_modes(self):
+        original = self._state("gl", candidate=False)
+        for mode in ("gl-live", "metal-live"):
+            result = fc.compare_present(original, self._state(mode, candidate=True))
+            self.assertEqual(result["disposition"], "exact", result)
+
+    def test_window_preservation_and_return_mutations_diverge(self):
+        original = self._state("gl", candidate=False)
+        cases = (
+            lambda o: (self._patch(o, "entry", fc.PRESENT_WINDOW_OFFSET, 0),
+                       self._patch(o, "exit", fc.PRESENT_WINDOW_OFFSET, 0)),
+            lambda o: self._patch(o, "exit", 0x180, 0x7F, 1),
+            lambda o: (self._patch(o, "entry", 0x00, 0x9999),
+                       self._patch(o, "exit", 0x00, 0x9999)),
+            lambda o: o["registers"]["exit"].__setitem__("rax", 0),
+            lambda o: o["registers"]["entry"].__setitem__("rdi", self.MASTER + 8),
+        )
+        for mutate in cases:
+            with self.subTest(mutant=mutate):
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                self.assertEqual(fc.compare_present(original, candidate)["disposition"],
+                                 "divergent")
+
+    def test_incomplete_admission_is_not_compared(self):
+        original = self._state("gl", candidate=False)
+        candidate = self._state("metal-live", candidate=True)
+        candidate["observation"]["admission"]["complete"] = False
+        self.assertEqual(fc.compare_present(original, candidate)["disposition"],
+                         "incomplete")
+        identity = self._state("metal-live", candidate=True)
+        identity["observation"]["memory"]["exit"]["master"]["address"] += 8
+        self.assertEqual(fc.compare_present(original, identity)["disposition"],
+                         "incomplete")
+
+
 class DrawContractTests(unittest.TestCase):
     """Scoped `_GfxDraw` dirty-state, argument and preservation contract."""
 

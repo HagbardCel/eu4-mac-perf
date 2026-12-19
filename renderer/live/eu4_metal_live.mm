@@ -130,9 +130,9 @@ LiveRuntime g_rt;
 /* Engine state headers created by the replacement `_GfxCreate*State` entries.
  * They are ordinary `operator new` blocks owned by the engine; the registry
  * separates them from master-owned default headers at destruction. */
-// ponytail: fixed 32-header registry; grow it only when a reached path creates
-// more state headers than the CGraphics startup path.
-constexpr size_t kCreatedStateCap = 32;
+// ponytail: fixed 64-header registry; grow it only when a reached path creates
+// more live state headers than the CGraphics startup path.
+constexpr size_t kCreatedStateCap = 64;
 void *g_created_states[kCreatedStateCap] = {};
 size_t g_created_state_count = 0;  // guarded by g_report_lock
 
@@ -264,15 +264,15 @@ bool write_report_locked() {
 
 bool append_event_locked(const char *kind, uint64_t rva, const char *symbol, const char *reason) {
     if (g_rt.events == nil) g_rt.events = [[NSMutableArray alloc] init];
-    if (g_rt.events.count < 64) {
-        [g_rt.events addObject:@{
-            @"kind" : @(kind ? kind : ""),
-            @"symbol" : @(symbol ? symbol : ""),
-            @"rva" : @(rva),
-            @"t_ms" : @(now_ms()),
-            @"reason" : @(reason ? reason : ""),
-        }];
-    }
+    constexpr NSUInteger kEventCap = 64;
+    if (g_rt.events.count >= kEventCap) [g_rt.events removeObjectAtIndex:0];
+    [g_rt.events addObject:@{
+        @"kind" : @(kind ? kind : ""),
+        @"symbol" : @(symbol ? symbol : ""),
+        @"rva" : @(rva),
+        @"t_ms" : @(now_ms()),
+        @"reason" : @(reason ? reason : ""),
+    }];
     return write_report_locked();
 }
 
@@ -2017,7 +2017,6 @@ __attribute__((used)) static const struct {
 #undef EU4_LIVE_INTERPOSE
 
 #define EU4_GUARD_SITES(X)                                                                           \
-    X(guard_present, 0x15ea6cb, "_GfxPresent", 11, kPresent11, StopKind::Boundary)                   \
     X(guard_draw_indexed, 0x15eaa77, "_GfxDrawIndexed", 6, kPrologue6, StopKind::Boundary)           \
     X(guard_draw_indexed_inst, 0x15eac9c, "_GfxDrawIndexedInstanced", 6, kPrologue6, StopKind::Boundary) \
     X(guard_draw_2d_lines, 0x15ead87, "_GfxDraw2dLines", 6, kPrologue6, StopKind::Boundary)          \
@@ -2091,6 +2090,39 @@ EU4_GUARD_SITES(EU4_LIVE_GUARD)
 extern "C" __attribute__((visibility("default")))
 void eu4_metal_live_draw(void *handle, int32_t count_arg, int32_t first_arg) {
     wrapper_draw(handle, count_arg, first_arg);
+}
+
+extern "C" __attribute__((visibility("default")))
+int eu4_metal_live_present(void *handle) {
+    constexpr uint64_t rva = 0x15ea6cb;
+    const void *ra = __builtin_return_address(0);
+    void *master = require_active_master(handle, false, rva, "_GfxPresent", ra);
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxPresent", ra));
+    using namespace eu4::re::gfx;
+    if (!eu4_live_range_readable(master, kGfxInitWindowOffset + sizeof(void *))) {
+        stop_ex(StopKind::Boundary, rva, "_GfxPresent",
+                "the engine master is unreadable through its window", ra);
+    }
+    const void *window = gfx_load_pointer(master, kGfxInitWindowOffset);
+    pthread_mutex_lock(&g_report_lock);
+    const void *expected_window = g_rt.init.window;
+    pthread_mutex_unlock(&g_report_lock);
+    if (window == nullptr || expected_window == nullptr ||
+        window != expected_window) {
+        stop_ex(StopKind::Invariant, rva, "_GfxPresent",
+                "the master window differs from the active init window", ra);
+    }
+    char reason[192] = "";
+    const Eu4Status status = eu4_live_metal_present(adapter, reason, sizeof reason);
+    if (status != EU4_OK) {
+        stop_ex(status == EU4_UNSUPPORTED ? StopKind::Boundary
+                                          : StopKind::ExecutionFailed,
+                rva, "_GfxPresent",
+                reason[0] ? reason : "native presentation refused", ra);
+    }
+    record_event("presented", rva, "_GfxPresent", "drawable_blit_submitted");
+    return 1;
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -2335,6 +2367,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15e9db2, "_GfxCreateRasterizerState", 6, kPrologue6R14, 0, "replacement", "replacement", FN_PTR(wrapper_create_raster)},
         {0x15ea6df, "_GfxBeginScene", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_begin_scene)},
         {0x15ea552, "_GfxClear", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_clear)},
+        {0x15ea6cb, "_GfxPresent", 11, kPresent11, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_present)},
         {0x15ea789, "_GfxDraw", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_draw)},
         {0x15ea4f8, "_GfxSetViewPort", 8, kSetViewPort8, 0, "replacement", "replacement", FN_PTR(wrapper_set_viewport)},
         {0x15eae97, "_GfxCreateShader", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_create_shader)},

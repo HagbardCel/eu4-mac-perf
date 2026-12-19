@@ -1347,6 +1347,58 @@ def compare_set_depth_state(reference: dict, candidate: dict) -> dict:
                         SET_DEPTH_STATE_EXCLUDED)
 
 
+PRESENT_FUNCTION = "_GfxPresent"
+PRESENT_ENTRY = "0x15ea6cb"
+PRESENT_MASTER_SIZE = 0x198
+PRESENT_WINDOW_OFFSET = 0x178
+PRESENT_COMPARE = ("argument_is_master", "self_pointer_matches",
+                   "window_nonzero", "master_preserved", "exit_return")
+
+
+def native_present(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxPresent` observation.
+
+    The verified original body reads the window pointer at master+0x178,
+    calls the real SDL swap, preserves the master and returns 1. The direct
+    master argument is in RDI and its self-pointer is at offset zero.
+    """
+    image_base, return_address, entry, final = _admitted_invocation(observation)
+    master_argument = entry.get("rdi")
+    returned = final.get("rax")
+    if not isinstance(master_argument, int) or not isinstance(returned, int):
+        raise ObservationError("the declared ABI registers were not observed")
+    (master_address, master_entry), (master_exit_address, master_exit) = (
+        _native_region(observation, "entry", "master", PRESENT_MASTER_SIZE),
+        _native_region(observation, "exit", "master", PRESENT_MASTER_SIZE))
+    if master_exit_address != master_address:
+        raise ObservationError("the master identity changed between entry and exit")
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "argument_is_master": master_address == master_argument,
+        "self_pointer_matches": _setter_u64(master_entry, 0) == master_address,
+        "window_nonzero": _setter_u64(master_entry, PRESENT_WINDOW_OFFSET) != 0,
+        "master_preserved": master_entry == master_exit,
+        "exit_return": returned,
+    }
+
+
+def compare_present(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped `_GfxPresent` CPU transition and preservation contract."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, PRESENT_FUNCTION, PRESENT_ENTRY, native_present)
+    if problem:
+        return problem
+    original, replacement = pair
+    findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+                for field in PRESENT_COMPARE
+                if original[field] != replacement[field]]
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
 LIVE_CONTRACTS = {
     SETTER_ENTRY: compare_set_vertex_buffers,
     SET_SHADER_ENTRY: compare_set_shader,
@@ -1355,6 +1407,7 @@ LIVE_CONTRACTS = {
     DEPTH_STATE_ENTRY: compare_depth_state,
     BLEND_STATE_ENTRY: compare_blend_state,
     SET_DEPTH_STATE_ENTRY: compare_set_depth_state,
+    PRESENT_ENTRY: compare_present,
 }
 
 

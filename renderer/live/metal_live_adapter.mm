@@ -95,6 +95,7 @@ struct Eu4LiveMetalAdapter {
 
     __strong id<MTLDevice> device = nil;
     __strong id<MTLCommandQueue> queue = nil;
+    __strong CAMetalLayer *layer = nil;
     __strong id<MTLDepthStencilState> depth_state = nil;
     __strong id<MTLCommandBuffer> command = nil;
     Eu4Workload seed = {};
@@ -198,6 +199,7 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
         set_reason(reason, reason_size, "the command queue creation failed");
         return EU4_UNSUPPORTED;
     }
+    adapter->layer = layer;
     if (config != nullptr && config->checkpoint_out_dir != nullptr) {
         std::snprintf(adapter->checkpoint_dir, sizeof adapter->checkpoint_dir,
                       "%s", config->checkpoint_out_dir);
@@ -228,6 +230,7 @@ void eu4_live_metal_shutdown(Eu4LiveMetalAdapter **adapter_slot) {
     eu4_live_metal_clear_prepared(adapter);
     adapter->fallback_texture = EU4_NO_TEXTURE_INDEX;
     adapter->command = nil;
+    adapter->layer = nil;
     if (adapter->resources != nullptr) {
         metal_release(adapter->resources);
         adapter->resources = nullptr;
@@ -448,6 +451,97 @@ Eu4Status eu4_live_metal_default_target(Eu4LiveMetalAdapter *adapter,
     Eu4Status status = create_default_target_locked(adapter, reason, reason_size);
     if (status != EU4_OK) return status;
     *out_target_index = adapter->default_target;
+    return EU4_OK;
+}
+
+Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
+                                size_t reason_size) {
+    if (adapter == nullptr || adapter->device == nil || adapter->queue == nil ||
+        adapter->layer == nil || adapter->resources == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the Metal presentation inputs are incomplete");
+    }
+    if (adapter->report.terminal_failure) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "a previous Metal submission failed");
+    }
+    CAMetalLayer *layer = adapter->layer;
+    if (layer.pixelFormat != MTLPixelFormatBGRA8Unorm) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "the presentation layer is not BGRA8Unorm");
+    }
+    if (layer.framebufferOnly) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "the presentation layer is framebuffer-only");
+    }
+    if (layer.device != adapter->device) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "the presentation layer uses another Metal device");
+    }
+    if (adapter->backbuffer_width == 0 || adapter->backbuffer_height == 0) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the default back buffer has no positive extent");
+    }
+    Eu4Status status = create_default_target_locked(adapter, reason, reason_size);
+    if (status != EU4_OK) return status;
+    const uint32_t target = adapter->default_target;
+    id<MTLTexture> color = metal_target_texture(adapter->resources, target);
+    if (color == nil) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "the default target colour contents are undefined");
+    }
+    if (color.pixelFormat != MTLPixelFormatBGRA8Unorm ||
+        color.width != adapter->backbuffer_width ||
+        color.height != adapter->backbuffer_height) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "the default colour texture does not match the drawable");
+    }
+    if (adapter->command == nil) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "no pending Metal submission is associated with the default target");
+    }
+    layer.drawableSize = CGSizeMake(adapter->backbuffer_width,
+                                    adapter->backbuffer_height);
+    id<CAMetalDrawable> drawable = [layer nextDrawable];
+    if (drawable == nil) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "the presentation layer supplied no drawable");
+    }
+    id<MTLTexture> destination = drawable.texture;
+    if (destination == nil ||
+        destination.pixelFormat != MTLPixelFormatBGRA8Unorm ||
+        destination.width != adapter->backbuffer_width ||
+        destination.height != adapter->backbuffer_height) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "the drawable extent or format does not match the back buffer");
+    }
+    id<MTLBlitCommandEncoder> blit = [adapter->command blitCommandEncoder];
+    if (blit == nil) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "the presentation blit encoder could not be created");
+    }
+    [blit copyFromTexture:color
+              sourceSlice:0
+              sourceLevel:0
+             sourceOrigin:MTLOriginMake(0, 0, 0)
+               sourceSize:MTLSizeMake(adapter->backbuffer_width,
+                                      adapter->backbuffer_height, 1)
+                toTexture:destination
+         destinationSlice:0
+         destinationLevel:0
+        destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [blit endEncoding];
+    [adapter->command presentDrawable:drawable];
+    status = eu4_metal_submit_command(adapter->command, reason, reason_size);
+    if (status == EU4_OK) {
+        status = metal_incremental_complete(adapter->resources, adapter->command,
+                                            reason, reason_size);
+    }
+    adapter->command = nil;
+    if (status != EU4_OK) {
+        adapter->report.terminal_failure = true;
+        return status;
+    }
     return EU4_OK;
 }
 
