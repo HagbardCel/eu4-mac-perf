@@ -29,7 +29,7 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 
 ## Live migration status (2026-12-19)
 
-### Current worktree O/G implementation (candidate edits on checkpoint `55769bf`)
+### Current worktree O/G/M implementation (candidate edits on checkpoint `0b993f3`)
 
 - `renderer/engine/gfx_set_textures.{hpp,cpp}` reconstructs the full static
   transition: flags bit 0 / bit 1 pointer walks, sampler unit override (`+0x04`),
@@ -41,25 +41,50 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
   guards and issues direct GL calls in the original order: `glActiveTexture`,
   `glBindTexture`, `glTexEnvf`, conditional `glTexParameteri` LOD/min-filter/
   wrap/mag calls, and conditional `glTexParameterf` anisotropy.
+- `eu4_metal_live_set_textures` replaces the `_GfxSetTextures` guard. It validates
+  the handle/master/array/texture/sampler ranges, requires the active Metal
+  adapter, refuses unregistered or projected textures
+  (`eu4_live_metal_lookup_sampleable_texture`), bounds the effective units to
+  the 32-unit binding table,
+  and delegates the CPU transition to the shared `gfx_set_textures`. The effect
+  callback records `Eu4LiveMetalTextureBinding` (`unit`, Metal `texture_index`,
+  sampler header reference) in `Eu4LiveMetalAdapter`; `gfx_init_metal.cpp` places
+  the fallback Metal texture index in the fallback header name field so all
+  bound textures expose their admitted index to the callback. The shared owner
+  still performs the texture cache-signature store. No GL calls are made.
 - `validation/function_compare.py` registers `compare_set_textures` at
   `0x15ecbf2` for the observed single-texture base-unit domain. It checks the
   resolved ABI arguments, handle/master/array/sampler preservation, texture
   cache signature becoming the sampler signature, and texture-header preservation
   outside the signature. Anisotropy values (`master+0xa8`, `sampler+0x14`) are
   preserved inputs reported separately as diagnostics when modes differ.
-- Authentic O reference `dsh-trace-6naxp852` (`gl`, matching selectors) and G
+- Authentic O reference `dsh-trace-6naxp852` (`gl`, matching selectors), G
   `dsh-trace-4k7ntyii` (`gl-live`, artifact SHA-256
   `575dc50eb92526a96f09c6754366aa7217753b714b789a891cb5b796df47efe8`,
   replacement `eu4_gl_live_set_textures`, site `set_textures`, dirty candidate
-  worktree). `eu4_live_compare` reports O/G `exact` with no findings and no input
-  differences. The trace does not capture the direct GL calls themselves.
-- Focused contract tests (`SetTexturesContractTests`, `SetShaderContractTests`,
-  `SetterTrustedPathTests`) pass; both architectures build. Exclusive Metal
-  implementation and capture remain pending at the `_GfxSetTextures` guard.
+  worktree), and M `dsh-trace-m_yhsclb` (`metal-live`, artifact SHA-256
+  `6fda695c73a33e8a22df4942379bad1da0d3f923b8966805118f06008f38fe9b`,
+  replacement `eu4_metal_live_set_textures`, prepared association
+  `evidence:e3b-consolidated-association`, dirty candidate worktree).
+  `eu4_live_compare` reports O/G, G/M and O/M `exact` with no findings. O/M and
+  G/M preserve the open diagnostic `input_differences:
+  {"master+0xa8":[4,1],"sampler+0x14":[4,1]}` (M anisotropy baseline). The traces
+  do not capture the direct GL calls themselves.
+- Exclusive Metal capture `dsh-metal-sjntneig` continued past
+  `_GfxSetTextures` with active context (`ops_executed: 1`) and stopped at the
+  next guard `_GfxDraw` (`0x15ea789`, caller `0xedfcd1`, expected unsupported
+  boundary).
+- Both `eu4-live-host` architectures pass (`254` arm64 / `258` x86_64 checks),
+  including the new binding-table and cache-signature host control; focused
+  contract tests (`SetTexturesContractTests`, `SetShaderContractTests`,
+  `SetterTrustedPathTests`) pass; both architectures build. Full `tests.test_trace`
+  retains its existing environment failures (temporary destination).
 
-Open: Metal adapter/capture and O/M/G/M comparisons, observed coverage of the
-unreached flags-bit-1/fallback/cube/mip/cache-hit branches, replay/GL effect
-equivalence, draw-time sampler application, rendering and qualification.
+Open: consuming the reconstructed Metal binding table at draw time (actual
+sampler/RenderPipeline binding, projected-texture policy and backend translation),
+observed coverage of the unreached flags-bit-1/fallback/cube/mip/cache-hit
+branches, old anisotropy diagnostic resolution, replay/GL effect equivalence,
+rendering and qualification.
 
 ## Phase 7 candidate evidence (2026-12-19)
 

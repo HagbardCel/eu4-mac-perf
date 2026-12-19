@@ -503,7 +503,7 @@ void control_site_table_guards_and_hardening() {
     };
     bool all_present = !bad_cs;
     for (const char *sym : must) all_present = all_present && find_site(sites, count, sym) != nullptr;
-    check(count == 111 && repl == 26 && dest == 3 && call == 3 && guard == 35 && trap == 44 &&
+    check(count == 111 && repl == 27 && dest == 3 && call == 3 && guard == 34 && trap == 44 &&
               all_present && find_site(sites, count, "_GfxSetPrimitiveType") == nullptr,
           c, "111-row site table counts, required R1 entries or retained primitive setter mismatch");
     check(eu4_live_test_gl_vendor_admitted(0x15eff24u, 0x1f00u) &&
@@ -824,6 +824,7 @@ void control_engine_resource_creation() {
     const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
     const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
     const Eu4LiveSite *create_sampler = find_site(sites, count, "_GfxCreateSampler");
+    const Eu4LiveSite *set_textures = find_site(sites, count, "_GfxSetTextures");
     char report_path[PATH_MAX];
     scratch_report(report_path, "eu4-live-resource-report-");
     void *slot = master;
@@ -999,6 +1000,28 @@ void control_engine_resource_creation() {
                   read_u32(sampler, 0x24) == 0x2600u &&
                   read_u32(sampler, 0x28) == 0x2700u,
               c, "sampler header translation mismatch");
+        if (set_textures != nullptr && sampler != nullptr) {
+            void *master_slot = master;
+            void *texture_list[1] = {texture};
+            void *sampler_list[1] = {sampler};
+            auto bind_texture = reinterpret_cast<void (*)(
+                void *, uint32_t, void *const *, uint32_t, uint32_t,
+                void *const *)>(set_textures->wrapper);
+            bind_texture(&master_slot, 1, texture_list, 1, 0, sampler_list);
+            Eu4LiveMetalTextureBinding binding = {};
+            check(read_u32(texture, 0) == read_u32(sampler, 0) &&
+                      eu4_live_metal_get_texture_binding(adapter, 0, &binding) &&
+                      binding.bound && binding.texture_index == texture_index &&
+                      binding.sampler_header == sampler,
+                  c, "SetTextures did not record the Metal texture binding");
+            bind_texture(&master_slot, 1, texture_list, 1, 0, nullptr);
+            Eu4LiveMetalTextureBinding unbound = {};
+            check(read_u32(texture, 0) == read_u32(sampler, 0) &&
+                      eu4_live_metal_get_texture_binding(adapter, 0, &unbound) &&
+                      unbound.bound && unbound.texture_index == texture_index &&
+                      unbound.sampler_header == nullptr,
+                  c, "null-sampler SetTextures did not preserve the texture cache signature");
+        }
         ::operator delete(texture);
         if (sampler != nullptr) ::operator delete(sampler);
     });
@@ -1371,7 +1394,7 @@ void control_first_engine_clear_checkpoint() {
     const Eu4LiveSite *begin = find_site(sites, count, "_GfxBeginScene");
     const Eu4LiveSite *clear = find_site(sites, count, "_GfxClear");
     const Eu4LiveSite *setter = find_site(sites, count, "_GfxSetVertexBuffers");
-    const Eu4LiveSite *next_guard = find_site(sites, count, "_GfxSetTextures");
+    const Eu4LiveSite *next_guard = find_site(sites, count, "_GfxDraw");
     const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
     const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
     check(begin != nullptr && clear != nullptr && setter != nullptr &&
@@ -1483,7 +1506,7 @@ void control_first_engine_clear_checkpoint() {
               [report[@"checkpoint_reached"] boolValue] &&
               [report[@"ops_executed"] longLongValue] == 2 &&
               [report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
-              [report[@"boundary"] isEqual:@"_GfxSetTextures"],
+              [report[@"boundary"] isEqual:@"_GfxDraw"],
           c, "the clear did not continue to the next guarded boundary with ordered ops");
     NSString *image_name = report[@"checkpoint_image"];
     check([image_name isKindOfClass:NSString.class], c,

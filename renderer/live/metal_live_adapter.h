@@ -96,6 +96,22 @@ Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
                                         bool projected, uint32_t *out_index,
                                         char *reason, size_t reason_size);
 
+/* One bounded registry for engine texture bindings on Metal texture units.
+ * The table retains the admitted texture identity and immutable sampler
+ * header reference; draw-time translation/application stays a later seam. */
+#define EU4_LIVE_MAX_TEXTURE_UNITS 32u
+typedef struct {
+    bool bound;
+    uint32_t texture_index;
+    const void *sampler_header;
+} Eu4LiveMetalTextureBinding;
+void eu4_live_metal_set_texture_binding(Eu4LiveMetalAdapter *adapter,
+                                        uint32_t unit, uint32_t texture_index,
+                                        const void *sampler_header);
+bool eu4_live_metal_get_texture_binding(const Eu4LiveMetalAdapter *adapter,
+                                        uint32_t unit,
+                                        Eu4LiveMetalTextureBinding *out);
+
 /* One bounded registry for engine shader headers. A slot is reserved before
  * the engine header is allocated, published once the header exists, and then
  * owns that header's stage bytes and optional linked canonical program. */

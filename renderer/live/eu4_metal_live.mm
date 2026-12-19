@@ -31,6 +31,7 @@
 #include "engine/gfx_clear.hpp"
 #include "engine/gfx_init_metal.hpp"
 #include "engine/gfx_set_shader.hpp"
+#include "engine/gfx_set_textures.hpp"
 #include "engine/gfx_set_vertex_buffers.hpp"
 #include "engine/gfx_state.hpp"
 #include "adapter_metal_common.h"
@@ -1681,7 +1682,6 @@ __attribute__((used)) static const struct {
     X(guard_clear_tex, 0x15ec836, "_GfxClearTexture", 9, kClearTex9, StopKind::Boundary)             \
     X(guard_init_rt, 0x15ec8e2, "_GfxInitializeRenderTargetTexture", 6, kPrologue6, StopKind::Boundary) \
     X(guard_create_rt, 0x15ecb7f, "_GfxCreateRenderTargetTexture", 6, kPrologue6, StopKind::Boundary) \
-    X(guard_set_tex, 0x15ecbf2, "_GfxSetTextures", 6, kPrologue6, StopKind::Boundary)                \
     X(guard_resolve, 0x15ece13, "_GfxResolve", 5, kResolve5, StopKind::Boundary)                     \
     X(guard_resolve_tex, 0x15ece63, "_GfxResolveTexture", 6, kPrologue6, StopKind::Boundary)         \
     X(guard_set_scissor, 0x15ed0aa, "_GfxSetScissorRectangle", 8, kSetScissor8, StopKind::Boundary)  \
@@ -1844,6 +1844,110 @@ void eu4_metal_live_set_shader(void *handle, void *shader) {
     }
 }
 
+void metal_set_texture_binding(void *context,
+                               const eu4::re::gfx::GfxTextureBindEffect *effect) {
+    auto *adapter = static_cast<Eu4LiveMetalAdapter *>(context);
+    if (adapter == nullptr || effect == nullptr ||
+        effect->unit >= EU4_LIVE_MAX_TEXTURE_UNITS) {
+        stop_ex(StopKind::Invariant, 0x15ecbf2, "_GfxSetTextures",
+                "texture binding is outside the Metal binding table",
+                __builtin_return_address(0));
+    }
+    eu4_live_metal_set_texture_binding(adapter, effect->unit,
+                                       effect->texture_name, effect->sampler);
+}
+
+extern "C" __attribute__((visibility("default")))
+void eu4_metal_live_set_textures(void *handle, uint32_t count,
+                                 void *const *textures, uint32_t flags,
+                                 uint32_t base_unit, void *const *samplers) {
+    using namespace eu4::re::gfx;
+    constexpr uint64_t rva = 0x15ecbf2;
+    const void *ra = __builtin_return_address(0);
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                "the engine handle is unreadable", ra);
+    }
+    void *master = require_active_master(handle, true, rva, "_GfxSetTextures", ra);
+    Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
+        require_active_adapter(rva, "_GfxSetTextures", ra));
+    if (!eu4_live_range_readable(master, kGfxSetTexturesMasterExtent)) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                "the engine master is unreadable", ra);
+    }
+    if ((flags & 3u) != 0 && count != 0) {
+        if (textures == nullptr) {
+            stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                    "the texture array is null", ra);
+        }
+        const uint64_t bytes =
+            static_cast<uint64_t>(count) * sizeof(void *);
+        if (bytes > SIZE_MAX || !eu4_live_range_readable(
+                                    textures, static_cast<size_t>(bytes))) {
+            stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                    "the texture array is unreadable", ra);
+        }
+        if (samplers != nullptr &&
+            !eu4_live_range_readable(samplers, static_cast<size_t>(bytes))) {
+            stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                    "the sampler array is unreadable", ra);
+        }
+        const void *fallback =
+            gfx_load_pointer(master, kGfxMasterFallbackTextureOffset);
+        for (uint32_t i = 0; i < count; ++i) {
+            const void *texture = textures[i];
+            if (texture == nullptr) texture = fallback;
+            if (texture == nullptr ||
+                !eu4_live_range_readable(texture, kGfxTextureHeaderSize)) {
+                stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                        "a texture header is null or unreadable", ra);
+            }
+            if (eu4_live_metal_lookup_sampleable_texture(adapter, texture) ==
+                EU4_NO_TEXTURE_INDEX) {
+                stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                        eu4_live_metal_texture_is_projected(adapter, texture)
+                            ? "a projected texture is not sampleable"
+                            : "a texture is not a registered Metal resource",
+                        ra);
+            }
+            const void *sampler = samplers != nullptr ? samplers[i] : nullptr;
+            if (sampler != nullptr &&
+                !eu4_live_range_readable(sampler, kGfxSamplerHeaderSize)) {
+                stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                        "a sampler header is unreadable", ra);
+            }
+            uint32_t unit = base_unit + i;
+            if (sampler != nullptr) {
+                std::memcpy(&unit,
+                            static_cast<const uint8_t *>(sampler) +
+                                kGfxSamplerTextureUnitOffset,
+                            sizeof unit);
+            }
+            if ((flags & 1u) != 0 && unit >= EU4_LIVE_MAX_TEXTURE_UNITS) {
+                stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                        "texture unit is outside the Metal binding table", ra);
+            }
+            if ((flags & 2u) != 0) {
+                const uint32_t shifted = unit + 0x0fu;
+                if (shifted < unit ||
+                    shifted >= EU4_LIVE_MAX_TEXTURE_UNITS) {
+                    stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                            "shifted texture unit is outside the Metal binding table",
+                            ra);
+                }
+            }
+        }
+    }
+    GfxTextureEffects effects = {adapter, metal_set_texture_binding};
+    char reason[192] = "";
+    if (gfx_set_textures(static_cast<void *const *>(handle), count, textures,
+                         flags, base_unit, samplers, &effects, reason,
+                         sizeof reason) != EU4_OK) {
+        stop_ex(StopKind::Boundary, rva, "_GfxSetTextures",
+                reason[0] ? reason : "texture binding refused", ra);
+    }
+}
+
 extern "C" __attribute__((visibility("default")))
 void *eu4_metal_live_create_blend_state(void *handle, const void *description) {
     return create_engine_state(handle, description,
@@ -1885,6 +1989,7 @@ const Eu4LiveSite *eu4_live_sites(int *count) {
         {0x15ebcb3, "_GfxCreateVertexBuffer", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_create_vertex_buffer)},
         {0x15ebd4c, "_GfxDestroyVertexBuffer", 5, kDestroyVB5, 0, "replacement", "replacement", FN_PTR(wrapper_destroy_vertex_buffer)},
         {0x15ebbb0, "_GfxSetShader", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_set_shader)},
+        {0x15ecbf2, "_GfxSetTextures", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_set_textures)},
         {0x15ebf41, "_GfxSetVertexBuffers", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(eu4_metal_live_set_vertex_buffers)},
         {0x15ed004, "_GfxSetRenderTarget", 6, kPrologue6, 0, "replacement", "replacement", FN_PTR(wrapper_set_render_target)},
         {0x15ea42c, "_GfxShutdown", 5, kPrologue5, 0, "replacement", "replacement", FN_PTR(wrapper_shutdown)},

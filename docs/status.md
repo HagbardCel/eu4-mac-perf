@@ -2,13 +2,16 @@
 
 ## Migration orientation
 
-- **Current candidate worktree** (checkpoint `55769bf` plus uncommitted edits).
-  `renderer/live/eu4_gl_live.cpp` and `validation/function_compare.py`
+- **Current candidate worktree** (checkpoint `0b993f3` plus uncommitted Metal
+  edits). `renderer/live/eu4_gl_live.cpp` and `validation/function_compare.py`
   (`LIVE_CONTRACTS`) cover depth-stencil creation, blend-state creation, vertex
   binding, `_GfxSetShader` and `_GfxSetTextures`. Both shader and texture setters
-  are wired in the reconstructed GL adapter and contracted; `_GfxSetTextures`
-  has shared CPU reconstruction `renderer/engine/gfx_set_textures.{hpp,cpp}` and
-  `eu4_gl_live_set_textures` (`EU4_GL_LIVE_SITE=set_textures`, direct GL calls).
+  are wired in the reconstructed GL and Metal adapters and contracted.
+  `_GfxSetTextures` has shared CPU reconstruction
+  `renderer/engine/gfx_set_textures.{hpp,cpp}`, `eu4_gl_live_set_textures`
+  (`EU4_GL_LIVE_SITE=set_textures`, direct GL calls), and
+  `eu4_metal_live_set_textures` with a bounded Metal texture-binding table in
+  `Eu4LiveMetalAdapter`.
 - **Current shader-selection evidence (2026-12-19).** Invocation 1 of `_GfxSetShader`
   (caller return RVA `0xedfc9b`) was acquired as O `dsh-trace-t2s3cpog` (`gl`, clean
   worktree), G `dsh-trace-7fy49ahc` (`gl-live`, artifact SHA-256
@@ -26,17 +29,27 @@
   qualification remain open. Both `eu4-live-host` architectures pass
   (`253`/`257` checks); focused trace contract tests pass. Earlier capture
   `dsh-metal-jd4nko98` had stopped at the `_GfxSetShader` guard.
-- **Current texture-binding evidence (2026-12-19), O/G only.** Invocation 1 of
+- **Current texture-binding evidence (2026-12-19), O/G/M.** Invocation 1 of
   `_GfxSetTextures` was compared using authentic O `dsh-trace-6naxp852` (`gl`,
-  matching selectors) and G `dsh-trace-4k7ntyii` (`gl-live`, artifact SHA-256
+  matching selectors), G `dsh-trace-4k7ntyii` (`gl-live`, artifact SHA-256
   `575dc50eb92526a96f09c6754366aa7217753b714b789a891cb5b796df47efe8`, site
-  `set_textures`, dirty candidate worktree). O/G is `exact` with no findings or
-  input differences. The contract covers the single-texture base-unit domain,
-  ABI/array/master/sampler preservation and the texture cache signature becoming
-  the sampler signature. Metal replacement, exclusive continuation past the
-  `_GfxSetTextures` guard, G/M and O/M comparisons, the direct GL call effects and
-  unreached branches remain open. Focused trace contract tests pass; both host
-  binaries build. Full `tests.test_trace` retains its existing environment
+  `set_textures`, dirty candidate worktree) and M `dsh-trace-m_yhsclb`
+  (`metal-live`, artifact SHA-256
+  `6fda695c73a33e8a22df4942379bad1da0d3f923b8966805118f06008f38fe9b`,
+  replacement `eu4_metal_live_set_textures`, prepared association
+  `evidence:e3b-consolidated-association`, dirty candidate worktree). O/G, G/M
+  and O/M are `exact` with no findings; O/M and G/M preserve the diagnostic
+  `input_differences: {"master+0xa8": [4, 1], "sampler+0x14": [4, 1]}`.
+  The contract covers the single-texture base-unit domain, ABI/array/master/sampler
+  preservation and the texture cache signature becoming the sampler signature.
+  Both architectures pass `eu4-live-host` (`254` arm64 / `258` x86_64 checks,
+  including a new Metal binding-table and null-sampler cache-signature control).
+  Exclusive Metal capture `dsh-metal-sjntneig` continued past `_GfxSetTextures`
+  with active context (`ops_executed: 1`) and stopped at the next guard
+  `_GfxDraw` (`0x15ea789`, caller `0xedfcd1`). Open: consuming the binding table
+  at draw time, unreached flags-bit-1/fallback/cube/mip/cache-hit branches,
+  direct GL effect/rendering equivalence and qualification. Focused trace
+  contract tests pass; full `tests.test_trace` retains its existing environment
   failures (`retained research destination is temporary storage`).
 - **Archived notes from earlier unmerged sessions (`5ef6735d` — NOT in this worktree).**
   None of the `5ef6735d` code exists in this isolated snapshot and there are no

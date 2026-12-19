@@ -189,6 +189,7 @@ int gfx_init_fill(const void *handle, GfxInitMetalState *state,
                                        fb_reason, sizeof fb_reason) != 0) {
         return abort_fill(fb_reason[0] ? fb_reason : "fallback texture creation failed");
     }
+    store_u32(fallback, 4, fb_index);
     const std::uint32_t max_tex = eu4_live_metal_max_texture(state->ctx);
     if (max_tex == 0) return abort_fill("max texture dimension unavailable");
 

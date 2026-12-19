@@ -99,6 +99,8 @@ struct Eu4LiveMetalAdapter {
     Eu4MetalResources *resources = nullptr;
     std::vector<BufferRecord> buffers;
     std::vector<TextureRecord> textures;
+    std::array<Eu4LiveMetalTextureBinding, EU4_LIVE_MAX_TEXTURE_UNITS>
+        texture_bindings = {};
     std::vector<ShaderRecord> shaders;
     std::vector<PreparedProgram> prepared;
     bool prepared_loaded = false;
@@ -217,6 +219,7 @@ void eu4_live_metal_shutdown(Eu4LiveMetalAdapter **adapter_slot) {
     *adapter_slot = nullptr;
     adapter->buffers.clear();
     adapter->textures.clear();
+    adapter->texture_bindings = {};
     for (ShaderRecord &record : adapter->shaders) release_shader_stages(record);
     adapter->shaders.clear();
     eu4_live_metal_clear_prepared(adapter);
@@ -366,6 +369,27 @@ bool eu4_live_metal_texture_is_projected(const Eu4LiveMetalAdapter *adapter,
                                          const void *engine_ptr) {
     const TextureRecord *record = find_texture_record(adapter, engine_ptr);
     return record != nullptr && record->projected;
+}
+
+void eu4_live_metal_set_texture_binding(Eu4LiveMetalAdapter *adapter,
+                                        uint32_t unit, uint32_t texture_index,
+                                        const void *sampler_header) {
+    if (adapter == nullptr || unit >= EU4_LIVE_MAX_TEXTURE_UNITS) return;
+    Eu4LiveMetalTextureBinding &binding = adapter->texture_bindings[unit];
+    binding.bound = true;
+    binding.texture_index = texture_index;
+    binding.sampler_header = sampler_header;
+}
+
+bool eu4_live_metal_get_texture_binding(const Eu4LiveMetalAdapter *adapter,
+                                        uint32_t unit,
+                                        Eu4LiveMetalTextureBinding *out) {
+    if (adapter == nullptr || out == nullptr ||
+        unit >= EU4_LIVE_MAX_TEXTURE_UNITS) {
+        return false;
+    }
+    *out = adapter->texture_bindings[unit];
+    return out->bound;
 }
 
 uint32_t eu4_live_metal_max_texture(Eu4LiveMetalAdapter *adapter) {
