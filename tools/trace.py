@@ -223,7 +223,8 @@ def candidate_binding(request: dict) -> dict | None:
 
 
 def _validate_selectors(function: str, rva: str, registers: list[str],
-                        memory: list[dict], invocation: int, count: int) -> None:
+                        memory: list[dict], invocation: int, count: int,
+                        caller_rva: str | None = None) -> None:
     if not isinstance(function, str) or not function or len(function) > 256:
         raise TraceError("the observation function name is missing or unbounded")
     try:
@@ -238,6 +239,15 @@ def _validate_selectors(function: str, rva: str, registers: list[str],
         raise TraceError("the pinned target has no admitted text extent") from None
     if not 0 <= low < high or not low <= int(rva, 16) < high:
         raise TraceError("the observation RVA is outside the pinned image text")
+    if caller_rva is not None:
+        if not isinstance(caller_rva, str):
+            raise TraceError("caller_rva must be 0x-prefixed hexadecimal")
+        try:
+            _hex_rva(caller_rva)
+        except argparse.ArgumentTypeError as error:
+            raise TraceError(f"caller_rva: {error}") from None
+        if not low <= int(caller_rva, 16) < high:
+            raise TraceError("the caller RVA is outside the pinned image text")
     if not isinstance(registers, list) or not 0 < len(registers) <= MAX_REGISTERS or \
             any(not isinstance(name, str) or not REGISTER_NAME.fullmatch(name)
                 for name in registers) or len(set(registers)) != len(registers):
@@ -272,6 +282,7 @@ def _failure_result(root: Path | None, mode: str, request: dict | None,
 def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             memory: list[dict], mode: str = "gl", candidate: dict | None = None,
             invocation: int = 1, count: int = 1,
+            caller_rva: str | None = None,
             prepared_association: Path | None = None) -> dict:
     """Run one operator-enveloped authentic launch and retain one observation."""
     workspace = None
@@ -298,7 +309,9 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
         if mode == "gl" and candidate is not None:
             raise TraceError("an original observation carries no candidate binding")
         _validate_selectors(function, rva, list(registers or []), list(memory or []),
-                            invocation, count)
+                            invocation, count, caller_rva=caller_rva)
+        if caller_rva is not None:
+            caller_rva = f"0x{int(caller_rva, 16):x}"
         if prepared_association is not None:
             try:
                 prepared_root, prepared_research = capture.authorized_prepared_root(
@@ -338,6 +351,8 @@ def observe(binding: dict, function: str, rva: str, *, registers: list[str],
             selectors = {"function": function, "rva": rva, "registers": registers,
                          "memory": memory, "timeout": session["limit"],
                          "invocation": invocation, "count": count, "mode": mode}
+            if caller_rva is not None:
+                selectors["caller_rva"] = caller_rva
             if mode in ("gl-live", "metal-live"):
                 source = Path(candidate["path"]).expanduser().resolve()
                 if not source.is_file():
@@ -452,7 +467,7 @@ def _selector_summary(request: dict | None) -> dict:
         return {}
     return {key: request[key] for key in
             ("function", "rva", "registers", "memory", "invocation", "count",
-             "replacement", "site") if key in request}
+             "caller_rva", "replacement", "site") if key in request}
 
 
 def _public_summary(report: dict, root: Path, mode: str,
@@ -559,15 +574,16 @@ def _retain_acquisition(root: Path, mode: str, effective_request: bytes,
 def resolve_dispatch(read, image_base: int, rva: int, replacement: int) -> dict:
     """Follow the installed entry jump through the maintained relay encoding.
 
-    The maintained patcher rewrites the original entry with ``E9 rel32`` plus
-    NOP padding and, when the replacement is beyond a rel32, encodes an absolute
-    near relay as ``FF 25 00000000 <address>``. Only those two forms decode.
+    The maintained patcher rewrites the original entry with ``E9 rel32`` (with
+    optional NOP padding when the replaced prologue exceeds 5 bytes) and, when
+    the replacement is beyond a rel32, encodes an absolute near relay as
+    ``FF 25 00000000 <address>``. Only those two forms decode.
     """
     address = image_base + rva
     entry = read(address, 6) or b""
     record = {"entry_bytes": entry.hex() if len(entry) == 6 else None,
               "relay_bytes": None, "hops": [address], "target": None}
-    if (len(entry) != 6 or entry[0] != 0xE9 or entry[5] != 0x90
+    if (len(entry) != 6 or entry[0] != 0xE9
             or not isinstance(replacement, int) or replacement <= 0):
         return record
     target = address + 5 + int.from_bytes(entry[1:5], "little", signed=True)
@@ -725,7 +741,7 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
     execution_outcome = "unavailable"
     settled = False
     identity_prerequisite = False
-    retained = request = None
+    retained = request = observation = None
     admission = None
     try:
         research = evidence_root() / "research"
@@ -785,7 +801,8 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
                 _validate_selectors(
                     request.get("function"), request.get("rva"),
                     request.get("registers", []), request.get("memory", []),
-                    request.get("invocation", 1), request.get("count", 1))
+                    request.get("invocation", 1), request.get("count", 1),
+                    caller_rva=request.get("caller_rva"))
             except (TraceError, ValueError, TypeError, KeyError, AttributeError) as error:
                 integrity.append(str(error))
             metal_summary: dict = {}
@@ -900,13 +917,24 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
             IndexError, OSError) as error:
         integrity.append(str(error))
         status = result["scientific"].get("status", "unavailable")
+    if (isinstance(observation, dict) and isinstance(observation.get("detail"), str)
+            and observation["detail"] and status not in ("observed", "captured")
+            and observation["detail"] not in diagnostics):
+        diagnostics.append(observation["detail"])
     result["operational"] = {"ok": not integrity, "problems": integrity,
                              "execution_outcome": execution_outcome,
                              "settled": settled}
     result["scientific"] = {
         "status": status, "problems": scientific, "diagnostics": diagnostics,
         **({"metal": result["scientific"]["metal"]}
-           if "metal" in result.get("scientific", {}) else {})}
+           if "metal" in result.get("scientific", {}) else {}),
+        **({"breakpoint_hit_count": observation["breakpoint_hit_count"]}
+           if isinstance(observation, dict) and
+           type(observation.get("breakpoint_hit_count")) is int else {}),
+        **({"caller_match_count": observation["caller_match_count"]}
+           if isinstance(observation, dict) and
+           type(observation.get("caller_match_count")) is int else {}),
+    }
     result["references"] = (capture.acquisition_references(
         retained, request, trace=True, admission=admission) if retained else None)
     result["source"] = admission.get("source") if admission is not None else None
@@ -1326,14 +1354,26 @@ def _admit(observation: dict, request: dict, destination: Path,
             raise TraceError("a retained invocation has no positive identity")
     if len(identities) != len(set(identities)):
         raise TraceError("the retained invocations have duplicate identities")
-    interval = range(requested_first, requested_first + requested_count)
-    for identity in identities:
-        if identity not in interval:
-            raise TraceError(
-                f"invocation {identity} is outside the requested interval")
-    requested = selected if selected is not None else requested_first
-    if requested not in interval:
-        raise TraceError("the selected invocation is outside the requested interval")
+    caller_rva = request.get("caller_rva")
+    if caller_rva is None:
+        interval = range(requested_first, requested_first + requested_count)
+        for identity in identities:
+            if identity not in interval:
+                raise TraceError(
+                    f"invocation {identity} is outside the requested interval")
+        requested = selected if selected is not None else requested_first
+        if requested not in interval:
+            raise TraceError("the selected invocation is outside the requested interval")
+    else:
+        expected_caller = int(caller_rva, 16)
+        if (len(identities) > requested_count or identities != sorted(identities)
+                or identities[0] < requested_first):
+            raise TraceError("caller-filtered invocations are outside the requested bounds")
+        for record in admitted:
+            if record["return_address"] - image_base != expected_caller:
+                raise TraceError(
+                    "a retained invocation does not match the requested caller_rva")
+        requested = selected if selected is not None else identities[0]
     chosen = next((record for record in admitted
                    if record.get("invocation") == requested), None)
     if chosen is None:
@@ -1356,6 +1396,7 @@ def _admit(observation: dict, request: dict, destination: Path,
     observation["admission"] = {
         "requested_invocation": requested_first,
         "requested_count": requested_count,
+        **({"caller_rva": caller_rva} if caller_rva is not None else {}),
         "captured": len(retained),
         "admitted": len(admitted),
         "selected": chosen.get("invocation"),
@@ -1389,6 +1430,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="1-based matching invocation to capture")
     parser.add_argument("--count", type=int, default=1,
                         help="bounded number of consecutive invocations to capture")
+    parser.add_argument("--caller-rva", type=_hex_rva,
+                        help="filter hits to one 0x-prefixed caller return RVA")
     return parser
 
 
@@ -1449,7 +1492,7 @@ def main(argv: list[str] | None = None) -> int:
             registers=arguments.registers or list(DEFAULT_REGISTERS),
             memory=arguments.observe_memory, mode=arguments.mode,
             candidate=candidate, invocation=arguments.invocation,
-            count=arguments.count,
+            count=arguments.count, caller_rva=arguments.caller_rva,
             prepared_association=arguments.prepared_association)
     except (TraceError, EvidenceError, OSError, ValueError) as error:
         result = _failure_result(

@@ -107,6 +107,17 @@ Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
                                         const Eu4Texture *texture,
                                         bool projected, uint32_t *out_index,
                                         char *reason, size_t reason_size);
+Eu4Status eu4_live_metal_destroy_texture(Eu4LiveMetalAdapter *adapter,
+                                         const void *engine_ptr, char *reason,
+                                         size_t reason_size);
+Eu4Status eu4_live_metal_create_render_target_texture(
+    Eu4LiveMetalAdapter *adapter, const void *engine_ptr, uint32_t width,
+    uint32_t height, uint32_t internal_format, uint32_t depth_bits,
+    uint32_t *texture_index, uint32_t *target_index, char *reason,
+    size_t reason_size);
+Eu4Status eu4_live_metal_render_target_index(
+    const Eu4LiveMetalAdapter *adapter, const void *engine_ptr,
+    uint32_t *out_target_index, char *reason, size_t reason_size);
 
 /* One bounded registry for engine texture bindings on Metal texture units.
  * The table retains the admitted texture identity and immutable sampler
@@ -116,10 +127,12 @@ typedef struct {
     bool bound;
     uint32_t texture_index;
     const void *sampler_header;
+    uint32_t texture_mip_levels;
 } Eu4LiveMetalTextureBinding;
 void eu4_live_metal_set_texture_binding(Eu4LiveMetalAdapter *adapter,
                                         uint32_t unit, uint32_t texture_index,
-                                        const void *sampler_header);
+                                        const void *sampler_header,
+                                        uint32_t texture_mip_levels);
 bool eu4_live_metal_get_texture_binding(const Eu4LiveMetalAdapter *adapter,
                                         uint32_t unit,
                                         Eu4LiveMetalTextureBinding *out);
@@ -146,6 +159,9 @@ Eu4Status eu4_live_metal_shader_layout_state(
     bool header_populated, bool *populated, char *reason, size_t reason_size);
 void eu4_live_metal_shader_layout_done(Eu4LiveMetalAdapter *adapter,
                                        const void *header);
+Eu4Status eu4_live_metal_destroy_shader(Eu4LiveMetalAdapter *adapter,
+                                        const void *header, char *reason,
+                                        size_t reason_size);
 
 Eu4Status eu4_live_metal_prepare_association(Eu4LiveMetalAdapter *adapter,
                                              const char *directory,

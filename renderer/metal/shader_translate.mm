@@ -619,6 +619,17 @@ bool contains_word(const std::string &text, const std::string &name) {
     return std::regex_search(text, pattern);
 }
 
+bool identifier_used_outside_line(const std::string &code,
+                                  const std::string &name,
+                                  size_t declaration_line) {
+    const std::vector<std::string> lines = split_lines(code);
+    for (size_t i = 0; i < lines.size(); i++) {
+        if (i == declaration_line) continue;
+        if (contains_word(lines[i], name)) return true;
+    }
+    return false;
+}
+
 std::string unique_identifier(const std::string &code, const std::string &stem) {
     static const std::regex identifier(R"([A-Za-z_]\w*)");
     std::set<std::string> identifiers;
@@ -643,8 +654,10 @@ struct RewriteOptions {
     const std::vector<size_t> *declaration_lines = nullptr;
     const std::map<std::string, uint32_t> *varyings = nullptr;
     const std::map<std::string, AttributeBinding> *attributes = nullptr;
+    const std::set<std::string> *default_attributes = nullptr;
     const std::map<std::string, uint32_t> *samplers = nullptr;
     const std::set<std::string> *inactive_samplers = nullptr;
+    const std::map<std::string, uint32_t> *active_sampler_stages = nullptr;
     const std::map<std::string, UniformMember> *uniforms = nullptr;
     const std::set<std::string> *inactive_uniform_names = nullptr;
     const std::set<std::string> *flipped = nullptr;
@@ -694,13 +707,39 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
                     if (found == options.samplers->end()) {
                         fail("sampler " + record->name + " has no mapped unit");
                     }
-                    binding = found->second;
+                    bool active_here = true;
+                    if (options.active_sampler_stages != nullptr) {
+                        auto active = options.active_sampler_stages->find(record->name);
+                        active_here = active != options.active_sampler_stages->end() &&
+                                      (active->second & stage_mask) != 0;
+                    }
+                    if (active_here) binding = found->second;
                 }
                 lines.push_back("layout(binding = " + std::to_string(binding) +
                                 ") uniform " + record->type + " " + record->name + ";");
             } else if (record->kind == StageRecord::Attribute) {
                 auto found = options.attributes->find(record->name);
                 if (found == options.attributes->end()) {
+                    if (options.default_attributes != nullptr &&
+                        options.default_attributes->count(record->name)) {
+                        const uint32_t components = type_components(record->type);
+                        if (components == 0 || components > 4) {
+                            fail("attribute " + record->name +
+                                 " has an unsupported default type");
+                        }
+                        std::string value = "0.0";
+                        if (components > 1) {
+                            value = record->type + "(";
+                            for (uint32_t c = 0; c < components; c++) {
+                                if (c != 0) value += ", ";
+                                value += c == 3 ? "1.0" : "0.0";
+                            }
+                            value += ")";
+                        }
+                        lines.push_back("const " + record->type + " " +
+                                        record->name + " = " + value + ";");
+                        continue;
+                    }
                     fail("attribute " + record->name + " is not linked");
                 }
                 const AttributeBinding &binding = found->second;
@@ -1024,6 +1063,7 @@ struct EffectiveInputs {
     std::vector<size_t> fragment_lines;
     std::map<std::string, uint32_t> varyings;
     std::map<std::string, AttributeBinding> attributes;
+    std::set<std::string> default_attributes;
     std::map<std::string, uint32_t> samplers;
     std::set<std::string> inactive_samplers;
     std::map<std::string, SamplerDecl> sampler_decls;
@@ -1190,21 +1230,49 @@ Eu4Status eu4_shader_translate_program(
             for (size_t e = 0; e < engine.size(); e++) {
                 if (!engine[e].matched) free_engine.push_back(e);
             }
-            if (free_engine.size() != still_missing.size()) {
+            std::vector<const StageRecord *> used_missing;
+            std::vector<const StageRecord *> unused_missing;
+            for (const StageRecord *record : still_missing) {
+                if (identifier_used_outside_line(vertex_code, record->name,
+                                                 record->line)) {
+                    used_missing.push_back(record);
+                } else {
+                    unused_missing.push_back(record);
+                }
+            }
+            if (!free_engine.empty() && !used_missing.empty() &&
+                free_engine.size() != used_missing.size()) {
                 fail("the engine attribute records do not match the shader attributes");
             }
-            std::sort(free_engine.begin(), free_engine.end(),
-                      [&](size_t a, size_t b) {
-                          return engine[a].location < engine[b].location;
-                      });
-            for (size_t i = 0; i < still_missing.size(); i++) {
-                const StageRecord *record = still_missing[i];
-                EngineRecord &entry = engine[free_engine[i]];
-                entry.matched = true;
-                AttributeBinding &binding = info.attributes[record->name];
-                binding.location = entry.location;
-                binding.components =
-                    std::min(binding.declared_components, entry.components);
+            if (free_engine.empty() || used_missing.empty()) {
+                /* The engine binds no remaining attribute location for these
+                 * declared names. The original GL linker gives unbound
+                 * attributes free locations whose arrays stay disabled, so
+                 * they read the default generic value (0, 0, 0, 1); bind the
+                 * same constant in the translated stage instead of requiring
+                 * an engine vertex record. */
+                for (const StageRecord *record : still_missing) {
+                    info.attributes.erase(record->name);
+                    info.default_attributes.insert(record->name);
+                }
+            } else {
+                std::sort(free_engine.begin(), free_engine.end(),
+                          [&](size_t a, size_t b) {
+                              return engine[a].location < engine[b].location;
+                          });
+                for (size_t i = 0; i < used_missing.size(); i++) {
+                    const StageRecord *record = used_missing[i];
+                    EngineRecord &entry = engine[free_engine[i]];
+                    entry.matched = true;
+                    AttributeBinding &binding = info.attributes[record->name];
+                    binding.location = entry.location;
+                    binding.components =
+                        std::min(binding.declared_components, entry.components);
+                }
+                for (const StageRecord *record : unused_missing) {
+                    info.attributes.erase(record->name);
+                    info.default_attributes.insert(record->name);
+                }
             }
         }
         for (auto &entry : info.attributes) {
@@ -1272,7 +1340,6 @@ Eu4Status eu4_shader_translate_program(
                 }
             }
         }
-        std::map<uint32_t, std::string> unit_owners;
         for (auto &entry : info.sampler_decls) {
             SamplerDecl &decl = entry.second;
             uint32_t unit = 0;
@@ -1293,11 +1360,6 @@ Eu4Status eu4_shader_translate_program(
                 info.inactive_samplers.insert(decl.name);
                 continue;
             }
-            auto owner = unit_owners.find(unit);
-            if (owner != unit_owners.end()) {
-                fail("samplers " + owner->second + " and " + decl.name + " share one unit");
-            }
-            unit_owners[unit] = decl.name;
             decl.unit = unit;
             decl.mapped = true;
             info.samplers[decl.name] = unit;
@@ -1342,14 +1404,17 @@ Eu4Status eu4_shader_translate_program(
         auto compile_pair = [&](const std::map<std::string, UniformMember> &layout,
                                 const std::set<std::string> &inactive_uniforms,
                                 const std::set<std::string> &flipped_names,
+                                const std::map<std::string, uint32_t> *active_sampler_stages,
                                 CompiledStage &vstage, CompiledStage &fstage) {
             RewriteOptions vertex_opts;
             vertex_opts.records = &info.vertex_records;
             vertex_opts.declaration_lines = &info.vertex_lines;
             vertex_opts.varyings = &info.varyings;
             vertex_opts.attributes = &info.attributes;
+            vertex_opts.default_attributes = &info.default_attributes;
             vertex_opts.samplers = &info.samplers;
             vertex_opts.inactive_samplers = &info.inactive_samplers;
+            vertex_opts.active_sampler_stages = active_sampler_stages;
             vertex_opts.uniforms = &layout;
             vertex_opts.inactive_uniform_names = &inactive_uniforms;
             vertex_opts.flipped = &flipped_names;
@@ -1378,7 +1443,7 @@ Eu4Status eu4_shader_translate_program(
             build_layout(info.uniform_decls, candidate_names);
         CompiledStage probe_vertex, probe_fragment;
         std::set<std::string> no_flips;
-        compile_pair(probe_layout, inactive_uniform_names, no_flips,
+        compile_pair(probe_layout, inactive_uniform_names, no_flips, nullptr,
                      probe_vertex, probe_fragment);
         std::set<std::string> active_candidates;
         auto collect_active = [&](const CompiledStage &stage) {
@@ -1400,6 +1465,53 @@ Eu4Status eu4_shader_translate_program(
         };
         collect_active(probe_vertex);
         collect_active(probe_fragment);
+        // Sampler activity comes from the compiled stages: an unused sampler
+        // declaration (for example vertextex0 in this shader) has no active
+        // GL uniform and must not occupy its convention unit.
+        std::map<std::string, uint32_t> active_sampler_stages;
+        auto collect_samplers = [&](const std::vector<uint32_t> &spirv,
+                                    uint32_t stage) {
+            spirv_cross::CompilerMSL compiler(spirv);
+            const auto active = compiler.get_active_interface_variables();
+            auto resources = compiler.get_shader_resources(active);
+            for (const auto &image : resources.sampled_images) {
+                const uint32_t binding =
+                    compiler.get_decoration(image.id, spv::DecorationBinding);
+                if (binding == kInactiveSamplerBinding) {
+                    fail("the translated executable samples a declared sampler "
+                         "without a mapped unit");
+                }
+                auto decl = info.sampler_decls.find(image.name);
+                if (decl == info.sampler_decls.end() || !decl->second.mapped) {
+                    fail("the executable consumes a sampler outside the declared "
+                         "interface");
+                }
+                if (binding != decl->second.unit) {
+                    fail("sampler " + decl->first +
+                         " was assigned an unexpected binding");
+                }
+                active_sampler_stages[decl->first] |= stage;
+            }
+        };
+        collect_samplers(probe_vertex.spirv, kStageVertex);
+        collect_samplers(probe_fragment.spirv, kStageFragment);
+        {
+            std::map<uint32_t, std::string> active_unit_owners;
+            for (const auto &entry : info.sampler_decls) {
+                const SamplerDecl &decl = entry.second;
+                if (!decl.mapped) continue;
+                auto active = active_sampler_stages.find(decl.name);
+                if (active == active_sampler_stages.end() || active->second == 0) {
+                    continue;
+                }
+                auto owner = active_unit_owners.find(decl.unit);
+                if (owner != active_unit_owners.end()) {
+                    fail("samplers " + owner->second + " and " + decl.name +
+                         " share one unit");
+                }
+                active_unit_owners[decl.unit] = decl.name;
+            }
+        }
         // Any active candidate must be named UNIFORM0..5 and mapped to its
         // engine slot; more than one active ordinary slot is still reported
         // truthfully as separate members.
@@ -1416,21 +1528,35 @@ Eu4Status eu4_shader_translate_program(
         }
         std::set<std::string> flipped_names;
         if (flip_v_units != nullptr) {
-            for (const auto &entry : info.samplers) {
-                if (entry.second <= kMaxSamplerUnit && flip_v_units[entry.second]) {
+            for (const auto &entry : active_sampler_stages) {
+                if (entry.second == 0) continue;
+                const uint32_t unit = info.samplers.at(entry.first);
+                if (unit <= kMaxSamplerUnit && flip_v_units[unit]) {
                     flipped_names.insert(entry.first);
                 }
             }
         }
+        bool sampler_rewrite_matches_probe = true;
+        for (const auto &entry : info.sampler_decls) {
+            if (!entry.second.mapped) continue;
+            auto active = active_sampler_stages.find(entry.first);
+            const uint32_t stages =
+                active == active_sampler_stages.end() ? 0u : active->second;
+            if (stages != entry.second.stages) {
+                sampler_rewrite_matches_probe = false;
+                break;
+            }
+        }
         CompiledStage final_vertex, final_fragment;
         const bool probing_was_final =
-            active_candidates == candidate_names && flipped_names.empty();
+            active_candidates == candidate_names && flipped_names.empty() &&
+            sampler_rewrite_matches_probe;
         if (probing_was_final) {
             final_vertex = probe_vertex;
             final_fragment = probe_fragment;
         } else {
             compile_pair(final_layout, final_inactive, flipped_names,
-                         final_vertex, final_fragment);
+                         &active_sampler_stages, final_vertex, final_fragment);
         }
         const std::string vertex_entry = "vertex_main";
         const std::string fragment_entry = "fragment_main";
@@ -1468,14 +1594,15 @@ Eu4Status eu4_shader_translate_program(
             std::snprintf(target.name, sizeof target.name, "%s", binding.name.c_str());
             target.components = static_cast<uint8_t>(binding.components);
         }
-        for (const auto &entry : info.sampler_decls) {
-            const SamplerDecl &decl = entry.second;
+        for (const auto &entry : active_sampler_stages) {
+            if (entry.second == 0) continue;
+            const SamplerDecl &decl = info.sampler_decls.at(entry.first);
             if (!decl.mapped || decl.unit > kMaxSamplerUnit) continue;
-            if (!msl_uses_binding(final_vertex.msl, "texture", decl.unit) &&
-                !msl_uses_binding(final_fragment.msl, "texture", decl.unit)) {
-                continue;
-            }
             Eu4MetalSampler &sampler = program.samplers[decl.unit];
+            if (sampler.name[0] != '\0') {
+                fail("samplers " + std::string(sampler.name) + " and " + decl.name +
+                     " share one unit");
+            }
             std::snprintf(sampler.name, sizeof sampler.name, "%s", decl.name.c_str());
             uint32_t stages = 0;
             if (msl_uses_binding(final_vertex.msl, "texture", decl.unit) &&
@@ -1486,7 +1613,7 @@ Eu4Status eu4_shader_translate_program(
                 msl_uses_binding(final_fragment.msl, "sampler", decl.unit)) {
                 stages |= kStageFragment;
             }
-            if (stages == 0) {
+            if (stages != entry.second) {
                 fail("a declared sampler is not consumed by the compiled interface");
             }
             sampler.stages = stages;

@@ -122,9 +122,10 @@ static inline Eu4IndexRangeStatus eu4_gfx_indexed_range(
 
 /* Tight row bytes and payload of one represented texture level. The internal
  * format alone determines the encoding: RGBA8/sRGB8 are four bytes per pixel,
- * RGBA16F eight, and BC3 sixteen bytes per 4x4 block. Compression is a property
- * of the format, so callers do not pass it independently. Returns false for an
- * unrepresented format or an extent that overflows the byte domain. */
+ * RGBA16F eight, BC1 eight bytes per 4x4 block and BC2/BC3 sixteen bytes per
+ * 4x4 block. Compression is a property of the format, so callers do not pass
+ * it independently. Returns false for an unrepresented format or an extent
+ * that overflows the byte domain. */
 static inline bool eu4_gfx_texture_extent(uint32_t internal_format, uint32_t width,
                                           uint32_t height, uint32_t *row_bytes,
                                           uint64_t *payload) {
@@ -140,7 +141,16 @@ static inline bool eu4_gfx_texture_extent(uint32_t internal_format, uint32_t wid
         case 0x881Au: /* GL_RGBA16F */
             unit = 8u;
             break;
+        case 0x83F1u: /* GL_COMPRESSED_RGBA_S3TC_DXT1_EXT */
+        case 0x8C4Du: /* GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT */
+            columns = (columns + 3u) / 4u;
+            rows = (rows + 3u) / 4u;
+            unit = 8u;
+            break;
+        case 0x83F2u: /* GL_COMPRESSED_RGBA_S3TC_DXT3_EXT */
+        case 0x8C4Eu: /* GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT */
         case 0x83F3u: /* GL_COMPRESSED_RGBA_S3TC_DXT5_EXT */
+        case 0x8C4Fu: /* GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT */
             columns = (columns + 3u) / 4u;
             rows = (rows + 3u) / 4u;
             unit = 16u;

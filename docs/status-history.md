@@ -2,6 +2,75 @@
 
 Historical phase logs, corrective passes, and archived acceptance records. See [status.md](status.md#migration-orientation) for the current migration orientation.
 
+## Windows 1–3 integration and harness hardening (2026-12-20)
+
+Integrated three consecutive 120-minute autonomous DSH windows on
+`eu4-mac-perf-link8-next/workspace` (`cffeedc7..9fdd0823`: sessions
+`session-fa63eb3f`, `session-0188a253`, `session-368687c6`; launch records
+`26f3aa1f`, `62b06a0b`, `1a75927d`) onto `redevelopment`, together with
+post-audit candidate bug fixes, operator-approved Option C1 comparator
+exactness/tightening, and operator-approved Package A+B harness tooling fixes
+(T1–T4).
+
+- **Migration progress integrated (`cffeedc7..9fdd0823` + 4 code fixes):**
+  Exclusive Metal expanded from 28 → 36 replacements (25 guards remaining) and
+  advanced from 2 ops to **13,288 ops** (`dsh-metal-xghd5g4u/metal-live`,
+  0 GL traps, 0 prohibited GL, Frame-0 `checkpoint-present.bgra` exact vs
+  `dsh-capture-jl8vap8q`), covering BC1/BC3/L8/mipmapped textures, vertex/index
+  buffer updates, `_GfxBeginScene`, `_GfxDestroyShader`, `_GfxSetBlendState`,
+  `_GfxCreateRenderTargetTexture` (RGBA8/R32F/RGB8-as-RGBA8 `fmt=9`),
+  `_GfxSetRenderTarget`, offscreen `_GfxClear`, `_GfxSetRasterizerState`,
+  offscreen/Sprite/font `_GfxDraw`, `_GfxClearTexture` (including FBO/RBO
+  teardown), `_GfxUpdateTexture`, and `_GfxSetIndexBuffer` O/G (`px27plss` ↔
+  `1wm9sgac` `exact`). Four candidate bugs were fixed before integration:
+  `eu4_metal_live_update_texture` header readability check extended from `0x28`
+  to `0x38`; `eu4_metal_live_update_index_buffer` now checks adapter
+  registration before the zero-identity no-op so 0-based `ib_index == 0` is
+  never silently dropped; `gfx_clear_translate` now rejects `flags == 0` and
+  negative scissor origins (`x < 0 || y < 0`); and Round-9 `shader_translate.mm`
+  verbose attribute debug scaffolding was removed.
+- **Option C1 comparator exactness & tightening (operator-approved 2026-12-20):**
+  Preserves GL↔GL byte-exactness while declaring explicit `excluded_offsets` on
+  cross-Metal backend-local resource IDs (`compare_initialize_texture`,
+  `compare_create_index_buffer`, `compare_clear_texture`,
+  `compare_set_index_buffer`, `compare_update_texture`,
+  `compare_create_render_target_texture`). Tightened
+  `compare_set_rasterizer_state` to compare all 21 defined
+  `SRasterizerDescription` bytes (`0x10..0x18`, `0x1c..0x29`) while reporting
+  only the five C++ padding offsets (`0x19..0x1b, 0x2a..0x2b`) in
+  `excluded_offsets`, tightened `compare_clear` to refuse non-null colour
+  pointers lacking a captured `color` region (`incomplete`), and tightened
+  `compare_update_texture` to enforce exact GL↔GL texture names. Verified all
+  9 retained W3 trace pairs (`raster`, `clear`, `updtex`, `inittex`) plus
+  `_GfxSetIndexBuffer` (`px27plss` ↔ `1wm9sgac`) compare `exact`.
+- **Package A+B harness tooling fixes (T1–T4, operator-approved 2026-12-20,
+  ceiling raised 58,270 → 58,460 LOC):**
+  - **T1:** Replaced absolute `deadline_monotonic` with relative `inner_budget`
+    between `tools/original_process.py` and `tools/trace/function_trace.py`
+    (fixing cross-runtime `time.monotonic()` epoch skew between Homebrew
+    Python 3.14 and Apple LLDB Python) and exposed `breakpoint_hit_count` and
+    `caller_match_count` in `observation.json` / `scientific`.
+  - **T2:** `_wait_for_stop` now aborts immediately on unhandled Mach
+    exceptions (`eStopReasonException`) and fatal crash signals
+    (`SIGILL`/`SIGABRT`/`SIGFPE`/`SIGBUS`/`SIGSEGV`) instead of spinning on
+    `process.Continue()`.
+  - **T3:** `tools/trace.py` `resolve_dispatch` now accepts 5-byte `E9 rel32`
+    patches without requiring trailing `0x90` NOP padding at byte 5.
+  - **T4:** Added optional `caller_rva` (`0x`-hex text RVA) filtering to
+    `eu4_trace`, `tools/trace.py`, and `tools/trace/function_trace.py`,
+    recording authentic 1-based global hit indices and enforcing caller
+    correspondence at admission.
+- **Independent qualification & separation of reach vs equivalence:** Raw
+  candidate `9fdd0823` passed 14/14 mandatory cases `exact` (`verdict: "pass"`,
+  `independent: true`, `focused: false`) under clean validator
+  `eu4-validator-5e9d24c9` (`5e9d24c9ea16308fc6f9881d6c977d53d88ce24b`). Reach
+  up to 13,288 ops includes capabilities whose specific branch paths
+  (offscreen `_GfxClear` `0x146e986`, non-default CCW `_GfxSetRasterizerState`
+  `0x146ea48`, `fmt=9` `_GfxCreateRenderTargetTexture` inv 37 M, offscreen
+  renders beyond Frame 0) have M reach and host controls but remain open for
+  scoped O/G/M trace or pixel comparisons; clean-HEAD re-capture after
+  settlement remains open for the next window.
+
 ## Persistent candidate continuation
 
 On December 20, 2026 the operator continued the existing isolated

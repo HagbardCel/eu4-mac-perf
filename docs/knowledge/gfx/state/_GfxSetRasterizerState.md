@@ -32,3 +32,45 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 - `static-verified`: 65 instructions, static `success`, decompile `success`, in `gfx-batch-00043.zip`. First call in the body is `_glEnable` at instruction `0x00000000015ea388`. Non-logging calls, in first-seen order: `_glEnable`, `_glDisable`, `_glPolygonMode`, `_glEnable`, `_glDisable`, `_glCullFace`, `_glFrontFace`.
 - `inferred`: Enables or disables scissor, sets polygon mode, cull face, and front face. Byte +0x194 on the dereferenced handle forces the line polygon mode. _GfxInit clears that byte on the master allocation. _GfxForceWireframe writes the same displacement on the pointer it receives. Those two pointers are not proved to be the same object.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
+
+## O/G/M capability completion (round 12, 2026-12-20)
+
+- **Original contract:** `rdi` is the master handle and `rsi` the state
+  pointer. The body validates both, updates scissor enable (`+0x0c` state vs
+  `+0x60` master), polygon mode (`+0x194` master wireframe forces line mode),
+  cull enable (`+0x0d` state vs `+0x61` master), `glCullFace(state+0)` and
+  `glFrontFace(state+8)`, and snapshots the first 16 state bytes (the
+  transformed raster snapshot) into master `+0x54..+0x63`; wireframe writes
+  line mode at master `+0x58`.
+- **G:** `eu4_gl_live_set_rasterizer_state` (`site: set_rasterizer_state`,
+  6-byte prologue `55 48 89 e5 41 57`) reproduces those checks and direct GL
+  calls. `compare_set_rasterizer_state` in `validation/function_compare.py`
+  compares the raster snapshot, wireframe, pointer/header identity, state and
+  master preservation, the 16-byte header (`0x00..0x0f`), and all 21 defined
+  `SRasterizerDescription` bytes (`0x10..0x18`, `0x1c..0x29`), explicitly
+  declaring the five struct/allocation padding offsets
+  `0x19..0x1b, 0x2a..0x2b` in `excluded_offsets`; the comparator rejects
+  unexpected master edits. `SetRasterizerStateContractTests` covers positive
+  and negative cases.
+- **M:** `eu4_metal_live_set_rasterizer_state` is installed at `0x15ea35a`.
+  `gfx_apply_raster` reconstructs the expected `0x2c` descriptor header via
+  `gfx_fill_raster_state`, compares state bytes `0..0x0d`, copies the
+  16-byte snapshot to master `+0x54..0x63`, and rejects wireframe-active or
+  tampered headers instead of accepting only the default state. The live-host
+  control creates a non-default CCW state (header front `0x901`), checks the
+  master snapshot changes and restores to `0x900`.
+- **Evidence:** All five retained traces observed the default CW (`0x0900`)
+  state: O `dsh-trace-_w_5fech` inv 2 (caller `CGraphics::OnResetDevice`) ↔
+  G `dsh-trace-myhssig5` inv 2 exact (`.build/r12-raster-2-og-v2`); O
+  `dsh-trace-4y1x8637` inv 4 (caller `0x149d1d7`) ↔ G `dsh-trace-sgru9syj`
+  inv 4 exact (`.build/r12-raster-4-4-og`); O/G inv 4 ↔ M `dsh-trace-7qq7q_x1`
+  inv 2 (explicit shift; M replaces `_GfxInit`, so invocations after init are
+  shifted by two) exact (`.build/r12-raster-4-2-om`,
+  `.build/r12-raster-4-2-gm`). M trace artifact `5610191c...`, G artifact
+  `dd1874e5...`. M capture `dsh-metal-tkvm8t9p/metal-live` passed the
+  non-default CCW state boundary (`caller 0x146ea48`) and stopped at `_GfxDraw`.
+- **Limits:** Non-default CCW (`0x0901`, `caller 0x146ea48`) currently has
+  `live_host` control and M capture reach only (no O/G/M trace at that caller
+  yet — use `eu4_trace` with `caller_rva: "0x146ea48"` to close it). Wireframe
+  remains explicitly refused in M `gfx_apply_raster` and is covered by host
+  negative controls.

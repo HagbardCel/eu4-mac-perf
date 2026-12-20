@@ -173,6 +173,31 @@ draws without matching retained uniforms stop at the boundary. GPU attachment
 equality for this live draw, subsequent depth-stencil/rendering paths, other
 invocations and independent qualification remain open.
 
+## Round-12 offscreen target support and capture advance (2026-12-20)
+
+- **M offscreen draw path:** `wrapper_draw` no longer stops on offscreen
+  targets. When the engine target is null it resolves the adapter default
+  target; otherwise it validates the 0x44-byte header, resolves the
+  registered nondefault target through
+  `eu4_live_metal_render_target_index`, and requires
+  `header+0x0c == target_index + 1` before submitting the draw with that
+  canonical target. The shared Metal backend already carries target formats,
+  attachments, viewport and scissor through `execute_draw`.
+- **Capture evidence:** After the offscreen clear capability, M capture
+  `dsh-metal-wfq4jmx7/metal-live` (artifact `5190bb37...`) advanced from
+  4,681 to 4,684 ops, executing the offscreen-target draw and stopping at
+  `_GfxClearTexture` (`0x15ec836`, caller `0x15ec827`) with boundary
+  "renderbuffer/framebuffer clear is outside the admitted texture path".
+  The presented image remained `c668b054...` and zero GL traps/prohibited GL
+  were recorded.
+- **Scope and limits:** The O/G `_GfxDraw` comparator contract remains exact
+  from the loading/Sprite/RenderToScreen invocations (`dsh-trace-n5dd7sgi`
+  inv 1..12; O/G inv 4 and inv 8; G `eu4_gl_live_draw` is target-agnostic),
+  but this offscreen draw was not separately O/G traced: its evidence is M
+  continuation reach plus the shared target-aware backend and host/draw-unit
+  controls. Do not treat this as qualification or as proof of offscreen
+  target sampling/content equality.
+
 Both `eu4-live-host` architectures pass (253 arm64 / 257 x86_64 checks), both
 `eu4-direct-workload --engine-draw-unit` architectures pass the updated
 multi-layout, default-target and slot-0 tests, and focused trace contract tests
@@ -254,3 +279,58 @@ candidate-produced contents when claiming live composition. See
   program state, inputs, target continuity and all post-draw color bytes.
   A paired omission matched restoration, submitted zero draws and differed
   at every attachment pixel. [Verified scope, original seal and receipts](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/plans/repository-refactor/r3-capture-preparation.md#authenticated-selected-draw-qualification)
+
+## Sprite draw completion (2026-12-20)
+
+- After the direct `_GfxSetBlendState` call at caller `0x14f6bb4` was
+  completed, the next M boundary was the direct Sprite `_GfxDraw` invocation
+  (caller `0x14f6c1b`). O/G/M traces at inv 4 are `exact`
+  (`.build/r10-draw-sprite-{og4,om4,gm4}`): O `dsh-trace-n5dd7sgi` (inv 1..12,
+  first Sprite inv 4), G `dsh-trace-xvtf3bu0` (inv 4), M `dsh-trace-ikctm10a`
+  (inv 1..4).
+- M had refused the dirty draw because the adapter's single retained-uniform
+  record belonged to a previous program; original GL uploads the active
+  constant buffer to the current program on a dirty draw regardless of prior
+  retained values. M now prepares dirty draws against a fresh record and
+  commits the real adapter record after submission.
+- The next admission rejected the original engine's 7-vec4 uniform upload
+  because the translated Sprite program's active interface consumes 6 vec4s.
+  `renderer/metal/backend.mm` now admits a captured uniform element count at
+  least the active prefix and packs only that prefix, matching the original's
+  extra trailing upload elements being unread. M capture
+  `evidence:dsh-metal-dpjq6exp/metal-live` advanced past the draw.
+- **Projected texture binding:** the follow-on `_GfxSetTextures` projected
+  base-level binding at caller `0xedfcc5` was completed O/G/M `exact` (see
+  [`_GfxSetTextures.md`](../textures/_GfxSetTextures.md#projected-base-level-texture-binding-completion-2026-12-20)).
+- **Font draw completion:** the next M boundary was the font `_GfxDraw` at
+  caller `0x1472daf` (`RenderToScreen`). O/G comparisons at inv 8 are `exact`:
+  draw O `dsh-trace-n5dd7sgi` ↔ G `dsh-trace-msax3hmv`
+  (`.build/font-draw-og-inv8`), and the paired `_GfxSetTextures`
+  O `dsh-trace-bf_otwg4` ↔ G `dsh-trace-mezhv79c`
+  (`.build/font-set-tex-og-inv8`). (The separate inv 10 comparisons
+  `font-draw-og-inv10`/`inv10b` differed in glyph vertex count — `378`, `210`,
+  `180`, each a multiple of 6 — because EU4 selects a random loading-screen tip
+  string per launch, not due to a renderer divergence.) The bound font sampler has anisotropy 4,
+  `GL_LINEAR` magnification, `GL_NEAREST` base minification, single-level
+  texture, and mip-combined min filter `GL_NEAREST_MIPMAP_NEAREST`; GL does not
+  apply anisotropic filtering with nearest minification. M now propagates
+  `texture_mip_levels` from `_GfxSetTextures` into the Metal texture binding and
+  selects the mip-combined min filter only for multi-level textures (base min
+  filter otherwise), clamps anisotropy to 1 when minification is not linear
+  Metal filtering, and refuses linear-min/non-linear-mag anisotropy. M capture
+  `evidence:dsh-metal-0_kru5zl/metal-live` (artifact SHA-256 `054ad3c6...`)
+  advanced from 19 to 104 operations with the presented image SHA-256
+  `c668b054...`, no GL traps, and no prohibited GL calls.
+- **Later frontiers in this worktree:** the 104-op capture stopped at
+  `_GfxLinkShader` invocation 101, now O/G/M `exact`
+  (see [`_GfxLinkShader.md`](../shaders/_GfxLinkShader.md#round-11-active-sampler-live-translation-2026-12-20)).
+  After fixing active sampler unit ownership, capture
+  `evidence:dsh-metal-zbew1rt4/metal-live` (artifact SHA-256 `41569d78...`)
+  advanced to 710 operations and stopped at `_GfxUpdateIndexBuffer` (caller
+  `0x11a2a9f`), now O/G/M `exact` (see
+  [`_GfxUpdateIndexBuffer.md`](../buffers/_GfxUpdateIndexBuffer.md#completion-2026-12-20)).
+  After implementing it, capture `evidence:dsh-metal-kojger9w/metal-live`
+  (artifact SHA-256 `60770496...`) advanced to 744 operations and stopped at
+  `_GfxDestroyShader` (`0x15ebb1c`, caller `0x1511e7d`,
+  `expected_unsupported_engine_boundary`). Establish O/G trace and comparison
+  for `_GfxDestroyShader` before implementing M.

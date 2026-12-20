@@ -1080,7 +1080,7 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
             inner_budget = max(1.0, budget - min(TRACE_FLUSH_RESERVE, budget / 4.0))
             spec = dict(request, exe=str(Path(exe).resolve()),
                         out=str(observation_path),
-                        deadline_monotonic=time.monotonic() + inner_budget)
+                        inner_budget=inner_budget)
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
             environment = dict(os.environ, EU4_TRACE_SPEC=str(spec_path),
                                EU4_REPO_ROOT=str(REPO_ROOT))

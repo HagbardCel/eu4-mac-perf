@@ -114,10 +114,24 @@ int gfx_apply_depth(void *master, const void *state, int force) noexcept {
 }
 
 int gfx_apply_raster(void *master, const void *state, int force) noexcept {
-    if (master == nullptr || static_cast<const std::uint8_t *>(master)[kGfxInitWireframeOffset] != 0) {
+    (void)force;
+    if (master == nullptr || state == nullptr ||
+        static_cast<const std::uint8_t *>(master)[kGfxInitWireframeOffset] != 0) {
         return -1;
     }
-    return apply_default(master, state, kRasterDesc, kRasterSnap, kGfxInitRasterSnapshotOffset, force);
+    const auto *state_bytes = static_cast<const std::uint8_t *>(state);
+    std::uint8_t expected[kGfxRasterStateHeaderSize] = {};
+    if (!gfx_fill_raster_state(
+            expected, state_bytes + kGfxRasterDescriptorOffset)) {
+        return -1;
+    }
+    // The logical header fields must be the Init conversion of the embedded
+    // descriptor; bytes 0x0e/0x0f are uninitialized padding in the original.
+    if (std::memcmp(expected, state_bytes, 0x0e) != 0) return -1;
+    std::memcpy(static_cast<std::uint8_t *>(master) +
+                    kGfxInitRasterSnapshotOffset,
+                state_bytes, 16);
+    return 0;
 }
 
 int gfx_init_fill(const void *handle, GfxInitMetalState *state,

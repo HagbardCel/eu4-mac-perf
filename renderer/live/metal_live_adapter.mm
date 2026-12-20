@@ -50,6 +50,12 @@ struct BufferRecord {
     uint32_t buffer_index = EU4_NO_BUFFER;
 };
 
+struct TargetRecord {
+    const void *engine_ptr = nullptr;
+    uint32_t target_index = EU4_NO_TARGET;
+    uint32_t texture_index = EU4_NO_TEXTURE_INDEX;
+};
+
 constexpr size_t kPreparedProgramCap = 16;
 struct PreparedProgram {
     Eu4MetalProgram program = {};
@@ -107,6 +113,7 @@ struct Eu4LiveMetalAdapter {
     Eu4MetalResources *resources = nullptr;
     std::vector<BufferRecord> buffers;
     std::vector<TextureRecord> textures;
+    std::vector<TargetRecord> targets;
     std::array<Eu4LiveMetalTextureBinding, EU4_LIVE_MAX_TEXTURE_UNITS>
         texture_bindings = {};
     std::vector<ShaderRecord> shaders;
@@ -229,6 +236,7 @@ void eu4_live_metal_shutdown(Eu4LiveMetalAdapter **adapter_slot) {
     *adapter_slot = nullptr;
     adapter->buffers.clear();
     adapter->textures.clear();
+    adapter->targets.clear();
     adapter->texture_bindings = {};
     for (ShaderRecord &record : adapter->shaders) release_shader_stages(record);
     adapter->shaders.clear();
@@ -278,6 +286,25 @@ bool eu4_live_metal_create_depth_state(Eu4LiveMetalAdapter *adapter,
     if (native == nil) return false;
     adapter->depth_state = native;
     return true;
+}
+
+Eu4Status eu4_live_metal_render_target_index(
+    const Eu4LiveMetalAdapter *adapter, const void *engine_ptr,
+    uint32_t *out_target_index, char *reason, size_t reason_size) {
+    if (adapter == nullptr || engine_ptr == nullptr ||
+        out_target_index == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the render target lookup inputs are incomplete");
+    }
+    *out_target_index = EU4_NO_TARGET;
+    for (const TargetRecord &record : adapter->targets) {
+        if (record.engine_ptr == engine_ptr) {
+            *out_target_index = record.target_index;
+            return EU4_OK;
+        }
+    }
+    return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                           "the render target header is not registered");
 }
 
 Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
@@ -354,6 +381,113 @@ int eu4_live_metal_create_fallback(Eu4LiveMetalAdapter *adapter,
     return 0;
 }
 
+Eu4Status eu4_live_metal_destroy_texture(Eu4LiveMetalAdapter *adapter,
+                                         const void *engine_ptr, char *reason,
+                                         size_t reason_size) {
+    if (adapter == nullptr || engine_ptr == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the texture retirement inputs are incomplete");
+    }
+    for (size_t i = 0; i < adapter->textures.size(); i++) {
+        if (adapter->textures[i].engine_ptr != engine_ptr) continue;
+        const uint32_t index = adapter->textures[i].texture_index;
+        bool target_backed = false;
+        for (size_t t = 0; t < adapter->targets.size(); t++) {
+            if (adapter->targets[t].engine_ptr != engine_ptr) continue;
+            if (adapter->targets[t].texture_index != index) continue;
+            const uint32_t target_index = adapter->targets[t].target_index;
+            const Eu4Status target_status = metal_incremental_destroy_target(
+                adapter->resources, target_index, reason, reason_size);
+            if (target_status != EU4_OK) return target_status;
+            adapter->targets.erase(adapter->targets.begin() + (long)t);
+            target_backed = true;
+            break;
+        }
+        if (!target_backed) {
+            Eu4Operation operation = {};
+            operation.kind = EU4_OP_TEXTURE_DESTROY;
+            operation.value.texture_destroy.texture = index;
+            Eu4Status status = eu4_live_metal_submit_op(adapter, &operation,
+                                                        reason, reason_size);
+            if (status != EU4_OK) return status;
+        }
+        adapter->textures.erase(adapter->textures.begin() + (long)i);
+        if (adapter->fallback_texture == index) {
+            adapter->fallback_texture = EU4_NO_TEXTURE_INDEX;
+        }
+        for (Eu4LiveMetalTextureBinding &binding : adapter->texture_bindings) {
+            if (binding.bound && binding.texture_index == index) {
+                binding = {};
+            }
+        }
+        return EU4_OK;
+    }
+    return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                           "the engine texture header is not registered");
+}
+
+Eu4Status eu4_live_metal_create_render_target_texture(
+    Eu4LiveMetalAdapter *adapter, const void *engine_ptr, uint32_t width,
+    uint32_t height, uint32_t internal_format, uint32_t depth_bits,
+    uint32_t *texture_index, uint32_t *target_index, char *reason,
+    size_t reason_size) {
+    if (adapter == nullptr || engine_ptr == nullptr ||
+        texture_index == nullptr || target_index == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the render-target creation inputs are incomplete");
+    }
+    *texture_index = EU4_NO_TEXTURE_INDEX;
+    *target_index = EU4_NO_TARGET;
+    for (const TextureRecord &record : adapter->textures) {
+        if (record.engine_ptr == engine_ptr) {
+            return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                                   "the engine texture header is already registered");
+        }
+    }
+    if (!reserve_record(adapter->textures)) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "the render-target registry could not be reserved");
+    }
+    if (!reserve_record(adapter->targets)) {
+        adapter->textures.pop_back();
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "the render-target registry could not be reserved");
+    }
+    Eu4Target target = {};
+    target.color_texture = -1;
+    target.width = width;
+    target.height = height;
+    target.internal_format = internal_format;
+    target.samples = 1;
+    target.depth_bits = depth_bits;
+    if (internal_format == 0x822eu) {
+        target.color_bits[0] = 32;
+    } else {
+        for (int i = 0; i < 4; i++) target.color_bits[i] = 8;
+        if (internal_format == 0x8051u) target.color_bits[3] = 0;
+    }
+    target.initialization = EU4_ATTACHMENT_UNDEFINED;
+    uint32_t created_target = EU4_NO_TARGET;
+    int32_t created_texture = -1;
+    const Eu4Status status = metal_incremental_create_target(
+        adapter->resources, &target, true, &created_target, &created_texture,
+        reason, reason_size);
+    if (status != EU4_OK) {
+        adapter->textures.pop_back();
+        adapter->targets.pop_back();
+        return status;
+    }
+    adapter->textures.back().engine_ptr = engine_ptr;
+    adapter->textures.back().texture_index = static_cast<uint32_t>(created_texture);
+    adapter->textures.back().projected = false;
+    adapter->targets.back().engine_ptr = engine_ptr;
+    adapter->targets.back().target_index = created_target;
+    adapter->targets.back().texture_index = static_cast<uint32_t>(created_texture);
+    *texture_index = static_cast<uint32_t>(created_texture);
+    *target_index = created_target;
+    return EU4_OK;
+}
+
 const TextureRecord *find_texture_record(const Eu4LiveMetalAdapter *adapter,
                                          const void *engine_ptr) {
     if (adapter == nullptr || engine_ptr == nullptr) return nullptr;
@@ -372,7 +506,7 @@ uint32_t eu4_live_metal_lookup_texture(const Eu4LiveMetalAdapter *adapter,
 uint32_t eu4_live_metal_lookup_sampleable_texture(
     const Eu4LiveMetalAdapter *adapter, const void *engine_ptr) {
     const TextureRecord *record = find_texture_record(adapter, engine_ptr);
-    if (record == nullptr || record->projected) return EU4_NO_TEXTURE_INDEX;
+    if (record == nullptr) return EU4_NO_TEXTURE_INDEX;
     return record->texture_index;
 }
 
@@ -384,12 +518,14 @@ bool eu4_live_metal_texture_is_projected(const Eu4LiveMetalAdapter *adapter,
 
 void eu4_live_metal_set_texture_binding(Eu4LiveMetalAdapter *adapter,
                                         uint32_t unit, uint32_t texture_index,
-                                        const void *sampler_header) {
+                                        const void *sampler_header,
+                                        uint32_t texture_mip_levels) {
     if (adapter == nullptr || unit >= EU4_LIVE_MAX_TEXTURE_UNITS) return;
     Eu4LiveMetalTextureBinding &binding = adapter->texture_bindings[unit];
     binding.bound = true;
     binding.texture_index = texture_index;
     binding.sampler_header = sampler_header;
+    binding.texture_mip_levels = texture_mip_levels;
 }
 
 bool eu4_live_metal_get_texture_binding(const Eu4LiveMetalAdapter *adapter,
@@ -756,6 +892,24 @@ void eu4_live_metal_shader_layout_done(Eu4LiveMetalAdapter *adapter,
                                        const void *header) {
     ShaderRecord *record = find_shader(adapter, header);
     if (record != nullptr) record->layout_written = true;
+}
+
+Eu4Status eu4_live_metal_destroy_shader(Eu4LiveMetalAdapter *adapter,
+                                        const void *header, char *reason,
+                                        size_t reason_size) {
+    if (adapter == nullptr || header == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader destruction inputs are incomplete");
+    }
+    for (auto record = adapter->shaders.begin();
+         record != adapter->shaders.end(); ++record) {
+        if (!record->reserved || record->header != header) continue;
+        release_shader_stages(*record);
+        adapter->shaders.erase(record);
+        return EU4_OK;
+    }
+    return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                           "the shader header is not registered");
 }
 
 #ifdef __OBJC__

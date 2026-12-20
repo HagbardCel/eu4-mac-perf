@@ -42,3 +42,59 @@ Metal level is suitable only when the observed dimensions, format, levels and
 other effects correspond. Preserve the texture header identity, subresources
 and data consumed by earlier draws. A live scope that can redefine allocation
 needs matching original observations and a lifetime test across draws.
+
+## O/G/M capability completion (round 12, 2026-12-20)
+
+- **ABI and original semantics:** Entry registers are `rdi` (ignored handle),
+  `rsi` (pixel pointer), `edx` width, `ecx` height, `r8` (ignored) and `r9`
+  texture header pointer. A null header returns immediately. Otherwise the
+  body binds `header+4` as `GL_TEXTURE_2D`, sets `GL_UNPACK_ALIGNMENT` to 1,
+  calls `glTexImage2D(GL_TEXTURE_2D, 0, header+0x1c, width, height, 0,
+  header+0x20, header+0x24, rsi)`, restores alignment 4, and unbinds
+  `GL_TEXTURE_2D`. The header bytes are unchanged.
+- **Authentic invocation 1:** O `dsh-trace-nix7wu9a` inv 1, caller
+  `CEU3GraphicalMap::UpdateColorTexture(...)`, return RVA `0xed94bd`, width
+  256, height 40, header `+4=0x1b2`, `+0x1c=0x8058` (RGBA8),
+  `+0x20=0x80e1` (BGRA), `+0x24=0x1401` (UNSIGNED_BYTE), preserved entry
+  == exit.
+- **G:** `eu4_gl_live_update_texture` (`site: update_texture`, 9-byte
+  prologue `4d 85 c9 0f 84 84 00 00 00`) returns on null header, validates
+  the 0x28 header bytes / nonnegative extents / pixel readability, and
+  performs the direct GL bind, pixel-store alignment 1, `glTexImage2D`,
+  restore alignment 4, and unbind. `compare_update_texture` in
+  `validation/function_compare.py` checks data presence, signed width/height,
+  bound texture name presence, header fields `0x18..0x27` and exact header
+  preservation; `UpdateTextureContractTests` covers exact and negative
+  cases.
+- **M:** The former `guard_update_tex` was removed; exported
+  `eu4_metal_live_update_texture` is installed at `0x15ec66f`. The admitted
+  live path is an in-place full-level upload of a registered 2-D RGBA8/BGRA
+  texture whose header extent, internal format, pixel format/type and
+  4-byte bpp match the observed 256×40 invocation: it constructs
+  `EU4_OP_TEXTURE_UPDATE` for `width*height*4` bytes at level 0 and submits
+  it through the shared backend, which creates a staging texture and blits
+  it into the existing Metal level 0. Storage redefinition (different
+  extent/format/cube), zero/negative extents, unregistered headers and
+  unreadable pixels stop at a boundary with explicit reasons.
+- **Evidence:** G `dsh-trace-sf277bjn` inv 1 (artifact `d9595910...`) matches
+  O `dsh-trace-nix7wu9a` `exact` (`.build/r12-update-tex-1-og`). M
+  `dsh-trace-31d7vx1a` inv 1 (artifact `6736fded...`) matches G and O
+  `exact` (`.build/r12-update-tex-1-om`, `.build/r12-update-tex-1-gm`).
+  Controls after this change: `tests.test_trace` 131 tests OK (9 skipped),
+  arm64 live host 301 checks/0 failures, x86_64 live host 305 checks/0
+  failures, both `eu4-direct-workload --engine-draw-unit` architectures
+  exit 0. Site table: 111 rows — 36 replacement, 25 guard, 3 destroy_guard,
+  3 callsite, 44 gl_trap.
+- **Next frontier:** M capture `dsh-metal-ojfgqkkr/metal-live` (artifact
+  `6736fded...`, presented image preserved, zero traps) advanced from
+  12,878 to 13,287 ops past this update and stopped at
+  `_GfxCreateRenderTargetTexture` (`0x15ecb7f`, caller RVA `0x10c8607`) with
+  `expected_unsupported_engine_boundary` / "the render target format is
+  outside the admitted Metal targets". The original/G wrapper currently
+  admits formats 20 (R32F) and 11 (RGBA8); identify the O/G format/extent
+  request at this caller before extending M.
+- **Limits:** Storage redefinition/full reallocation via `glTexImage2D` on
+  arbitrary formats or changed dimensions remains refused in M; lifetime
+  test across draws using the updated contents was not independently added
+  beyond continued execution to 13,287 ops with the presented image
+  preserved.

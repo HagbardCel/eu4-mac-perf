@@ -400,6 +400,7 @@ export const DEFINITIONS = [
         description: 'Admitted prepared association: evidence:<path>, candidate-relative or authorized absolute path.' },
       invocation: { type: 'integer', description: 'JSON integer 1–1000000, default 1.' },
       count: { type: 'integer', description: 'JSON integer 1–64, default 1.' },
+      caller_rva: { type: 'string', description: 'Optional 0x-prefixed caller return RVA filter; invocation/count apply to matching hits.' },
     },
     module: 'tools.trace',
     root: config => config.roots.integration,
@@ -443,6 +444,11 @@ export const DEFINITIONS = [
       }
       for (const [flag, key] of [['--observe-register', 'registers'], ['--observe-memory', 'memory']])
         for (const item of args[key] === undefined ? [] : strings(args[key], key)) argv.push(flag, item)
+      if (args.caller_rva !== undefined) {
+        if (typeof args.caller_rva !== 'string' || !/^0[xX][0-9a-fA-F]{1,12}$/.test(args.caller_rva))
+          throw new ToolError('caller_rva must be a 0x-prefixed hexadecimal RVA')
+        argv.push('--caller-rva', args.caller_rva)
+      }
       if (args.prepared_association !== undefined) argv.push('--prepared-association',
         required(args.prepared_association, 'prepared_association'))
       return optional(optional(argv, '--invocation', args.invocation), '--count', args.count)

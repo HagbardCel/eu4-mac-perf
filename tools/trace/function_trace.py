@@ -107,6 +107,29 @@ def _executable_address(target, address):
             and bool(section.GetPermissions() & lldb.ePermissionsExecutable))
 
 
+FATAL_SIGNALS = frozenset((4, 6, 8, 10, 11))
+DEADLINE_ERROR = "return capture exceeded trace deadline"
+
+
+def _fatal_stop_detail(process):
+    for index in range(process.GetNumThreads()):
+        cand = process.GetThreadAtIndex(index)
+        reason = cand.GetStopReason()
+        if reason == lldb.eStopReasonException or (
+                reason == lldb.eStopReasonSignal
+                and cand.GetStopReasonDataCount() >= 1
+                and cand.GetStopReasonDataAtIndex(0) in FATAL_SIGNALS):
+            desc = cand.GetStopDescription(160) or "fatal exception/signal"
+            return f"process stopped on exception/signal: {desc}"
+    return None
+
+
+def _is_fatal_error(err):
+    return isinstance(err, str) and (
+        err.startswith("process stopped on exception/signal:")
+        or err.startswith("process crashed"))
+
+
 def _wait_for_stop(listener, process, breakpoint, deadline, *,
                    thread_id=None, expected_rsp=None, min_hits=1):
     bp_id = breakpoint.GetID()
@@ -136,8 +159,11 @@ def _wait_for_stop(listener, process, breakpoint, deadline, *,
                 if expected_rsp is not None and _register_value(cand.GetSelectedFrame(), "rsp") != expected_rsp:
                     continue
                 return cand, None
+        fatal = _fatal_stop_detail(process)
+        if fatal is not None:
+            return None, fatal
         process.Continue()
-    return None, "return capture exceeded trace deadline"
+    return None, DEADLINE_ERROR
 
 
 def _wait_for_return(debugger, listener, process, target, thread, entry_bp,
@@ -169,7 +195,7 @@ def _wait_for_return(debugger, listener, process, target, thread, entry_bp,
             thread_id=entry_tid, expected_rsp=entry_rsp + 8)
         if matched is not None:
             return matched, None
-        if err == "return capture exceeded trace deadline":
+        if err == DEADLINE_ERROR:
             process.Stop()
         return thread, err
     finally:
@@ -300,10 +326,6 @@ def _capture(debugger, listener, spec, process, target, thread, breakpoint,
     return record, None
 
 
-def _wait_for_breakpoint(listener, process, breakpoint, deadline, min_hits=1):
-    return _wait_for_stop(listener, process, breakpoint, deadline, min_hits=min_hits)[0]
-
-
 def _resolved_symbol(target, module, name):
     """The exact resolved symbol entry inside the admitted module."""
     if module is None or not module.IsValid():
@@ -316,6 +338,7 @@ def _resolved_symbol(target, module, name):
 
 
 def main(debugger):
+    started = time.monotonic()
     spec = json.loads(open(os.environ["EU4_TRACE_SPEC"], encoding="utf-8").read())
     candidate = ({"library": spec["library"]["path"],
                   "symbol": spec["replacement"]["symbol"]}
@@ -365,6 +388,10 @@ def main(debugger):
     except OSError as error:
         observation["pid_capture_error"] = str(error)
     captured = []
+    breakpoint = None
+    matched = 0
+    caller_rva = spec.get("caller_rva")
+    target_caller = int(caller_rva, 16) if isinstance(caller_rva, str) else None
     try:
         executable = target.FindModule(lldb.SBFileSpec(spec["exe"]))
         image_base = (executable.GetObjectFileHeaderAddress().GetLoadAddress(target)
@@ -374,16 +401,22 @@ def main(debugger):
             observation["detail"] = "the loaded image base is absent"
             return
         observation["image_base"] = image_base
-        deadline = spec.get("deadline_monotonic")
-        if not isinstance(deadline, (int, float)):
-            deadline = time.monotonic() + float(spec["timeout"])
+        budget = spec.get("inner_budget")
+        if isinstance(budget, (int, float)) and not isinstance(budget, bool) and budget > 0:
+            deadline = started + float(budget)
+        else:
+            deadline = started + float(spec["timeout"])
         if gate.GetNumLocations() == 0:
             observation["status"] = "unknown-function"
             observation["detail"] = "the post-load observation gate did not bind"
             return
-        thread = _wait_for_breakpoint(listener, process, gate, deadline)
+        thread, err = _wait_for_stop(listener, process, gate, deadline)
         if thread is None:
-            observation["status"] = "no-invocation"
+            if _is_fatal_error(err):
+                observation["status"] = "incomplete"
+                observation["detail"] = err
+            else:
+                observation["status"] = "no-invocation"
             return
         if candidate:
             module = target.FindModule(lldb.SBFileSpec(candidate["library"]))
@@ -399,32 +432,53 @@ def main(debugger):
             observation["status"] = "unknown-function"
             observation["detail"] = "the declared entry address did not bind"
             return
-        breakpoint.SetIgnoreCount(invocation - 1)
         gate.SetEnabled(False)
-        process.Continue()
-        thread = _wait_for_breakpoint(listener, process, breakpoint, deadline,
-                                      min_hits=invocation)
-        index = invocation
-        aborted = None
-        while thread is not None and len(captured) < count:
+        if target_caller is None:
+            breakpoint.SetIgnoreCount(invocation - 1)
+        aborted = err = None
+        min_hits = invocation if target_caller is None else 1
+        while len(captured) < count:
+            process.Continue()
+            thread, err = _wait_for_stop(listener, process, breakpoint, deadline,
+                                         min_hits=min_hits)
+            if thread is None:
+                break
+            hit = breakpoint.GetHitCount()
+            min_hits = hit + 1
+            if target_caller is not None:
+                entry_rsp = _register_value(thread.GetSelectedFrame(), "rsp")
+                ret_bytes = (process.ReadMemory(entry_rsp, 8, error)
+                             if isinstance(entry_rsp, int) else None)
+                ret_addr = (int.from_bytes(ret_bytes, "little")
+                            if ret_bytes is not None and error.Success() else None)
+                if ret_addr is None or (ret_addr - image_base) != target_caller:
+                    continue
+                matched += 1
+                if matched < invocation:
+                    continue
             record, failure = _capture(debugger, listener, spec, process, target,
                                        thread, breakpoint, deadline, error,
                                        candidate, image_base)
-            record["invocation"] = index
+            record["invocation"] = hit
             captured.append(record)
-            index += 1
             if failure is not None:
                 aborted = failure
-                observation["status"] = "incomplete"
-                observation["detail"] = failure
                 break
-            if len(captured) < count:
-                process.Continue()
-                thread = _wait_for_breakpoint(listener, process, breakpoint,
-                                              deadline, min_hits=index)
-        if not captured and aborted is None:
+        if aborted is None and len(captured) < count and _is_fatal_error(err):
+            aborted = err
+        if aborted is not None:
+            observation["status"] = "incomplete"
+            observation["detail"] = aborted
+        elif not captured:
             observation["status"] = "no-invocation"
     finally:
+        if breakpoint is not None:
+            try:
+                observation["breakpoint_hit_count"] = breakpoint.GetHitCount()
+            except Exception:
+                pass
+        if target_caller is not None:
+            observation["caller_match_count"] = matched
         killed = False
         try:
             state = process.GetState()

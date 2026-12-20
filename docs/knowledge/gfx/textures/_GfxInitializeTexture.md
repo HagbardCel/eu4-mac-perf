@@ -95,3 +95,78 @@ or implement the full chain before accepting that scope.
     in `renderer/live/eu4_metal_live.mm` uses `store_u32_at(header, 0x18, 0)`
     (which overwrites byte `+0x1b` instead of writing only `+0x18..+0x1a`) and
     writes `0x1401` to `+0x24` unconditionally; fix when implementing format-5 M.
+
+### Compressed mip-chain completion (2026-12-20)
+
+- **Compressed format constraint:** Original GL block-compressed payload extent
+  is `ceil(width/4) * ceil(height/4) * 16`. BC3/DXT5 mip chains contain lower
+  levels (for example 2×2 and 1×1) that are smaller than one block but still
+  carry a 16-byte payload. G and the comparator accept these levels; M's
+  compressed-level validation now uses the same ceiling formula and admits
+  them while still projecting chains to the base level (`texture_mips_projected`).
+- **O/G/M mip-chain evidence:** O `dsh-trace-wfolj3hl` (inv 342,
+  `w=128 h=128 fmt=5 count=8`, eight 0x20 image records, caller `0x15ec663`),
+  G `dsh-trace-9q8qiz_b` (inv 342, artifact SHA-256 `dbe0609f...`), and M
+  `dsh-trace-oh0vnwe4` (inv 341, artifact SHA-256 `f683de58...`) match.
+  O/G GL header name `0x156` agrees; M uses backend index `0x155` at `+4`.
+  Comparisons `.build/r9-init-tex-342-og` (equal inv), and
+  `.build/r9-init-tex-342-om` / `.build/r9-init-tex-342-gm` (explicit shift
+  O/G 342 ↔ M 341) are all `exact`. Comparator multi-image support compares
+  `count * 0x20` bytes via `images`, records `image_records`,
+  `image_data_nonzero_each`, and `images_complete`.
+- **Continuation:** M capture `dsh-metal-7xx0jssm/metal-live` passed mip chain
+  invocation 351 (`256×256 fmt=5 count=9`) and advanced past texture
+  initialization to `_GfxBeginScene`; later capture `dsh-metal-xhkll0ja/metal-live`
+  (artifact SHA-256 `6e786f1b...`) passed `_GfxBeginScene` and reached
+  `_GfxClearTexture` caller `0x15ec827` after 7 operations with presentation
+  reached.
+
+### Format-family and cube completion (2026-12-20)
+
+- **Admitted format table and GL/Metal mappings:** Incremental G/M texture
+  initialization now covers formats 1..6 (BC1/DXT1 linear/sRGB, BC2/DXT3
+  linear/sRGB, BC3/DXT5 linear/sRGB) using the verified original internal
+  format table `{0x83f1, 0x8c4d, 0x83f2, 0x8c4e, 0x83f3, 0x8c4f}` with no
+  pixel-format/type writes, header BPP `format<=2 ? 0 : 1`, and block payload
+  `format<=2 ? 8 : 16` bytes per 4×4 block. Metal maps these to
+  `MTLPixelFormatBC1_RGBA[_sRGB]`, `BC2_RGBA[_sRGB]`, `BC3_RGBA[_sRGB]` and
+  checks `supportsBCTextureCompression`. Formats 9/11/16 continue to map to
+  BGRA8; `renderer/draw_semantics.h` extent handling and `workload.mm`
+  admission accept compressed 2-D and cube storage. `live_host` adds BC1 mip
+  and projected cube checks plus formats 2..6 and cube format-11 coverage.
+- **Cube support:** Cube descriptor `{width,height,third=levels,format,cube=1}`
+  has `count = 6 * levels` face-major image records (`level`/`face`/size/data);
+  G uploads every level via `GetOpenGLCubemapFace` (`0x8515 + face`), and M
+  creates `MTLTextureTypeCube` from the six level-zero face payloads. Cube
+  header writes `+0x18=1`, `+0x19=0`, `+0x1a=0`; the `+0x1b` byte is not
+  written by the original (M preserves this). M's backend cube texture
+  allocation now uses the compressed-aware extent for
+  `bytesPerImage`/`height`, fixing compressed cube faces.
+- **Projection:** Both 2-D and cube mip chains may still project to the base
+  level for the bounded path, preserving header third/mip count (`+0x40`) so
+  sampler selection remains correct, emitting `texture_mips_projected`
+  (`levels=%u [faces=%u] projected_to_base_level`), and keeping the base level
+  sampleable.
+- **O/G/M evidence (all comparator `exact`):**
+  - Format 16: O `dsh-trace-8sjvyfgw` ↔ G `dsh-trace-64byqyql` ↔ M
+    `dsh-trace-4vg9h173`, O/G inv 369 ↔ M inv 368; comparisons
+    `.build/r11-init-tex-369-{og,om,gm}`.
+  - Format 1: O `dsh-trace-jff_6sey` (inv 371, 11 images, 2816×1024 payload
+    1441792) ↔ G `dsh-trace-6pcktkk0` (artifact `0a5c295c...` prior to the
+    render-target addition) ↔ M `dsh-trace-onm5esdc`, O/G inv 371 ↔ M inv 370;
+    `.build/r11-init-tex-371-{og,om,gm}`.
+  - Format 3: O `dsh-trace-p698dfgg` ↔ G `dsh-trace-3le6x6l4` ↔ M
+    `dsh-trace-f2zv0zux` (inv 394, 1876×2048 fmt 3, payload 3,842,048), O/G
+    inv 395 ↔ M inv 394; `.build/r11-init-tex-395-{og,om,gm}`.
+  - Cube: O `dsh-trace-0_j9s0rp` (inv 429, 1024×1024 fmt 1 cube, third=11,
+    count=66, 524288 bytes/face) ↔ G `dsh-trace-yrt0ztm5` inv 429 ↔ M
+    `dsh-trace-c4ckqjz1` inv 428; `.build/r11-init-tex-429-{og,om,gm}`.
+  - Clean exclusive-M capture `evidence:dsh-metal-6q366792/metal-live`
+    (artifact `bdb45f40...`) passed cube invocation 429 and reached
+    `_GfxCreateRenderTargetTexture` after 755 ops with zero GL traps and the
+    same presented image `c668b054...`.
+- **Remaining limits:** M still projects mip/cube chains to base level rather
+  than populating all levels; cube sampling/filtering and all BC sRGB variants
+  are statically mapped and host-tested but only linear formats 1/3 and cube
+  format 1/3 paths were runtime-traced; non-default cube face render targets
+  and high-level streaming remain outside the admitted scope.

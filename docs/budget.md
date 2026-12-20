@@ -10,11 +10,45 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of **58,270 LOC** on 2026-12-20 (+3,880 from B0; raised from 58,016 → 58,230 for Workstream 2A/2B/2C and 58,230 → 58,270 for the `function_trace.py` `SBDebugger`/`SBListener` stop-handling fix). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
+**Harness limits.** The operator approved a permanent harness ceiling of **58,460 LOC** on 2026-12-20 (+4,070 from B0; raised from 58,016 → 58,230 for Workstream 2A/2B/2C, 58,230 → 58,270 for the `function_trace.py` `SBDebugger`/`SBListener` stop-handling fix, and 58,270 → 58,460 for Package A+B trace reliability & `caller_rva` filtering T1–T4). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Windows 1–3 integration, Option C1 exactness, and Package A+B harness hardening (2026-12-20)
+
+Integrated the three autonomous candidate windows (`cffeedc7..9fdd0823`) onto
+`redevelopment` (from `490b69f2`) together with four candidate bug fixes,
+operator-approved Option C1 comparator exactness/tightening, and
+operator-approved Package A+B harness fixes (T1: relative `inner_budget` +
+`breakpoint_hit_count`/`caller_match_count`; T2: fatal Mach exception/signal
+fail-fast; T3: 5-byte `E9 rel32` `resolve_dispatch`; T4: optional `caller_rva`
+filtering across `tools/trace.py`, `tools/trace/function_trace.py`, and
+`dsh/plugin/tools.js`). Permanent harness ceiling raised **58,270 → 58,460
+LOC** (estimate: +170 net harness LOC; actual: **+150 net harness LOC**, −20
+LOC under estimate, 42 lines below ceiling, temporary overlap 0).
+
+| Role / Responsibility | Added from `490b69f2` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Agent (`dsh/plugin/tools.js`) | +6 | −0 | +6 |
+| Harness — Research (`tools/trace.py`, `tools/trace/function_trace.py`) | +143 | −46 | +97 |
+| Harness — Shared (`tools/original_process.py`) | +1 | −1 | 0 |
+| Harness — Tests (`dsh/plugin/tests/integration.test.js`, `tests/test_trace.py` T1–T4) | +52 | −5 | +47 |
+| **Total Harness (ΔH)** | **+202** | **−52** | **+150** |
+| Migration — Engine & shared draw (`renderer/draw_semantics.h`, `renderer/engine/gfx_{clear,init_metal,set_textures}.*`) | +63 | −32 | +31 |
+| Migration — Live (`renderer/live/eu4_{gl,metal}_live.*`, `metal_live_adapter.*`) | +1,592 | −110 | +1,482 |
+| Migration — Metal & Workload (`renderer/metal/{backend,shader_translate}.mm`, `renderer/workload.mm`) | +258 | −62 | +196 |
+| Migration — Qualification contracts & host controls (`validation/function_compare.py` [incl. C1 +44/−10], `validation/live_host.mm` [incl. +32/−2]) | +1,707 | −26 | +1,681 |
+| Migration — Tests (`tests/test_trace.py` candidate contracts [incl. C1 +51/−1]) | +1,492 | −1 | +1,491 |
+| **Total Migration (ΔM, informational)** | **+5,112** | **−231** | **+4,881** |
+
+Harness **58,418 LOC** (`H_t`; +150 net from `490b69f2`, 42 lines under the
+approved **58,460 LOC** ceiling; cumulative **+4,028** from B0 `54,390`,
+temporary overlap 0), migration **10,590 LOC** (`M_t`, informational), total
+**69,008 LOC** (`C_t`). Documentation updates (`AGENTS.migration.md`,
+`dsh/README.md`, `docs/status.md`, `docs/status-history.md`, `docs/budget.md`,
+and 20 knowledge dossiers) are outside the census.
 
 ### Persistent migration windows (2026-12-20)
 

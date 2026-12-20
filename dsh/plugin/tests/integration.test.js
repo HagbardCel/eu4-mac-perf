@@ -132,6 +132,7 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
     [{ invocation: '1' }, /invocation.*JSON integer.*1000000.*default 1/],
     [{ invocation: 1000001 }, /invocation.*1000000/],
     [{ count: 0 }, /count.*1 to 64.*default 1/], [{ count: 65 }, /count.*1 to 64/],
+    [{ caller_rva: 'bad' }, /caller_rva/], [{ caller_rva: 123 }, /caller_rva/],
   ]) await assert.rejects(routing.execute('eu4_trace', input('gl', fields)), problem)
   assert.equal(routing.spawned.length, 0)
   const association = path.join(routing.evidence, 'research', 'association')
@@ -148,11 +149,11 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
       args: [...base, '--mode', 'gl',
         ...observe(['rdi', 'rsi', 'rax'], ['description=rsi:0:40'])] },
     { input: input('gl-live', { replacement: 'eu4_gl_live_create_depth_stencil_state',
-        registers: ['rsi', 'rax'], memory, invocation: 1, count: 1 }),
+        registers: ['rsi', 'rax'], memory, invocation: 1, count: 1, caller_rva: '0x146e986' }),
       operator: { ...traceBase, candidate: live.candidateGl, candidateRole: 'gl' },
       args: [...base, '--mode', 'gl-live', '--replacement-symbol',
         'eu4_gl_live_create_depth_stencil_state', ...observe(['rsi', 'rax'], memory),
-        '--invocation', '1', '--count', '1'] },
+        '--caller-rva', '0x146e986', '--invocation', '1', '--count', '1'] },
     { input: input('metal-live', { replacement: 'eu4_metal_live_create_depth_stencil_state',
         registers: ['rsi', 'rax'], memory, prepared_association: 'evidence:association' }),
       operator: { ...traceBase, candidate: capture.candidate, candidateRole: 'metal' },

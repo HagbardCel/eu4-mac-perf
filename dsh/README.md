@@ -751,20 +751,28 @@ the authentic original entry, `mode: 'gl-live'` observes the declared
 `--live-candidate-gl`, and `mode: 'metal-live'` observes the declared
 `replacement` inside the operator-bound exclusive-Metal output from
 `--live-candidate-metal`. Function and RVA are validated against the pinned
-image text extent; registers, memory selectors, invocation and count are
-bounded. An optional `site` selector is forwarded through the fixed
+image text extent; registers, memory selectors, invocation, count and optional
+`caller_rva` (0x-prefixed caller return RVA within the pinned text extent) are
+bounded. When `caller_rva` is set, `invocation` and `count` select among hits
+from that caller while retaining authentic 1-based global invocation indices so
+`eu4_live_compare` and admission verify caller correspondence strictly. An
+optional `site` selector is forwarded through the fixed
 `EU4_GL_LIVE_SITE` slot; the candidate installer defines its meaning and refuses
 unknown selections. The trace never invokes a caller-supplied address. Each
 observation becomes a retained acquisition under the research destination,
 holding the admitted executable, the candidate snapshot and its provenance, the
 process lifecycle, the display/settings restoration and, when present, the
 scientific observation and Metal report. The result is a bounded summary
-(acquisition reference, status, selectors, invocation counts, observed dispatch,
+(acquisition reference, status, selectors, invocation counts,
+`breakpoint_hit_count` and `caller_match_count` diagnostics, observed dispatch,
 `invocations_summary` with `caller` and `caller_rva` when `count > 1`, and
 diagnostic findings); detailed observations remain in the retained files.
-LLDB receives an inner deadline 5 seconds ahead of the outer process budget so
+LLDB receives a relative `inner_budget` (avoiding cross-runtime
+`time.monotonic()` epoch skew) 5 seconds ahead of the outer process budget so
 multi-invocation probes flush captured invocations cleanly before timeout
-instead of losing observations.
+instead of losing observations, and aborts immediately on unhandled Mach
+exceptions or fatal crash signals (`SIGILL`/`SIGABRT`/`SIGFPE`/`SIGBUS`/`SIGSEGV`)
+instead of spinning on `Continue()`.
 Memory selectors accept `name@exit=register:offset:size` for a region that only
 exists after the call (the returned object read from `rax`).
 
@@ -774,8 +782,10 @@ scientific findings with the preserved acquisition reference rather than
 unhandled errors; genuine selector refusals are structured settled
 `request_error` results, while missing bindings, refused trusted destinations,
 failed launches and unsettled restoration terminate operationally. Dispatch is proven by
-resolving the retained patched original entry through `resolve_dispatch` to the
-observed replacement, not by the module merely being loaded.
+resolving the retained patched original entry (5-byte `E9 rel32`, with or
+without trailing NOP padding, and optional `FF 25` relay) through
+`resolve_dispatch` to the observed replacement, not by the module merely being
+loaded.
 
 Metal execution derives and retains the `eu4-metal-live/v1` configuration from
 the admitted snapshot, the pinned executable and an acquisition-confined report

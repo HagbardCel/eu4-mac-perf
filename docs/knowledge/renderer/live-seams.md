@@ -30,8 +30,9 @@ Use exact symbol matches to open the function that owns the current effect. For 
 ## 2. Live Metal Adapter (`renderer/live/metal_live_adapter.h` / `.mm`)
 
 - Lifecycle and targets use `eu4_live_metal_adopt`, `eu4_live_metal_shutdown`, `eu4_live_metal_settings_walk` and `eu4_live_metal_default_target`.
-- Locate owned buffers and textures through `eu4_live_metal_lookup_buffer` and `eu4_live_metal_lookup_sampleable_texture`.
+- Locate owned buffers and textures through `eu4_live_metal_lookup_buffer` and `eu4_live_metal_lookup_sampleable_texture`; texture teardown uses `eu4_live_metal_destroy_texture` (submits `EU4_OP_TEXTURE_DESTROY`, erases the record and clears matching bindings/fallback). Render-target textures are created through `eu4_live_metal_create_render_target_texture` (sampleable `metal_incremental_create_target`, target registry record; backend supports single-sample R32F and RGBA8 targets); `eu4_live_metal_render_target_index` resolves an engine target header to its registered backend target index for `_GfxSetRenderTarget` and later target-aware operations.
 - Follow shader records from `eu4_live_metal_reserve_shader` through `eu4_live_metal_shader_add_stage`, `eu4_live_metal_match_prepared`, `eu4_live_metal_shader_translate_link` and `eu4_live_metal_shader_link`.
+- Per-adapter retained uniform storage is exposed by `eu4_live_metal_retained_uniforms`; Sprite draw completion, projected texture binding, and the current font `_GfxDraw` continuation frontier are recorded in [`_GfxDraw.md`](../gfx/draw/_GfxDraw.md#sprite-draw-completion-2026-12-20) and [`_GfxSetTextures.md`](../gfx/textures/_GfxSetTextures.md#projected-base-level-texture-binding-completion-2026-12-20).
 - Submission and observation use `eu4_live_metal_submit_op`, `eu4_live_metal_checkpoint_readback` and `eu4_live_metal_commit_pending`.
 
 ## 3. Live Shims & Site Tables
@@ -39,7 +40,7 @@ Use exact symbol matches to open the function that owns the current effect. For 
 ### `renderer/live/eu4_metal_live.mm`
 
 - Look up the original symbol in `kSites` for the installed replacement, or in `EU4_GUARD_SITES` for a guarded boundary. Inspect `stop_ex` and `write_report_locked` for recorded refusal and report behavior.
-- Follow `wrapper_init` and `require_active_master` for ownership, `decode_attribute_layout` for link inputs, and `wrapper_initialize_texture` for image descriptors.
+- Follow `wrapper_init` and `require_active_master` for ownership, `decode_attribute_layout` for link inputs, and `eu4_metal_live_initialize_texture` for image descriptors.
 - To replace a guard, update its existing site and verify actual dispatch:
   1. Export `extern "C" __attribute__((visibility("default"))) <ret> eu4_metal_live_<name>(...)`.
   2. Remove its `X(guard_..., ...)` line from `EU4_GUARD_SITES(X)`.
@@ -47,14 +48,14 @@ Use exact symbol matches to open the function that owns the current effect. For 
   4. Update the expected guard/replacement counts in `validation/live_host.mm` (`site_table_guards_and_hardening`) and rebuild both architectures.
 
 ### `renderer/live/eu4_gl_live.cpp`
-- Export `extern "C" __attribute__((visibility("default"))) <ret> eu4_gl_live_<name>(...)` using `eu4_live_range_readable` and engine helpers under `renderer/engine/` (includes `eu4_gl_live_initialize_texture` at `0x15ec43b`, site `initialize_texture`).
+- Export `extern "C" __attribute__((visibility("default"))) <ret> eu4_gl_live_<name>(...)` using `eu4_live_range_readable` and engine helpers under `renderer/engine/` (22 registered `site` entries covering init/state/buffer/shader/texture/render-target/clear/draw/present, including `set_index_buffer`, `update_texture`, `update_index_buffer`, `destroy_shader`, `set_rasterizer_state`, `clear`, `create_render_target_texture`, `set_render_target`).
 - Add one `{ "<site>", kRva, "_Gfx...", len, kPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_live_<name>) }` row to `registrations[]` in `eu4_gl_live_install`.
 - Invoke via `eu4_trace` with `mode: "gl-live"`, `site: "<site>"`, `replacement: "eu4_gl_live_<name>"`.
 
 ## 4. Live Differential Contract (`validation/function_compare.py`)
 
-- Add `native_<name>(observation, request)` calling `_admitted_invocation(observation)` and `_native_region(observation, phase, name, size)` (10 registered `LIVE_CONTRACTS` entries, including `compare_initialize_texture` at `0x15ec43b`).
+- Add `native_<name>(observation, request)` calling `_admitted_invocation(observation)` and `_native_region(observation, phase, name, size)` (23 registered `LIVE_CONTRACTS` entries).
 - Add `compare_<name>(reference, candidate)` calling `_normalized_live_pair(reference, candidate, FUNC, ENTRY, native_<name>)`.
-- Register `ENTRY: compare_<name>` in `LIVE_CONTRACTS`.
+- Register `ENTRY: compare_<name>` in `LIVE_CONTRACTS`. Keep GL↔GL byte-exact; whenever cross-Metal comparison normalizes backend-local resource IDs or known struct padding, report the exact excluded byte offsets in `_disposition(..., excluded)` rather than `()`.
 - `_normalized_live_pair` automatically supports explicit `reference_invocation` / `candidate_invocation` pairing (for post-init calls shifted because M replaces `_GfxInit`) while still enforcing identical `caller_rva`, `executable_sha256`, identity, and provenance.
 - Add positive and negative contract tests (exact, divergent, incomparable/unsupported, malformed) in `tests/test_trace.py`.

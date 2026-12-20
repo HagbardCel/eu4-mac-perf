@@ -138,3 +138,34 @@ excluded offsets, and zero `input_differences` (`master+0xa8 = 4`,
 - `static-verified`: 81 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First call in the body is `InternalSetTextureAndSamplerState` at instruction `0x00000000015ecc6d`. Non-logging calls, in first-seen order: `InternalSetTextureAndSamplerState`.
 - `inferred`: Walks the pointer array. Bit 0 of the flags binds each texture on a base unit. Bit 1 binds the same textures on units starting at +0xf. A null texture is replaced with the fallback at master+0x98. The bind itself is InternalSetTextureAndSamplerState, which is outside this cut. The dword at master+0xa8 is passed through as a comparison against 1.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
+
+## Projected base-level texture binding completion (2026-12-20)
+
+- After completing the direct Sprite `_GfxDraw` inv 4 at caller `0x14f6c1b`,
+  M capture `evidence:dsh-metal-dpjq6exp/metal-live` (artifact SHA-256
+  `19fda366...`) stopped at `_GfxSetTextures` (`0x15ecbf2`, caller
+  `0xedfcc5` in `ShowBasicLoadText`) with
+  `expected_unsupported_engine_boundary` / "a projected texture is not
+  sampleable".
+- O/G/M inv 1 for this caller are `exact`
+  (`.build/r10-set-tex-{og1,om1,gm1}`): O `dsh-trace-02hys_i9`
+  (caller `0xedfcc5`, count 1, flags 1, base unit 0), G `dsh-trace-8dsdwwpi`
+  (artifact SHA-256 `c70eb931...`), M `dsh-trace-hgtmhn40` (artifact SHA-256
+  `82565eb6...`). The texture is a registered mipmapped texture whose chain
+  was projected to its base level (`eu4_live_metal_texture_is_projected` true);
+  it remains sampleable as that base-level resource. M's
+  `eu4_live_metal_lookup_sampleable_texture` now returns its index instead of
+  refusal, and `validation/live_host.mm` asserts base-level sampleability while
+  preserving the projected flag.
+- M capture `evidence:dsh-metal-yame726e/metal-live` advanced to 19 operations
+  and stopped at `_GfxDraw` (`0x15ea789`, caller `0x1472daf`, font
+  `RenderToScreen`) with `expected_unsupported_engine_boundary` /
+  "anisotropic sampling requires linear Metal filters".
+- The font draw's paired `_GfxSetTextures` (O `dsh-trace-bf_otwg4` ↔ G
+  `dsh-trace-mezhv79c`, inv 8) is `exact` (`.build/font-set-tex-og-inv8`). M
+  now carries `texture_mip_levels` from the
+  engine texture into the live binding so the draw seam can distinguish a
+  single-level font texture from multi-level textures. The font draw then
+  passed in M capture `evidence:dsh-metal-0_kru5zl/metal-live` (104 ops), and
+  later captures `dsh-metal-zbew1rt4` (710 ops) and `dsh-metal-kojger9w`
+  (744 ops) continued beyond the font path to `_GfxDestroyShader`.
