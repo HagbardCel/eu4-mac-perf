@@ -1306,11 +1306,15 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     seen["env"] = options["env"]
                     raise OSError("launch refused")
 
-                with self.patched(fixture, popen=refused):
+                with (mock.patch.dict(os.environ, {"SDL_AUDIODRIVER": "coreaudio"}),
+                      self.patched(fixture, popen=refused)):
                     result = capture._acquire(fixture.request_dir, fixture.operator)
                     raw = Path(result["acquisition"])
                     cold = capture.verify(raw, current=True)
                 environment = seen["env"]
+                self.assertEqual(environment["SDL_AUDIODRIVER"], "dummy")
+                receipt = json.loads((raw / "launch-receipt.json").read_text())
+                self.assertEqual(receipt["audio_driver"], "dummy")
                 insert = environment["DYLD_INSERT_LIBRARIES"].split(":")
                 if gl_live:
                     snapshot = raw.parent / "artifacts/libeu4-gl-live.dylib"

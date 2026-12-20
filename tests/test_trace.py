@@ -558,6 +558,7 @@ class TraceRequestTests(unittest.TestCase):
             if Path(command[0]).name == "ps":
                 return real_run(command, **options)
             spec = json.loads(Path(options["env"]["EU4_TRACE_SPEC"]).read_text())
+            self.assertEqual(spec["environment"]["SDL_AUDIODRIVER"], "dummy")
             target_pid = pid if pid is not None else (child.pid if child else None)
             pid_path = Path(spec["out"]).with_name("game.pid")
             if outcome == "cancelled":
@@ -582,8 +583,9 @@ class TraceRequestTests(unittest.TestCase):
         def run(outcome, *, child=None, pid=None):
             spawn = self._launch(outcome, root, child=child, pid=pid)
             output = root / ("out-" + outcome + ("-child" if child else ""))
-            with mock.patch.object(trace.original_process.process, "run",
-                                   side_effect=spawn):
+            with (mock.patch.dict(os.environ, {"SDL_AUDIODRIVER": "coreaudio"}),
+                  mock.patch.object(trace.original_process.process, "run",
+                                    side_effect=spawn)):
                 return trace.original_process.run(
                     Path("script"), request, exe=exe, timeout=2, out=output)
         document = run("captured", pid=dead)

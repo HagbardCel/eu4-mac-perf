@@ -99,6 +99,7 @@ def prepare(*, exe: Path, placement: Path, isolate: Path, window_pos: str,
             raise LaunchError("the window probe is absent")
     environment = {
         "DYLD_INSERT_LIBRARIES": f"{placement.resolve()}:{isolate.resolve()}",
+        "SDL_AUDIODRIVER": "dummy",
         "SDL_VIDEO_WINDOW_POS": window_pos,
         "EU4_DISPLAY_MODE": "background",
         "EU4_DISPLAY_NAME": display_name,
@@ -598,7 +599,8 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
         env["DYLD_INSERT_LIBRARIES"] += ":" + ":".join(str(path) for path in libraries)
         env[env_var[0]] = env_var[1]
         receipt = dict(prepared, display=display, window_probes=[], isolated=False,
-                       loaded=False, stopping_reason="not_started", **receipt_extra)
+                       loaded=False, stopping_reason="not_started",
+                       audio_driver=env.get("SDL_AUDIODRIVER"), **receipt_extra)
         complete = lambda placed: complete_fn(receipt, placed)
         stopping = False
 

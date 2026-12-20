@@ -241,6 +241,10 @@ rebuilt during the session; `--live-candidate-metal` must not be combined with
 `--live-capture-mode metal-live`. A launch without live bindings is offline-only
 and conveys no live authority; incomplete live bindings are refused explicitly.
 
+Direct captures and function traces set `SDL_AUDIODRIVER=dummy` in the
+EU4 process environment. This uses the audio backend bundled with the pinned
+game and leaves persistent audio preferences alone.
+
 These are technical session-provisioning requirements, not individual experiment
 approvals. Routine live executions and candidate iterations are authorized within
 the session envelope ([AGENTS.md](../AGENTS.md#12-agent-integration-and-autonomy)).

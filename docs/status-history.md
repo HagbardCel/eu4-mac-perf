@@ -2424,3 +2424,50 @@ and source-closure rules are in [docs/evidence.md](evidence.md). Scientific
 findings and established uncertainty are in `docs/knowledge/`; the
 function-oriented and renderer-oriented entry points are listed in
 [docs/knowledge/README.md](knowledge/README.md).
+## December 20 autonomous candidate review
+
+Session `session-34c359ab-c975-42ae-a8de-46cf72eba967` ran from
+`5e9d24c9` and settled `67099bc9` and `5fbfe5bc`. Both checkpoints are
+preserved on `review/phase7-180c`. They add 2,603 and remove 103 maintained
+migration lines across engine (+18/−7), live (+667/−78), Metal (+1,774/−3),
+workload (+2/−2), build (+17/−0), host controls (+109/−11), and tests
+(+16/−2). The experimental branch has 35 dispatch-table replacements and
+one intercepted callsite. The integrated branch has 28 replacements, one
+intercepted callsite and nine dedicated three-way comparison contracts.
+
+The successful launch of `dsh-metal-_jiil34p` reached 474 operations with
+zero GL traps and zero prohibited GL calls. The earlier capture
+`dsh-metal-64orbxsz` retained ten presentation events. The first
+presentation from each of the 17 captures matches the original GL engine
+frame byte-for-byte after row orientation, across 1,930,176 pixels. The
+other presentations have no retained comparable images. All 17 artifact
+admission records report a dirty worktree and an unverified build association.
+
+The last capture, `dsh-metal-5ubkl361`, stopped after 51 good placement
+samples and then a zero-window sample while termination was unconfirmed.
+The owner terminated and reaped EU4, and the settings digest was restored.
+The observation is consistent with a shutdown race. Its cause is still open.
+
+The session made 704 tool calls, including 454 reads, searches, research
+lookups or evidence inspections. Three renderer files accounted for 111
+reads and roughly 701,000 returned characters. Five compactions and a
+552-call second round accompanied 17 Metal captures and zero new original
+or reconstructed GL traces or live comparisons. Begin from the retained
+shader-link O/G comparison and close its M comparison before adopting the
+shader and resource changes. The active dossiers hold the comparison
+inputs. Integration also needs review of `renderer/metal/backend.h` against
+the validator's trusted ABI and clean-build rendering evidence. An offline
+build from the archived `5fbfe5bc` tree passed the live-host and draw unit
+controls on both architectures. Both live hosts reported zero failures
+(771 arm64 and 775 x86_64 checks). The compiler reported an unused
+`spirv_bytes` function in the experimental translator. The approved
+`5e9d24c9` validator's source admission check refused the changed
+`renderer/metal/backend.h` as a trusted ABI change.
+
+The silent-launch smoke trace `dsh-trace-1jrobynn` reached the pinned
+binary's `_DUMMYAUDIO_OpenDevice` entry with `SDL_AUDIODRIVER=dummy`.
+The geometry guard refused the 1718×1111 startup window inside `EU4 Test`
+before the trace could observe the device open returning. Focus stayed with
+the foreground application and the original settings digest was restored.
+The receipt establishes driver selection at entry. Completed initialization
+still needs an admitted launch.

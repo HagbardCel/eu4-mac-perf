@@ -265,3 +265,30 @@ installed outside the repository at `~/.local/share/eu4-shader-deps`
 operator/validator/evidence/home paths) and `CMakeLists.txt` prepends it to
 `CMAKE_PREFIX_PATH` on both architectures, unblocking dynamic live GLSL→MSL
 translation in `_GfxLinkShader`.
+
+### Dynamic translation candidate review (2026-12-20)
+
+The retained O/G pair `dsh-trace-fw2al3q_` and `dsh-trace-8g8d1xro` still
+compares exact for invocation 8 at RVA `0x15eb884`, caller `0x1511f76`,
+using `validation.function_compare.compare_retained`. It observes program 22,
+stage identities 23/24 and two attributes. Its trace selectors are `rdi`,
+`rsi`, `rax` and `shader=rsi:0:120`.
+
+Checkpoint `67099bc9` adds a dynamic translation path after a prepared
+association miss. The dirty capture `dsh-metal-pg75uqfe` reports
+`translated_program_admitted` for the reached stage pair and then hits the
+eight-record shader limit in `_GfxCreateShader`. This is execution evidence.
+Before integrating the link capability, trace the clean review build at
+`eu4_metal_live_link_shader` with the same selectors and identify the
+corresponding invocation by caller and stage identity. Use explicit
+invocation pairing if initialization shifts the index. Compare both
+G/M and O/M for return, metadata preservation and active locations, then
+verify stage interfaces and the corresponding draw. Exercise the dynamic
+path without prepared associations for the claimed production scope.
+
+The later checkpoint `5fbfe5bc` grows the shader-record table and clears
+stage storage at destruction. Review Metal program and pipeline lifetime
+independently of header-slot reuse. In that checkpoint the live translation
+call passes a zero-filled orientation mask. Establish target-backed sampling
+orientation and same-unit sampler use across stages before extending the
+claim. See the [candidate review](../../../status-history.md#december-20-autonomous-candidate-review).
