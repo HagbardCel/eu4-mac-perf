@@ -212,19 +212,21 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
             for fragment in fragments:
                 self.assertIn(fragment, str(caught.exception))
 
-        with mock.patch.dict(LAUNCHER.ENV, {"OPENCODE_GO_API_KEY": "sentinel-secret"}):
-            live = run_cli(live_argv("--minutes", "30"))
+        with mock.patch.dict(LAUNCHER.ENV, {"OPENCODE_GO_API_KEY": "sentinel-secret"}), \
+                mock.patch.object(LAUNCHER.time, "time", return_value=1000.0):
+            live = run_cli(live_argv("--minutes", "35791"))
             live_output = last["stdout"]
-            offline = run_cli(offline_argv + ["--minutes", "45"])
+            offline = run_cli(offline_argv)
             offline_output = last["stdout"]
         self.assertEqual(live["live"]["capture"]["mode"], "gl")
         self.assertEqual(last["argv"], [str(paths["dsh"]), "--profile", "eu4", "--port", "0"])
         self.assertEqual([last["env"][k] for k in ("DSH_HOME", "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS")],
                          [str(paths["home"]), str(paths["evidence"]), str(corpus)])
         for bindings, minutes, mode, output in (
-                (live, 30, "live-enabled", live_output),
-                (offline, 45, "offline-only", offline_output)):
+                (live, 35791, "live-enabled", live_output),
+                (offline, 120, "offline-only", offline_output)):
             deadline = bindings["native"]["deadline"]
+            self.assertEqual(float(deadline), 1000 + minutes * 60)
             utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(deadline)))
             command = LAUNCHER.GOAL.format(utc=utc)
             self.assertIn(f"(deadline {utc})", command)
@@ -260,9 +262,11 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
             self.assertNotIn("sentinel-secret", json.dumps(record))
         self.assertEqual(run_cli(live_argv("--live-capture-mode", "metal-live"))["live"]["capture"]["mode"],
                          "metal-live")
-        for absent in [*((flag,) for flag in live_bindings), ("--live-capture-lib",)]:
-            with self.subTest(missing=absent):
-                refused(live_argv(omit=absent), "live bindings require", *absent)
+        for minutes in ("0", "35792"):
+            refused(live_argv("--minutes", minutes), "--minutes")
+        for flag in live_bindings:
+            with self.subTest(missing=flag):
+                refused(live_argv(omit=(flag,)), "live bindings require", flag)
         for timeout in ("14", "121"):
             with self.subTest(timeout=timeout):
                 refused(live_argv("--live-timeout", timeout), "--live-timeout")
@@ -376,6 +380,17 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
             LAUNCHER.git(candidate, "tag", "-d", "unrelated")
 
             brief = candidate / "AGENTS.migration.md"
+            (candidate / "science.py").write_text("progress = 1\n")
+            commit(candidate, "unfinished work", "science.py")
+            settled = LAUNCHER.admit(paths, args)["head"]
+            (repo / brief.name).write_text("# Updated instructions\n")
+            with self.assertRaisesRegex(SystemExit, "differs from integration checkout"):
+                LAUNCHER.admit(paths, args)
+            shutil.copyfile(repo / brief.name, brief)
+            commit(candidate, "refresh brief", brief.name)
+            self.assertEqual(LAUNCHER.admit(paths, args)["anchor"], revision)
+            self.assertEqual(LAUNCHER.git(candidate, "rev-parse", "HEAD^").strip(), settled)
+            self.assertEqual(LAUNCHER.git(candidate, "diff", "--name-only", settled).strip(), brief.name)
             for label, mutate, message in (
                 ("missing", lambda: brief.unlink(), "readable regular non-symlink file"),
                 ("symlink", lambda: (brief.unlink(), brief.symlink_to("AGENTS.md")), "readable regular non-symlink file"),
@@ -415,16 +430,11 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                     brief.symlink_to("AGENTS.md"),
                     commit(candidate, "link", ".gitignore", "AGENTS.migration.md"),
                 )),
-                ("committed-drift", lambda: (
-                    brief.unlink(),
-                    brief.write_text("# Old candidate brief\n", encoding="utf-8"),
-                    commit(candidate, "drift", "AGENTS.migration.md"),
-                )),
             ):
                 with self.subTest(case=label):
                     setup()
                     with self.assertRaisesRegex(
-                            SystemExit, "tracked as a regular file|readable regular non-symlink file|differs from integration checkout"):
+                            SystemExit, "tracked as a regular file|readable regular non-symlink file"):
                         LAUNCHER.admit(paths, args)
 
         dsh_bin = shutil.which("dsh")

@@ -89,6 +89,7 @@ PRESET_TOOL_FS_BLOCK = (
     f"          readLimit: {TOOL_FS_READ_LIMIT}\n"
     f"          readMaxBytes: {TOOL_FS_READ_MAX_BYTES}\n")
 MAX_INLINE_TOKENS = 3000
+MAX_MINUTES = (2**31 - 1) // 60_000  # session.js uses one Node setTimeout in milliseconds.
 SOURCE_POLICY = ("harness-development source budget applies cumulatively to harness work "
                  "from the agreed role-separation baseline; autonomous migration source "
                  "growth is informational")
@@ -444,7 +445,7 @@ def verify_migration_instructions(candidate: Path) -> None:
     if raw != integration:
         raise SystemExit(
             f"run: candidate {MIGRATION_INSTRUCTIONS} differs from integration checkout; "
-            "rebase or sync the candidate branch before launching")
+            "reconcile the brief on the existing branch as described in dsh/README.md")
 
 
 def admit(paths: dict, args) -> dict:
@@ -638,7 +639,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workspace", required=True, help="linked candidate worktree")
     parser.add_argument("--validator", required=True, help="separate trusted validator checkout")
     parser.add_argument("--validator-commit", required=True, help="approved full validator SHA")
-    parser.add_argument("--minutes", type=int, default=120, help="1..120, default 120")
+    parser.add_argument("--minutes", type=int, default=120,
+                        help=f"1..{MAX_MINUTES}, default 120 (shorter for diagnostics)")
     parser.add_argument("--port", type=int, default=0, help="web port; 0 selects dynamically")
     parser.add_argument("--live-exe", help="operator-authorized original executable")
     parser.add_argument("--live-placement-lib", help="approved placement library")
@@ -653,8 +655,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--live-candidate-gl", type=Path,
                         help="candidate-relative authorized reconstructed-GL output")
     args = parser.parse_args(argv)
-    if not 1 <= args.minutes <= 120 or not 0 <= args.port <= 65535:
-        raise SystemExit("run: --minutes must be 1..120 and --port 0..65535")
+    if not 1 <= args.minutes <= MAX_MINUTES or not 0 <= args.port <= 65535:
+        raise SystemExit(f"run: --minutes must be 1..{MAX_MINUTES} and --port 0..65535")
     paths = resolve(args)
     trusted = validate(paths)
     paths["dsh"] = trusted["dsh"]

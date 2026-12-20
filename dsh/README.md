@@ -35,11 +35,17 @@ normally carries the same references as the normal DSH home; export
 
 ## Launch one bounded session
 
-Seed a candidate from the committed revision selected for the session. Use a
-new directory outside the operator and validator checkouts.
+**Resume the same workspace** from the preceding launch record. Follow
+[Between windows](#between-windows) before relaunching. Normal migration uses
+the [live invocation](#canonical-live-enabled-session). Keep the same dedicated
+home, evidence root and validator binding unless separately changed.
+
+Only bootstrap when no persistent candidate exists. Select the most advanced
+scientifically useful implementation, including its dossiers and evidence
+references. Seed once outside the operator and validator checkouts.
 
 ```sh
-python3.14 dsh/run.py seed <new-session-directory> --revision <full-commit-sha>
+python3.14 dsh/run.py seed <persistent-candidate-directory> --revision <full-commit-sha>
 ```
 
 The command creates `candidate.git` and its linked `workspace` (configured with
@@ -47,9 +53,8 @@ Git sparse-checkout excluding harness-development documentation `AGENTS.md`,
 `docs/budget.md`, `docs/assessment/` and `docs/plans/` while preserving their
 untouched blobs in checkpoint trees). The latter
 is the `--workspace` argument. The shallow Git store starts at the selected
-SHA and retains subsequent DSH checkpoints. To recover completed work after
-settlement, fetch the candidate branch by local file URL into a new operator
-review branch using `git fetch file://<absolute-path>/candidate.git
+SHA and retains subsequent DSH checkpoints. For a separately requested
+review after settlement, fetch into a new operator branch using `git fetch file://<absolute-path>/candidate.git
 refs/heads/candidate:refs/heads/<review-branch>`.
 
 ```sh
@@ -61,7 +66,11 @@ python3.14 dsh/run.py \
     --port 0
 ```
 
-`--minutes` is 1..120 and defaults to 120. `--port 0` selects an available port.
+Normal migration uses **120 minutes by default or longer**. Shorter windows
+are for harness diagnostics. The accepted range is 1..35,791 whole minutes,
+bounded by the signed 32-bit millisecond delay in the native Node timer.
+Each launch fixes a new deadline. The live acquisition timeout remains
+15–120 seconds. `--port 0` selects an available port.
 
 The launcher refuses to start unless:
 
@@ -217,7 +226,7 @@ python3.14 dsh/run.py \
     --workspace <linked-candidate-worktree> \
     --validator <clean-trusted-validator-checkout> \
     --validator-commit <approved-full-sha> \
-    --minutes 60 \
+    --minutes 120 \
     --live-exe "<pinned-eu4-executable>" \
     --live-placement-lib <approved-placement.dylib> \
     --live-isolate-lib <approved-isolation.dylib> \
@@ -262,6 +271,51 @@ resolve any remaining worker or restoration uncertainty before another
 authorized launch. Never release locks early, renew a window through reconnect
 or resume, automate the browser or add a supervisor.
 
+## Between windows
+
+1. Confirm [settlement](#deadline-cancellation-checkpoints), worker exit and
+   restoration. Stop the previous server. Match the launch record's `settled`
+   SHA to clean `HEAD` on `candidate`. Resolve uncertainty or pending edits
+   through recovery before proceeding. Keep the same shallow store and
+   workspace path, even after an operational interruption.
+2. If trusted tooling changed, use the updated integration checkout for the
+   launcher, plugin and privileged tools. Candidate-side diagnostics run from
+   the workspace. Apply only needed reviewed changes there as ordinary linear
+   maintenance commits **outside DSH**, after settlement. For overlapping edits,
+   reconcile the relevant hunks against the retained implementation. Avoid
+   fetching integration history, rebasing, merging or replacing the tree.
+   Rebuild affected outputs and reacquire affected observations before credit.
+   Verify the previous settled SHA is still an ancestor and inspect the diff.
+   Admission checks the full isolated chain again.
+3. Launch on the settled head (or its reconciled descendant) with a newly
+   authorized window. A fresh DSH session is required because the owner guard
+   rejects prior user messages. Native history remains available for inspection.
+   The new goal resumes the implementation through Git, the short status and
+   the active dossier. Keep unfinished experiments, their limits and the next
+   unanswered comparison visible there.
+
+For a changed brief, the operator can run the following from the trusted
+checkout with `workspace` set to the existing linked worktree. Check that both
+files are regular, tracked and free of local changes first. Inspect the diff,
+then commit only the reviewed brief if it changed.
+
+```sh
+cp AGENTS.migration.md "$workspace/AGENTS.migration.md"
+git -C "$workspace" diff -- AGENTS.migration.md
+git -C "$workspace" commit -m "Refresh trusted migration instructions" -- AGENTS.migration.md
+```
+
+The launcher still refuses drift. DSH cannot checkpoint instruction edits.
+No checkpoint or expiry requires a PR, review, independent qualification or
+integration. Keep O/G, G/M and O/M checks with the work. Qualify meaningful
+milestones independently and integrate coherent changes by separate decision.
+
+To demonstrate continuity, compare two consecutive normal launch records and
+native histories. Show the first window's live advance and settled commit,
+the second window's starting SHA, reuse and further work on that chain, and
+the common objective. Account for any intervening maintenance diff. Identify
+receipts and limitations separately for execution and correctness.
+
 ## Native continuation
 
 The permanent migration task is not complete merely because one scientific
@@ -275,8 +329,8 @@ stale, wrong-workspace and second-owner rejection, and automatic admission after
 a settled checkpoint; they do not replace the browser-driven demonstration.
 Only envelope exhaustion, operator cancellation, a genuine mission-wide blocker
 or actual mission completion ends work normally. Operational interruptions are
-reported separately. Sustained uninterrupted continuation across many
-capabilities has not yet been demonstrated and is not claimed.
+reported separately. The [two-window demonstration](../docs/status-history.md#persistent-candidate-continuation)
+records the handoff, scoped observations and remaining discrepancies.
 
 ## Scientific tools
 

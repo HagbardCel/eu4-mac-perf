@@ -2,6 +2,13 @@
 
 ## Migration orientation
 
+- **Continuation.** Resume the persistent candidate at its own HEAD. Check its
+  latest dossier and unresolved comparisons before using the integrated
+  baseline below. See [Between windows](../dsh/README.md#between-windows).
+- **Isolated candidate** `eu4-mac-perf-link8-next/workspace` settled at
+  `03085a7d` after [two 120-minute windows](status-history.md#persistent-candidate-continuation).
+  Experimental Metal reached offscreen clear. Texture identity comparison
+  remains open. These checkpoints are unmerged and unqualified.
 - **Integrated renderer on `redevelopment` (`a86fc4ab`, independently qualified).**
   Exclusive Metal runs from `_GfxInit` through texture upload, 7 prepared shaders
   plus **live dynamic GLSL 1.20 → MSL translation** (`glslang` + `SPIRV-Cross` at
@@ -33,13 +40,10 @@
   - [Presentation](knowledge/gfx/init/_GfxPresent.md) (inv 1 O/G/M `exact`; drawable blit + first-present readback `checkpoint-present.bgra` pixel-exact vs original GL `dsh-capture-jl8vap8q`).
   - [Shader linking](knowledge/gfx/shaders/_GfxLinkShader.md) (inv 1 O/G/M `exact`; inv 8 runtime dynamic translation O/G/M `exact` confirmed on clean `dsh-trace-3eda13sr` (`a86fc4ab`, `worktree_dirty: false`); consuming draw not yet reached live; zero-filled `flip_v` mask remains open).
   - [Texture initialization](knowledge/gfx/textures/_GfxInitializeTexture.md) (inv 1 format-11 O/G `exact` confirmed on clean `dsh-trace-pypix4rf`↔`dsh-trace-s1a3zbuw`; O inv 124 `dsh-trace-itxzgdip` confirmed `184×184 fmt=11` matching M inv 123, establishing `+1` init shift so format-5 BC3 `2460×308` is at **O/G inv 125 ↔ M inv 124**).
-- **Next comparison.** Start at [`_GfxInitializeTexture` format 5](knowledge/gfx/textures/_GfxInitializeTexture.md#reached-format-5-boundary-and-og-reconstruction-2026-12-20).
-  With `--live-timeout 120` (and the fixed `SBListener` trace runner), trace
-  **invocation 125** (`w=2460 h=308 fmt=5`, BC3/DXT5) in O and G, verify O/G
-  `exact`, then implement format-5 BC3 admission in Metal (fixing
-  `wrapper_initialize_texture`'s byte-`0x1b` write at `0x18`), establish G/M and
-  O/M (explicit shifted pair `125 ↔ 124`), and advance to the translated link-8
-  program's consuming draw.
+- **Open at the integrated revision.** See [`_GfxInitializeTexture` format 5](knowledge/gfx/textures/_GfxInitializeTexture.md#reached-format-5-boundary-and-og-reconstruction-2026-12-20).
+  The proposed O/G invocation 125 ↔ M 124 pairing needs entry confirmation
+  (`2460×308 fmt=5`), O/G evaluation before M work and scoped G/M and O/M
+  comparisons. The translated program's consuming draw remains unobserved.
 - **Preserved candidates.**
   - `review/phase7-link8-next` (`257427b9`): integrated onto `redevelopment`.
   - `review/phase7-180c` (`5fbfe5bc`): 35 Metal replacements (7 experimental

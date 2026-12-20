@@ -10,7 +10,7 @@ Enable fully autonomous migration of authentic EU4 to a faithful, efficient nati
 
 ### Starting and resuming
 
-Check the designated worktree, branch, revision and pending changes. Use [status](docs/status.md#migration-orientation) and the relevant dossier to distinguish integrated results from experiments.
+Check the designated worktree, branch, revision and pending changes. Keep one persistent isolated migration candidate across sessions. Resume its last confirmed checkpoint, including unfinished work. Reconcile trusted updates [between windows](dsh/README.md#between-windows) without reseeding from `redevelopment`. Use [status](docs/status.md#migration-orientation) and the relevant dossier to distinguish integrated results from experiments.
 
 ### Authority hierarchy
 
@@ -130,7 +130,7 @@ Apply the [verification matrix](docs/assessment/component-audit-and-consolidatio
 
 ## 12. Agent integration and autonomy
 
-Keep [one native DSH goal](docs/architecture.md#native-agent-integration) per session with retained history, an absolute deadline and native checkpoints. Share Python implementations between CLI and tools. No parallel runtime or controller.
+Budget at least 120 minutes for normal migration. Short windows serve diagnostics. Checkpoints and expiry trigger no review, PR, qualification or integration. Keep [one native DSH goal](docs/architecture.md#native-agent-integration) per session with retained history, an absolute deadline and native checkpoints. Share Python implementations between CLI and tools. No parallel runtime or controller.
 
 ### Pseudocode-first investigation
 

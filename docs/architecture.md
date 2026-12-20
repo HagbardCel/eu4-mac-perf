@@ -464,8 +464,11 @@ need and does not gate unrelated work.
 
 ## Native agent integration
 
-Phase 7 activates continuous autonomous migration as the normal development
-environment. Every authorized session pursues the same permanent objective
+One persistent isolated candidate accumulates migration work. Its linked
+worktree, linear Git history, dossiers and external evidence references survive
+session boundaries and independent harness changes. Follow the
+[between-window procedure](../dsh/README.md#between-windows) for reconciliation.
+Every authorized session pursues the same permanent objective
 defined in [AGENTS.md](../AGENTS.md#1-objective) within its bounded envelope;
 the agent determines scientific scope dynamically, and session expiry is an
 operational interruption rather than scientific completion. DSH owns model
@@ -499,7 +502,11 @@ nonblocking lock on the dedicated home and on the candidate's Git worktree
 metadata is held for the process lifetime. An absolute deadline is fixed at the
 same point and cannot be refreshed by a round, retry, reconnect or tool call.
 
-The only automatic Git mutation is the end-of-round checkpoint. Qualification
+The only automatic Git mutation is the end-of-round checkpoint. It can
+preserve experimental or partial work. Differential testing accompanies the
+reconstruction. Independent qualification addresses scientific milestones.
+Review and integration into `redevelopment` address coherent bodies of work.
+None of these follows automatically from expiry or a commit. Qualification
 consumes the last settled commit; it never creates one. Git owns checkpoints and
 recovery; the qualifier owns scientific acceptance, and an agent declaring its
 goal complete is not a qualification decision. Qualification is invoked from the

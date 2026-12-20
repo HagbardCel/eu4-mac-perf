@@ -177,8 +177,10 @@ Ghidra emulation; that is not part of routine retrieval.
 ## Native DSH session
 
 Continuous autonomous Metal migration runs through native DSH: provision once
-with `./dsh/provision.sh`, then start one bounded session over a clean linked
-worktree and an approved validator checkout. The canonical live-enabled
+with `./dsh/provision.sh`. Keep the same isolated candidate and linked worktree
+across authorized windows. Resume its clean checkpoint for 120 minutes or
+longer with the approved validator checkout. Follow the
+[handoff procedure](dsh/README.md#between-windows) when the harness changes. The canonical live-enabled
 invocation, including the pinned executable, observer and evolving candidate
 bindings, is in
 [dsh/README.md](dsh/README.md#canonical-live-enabled-session).
@@ -192,9 +194,8 @@ python3.14 dsh/run.py --workspace <linked-worktree> \
   --minutes 120 --port 0
 ```
 
-The session authorizes the permanent migration mission for its duration,
-including routine live EU4 execution and candidate iterations; the operator
-supplies a resource budget rather than individual work orders. DSH owns the model
+The operator sets the time window. The agent chooses the scientific work.
+Only live-enabled windows authorize routine live EU4 execution. DSH owns the model
 and `/goal` continuation; the plugin exposes the scientific tools and checkpoints
 changed rounds. Policy is in [AGENTS.md](AGENTS.md#12-agent-integration-and-autonomy);
 operational details, deadline and limits are in [dsh/README.md](dsh/README.md).

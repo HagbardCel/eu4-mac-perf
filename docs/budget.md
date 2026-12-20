@@ -16,6 +16,40 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Persistent migration windows (2026-12-20)
+
+The approved launcher change replaces the two-hour ceiling with the limit
+of the existing Node expiry timer. It retains the default and live bounds.
+From `9582a21e`, agent +6/−4 (+2) and tests +24/−14 (+10) give **+30/−18
+(+12) harness**, migration +0/−0. Compared with the +9 estimate, the extra
+three lines cover deterministic deadline and retained-diff checks. The real
+brief refresh test subsumes the committed-drift setup and the missing-binding
+loop covers the observer once. No new runtime or temporary overlap.
+
+Harness **58,268** (+3,878 from B0, two lines free), migration **5,709**
+(informational), total **63,977**. Direct Git diff from B0 is +10,409/−822
+(+9,587). The prior migration entries sum to +5,849/−140 over their
+respective intervals. Count subsequent isolated work against its own starting
+revision and avoid charging already integrated code again.
+
+The [two unmerged windows](status-history.md#persistent-candidate-continuation)
+added migration work only. The first changed +1,985/−85 (+1,900), the second
++1,899/−115 (+1,784). Direct diff from `cffeedc7` to `03085a7d` follows.
+
+| Candidate migration responsibility | Added | Removed | Net |
+|---|---:|---:|---:|
+| Engine and shared draw semantics | 19 | 3 | 16 |
+| Live | 1,280 | 84 | 1,196 |
+| Metal | 292 | 54 | 238 |
+| Workload | 16 | 8 | 8 |
+| Candidate comparison and host controls | 1,235 | 19 | 1,216 |
+| Tests | 1,010 | 0 | 1,010 |
+| **Total** | **3,852** | **168** | **3,684** |
+
+The isolated checkout totals **67,661** (58,268 harness and 9,393 migration).
+The validator is unchanged. Candidate comparison and negative controls
+exercise the new function contracts and do not confer independent acceptance.
+
 ### `link8-next` integration and post-mortem harness hardening (`5bc0a187`, `a86fc4ab`, 2026-12-20)
 
 Integrated the reviewed `review/phase7-link8-next` checkpoints (`4b4712ef`, `bcfc1ed4`,

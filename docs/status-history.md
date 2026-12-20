@@ -2,6 +2,57 @@
 
 Historical phase logs, corrective passes, and archived acceptance records. See [status.md](status.md#migration-orientation) for the current migration orientation.
 
+## Persistent candidate continuation
+
+On December 20, 2026 the operator continued the existing isolated
+`eu4-mac-perf-link8-next/workspace` on `candidate`. Maintenance commit
+`cffeedc7` applied the reviewed fixes through `9582a21e`, updated instructions,
+launcher and tests on top of `257427b9`. The shallow anchor stayed `4b4712ef`.
+The separate `180c` experiment remains archived. Both native goals used the
+same objective, live bindings and validator `5e9d24c9`. Each had 120 minutes.
+
+| DSH launch and session prefixes | Start | Settled checkpoints | Last experimental Metal observation |
+|---|---|---|---|
+| `26f3aa1f`, `session-fa63eb3f` | `cffeedc7` | `50e00d18`, `9cc807c9` | `dsh-metal-yame726e` stopped at font draw filtering after 19 operations |
+| `62b06a0b`, `session-0188a253` | `9cc807c9` | `03085a7d` | `dsh-metal-uewq_2cc` stopped at offscreen `_GfxClear` after 4,680 operations |
+
+Both launch records ended `expired` under the native reserve. No intervening
+change, merge or qualification occurred. The second session read the first
+session's status, dossiers, capture and draw traces before investigating
+anisotropy. It retained the texture, buffer and shader work, extended sampler
+translation and reached offscreen render-target creation and binding. The
+clear at `0x15ea552` from `0x146e986` could not resolve the 629×286 target.
+Subsequent offscreen rendering and sampling remain open.
+
+Native histories ended at `turn/end` with 722 and 819 paired tool calls.
+All 52 and 59 acquisitions respectively recorded settings restoration.
+Five malformed requests across both windows had no acquisition. A candidate
+comparator error and a width check failure preceded the revised target
+comparison. Two font draw comparisons at invocation 10 differed in vertex
+count. Invocation 8 does not resolve them.
+
+**Evidence limits.** The launch records establish the clean settlement SHAs.
+The capture receipts override the pre-settlement notes calling captures clean.
+Both final captures report dirty trees and unverified build associations
+(`50e00d18` and `9cc807c9` respectively), zero GL traps and zero prohibited
+GL calls. Their first presented images matched `dsh-capture-jl8vap8q` after GL
+row reversal across 1,930,176 pixels. Later frames and the settled builds have
+no such confirmation.
+
+The unchanged integration comparator returned `exact` for all three pairs
+at shader link 101 (`dsh-trace-canw3jb_`, `dsh-trace-0b4nix1t`,
+`dsh-trace-zryn8jr8`). For texture initialization O/G 125 and M 124
+(`dsh-trace-vl91r9ud`, `dsh-trace-8ubtne7z`, `dsh-trace-g1_z1vie`) it returned
+`exact` for O/G and `divergent` for O/M and G/M. Header offset +4 holds 125
+versus 124. The candidate comparator masks that identity across backends.
+No change to exactness was approved. Preserve the discrepancy and establish
+resource correspondence before crediting those results.
+
+A fresh archive of `03085a7d` built for both architectures. Live-host controls
+passed 299 arm64 and 303 x86_64 checks, both draw units passed and the trace
+suite ran 125 tests with nine host-process skips under Seatbelt. These are
+development controls. Independent acceptance remains separate.
+
 ## Corrective harness pass after the 2026-12-18 migration session (review corrected)
 
 The reviewed autonomous session on `phase7/continuous-migration-next` reached

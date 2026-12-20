@@ -1,11 +1,11 @@
 # Autonomous EU4 migration
 
-Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer while preserving compatible original behavior and minimizing complexity. Pursue this goal continuously within the bounded DSH session in the designated candidate.
+Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer while preserving compatible original behavior and minimizing complexity. Resume the same isolated candidate each window, including unmerged experiments. Reuse scoped evidence and implementations. Expiry and checkpoints trigger no PR, review or qualification.
 
 ## Start with the reached execution path
 
 1. Check branch/HEAD/edits (`git status --short --branch && git log --oneline -5 --first-parent`). If HEAD leads `docs/status.md`, run `git show --stat HEAD`, trust the worktree and refresh `docs/status.md` at checkpoint. Read UTC deadline from `<goal_round>` (never `cat /goal` or dump env); run `date -u` at most once before a new trace if stale.
-2. Read [`docs/status.md`](docs/status.md#migration-orientation) (`limit: 70`) and the linked dossier section. Use [`live-seams.md`](docs/knowledge/renderer/live-seams.md) to locate a seam, then read only the enclosing function and immediate dependencies. Isolated Git holds only the anchor and checkpoints; treat unmerged findings as leads via the dossier.
+2. Read [`docs/status.md`](docs/status.md#migration-orientation) (`limit: 70`) and the linked dossier section. Use [`live-seams.md`](docs/knowledge/renderer/live-seams.md) to locate a seam, then read only the enclosing function and immediate dependencies. Other branches provide leads only.
 3. Work **one frontier capability at a time**. Close the dossier's earliest missing comparison first, then use the last admitted Metal capture to locate the next boundary. State the question a fresh capture answers before launching it.
 
 ### Tool discipline and quick reference
@@ -15,7 +15,7 @@ Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer whil
 - **Build & controls:** Fresh: `cmake -S . -B .build/arm64 -G Ninja -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release && cmake --build .build/arm64` (same `x86_64`; incremental: `cmake --build .build/arm64 && cmake --build .build/x86_64`). Run `./.build/{arm64,x86_64}/eu4-live-host` and `python3.14 -m unittest <module.Class>` (**run `tests.test_trace` after editing `validation/function_compare.py` before `eu4_live_compare`**). Rerun `x86_64` once on Rosetta/CA SIGSEGV if `arm64` passes.
 - **Metal continuation:** `eu4_capture` `{"mode":"metal-live","prepared_association":"evidence:e3b-consolidated-association"}` (`observed_boundary`: `ops_executed`, `caller_rva`, `boundary_reason`).
 - **`eu4_inspect`:** Prefix retained research entries with `evidence:` (`evidence:dsh-{trace,metal,capture}-<id>`, `evidence:e3b-consolidated-association`; never `evidence:research/...` or `evidence:original/...`). Use negative `offset` (e.g. `offset:-10`) for Metal tail events; omit `operation`/`resource`/`program` for non-workloads; omit `input` for newest-first list.
-- **`eu4_trace`:** `gl` omits `replacement`/`site`; `gl-live` takes `replacement`+`site`; `metal-live` takes `replacement`+`prepared_association`. Check dossier limits/notes before traces; use `count > 1` for sequential calls. Pre-window init uses zero-window probes. Reuse matching `gl` traces; never cite prior-branch candidate traces.
+- **`eu4_trace`:** `gl` omits `replacement`/`site`; `gl-live` takes `replacement`+`site`; `metal-live` takes `replacement`+`prepared_association`. Check dossier limits/notes before traces; use `count > 1` for sequential calls. Pre-window init uses zero-window probes. Reuse matching `gl` traces. Check source, binary and inputs across windows. Never credit other branches’ traces.
 - **`eu4_live_compare`:** `reference_invocation`+`candidate_invocation` pair shifted post-init calls with matching `caller_rva`.
 - **`eu4_research`:** `resolve` interior callsites before `decompile` (`limit: 4000`). Quote FTS5 phrases with punctuation. **Omit `out` on routine lookups**; record verified tables/offsets in the dossier before checkpointing so the next round does not re-decompile them.
 - **`eu4_translate`:** Supply an admitted retained workload from `eu4_inspect` (not a historical dir or Metal receipt).
@@ -52,7 +52,7 @@ Earlier exploratory M needs a concrete question unsuited to normal order: record
 
 ## Authority and live safety
 
-Choose experiments, selectors, artifacts, tests and consolidation within the envelope; routine O/G/M launches need no per-run approval unless restricted. Edits grant no permissions; every run needs admission. Use only the admitted live path; state question, config, observation and stop condition first; reuse evidence; bound duration/selectors; avoid repeating unchanged failures.
+Choose experiments and tests within the envelope. Routine O/G/M launches need no per-run approval unless restricted. Edits grant no permissions; every run needs admission. Use only the admitted live path; state question, config, observation and stop condition first; reuse evidence; bound duration/selectors; avoid repeating unchanged failures.
 
 Preserve lease, owned-process cleanup, display/focus isolation and settings restoration. Keep physical display primary and 1728×1117 window on qualified BetterDisplay `EU4 Test` (1920×1200, HiDPI off, 27 px margin) with focus guard enabled. Refuse/terminate if isolation fails; never activate EU4, send global input, use foreground fallback or move unrelated windows.
 
@@ -60,8 +60,8 @@ Operator approval is required for new enabling subsystems, substantial dependenc
 
 ## Checkpoint and settle
 
-- **Checkpoint on milestones:** DSH checkpoints at `turn/end`. For large capabilities (>2 source files or >300 LOC), checkpoint after verified O/G, then after verified M and its capture. Before ending the round, record the artifact IDs, caller and invocation pairing, result, and next unanswered comparison in the dossier. Update `docs/status.md` before ending the round.
-- **On a genuine host prerequisite blocker**, never emit docs-only filler rounds or blind `eu4_qualify`. Pivot to unblocked correctness work on reached execution (open `input_differences`, unverified branches, O/M pixel/state differentials, or clean-commit rechecks). Mark blocked only when no meaningful unblocked work remains.
+- DSH checkpoints changed rounds at `turn/end`, including unfinished work. Mark experiments. Checkpoint substantial O/G and M advances separately. Before round end, update `docs/status.md` and record artifact IDs, caller, invocation pairing, result and next open comparison in the dossier.
+- Work through scientific difficulties. Investigate `input_differences`, unverified branches, O/M state or clean-build checks. No filler rounds or blind qualification.
 - DSH owns continuation, history and checkpoints. Never stage, commit, pull, switch branches, merge or chase integration changes. Put instruction proposals in ordinary docs; never edit auto-loaded instructions.
 - Fix malformed requests, candidate Python errors and scientific mismatches. **Stop immediately on operational failure** (missing/crashing trusted tools, missing prerequisites, sandbox denial, failed/unsettled launch/restoration)—no shell substitutes, offline fallback or repeated blocked rounds; report tool, request, failure, state, launch record and trace path.
 - End normally only on expiry, cancellation, mission-wide blocker or completion. Reconnects never reset the deadline; DSH stops new rounds at `<10m` left (after checkpointing). With `>=10m` left, ending starts the next round—never emit empty "stopping" rounds; at `<10m`, finish and checkpoint for [native settlement](dsh/README.md#deadline-cancellation-checkpoints). Never poll or mark complete to stop.
