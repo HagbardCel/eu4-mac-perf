@@ -73,12 +73,24 @@ or implement the full chain before accepting that scope.
   `renderer/live/eu4_gl_live.cpp` and `compare_initialize_texture` in
   `validation/function_compare.py` (`LIVE_CONTRACTS[0x15ec43b]`).
 - **Invocation 1 O/G `exact`:** Authentic O (`dsh-trace-pypix4rf`) vs G
-  (`dsh-trace-swp2afmt`, caller `0x15ec663`, `w=4 h=4 fmt=11 count=1`, selectors
-  `rdi,rsi,rdx,rcx,r8` and `header=rsi:0:68`, `description=rdx:0:20`,
-  `image0=rcx:0:32`) compared **`exact`** with zero findings.
-- **Invocation 124 (format 5) & M caveats:**
-  - `dsh-trace-eig3qxaq` (O, inv 124) timed out at 50.5s under `--live-timeout 60`
-    because LLDB+Rosetta startup consumes ~45s; use `--live-timeout 120`.
+  (`dsh-trace-swp2afmt`, and clean-build confirmation `dsh-trace-s1a3zbuw` on
+  `5bc0a187`, `worktree_dirty: false`, caller `0x15ec663`, `w=4 h=4 fmt=11
+  count=1`, selectors `rdi,rsi,rdx,rcx,r8` and `header=rsi:0:68`,
+  `description=rdx:0:20`, `image0=rcx:0:32`) compared **`exact`** with zero
+  findings.
+- **Invocation correspondence (`+1` init shift) & format-5 BC3 frontier:**
+  - Authentic O trace `dsh-trace-itxzgdip` (`--live-timeout 120`, 48s,
+    `caller: 0x15ec663`) captured `_GfxInitializeTexture` O invocation 124 as
+    `w=184 h=184 fmt=11 count=1` (`header+0x04 = 124`), matching M invocation
+    123 (`inv=123 w=184 h=184 fmt=11`) in clean capture `dsh-metal-gysakbvo`.
+    Original `_GfxInit` performs one extra `_GfxInitializeTexture` call (the
+    4×4 fallback texture that `eu4_metal_live` creates natively in
+    `eu4_live_metal_init`). Therefore the format-5 BC3/DXT5 texture
+    (`w=2460 h=308 fmt=5`, payload `757680`) reached at **M invocation 124**
+    corresponds to **O/G invocation 125** (`+1` init shift).
+  - Earlier `dsh-trace-eig3qxaq` (O, inv 124) timed out at 50.5s under
+    `--live-timeout 60` because LLDB+Rosetta startup consumes ~45s; use
+    `--live-timeout 120` (and the fixed `SBDebugger`/`SBListener` trace runner).
   - Note for upcoming Metal verification: existing `wrapper_initialize_texture`
     in `renderer/live/eu4_metal_live.mm` uses `store_u32_at(header, 0x18, 0)`
     (which overwrites byte `+0x1b` instead of writing only `+0x18..+0x1a`) and

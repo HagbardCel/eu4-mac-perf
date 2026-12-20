@@ -317,8 +317,17 @@ offline dynamic-translation controls in `validation/live_host.mm`.
 - Candidate capture `dsh-metal-e8r0kt6v` preserved byte-exact first-frame
   presentation (`checkpoint-present.bgra` SHA-256 `c668b054...`) and advanced
   to `_GfxInitializeTexture` invocation 124 (`w=2460 h=308 fmt=5`, BC3/DXT5).
+- **Clean-build integrated confirmation (`a86fc4ab`, `worktree_dirty: false`):**
+  Clean trace `dsh-trace-3eda13sr` (`ec5606e7...`, `ops_executed: 2`,
+  `events: 61`, `translated_program_admitted`, `caller: 0x1511f76`, `rax: 1`)
+  reconfirmed **`exact`** G/M (`dsh-trace-8g8d1xro` ↔ `dsh-trace-3eda13sr`) and
+  O/M (`dsh-trace-fw2al3q_` ↔ `dsh-trace-3eda13sr`) with zero findings and zero
+  excluded offsets; clean capture `dsh-metal-gysakbvo` (`5bc0a187`,
+  `worktree_dirty: false`) preserved exact first-frame presentation
+  (`checkpoint-present.bgra` SHA-256 `c668b054...`, 0 / 1,930,176 mismatched
+  pixels vs `dsh-capture-jl8vap8q/acquisition/frame-0-pre.bgra`) and advanced to
+  `_GfxInitializeTexture` M invocation 124 (`w=2460 h=308 fmt=5`, BC3/DXT5).
 - **Open caveats:** The translated link-8 program's consuming draw is not yet
   verified live (blocked on format-5 texture admission), and live translation
   currently passes a zero-filled `flip_v` orientation mask (no target-backed
-  sampling orientation claim yet). Clean-commit confirmation traces for the
-  integrated revision will be recorded below once executed.
+  sampling orientation claim yet).

@@ -2510,3 +2510,33 @@ of a 60-minute envelope across 2 rounds (194 steps, 346 tool calls), settled
      inspection (which had regressed to 232 `bash` inspect/Python calls and
      1.13M chars / 26 spills in `link8-next`), and `dsh/README.md` sets the
      canonical live timeout to `--live-timeout 120` (~45s LLDB+Rosetta startup).
+  5. Clean-build confirmation of `invocation > 1` traces (`dsh-trace-sr2rzlrh`,
+     `dsh-trace-c61iz950`) exposed a pre-existing LLDB `SetAsync(True)` +
+     `SetIgnoreCount()` polling race in `tools/trace/function_trace.py` (where
+     `lldb -b`'s background `DefaultEventHandler` and `process.GetState()`
+     polling caught ignored hits mid-auto-resume and planted `ret_bp` `0xCC`
+     onto EU4's stack). Approved under `§8` (`a86fc4ab`, permanent harness
+     ceiling raised to **58,270 LOC**), `function_trace.py` now uses a private
+     `SBDebugger.Create()` + `SBListener.WaitForEvent()`, skips
+     `GetRestartedFromEvent()` auto-resumed stops, verifies `GetHitCount()`,
+     and validates executable return sections before planting `ret_bp`.
+- **Clean-commit qualification & live confirmation (`5bc0a187`, `a86fc4ab`):**
+  - Independent qualification under clean `eu4-validator-5e9d24c9` (`5e9d24c9`):
+    **PASS** 14/14 mandatory cases `exact` (`val-a86fc4ab-clean-wt/qualification.json`,
+    SHA-256 `91159fc9...`; `val-5bc0a187-clean-wt`, SHA-256 `e859ec18...`).
+  - Clean Metal capture `dsh-metal-gysakbvo` (`5bc0a187`, `worktree_dirty: false`):
+    `ops_executed: 2`, `gl_trap_count: 0`, `prohibited_gl_count: 0`, first present
+    `checkpoint-present.bgra` exact (`0 / 1,930,176` pixels vs authentic GL
+    `dsh-capture-jl8vap8q/acquisition/frame-0-pre.bgra`), boundary at
+    `_GfxInitializeTexture` M inv 124 (`2460×308 fmt=5`).
+  - Clean `_GfxLinkShader` inv 8 M trace `dsh-trace-3eda13sr` (`a86fc4ab`,
+    `worktree_dirty: false`): G/M (`dsh-trace-8g8d1xro`) and O/M
+    (`dsh-trace-fw2al3q_`) both `exact`.
+  - Clean `_GfxInitializeTexture` inv 1 G trace `dsh-trace-s1a3zbuw` (`5bc0a187`,
+    `worktree_dirty: false`): O/G (`dsh-trace-pypix4rf`) `exact`.
+  - Authentic `_GfxInitializeTexture` inv 124 O trace `dsh-trace-itxzgdip`
+    (48s with 120s timeout + `SBListener` fix): `184×184 fmt=11` matching M inv
+    123 (`+1` init shift → format-5 BC3 `2460×308` is at **O/G inv 125 ↔ M inv 124**).
+  - Finalized census at `a86fc4ab`: `H_t = 58,256` (`ΔH = +252`, 14 under
+    `58,270` ceiling, cumulative `+3,866` from B0 `54,390`, overlap 0),
+    `M_t = 5,709` (`ΔM = +2,330`), `C_t = 63,965`.

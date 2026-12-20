@@ -2,7 +2,7 @@
 
 ## Migration orientation
 
-- **Integrated renderer on `redevelopment` (work in progress; clean qualification pending commit).**
+- **Integrated renderer on `redevelopment` (`a86fc4ab`, independently qualified).**
   Exclusive Metal runs from `_GfxInit` through texture upload, 7 prepared shaders
   plus **live dynamic GLSL 1.20 → MSL translation** (`glslang` + `SPIRV-Cross` at
   `_GfxLinkShader` invocation 8, `translated_program_admitted`), `_GfxClear`
@@ -14,13 +14,14 @@
   `checkpoint-present.bgra` SHA-256 `c668b054...`), and dynamic vector growth
   for shader/created-state registries, stopping at `_GfxInitializeTexture`
   invocation 124 (`0x15ec43b`, caller `0x15ec663`, `w=2460 h=308 fmt=5` BC3/DXT5,
-  `"texture format is outside the admitted startup formats"`; candidate capture
-  `dsh-metal-e8r0kt6v`).
+  `"texture format is outside the admitted startup formats"`; clean-build capture
+  `dsh-metal-gysakbvo`, `head: 5bc0a187`, `worktree_dirty: false`).
   **First-frame O/M pixel equality preserved:** `tools.compare` between
   authentic original-GL `_GfxPresent` inv 1 (`dsh-capture-jl8vap8q/acquisition/frame-0-pre.bgra`,
   `glClear` → `glDrawArrays` `program-0` → `flushBuffer`, `samples: 4`) and
-  exclusive Metal (`checkpoint-present.bgra` SHA-256 `c668b054...`) is
-  **`exact: true` (0 / 1,930,176 mismatched pixels, `max_channel_error: 0`)**.
+  clean exclusive Metal (`dsh-metal-gysakbvo/metal-live/checkpoint-present.bgra`,
+  SHA-256 `c668b054...`) is **`exact: true` (0 / 1,930,176 mismatched pixels,
+  `max_channel_error: 0`)**.
 - **28 Metal function replacements and one intercepted callsite.**
   Ten dedicated O/G/M function comparison contracts cover scoped effects
   (`LIVE_CONTRACTS` in `validation/function_compare.py`).
@@ -30,13 +31,15 @@
   - [Loading draw submission](knowledge/gfx/draw/_GfxDraw.md) (inv 1 O/G/M `exact`; CPU/ABI + Frame-0 pixel-exact O/M).
   - [Depth-stencil state setter](knowledge/gfx/state/_GfxSetDepthStencilState.md) (inv 3↔1 O/G/M `exact`).
   - [Presentation](knowledge/gfx/init/_GfxPresent.md) (inv 1 O/G/M `exact`; drawable blit + first-present readback `checkpoint-present.bgra` pixel-exact vs original GL `dsh-capture-jl8vap8q`).
-  - [Shader linking](knowledge/gfx/shaders/_GfxLinkShader.md) (inv 1 O/G/M `exact`; inv 8 runtime dynamic translation O/G/M `exact` on `dsh-trace-58uo1to2`, consuming draw not yet reached live; zero-filled `flip_v` mask remains open).
-  - [Texture initialization](knowledge/gfx/textures/_GfxInitializeTexture.md) (inv 1 format-11 O/G `exact` on `dsh-trace-pypix4rf`↔`dsh-trace-swp2afmt`; inv 124 format-5 BC3 O/G and M pending).
+  - [Shader linking](knowledge/gfx/shaders/_GfxLinkShader.md) (inv 1 O/G/M `exact`; inv 8 runtime dynamic translation O/G/M `exact` confirmed on clean `dsh-trace-3eda13sr` (`a86fc4ab`, `worktree_dirty: false`); consuming draw not yet reached live; zero-filled `flip_v` mask remains open).
+  - [Texture initialization](knowledge/gfx/textures/_GfxInitializeTexture.md) (inv 1 format-11 O/G `exact` confirmed on clean `dsh-trace-pypix4rf`↔`dsh-trace-s1a3zbuw`; O inv 124 `dsh-trace-itxzgdip` confirmed `184×184 fmt=11` matching M inv 123, establishing `+1` init shift so format-5 BC3 `2460×308` is at **O/G inv 125 ↔ M inv 124**).
 - **Next comparison.** Start at [`_GfxInitializeTexture` format 5](knowledge/gfx/textures/_GfxInitializeTexture.md#reached-format-5-boundary-and-og-reconstruction-2026-12-20).
-  Use `--live-timeout 120` to trace invocation 124 (`w=2460 h=308 fmt=5`, BC3/DXT5)
-  in O and G, verify O/G `exact`, then implement format-5 BC3 admission in Metal
-  (fixing `wrapper_initialize_texture`'s byte-`0x1b` write at `0x18`), establish
-  G/M and O/M, and advance to the translated link-8 program's consuming draw.
+  With `--live-timeout 120` (and the fixed `SBListener` trace runner), trace
+  **invocation 125** (`w=2460 h=308 fmt=5`, BC3/DXT5) in O and G, verify O/G
+  `exact`, then implement format-5 BC3 admission in Metal (fixing
+  `wrapper_initialize_texture`'s byte-`0x1b` write at `0x18`), establish G/M and
+  O/M (explicit shifted pair `125 ↔ 124`), and advance to the translated link-8
+  program's consuming draw.
 - **Preserved candidates.**
   - `review/phase7-link8-next` (`257427b9`): integrated onto `redevelopment`.
   - `review/phase7-180c` (`5fbfe5bc`): 35 Metal replacements (7 experimental
@@ -51,10 +54,11 @@
   ([`docs/status-history.md`](status-history.md#pre-existing-native-flake),
   14/30 on unmodified `8749848a`, `arm64` clean). If `arm64` passes and `x86_64`
   exits signal 11, rerun once before assuming a regression.
-- **Independent qualification.** `5e9d24c9` passed 14/14 mandatory cases under
-  clean validator `eu4-validator-5e9d24c9`
-  (`qualification/val-5e9d24c9-clean/qualification.json`). The latest
-  candidate requires clean-build evidence and independent qualification.
+- **Independent qualification.** `a86fc4ab` (and `5bc0a187`) passed 14/14 mandatory
+  cases `exact` (`independent: true`, `focused: false`) under clean validator
+  `eu4-validator-5e9d24c9` (`5e9d24c9ea16308fc6f9881d6c977d53d88ce24b`, receipt
+  `qualification/val-a86fc4ab-clean-wt/qualification.json`, SHA-256
+  `91159fc9...`).
 
 ## Phase 7 activation (2026-12-17)
 

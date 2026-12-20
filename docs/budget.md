@@ -10,23 +10,47 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of **58,230 LOC** on 2026-12-20 (+3,840 from B0). This reconciles the prior 58,004 LOC harness with the approved `eu4_emulate` Seatbelt/Ghidra binding, `_probe_loop` shutdown-race fix, and `eu4_inspect` inspection improvements. Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
+**Harness limits.** The operator approved a permanent harness ceiling of **58,270 LOC** on 2026-12-20 (+3,880 from B0; raised from 58,016 → 58,230 for Workstream 2A/2B/2C and 58,230 → 58,270 for the `function_trace.py` `SBDebugger`/`SBListener` stop-handling fix). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
-### `link8-next` integration and post-mortem harness hardening (2026-12-20)
+### `link8-next` integration and post-mortem harness hardening (`5bc0a187`, `a86fc4ab`, 2026-12-20)
 
 Integrated the reviewed `review/phase7-link8-next` checkpoints (`4b4712ef`, `bcfc1ed4`,
 `257427b9`) covering dynamic live GLSL→MSL translation in `_GfxLinkShader`, dynamic
 shader/created-state registries, and `_GfxInitializeTexture` reconstructed GL + live
-contract (100% migration role, `ΔH = 0`), plus operator-approved Workstream 2 harness
-fixes (2A `eu4_emulate` Ghidra 12.2 / OpenJDK 25 Seatbelt & dot-free `EU4_GHIDRA_TMP`
-binding, 2B `_probe_loop` window-teardown shutdown-race fix, 2C `eu4_inspect` trace
-admission/Metal tail events/GL capture support/`evidence:` hint) under the approved
-**58,230 LOC** permanent harness ceiling (temporary overlap 0; finalized census recorded
-below after verification).
+contract (100% migration role, `ΔH = 0`), plus operator-approved harness fixes:
+Workstream 2A (`eu4_emulate` Ghidra 12.2 / OpenJDK 25 Seatbelt & dot-free
+`EU4_GHIDRA_TMP` binding, omitting `eu4_emulate` when unprovisioned), 2B
+(`_probe_loop` window-teardown shutdown-race fix), 2C (`eu4_inspect` trace
+admission/Metal tail events/GL capture support/`evidence:` hint), and the
+`tools/trace/function_trace.py` private `SBDebugger` + `SBListener.WaitForEvent()`
+fix for the `SetAsync(True)` + `SetIgnoreCount()` race discovered during clean-build
+confirmation.
+
+| Role / Responsibility | Added from `3277d30b` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Agent (`dsh/run.py`, `dsh/plugin/{index,tools}.js`) | +73 | −14 | +59 |
+| Harness — Research (`tools/research.py`, `tools/trace/function_trace.py`) | +53 | −32 | +21 |
+| Harness — Shared (`tools/evidence.py`, `tools/original_process.py`) | +123 | −54 | +69 |
+| Harness — Tests (`dsh/plugin/tests/integration.test.js`, `tests/test_{capture,launcher,trace,workload}.py`) | +137 | −34 | +103 |
+| **Total Harness (ΔH)** | **+386** | **−134** | **+252** |
+| Migration — Build (`CMakeLists.txt`) | +20 | −0 | +20 |
+| Migration — Metal (`renderer/metal/shader_translate.{h,mm}`) | +1,602 | −0 | +1,602 |
+| Migration — Live (`renderer/live/eu4_{gl,metal}_live.*`, `metal_live_adapter.*`) | +359 | −49 | +310 |
+| Migration — Qualification (`validation/{function_compare.py,live_host.mm}`) | +246 | −9 | +237 |
+| Migration — Tests (`tests/test_trace.py` `_GfxInitializeTexture` contract) | +161 | −0 | +161 |
+| **Total Migration (ΔM, informational)** | **+2,388** | **−58** | **+2,330** |
+
+The finalized Git-blob census at `a86fc4ab` is **58,256 harness LOC** (`H_t`; +252 net
+from `3277d30b`, 14 lines under the approved **58,270 LOC** ceiling; cumulative
+**+3,866** from B0 `54,390`, temporary overlap 0; +6 LOC variance on the +35 estimate
+for the `function_trace.py` fix), **5,709 migration LOC** (`M_t`, informational), and
+**63,965 total LOC** (`C_t`). Documentation updates (`AGENTS.migration.md` at 11,906
+bytes, `dsh/README.md`, `docs/status.md`, `docs/status-history.md`, `docs/budget.md`,
+and three dossiers) are outside the census.
 
 ### Silent background launches (2026-12-20)
 
