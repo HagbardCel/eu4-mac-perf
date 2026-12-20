@@ -16,6 +16,18 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Startup probe re-anchoring and multisampled diagnostic present readback (Option A, 2026-12-20)
+
+To enable direct O/M pixel comparison of EU4's first presented frame (`_GfxPresent` inv 1) without altering user `settings.txt` (`multi_sampling=4`) or weakening single-sample replay admission, extended `tools/capture/gl_interpose.mm` (shared `reanchor_empty_transaction` across `observe_activation`, `lifecycle`, and `capture_submission` strictly while `submissions == 0 && frames == 0`) and `tools/capture/gl_observation.c` (allowing diagnostic pre-swap `drawable_image` readback at `samples > 1` while keeping `replayable` single-sample-only). On 2026-12-20 the operator approved Option A (initial estimate +70/−10, net +60 LOC).
+
+| Harness responsibility | Added from `63f8df1b` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (`tools/capture/gl_interpose.mm`, `gl_observation.c`) | +41 | −9 | +32 |
+| Tests (`tests/direct_workload.mm`, `tests/test_capture.py`) | +59 | −5 | +54 |
+| **Total Harness (ΔH)** | **+100** | **−14** | **+86** |
+
+The tracked census is **57,996 harness LOC** (H_t; +86 net from `63f8df1b`, **+26 LOC** above the +60 estimate due to re-anchoring across `lifecycle()`/`capture_submission()` when `_GfxInit` switches away from SDL's splash context via CGL and the native 4× MSAA fixture in `direct_workload.mm`; cumulative **+3,606** from B0 `54,390`, temporary overlap 0), **3,379 migration LOC** (M_t, informational), and **61,375 total LOC** (C_t). Documentation updates (`docs/status.md`, `_GfxPresent.md`, `docs/budget.md`) are outside the census.
+
 ### Universal shader dependency prefix (2c), anisotropy fix and first-frame presented readback (2b) (2026-12-19)
 
 Exposed the host-provisioned universal (`arm64`+`x86_64`) static `glslang 16.7.0` + `SPIRV-Cross 1.4.370.0` prefix (`~/.local/share/eu4-shader-deps`) read-only inside Seatbelt (`EU4_SHADER_DEPS_PREFIX` in `dsh/run.py`) and `CMakeLists.txt` (Workstream 2c), fixed Metal anisotropy capability `16` at `+0x14` in `_GfxGetGraphicsSettings`, and wired first-present `checkpoint-present.bgra` readback across `metal_live_adapter.*`, `eu4_metal_live.mm`, `tools/evidence.py`, and `validation/live_host.mm` (Workstream 2b). On 2026-12-19 the operator approved both Workstreams 2b and 2c.

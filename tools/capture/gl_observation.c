@@ -266,7 +266,7 @@ static Eu4Status collect_continuity(Eu4GlObservation *observation, int phase,
         if (witness->draw_buffer != GL_BACK || backing != kCGLNoError ||
             extent[0] <= 0 || extent[1] <= 0 ||
             extent[0] > EU4_GL_MAX_EXTENT || extent[1] > EU4_GL_MAX_EXTENT ||
-            witness->samples > 1)
+            (!observation->drawable_image && witness->samples > 1))
             return unsupported(reason, reason_size,
                 "drawable_back_buffer_unobserved buffer=0x%x extent=%dx%d samples=%d cgl=%d",
                 witness->draw_buffer, extent[0], extent[1], witness->samples, backing);

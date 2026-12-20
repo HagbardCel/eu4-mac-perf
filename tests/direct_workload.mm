@@ -457,15 +457,29 @@ static GLuint compile_control_program(const char *vertex_source,
     return program;
 }
 
-static int run_drawable_capture_control() {
+static int run_drawable_capture_control(bool startup_msaa = false) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000, -10000, 4, 4)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-    const NSOpenGLPixelFormatAttribute attributes[] = {
+    const NSOpenGLPixelFormatAttribute base_attrs[] = {
         NSOpenGLPFADoubleBuffer, NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8, 0,
     };
-    NSOpenGLPixelFormat *format = [[NSOpenGLPixelFormat alloc] initWithAttributes:attributes];
+    const NSOpenGLPixelFormatAttribute msaa_attrs[] = {
+        NSOpenGLPFADoubleBuffer, NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8,
+        NSOpenGLPFAMultisample, NSOpenGLPFASampleBuffers, 1, NSOpenGLPFASamples, 4, 0,
+    };
+    NSOpenGLPixelFormat *base_fmt = [[NSOpenGLPixelFormat alloc] initWithAttributes:base_attrs];
+    NSOpenGLContext *probe = startup_msaa
+        ? [[NSOpenGLContext alloc] initWithFormat:base_fmt shareContext:nil] : nil;
+    if (probe) {
+        GLint max_tex = 0;
+        [probe makeCurrentContext];
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+        [NSOpenGLContext clearCurrentContext];
+    }
+    NSOpenGLPixelFormat *format = startup_msaa
+        ? [[NSOpenGLPixelFormat alloc] initWithAttributes:msaa_attrs] : base_fmt;
     NSOpenGLContext *drawable = [[NSOpenGLContext alloc] initWithFormat:format shareContext:nil];
     if (!drawable) return 4;
     [window orderBack:nil];
@@ -475,6 +489,20 @@ static int run_drawable_capture_control() {
     GLint extent[] = {4, 4};
     if (CGLSetParameter(drawable.CGLContextObj, kCGLCPSurfaceBackingSize, extent) ||
         CGLEnable(drawable.CGLContextObj, kCGLCESurfaceBackingSize)) return 4;
+    if (startup_msaa) {
+        glViewport(0, 0, 4, 4);
+        glClearColor(0, 1, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        [drawable flushBuffer];
+        if (probe) {
+            [probe makeCurrentContext];
+            [probe flushBuffer];
+            [NSOpenGLContext clearCurrentContext];
+        }
+        [drawable clearDrawable];
+        [window orderOut:nil];
+        return 0;
+    }
 
     GLuint texture = 0, target = 0, vertex = 0;
     glGenTextures(1, &texture);
@@ -1972,7 +2000,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
-        bool capture = false, depth = false, rgb_texture = false, drawable = false;
+        bool capture = false, depth = false, rgb_texture = false, drawable = false, startup_msaa = false;
         CaptureControl control = CaptureControl::Single;
         bool incremental = false, engine_draw_unit = false;
         bool cube_observation = false, preexisting_error = false;
@@ -1986,6 +2014,7 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--unpack"]) control = CaptureControl::Unpack;
             else if ([flag isEqualToString:@"--metadata"]) control = CaptureControl::Metadata;
             else if ([flag isEqualToString:@"--drawable"]) drawable = true;
+            else if ([flag isEqualToString:@"--startup-msaa"]) startup_msaa = true;
             else if ([flag isEqualToString:@"--depth"]) depth = true;
             else if ([flag isEqualToString:@"--rgb-texture"]) rgb_texture = true;
             else if ([flag isEqualToString:@"--observe-cube-inconsistent"])
@@ -2020,7 +2049,7 @@ int main(int argc, char **argv) {
             return gl != 0 ? gl : metal;
         }
         if (capture)
-            return drawable ? run_drawable_capture_control() :
+            return (drawable || startup_msaa) ? run_drawable_capture_control(startup_msaa) :
                 run_capture_control(input, output, depth, rgb_texture, control);
         if (cube_observation || preexisting_error)
             return run_cube_observation_control(output, preexisting_error);

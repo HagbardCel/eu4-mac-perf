@@ -598,6 +598,7 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
                 [drawable[@"height"] intValue] == witness.height &&
                 [drawable[@"internal_format"] intValue] == witness.internal_format &&
                 [drawable[@"samples"] intValue] == std::max(witness.samples, 1) &&
+                witness.samples <= 1 &&
                 !witness.depth_type && !witness.stencil_type &&
                 tx->acquisition.operations.count < g_config.max_operations;
             if (replayable) {
@@ -645,17 +646,45 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
     g_recursing = 0;
 }
 
+static bool reanchor_empty_transaction(Transaction &tx, CGLContextObj current,
+                                       uint64_t thread, NSOpenGLContext *cocoa) {
+    if (!g_config.frames || tx.failure || tx.forwarding || !current ||
+        tx.submissions.count != 0 || tx.frames != 0 || current == tx.context) {
+        return false;
+    }
+    tx.context = current;
+    tx.thread = thread;
+    [tx.lifecycle removeAllObjects];
+    [tx.acquisition.generations removeAllObjects];
+    [tx.acquisition.cpu_texture_writes removeAllObjects];
+    tx.metadata_bytes = 0;
+    tx.report[@"thread"] = @(tx.thread);
+    if (cocoa) tx.report[@"context_class"] = NSStringFromClass(cocoa.class);
+    tx.report[@"activated_context"] = [NSString stringWithFormat:@"%p", tx.context];
+    NSUInteger skipped = [tx.report[@"skipped_startup_contexts"] unsignedIntegerValue];
+    tx.report[@"skipped_startup_contexts"] = @(skipped + 1);
+    return true;
+}
+
 static void observe_activation(NSOpenGLContext *context, SEL selector) {
     g_current(context, selector);
-    if (g_recursing || !CGLGetCurrentContext()) return;
+    CGLContextObj current = CGLGetCurrentContext();
+    if (g_recursing || !current) return;
     pthread_once(&g_once, initialise);
     pthread_mutex_lock(&g_transaction_lock);
-    if (g_config.enabled && g_config.startup && !g_finished && !g_acquisition) {
-        @autoreleasepool {
-            begin_transaction(nullptr, @"context_activation");
-            g_acquisition.load()->report[@"context_class"] = NSStringFromClass(context.class);
-            g_acquisition.load()->report[@"activated_context"] =
-                [NSString stringWithFormat:@"%p", CGLGetCurrentContext()];
+    if (g_config.enabled && g_config.frames && !g_finished) {
+        Transaction *tx = g_acquisition.load();
+        if (!tx && g_config.startup) {
+            @autoreleasepool {
+                begin_transaction(nullptr, @"context_activation");
+                g_acquisition.load()->report[@"context_class"] = NSStringFromClass(context.class);
+                g_acquisition.load()->report[@"activated_context"] =
+                    [NSString stringWithFormat:@"%p", current];
+            }
+        } else if (tx) {
+            uint64_t thread = 0;
+            pthread_threadid_np(NULL, &thread);
+            @autoreleasepool { reanchor_empty_transaction(*tx, current, thread, context); }
         }
     }
     pthread_mutex_unlock(&g_transaction_lock);
@@ -694,7 +723,9 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
         Transaction &tx = *g_acquisition.load();
         uint64_t thread = 0;
         pthread_threadid_np(NULL, &thread);
-        if (thread != tx.thread || CGLGetCurrentContext() != tx.context) {
+        CGLContextObj current = CGLGetCurrentContext();
+        reanchor_empty_transaction(tx, current, thread, nil);
+        if (thread != tx.thread || current != tx.context) {
             if (!tx.failure) {
                 tx.status = @"incomplete";
                 tx.failure = @"context_or_thread_changed";
@@ -879,6 +910,7 @@ static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_st
             uint64_t thread = 0;
             pthread_threadid_np(NULL, &thread);
             CGLContextObj current = CGLGetCurrentContext();
+            reanchor_empty_transaction(tx, current, thread, nil);
             if (thread != tx.thread || current != tx.context) {
                 tx.status = @"incomplete";
                 tx.failure = @"resource_context_or_thread_changed";

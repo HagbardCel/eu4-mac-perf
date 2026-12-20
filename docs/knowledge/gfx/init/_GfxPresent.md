@@ -262,13 +262,33 @@ Live exclusive-Metal capture `dsh-metal-3k842kjl/metal-live` (artifact SHA-256
   1,930,154 / 1,930,176 non-black pixels, visually verified as the full-screen
   right-side-up gold-on-navy **Europa Universalis IV** title splash screen).
 
-Pixel-exact O/M comparison against an authentic original OpenGL frame-0
-drawable remains open due to two pinned GL-interposer limits observed during
-attempting capture: `--frames 1 --startup` (`dsh-capture-gr5kt3qh`) binds
-`_GfxGetGraphicsSettings`'s temporary 128×128 detection context on the first
-`makeCurrentContext`, and `--start-clear --submissions 2` (`dsh-capture-xfe7qze6`)
-hits `drawable_back_buffer_unobserved buffer=0x405 extent=0x0 samples=4 cgl=0`
-in `tools/capture/gl_observation.c` because `multi_sampling=4` produces a
-4-sample default framebuffer and `drawable_view_extent` fallback applies only in
-`observe_present`. Modifying `tools/capture/` requires operator approval under
-`AGENTS.md §8`.
+Pixel-exact O/M comparison against authentic original OpenGL `_GfxPresent`
+invocation 1 is now established after operator-approved Option A updates to
+`tools/capture/gl_interpose.mm` (re-anchoring empty `submissions == 0 && frames == 0`
+frame transactions across `_GfxGetGraphicsSettings`'s 128×128 probe context and
+SDL's pre-`_GfxInit` splash context) and `tools/capture/gl_observation.c`
+(allowing diagnostic pre-swap `frame-N-pre.bgra` readback at `samples > 1` while
+keeping `replayable` single-sample admission unchanged):
+
+- **Pre-`_GfxInit` SDL splash (Presentation #1, `dsh-capture-_yhl47uc/acquisition`):**
+  `--frames 1 --startup` captured `frame-0-pre.bgra` (`beaccb54...`, `samples: 4`,
+  preceded by `glEnd` immediate-mode splash, skipped 1 empty probe context).
+  Our exclusive Metal shim skips `SDL_CreateRenderer` splash at `0x13cc309`.
+- **`_GfxPresent` inv 1 (Presentation #2, `dsh-capture-jl8vap8q/acquisition`):**
+  `--frames 1` (`start: "after_present"`, `start_presentation: 1`,
+  `skipped_startup_contexts: 2`) captured the exact 3-submission engine sequence
+  `glClear` → `glDrawArrays` (matching `program-0` vertex `6fd45718...`,
+  fragment `8ce8faad...`, `tex0` unit 0, `UNIFORM0[0..3]`) →
+  `NSOpenGLContext.flushBuffer` (`frame-0-pre.bgra`, 1728×1117, `samples: 4`,
+  SHA-256 `69d41a8870679dcb3158bd3f3fad2f4afff11106e45990ab9a3ffc0f5dcc7670`).
+  Note: `isolated: true`, `loaded: true`, `observed: true`, `settled: true`;
+  EU4 ignored `SIGTERM` during loading so owner cleanup used `SIGKILL`
+  (`terminated_by_owner: true`, `signal: 9`).
+- **Direct O/M pixel comparison (`tools.compare`):**
+  `dsh-capture-jl8vap8q/acquisition/frame-0-pre.bgra` (`lower_left`) vs
+  `dsh-metal-3k842kjl/metal-live/checkpoint-present.bgra` (`top_left`) returned
+  **`exact: true` — 0 mismatched pixels / 0 mismatched channels /
+  `max_channel_error: 0` / `mean_absolute_error: 0.0` across all 1,930,176 pixels
+  (7,720,704 bytes)**. (Diagnostic comparison; original GL ran at `samples: 4`
+  and Metal at `samples: 1` on a full-screen axis-aligned quad; MSAA interior
+  geometry parity on later 3D/diagonal draws remains open.)

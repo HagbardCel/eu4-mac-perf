@@ -361,6 +361,31 @@ class CaptureTests(unittest.TestCase):
                     self.assertEqual(len(problems), 1, problems)
                     self.assertIn("status is 'unsupported'", problems[0])
 
+    def test_startup_skips_empty_probe_and_reads_multisampled_present(self):
+        directory = self.prepare(frames=1, startup=1, max_operations=8)
+        self.render(control="startup-msaa", environment=capture.runtime_environment(directory))
+        report = self.report(directory)
+        self.assertEqual(report.get("skipped_startup_contexts"), 1)
+        self.assertEqual((report["status"], report["projection"], report["frame_count"]),
+                         ("unsupported", "unavailable", 1))
+        present = report["submissions"][-1]
+        self.assertEqual((present["kind"], present["image"]),
+                         ("NSOpenGLContext.flushBuffer", "frame-0-pre.bgra"))
+        self.assertGreater(present["before"]["samples"], 1)
+        self.assertEqual((directory / "frame-0-pre.bgra").read_bytes(), b"\x00\xff\x00\xff" * 16)
+        self.assertFalse((directory / "workload.json").exists())
+        verdict = capture.verify(directory)
+        self.assertFalse(verdict["ok"])
+        self.assertTrue(verdict["operational"]["ok"], verdict)
+        self.assertEqual(len(verdict["scientific"]["problems"]), 1, verdict)
+        self.assertIn("status is 'unsupported'", verdict["scientific"]["problems"][0])
+
+        switched = self.prepare(frames=2, startup=1, max_operations=8)
+        self.render(control="startup-msaa", environment=capture.runtime_environment(switched))
+        failed = self.report(switched)
+        self.assertEqual((failed["status"], failed["reason"], failed["frame_count"]),
+                         ("incomplete", "presentation_continuity_unestablished", 1))
+
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)
         self.assertTrue(summary["ok"], summary)
