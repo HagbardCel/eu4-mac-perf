@@ -58,9 +58,11 @@
   `breakpoint_hit_count`/`caller_match_count` reporting, aborts promptly on
   fatal Mach exceptions/crash signals, resolves 5-byte `E9 rel32` patches in
   `resolve_dispatch`, and supports optional `caller_rva` filtering.
-- **Independent qualification:** Raw candidate `9fdd0823` passed 14/14 mandatory
-  cases `exact` under `eu4-validator-5e9d24c9` (`5e9d24c9`); integrated receipt
-  recorded in [status-history.md](status-history.md#windows-13-integration-and-harness-hardening-2026-12-20).
+- **Independent qualification:** `e7311fde` passed 14/14 mandatory cases `exact`
+  (`verdict: "pass"`, `independent: true`, `focused: false`) under clean
+  validator `eu4-validator-5e9d24c9` (`5e9d24c9`; receipt
+  `qualification/val-e7311fde-clean-wt/qualification.json`, SHA-256
+  `b7c315ee...`).
 
 ## Phase 7 activation (2026-12-17)
 

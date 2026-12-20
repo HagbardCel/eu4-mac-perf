@@ -60,11 +60,15 @@ exactness/tightening, and operator-approved Package A+B harness tooling fixes
     `eu4_trace`, `tools/trace.py`, and `tools/trace/function_trace.py`,
     recording authentic 1-based global hit indices and enforcing caller
     correspondence at admission.
-- **Independent qualification & separation of reach vs equivalence:** Raw
-  candidate `9fdd0823` passed 14/14 mandatory cases `exact` (`verdict: "pass"`,
-  `independent: true`, `focused: false`) under clean validator
-  `eu4-validator-5e9d24c9` (`5e9d24c9ea16308fc6f9881d6c977d53d88ce24b`). Reach
-  up to 13,288 ops includes capabilities whose specific branch paths
+- **Independent qualification & separation of reach vs equivalence:** Both raw
+  candidate `9fdd0823` and integrated `redevelopment` revision
+  `e7311fde05c8c4c9916356acd5d357f020045848` passed 14/14 mandatory cases
+  `exact` (`verdict: "pass"`, `independent: true`, `focused: false`) under
+  clean validator `eu4-validator-5e9d24c9`
+  (`5e9d24c9ea16308fc6f9881d6c977d53d88ce24b`, receipt
+  `/Users/fabian/eu4-science/qualification/val-e7311fde-clean-wt/qualification.json`,
+  SHA-256 `b7c315ee665ef584896405e6cb6dd00921906be975e8463fd6d53d49969c101e`).
+  Reach up to 13,288 ops includes capabilities whose specific branch paths
   (offscreen `_GfxClear` `0x146e986`, non-default CCW `_GfxSetRasterizerState`
   `0x146ea48`, `fmt=9` `_GfxCreateRenderTargetTexture` inv 37 M, offscreen
   renders beyond Frame 0) have M reach and host controls but remain open for

@@ -16,7 +16,7 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
-### Windows 1–3 integration, Option C1 exactness, and Package A+B harness hardening (2026-12-20)
+### Windows 1–3 integration, Option C1 exactness, and Package A+B harness hardening (`e7311fde`, 2026-12-20)
 
 Integrated the three autonomous candidate windows (`cffeedc7..9fdd0823`) onto
 `redevelopment` (from `490b69f2`) together with four candidate bug fixes,
