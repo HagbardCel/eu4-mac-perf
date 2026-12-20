@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "adapter_metal_common.h"
+#include "metal/shader_translate.h"
 #include "engine/gfx_draw.hpp"
 #include "process_identity.h"
 #include "sha256.h"
@@ -65,6 +66,7 @@ struct ShaderRecord {
     char fragment_sha256[65] = "";
     uint32_t program_index = EU4_NO_PROGRAM;
     const Eu4MetalProgram *program = nullptr;
+    Eu4TranslatedProgram *translated = nullptr;
     bool reserved = false;
     bool linked = false;
     bool layout_written = false;
@@ -77,6 +79,9 @@ void release_shader_stages(ShaderRecord &record) {
     record.fragment = nullptr;
     record.vertex_size = 0;
     record.fragment_size = 0;
+    eu4_translated_program_free(record.translated);
+    record.translated = nullptr;
+    record.program = nullptr;
 }
 
 void set_reason(char *reason, size_t size, const char *text) {
@@ -642,10 +647,6 @@ Eu4Status eu4_live_metal_reserve_shader(Eu4LiveMetalAdapter *adapter,
                                "the shader reservation inputs are incomplete");
     }
     *slot = UINT32_MAX;
-    if (adapter->shaders.size() >= EU4_LIVE_MAX_SHADERS) {
-        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
-                               "the shader registry is full");
-    }
     if (!reserve_record(adapter->shaders)) {
         return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
                                "the shader registry could not be reserved");
@@ -966,6 +967,45 @@ Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
     record->program_index = index;
     record->program = program;
     *program_index = index;
+    return EU4_OK;
+}
+
+Eu4Status eu4_live_metal_shader_translate_link(
+    Eu4LiveMetalAdapter *adapter, const void *header,
+    const struct Eu4ShaderAttributeInput *attributes,
+    size_t attribute_count, uint32_t *program_index, char *reason,
+    size_t reason_size) {
+    if (program_index != nullptr) *program_index = EU4_NO_PROGRAM;
+    ShaderRecord *record = find_shader(adapter, header);
+    if (record == nullptr || record->vertex == nullptr || record->fragment == nullptr) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "translation requires both registered stages");
+    }
+    if (record->linked || record->translated != nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the shader was already linked");
+    }
+    if (attributes == nullptr && attribute_count != 0) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the translation attribute inputs are incomplete");
+    }
+    uint8_t flip_v[16] = {};
+    Eu4TranslatedProgram *translated = nullptr;
+    Eu4Status status = eu4_shader_translate_program(
+        record->vertex, record->vertex_size, record->fragment,
+        record->fragment_size, attributes, attribute_count, flip_v,
+        &translated, reason, reason_size);
+    if (status != EU4_OK) return status;
+    eu4_translated_program_set_identity(translated, record->vertex_sha256,
+                                        record->fragment_sha256);
+    status = eu4_live_metal_shader_link(
+        adapter, header, eu4_translated_program(translated), program_index,
+        reason, reason_size);
+    if (status != EU4_OK) {
+        eu4_translated_program_free(translated);
+        return status;
+    }
+    record->translated = translated;
     return EU4_OK;
 }
 

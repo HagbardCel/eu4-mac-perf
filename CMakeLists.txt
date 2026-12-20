@@ -99,6 +99,7 @@ set(EU4_LIVE_SOURCES
   renderer/live/eu4_metal_live.mm
   renderer/live/live_patch.cpp
   renderer/live/metal_live_adapter.mm
+  renderer/metal/shader_translate.mm
   renderer/adapter_metal_common.mm
   renderer/engine/gfx_init_metal.cpp
   renderer/engine/gfx_state.cpp
@@ -166,4 +167,23 @@ foreach(target eu4-metal-live eu4-live-host)
   target_link_libraries(${target} PRIVATE
     "-framework AppKit" "-framework Metal" "-framework QuartzCore"
     "-framework OpenGL" "-framework Foundation")
+  if(NOT EXISTS "${EU4_SHADER_DEPS_PREFIX}/lib/libglslang.a")
+    message(FATAL_ERROR
+      "EU4_SHADER_DEPS_PREFIX (${EU4_SHADER_DEPS_PREFIX}) is missing static "
+      "glslang/SPIRV-Cross libraries required for ${target}")
+  endif()
+  target_include_directories(${target} PRIVATE
+    "${EU4_SHADER_DEPS_PREFIX}/include")
+  target_link_libraries(${target} PRIVATE
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libspirv-cross-msl.a"
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libspirv-cross-glsl.a"
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libspirv-cross-core.a"
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libspirv-cross-reflect.a"
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libspirv-cross-util.a"
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libglslang.a"
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libSPIRV.a"
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libMachineIndependent.a"
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libOSDependent.a"
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libGenericCodeGen.a"
+    "${EU4_SHADER_DEPS_PREFIX}/lib/libglslang-default-resource-limits.a")
 endforeach()

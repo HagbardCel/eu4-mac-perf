@@ -24,11 +24,14 @@ Use exact symbol matches to open the function that owns the current effect. For 
 - Binding and pipeline preparation use `pack_uniforms`, `validate_sampler_descriptor`, `assign_vertex_bindings`, `prepare_pipeline` and `prepare_draw`.
 - Follow `check_operation` for admission, `execute_draw`, `execute_clear_op` and `execute_update` for ordered work, and `metal_prepare_readback` for observation.
 
+### `renderer/metal/shader_translate.h` & `shader_translate.mm`
+- Native live GLSL 1.20 → MSL translator (`glslang` + `SPIRV-Cross`): `eu4_shader_translate_program`, `eu4_translated_program`, `eu4_translated_program_set_identity`, `eu4_translated_program_free`.
+
 ## 2. Live Metal Adapter (`renderer/live/metal_live_adapter.h` / `.mm`)
 
 - Lifecycle and targets use `eu4_live_metal_adopt`, `eu4_live_metal_shutdown`, `eu4_live_metal_settings_walk` and `eu4_live_metal_default_target`.
 - Locate owned buffers and textures through `eu4_live_metal_lookup_buffer` and `eu4_live_metal_lookup_sampleable_texture`.
-- Follow shader records from `eu4_live_metal_reserve_shader` through `eu4_live_metal_shader_add_stage`, `eu4_live_metal_match_prepared` and `eu4_live_metal_shader_link`.
+- Follow shader records from `eu4_live_metal_reserve_shader` through `eu4_live_metal_shader_add_stage`, `eu4_live_metal_match_prepared`, `eu4_live_metal_shader_translate_link` and `eu4_live_metal_shader_link`.
 - Submission and observation use `eu4_live_metal_submit_op`, `eu4_live_metal_checkpoint_readback` and `eu4_live_metal_commit_pending`.
 
 ## 3. Live Shims & Site Tables
@@ -44,13 +47,13 @@ Use exact symbol matches to open the function that owns the current effect. For 
   4. Update the expected guard/replacement counts in `validation/live_host.mm` (`site_table_guards_and_hardening`) and rebuild both architectures.
 
 ### `renderer/live/eu4_gl_live.cpp`
-- Export `extern "C" __attribute__((visibility("default"))) <ret> eu4_gl_live_<name>(...)` using `eu4_live_range_readable` and engine helpers under `renderer/engine/`.
+- Export `extern "C" __attribute__((visibility("default"))) <ret> eu4_gl_live_<name>(...)` using `eu4_live_range_readable` and engine helpers under `renderer/engine/` (includes `eu4_gl_live_initialize_texture` at `0x15ec43b`, site `initialize_texture`).
 - Add one `{ "<site>", kRva, "_Gfx...", len, kPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_live_<name>) }` row to `registrations[]` in `eu4_gl_live_install`.
 - Invoke via `eu4_trace` with `mode: "gl-live"`, `site: "<site>"`, `replacement: "eu4_gl_live_<name>"`.
 
 ## 4. Live Differential Contract (`validation/function_compare.py`)
 
-- Add `native_<name>(observation, request)` calling `_admitted_invocation(observation)` and `_native_region(observation, phase, name, size)`.
+- Add `native_<name>(observation, request)` calling `_admitted_invocation(observation)` and `_native_region(observation, phase, name, size)` (10 registered `LIVE_CONTRACTS` entries, including `compare_initialize_texture` at `0x15ec43b`).
 - Add `compare_<name>(reference, candidate)` calling `_normalized_live_pair(reference, candidate, FUNC, ENTRY, native_<name>)`.
 - Register `ENTRY: compare_<name>` in `LIVE_CONTRACTS`.
 - `_normalized_live_pair` automatically supports explicit `reference_invocation` / `candidate_invocation` pairing (for post-init calls shifted because M replaces `_GfxInit`) while still enforcing identical `caller_rva`, `executable_sha256`, identity, and provenance.

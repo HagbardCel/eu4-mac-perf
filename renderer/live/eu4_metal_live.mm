@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "engine/gfx_clear.hpp"
 #include "engine/gfx_init_metal.hpp"
@@ -41,6 +42,7 @@
 #include "live/readable_range.h"
 #include "live/metal_live_adapter.h"
 #include "metal/backend.h"
+#include "metal/shader_translate.h"
 #include "metal/internal.h"
 #include "process_identity.h"
 #include "workload_io.h"
@@ -108,6 +110,7 @@ struct LiveRuntime {
     uint64_t prohibited_gl_count = 0;
     uint64_t invariant_failure_count = 0;
     uint64_t premature_stop_count = 0;
+    uint64_t texture_init_invocations = 0;
     NSMutableArray *events = nil;
     NSDictionary *init_witness = nil;
     void *primary_window = nullptr;
@@ -130,22 +133,23 @@ LiveRuntime g_rt;
 /* Engine state headers created by the replacement `_GfxCreate*State` entries.
  * They are ordinary `operator new` blocks owned by the engine; the registry
  * separates them from master-owned default headers at destruction. */
-// ponytail: fixed 64-header registry; grow it only when a reached path creates
-// more live state headers than the CGraphics startup path.
-constexpr size_t kCreatedStateCap = 64;
-void *g_created_states[kCreatedStateCap] = {};
-size_t g_created_state_count = 0;  // guarded by g_report_lock
+std::vector<void *> g_created_states;  // guarded by g_report_lock
 
 bool remember_created_state_locked(void *header) {
-    if (header == nullptr || g_created_state_count >= kCreatedStateCap) return false;
-    g_created_states[g_created_state_count++] = header;
+    if (header == nullptr) return false;
+    try {
+        g_created_states.push_back(header);
+    } catch (...) {
+        return false;
+    }
     return true;
 }
 
 bool take_created_state_locked(void *header) {
-    for (size_t i = 0; i < g_created_state_count; i++) {
+    for (size_t i = 0; i < g_created_states.size(); i++) {
         if (g_created_states[i] != header) continue;
-        g_created_states[i] = g_created_states[--g_created_state_count];
+        g_created_states[i] = g_created_states.back();
+        g_created_states.pop_back();
         return true;
     }
     return false;
@@ -895,6 +899,8 @@ void wrapper_shutdown(void *master) {
     g_rt.init = {};
     g_rt.master_state = MasterState::None;
     g_rt.primary_window = nullptr;
+    g_rt.texture_init_invocations = 0;
+    g_created_states.clear();
     detach_child = take_handoff_locked(false);
     @autoreleasepool { (void)append_event_locked("shutdown_entered", 0x15ea42c, "_GfxShutdown", ""); }
     pthread_mutex_unlock(&g_report_lock);
@@ -1297,21 +1303,31 @@ int eu4_metal_live_link_shader(void *handle, void *shader) {
         stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
                 reason[0] ? reason : "the shader header is unreadable", ra);
     }
+    const Eu4MetalProgram *selected = nullptr;
+    bool prepared = false;
+    char prepared_reason[sizeof reason] = "";
     if (g_request.prepared_programs_dir[0] != '\0') {
-        const Eu4Status prepared = eu4_live_metal_prepare_association(
+        const Eu4Status prepared_status = eu4_live_metal_prepare_association(
             adapter, g_request.prepared_programs_dir,
             g_request.prepared_association_sha256, reason, sizeof reason);
-        if (prepared != EU4_OK) {
-            stop_ex(prepared == EU4_EXECUTION_ERROR
+        if (prepared_status != EU4_OK) {
+            stop_ex(prepared_status == EU4_EXECUTION_ERROR
                         ? StopKind::ExecutionFailed : StopKind::Boundary,
                     rva, "_GfxLinkShader", reason, ra);
         }
-        const Eu4MetalProgram *selected = nullptr;
-        if (eu4_live_metal_match_prepared(
-                adapter, shader, layout.canonical_sha256, &selected, reason,
-                sizeof reason) != EU4_OK) {
+        const Eu4Status match = eu4_live_metal_match_prepared(
+            adapter, shader, layout.canonical_sha256, &selected, reason,
+            sizeof reason);
+        if (match == EU4_OK) {
+            prepared = true;
+        } else if (match != EU4_UNSUPPORTED) {
             stop_ex(StopKind::Boundary, rva, "_GfxLinkShader", reason, ra);
+        } else {
+            std::snprintf(prepared_reason, sizeof prepared_reason, "%s", reason);
         }
+    }
+    uint32_t program_index = EU4_NO_PROGRAM;
+    if (prepared) {
         for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX;
              location++) {
             const Eu4MetalAttribute *required = &selected->attributes[location];
@@ -1330,7 +1346,6 @@ int eu4_metal_live_link_shader(void *handle, void *shader) {
                         "a prepared attribute has no compatible engine layout record", ra);
             }
         }
-        uint32_t program_index = EU4_NO_PROGRAM;
         const Eu4Status linked = eu4_live_metal_shader_link(
             adapter, shader, selected, &program_index, reason,
             sizeof reason);
@@ -1340,34 +1355,70 @@ int eu4_metal_live_link_shader(void *handle, void *shader) {
                     rva, "_GfxLinkShader",
                     reason[0] ? reason : "the prepared program could not be admitted", ra);
         }
-        for (size_t i = 0; i < 6; i++) {
-            store_u32_at(shader, 0x1c + i * 4, 0xffffffffu);
+    } else {
+        Eu4ShaderAttributeInput inputs[kEngineAttributeCap] = {};
+        if (layout.count > kEngineAttributeCap) {
+            stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
+                    "the engine attribute layout exceeds the translation capacity", ra);
         }
-        for (size_t i = 0; i < 16; i++) {
-            store_u32_at(shader, 0x34 + i * 4, 0xffffffffu);
+        for (size_t i = 0; i < layout.count; i++) {
+            const EngineAttribute &record = layout.records[i];
+            std::snprintf(inputs[i].name, sizeof inputs[i].name, "%s", record.name);
+            inputs[i].index = record.index;
+            inputs[i].location = record.location;
+            inputs[i].components = record.components;
         }
-        store_u32_at(shader, 0x74, 0xffffffffu);
-        for (size_t i = 0; i < selected->uniform_count; i++) {
-            const char *name = selected->uniforms[i].name;
-            if (std::strncmp(name, "UNIFORM", 7) == 0 && name[7] >= '0' &&
-                name[7] <= '5' && (name[8] == '\0' ||
-                (name[8] == '[' && name[9] == '0' && name[10] == ']'))) {
-                store_u32_at(shader, 0x1c + (name[7] - '0') * 4, 0);
+        const Eu4Status linked = eu4_live_metal_shader_translate_link(
+            adapter, shader, inputs, layout.count, &program_index, reason,
+            sizeof reason);
+        if (linked != EU4_OK) {
+            if (linked != EU4_EXECUTION_ERROR && prepared_reason[0]) {
+                char translated_reason[sizeof reason] = "";
+                std::snprintf(translated_reason, sizeof translated_reason, "%s", reason);
+                std::snprintf(reason, sizeof reason, "%s; live translation refused: %s",
+                              prepared_reason, translated_reason);
             }
+            stop_ex(linked == EU4_EXECUTION_ERROR
+                        ? StopKind::ExecutionFailed : StopKind::Boundary,
+                    rva, "_GfxLinkShader",
+                    reason[0] ? reason : "the translated program could not be admitted", ra);
         }
-        for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
-            if (selected->samplers[unit].name[0] != 0) {
-                store_u32_at(shader, 0x34 + unit * 4, 0);
-            }
+        const Eu4MetalProgram *translated = nullptr;
+        if (eu4_live_metal_shader_program(adapter, shader, &program_index,
+                                          &translated, reason,
+                                          sizeof reason) != EU4_OK ||
+            translated == nullptr) {
+            stop_ex(StopKind::Invariant, rva, "_GfxLinkShader",
+                    reason[0] ? reason : "the translated program is unavailable", ra);
         }
-        store_u32_at(shader, 0x04, 1);
-        store_u32_at(shader, 0x08, 1);
-        record_event("shader_linked", rva, "_GfxLinkShader",
-                     "prepared_program_admitted");
-        return 1;
+        selected = translated;
     }
-    stop_ex(StopKind::Boundary, rva, "_GfxLinkShader",
-            "shader inputs retained; prepared admission is not configured", ra);
+    for (size_t i = 0; i < 6; i++) {
+        store_u32_at(shader, 0x1c + i * 4, 0xffffffffu);
+    }
+    for (size_t i = 0; i < 16; i++) {
+        store_u32_at(shader, 0x34 + i * 4, 0xffffffffu);
+    }
+    store_u32_at(shader, 0x74, 0xffffffffu);
+    for (size_t i = 0; i < selected->uniform_count; i++) {
+        const char *name = selected->uniforms[i].name;
+        if (std::strncmp(name, "UNIFORM", 7) == 0 && name[7] >= '0' &&
+            name[7] <= '5' && (name[8] == '\0' ||
+            (name[8] == '[' && name[9] == '0' && name[10] == ']'))) {
+            store_u32_at(shader, 0x1c + (name[7] - '0') * 4, 0);
+        }
+    }
+    for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
+        if (selected->samplers[unit].name[0] != 0) {
+            store_u32_at(shader, 0x34 + unit * 4, 0);
+        }
+    }
+    store_u32_at(shader, 0x04, 1);
+    store_u32_at(shader, 0x08, 1);
+    record_event("shader_linked", rva, "_GfxLinkShader",
+                 prepared ? "prepared_program_admitted"
+                          : "translated_program_admitted");
+    return 1;
 }
 
 void wrapper_initialize_texture(void *handle, void *header,
@@ -1375,6 +1426,9 @@ void wrapper_initialize_texture(void *handle, void *header,
                                     uint32_t count) {
     constexpr uint64_t rva = 0x15ec43b;
     const void *ra = __builtin_return_address(0);
+    pthread_mutex_lock(&g_report_lock);
+    const uint64_t invocation = ++g_rt.texture_init_invocations;
+    pthread_mutex_unlock(&g_report_lock);
     (void)handle;  // The original initializer does not consume a master argument.
     Eu4LiveMetalAdapter *adapter = static_cast<Eu4LiveMetalAdapter *>(
         require_active_adapter(rva, "_GfxInitializeTexture", ra));
@@ -1410,10 +1464,11 @@ void wrapper_initialize_texture(void *handle, void *header,
     const uint32_t format = load_u32_at(description, 0xc);
     const uint32_t cube = load_u32_at(description, 0x10);
     {
-        char info[160];
+        char info[192];
         std::snprintf(info, sizeof info,
-                      "w=%u h=%u fmt=%u cube=%u count=%u image0=(%u,%u,%u,%u) payload=%u",
-                      width, height, format, cube, count,
+                      "inv=%llu w=%u h=%u fmt=%u cube=%u count=%u image0=(%u,%u,%u,%u) payload=%u",
+                      static_cast<unsigned long long>(invocation), width, height,
+                      format, cube, count,
                       load_u32_at(images, 0), load_u32_at(images, 4),
                       load_u32_at(images, 8), load_u32_at(images, 0xc),
                       load_u32_at(images, 0x10));
@@ -2576,6 +2631,7 @@ void eu4_live_test_set_state(bool init_ok, bool handoff_ok, bool active, const c
     pthread_mutex_lock(&g_report_lock);
     g_stopping.store(false);
     g_rt = LiveRuntime{};
+    g_created_states.clear();
     g_rt.master_state = active ? MasterState::Active : MasterState::None;
     g_rt.init_attempted = g_rt.init_succeeded = init_ok;
     g_rt.handoff_verified = handoff_ok;

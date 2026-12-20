@@ -48,3 +48,38 @@ reusing the Metal path, then verify level contents, sampler behavior and an
 ordered consuming draw. Where the candidate projects a mip chain onto level
 zero, establish why the omitted levels cannot affect the observed workload
 or implement the full chain before accepting that scope.
+
+### Reached format-5 boundary and O/G reconstruction (2026-12-20)
+
+- **Reached boundary:** Candidate capture `dsh-metal-e8r0kt6v` stops at
+  `_GfxInitializeTexture` (`0x15ec43b`, caller `0x15ec663`) invocation 124:
+  `w=2460 h=308 fmt=5 cube=0 count=1 image0=(0,0,2460,308) payload=757680`
+  (`ceil(2460/4) * ceil(308/4) * 16 = 757,680`, BC3/DXT5), blocking the
+  translated link-8 program's consuming draw.
+- **Verified original tables (pinned Mach-O `b3d38876...`, `__TEXT,__const`):**
+  - `Gfx_Util::IsBlockCompressed(fmt)`: `fmt - 1u < 6` (formats 1..6).
+  - `Gfx_Util::GetBitsPerPixel(fmt)` (`0x1a793e4` for 1..6): `(4, 4, 8, 8, 8, 8)`.
+  - `Gfx_Util::GetBytesPerPixel(fmt)` (`0x1a793a0` for 7..23):
+    `(2, 2, 3, 3, 4, 4, 4, 4, 1, 1, 2, 4, 8, 4, 8, 12, 16)`.
+  - `GetOpenGLTextureFormat(fmt)`: formats 1..6 set only `*internal`
+    (`0x83f1, 0x8c4d, 0x83f2, 0x8c4e, 0x83f3, 0x8c4f`) leaving `*pixel_format`
+    and `*pixel_type` unchanged; format 5 maps to `0x83f3`
+    (`GL_COMPRESSED_RGBA_S3TC_DXT5_EXT`) and `header+0x34 = 8 >> 3 = 1`.
+  - Header writes: `+0x19..+0x1a = 0` (2 bytes; byte `+0x1b` is **not** written),
+    `+0x18 = (cube == 1)`, `+0x28/+0x2c/+0x30/+0x34/+0x38/+0x3c/+0x40`,
+    `+0x1c/+0x20/+0x24`, and `+0x04 = glGenTextures` name.
+- **Reconstructed GL & live contract integrated (`257427b9`):**
+  `eu4_gl_live_initialize_texture` (`site: initialize_texture`) in
+  `renderer/live/eu4_gl_live.cpp` and `compare_initialize_texture` in
+  `validation/function_compare.py` (`LIVE_CONTRACTS[0x15ec43b]`).
+- **Invocation 1 O/G `exact`:** Authentic O (`dsh-trace-pypix4rf`) vs G
+  (`dsh-trace-swp2afmt`, caller `0x15ec663`, `w=4 h=4 fmt=11 count=1`, selectors
+  `rdi,rsi,rdx,rcx,r8` and `header=rsi:0:68`, `description=rdx:0:20`,
+  `image0=rcx:0:32`) compared **`exact`** with zero findings.
+- **Invocation 124 (format 5) & M caveats:**
+  - `dsh-trace-eig3qxaq` (O, inv 124) timed out at 50.5s under `--live-timeout 60`
+    because LLDB+Rosetta startup consumes ~45s; use `--live-timeout 120`.
+  - Note for upcoming Metal verification: existing `wrapper_initialize_texture`
+    in `renderer/live/eu4_metal_live.mm` uses `store_u32_at(header, 0x18, 0)`
+    (which overwrites byte `+0x1b` instead of writing only `+0x18..+0x1a`) and
+    writes `0x1401` to `+0x24` unconditionally; fix when implementing format-5 M.

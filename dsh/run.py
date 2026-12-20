@@ -38,6 +38,11 @@ RUNNER_ARGS = ["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid",
 ACQUISITION = r"dsh-(trace|metal|gl|capture)-" + "[a-z0-9_]" * 8
 DIAGNOSTICS = ("e3b-consolidated-association", "g2/menu-frame/input")
 SHADER_DEPS_DEFAULT = Path("~/.local/share/eu4-shader-deps")
+GHIDRA_DEFAULTS = (Path("/opt/homebrew/opt/ghidra/libexec"), Path("~/ghidra_12.2_PUBLIC"))
+JAVA_HOME_DEFAULTS = (
+    Path("/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home"),
+    Path("/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home"),
+)
 HARNESS_DOC_FILES = ("AGENTS.md", "docs/budget.md")
 HARNESS_DOC_TREES = ("docs/assessment", "docs/plans")
 MIGRATION_INSTRUCTIONS, MAX_INSTRUCTION_BYTES, PRESET = "AGENTS.migration.md", 65536, "standard"
@@ -163,6 +168,34 @@ def shader_deps_prefix() -> Path | None:
     return candidate.resolve() if candidate.is_dir() else None
 
 
+def _resolve_install(env_name: str, defaults: tuple[Path, ...], marker: str) -> Path | None:
+    raw = ENV.get(env_name, "").strip()
+    for item in ((Path(raw),) if raw else defaults):
+        resolved = item.expanduser().resolve()
+        if (resolved / marker).is_file():
+            return resolved
+    return None
+
+
+def emulation_binding(paths: dict, roots: set[Path]) -> dict | None:
+    """Resolve and protect optional Ghidra/JDK emulation prerequisites."""
+    ghidra = _resolve_install("GHIDRA_INSTALL", GHIDRA_DEFAULTS, "support/analyzeHeadless")
+    java = _resolve_install("JAVA_HOME", JAVA_HOME_DEFAULTS, "bin/java")
+    metadata = paths["evidence"] / "original/ghidra_project.json"
+    if ghidra is None or java is None or metadata.is_symlink() or not metadata.is_file():
+        return None
+    try:
+        project = research._load_project(metadata, research.load_target())
+    except (OSError, ValueError, research.ResearchError):
+        return None
+    candidate = paths["candidate"]
+    ghidra = protect(ghidra, candidate, roots, overlap=False)
+    java = protect(java, candidate, roots, overlap=False)
+    project_dir = protect(project["dir"], candidate, roots, overlap=True)
+    return {"ghidra": ghidra, "java": java, "metadata": metadata.resolve(),
+            "project_dir": project_dir}
+
+
 def sandbox_profile(paths: dict, trusted: dict) -> str:
     workspace = paths["candidate"]
     research_root = (paths["evidence"] / "research").resolve()
@@ -179,13 +212,20 @@ def sandbox_profile(paths: dict, trusted: dict) -> str:
         "/opt/homebrew/Library/Homebrew",
     )]
     toolchain += [Path(p).resolve() for p in (*site.getsitepackages(), sys.prefix, sys.base_prefix)]
-    toolchain += [Path(ENV[name]).resolve() for name in ("JAVA_HOME", "GHIDRA_INSTALL") if ENV.get(name)]
+    emulation = trusted.get("emulation")
+    if emulation is not None:
+        toolchain += [emulation["java"], emulation["ghidra"], emulation["project_dir"]]
+    else:
+        toolchain += [Path(ENV[name]).resolve() for name in ("JAVA_HOME", "GHIDRA_INSTALL") if ENV.get(name)]
     toolchain += [Path(tool).resolve() for name in ("rg", "cmake", "ninja") if (tool := shutil.which(name))]
     if (shader_deps := shader_deps_prefix()) is not None:
         toolchain.append(shader_deps)
     pinned = json.loads(TARGET.read_text()).get("default_executable")
+    scratch = emulation.get("scratch") if emulation is not None else None
     reads = [workspace, paths["git_common"], trusted["research_corpus"],
-             *static, *toolchain, *([Path(pinned).resolve()] if pinned else [])]
+             *static, *toolchain, *([Path(pinned).resolve()] if pinned else []),
+             *([emulation["metadata"]] if emulation is not None else []),
+             *([scratch] if scratch is not None else [])]
     if any(nested(path, forbidden) for path in toolchain
            for forbidden in (ROOT, paths["validator"], paths["evidence"], paths["home"])):
         raise SystemExit("run: compiler or interpreter roots overlap operator data")
@@ -197,13 +237,15 @@ def sandbox_profile(paths: dict, trusted: dict) -> str:
         *(f'(literal {json.dumps(str(workspace / path), ensure_ascii=False)})' for path in HARNESS_DOC_FILES),
         *(f'(subpath {json.dumps(str(workspace / path), ensure_ascii=False)})' for path in HARNESS_DOC_TREES),
     ))
+    extra_writes = (f' (subpath {json.dumps(str(scratch), ensure_ascii=False)})'
+                    if scratch is not None else "")
     return "\n".join((
         "(version 3)", "(allow default)", "(deny file-read*)", '(import "dyld-support.sb")',
         "(allow file-read-metadata)",
         f"(allow file-read* file-map-executable {read_forms})",
         f"(allow file-read* (literal {json.dumps(str(research_root))}) (regex {json.dumps(acquisitions)}))",
         f"(deny file-read* {hidden_forms})",
-        "(deny file-write*)", f"(allow file-write* (subpath {json.dumps(str(workspace))}) (literal \"/dev/null\"))",
+        "(deny file-write*)", f"(allow file-write* (subpath {json.dumps(str(workspace))}) (literal \"/dev/null\"){extra_writes})",
         f"(deny file-write* (literal {json.dumps(str(workspace / '.git'))}) {hidden_forms})",
         "(deny network*)",
     ))
@@ -225,7 +267,8 @@ def sandbox_worker(workspace: str, profile: str, compiler_env: str, arguments: l
     sandbox_home.mkdir(parents=True, exist_ok=True)
     sandbox_tmp.mkdir(parents=True, exist_ok=True)
     safe = {key: ENV[key] for key in ("PATH", "LC_ALL", "LANG", "JAVA_HOME", "GHIDRA_INSTALL",
-            "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS", "EU4_SHADER_DEPS_PREFIX") if key in ENV}
+            "EU4_EVIDENCE_ROOT", "EU4_RESEARCH_CORPUS", "EU4_SHADER_DEPS_PREFIX",
+            "EU4_GHIDRA_TMP") if key in ENV}
     safe.update(HOME=str(sandbox_home), TMPDIR=str(sandbox_tmp),
                 GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
     safe.update(HOMEBREW_NO_AUTO_UPDATE="1", HOMEBREW_NO_ANALYTICS="1")
@@ -365,7 +408,8 @@ def validate(paths: dict) -> dict:
     if candidate not in build.parents:
         raise SystemExit("run: candidate .build must resolve strictly inside the candidate")
     return {"qualification_tmp": qualification_tmp, "home": trusted_home,
-            "path": path, "dsh": dsh, "research_corpus": research_corpus(candidate, roots)}
+            "path": path, "dsh": dsh, "research_corpus": research_corpus(candidate, roots),
+            "emulation": emulation_binding(paths, roots)}
 
 
 def verify_migration_instructions(candidate: Path) -> None:
@@ -621,6 +665,9 @@ def main(argv: list[str] | None = None) -> int:
     python = sys.executable
     run_once([python, "-E", "-s", "-c", "import numpy"], timeout=30)
     paths["candidate"].joinpath(".build").mkdir(exist_ok=True)
+    if trusted.get("emulation") is not None:
+        trusted["emulation"]["scratch"] = Path(
+            tempfile.mkdtemp(prefix="eu4-ghidra-", dir="/private/tmp")).resolve()
     workspace = str(paths["candidate"])
     runner = [python, "-I", "-B", str(Path(__file__).resolve()), "--sandbox-worker",
               workspace, sandbox_profile(paths, trusted), json.dumps(compiler_environment())]
@@ -691,11 +738,13 @@ def main(argv: list[str] | None = None) -> int:
             capture["modes"] = list(dict.fromkeys([*modes, "gl-live"]))
             capture.pop("mode", None)
         live = {"capture": capture, **({} if candidate_gl is None else {"candidateGl": candidate_gl})}
+    emulation = trusted.get("emulation")
     session = {
         "python": python, "infra": str(ROOT), "live": live,
         "validator": str(paths["validator"]), "validatorCommit": args.validator_commit,
         "evidenceRoot": str(paths["evidence"]),
         "researchCorpus": str(trusted["research_corpus"]),
+        "emulateAvailable": emulation is not None,
         "diagnostics": list(DIAGNOSTICS), "acquisitionPattern": ACQUISITION,
         "qualifierEnvironment": {"PATH": trusted["path"], "HOME": str(trusted["home"]), "TMPDIR": str(trusted["qualification_tmp"]), "LC_ALL": "C"},
         "native": {"workspace": str(paths["candidate"]), "branch": identity["branch"],
@@ -709,6 +758,10 @@ def main(argv: list[str] | None = None) -> int:
                    "EU4_DSH_BINDINGS": json.dumps(session),
                    "EU4_EVIDENCE_ROOT": str(paths["evidence"]),
                    "EU4_RESEARCH_CORPUS": str(trusted["research_corpus"])}
+    if emulation is not None:
+        environment["GHIDRA_INSTALL"] = str(emulation["ghidra"])
+        environment["JAVA_HOME"] = str(emulation["java"])
+        environment["EU4_GHIDRA_TMP"] = str(emulation["scratch"])
     if (shader_deps := shader_deps_prefix()) is not None:
         environment["EU4_SHADER_DEPS_PREFIX"] = str(shader_deps)
     environment.pop("RIPGREP_CONFIG_PATH", None)

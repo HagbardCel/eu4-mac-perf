@@ -610,7 +610,8 @@ def _remaining(deadline: float, timeout: float) -> float:
 
 def _invoke(project: dict, headless: Path, request: dict, timeout: float,
             max_bytes: int) -> dict:
-    with tempfile.TemporaryDirectory(prefix="eu4-research-") as temporary:
+    stage_root = os.environ.get("EU4_GHIDRA_TMP") or None
+    with tempfile.TemporaryDirectory(prefix="eu4-research-", dir=stage_root) as temporary:
         folder = Path(temporary)
         deadline = time.monotonic() + timeout
         ask, answer = folder / "request.json", folder / "response.json"

@@ -292,3 +292,33 @@ independently of header-slot reuse. In that checkpoint the live translation
 call passes a zero-filled orientation mask. Establish target-backed sampling
 orientation and same-unit sampler use across stages before extending the
 claim. See the [candidate review](../../../status-history.md#december-20-autonomous-candidate-review).
+
+### Dynamic translation invocation 8 M verification and integration (2026-12-20)
+
+Session `eu4-mac-perf-link8-next` (`review/phase7-link8-next`, `bcfc1ed4` on
+seed `4b4712ef`) verified dynamic runtime GLSL 1.20 → MSL translation on
+`_GfxLinkShader` invocation 8 (`0x15eb884`, caller `0x1511f76`), removed the
+fixed 8-shader (`EU4_LIVE_MAX_SHADERS`) and 64-created-state (`kCreatedStateCap`)
+caps in favor of vector growth, and integrated cleanly onto `redevelopment`
+with dead `spirv_bytes()` removed, strict CMake missing-dep refusal, and
+offline dynamic-translation controls in `validation/live_host.mm`.
+
+- Clean seed trace `dsh-trace-bssma63d` (`4b4712ef`, `worktree_dirty: false`)
+  and updated candidate trace `dsh-trace-58uo1to2` (`e3e2e401...`, dirty)
+  both captured `_GfxLinkShader` invocation 8 (`rdi,rsi,rax`, `shader=rsi:0:120`,
+  `complete=true`, caller `0x1511f76`, `rax=1`) with event
+  `shader_linked: translated_program_admitted` for vertex digest
+  `ec699d5ff0c9a9cd8b512dccd0ed8b3c5e4eb88130e53a03dd2e21eedeb5485f` and
+  fragment digest `117a1a697ece90d45ae072216e4a16d7a9f461ef8e25caa8ed5e1d73b8f5aa53`
+  (absent from `e3b-consolidated-association`, confirming runtime translation).
+- Explicit invocation-8 comparisons are **`exact`** with zero findings and zero
+  excluded offsets: G/M (`dsh-trace-8g8d1xro` ↔ `dsh-trace-58uo1to2`) and O/M
+  (`dsh-trace-fw2al3q_` ↔ `dsh-trace-58uo1to2`).
+- Candidate capture `dsh-metal-e8r0kt6v` preserved byte-exact first-frame
+  presentation (`checkpoint-present.bgra` SHA-256 `c668b054...`) and advanced
+  to `_GfxInitializeTexture` invocation 124 (`w=2460 h=308 fmt=5`, BC3/DXT5).
+- **Open caveats:** The translated link-8 program's consuming draw is not yet
+  verified live (blocked on format-5 texture admission), and live translation
+  currently passes a zero-filled `flip_v` orientation mask (no target-backed
+  sampling orientation claim yet). Clean-commit confirmation traces for the
+  integrated revision will be recorded below once executed.

@@ -78,6 +78,8 @@ constexpr uint32_t kPresentRva = 0x15ea6cb;
 constexpr uint8_t kPresentPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b};
 constexpr uint32_t kLinkShaderRva = 0x15eb884;
 constexpr uint8_t kLinkShaderPrologue[7] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0xf7};
+constexpr uint32_t kInitializeTextureRva = 0x15ec43b;
+constexpr uint8_t kInitializeTexturePrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 
 [[noreturn]] void refuse(const char *reason) {
     std::fprintf(stderr, "eu4_gl_live: %s\n", reason);
@@ -110,6 +112,125 @@ constexpr uint8_t kLinkShaderPrologue[7] = {0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 
 
 void store_i32(void *base, std::size_t offset, std::int32_t value) {
     std::memcpy(static_cast<uint8_t *>(base) + offset, &value, sizeof value);
+}
+
+void store_u32(void *base, std::size_t offset, std::uint32_t value) {
+    std::memcpy(static_cast<uint8_t *>(base) + offset, &value, sizeof value);
+}
+
+std::uint32_t texture_bits_per_pixel(std::uint32_t format) {
+    static constexpr std::uint32_t kCompressedBits[] = {4, 4, 8, 8, 8, 8};
+    static constexpr std::uint32_t kBytesPerPixel[] = {
+        2, 2, 3, 3, 4, 4, 4, 4, 1, 1, 2, 4, 8, 4, 8, 12, 16};
+    if (format >= 1 && format <= 6) {
+        return kCompressedBits[format - 1];
+    }
+    if (format >= 7 && format <= 23) {
+        return kBytesPerPixel[format - 7] * 8u;
+    }
+    return 0;
+}
+
+bool texture_is_block_compressed(std::uint32_t format) {
+    return format >= 1 && format <= 6;
+}
+
+std::uint32_t texture_cubemap_face(std::uint32_t face) {
+    return face < 6 ? face + 0x8515u : 0u;
+}
+
+void set_open_gl_texture_format(std::uint32_t format, std::uint32_t *internal,
+                                std::uint32_t *pixel_format,
+                                std::uint32_t *pixel_type) {
+    switch (format) {
+    case 1: *internal = 0x83f1u; break;
+    case 2: *internal = 0x8c4du; break;
+    case 3: *internal = 0x83f2u; break;
+    case 4: *internal = 0x8c4eu; break;
+    case 5: *internal = 0x83f3u; break;
+    case 6: *internal = 0x8c4fu; break;
+    case 7:
+        *internal = 0x8051u;
+        *pixel_format = 0x80e1u;
+        *pixel_type = 0x8366u;
+        break;
+    case 8:
+        *internal = 0x8c41u;
+        *pixel_format = 0x80e1u;
+        *pixel_type = 0x8366u;
+        break;
+    case 9:
+        *internal = 0x8051u;
+        *pixel_format = 0x80e0u;
+        *pixel_type = 0x1401u;
+        break;
+    case 10:
+        *internal = 0x8c41u;
+        *pixel_format = 0x80e0u;
+        *pixel_type = 0x1401u;
+        break;
+    case 11:
+    case 13:
+        *internal = 0x8058u;
+        *pixel_format = 0x80e1u;
+        *pixel_type = 0x1401u;
+        break;
+    case 12:
+    case 14:
+        *internal = 0x8c43u;
+        *pixel_format = 0x80e1u;
+        *pixel_type = 0x1401u;
+        break;
+    case 15:
+        *internal = 0x1906u;
+        *pixel_format = 0x1906u;
+        *pixel_type = 0x1401u;
+        break;
+    case 16:
+        *internal = 0x1909u;
+        *pixel_format = 0x1909u;
+        *pixel_type = 0x1401u;
+        break;
+    case 17:
+        *internal = 0x822du;
+        *pixel_format = 0x1903u;
+        *pixel_type = 0x1406u;
+        break;
+    case 18:
+        *internal = 0x822fu;
+        *pixel_format = 0x8227u;
+        *pixel_type = 0x1406u;
+        break;
+    case 19:
+        *internal = 0x881au;
+        *pixel_format = 0x1908u;
+        *pixel_type = 0x1406u;
+        break;
+    case 20:
+        *internal = 0x822eu;
+        *pixel_format = 0x1903u;
+        *pixel_type = 0x1406u;
+        break;
+    case 21:
+        *internal = 0x8230u;
+        *pixel_format = 0x8227u;
+        *pixel_type = 0x1406u;
+        break;
+    case 22:
+        *internal = 0x8815u;
+        *pixel_format = 0x1907u;
+        *pixel_type = 0x1406u;
+        break;
+    case 23:
+        *internal = 0x8814u;
+        *pixel_format = 0x1908u;
+        *pixel_type = 0x1406u;
+        break;
+    default:
+        *internal = 0x80e1u;
+        *pixel_format = 0x80e1u;
+        break;
+    }
 }
 
 void gl_set_texture_sampler(void *,
@@ -279,6 +400,91 @@ void gl_enable_vertex_attribute_arrays(void *master, const void *shader) {
 }
 
 }  // namespace
+
+extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_initialize_texture(void *handle, void *header,
+                               const void *description, const void *images,
+                               std::uint32_t count) {
+    constexpr std::size_t kTextureHeaderSize = 0x44;
+    constexpr std::size_t kTextureDescriptionSize = 0x14;
+    constexpr std::size_t kTextureImageStride = 0x20;
+    (void)handle;
+    if (!eu4_live_range_readable(header, kTextureHeaderSize)) {
+        refuse("the texture header is null or unreadable");
+    }
+    if (!eu4_live_range_readable(description, kTextureDescriptionSize)) {
+        refuse("the texture description is null or unreadable");
+    }
+    const std::uint64_t image_bytes =
+        static_cast<std::uint64_t>(count) * kTextureImageStride;
+    if (count != 0 &&
+        (images == nullptr || image_bytes > SIZE_MAX ||
+         !eu4_live_range_readable(images, static_cast<std::size_t>(image_bytes)))) {
+        refuse("the texture image array is unreadable");
+    }
+    const std::uint32_t width = load_u32(description, 0);
+    const std::uint32_t height = load_u32(description, 4);
+    const std::uint32_t third = load_u32(description, 8);
+    const std::uint32_t format = load_u32(description, 0xc);
+    const std::uint32_t cube = load_u32(description, 0x10);
+    auto *bytes = static_cast<std::uint8_t *>(header);
+    bytes[0x19] = 0;
+    bytes[0x1a] = 0;
+    bytes[0x18] = cube == 1 ? 1 : 0;
+    store_u32(header, 0x28, width);
+    store_u32(header, 0x2c, height);
+    store_u32(header, 0x30, format);
+    store_u32(header, 0x34, texture_bits_per_pixel(format) >> 3);
+    store_u32(header, 0x38, width);
+    store_u32(header, 0x3c, height);
+    store_u32(header, 0x40, third);
+    const bool block_compressed = texture_is_block_compressed(format);
+    std::uint32_t internal = load_u32(header, 0x1c);
+    std::uint32_t pixel_format = load_u32(header, 0x20);
+    std::uint32_t pixel_type = load_u32(header, 0x24);
+    set_open_gl_texture_format(format, &internal, &pixel_format, &pixel_type);
+    store_u32(header, 0x1c, internal);
+    store_u32(header, 0x20, pixel_format);
+    store_u32(header, 0x24, pixel_type);
+    const GLenum target = cube == 1 ? 0x8513u : 0x0de1u;
+    GLuint name = 0;
+    glGenTextures(1, &name);
+    store_u32(header, 4, static_cast<std::uint32_t>(name));
+    glBindTexture(target, name);
+    for (std::uint32_t index = 0; index < count; ++index) {
+        const auto *image = static_cast<const std::uint8_t *>(images) +
+                            static_cast<std::size_t>(index) * kTextureImageStride;
+        const std::uint32_t level = load_u32(image, 0);
+        const std::uint32_t face = load_u32(image, 4);
+        const std::uint32_t image_width = load_u32(image, 8);
+        const std::uint32_t image_height = load_u32(image, 0xc);
+        const std::uint32_t image_size = load_u32(image, 0x10);
+        const void *data = load_pointer(image, 0x18);
+        if (block_compressed) {
+            const GLenum image_target =
+                cube == 1 ? static_cast<GLenum>(texture_cubemap_face(face))
+                          : target;
+            glCompressedTexImage2D(
+                image_target, static_cast<GLint>(level), internal,
+                static_cast<GLsizei>(image_width),
+                static_cast<GLsizei>(image_height), 0,
+                static_cast<GLsizei>(image_size), data);
+        } else {
+            const GLenum image_target =
+                cube == 1 ? static_cast<GLenum>(texture_cubemap_face(face))
+                          : static_cast<GLenum>(0x0de1u);
+            glPixelStorei(0x0cf5u, 1);
+            glTexImage2D(
+                image_target, static_cast<GLint>(level),
+                static_cast<GLint>(internal),
+                static_cast<GLsizei>(image_width),
+                static_cast<GLsizei>(image_height), 0,
+                static_cast<GLenum>(pixel_format),
+                static_cast<GLenum>(pixel_type), data);
+            glPixelStorei(0x0cf5u, 4);
+        }
+    }
+}
 
 extern "C" __attribute__((visibility("default"))) int eu4_gl_live_link_shader(
     void *master, void *shader) {
@@ -647,6 +853,10 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         {"link_shader", kLinkShaderRva, "_GfxLinkShader",
          static_cast<uint8_t>(sizeof kLinkShaderPrologue), kLinkShaderPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_link_shader)},
+        {"initialize_texture", kInitializeTextureRva, "_GfxInitializeTexture",
+         static_cast<uint8_t>(sizeof kInitializeTexturePrologue),
+         kInitializeTexturePrologue,
+         reinterpret_cast<void (*)(void)>(eu4_gl_live_initialize_texture)},
         {"set_depth_state", kSetDepthStateRva, "_GfxSetDepthStencilState",
          static_cast<uint8_t>(sizeof kSetDepthStatePrologue), kSetDepthStatePrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_set_depth_state)},

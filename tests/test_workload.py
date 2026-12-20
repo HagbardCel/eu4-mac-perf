@@ -521,7 +521,8 @@ class InspectionTests(unittest.TestCase):
                 {"name": "master", "source": "rdi", "offset": 152, "size": 240, "phase": "exit", "indirection": True}],
         }))
         (native / "lifecycle.json").write_text(json.dumps({"observation_status": "captured", "lldb_return_code": 0}))
-        (trace / "metal-report.json").write_text(json.dumps({"status": "boundary", "boundary": "_GfxResolve", "ops_executed": 2}))
+        (trace / "artifact-admission.json").write_text(json.dumps({"mode": "metal-live", "source": {"head": "d" * 40, "worktree_dirty": False}, "library": {"sha256": "e" * 64}}))
+        (trace / "metal-report.json").write_text(json.dumps({"status": "boundary", "boundary": "_GfxResolve", "ops_executed": 2, "presented_image_sha256": "f" * 64, "events": [{"kind": "shader_linked", "symbol": "_GfxLinkShader"}]}))
         (native / "observation.json").write_text(json.dumps({
             "status": "captured", "image_base": 4294967296, "invocations": [
                 {"invocation": 1, "status": "captured", "registers": {"entry": {"rdi": 1}}, "memory": {},
@@ -534,6 +535,8 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual((doc["diagnostic"], doc["sha256"], doc["kind"]), (True, sha256_bytes(acq_bytes), "native-trace"))
         self.assertEqual(doc["request"]["memory"], ["handle=rdi:0:8", "master@exit=rdi:152:240:indirect"])
         self.assertEqual((doc["request"]["prepared_association_sha256"], doc["metal_report"]["boundary"]), ("a" * 64, "_GfxResolve"))
+        self.assertEqual((doc["admission"]["library"]["sha256"], doc["metal_report"]["presented_image_sha256"],
+                          len(doc["metal_report"]["tail_events"])), ("e" * 64, "f" * 64, 1))
         self.assertEqual((doc["observation"]["invocations"]["count"], [e["invocation"] for e in doc["observation"]["invocations"]["entries"]]), (2, [2]))
         inv0 = json.loads(run_cli("--input", str(trace), "--limit", "1", "--offset", "0").stdout)["observation"]["invocations"]["entries"][0]
         self.assertNotIn("loaded_libraries", inv0)
@@ -570,7 +573,13 @@ class InspectionTests(unittest.TestCase):
             self.assertEqual((doc["kind"], doc["sha256"], doc["report"]["ops_executed"], doc["report"]["caller_rva"]),
                              ("metal-capture", sha256_bytes(report_bytes), 2, "0x149db0e"))
             self.assertEqual((doc["events"]["count"], [e["symbol"] for e in doc["events"]["entries"]]), (2, ["_GfxPresent"]))
+            self.assertEqual(len(doc["report"]["tail_events"]), 2)
             self.assertEqual(doc["admission"] is not None, has_adm)
+        tail_doc = json.loads(run_cli("--input", str(metal), "--limit", "1", "--offset", "-1").stdout)
+        self.assertEqual([e["symbol"] for e in tail_doc["events"]["entries"]], ["_GfxPresent"])
+        missing_ev = run_cli("--input", "dsh-trace-missing")
+        self.assertEqual(missing_ev.returncode, 2)
+        self.assertIn("prefix with evidence:", missing_ev.stderr)
         self.assertEqual(run_cli("--input", str(metal), "--operation", "0").returncode, 2)
         (raw / "launch-receipt.json").write_text(json.dumps({
             "ok": True, "pid": 42, "stopping_reason": "complete",
@@ -609,14 +618,26 @@ class InspectionTests(unittest.TestCase):
         shutil.copytree(metal, ev / "research/dsh-metal-sample")
         (ev / "research/dsh-metal-sample/metal-live/milestone-report.json").unlink()
         (ev / "research/dsh-metal-sample/metal-live/milestone-report.json").write_bytes(report_bytes)
+        gl_cap = ev / "research/dsh-capture-sample"
+        (gl_cap / "acquisition").mkdir(parents=True)
+        (gl_cap / "acquisition/request.json").write_text(json.dumps({"mode": "gl"}))
+        (gl_cap / "acquisition/launch-receipt.json").write_text(json.dumps({"ok": True, "pid": 7, "audio_driver": "dummy"}))
+        (gl_cap / "acquisition/observation.json").write_text(json.dumps({
+            "status": "complete", "submission_count": 1, "frame_count": 1,
+            "submissions": [{"index": 0, "kind": "draw", "caller_rva": "0x1"}]}))
+        gl_doc = json.loads(run_cli("--input", str(gl_cap), "--limit", "5").stdout)
+        self.assertEqual((gl_doc["kind"], gl_doc["receipt"]["audio_driver"], gl_doc["submissions"]["count"]),
+                         ("gl-capture", "dummy", 1))
         inv = subprocess.run(
             [sys.executable, "-E", "-s", "-B", "-m", "tools.evidence", "--limit", "5"],
             cwd=support.REPO_ROOT, capture_output=True, text=True, timeout=30,
             env={**subprocess.os.environ, "EU4_EVIDENCE_ROOT": str(ev)})
         self.assertEqual(inv.returncode, 0, inv.stderr)
         entries = json.loads(inv.stdout)["research"]["entries"]
-        self.assertEqual(entries[0]["metal_capture"]["boundary"], "_GfxPresent")
-        self.assertEqual(entries[0]["metal_capture"]["ops_executed"], 2)
+        by_path = {e["path"]: e for e in entries}
+        self.assertEqual(by_path["research/dsh-metal-sample"]["metal_capture"]["boundary"], "_GfxPresent")
+        self.assertEqual(by_path["research/dsh-metal-sample"]["metal_capture"]["ops_executed"], 2)
+        self.assertEqual(by_path["research/dsh-capture-sample"]["gl_capture"]["status"], "complete")
 
     def test_historical_preparation_preserves_source_and_receipt(self):
         source, document = support.copy("tiny-gl", support.scratch(self))

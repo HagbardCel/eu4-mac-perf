@@ -1,6 +1,6 @@
 /** EU4 scientific integration for one bounded native DSH session. */
 import { createSession } from './session.js'
-import { DEFINITIONS, mountTools } from './tools.js'
+import { activeDefinitions, mountTools } from './tools.js'
 
 export const name = 'eu4'
 export const inject = ['tools', 'goals', 'agents', 'sessions', 'agentPresets']
@@ -15,9 +15,11 @@ export function apply(ctx, config) {
       || !Array.isArray(diagnostics) || typeof acquisitionPattern !== 'string') {
     throw new Error('the EU4 plugin requires the launcher-bound session configuration')
   }
-  const session = createSession(ctx, native, DEFINITIONS.map(definition => definition.name))
+  const emulateAvailable = config?.emulateAvailable !== false
+  const session = createSession(ctx, native,
+    activeDefinitions({ emulateAvailable }).map(definition => definition.name))
   mountTools(ctx, { python, validatorCommit, evidenceRoot, researchCorpus, qualifierEnvironment, session,
-    diagnostics, acquisition: new RegExp(`^${acquisitionPattern}$`),
+    diagnostics, acquisition: new RegExp(`^${acquisitionPattern}$`), emulateAvailable,
     roots: { candidate: native.workspace, integration: infra, validator },
     live: config?.live ?? null })
   return session

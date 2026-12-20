@@ -124,10 +124,9 @@ bool eu4_live_metal_get_texture_binding(const Eu4LiveMetalAdapter *adapter,
                                         uint32_t unit,
                                         Eu4LiveMetalTextureBinding *out);
 
-/* One bounded registry for engine shader headers. A slot is reserved before
- * the engine header is allocated, published once the header exists, and then
+/* Registry for live engine shader headers. A slot is reserved before the
+ * engine header is allocated, published once the header exists, and then
  * owns that header's stage bytes and optional linked canonical program. */
-#define EU4_LIVE_MAX_SHADERS 8u
 Eu4Status eu4_live_metal_reserve_shader(Eu4LiveMetalAdapter *adapter,
                                         uint32_t *slot, char *reason,
                                         size_t reason_size);
@@ -162,6 +161,11 @@ Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
                                      const Eu4MetalProgram *program,
                                      uint32_t *program_index, char *reason,
                                      size_t reason_size);
+Eu4Status eu4_live_metal_shader_translate_link(
+    Eu4LiveMetalAdapter *adapter, const void *header,
+    const struct Eu4ShaderAttributeInput *attributes,
+    size_t attribute_count, uint32_t *program_index, char *reason,
+    size_t reason_size);
 Eu4Status eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
                                         const void *header,
                                         uint32_t *program_index,

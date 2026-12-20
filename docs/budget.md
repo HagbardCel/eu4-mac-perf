@@ -10,11 +10,23 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of **58,016 LOC** on 2026-12-20 (+3,626 from B0). This reconciles the measured 57,996 LOC harness with up to 20 lines for the silent launch change. Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
+**Harness limits.** The operator approved a permanent harness ceiling of **58,230 LOC** on 2026-12-20 (+3,840 from B0). This reconciles the prior 58,004 LOC harness with the approved `eu4_emulate` Seatbelt/Ghidra binding, `_probe_loop` shutdown-race fix, and `eu4_inspect` inspection improvements. Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### `link8-next` integration and post-mortem harness hardening (2026-12-20)
+
+Integrated the reviewed `review/phase7-link8-next` checkpoints (`4b4712ef`, `bcfc1ed4`,
+`257427b9`) covering dynamic live GLSL→MSL translation in `_GfxLinkShader`, dynamic
+shader/created-state registries, and `_GfxInitializeTexture` reconstructed GL + live
+contract (100% migration role, `ΔH = 0`), plus operator-approved Workstream 2 harness
+fixes (2A `eu4_emulate` Ghidra 12.2 / OpenJDK 25 Seatbelt & dot-free `EU4_GHIDRA_TMP`
+binding, 2B `_probe_loop` window-teardown shutdown-race fix, 2C `eu4_inspect` trace
+admission/Metal tail events/GL capture support/`evidence:` hint) under the approved
+**58,230 LOC** permanent harness ceiling (temporary overlap 0; finalized census recorded
+below after verification).
 
 ### Silent background launches (2026-12-20)
 

@@ -1153,6 +1153,51 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertTrue(capture.verify(raw)["operational"]["ok"])
         assert_cancelled_restoration(self, raw)
 
+    def test_probe_loop_shutdown_teardown_race_and_live_window_loss_refusal(self):
+        from tools import original_process as op
+        display = {"id": "7", "main_display_id": "1", "origin": "1728,0", "size": "1920x1200",
+                   "pixel_width": 1920, "pixel_height": 1200}
+        disp_obs = {"display_id": 7, "main_display_id": 1, "origin_x": 1728, "origin_y": 0,
+                    "width": 1920, "height": 1200, "mode_width": 1920, "mode_height": 1200,
+                    "pixel_width": 1920, "pixel_height": 1200, "main": False, "hidpi": False, "valid": True}
+        ok_sample = {"pid": 99, "ok": True, "window_count": 1, "all_layer_window_count": 1,
+                     "display": disp_obs, "checks": {"display": True, "foreground": True,
+                     "containment": True, "one_window": True, "geometry": True}}
+        gone_sample = {**ok_sample, "ok": False, "window_count": 0, "all_layer_window_count": 0,
+                       "checks": {"display": True, "foreground": True, "containment": False,
+                                  "one_window": False, "geometry": False}}
+
+        class FakeGame:
+            pid = 99
+            def __init__(self, exits_on_wait: bool):
+                self._rc = None
+                self._exits = exits_on_wait
+            def poll(self): return self._rc
+            def wait(self, timeout=None):
+                if self._exits:
+                    self._rc = 0
+                    return 0
+                raise subprocess.TimeoutExpired("eu4", timeout)
+
+        def run_case(*, done_on_second: bool, exits_on_wait: bool):
+            calls = iter([ok_sample, gone_sample])
+            receipt = {"window_probes": [], "isolated": False, "loaded": True}
+            comp_calls = [0]
+            def complete(_placed):
+                comp_calls[0] += 1
+                return done_on_second and comp_calls[0] >= 2
+            with mock.patch.object(op.process, "run", side_effect=lambda *a, **k: mock.Mock(
+                    stdout=json.dumps(next(calls)))), mock.patch.object(op.time, "sleep"):
+                return op._probe_loop(FakeGame(exits_on_wait), ["probe"], receipt,
+                                      op.time.monotonic() + 30, lambda: False, [], complete, display), receipt
+
+        (ok, reason), rec = run_case(done_on_second=True, exits_on_wait=False)
+        self.assertEqual((ok, reason, len(rec["window_probes"])), (True, "complete", 1))
+        (ok, reason), rec = run_case(done_on_second=False, exits_on_wait=True)
+        self.assertEqual((ok, reason, len(rec["window_probes"])), (False, "exited", 1))
+        with self.assertRaisesRegex(op.LaunchError, "actual game window isolation failed"):
+            run_case(done_on_second=False, exits_on_wait=False)
+
     def test_settings_failure_after_replacement(self):
         for restore_failure in (False, True):
             with self.subTest(restore_failure=restore_failure):

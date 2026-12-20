@@ -24,12 +24,16 @@ class LauncherPathTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS Seatbelt")
     def test_candidate_sandbox_reads_and_writes(self):
         root = support.scratch(self).resolve()
-        workspace, objects, archive, evidence, corpus, shader_deps = [
-            root / name for name in ("candidate", "store", "archive", "evidence", "corpus", "shader-deps")]
-        for directory in (workspace / ".build", objects, archive, corpus, shader_deps,
-                          evidence / "research/dsh-trace-abcdefgh", evidence / "research/old-worktree"):
+        workspace, objects, archive, evidence, corpus, shader_deps, gproj, gscratch = [
+            root / name for name in ("candidate", "store", "archive", "evidence", "corpus",
+                                     "shader-deps", "ghidra-proj", "ghidra-scratch")]
+        for directory in (workspace / ".build", objects, archive, corpus, shader_deps, gproj, gscratch,
+                          evidence / "research/dsh-trace-abcdefgh", evidence / "research/old-worktree",
+                          evidence / "original/functions"):
             directory.mkdir(parents=True)
             (directory / "sentinel").write_text("present")
+        gmeta = evidence / "original/ghidra_project.json"
+        gmeta.write_text("present")
         (workspace / ".git").write_text("metadata")
         (workspace / "alias").symlink_to(archive / "sentinel")
         for hidden in ("AGENTS.md", "docs/budget.md", "docs/assessment/a.md", "docs/plans/p.md"):
@@ -38,11 +42,13 @@ class LauncherPathTests(unittest.TestCase):
             target.write_text("harness-only")
         args = dict(candidate=workspace, git_common=objects, evidence=evidence,
                     validator=archive, home=root / "home")
+        emulation = {"ghidra": shader_deps, "java": shader_deps, "metadata": gmeta,
+                     "project_dir": gproj, "scratch": gscratch}
         with mock.patch.dict(LAUNCHER.ENV, {"EU4_SHADER_DEPS_PREFIX": str(archive)}):
             with self.assertRaisesRegex(SystemExit, "overlap operator data"):
                 LAUNCHER.sandbox_profile(args, {"research_corpus": corpus})
         with mock.patch.dict(LAUNCHER.ENV, {"EU4_SHADER_DEPS_PREFIX": str(shader_deps)}):
-            profile = LAUNCHER.sandbox_profile(args, {"research_corpus": corpus})
+            profile = LAUNCHER.sandbox_profile(args, {"research_corpus": corpus, "emulation": emulation})
         runner = [sys.executable, "-I", "-B", str(LAUNCHER.ROOT / "dsh/run.py"),
                   "--sandbox-worker", str(workspace), profile, json.dumps(LAUNCHER.compiler_environment())]
         installed = Path(shutil.which("dsh")).resolve().parents[1] / "node_modules/@deepseek-ai"
@@ -62,22 +68,25 @@ process.stdout.write(JSON.stringify(argv.slice(0, -1)));
             ["node", "--input-type=module", "-e", provider, str(installed),
              str(workspace), json.dumps(runner)], text=True))
         allowed = [objects / "sentinel", corpus / "sentinel",
-                   evidence / "research/dsh-trace-abcdefgh/sentinel", shader_deps / "sentinel"]
+                   evidence / "research/dsh-trace-abcdefgh/sentinel", shader_deps / "sentinel",
+                   gmeta, gproj / "sentinel"]
         denied = [archive / "sentinel", workspace / "alias",
                   evidence / "research/old-worktree/sentinel",
+                  evidence / "original/functions/sentinel",
                   workspace / "AGENTS.md", workspace / "docs/budget.md",
                   workspace / "docs/assessment/a.md", workspace / "docs/plans/p.md"]
         probe = """
 import os, pathlib, shutil, subprocess, sys
-for p in sys.argv[1:5]:
+for p in sys.argv[1:7]:
     assert pathlib.Path(p).read_text() == "present"
-for p in sys.argv[5:]:
+for p in sys.argv[7:]:
     try:
         pathlib.Path(p).read_bytes()
     except PermissionError:
         pass
     else:
         raise AssertionError(p)
+(pathlib.Path(os.environ["EU4_GHIDRA_TMP"]) / "stage").write_text("ok")
 deps = pathlib.Path(os.environ["EU4_SHADER_DEPS_PREFIX"]).resolve()
 assert deps == pathlib.Path(sys.argv[4]).resolve().parent
 try:
@@ -97,7 +106,8 @@ sibling.mkdir(parents=True, exist_ok=True)
 assert (ws / ".build/.sandbox-tmp") not in sibling.parents
 """
         child = [sys.executable, "-I", "-c", probe, *map(str, allowed + denied)]
-        child_env = {**os.environ, "EU4_SHADER_DEPS_PREFIX": str(shader_deps)}
+        child_env = {**os.environ, "EU4_SHADER_DEPS_PREFIX": str(shader_deps),
+                     "EU4_GHIDRA_TMP": str(gscratch)}
         result = subprocess.run([*wrapped, *child], cwd=workspace, env=child_env,
                                 capture_output=True, text=True)
         if result.returncode == 71 and "sandbox_apply: Operation not permitted" in result.stderr:
@@ -133,6 +143,8 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                 LAUNCHER.research_corpus(candidate, {temp})
             with self.assertRaisesRegex(SystemExit, "candidate-controlled"):
                 LAUNCHER.research_corpus(trusted, {temp})
+        with mock.patch.dict(LAUNCHER.ENV, {"GHIDRA_INSTALL": str(root / "absent"), "JAVA_HOME": str(root / "absent")}):
+            self.assertIsNone(LAUNCHER.emulation_binding({"candidate": candidate, "evidence": root}, {temp}))
 
     def test_live_capture_mode_binding(self):
         root = support.scratch(self).resolve()

@@ -2471,3 +2471,42 @@ before the trace could observe the device open returning. Focus stayed with
 the foreground application and the original settings digest was restored.
 The receipt establishes driver selection at entry. Completed initialization
 still needs an admitted launch.
+
+## December 20 `link8-next` review, integration, and harness hardening
+
+Session `session-07c575d5-4d7c-4226-82bb-8fa31284b3ce` (`eu4-mac-perf-link8-next`,
+seeded at `4b4712ef`, preserved on `review/phase7-link8-next`) ran 27.8 minutes
+of a 60-minute envelope across 2 rounds (194 steps, 346 tool calls), settled
+`bcfc1ed4` and `257427b9`, and terminated with `operational-error` in
+`eu4_emulate` after Seatbelt denied `/Users/fabian/eu4-science/original/ghidra_project.json`.
+
+- **Integrated migration progress (`ΔH = 0`):** Round 1 verified dynamic runtime
+  GLSL 1.20 → MSL translation on `_GfxLinkShader` invocation 8 (`dsh-trace-bssma63d`
+  clean seed, `dsh-trace-58uo1to2` updated; G/M and O/M `exact`), grew shader and
+  created-state registries via vectors, preserved byte-exact first-frame presentation
+  (`c668b054...`), and advanced to `_GfxInitializeTexture` inv 124 (format 5 BC3).
+  Round 2 verified the original `_GfxInitializeTexture` format/bpp tables in the
+  pinned Mach-O, implemented `eu4_gl_live_initialize_texture` and
+  `compare_initialize_texture`, and achieved inv 1 O/G `exact`
+  (`dsh-trace-pypix4rf` ↔ `dsh-trace-swp2afmt`). Both rounds were integrated onto
+  `redevelopment` with dead `spirv_bytes()` removed, strict CMake missing-dep
+  refusal, state/counter reset cleanup, dynamic-translation host controls, and
+  BC3 contract tests. `review/phase7-180c` (`5fbfe5bc`)'s 7 unverified M
+  replacements and `backend.h` ABI changes remain deferred.
+- **Tooling & context findings addressed:**
+  1. `eu4_emulate` auto-binds Homebrew Ghidra 12.2 + OpenJDK 25, admits literal
+     `ghidra_project.json`, `project_dir`, and dot-free `EU4_GHIDRA_TMP` under
+     Seatbelt (keeping `original/functions/` and `original/rendering/` denied),
+     and omits `eu4_emulate` when Ghidra/JDK are unprovisioned.
+  2. `tools/original_process.py:_probe_loop` tolerates clean window teardown
+     (`window_count == 0`, `all_layer_window_count == 0`, valid `display` &
+     `foreground`) once `complete(placed)` holds or the child exits within 0.5s,
+     eliminating the `dsh-metal-5ubkl361` shutdown-race false termination while
+     keeping live window-loss refusal intact.
+  3. `tools/evidence.py` (`eu4_inspect`) adds trace `admission` + `metal_report`
+     tail events, Metal capture `tail_events` + negative `offset`, GL capture
+     inspection (`dsh-capture-*`), and a missing-`evidence:` hint.
+  4. `AGENTS.migration.md` restores the explicit prohibition on `bash` repo
+     inspection (which had regressed to 232 `bash` inspect/Python calls and
+     1.13M chars / 26 spills in `link8-next`), and `dsh/README.md` sets the
+     canonical live timeout to `--live-timeout 120` (~45s LLDB+Rosetta startup).

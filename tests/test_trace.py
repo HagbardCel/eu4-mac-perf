@@ -3047,6 +3047,167 @@ class LinkShaderContractTests(unittest.TestCase):
             "incomplete")
 
 
+class InitializeTextureContractTests(unittest.TestCase):
+    """Scoped `_GfxInitializeTexture` header, input and allocation contract."""
+
+    HEADER = 0x7000
+    DESCRIPTION = 0x7100
+    IMAGE = 0x7200
+    WIDTH = 4
+    HEIGHT = 4
+    THIRD = 1
+    FORMAT = 0xB
+
+    @classmethod
+    def _description(cls) -> bytes:
+        return struct.pack("<IIIII", cls.WIDTH, cls.HEIGHT, cls.THIRD,
+                           cls.FORMAT, 0)
+
+    @classmethod
+    def _header_exit(cls) -> bytes:
+        data = bytearray(fc.INITIALIZE_TEXTURE_HEADER_SIZE)
+        struct.pack_into("<I", data, 0x04, 1)
+        struct.pack_into("<I", data, 0x1C, 0x8058)
+        struct.pack_into("<I", data, 0x20, 0x80E1)
+        struct.pack_into("<I", data, 0x24, 0x1401)
+        struct.pack_into("<I", data, 0x28, cls.WIDTH)
+        struct.pack_into("<I", data, 0x2C, cls.HEIGHT)
+        struct.pack_into("<I", data, 0x30, cls.FORMAT)
+        struct.pack_into("<I", data, 0x34, 4)
+        struct.pack_into("<I", data, 0x38, cls.WIDTH)
+        struct.pack_into("<I", data, 0x3C, cls.HEIGHT)
+        struct.pack_into("<I", data, 0x40, cls.THIRD)
+        return bytes(data)
+
+    @classmethod
+    def _image(cls) -> bytes:
+        return struct.pack("<IIIII", 0, 0, cls.WIDTH, cls.HEIGHT, 0x40) + \
+            b"\0" * 4 + struct.pack("<Q", 0x9000)
+
+    @classmethod
+    def _state(cls, mode: str, *, candidate: bool, mutate=None) -> dict:
+        entry_header = bytes(fc.INITIALIZE_TEXTURE_HEADER_SIZE)
+        exit_header = cls._header_exit()
+        description = cls._description()
+        image = cls._image()
+        observation = {
+            "status": "observed",
+            "evidence_tier": ("authentic-original" if mode == "gl"
+                              else "authentic-candidate"),
+            "image_base": 0x100000000,
+            "return_address": 0x100000000 + 0x15EC663,
+            "invocation": 1,
+            "admission": {"complete": True},
+            "registers": {
+                "entry": {"rdi": 0x6000, "rsi": cls.HEADER,
+                          "rdx": cls.DESCRIPTION, "rcx": cls.IMAGE, "r8": 1},
+                "exit": {"rdi": 0x6008, "rsi": 5, "rdx": 4, "rcx": 0x100,
+                         "r8": 0x200},
+            },
+            "memory": {
+                "entry": {
+                    "header": {"address": cls.HEADER,
+                               "bytes": entry_header.hex()},
+                    "description": {"address": cls.DESCRIPTION,
+                                    "bytes": description.hex()},
+                    "image0": {"address": cls.IMAGE, "bytes": image.hex()},
+                },
+                "exit": {
+                    "header": {"address": cls.HEADER,
+                               "bytes": exit_header.hex()},
+                    "description": {"address": cls.DESCRIPTION,
+                                    "bytes": description.hex()},
+                    "image0": {"address": cls.IMAGE, "bytes": image.hex()},
+                },
+            },
+        }
+        if mutate:
+            mutate(observation)
+        symbol = ("eu4_gl_live_initialize_texture"
+                  if mode == "gl-live"
+                  else "eu4_metal_live_initialize_texture")
+        return {
+            "request": {
+                "function": "_GfxInitializeTexture", "rva": "0x15ec43b",
+                "mode": mode,
+                "executable_sha256": "a" * 64,
+                "replacement": ({"symbol": symbol} if candidate else None),
+            },
+            "observation": observation,
+            "record": {"mode": mode},
+        }
+
+    @staticmethod
+    def _patch(observation, phase: str, region: str, offset: int,
+               value: int, size: int = 4):
+        record = observation["memory"][phase][region]
+        data = bytearray.fromhex(record["bytes"])
+        data[offset:offset + size] = value.to_bytes(size, "little")
+        record["bytes"] = data.hex()
+
+    def test_texture_initialization_is_exact_across_modes(self):
+        original = self._state("gl", candidate=False)
+        for mode in ("gl-live", "metal-live"):
+            result = fc.compare_initialize_texture(
+                original, self._state(mode, candidate=True))
+            self.assertEqual(result["disposition"], "exact", result)
+
+    def test_compressed_format5_bc3_preserves_entry_pixel_fields(self):
+        def make_bc3(o):
+            self._patch(o, "entry", "header", 0x20, 0x11223344)
+            self._patch(o, "entry", "header", 0x24, 0x55667788)
+            for ph in ("entry", "exit"):
+                self._patch(o, ph, "description", 0x0C, 5)
+                self._patch(o, ph, "image0", 0x10, 16)
+            self._patch(o, "exit", "header", 0x1C, 0x83F3)
+            self._patch(o, "exit", "header", 0x20, 0x11223344)
+            self._patch(o, "exit", "header", 0x24, 0x55667788)
+            self._patch(o, "exit", "header", 0x30, 5)
+            self._patch(o, "exit", "header", 0x34, 1)
+
+        original = self._state("gl", candidate=False, mutate=make_bc3)
+        candidate = self._state("gl-live", candidate=True, mutate=make_bc3)
+        self.assertEqual(
+            fc.compare_initialize_texture(original, candidate)["disposition"],
+            "exact")
+
+    def test_header_description_image_and_count_mutations_diverge(self):
+        original = self._state("gl", candidate=False)
+        cases = (
+            lambda o: self._patch(o, "exit", "header", 0x1C, 0x83F3),
+            lambda o: self._patch(o, "exit", "header", 0x0C, 0xFF),
+            lambda o: self._patch(o, "exit", "header", 0x34, 7),
+            lambda o: self._patch(o, "exit", "description", 0, 8),
+            lambda o: self._patch(o, "exit", "image0", 0x10, 0x10),
+        )
+        for mutate in cases:
+            with self.subTest(mutant=mutate):
+                candidate = self._state("gl-live", candidate=True,
+                                        mutate=mutate)
+                self.assertEqual(
+                    fc.compare_initialize_texture(original, candidate)["disposition"],
+                    "divergent")
+        unsupported = self._state(
+            "gl-live", candidate=True,
+            mutate=lambda o: o["registers"]["entry"].__setitem__("r8", 2))
+        self.assertEqual(
+            fc.compare_initialize_texture(original, unsupported)["disposition"],
+            "unsupported")
+
+    def test_incomplete_admission_is_not_compared(self):
+        original = self._state("gl", candidate=False)
+        candidate = self._state("gl-live", candidate=True)
+        candidate["observation"]["admission"]["complete"] = False
+        self.assertEqual(
+            fc.compare_initialize_texture(original, candidate)["disposition"],
+            "incomplete")
+        identity = self._state("gl-live", candidate=True)
+        identity["observation"]["memory"]["exit"]["header"]["address"] += 8
+        self.assertEqual(
+            fc.compare_initialize_texture(original, identity)["disposition"],
+            "incomplete")
+
+
 class DrawContractTests(unittest.TestCase):
     """Scoped `_GfxDraw` dirty-state, argument and preservation contract."""
 

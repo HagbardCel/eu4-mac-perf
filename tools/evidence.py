@@ -215,9 +215,25 @@ def inspect_trace(directory: Path | str, *, limit: int = DISCOVERY_LIMIT, offset
                        for inv in paged["entries"] if isinstance(inv, dict)]
             observation = {"status": obs.get("status"), "detail": obs.get("detail"), "image_base": obs.get("image_base"),
                            "invocations": {**paged, "entries": compact}}
+    metal_report = None
+    metal_path = input_dir / "metal-report.json"
+    if metal_path.exists() or metal_path.is_symlink():
+        _, rep = _admitted_json(metal_path, input_dir, TRACE_OBSERVATION_BYTES)
+        metal_events = rep.get("events") if isinstance(rep.get("events"), list) else []
+        metal_report = {
+            **{k: rep[k] for k in ("status", "boundary_kind", "boundary_disposition",
+                                   "boundary", "boundary_rva", "caller_rva",
+                                   "checkpoint_reached", "checkpoint_image_sha256",
+                                   "presented_reached", "presented_image_sha256",
+                                   "ops_executed") if k in rep},
+            "events_count": len(metal_events),
+            "tail_events": metal_events[-10:],
+        }
     return {
         "input": str(input_dir), "sha256": sha256_bytes(raw), "kind": "native-trace", "mode": mode,
         "evidence_tier": "authentic-original" if mode == "gl" else "authentic-candidate",
+        "admission": _optional_fields(input_dir / "artifact-admission.json", input_dir,
+                                      ("mode", "source", "library")),
         "request": {
             "function": request.get("function"), "rva": request.get("rva"), "mode": request.get("mode", mode),
             "replacement": replacement.get("symbol"), "site": request.get("site"),
@@ -229,8 +245,7 @@ def inspect_trace(directory: Path | str, *, limit: int = DISCOVERY_LIMIT, offset
         },
         "lifecycle": _optional_fields(input_dir / "native/lifecycle.json", input_dir, (
             "observation_status", "debuggee_state", "debuggee_exit_status", "lldb_return_code", "timed_out", "interrupted")),
-        "metal_report": _optional_fields(input_dir / "metal-report.json", input_dir, (
-            "status", "boundary_kind", "boundary_disposition", "boundary", "boundary_rva", "checkpoint_reached", "ops_executed")),
+        "metal_report": metal_report,
         "observation": observation,
         "limits": {"listing_limit": limit, "offset": offset, "observation_max_bytes": TRACE_OBSERVATION_BYTES},
     }
@@ -246,79 +261,116 @@ METAL_REPORT_FIELDS = (
     "shutdown_completed", "terminal_failure", "init_witness")
 
 
-def _metal_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
+def _has_entry(directory: Path, *names: str) -> bool:
+    return any((directory / n).exists() or (directory / n).is_symlink() for n in names)
+
+
+def _capture_dirs(directory: Path, subdir: str, required: tuple[str, ...],
+                  any_of: tuple[str, ...] = ()) -> tuple[Path, Path] | None:
     if directory.is_symlink() or not directory.is_dir():
         return None
-    sub = directory / "metal-live"
-    for root_dir, raw_dir in ((directory, sub), (directory, directory)):
+    for root_dir, raw_dir in ((directory, directory / subdir), (directory, directory)):
         if raw_dir.is_symlink() or not raw_dir.is_dir():
             continue
-        if any((raw_dir / name).exists() or (raw_dir / name).is_symlink()
-               for name in ("milestone-report.json", "metal-live-config.json")):
+        if all(_has_entry(raw_dir, n) for n in required) and (not any_of or _has_entry(raw_dir, *any_of)):
             return root_dir, raw_dir
     return None
 
 
-def _metal_capture_summary(directory: Path) -> dict | None:
-    """Concise retained Metal-capture metadata from declared report metadata."""
+def _metal_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
+    return _capture_dirs(directory, "metal-live", (), ("milestone-report.json", "metal-live-config.json"))
+
+
+def _gl_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
+    return _capture_dirs(directory, "acquisition", ("observation.json",), ("launch-receipt.json", "request.json"))
+
+
+def _capture_summary(directory: Path, dirs_fn, filename: str, keys: tuple[str, ...], extra: dict) -> dict | None:
     try:
-        pair = _metal_capture_dirs(directory)
-        if pair is None:
-            return None
-        root_dir, raw_dir = pair
-        report = _optional_fields(
-            raw_dir / "milestone-report.json", root_dir,
-            ("status", "boundary", "boundary_kind", "ops_executed", "checkpoint_reached"),
-            max_bytes=TRACE_OBSERVATION_BYTES)
+        pair = dirs_fn(directory)
+        data = None if pair is None else _optional_fields(
+            pair[1] / filename, pair[0], keys, max_bytes=TRACE_OBSERVATION_BYTES)
     except (EvidenceError, OSError, ValueError, RecursionError):
         return None
-    if report is None:
+    return None if data is None else {"acquisition": str(directory), **extra, **data}
+
+
+def _metal_capture_summary(directory: Path) -> dict | None:
+    return _capture_summary(
+        directory, _metal_capture_dirs, "milestone-report.json",
+        ("status", "boundary", "boundary_kind", "ops_executed", "checkpoint_reached"),
+        {"mode": "metal-live", "evidence_tier": "authentic-candidate"})
+
+
+def _gl_capture_summary(directory: Path) -> dict | None:
+    return _capture_summary(
+        directory, _gl_capture_dirs, "observation.json",
+        ("status", "submission_count", "frame_count"), {"mode": "gl"})
+
+
+def _optional_receipt(raw_dir: Path, root_dir: Path, keys: tuple[str, ...]) -> dict | None:
+    path = raw_dir / "launch-receipt.json"
+    if not _has_entry(raw_dir, "launch-receipt.json"):
         return None
-    return {"acquisition": str(directory), "mode": "metal-live",
-            "evidence_tier": "authentic-candidate", **report}
+    if admitted_output_file(path, root_dir).stat().st_size > RECEIPT_MAX_BYTES:
+        return {"omitted": f"launch-receipt.json exceeds {RECEIPT_MAX_BYTES}-byte bound"}
+    return _optional_fields(path, root_dir, keys, max_bytes=RECEIPT_MAX_BYTES)
 
 
 def inspect_metal_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
                           offset: int = 0) -> dict:
     """Summarize one retained exclusive-Metal capture with bounded paged events."""
-    input_dir = Path(directory)
-    if input_dir.is_symlink() or not input_dir.is_dir():
-        raise EvidenceError(f"metal capture directory is not admitted: {input_dir}")
-    pair = _metal_capture_dirs(input_dir)
+    pair = _metal_capture_dirs(Path(directory))
     if pair is None:
         raise EvidenceError("directory is not a supported metal-live capture")
     root_dir, raw_dir = pair
-    req_path, rep_path = raw_dir / "request.json", raw_dir / "milestone-report.json"
-    req_raw, req = (_admitted_json(req_path, root_dir)
-                    if req_path.exists() or req_path.is_symlink() else (None, {}))
-    rep_raw, rep = (_admitted_json(rep_path, root_dir, TRACE_OBSERVATION_BYTES)
-                    if rep_path.exists() or rep_path.is_symlink() else (None, None))
+    req_raw, req = _admitted_json(raw_dir / "request.json", root_dir) if _has_entry(raw_dir, "request.json") else (None, {})
+    rep_raw, rep = _admitted_json(raw_dir / "milestone-report.json", root_dir, TRACE_OBSERVATION_BYTES) if _has_entry(raw_dir, "milestone-report.json") else (None, None)
     if req_raw is None and rep_raw is None:
         raise EvidenceError("metal capture has no request or milestone report")
-    receipt_path, receipt = raw_dir / "launch-receipt.json", None
-    if receipt_path.exists() or receipt_path.is_symlink():
-        if admitted_output_file(receipt_path, root_dir).stat().st_size > RECEIPT_MAX_BYTES:
-            receipt = {"omitted": f"launch-receipt.json exceeds {RECEIPT_MAX_BYTES}-byte bound"}
-        else:
-            receipt = _optional_fields(
-                receipt_path, root_dir,
-                ("ok", "pid", "stopping_reason", "isolated", "loaded", "cleanup", "problems"),
-                max_bytes=RECEIPT_MAX_BYTES)
-    admission = (_optional_fields(root_dir / "artifact-admission.json", root_dir,
-                                  ("mode", "source", "library"))
+    receipt = _optional_receipt(
+        raw_dir, root_dir, ("ok", "pid", "stopping_reason", "isolated", "loaded", "cleanup", "problems"))
+    admission = (_optional_fields(root_dir / "artifact-admission.json", root_dir, ("mode", "source", "library"))
                  if root_dir != raw_dir else None)
-    report_summary = ({k: rep[k] for k in METAL_REPORT_FIELDS if k in rep}
-                      if isinstance(rep, dict) else None)
+    report_summary = {k: rep[k] for k in METAL_REPORT_FIELDS if k in rep} if isinstance(rep, dict) else None
     raw_events = rep.get("events") if isinstance(rep, dict) and isinstance(rep.get("events"), list) else []
+    if report_summary is not None:
+        report_summary["tail_events"] = raw_events[-5:]
+    ev_offset = max(0, len(raw_events) + offset) if offset < 0 else offset
     return {
-        "input": str(input_dir),
-        "sha256": sha256_bytes(rep_raw if rep_raw is not None else req_raw),
-        "kind": "metal-capture", "mode": "metal-live",
-        "evidence_tier": "authentic-candidate",
+        "input": str(directory), "sha256": sha256_bytes(rep_raw if rep_raw is not None else req_raw),
+        "kind": "metal-capture", "mode": "metal-live", "evidence_tier": "authentic-candidate",
         "request": {k: req[k] for k in ("mode", "executable", "library", "prepared_programs") if k in req},
         "admission": admission, "receipt": receipt, "report": report_summary,
-        "events": page(raw_events, limit, offset),
-        "limits": {"listing_limit": limit, "offset": offset, "observation_max_bytes": TRACE_OBSERVATION_BYTES},
+        "events": page(raw_events, limit, ev_offset),
+        "limits": {"listing_limit": limit, "offset": ev_offset, "observation_max_bytes": TRACE_OBSERVATION_BYTES},
+    }
+
+
+def inspect_gl_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
+                       offset: int = 0) -> dict:
+    """Summarize one retained GL rendering capture from declared metadata."""
+    pair = _gl_capture_dirs(Path(directory))
+    if pair is None:
+        raise EvidenceError("directory is not a supported GL capture")
+    root_dir, raw_dir = pair
+    obs_raw, obs = _admitted_json(raw_dir / "observation.json", root_dir, RECEIPT_MAX_BYTES)
+    req = _admitted_json(raw_dir / "request.json", root_dir)[1] if _has_entry(raw_dir, "request.json") else {}
+    receipt = _optional_receipt(
+        raw_dir, root_dir, ("ok", "pid", "stopping_reason", "isolated", "loaded", "audio_driver", "problems"))
+    subs = obs.get("submissions") if isinstance(obs.get("submissions"), list) else []
+    paged = page([{k: s[k] for k in ("index", "kind", "caller_rva", "mode", "count",
+                                     "native_program", "before", "after") if k in s}
+                  for s in subs if isinstance(s, dict)], limit, offset)
+    return {
+        "input": str(directory), "sha256": sha256_bytes(obs_raw),
+        "kind": "gl-capture", "mode": req.get("mode", "gl"),
+        "request": {k: req[k] for k in ("mode", "executable", "library") if k in req},
+        "receipt": receipt,
+        "observation": {k: obs[k] for k in ("status", "reason", "submission_count", "frame_count",
+                                            "context", "process", "frames", "artifacts") if k in obs},
+        "submissions": paged,
+        "limits": {"listing_limit": limit, "offset": offset, "observation_max_bytes": RECEIPT_MAX_BYTES},
     }
 
 
@@ -458,6 +510,8 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
         elif not directory.is_symlink():
             if summary := _metal_capture_summary(directory):
                 item["metal_capture"] = summary
+            elif summary := _gl_capture_summary(directory):
+                item["gl_capture"] = summary
     collections = {
         name: (False if binding and name != DIAGNOSTIC_TREE else (evidence / name).is_dir())
         for name in ("workloads", "import", "original", "qualification",
@@ -608,6 +662,7 @@ def main(argv: list[str] | None = None) -> int:
                 (arguments.input / "acquisition.json").exists()
                 or (arguments.input / "acquisition.json").is_symlink()
                 or _metal_capture_dirs(arguments.input) is not None
+                or _gl_capture_dirs(arguments.input) is not None
                 or (arguments.input / "association.json").exists()
                 or (arguments.input / "association.json").is_symlink()):
             if any(value is not None for value in
@@ -619,6 +674,8 @@ def main(argv: list[str] | None = None) -> int:
                 result = inspect_trace(arguments.input, limit=limit, offset=arguments.offset)
             elif _metal_capture_dirs(arguments.input) is not None:
                 result = inspect_metal_capture(arguments.input, limit=limit, offset=arguments.offset)
+            elif _gl_capture_dirs(arguments.input) is not None:
+                result = inspect_gl_capture(arguments.input, limit=limit, offset=arguments.offset)
             else:
                 result = inspect_prepared_association(arguments.input, limit=limit, offset=arguments.offset)
         else:
@@ -637,7 +694,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except (EvidenceError, ValueError, FileNotFoundError, IsADirectoryError,
             NotADirectoryError) as error:
-        print(f"evidence: {error}", file=sys.stderr)
+        hint = ("; for retained evidence under research/, prefix with evidence: "
+                "(e.g. evidence:dsh-trace-<id>)"
+                if arguments.input is not None and not arguments.input.exists()
+                and arguments.input.name.startswith(("dsh-", "e3b-", "g2")) else "")
+        print(f"evidence: {error}{hint}", file=sys.stderr)
         return 2
     except OSError as error:
         return unavailable(error)

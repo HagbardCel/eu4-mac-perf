@@ -408,12 +408,20 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
                              handle_sigterm=False)
         sample = json.loads(result.stdout)
         receipt["window_probes"].append(sample)
-        # An exited process can lose its window between poll and sampling.
+        # A completed or exiting process can tear down its window during shutdown.
         if placed and isinstance(sample, dict) and sample.get("window_count") == 0 and \
-                game.poll() is not None:
-            _probe_placement(sample, game.pid, False, display)
-            receipt["window_probes"].pop()
-            break
+                sample.get("all_layer_window_count", 0) == 0:
+            exited = game.poll() is not None
+            if not exited and not complete(placed):
+                try:
+                    game.wait(timeout=min(0.5, max(0.0, remaining - 10)))
+                except subprocess.TimeoutExpired:
+                    pass
+                exited = game.poll() is not None
+            if exited or complete(placed):
+                _probe_placement(sample, game.pid, False, display)
+                receipt["window_probes"].pop()
+                break
         placed = _probe_placement(sample, game.pid, placed, display)
         receipt["isolated"] = placed
         if (placed or not require_placement_for_lsof) and not receipt["loaded"] and \

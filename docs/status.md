@@ -2,23 +2,27 @@
 
 ## Migration orientation
 
-- **Integrated renderer on `redevelopment` (`5e9d24c9`).**
-  Exclusive Metal runs from `_GfxInit` through texture upload, 7 prepared shaders,
-  `_GfxClear` (`ops_executed: 1`, `checkpoint-clear.bgra` black),
-  `_GfxSetShader`, `_GfxSetTextures`, `_GfxDraw` (`ops_executed: 2`,
+- **Integrated renderer on `redevelopment` (work in progress; clean qualification pending commit).**
+  Exclusive Metal runs from `_GfxInit` through texture upload, 7 prepared shaders
+  plus **live dynamic GLSL 1.20 → MSL translation** (`glslang` + `SPIRV-Cross` at
+  `_GfxLinkShader` invocation 8, `translated_program_admitted`), `_GfxClear`
+  (`ops_executed: 1`, `checkpoint-clear.bgra` black), `_GfxSetShader`,
+  `_GfxSetTextures`, `_GfxDraw` (`ops_executed: 2`,
   `CEU3Graphics::ShowBasicLoadText` on the 1728×1117 default back buffer),
-  `_GfxSetDepthStencilState`, and `_GfxPresent` (`drawable_blit_submitted` to
+  `_GfxSetDepthStencilState`, `_GfxPresent` (`drawable_blit_submitted` to
   `CAMetalLayer`, `gl_trap_count: 0`, `prohibited_gl_count: 0`,
-  `checkpoint-present.bgra` SHA-256 `c668b054...`; capture `dsh-metal-3k842kjl`),
-  stopping at `_GfxLinkShader` invocation 8 (`0x15eb884`, caller `0x1511f76`,
-  `"no prepared program matches the reached interface"`).
-  **First-frame O/M pixel equality established:** `tools.compare` between
+  `checkpoint-present.bgra` SHA-256 `c668b054...`), and dynamic vector growth
+  for shader/created-state registries, stopping at `_GfxInitializeTexture`
+  invocation 124 (`0x15ec43b`, caller `0x15ec663`, `w=2460 h=308 fmt=5` BC3/DXT5,
+  `"texture format is outside the admitted startup formats"`; candidate capture
+  `dsh-metal-e8r0kt6v`).
+  **First-frame O/M pixel equality preserved:** `tools.compare` between
   authentic original-GL `_GfxPresent` inv 1 (`dsh-capture-jl8vap8q/acquisition/frame-0-pre.bgra`,
   `glClear` → `glDrawArrays` `program-0` → `flushBuffer`, `samples: 4`) and
-  exclusive Metal (`dsh-metal-3k842kjl/metal-live/checkpoint-present.bgra`)
-  returned **`exact: true` (0 / 1,930,176 mismatched pixels, `max_channel_error: 0`)**.
+  exclusive Metal (`checkpoint-present.bgra` SHA-256 `c668b054...`) is
+  **`exact: true` (0 / 1,930,176 mismatched pixels, `max_channel_error: 0`)**.
 - **28 Metal function replacements and one intercepted callsite.**
-  Nine dedicated O/G/M function comparison contracts cover scoped effects
+  Ten dedicated O/G/M function comparison contracts cover scoped effects
   (`LIVE_CONTRACTS` in `validation/function_compare.py`).
   - Depth-stencil create, blend-state create and vertex buffer binding.
   - [Shader selection](knowledge/gfx/shaders/_GfxSetShader.md) (O/G/M `exact`).
@@ -26,19 +30,18 @@
   - [Loading draw submission](knowledge/gfx/draw/_GfxDraw.md) (inv 1 O/G/M `exact`; CPU/ABI + Frame-0 pixel-exact O/M).
   - [Depth-stencil state setter](knowledge/gfx/state/_GfxSetDepthStencilState.md) (inv 3↔1 O/G/M `exact`).
   - [Presentation](knowledge/gfx/init/_GfxPresent.md) (inv 1 O/G/M `exact`; drawable blit + first-present readback `checkpoint-present.bgra` pixel-exact vs original GL `dsh-capture-jl8vap8q`).
-  - [Shader linking](knowledge/gfx/shaders/_GfxLinkShader.md) (inv 1 O/G/M `exact` under admitted Metal activity semantics; inv 8 O/G `exact`).
-- **Next comparison.** Start at [shader linking invocation 8](knowledge/gfx/shaders/_GfxLinkShader.md#dynamic-translation-candidate-review-2026-12-20).
-  Retained O/G is exact for caller `0x1511f76`. Obtain corresponding M entry
-  and exit observations using the dynamic translation path, then evaluate
-  G/M and O/M before continuing to the next lifetime boundary.
-  The universal static shader dependencies are provisioned at
-  `$EU4_SHADER_DEPS_PREFIX`.
-- **Preserved candidate (`review/phase7-180c`, `5fbfe5bc`).** 35 Metal
-  replacements, including seven experimental additions. A dirty candidate
-  capture reached 474 operations and retained the same first presented image.
-  That capture stopped at an unsupported format-16 texture. Later
-  presentations have no retained comparable images.
-  See the [session review](status-history.md#december-20-autonomous-candidate-review).
+  - [Shader linking](knowledge/gfx/shaders/_GfxLinkShader.md) (inv 1 O/G/M `exact`; inv 8 runtime dynamic translation O/G/M `exact` on `dsh-trace-58uo1to2`, consuming draw not yet reached live; zero-filled `flip_v` mask remains open).
+  - [Texture initialization](knowledge/gfx/textures/_GfxInitializeTexture.md) (inv 1 format-11 O/G `exact` on `dsh-trace-pypix4rf`↔`dsh-trace-swp2afmt`; inv 124 format-5 BC3 O/G and M pending).
+- **Next comparison.** Start at [`_GfxInitializeTexture` format 5](knowledge/gfx/textures/_GfxInitializeTexture.md#reached-format-5-boundary-and-og-reconstruction-2026-12-20).
+  Use `--live-timeout 120` to trace invocation 124 (`w=2460 h=308 fmt=5`, BC3/DXT5)
+  in O and G, verify O/G `exact`, then implement format-5 BC3 admission in Metal
+  (fixing `wrapper_initialize_texture`'s byte-`0x1b` write at `0x18`), establish
+  G/M and O/M, and advance to the translated link-8 program's consuming draw.
+- **Preserved candidates.**
+  - `review/phase7-link8-next` (`257427b9`): integrated onto `redevelopment`.
+  - `review/phase7-180c` (`5fbfe5bc`): 35 Metal replacements (7 experimental
+    additions, dirty 474-op capture, unverified `backend.h` ABI edit); retained
+    as reference leads only. See the [session review](status-history.md#december-20-autonomous-candidate-review).
 - **Research starting point.** Start with the active frontier dossier, then
   [`docs/knowledge/renderer/live-seams.md`](knowledge/renderer/live-seams.md)
   before paging large renderer files, plus indexed original code (`eu4_research`).

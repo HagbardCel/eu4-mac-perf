@@ -225,8 +225,13 @@ python3.14 dsh/run.py \
     --live-capture-lib <pinned-original-gl-observer.dylib> \
     --live-candidate-gl .build/x86_64/libeu4-gl-live.dylib \
     --live-candidate-metal .build/x86_64/libeu4-metal-live.dylib \
-    --live-timeout 60
+    --live-timeout 120
 ```
+
+Use `--live-timeout 120` (the launcher default) for sessions that trace post-init
+invocations: Rosetta + LLDB spends ~45 seconds on process startup and shared-cache
+fallback, so a 60-second timeout leaves ~45 seconds of inner trace budget and can
+exhaust before later invocations (such as `_GfxInitializeTexture` inv 124).
 
 Open the URL DSH reports in the browser; do not infer the port or repeat
 authenticated URLs. The bound launch configuration supplies the candidate
@@ -552,22 +557,31 @@ historical qualification limits in
 it is a static-analysis lead, not verified native behavior.
 
 `eu4_emulate` runs one bounded emulated-original function experiment through the
-pinned Ghidra project. It requires `GHIDRA_INSTALL` and `JAVA_HOME` in the bound
-environment; the request describes the instruction window, initial registers
-and explicit memory regions with access modes, and the result is
-emulated-original evidence. Ghidra is also used by the supplementary function
+pinned Ghidra project. When `GHIDRA_INSTALL` and `JAVA_HOME` (auto-detected from
+standard Homebrew paths `/opt/homebrew/opt/ghidra/libexec` and
+`/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home` if unset) and
+`$EU4_EVIDENCE_ROOT/original/ghidra_project.json` are valid at launch, `dsh/run.py`
+binds them read-only in Seatbelt (admitting only the literal `ghidra_project.json`
+file and its resolved `project_dir`, while keeping `original/functions/` and
+`original/rendering/` denied) plus a dot-free `EU4_GHIDRA_TMP` staging directory
+under `/private/tmp/eu4-ghidra-*`. If Ghidra/JDK or the project metadata are
+absent, `emulateAvailable` is bound to `false` and `eu4_emulate` is omitted from
+the mounted session tools so unprovisioned sessions never terminate on a missing
+emulation prerequisite. Ghidra is also used by the supplementary function
 differential's exact function-body scope check; neither is part of routine
 indexed retrieval.
 
 `eu4_inspect` summarizes a workload (operation, resource or program), a
-retained `native-trace` acquisition (`acquisition.json` digest, `eu4_trace`-ready
-request selectors, lifecycle, optional Metal report summary and bounded paged
+retained `native-trace` acquisition (`acquisition.json` digest, `artifact-admission`
+summary, `eu4_trace`-ready request selectors, lifecycle, optional Metal report
+summary with `presented_image_sha256` and `tail_events`, and bounded paged
 invocations), a retained `metal-capture` (`dsh-metal-*` or `dsh-metal-*/metal-live`,
 including receipt header up to 4 MiB or `omitted` if larger, report header with
-`ops_executed`/`caller_rva`/`init_witness`,
-and paged `events`), or a `prepared-association` (`association.json` and paged
-confined `program.json` summaries) from declared metadata without reading
-workload or shader payload bodies;
+`ops_executed`/`caller_rva`/`init_witness`/`tail_events`, and paged `events`
+supporting negative `offset` for tail slicing), a retained `gl-capture`
+(`dsh-capture-*` or `dsh-capture-*/acquisition`), or a `prepared-association`
+(`association.json` and paged confined `program.json` summaries) from declared
+metadata without reading workload or shader payload bodies;
 other directories return a correctable exit-2 request refusal. With no input it
 enumerates admitted evidence; under autonomous confinement (`EU4_AGENT_EVIDENCE`)
 it suppresses inaccessible protected collections and orders `research` entries

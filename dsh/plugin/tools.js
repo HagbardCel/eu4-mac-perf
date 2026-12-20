@@ -11,7 +11,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { confined, inside, ToolError } from './session.js'
 
 const ENVIRONMENT = new Set(['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM',
-  'JAVA_HOME', 'GHIDRA_INSTALL', 'EU4_RESEARCH_CORPUS'])
+  'JAVA_HOME', 'GHIDRA_INSTALL', 'EU4_RESEARCH_CORPUS', 'EU4_GHIDRA_TMP'])
 const OPERATIONS = ['resolve', 'search_text', 'function', 'decompile', 'callers',
   'callees']
 
@@ -451,9 +451,9 @@ export const DEFINITIONS = [
   {
     name: 'eu4_inspect',
     description: 'Inspect a retained workload (operation, resource or program), native-trace acquisition (dsh-trace-*), '
-      + 'exclusive-Metal capture (dsh-metal-* or dsh-metal-*/metal-live), or prepared program association (e3b-*) '
-      + 'from declared metadata; omit input to list evidence with trace/Metal summaries, e.g. {"limit":5,"offset":0}. '
-      + 'Input is candidate-relative or evidence:<path>.',
+      + 'exclusive-Metal capture (dsh-metal-* or dsh-metal-*/metal-live; supports negative offset for tail events), '
+      + 'GL capture (dsh-capture-*), or prepared program association (e3b-*) from declared metadata; '
+      + 'omit input to list evidence, e.g. {"limit":5,"offset":0}. Prefix retained research entries with evidence:.',
     parameters: {
       input: { type: 'string' },
       operation: { type: 'integer' },
@@ -536,8 +536,12 @@ function parameterSchema(spec) {
     additionalProperties: false }
 }
 
+export const activeDefinitions = config => config?.emulateAvailable === false
+  ? DEFINITIONS.filter(definition => definition.name !== 'eu4_emulate') : DEFINITIONS
+
 export function mountTools(ctx, config) {
-  for (const definition of DEFINITIONS) {
+  const active = activeDefinitions(config)
+  for (const definition of active) {
     ctx.effect(() => ctx.tools.register({
       name: definition.name, description: definition.description,
       parameters: parameterSchema(definition.parameters),
@@ -546,7 +550,7 @@ export function mountTools(ctx, config) {
       execute: (args, exec) => invoke(ctx, config, definition, args ?? {}, exec),
     }))
   }
-  ctx.logger.info(`Mounted ${DEFINITIONS.length} EU4 scientific tools with ${config.python}`)
+  ctx.logger.info(`Mounted ${active.length} EU4 scientific tools with ${config.python}`)
 }
 
 const SANDBOX_FAILURE = /eu4-seatbelt:|sandbox-exec:/

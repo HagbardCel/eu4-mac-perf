@@ -99,6 +99,7 @@ function toolHarness(t, options = {}) {
     roots: { candidate: workspace, integration: INFRA, validator: VALIDATOR },
     validatorCommit: COMMIT, evidenceRoot: evidence,
     ...(options.researchCorpus ? { researchCorpus: options.researchCorpus } : {}),
+    ...(options.emulateAvailable !== undefined ? { emulateAvailable: options.emulateAvailable } : {}),
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session,
     live: options.live ?? null })
   return { root, workspace, evidence, spawned, confined, mounted, operational,
@@ -557,6 +558,9 @@ test('scientific tools route to their execution roots with confinement', async t
   assert.deepEqual([harness.spawned[0].env.PATH, harness.spawned[0].env.HOME,
     harness.spawned[0].env.TMPDIR], ['/usr/bin:/bin', harness.root, harness.root])
   assert.equal(harness.spawned[0].env.EU4_RESEARCH_CORPUS, '/bound/static-corpus')
+  const noEmulate = toolHarness(t, { emulateAvailable: false })
+  assert.equal(noEmulate.mounted.has('eu4_emulate'), false)
+  assert.equal(noEmulate.mounted.size, 10)
 })
 
 test('scientific results survive disagreement but not malformed execution', { timeout: 10_000 }, async t => {

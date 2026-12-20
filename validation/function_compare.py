@@ -1528,6 +1528,156 @@ def compare_link_shader(reference: dict, candidate: dict) -> dict:
     return _disposition(findings, "exact" if not findings else "divergent", ())
 
 
+INITIALIZE_TEXTURE_FUNCTION = "_GfxInitializeTexture"
+INITIALIZE_TEXTURE_ENTRY = "0x15ec43b"
+INITIALIZE_TEXTURE_HEADER_SIZE = 0x44
+INITIALIZE_TEXTURE_DESCRIPTION_SIZE = 0x14
+INITIALIZE_TEXTURE_IMAGE_SIZE = 0x20
+INITIALIZE_TEXTURE_WRITTEN = (
+    (0x04, 4), (0x18, 1), (0x19, 2), (0x1C, 0x28))
+INITIALIZE_TEXTURE_COMPARE = (
+    "count", "header_entry", "header_exit", "description", "image_fields",
+    "image_data_nonzero", "header_preserved", "description_preserved",
+    "image_preserved", "padding_zero", "description_header_consistent",
+    "texture_name_nonzero", "cube", "internal_format", "pixel_format",
+    "pixel_type", "header_width", "header_height", "header_format",
+    "header_bpp", "clone_width", "clone_height", "clone_third",
+    "input_width", "input_height", "input_third", "input_format",
+    "input_cube")
+
+
+def _initialize_texture_u32(region: bytes, offset: int) -> int:
+    return struct.unpack_from("<I", region, offset)[0]
+
+
+def native_initialize_texture(observation: dict, request: dict) -> dict:
+    """Normalize one admitted `_GfxInitializeTexture` header transition."""
+    image_base, return_address, entry, _final = _admitted_invocation(observation)
+    count = entry.get("r8")
+    if not isinstance(count, int):
+        raise ObservationError("the count register R8 was not observed")
+    count &= 0xFFFFFFFF
+    header_address, header_entry = _native_region(
+        observation, "entry", "header", INITIALIZE_TEXTURE_HEADER_SIZE)
+    exit_header_address, header_exit = _native_region(
+        observation, "exit", "header", INITIALIZE_TEXTURE_HEADER_SIZE)
+    description_address, description_entry = _native_region(
+        observation, "entry", "description",
+        INITIALIZE_TEXTURE_DESCRIPTION_SIZE)
+    exit_description_address, description_exit = _native_region(
+        observation, "exit", "description",
+        INITIALIZE_TEXTURE_DESCRIPTION_SIZE)
+    image_address, image_entry = _native_region(
+        observation, "entry", "image0", INITIALIZE_TEXTURE_IMAGE_SIZE)
+    exit_image_address, image_exit = _native_region(
+        observation, "exit", "image0", INITIALIZE_TEXTURE_IMAGE_SIZE)
+    if header_address != entry.get("rsi") or exit_header_address != header_address:
+        raise ObservationError("the header identity is not the RSI argument")
+    if (description_address != entry.get("rdx") or
+            exit_description_address != description_address):
+        raise ObservationError("the description identity is not the RDX argument")
+    if image_address != entry.get("rcx") or exit_image_address != image_address:
+        raise ObservationError("the image identity is not the RCX argument")
+    written = {offset for start, size in INITIALIZE_TEXTURE_WRITTEN
+               for offset in range(start, start + size)}
+    input_width = _initialize_texture_u32(description_entry, 0)
+    input_height = _initialize_texture_u32(description_entry, 4)
+    input_third = _initialize_texture_u32(description_entry, 8)
+    input_format = _initialize_texture_u32(description_entry, 0xC)
+    input_cube = _initialize_texture_u32(description_entry, 0x10)
+    header_cube = header_exit[0x18]
+    header_width = _initialize_texture_u32(header_exit, 0x28)
+    header_height = _initialize_texture_u32(header_exit, 0x2C)
+    header_format = _initialize_texture_u32(header_exit, 0x30)
+    clone_width = _initialize_texture_u32(header_exit, 0x38)
+    clone_height = _initialize_texture_u32(header_exit, 0x3C)
+    clone_third = _initialize_texture_u32(header_exit, 0x40)
+    return {
+        "tier": observation.get("evidence_tier"),
+        "candidate": request.get("replacement"),
+        "executable_sha256": request.get("executable_sha256"),
+        "invocation": observation.get("invocation"),
+        "caller_rva": return_address - image_base,
+        "count": count,
+        "header_entry": header_entry.hex(),
+        "header_exit": header_exit.hex(),
+        "description": description_entry.hex(),
+        "image_fields": image_entry[:0x18].hex(),
+        "image_data_nonzero": _setter_u64(image_entry, 0x18) != 0,
+        "header_preserved": all(
+            header_entry[offset] == header_exit[offset]
+            for offset in range(INITIALIZE_TEXTURE_HEADER_SIZE)
+            if offset not in written),
+        "description_preserved": description_entry == description_exit,
+        "image_preserved": image_entry == image_exit,
+        "padding_zero": header_exit[0x19] == 0 and header_exit[0x1A] == 0,
+        "description_header_consistent": (
+            header_cube == (1 if input_cube == 1 else 0) and
+            header_width == input_width and header_height == input_height and
+            header_format == input_format and clone_width == input_width and
+            clone_height == input_height and clone_third == input_third),
+        "texture_name_nonzero": _initialize_texture_u32(header_exit, 0x04) != 0,
+        "cube": header_cube,
+        "internal_format": _initialize_texture_u32(header_exit, 0x1C),
+        "pixel_format": _initialize_texture_u32(header_exit, 0x20),
+        "pixel_type": _initialize_texture_u32(header_exit, 0x24),
+        "header_width": header_width,
+        "header_height": header_height,
+        "header_format": header_format,
+        "header_bpp": _initialize_texture_u32(header_exit, 0x34),
+        "clone_width": clone_width,
+        "clone_height": clone_height,
+        "clone_third": clone_third,
+        "input_width": input_width,
+        "input_height": input_height,
+        "input_third": input_third,
+        "input_format": input_format,
+        "input_cube": input_cube,
+    }
+
+
+def compare_initialize_texture(reference: dict, candidate: dict) -> dict:
+    """Compare the scoped `_GfxInitializeTexture` header and input contract."""
+    pair, problem = _normalized_live_pair(
+        reference, candidate, INITIALIZE_TEXTURE_FUNCTION,
+        INITIALIZE_TEXTURE_ENTRY, native_initialize_texture)
+    if problem:
+        return problem
+    original, replacement = pair
+    for label, state in (("original", original),
+                         ("reconstructed", replacement)):
+        if state["count"] != 1:
+            return _disposition(
+                [f"the {label} observation is outside the admitted single-image "
+                 "texture-initialization domain"], "unsupported", ())
+    findings = [
+        f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
+        for field in INITIALIZE_TEXTURE_COMPARE
+        if original[field] != replacement[field]]
+    for label, state in (("original", original),
+                         ("reconstructed", replacement)):
+        if not state["header_preserved"]:
+            findings.append(
+                f"the {label} observation changed header offsets outside the "
+                "original write set")
+        if not state["description_preserved"]:
+            findings.append(
+                f"the {label} observation changed the texture description")
+        if not state["image_preserved"]:
+            findings.append(
+                f"the {label} observation changed the image record")
+        if not state["padding_zero"]:
+            findings.append(
+                f"the {label} observation left nonzero header padding at 0x19/0x1a")
+        if not state["description_header_consistent"]:
+            findings.append(
+                f"the {label} header fields do not match the description")
+        if not state["texture_name_nonzero"]:
+            findings.append(
+                f"the {label} observation has no allocated texture name")
+    return _disposition(findings, "exact" if not findings else "divergent", ())
+
+
 LIVE_CONTRACTS = {
     SETTER_ENTRY: compare_set_vertex_buffers,
     SET_SHADER_ENTRY: compare_set_shader,
@@ -1538,6 +1688,7 @@ LIVE_CONTRACTS = {
     SET_DEPTH_STATE_ENTRY: compare_set_depth_state,
     PRESENT_ENTRY: compare_present,
     LINK_SHADER_ENTRY: compare_link_shader,
+    INITIALIZE_TEXTURE_ENTRY: compare_initialize_texture,
 }
 
 

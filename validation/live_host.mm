@@ -33,6 +33,7 @@
 #include "live/live_patch.h"
 #include "live/metal_live_adapter.h"
 #include "metal/internal.h"
+#include "metal/shader_translate.h"
 #include "sha256.h"
 
 extern "C" {
@@ -915,6 +916,8 @@ void control_engine_resource_creation() {
     const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
     const Eu4LiveSite *create_sampler = find_site(sites, count, "_GfxCreateSampler");
     const Eu4LiveSite *set_textures = find_site(sites, count, "_GfxSetTextures");
+    const Eu4LiveSite *create_depth = find_site(sites, count, "_GfxCreateDepthStencilState");
+    const Eu4LiveSite *destroy_depth = find_site(sites, count, "_GfxDestroyDepthStencilState");
     char report_path[PATH_MAX];
     scratch_report(report_path, "eu4-live-resource-report-");
     void *slot = master;
@@ -1069,6 +1072,30 @@ void control_engine_resource_creation() {
               c, "mipmapped texture projection or sampleable refusal mismatch");
         ::operator delete(mip_texture);
 
+        check(create_depth != nullptr && destroy_depth != nullptr,
+              c, "depth-state creation and destruction sites must be present");
+        if (create_depth != nullptr && destroy_depth != nullptr) {
+            uint32_t depth_description[10] = {1, 1, 3, 0, UINT32_MAX,
+                                              UINT32_MAX, 0, 0, 0, 7};
+            auto call_create_depth = reinterpret_cast<void *(*)(void *, const void *)>(
+                create_depth->wrapper);
+            auto call_destroy_depth = reinterpret_cast<void (*)(void *)>(
+                destroy_depth->wrapper);
+            void *states[80] = {};
+            bool unique = true;
+            for (size_t i = 0; i < 80; i++) {
+                states[i] = call_create_depth(master, depth_description);
+                if (states[i] == nullptr) unique = false;
+                for (size_t j = 0; j < i && unique; j++) {
+                    if (states[j] == states[i]) unique = false;
+                }
+            }
+            check(unique, c,
+                  "created-state ownership must grow beyond sixty-four records");
+            for (size_t i = 0; i < 80; i++) {
+                if (states[i] != nullptr) call_destroy_depth(states[i]);
+            }
+        }
         uint8_t sampler_info[0x28] = {};
         store_u32(sampler_info, 0x10, 1);
         store_u32(sampler_info, 0x14, 1);
@@ -1344,8 +1371,8 @@ void control_shader_registry_and_projection() {
     check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
               adapter != nullptr, c, "adoption failed");
     if (adapter == nullptr) return;
-    uint8_t headers[8][0x78] = {};
-    uint32_t slots[8] = {};
+    uint8_t headers[35][0x78] = {};
+    uint32_t slots[35] = {};
     uint32_t pending = UINT32_MAX;
     check(eu4_live_metal_reserve_shader(adapter, &pending, reason, sizeof reason) ==
               EU4_OK && pending == 0,
@@ -1408,21 +1435,80 @@ void control_shader_registry_and_projection() {
               eu4_live_metal_shader_ready(adapter, second),
           c, "an invalid prepared program must not publish a linked shader");
 
-    for (int i = 2; i < 8; i++) {
+    for (int i = 2; i < 34; i++) {
         check(eu4_live_metal_reserve_shader(adapter, &slots[i], reason,
                                              sizeof reason) == EU4_OK &&
+                  slots[i] == static_cast<uint32_t>(i) &&
                   eu4_live_metal_publish_shader(adapter, slots[i], headers[i],
                                                  reason, sizeof reason) == EU4_OK,
-              c, "bounded shader registry reservation failed");
+              c, "shader registry growth beyond eight records failed");
     }
+    eu4_live_metal_cancel_shader(adapter, slots[33]);
     uint32_t overflow = 0;
     check(eu4_live_metal_reserve_shader(adapter, &overflow, reason,
-                                         sizeof reason) != EU4_OK,
-          c, "the shader registry must refuse overflow");
-    eu4_live_metal_cancel_shader(adapter, slots[7]);
-    check(eu4_live_metal_reserve_shader(adapter, &overflow, reason,
-                                         sizeof reason) != EU4_OK,
+                                         sizeof reason) == EU4_OK &&
+              overflow == 34 &&
+              eu4_live_metal_publish_shader(adapter, overflow, headers[34],
+                                             reason, sizeof reason) == EU4_OK,
           c, "a published record cannot be cancelled into a new slot");
+
+    const char *dyn_vert =
+        "#version 120\n"
+        "attribute vec2 in_POSITION;\n"
+        "varying vec2 v_uv;\n"
+        "void main() {\n"
+        "  v_uv = in_POSITION;\n"
+        "  gl_Position = vec4(in_POSITION, 0.0, 1.0);\n"
+        "}\n";
+    const char *dyn_frag =
+        "#version 120\n"
+        "uniform vec4 UNIFORM0[1];\n"
+        "uniform sampler2D tex0;\n"
+        "varying vec2 v_uv;\n"
+        "void main() {\n"
+        "  gl_FragColor = texture2D(tex0, v_uv) * UNIFORM0[0];\n"
+        "}\n";
+    const char *bad_frag =
+        "#version 120\n"
+        "void main() { gl_FragDepth = 0.5; gl_FragColor = vec4(1.0); }\n";
+    Eu4ShaderAttributeInput attr = {};
+    std::snprintf(attr.name, sizeof attr.name, "in_POSITION");
+    attr.index = 0;
+    attr.location = 0;
+    attr.components = 2;
+    uint8_t dyn_header[0x78] = {};
+    uint32_t dyn_slot = UINT32_MAX;
+    uint32_t dyn_prog = EU4_NO_PROGRAM;
+    const Eu4MetalProgram *dyn_meta = nullptr;
+    check(eu4_live_metal_reserve_shader(adapter, &dyn_slot, reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_publish_shader(adapter, dyn_slot, dyn_header, reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_add_stage(adapter, dyn_header, true,
+                                              reinterpret_cast<const uint8_t *>(dyn_vert),
+                                              std::strlen(dyn_vert), digest, sizeof digest,
+                                              reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_add_stage(adapter, dyn_header, false,
+                                              reinterpret_cast<const uint8_t *>(dyn_frag),
+                                              std::strlen(dyn_frag), digest, sizeof digest,
+                                              reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_translate_link(adapter, dyn_header, &attr, 1,
+                                                   &dyn_prog, reason, sizeof reason) == EU4_OK &&
+              dyn_prog != EU4_NO_PROGRAM &&
+              eu4_live_metal_shader_program(adapter, dyn_header, &dyn_prog, &dyn_meta,
+                                            reason, sizeof reason) == EU4_OK &&
+              dyn_meta != nullptr && dyn_meta->uniform_count == 1 &&
+              std::strcmp(dyn_meta->uniforms[0].name, "UNIFORM0") == 0 &&
+              std::strcmp(dyn_meta->samplers[0].name, "tex0") == 0,
+          c, "live dynamic translation must link without a prepared association");
+    check(eu4_live_metal_shader_translate_link(adapter, dyn_header, &attr, 1,
+                                               &dyn_prog, reason, sizeof reason) != EU4_OK,
+          c, "duplicate dynamic translation link must be refused");
+    Eu4TranslatedProgram *bad_translated = nullptr;
+    check(eu4_shader_translate_program(
+              reinterpret_cast<const uint8_t *>(dyn_vert), std::strlen(dyn_vert),
+              reinterpret_cast<const uint8_t *>(bad_frag), std::strlen(bad_frag),
+              &attr, 1, nullptr, &bad_translated, reason, sizeof reason) == EU4_UNSUPPORTED &&
+              bad_translated == nullptr,
+          c, "unsupported GLSL builtins must be refused by dynamic translation");
 
     uint8_t texture_header[0x44] = {};
     uint8_t rgba[16] = {};
