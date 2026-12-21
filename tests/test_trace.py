@@ -5064,6 +5064,11 @@ class ResolveContractTests(unittest.TestCase):
         og = fc.compare_resolve(original, gl_live)
         self.assertEqual((og["disposition"], og["findings"], og["excluded_offsets"]),
                          ("exact", [], []))
+        with mock.patch.object(trace, "admit_acquisition", side_effect=[
+                {**original, "path": "o"}, {**gl_live, "path": "g"}]):
+            retained = fc.compare_retained("o", "g")
+        self.assertEqual(retained["effects"], ["resolve-arguments", "resolve-header-preservation"])
+        self.assertEqual(retained["identity"]["candidate"]["caller"], "0xed7926")
         metal = self._state("metal-live", candidate=True, texture_name=622)
         for pair in ((original, metal), (gl_live, metal)):
             res = fc.compare_resolve(*pair)

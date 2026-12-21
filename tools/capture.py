@@ -1475,6 +1475,10 @@ def _acquire(directory: Path, operator: dict) -> dict:
                                 outcome="not_started", settled=True)
     mode = prepared.get("mode") if isinstance(prepared.get("mode"), str) else None
     is_metal = mode == "metal-live"
+    if is_metal and operator.get("scientificMetal") is False:
+        return _capture_failure(None, mode,
+            ["advance the current O/G investigation or supply an exploratory question"],
+            outcome="not_started", settled=True, request_error=True)
     is_gl_live = mode == "gl-live"
     is_candidate = is_metal or is_gl_live
     candidate = operator.get("candidate")

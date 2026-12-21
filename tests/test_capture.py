@@ -1310,6 +1310,13 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertIsNone(result["acquisition"])
         self.assertEqual(fixture.primary.read_bytes(), support.SETTINGS_ORIGINAL)
 
+    def test_scientific_constraint_refuses_prepared_metal_before_launch(self):
+        fixture = self.fixture(gl_live=True)
+        (fixture.request_dir / "request.json").write_text('{"mode":"metal-live"}')
+        result = capture._acquire(fixture.request_dir, {**fixture.operator, "scientificMetal": False})
+        assert_refused(self, result, "exploratory question")
+        self.assertIsNone(result["acquisition"])
+
     def test_direct_cleanup_mutation_is_refused_on_fresh_and_reopened_verify(self):
         _result, seen = self.run_acquire(self.fixture(gl_live=True))
         raw = seen["raw"]

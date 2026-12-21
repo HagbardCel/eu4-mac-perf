@@ -322,6 +322,25 @@ def launch_record(stop: Path) -> Path:
     return stop.with_name(f"launch-{stop.name.removeprefix('stopped-')}.json")
 
 
+def recover_science(paths: dict, identity: dict) -> dict | None:
+    history = set(git(paths["candidate"], "rev-list", "--first-parent", identity["head"]).splitlines())
+    records = sorted((paths["home"] / "state").glob("launch-*.json"),
+                     key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    for path in records:
+        try:
+            record = json.loads(path.read_text())
+            candidate, science = record["candidate"], record["science"]
+            if (candidate["path"] == str(paths["candidate"])
+                    and candidate["branch"] == identity["branch"]
+                    and candidate["anchor"] == identity["anchor"]
+                    and record.get("settled", candidate["head"]) in history
+                    and science["version"] == 1):
+                return science
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
 def write_json(path: Path, record: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
@@ -663,6 +682,10 @@ def main(argv: list[str] | None = None) -> int:
     _locks = [hold_lock(paths["home"] / "state/launcher.lock"),
               hold_lock(Path(paths["git_dir"]) / "eu4-dsh.lock")]
     identity = admit(paths, args)
+    if git(ROOT, "status", "--porcelain", "--", "tools", "validation").strip():
+        raise SystemExit("run: reviewed comparison requires committed tools and validation sources")
+    integration_commit = git(ROOT, "rev-parse", "HEAD").strip()
+    science = recover_science(paths, identity)
     trusted["qualification_tmp"].mkdir(parents=True, exist_ok=True)
     python = sys.executable
     run_once([python, "-E", "-s", "-c", "import numpy"], timeout=30)
@@ -752,6 +775,8 @@ def main(argv: list[str] | None = None) -> int:
         "native": {"workspace": str(paths["candidate"]), "branch": identity["branch"],
                    "gitDir": paths["git_dir"], "head": identity["head"],
                    "anchor": identity.get("anchor", identity["head"]),
+                   "integrationCommit": integration_commit, "science": science,
+                   "reviewedContract": sha256_file(ROOT / "validation/function_compare.py"),
                    "deadline": str(deadline), "stopPath": str(stop)},
     }
     environment = {**ENV, "PATH": trusted["path"], "DSH_HOME": str(paths["home"]),
@@ -779,6 +804,8 @@ def main(argv: list[str] | None = None) -> int:
         "locations": {"evidence": str(paths["evidence"]), "home": str(paths["home"]), "sessions": str(paths["home"] / "sessions")},
         "disposition": "expired" if expired else "awaiting_submission",
     }
+    if science is not None:
+        record["science"] = science
     write_json(launch_record(stop), {"id": stop.name.removeprefix("stopped-"), **record})
     summary = (
         f"Candidate {record['candidate']['path']} on {record['candidate']['branch']} at {record['candidate']['head']}\n"

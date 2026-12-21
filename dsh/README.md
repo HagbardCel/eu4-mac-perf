@@ -343,7 +343,8 @@ records the handoff, scoped observations and remaining discrepancies.
 | `eu4_translate` | `tools.shader_translate` | candidate worktree | confined candidate diagnostic |
 | `eu4_function_compare` | `tools.function_differential` | candidate worktree | confined candidate diagnostic |
 | `eu4_inspect` | `tools.evidence` | candidate worktree | confined diagnostic |
-| `eu4_live_compare` | `validation.function_compare` | candidate worktree | confined diagnostic |
+| `eu4_live_compare` | `validation.function_compare` | candidate or trusted integration checkout | diagnostic correspondence |
+| `eu4_progress` | native EU4 plugin | DSH session | scientific progression |
 | `eu4_capture` | `tools.capture acquire` | integration checkout | privileged operational owner |
 | `eu4_trace` | `tools.trace` | integration checkout | privileged operational owner |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout | independent qualification |
@@ -462,7 +463,7 @@ evidence roots are not rejected as temporary storage, and exposing the optional
 read-only universal (`arm64`/`x86_64`) static `glslang`+`SPIRV-Cross` prefix
 via `EU4_SHADER_DEPS_PREFIX`, defaulting to `~/.local/share/eu4-shader-deps`
 when present). Candidate
-subprocesses have workspace writes and no network access. All 11 `eu4_*`
+subprocesses have workspace writes and no network access. Native `eu4_*`
 tools expose standard JSON Schema object
 parameter definitions (`type: "object"`, `properties`, `required`,
 `additionalProperties: false`). Confined
@@ -684,6 +685,29 @@ Its fixed module root and bound environment are not a general privileged
 command interface; if the deployment cannot establish that separation, run
 qualification manually instead.
 
+Use `eu4_progress open` for one material scientific gap. Supply `question`,
+`effects`, and `scope` with `entry`, `caller` and `invocations` keyed by
+`gl`, `gl-live` and `metal-live`. For example:
+
+```json
+{"action":"open","question":"Which resolve effects correspond at this call?","effects":["resolve-header-preservation","resolve-copy"],"scope":{"entry":"0x15ece13","caller":"0xed7926","invocations":{"gl":1,"gl-live":1,"metal-live":1}}}
+```
+
+Use the returned `id` for `depend`, `advance` and `settle`. A dependency
+also takes a question, scope, effects and a causal `reason` with a research
+or evidence reference. `advance` checks relevant O/G results. `settle` checks
+O/G, G/M and O/M results and takes the `dossier` reference. Add new effect
+obligations through `effects`. For consequential edits, use `changed`
+(`gl`, `metal` or `contract`) and `reason` to reopen the affected evidence.
+
+Scientific transitions are independent of Git checkpoints. The launch record
+carries the active question and its parents. If the preceding window ended
+with a settlement, the next window reopens it for evidence replay before
+granting credit. Reuse the retained inputs when applicable. Missing artifacts
+and stale provenance require investigation. Normal Metal traces and captures
+require an advanced question. Pass `explore` with a concrete question for
+experimental Metal work. Existing operator acquisition bindings still apply.
+
 `eu4_live_compare` diagnostically compares two retained acquisitions under the
 correspondence and effect contract: original against reconstructed GL, original
 against exclusive Metal, or reconstructed GL against exclusive Metal. Both
@@ -702,6 +726,15 @@ replaces `_GfxInit` (while still strictly enforcing identical `caller_rva`,
 executable identity, function identity and provenance; recorded in
 `identity.invocation_correspondence`). An unsupported function or
 entry effect is reported explicitly rather than mapped to another comparator.
+
+Use `reviewed: true` without `out` for the JSON-only comparison from the
+launcher-bound integration revision. It uses the same admitted references.
+During an active investigation, candidate comparisons also run the reviewed
+comparison for that pair. Supply `controls` with the dossier reference and
+executed positive and material negative controls to use newly developed effects
+provisionally. The `effects` list names covered effects. Exact header or
+argument checks leave resource contents and GPU effects open unless the contract
+observes them. Existing reviewed discrepancies remain material.
 
 For corresponding vertex, shader and texture setter calls, an optional
 `input_differences` field reports observed entry values as

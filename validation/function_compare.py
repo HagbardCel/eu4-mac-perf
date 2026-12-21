@@ -3295,6 +3295,13 @@ LIVE_CONTRACTS = {
     RESOLVE_ENTRY: compare_resolve,
 }
 
+# Describe only effects directly established by these existing observations.
+# New contracts declare their own coverage here as part of their controls.
+LIVE_EFFECTS = {
+    INITIALIZE_TEXTURE_ENTRY: ("texture-init-header", "texture-init-image-descriptors"),
+    RESOLVE_ENTRY: ("resolve-arguments", "resolve-header-preservation"),
+}
+
 
 def _binding_inputs(state: dict) -> dict:
     """Read only observed entry fields whose pointer roles can be established."""
@@ -3378,16 +3385,23 @@ def compare_retained(reference: Path | str, candidate: Path | str, *,
 
     ref_inv = first["observation"].get("invocation")
     cand_inv = second["observation"].get("invocation")
-    result["identity"] = {
+    for role, state in zip(("reference", "candidate"), admitted):
+        request, observation = state["request"], state["observation"]
+        result.setdefault("identity", {})[role] = {
+            "acquisition": state["path"], "entry": request["rva"],
+            "caller": hex(observation["return_address"] - observation["image_base"]),
+            "invocation": observation["invocation"], "mode": state["record"]["mode"],
+            "executable_sha256": request["executable_sha256"],
+            "library_sha256": (request.get("library") or {}).get("sha256"),
+            "request_sha256": state["record"].get("request_sha256"),
+            "observation_sha256": state["record"].get("observation_sha256"),
+        }
+    result["effects"] = list(LIVE_EFFECTS.get(rva, ())) if result["disposition"] == "exact" else []
+    result["identity"].update({
         "format": 1,
         "comparator": "validation/function_compare.py",
         "comparator_source": artifacts.source(str(REPO_ROOT)),
-        "reference": {"acquisition": first["path"],
-                      "request_sha256": first["record"].get("request_sha256"),
-                      "observation_sha256": first["record"].get("observation_sha256")},
-        "candidate": {"acquisition": second["path"],
-                      "request_sha256": second["record"].get("request_sha256"),
-                      "observation_sha256": second["record"].get("observation_sha256")},
+        "contract_sha256": sha256_bytes(Path(__file__).read_bytes()),
         "function": first["request"].get("function"),
         "invocation": ref_inv,
         "reference_invocation": ref_inv,
@@ -3395,7 +3409,7 @@ def compare_retained(reference: Path | str, candidate: Path | str, *,
         "invocation_correspondence": "explicit_shift" if allow_shift and ref_inv != cand_inv else "equal",
         "reference_mode": first["record"].get("mode"),
         "candidate_mode": second["record"].get("mode"),
-    }
+    })
     return result
 
 
@@ -3408,13 +3422,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--reference-invocation", type=int)
     parser.add_argument("--candidate-invocation", type=int)
-    parser.add_argument("--out", required=True, type=Path,
+    parser.add_argument("--out", type=Path,
                         help="fresh result directory")
     arguments = parser.parse_args(argv)
     from tools import trace
     try:
-        destination = admit_output(arguments.out)
-        destination.mkdir(parents=True, exist_ok=True)
+        destination = admit_output(arguments.out) if arguments.out is not None else None
+        if destination is not None:
+            destination.mkdir(parents=True, exist_ok=True)
         result = compare_retained(
             arguments.reference, arguments.candidate,
             reference_invocation=arguments.reference_invocation,
@@ -3435,10 +3450,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "unavailable", "detail": str(error)},
                          indent=2, sort_keys=True))
         return 1
-    (destination / "live-differential.json").write_text(
-        json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps(dict(result, artifact=str(destination / "live-differential.json")),
-                     indent=2, sort_keys=True))
+    if destination is not None:
+        artifact = destination / "live-differential.json"
+        artifact.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        result["artifact"] = str(artifact)
+    print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["disposition"] == "exact" else 1
 
 

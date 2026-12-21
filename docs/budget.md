@@ -10,11 +10,38 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of **58,600 LOC** on 2026-12-21 (+4,210 from B0; raised from 58,016 → 58,230 for Workstream 2A/2B/2C, 58,230 → 58,270 for the `function_trace.py` `SBDebugger`/`SBListener` stop-handling fix, 58,270 → 58,460 for Package A+B trace reliability & `caller_rva` filtering T1–T4, and 58,460 → 58,600 for Option 2 packages V1/T1/T3: fixture pin refresh, callsite-gated `caller_rva` tracing, and bounded steady-state `window_probes`). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
+**Harness limits.** The operator approved a permanent harness ceiling of **59,052 LOC** for [scientific continuation](assessment/implementation/08-scientific-continuation.md#bounded-allowance-and-protected-changes), an increase of 452 LOC from 58,600 and 4,662 LOC from B0. The earlier increases covered Workstream 2A/2B/2C (58,016 → 58,230), the LLDB stop-handling fix (58,230 → 58,270), Package A+B trace reliability (58,270 → 58,460), and Window 4 tooling V1/T1/T3 (58,460 → 58,600). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Native scientific continuation
+
+The [implementation assessment](assessment/implementation/08-scientific-continuation.md)
+records the justification for enabling growth, the approved request scope and
+the verification plan. The implementation uses native DSH continuation,
+existing comparison workers and launch-record persistence. This census is a
+working-tree delta from `1c216aa1` and includes the new progression module.
+
+| Role / responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — DSH tool, progression, launcher and recovery | 296 | 11 | +285 |
+| Harness — capture request handling | 4 | 0 | +4 |
+| Harness — reusable comparison routing and provenance | 24 | 15 | +9 |
+| Harness — DSH and capture controls | 107 | 2 | +105 |
+| **Harness total** | **431** | **28** | **+403** |
+| Migration — scoped effects in existing function contracts | 7 | 0 | +7 |
+| Migration — resolve observation control | 5 | 0 | +5 |
+| **Migration total, informational** | **12** | **0** | **+12** |
+
+Harness **58,965 LOC** (+4,575 from B0, **87 below the ceiling**, temporary
+overlap 0), migration **12,485 LOC**, total **71,450 LOC**. Harness growth
+falls within the assessed range. The migration delta is smaller than estimated
+because this package reports existing observation coverage for resolve and
+texture initialization. Additional graphics effects require their own
+observations and controls. The instruction changes remove operational
+restrictions in prose and contribute zero maintained LOC.
 
 ### Window 4 integration, C1–C5 fixes, and Option 2 tooling V1/T1/T3 (`173b0e75`, 2026-12-21)
 
@@ -844,7 +871,7 @@ groups = {
     "shader": lambda p: p == "tools/shader_translate.py",
     "agent": lambda p: p in ("dsh/run.py", "dsh/__init__.py",
                              "dsh/plugin/index.js", "dsh/plugin/session.js",
-                             "dsh/plugin/tools.js"),
+                             "dsh/plugin/tools.js", "dsh/plugin/progress.js"),
     "shared": lambda p: p in ("tools/compare.py", "tools/evidence.py",
                               "tools/process.py", "tools/original_process.py",
                               "tools/live_session.py", "tools/process_identity.h",
