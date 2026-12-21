@@ -43,6 +43,27 @@ texture initialization. Additional graphics effects require their own
 observations and controls. The instruction changes remove operational
 restrictions in prose and contribute zero maintained LOC.
 
+#### PR #375 review corrections
+
+The review corrections replace the single-result progression logic and reuse
+the current tool runner, Git file inventory and retained observation admission.
+Persisted evidence retains its comparison and acquisition identity. The
+progression checks use source continuity and library digests, while acquisition
+provenance retains the unverified build association.
+
+| Role / responsibility | Added from `59ec3252` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — DSH progression, tool checks and recovery | 182 | 136 | +46 |
+| Harness — existing trace admission result | 1 | 1 | 0 |
+| Harness — DSH regression controls | 65 | 42 | +23 |
+| **Harness total** | **248** | **179** | **+69** |
+| Migration — effect descriptions and trace source provenance in function comparisons | 24 | 0 | +24 |
+
+Harness **59,034 LOC** (+4,644 from B0, **18 below the ceiling**, temporary
+overlap 0), migration **12,509 LOC**, total **71,543 LOC**. The cumulative
+scientific continuation change adds 472 harness LOC and 36 migration LOC
+from `1c216aa1`.
+
 ### Window 4 integration, C1–C5 fixes, and Option 2 tooling V1/T1/T3 (`173b0e75`, 2026-12-21)
 
 Integrated autonomous Window 4 (`7e828c1..d524f42`, `session-2eb94286`) onto

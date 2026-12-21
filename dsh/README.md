@@ -699,14 +699,21 @@ or evidence reference. `advance` checks relevant O/G results. `settle` checks
 O/G, G/M and O/M results and takes the `dossier` reference. Add new effect
 obligations through `effects`. For consequential edits, use `changed`
 (`gl`, `metal` or `contract`) and `reason` to reopen the affected evidence.
+The Metal invocation may be omitted at opening. Supply `scope` and `reason`
+with `advance` or `settle` to refine correspondence. Completed dependencies
+contribute their effect evidence to the parent. Each effect uses corresponding
+O/G/M observations. A question may require different observations for different
+effects.
 
 Scientific transitions are independent of Git checkpoints. The launch record
-carries the active question and its parents. If the preceding window ended
-with a settlement, the next window reopens it for evidence replay before
-granting credit. Reuse the retained inputs when applicable. Missing artifacts
-and stale provenance require investigation. Normal Metal traces and captures
-require an advanced question. Pass `explore` with a concrete question for
-experimental Metal work. Existing operator acquisition bindings still apply.
+carries the active question and its parents. Reuse retained inputs after
+checking their digests, the comparison contract, current bound binary and
+relevant source contents. A documentation edit leaves those checks unaffected.
+Missing or stale evidence reopens the relevant question. Normal Metal traces
+and captures recheck active O/G evidence. Pass `explore` with a concrete
+question for experimental Metal work. Existing operator acquisition bindings
+still apply. Settlement establishes the scope of the observed binaries. The
+recorded source-to-binary association remains unverified.
 
 `eu4_live_compare` diagnostically compares two retained acquisitions under the
 correspondence and effect contract: original against reconstructed GL, original
@@ -729,12 +736,16 @@ entry effect is reported explicitly rather than mapped to another comparator.
 
 Use `reviewed: true` without `out` for the JSON-only comparison from the
 launcher-bound integration revision. It uses the same admitted references.
-During an active investigation, candidate comparisons also run the reviewed
-comparison for that pair. Supply `controls` with the dossier reference and
-executed positive and material negative controls to use newly developed effects
-provisionally. The `effects` list names covered effects. Exact header or
-argument checks leave resource contents and GPU effects open unless the contract
-observes them. Existing reviewed discrepancies remain material.
+During an active investigation, candidate comparisons also run and report the
+reviewed comparison for that pair. For a candidate negative control, select
+admitted observations with a known material mismatch and pass `control: true`.
+Use the resulting divergent comparison ID as `controls` for the exact
+candidate comparison of the matching observations. Record the scientific
+justification in the dossier. Both comparisons use the same contract digest.
+The `effects` list names covered effects. Header or argument checks leave
+unobserved GPU effects open. To resolve a discrepancy with a different
+observation, supply its ID in `supersedes` and explain the causal correction
+in `reason`. Reviewed discrepancies require reviewed evidence.
 
 For corresponding vertex, shader and texture setter calls, an optional
 `input_differences` field reports observed entry values as

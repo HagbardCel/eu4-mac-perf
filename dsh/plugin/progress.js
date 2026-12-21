@@ -1,143 +1,146 @@
 import { randomUUID } from 'node:crypto'
 
-const pairs = ['gl/gl-live', 'gl-live/metal-live', 'gl/metal-live']
+const [OG, GM, OM] = ['gl/gl-live', 'gl-live/metal-live', 'gl/metal-live']
+const pairs = [OG, GM, OM]
 const roles = ['gl', 'gl-live', 'metal-live']
-const address = /^0x[0-9a-f]+$/
 const label = value => typeof value === 'string' && value.trim() && value.length <= 2048
-const comparable = result => result.disposition === 'exact' && !Object.keys(result.input_differences ?? {}).length
+const exact = record => record.disposition === 'exact' && !Object.keys(record.input_differences ?? {}).length
+const discrepancy = record => !record.control && !exact(record) && record.disposition !== 'unsupported' && !record.resolved
+const matches = (scope, item) => item.entry === scope.entry && item.caller === scope.caller &&
+  (scope.invocations[item.mode] === undefined || item.invocation === scope.invocations[item.mode])
 const active = state => state.questions.at(-1)
+const observationKey = item => JSON.stringify([item.acquisition, item.observation_sha256, item.invocation])
+
+function covered(question, proof, settled) {
+  const valid = question.results.filter(record => !record.stale && !record.control && exact(record) && proof(record))
+  const og = valid.filter(record => record.pair === OG)
+  const triangles = settled ? og.flatMap(a => valid.filter(b => b.pair === GM && b.keys[0] === a.keys[1])
+    .flatMap(b => valid.filter(c => c.pair === OM && c.keys[0] === a.keys[0] && c.keys[1] === b.keys[1])
+      .map(c => [a, b, c]))) : []
+  const missing = question.effects.flatMap(effect => {
+    if (!og.some(item => item.effects.includes(effect))) return [`O/G needs ${effect}`]
+    if (settled && !triangles.some(triple => triple.every(item => item.effects.includes(effect))))
+      return [`Corresponding O/G, G/M and O/M observations needed for ${effect}`]
+    return []
+  })
+  for (const result of question.results.filter(discrepancy))
+    if (settled || result.pair === OG) missing.push(`${result.pair} discrepancy ${result.id}`)
+  return { missing, reviewed: question.effects.every(effect =>
+    triangles.some(triple => triple.every(item => item.reviewed && item.effects.includes(effect)))) }
+}
 
 export function scientificProgress(saved, persist) {
-  let state = saved?.version === 1 ? structuredClone(saved) : { version: 1, questions: [] }
-  if (!active(state) && state.settlement) state.questions.push(state.settlement)
-  for (const question of state.questions) {
-    question.stage = 'og'
-    for (const record of question.results) record.stale = true
-  }
-  delete state.settlement
-
+  let state = saved?.version === 2 ? structuredClone(saved) : { version: 2, questions: [] }
   function publish(next) {
     persist(next)
     state = next
   }
 
-  function progress(args, libraries, candidateContract) {
-    const next = structuredClone(state)
-    let question = active(next)
-    const answer = (ok, detail, extra) => ({ ok, detail, active: active(state) ?? null, ...extra })
-    if (!['open', 'depend', 'advance', 'settle'].includes(args.action))
-      return answer(false, 'Choose open, depend, advance or settle.')
-    if (args.action === 'open' || args.action === 'depend') {
-      if (args.action === 'open' && question) return answer(false, 'Settle the active investigation first.')
-      if (args.action === 'depend' && (!question || question.id !== args.id || !label(args.reason)))
-        return answer(false, 'Name the active parent and explain the causal dependency with a research or evidence reference.')
-      const { entry, caller, invocations } = args.scope ?? {}
-      if (!address.test(entry) || !address.test(caller) || !roles.every(role =>
-        Number.isSafeInteger(invocations?.[role]) && invocations[role] > 0 && invocations[role] <= 1000000)
-        || !label(args.question) || !args.effects?.length)
-        return answer(false, 'Supply a question, effects, and entry, caller and O/G/M invocations.')
-      if (next.questions.some(item => item.entry === entry && item.caller === caller &&
-          item.invocations.gl === invocations.gl))
-        return answer(false, 'This scope is already an ancestor. Add obligations to the existing investigation.')
-      if (next.questions.length >= 8) return answer(false, 'Consolidate the open dependencies before expanding further.')
-      next.questions.push({ id: randomUUID(), question: args.question, reason: args.reason, entry, caller,
-        invocations, effects: [], stage: 'og', results: [] })
-      question = active(next)
-    } else if (!question || question.id !== args.id) {
-      return answer(false, 'Use the current investigation ID.')
-    }
-
-    if (args.effects !== undefined && (!Array.isArray(args.effects) || !args.effects.every(label)))
-      return answer(false, 'Effects must be a list of contract effect identifiers.')
-    question.effects = [...new Set([...question.effects, ...(args.effects ?? [])])]
-    if (args.changed) {
-      if (!label(args.reason)) return answer(false, 'Explain the consequential change.')
-      for (const record of question.results) {
-        if (args.changed !== 'metal' || record.pair !== pairs[0]) record.stale = true
-      }
-      if (args.changed !== 'metal') question.stage = 'og'
-      question.reason = args.reason
-      publish(next)
-      return answer(false, 'Reevaluate affected comparisons using applicable observations.')
-    }
-    if (args.action === 'open' || args.action === 'depend') {
-      publish(next)
-      return answer(true)
-    }
-
-    const coverage = pair => question.results.filter(record => record.pair === pair && !record.stale &&
-      comparable(record) && (record.reviewed || record.contract_sha256 === candidateContract) &&
-      record.observations.every(([role, , digest]) => role === 'gl' || Boolean(digest && digest === libraries[role])))
-    const missing = (args.action === 'advance' ? pairs.slice(0, 1) : pairs).flatMap(pair => {
-      const exact = coverage(pair)
-      const blocked = question.results.some(record => record.pair === pair &&
-        !comparable(record) && record.disposition !== 'unsupported')
-      return blocked ? [`${pair} has an unresolved comparison discrepancy`] :
-        question.effects.filter(effect => !exact.some(record => record.effects.includes(effect)))
-          .map(effect => `${pair} needs ${effect}`)
-    })
-    if (args.action === 'settle') {
-      for (const role of roles) {
-        const identities = new Set(pairs.flatMap(coverage).flatMap(record => record.observations
-          .filter(item => item[0] === role).map(item => item[3])))
-        if (identities.size > 1) missing.push(`Use the same ${role} observation across the three comparisons.`)
-      }
-    }
-    if (missing.length || (args.action === 'settle' && (question.stage !== 'metal' || !label(args.dossier)))) {
-      if (missing.some(item => item.startsWith(pairs[0]))) question.stage = 'og'
-      publish(next)
-      return answer(false, 'Complete O/G and advance before settling. Settlement also requires a dossier reference.', { missing })
-    }
-    if (args.action === 'advance') {
-      question.stage = 'metal'
-      publish(next)
-      return answer(true)
-    }
-    const provenance = pairs.every(pair => question.effects.every(effect =>
-      coverage(pair).some(record => record.reviewed && record.effects.includes(effect)))) ? 'reviewed' : 'provisional'
-    question.dossier = args.dossier
-    next.questions.pop()
-    if (!active(next)) next.settlement = question
-    publish(next)
-    return answer(true, 'Scoped correspondence', { settlement: { id: question.id, provenance, dossier: question.dossier } })
-  }
-
   return {
     current: () => active(state),
-    progress,
-    observe(id, args, result, reviewed) {
+    records: () => (active(state) ?? state.settlement)?.results ?? [],
+    progress(args, proof = () => false) {
+      const next = structuredClone(state)
+      let question = active(next)
+      const answer = (ok, detail, extra) => ({ ok, detail, active: active(state) ?? null, ...extra })
+      if (!question && next.settlement && covered(next.settlement, proof, true).missing.length) {
+        question = next.settlement
+        question.stage = 'og'
+        next.questions.push(question)
+        delete next.settlement
+      }
+      if (args.action === 'open' || args.action === 'depend') {
+        if (args.action === 'open' && question) {
+          if (!active(state)) publish(next)
+          return answer(false, 'Settle the active investigation first.')
+        }
+        if (args.action === 'depend' && (!question || question.id !== args.id || !label(args.reason)))
+          return answer(false, 'Name the active parent and explain its causal dependency.')
+        if (!label(args.question) || !args.scope || !args.effects?.length)
+          return answer(false, 'Supply a question, scope and material effects.')
+        question = { id: randomUUID(), question: args.question, effects: [], stage: 'og', results: [] }
+        next.questions.push(question)
+      } else if (!question || question.id !== args.id && args.action !== 'admit') {
+        return answer(false, 'Use the current investigation ID.')
+      }
+
+      if (args.scope) {
+        const scope = { ...question.scope, ...args.scope,
+          invocations: { ...question.scope?.invocations, ...args.scope.invocations } }
+        if (![scope.entry, scope.caller].every(value => /^0x[0-9a-f]+$/.test(value)) ||
+            !roles.slice(0, 2).every(role => scope.invocations[role]) ||
+            !Object.values(scope.invocations).every(n => Number.isSafeInteger(n) && n > 0 && n <= 1000000))
+          return answer(false, 'Supply entry, caller and O/G invocations. M invocation is optional.')
+        if (question.scope && !label(args.reason)) return answer(false, 'Explain the correspondence correction.')
+        if (next.questions.slice(0, -1).some(parent => parent.scope.entry === scope.entry &&
+          parent.scope.caller === scope.caller && parent.scope.invocations.gl === scope.invocations.gl))
+          return answer(false, 'This scope is already an ancestor.')
+        question.scope = scope
+        question.reason = args.reason
+      }
+      question.effects = [...new Set([...question.effects, ...(args.effects ?? [])])]
+      if (args.changed && !label(args.reason)) return answer(false, 'Explain the consequential change.')
+      for (const record of question.results) {
+        if ((record.question === question.id && args.scope && !record.observations.every(item => matches(question.scope, item))) ||
+            (args.changed && (args.changed === 'metal' ? record.pair !== OG : true))) record.stale = true
+      }
+      const closing = args.action === 'settle'
+      const { missing, reviewed } = covered(question, proof, closing)
+      if (missing.some(item => item.startsWith('O/G') || item.startsWith(OG))) question.stage = 'og'
+      if (args.action === 'admit' && question.stage === 'metal' && !missing.length) return answer(true)
+      if (args.action === 'advance' && !missing.length) question.stage = 'metal'
+      if (closing && !missing.length && question.stage === 'metal' && label(args.dossier)) {
+        question.dossier = args.dossier
+        next.questions.pop()
+        if (active(next)) active(next).results.push(...question.results)
+        else next.settlement = question
+        publish(next)
+        return answer(true, 'Correspondence for observed binaries', {
+          settlement: { id: question.id, provenance: reviewed ? 'reviewed' : 'provisional', dossier: args.dossier,
+            buildAssociation: 'unverified', evidence: question.results.filter(item => !item.stale && exact(item) && proof(item)) },
+        })
+      }
+      publish(next)
+      return answer(['open', 'depend'].includes(args.action) || args.action === 'advance' && !missing.length,
+        missing.length ? 'Investigate the outstanding evidence.' : undefined, { missing })
+    },
+    observe(id, args, result, reviewed, source) {
       const question = active(state)
       if (!question || question.id !== id) return
       const identity = result.identity ?? {}
-      const observations = [identity.reference, identity.candidate]
+      const observations = [identity.reference, identity.candidate].filter(Boolean)
+      const keys = observations.map(observationKey)
       const inputs = [args.reference, args.candidate, args.reference_invocation, args.candidate_invocation]
-      const prior = question.results.find(record => record.reviewed === reviewed &&
-        JSON.stringify(record.inputs) === JSON.stringify(inputs))
-      const pair = observations.every(Boolean) ? observations.map(item => item.mode).join('/') : prior?.pair
-      if (!pairs.includes(pair) || (observations.every(Boolean) && !observations.every(item =>
-        item.entry === question.entry && item.caller === question.caller &&
-        item.invocation === question.invocations[item.mode] && item.executable_sha256 &&
-        item.executable_sha256 === observations[0].executable_sha256)) ||
-        (!observations.every(Boolean) && comparable(result)) ||
-        (pair !== pairs[0] && question.stage !== 'metal' && comparable(result))) return
-      const covered = reviewed || label(args.controls) && identity.comparator_source && identity.contract_sha256
+      const prior = question.results.find(record => record.question === id && record.reviewed === reviewed &&
+        Boolean(record.control) === Boolean(args.control) && (keys.length
+          ? JSON.stringify(keys) === JSON.stringify(record.keys) : JSON.stringify(inputs) === JSON.stringify(record.inputs)))
+      const pair = observations.length ? observations.map(item => item.mode).join('/') : prior?.pair
+      if ((args.control && (reviewed || result.disposition !== 'divergent' || !result.artifact)) ||
+          !pairs.includes(pair) || observations.some(item => (!args.control && !matches(question.scope, item)) ||
+          item.executable_sha256 !== observations[0].executable_sha256) ||
+          (exact(result) && (!keys.length || pair !== OG && question.stage !== 'metal'))) return
       const next = structuredClone(state)
       const target = active(next)
-      const record = { pair, reviewed, inputs, disposition: result.disposition, controls: args.controls,
-        effects: covered && Array.isArray(result.effects) ? result.effects.filter(label) : [],
-        input_differences: result.input_differences,
-        observations: observations.filter(Boolean)
-          .map(item => [item.mode, item.acquisition, item.library_sha256, item.observation_sha256]),
-        comparator: identity.comparator_source, contract_sha256: identity.contract_sha256,
-        findings: result.findings, exclusions: result.excluded_offsets }
-      const index = target.results.findIndex(item => item.pair === pair && item.reviewed === reviewed)
-      if (index >= 0 && result.disposition === 'unsupported' && !comparable(target.results[index]) &&
-          target.results[index].disposition !== 'unsupported') return
-      if (index >= 0) target.results.splice(index, 1, record)
+      const control = question.results.find(item => item.control && item.id === args.controls &&
+        item.contract === identity.contract_sha256)
+      const record = { id: prior?.id ?? randomUUID(), question: id, pair, reviewed, inputs,
+        keys: keys.length ? keys : prior.keys, observations: keys.length ? observations : prior.observations,
+        disposition: result.disposition, input_differences: result.input_differences,
+        effects: (reviewed || control) && Array.isArray(result.effects) ? result.effects.filter(label) : [],
+        controls: control?.control,
+        control: args.control ? result.artifact : undefined,
+        contract: identity.contract_sha256, source, findings: result.findings, exclusions: result.excluded_offsets }
+      if (prior && discrepancy(prior) && (result.disposition === 'unsupported' ||
+          exact(record) && prior.contract !== record.contract && !label(args.reason))) return
+      if (prior?.source) record.source = prior.source
+      if (exact(record) && record.effects.length && label(args.reason)) {
+        for (const old of target.results.filter(item => args.supersedes?.includes(item.id) && discrepancy(item)))
+          if (old.pair === pair && old.reviewed === reviewed) old.resolved = { by: record.id, reason: args.reason }
+      }
+      if (prior) target.results.splice(question.results.indexOf(prior), 1, record)
       else target.results.push(record)
-      if (pair === pairs[0] && result.disposition !== 'unsupported' && !comparable(result))
-        target.stage = 'og'
       publish(next)
+      return record.id
     },
   }
 }

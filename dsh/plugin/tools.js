@@ -139,10 +139,12 @@ function candidate(value, name, config) {
   return path
 }
 
-async function candidateDigest(value, config, signal) {
+const candidateDigest = (value, config, signal) => fileDigest(
+  candidate(value, 'scientific artifact', config), signal)
+
+async function fileDigest(path, signal) {
   try {
-    const file = await open(candidate(value, 'scientific artifact', config),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       if (!(await file.stat()).isFile()) return
       const digest = createHash('sha256')
@@ -349,7 +351,10 @@ export const DEFINITIONS = [
       candidate: { type: 'string', required: true },
       out: { type: 'string', description: 'Fresh candidate output directory. Required for candidate comparison.' },
       reviewed: { type: 'boolean', description: 'Use only the read-only integration comparator.' },
-      controls: { type: 'string', description: 'Dossier and executed positive and negative controls for provisional effect coverage.' },
+      controls: { type: 'string', description: 'Recorded negative control ID for this comparator. The exact comparison is the positive control.' },
+      control: { type: 'boolean', description: 'Run a candidate comparison with known incorrect observations and retain its divergent result as a negative control.' },
+      supersedes: { type: 'array', items: { type: 'string' } },
+      reason: { type: 'string', description: 'Why this exact result addresses the named prior discrepancies.' },
       reference_invocation: { type: 'integer', description: 'Optional 1-based invocation number (1–1000000) selected from reference.' },
       candidate_invocation: { type: 'integer', description: 'Optional 1-based invocation number (1–1000000) selected from candidate.' },
     },
@@ -393,7 +398,7 @@ export const DEFINITIONS = [
       if (!config.live?.capture) throw new ToolError('the operator-bound rendering capture configuration is absent', true)
       const operator = { ...config.live.capture }
       if (config.session.science)
-        operator.scientificMetal = config.session.science.current()?.stage === 'metal' || Boolean(args.explore?.trim())
+        operator.scientificMetal = config.scientificMetal
       if (config.live.candidateGl) operator.candidateGl = config.live.candidateGl
       if (args.mode === 'metal-live') {
         if (args.request !== undefined) throw new ToolError('request cannot be combined with direct mode metal-live')
@@ -665,22 +670,47 @@ async function invoke(ctx, config, definition, args, exec) {
   const science = session.science
   const current = science?.current()
   const exploration = args.explore?.trim()
-  if (definition === progressTool) {
-    const libraries = {}
-    let contract
-    if (args.action === 'advance' || args.action === 'settle') {
-      contract = await candidateDigest('validation/function_compare.py', config, signal)
-      for (const [role, binding] of [['gl-live', config.live?.candidateGl], ['metal-live', config.live?.capture?.candidate]]) {
-        if (binding) libraries[role] = await candidateDigest(relative(config.roots.candidate, binding.path), config, signal)
-      }
-    }
-    signal.throwIfAborted()
-    return science.progress(args, libraries, contract)
-  }
-  if (science && (definition.name === 'eu4_trace' || definition.name === 'eu4_capture') && args.mode === 'metal-live' &&
-      current?.stage !== 'metal' && !exploration)
-    throw new ToolError('Advance the current O/G investigation or supply an exploratory question.')
   const comparison = definition.name === 'eu4_live_compare'
+  const normalMetal = science && !exploration && (args.mode === 'metal-live' || definition.name === 'eu4_capture')
+  let source
+  if (science && (normalMetal || definition === progressTool || comparison && current)) {
+    const files = [...new Set((await session.scienceFiles()).split('\0').filter(Boolean))].sort()
+    const all = await Promise.all(files.map(async path => [path, await candidateDigest(path, config, signal)]))
+    const shared = all.filter(([path]) => !/^renderer\/(metal\/|adapter_metal|live\/(eu4_metal_live|metal_live_adapter)|engine\/gfx_init_metal)/.test(path))
+    const digest = files => createHash('sha256').update(JSON.stringify(files)).digest('hex')
+    source = { gl: digest(shared), metal: digest(all) }
+  }
+  if (definition === progressTool || normalMetal) {
+    const libraries = {}
+    const contract = await candidateDigest('validation/function_compare.py', config, signal)
+    for (const [role, binding] of [['gl-live', config.live?.candidateGl], ['metal-live', config.live?.capture?.candidate]]) {
+      if (binding) libraries[role] = await candidateDigest(relative(config.roots.candidate, binding.path), config, signal)
+    }
+    const evidence = new Set()
+    for (const record of science.records()) {
+      try {
+        const valid = await Promise.all(record.observations.map(async (item, index) => {
+          const native = join(retained(record.inputs[index], 'observation', config), 'native')
+          return await fileDigest(join(native, 'observation.json'), signal) === item.observation_sha256 &&
+            await fileDigest(join(native, 'request.json'), signal) === item.request_sha256
+        }))
+        const control = record.controls && relative(config.roots.candidate, record.controls)
+        if (valid.every(Boolean) && (!control || await candidateDigest(control, config, signal))) evidence.add(record.id)
+      } catch (error) { if (!(error instanceof ToolError)) throw error }
+    }
+    const proof = record => evidence.has(record.id) &&
+      record.contract === (record.reviewed ? config.reviewedContract ?? record.contract : contract) &&
+      record.observations.every(item => item.mode === 'gl' || item.library_sha256 &&
+        item.library_sha256 === libraries[item.mode] && (item.mode === 'gl-live' ?
+        record.source?.gl === source.gl : record.source?.metal === source.metal))
+    signal.throwIfAborted()
+    if (definition === progressTool) return science.progress(args, proof)
+    const allowed = science.progress({ action: 'admit' }, proof)
+    if (!allowed.ok && args.mode === 'metal-live')
+      throw new ToolError(allowed.missing?.join('; ') || 'Advance current O/G evidence or supply an exploratory question.')
+    config = { ...config, scientificMetal: allowed.ok }
+  }
+  if (exploration) config = { ...config, scientificMetal: true }
   if (comparison && args.reviewed) {
     if (!config.integrationCommit) throw new ToolError('No reviewed comparison revision is bound.')
     definition = { ...definition, privileged: true, root: config => config.roots.integration }
@@ -765,15 +795,26 @@ async function invoke(ctx, config, definition, args, exec) {
   }
   if (comparison && current && current.id === science.current()?.id && current.stage === science.current().stage) {
     let evidence = result.value
-    if (!args.reviewed) {
+    if (args.control) {
+      if (args.reviewed) throw new ToolError('Run the negative control through the candidate comparator.')
+      const artifact = join(candidate(args.out, 'control', config), 'live-differential.json')
+      if (!await fileDigest(artifact, signal))
+        throw new ToolError('A negative control needs a retained candidate comparison result.')
+      evidence = { ...result.value, artifact }
+    }
+    if (!args.reviewed && !args.control) {
       const reviewed = await invoke(ctx, config, definition, { ...args, out: undefined, reviewed: true }, exec)
       const { identity } = reviewed
-      if (!identity || !['exact', 'unsupported'].includes(reviewed.disposition)) return result.value
+      if (!identity || !['exact', 'unsupported'].includes(reviewed.disposition) ||
+          Object.keys(reviewed.input_differences ?? {}).length)
+        return { ...result.value, reviewed, progression: 'Held by the reviewed comparison' }
       evidence = { ...result.value, identity: { ...identity,
         comparator_source: result.value.identity?.comparator_source, contract_sha256: result.value.identity?.contract_sha256 } }
+      const id = science.observe(current.id, args, evidence, false, source)
+      return { ...result.value, reviewed: { disposition: reviewed.disposition, effects: reviewed.effects }, id }
     }
     signal.throwIfAborted()
-    science.observe(current.id, args, evidence, Boolean(args.reviewed))
+    return { ...result.value, id: science.observe(current.id, args, evidence, Boolean(args.reviewed), source) }
   }
   if (science && definition.live && result.value.mode === 'metal-live')
     return { ...result.value, investigation: current?.id ?? null,

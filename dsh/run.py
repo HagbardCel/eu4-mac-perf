@@ -334,7 +334,7 @@ def recover_science(paths: dict, identity: dict) -> dict | None:
                     and candidate["branch"] == identity["branch"]
                     and candidate["anchor"] == identity["anchor"]
                     and record.get("settled", candidate["head"]) in history
-                    and science["version"] == 1):
+                    and science["version"] == 2):
                 return science
         except (OSError, ValueError, KeyError, TypeError):
             continue

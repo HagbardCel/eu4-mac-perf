@@ -3298,7 +3298,30 @@ LIVE_CONTRACTS = {
 # Describe only effects directly established by these existing observations.
 # New contracts declare their own coverage here as part of their controls.
 LIVE_EFFECTS = {
+    SETTER_ENTRY: ("vertex-binding-state",),
+    SET_SHADER_ENTRY: ("shader-selection-state",),
+    SET_TEXTURES_ENTRY: ("single-texture-binding-state",),
+    DRAW_ENTRY: ("draw-cpu-state",),
+    DRAW_INDEXED_ENTRY: ("indexed-draw-cpu-state",),
+    DEPTH_STATE_ENTRY: ("depth-state-create-abi",),
+    BLEND_STATE_ENTRY: ("blend-state-create-abi",),
+    SET_DEPTH_STATE_ENTRY: ("depth-state-transition",),
+    PRESENT_ENTRY: ("present-cpu-transition",),
+    LINK_SHADER_ENTRY: ("shader-link-cpu-transition",),
     INITIALIZE_TEXTURE_ENTRY: ("texture-init-header", "texture-init-image-descriptors"),
+    UPDATE_VERTEX_BUFFER_ENTRY: ("vertex-update-state",),
+    UPDATE_INDEX_BUFFER_ENTRY: ("index-update-state",),
+    DESTROY_SHADER_ENTRY: ("shader-destroy-header",),
+    BEGIN_SCENE_ENTRY: ("begin-scene-state",),
+    CREATE_INDEX_BUFFER_ENTRY: ("index-create-header",),
+    CLEAR_TEXTURE_ENTRY: ("clear-texture-header-cleanup",),
+    UPDATE_TEXTURE_ENTRY: ("texture-update-header-and-arguments",),
+    SET_INDEX_BUFFER_ENTRY: ("index-bind-and-count-state",),
+    SET_RASTERIZER_STATE_ENTRY: ("rasterizer-snapshot",),
+    CLEAR_ENTRY: ("clear-input-and-preservation",),
+    SET_BLEND_STATE_ENTRY: ("blend-snapshot",),
+    CREATE_RENDER_TARGET_TEXTURE_ENTRY: ("render-target-create-header",),
+    SET_RENDER_TARGET_ENTRY: ("render-target-master-and-header",),
     RESOLVE_ENTRY: ("resolve-arguments", "resolve-header-preservation"),
 }
 
@@ -3393,6 +3416,7 @@ def compare_retained(reference: Path | str, candidate: Path | str, *,
             "invocation": observation["invocation"], "mode": state["record"]["mode"],
             "executable_sha256": request["executable_sha256"],
             "library_sha256": (request.get("library") or {}).get("sha256"),
+            "source": state.get("source"),
             "request_sha256": state["record"].get("request_sha256"),
             "observation_sha256": state["record"].get("observation_sha256"),
         }

@@ -956,7 +956,7 @@ def admit_acquisition(directory: Path | str, *, selected: int | None = None) -> 
         raise TraceError("the retained observation is not admitted")
     return {"observation": report["admitted"],
             "request": report["request"], "record": report["record"],
-            "path": report["path"]}
+            "path": report["path"], "source": report["source"]}
 
 
 def _admitted_json(path: Path, directory: Path) -> dict:
