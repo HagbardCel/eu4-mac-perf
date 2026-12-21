@@ -23,7 +23,7 @@ from functools import cache
 from pathlib import Path
 
 from tools import candidate as artifacts
-from tools.evidence import EvidenceError, admit_output, sha256_bytes
+from tools.evidence import EvidenceError, admit_output, admitted_output_file, sha256_bytes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -3442,36 +3442,51 @@ def progress_proof(plan: dict) -> list[str]:
 
     workspace = Path(plan["workspace"])
     if (artifacts.source(str(REPO_ROOT))["head"] != plan["revision"]
+            or artifacts._git_observation(str(REPO_ROOT), "status", "--porcelain", "--", "tools", "validation") != ""
             or sha256_bytes(Path(__file__).read_bytes()) != plan["reviewedContract"]):
         raise ObservationError("reviewed comparison revision changed")
     contract = workspace / "validation/function_compare.py"
-    candidate_contract = sha256_bytes(admitted_output_file(contract, workspace).read_bytes()) if contract.is_file() else None
+    try:
+        candidate_contract = sha256_bytes(admitted_output_file(contract, workspace).read_bytes())
+    except (EvidenceError, OSError):
+        candidate_contract = None
     libraries = {mode: sha256_bytes(path.read_bytes()) for mode, value in plan["libraries"].items()
-                 if (path := Path(value)).is_file() and path.resolve() == path and artifacts.build_current(path)}
+                 if value and (path := Path(value)).is_file() and path.resolve() == path and artifacts.build_current(path)}
+
+    def admit_pair(items: list[dict], entry: str | None = None) -> list[dict] | None:
+        if len(items) != 2 or tuple(item["mode"] for item in items) not in ALLOWED_PAIRS:
+            return None
+        target = entry or items[0]["entry"]
+        admitted = [trace.admit_acquisition(item["acquisition"], selected=item["invocation"]) for item in items]
+        if any(got["record"][k] != item[k] for got, item in zip(admitted, items)
+               for k in ("mode", "request_sha256", "observation_sha256")) or any(
+               got["request"]["rva"] != target or item["entry"] != target
+               for got, item in zip(admitted, items)):
+            return None
+        return admitted
+
     applicable = []
     for record in plan["records"]:
         try:
             contract = plan["reviewedContract"] if record["reviewed"] else candidate_contract
             if record["contract"] != contract or record["reviewed"] and record["revision"] != plan["revision"]:
                 continue
-            for item in record["observations"]:
-                admitted = trace.admit_acquisition(item["acquisition"], selected=item["invocation"])
-                if any(admitted["record"][key] != item[key] for key in ("request_sha256", "observation_sha256")):
-                    break
-                if item["mode"] != "gl" and (libraries.get(item["mode"]) != item["library_sha256"]
-                                            or (admitted["source"] or {}).get("build_current") is not True):
-                    break
-            else:
-                if record.get("controls"):
-                    control = json.loads(admitted_output_file(Path(record["controls"]), workspace).read_bytes())
-                    if (control["disposition"] != "divergent"
-                            or control["identity"]["contract_sha256"] != record["contract"]
-                            or control["identity"]["reference"]["entry"] != record["observations"][0]["entry"]
-                            or not set(record["effects"]) <= set(control.get("failed_effects", ()))):
-                        continue
-                    for item in (control["identity"][side] for side in ("reference", "candidate")):
-                        trace.admit_acquisition(item["acquisition"], selected=item["invocation"])
-                applicable.append(record["id"])
+            items = record["observations"]
+            admitted = admit_pair(items)
+            if admitted is None or any(
+                    item["mode"] != "gl" and (libraries.get(item["mode"]) != item["library_sha256"]
+                                              or (got["request"].get("library") or {}).get("sha256") != item["library_sha256"]
+                                              or (got["source"] or {}).get("build_current") is not True)
+                    for got, item in zip(admitted, items)):
+                continue
+            if not record["reviewed"]:
+                control = json.loads(admitted_output_file(Path(record["controls"]), workspace).read_bytes())
+                if (control["disposition"] != "divergent" or not control.get("findings")
+                        or control["identity"]["contract_sha256"] != record["contract"]
+                        or not record["effects"] or not set(record["effects"]) <= set(control.get("failed_effects", ()))
+                        or admit_pair([control["identity"][s] for s in ("reference", "candidate")], items[0]["entry"]) is None):
+                    continue
+            applicable.append(record["id"])
         except trace.TracePrerequisiteError:
             raise
         except (trace.TraceError, EvidenceError, OSError, ValueError, KeyError, TypeError):

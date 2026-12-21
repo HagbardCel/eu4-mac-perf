@@ -750,10 +750,12 @@ admitted observations with a known material mismatch and pass `control: true`.
 Use the resulting divergent comparison ID as `controls` for the exact
 candidate comparison of the matching observations. Record the scientific
 justification in the dossier. Both comparisons use the same contract digest
-and function entry. In the comparator, set `failed_effects` on a divergent
+and function entry across both reference and candidate observations. In the
+comparator, set `failed_effects` and non-empty `findings` on a divergent
 result to the effects actually demonstrated incorrect by the control.
-Progression re-admits the control's retained observations and credits only
-effects named by both the negative and positive results.
+Progression re-admits both control observations (verifying mode pair, entry,
+and request/observation digests) and credits only effects named by both the
+negative and positive results.
 The `effects` list names covered effects. Header or argument checks leave
 unobserved GPU effects open. To resolve a discrepancy with a different
 observation, supply its ID in `supersedes` and explain the causal correction

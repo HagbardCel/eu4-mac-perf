@@ -4,6 +4,7 @@ const [OG, GM, OM] = ['gl/gl-live', 'gl-live/metal-live', 'gl/metal-live']
 const pairs = [OG, GM, OM]
 const roles = ['gl', 'gl-live', 'metal-live']
 const label = value => typeof value === 'string' && value.trim() && value.length <= 2048
+const listed = value => Array.isArray(value) ? value.filter(label) : []
 const exact = record => record.disposition === 'exact' && !Object.keys(record.input_differences ?? {}).length
 const discrepancy = record => !record.control && !exact(record) && record.disposition !== 'unsupported'
 const matches = (scope, item) => item.entry === scope.entry && item.caller === scope.caller &&
@@ -18,18 +19,19 @@ function covered(question, proof, settled) {
     .flatMap(b => valid.filter(c => c.pair === OM && c.keys[0] === a.keys[0] && c.keys[1] === b.keys[1])
       .map(c => [a, b, c]))) : []
   const obligations = [question, ...(question.dependencies ?? [])]
-  const supports = (item, effect, ids) => item.effects.includes(effect) && (!ids || ids.includes(item.question))
-  const missing = obligations.flatMap(({ effects, ids }) => effects.flatMap(effect => {
-    if (!og.some(item => supports(item, effect, ids))) return [`O/G needs ${effect}`]
-    if (settled && !triangles.some(triple => triple.every(item => supports(item, effect, ids))))
+  const supports = (item, effect, id) => item.question === id && item.effects.includes(effect)
+  const missing = obligations.flatMap(({ id, effects }) => effects.flatMap(effect => {
+    if (!og.some(item => supports(item, effect, id))) return [`O/G needs ${effect}`]
+    if (settled && !triangles.some(triple => triple.every(item => supports(item, effect, id))))
       return [`Corresponding O/G, G/M and O/M observations needed for ${effect}`]
     return []
   }))
   for (const result of question.results.filter(discrepancy))
-    if ((settled || result.pair === OG) && !valid.some(item => item.id === result.resolved?.by && item.effects.length))
+    if ((settled || result.pair === OG) && !valid.some(item => item.id === result.resolved?.by &&
+        item.question === result.question && item.pair === result.pair && item.reviewed === result.reviewed && item.effects.length))
       missing.push(`${result.pair} discrepancy ${result.id}`)
-  return { missing, reviewed: obligations.every(({ effects, ids }) => effects.every(effect =>
-    triangles.some(triple => triple.every(item => item.reviewed && supports(item, effect, ids))))) }
+  return { missing, reviewed: obligations.every(({ id, effects }) => effects.every(effect =>
+    triangles.some(triple => triple.every(item => item.reviewed && supports(item, effect, id))))) }
 }
 
 export function scientificProgress(saved, persist) {
@@ -63,8 +65,8 @@ export function scientificProgress(saved, persist) {
           return answer(false, 'Supply a question, scope and material effects.')
         const renewed = question?.dependencies?.find(item => matches(item.scope,
           { ...args.scope, mode: 'gl', invocation: args.scope.invocations?.gl }))
-        question = { id: renewed?.ids[0] ?? randomUUID(), question: args.question, effects: renewed?.effects ?? [],
-          stage: 'og', results: question?.results.filter(item => renewed?.ids.includes(item.question)) ?? [] }
+        question = { id: renewed?.id ?? randomUUID(), question: args.question, effects: renewed?.effects ?? [],
+          stage: 'og', results: question?.results.filter(item => item.question === renewed?.id) ?? [] }
         next.questions.push(question)
       } else if (!question || question.id !== args.id && args.action !== 'admit') {
         return answer(false, 'Use the current investigation ID.')
@@ -100,10 +102,10 @@ export function scientificProgress(saved, persist) {
         next.questions.pop()
         const parent = active(next)
         if (parent) {
-          const dependencies = question.dependencies ?? []
-          parent.dependencies = [...(parent.dependencies ?? []).filter(item => item.ids[0] !== question.id), ...dependencies,
-            { effects: question.effects, scope: question.scope, ids: [question.id, ...dependencies.flatMap(item => item.ids)] }]
-          parent.results = parent.results.filter(item => item.question !== question.id).concat(question.results)
+          const carried = [...(question.dependencies ?? []), { id: question.id, effects: question.effects, scope: question.scope }]
+          const ids = new Set(carried.map(item => item.id))
+          parent.dependencies = [...(parent.dependencies ?? []).filter(item => !ids.has(item.id)), ...carried]
+          parent.results = [...parent.results.filter(item => !ids.has(item.question)), ...question.results]
         }
         else next.settlement = question
         publish(next)
@@ -127,19 +129,20 @@ export function scientificProgress(saved, persist) {
         Boolean(record.control) === Boolean(args.control) && (keys.length
           ? JSON.stringify(keys) === JSON.stringify(record.keys) : JSON.stringify(inputs) === JSON.stringify(record.inputs)))
       const pair = observations.length ? observations.map(item => item.mode).join('/') : prior?.pair
-      if ((args.control && (reviewed || result.disposition !== 'divergent' || !result.artifact || !result.failed_effects?.length)) ||
-          !pairs.includes(pair) || observations.some(item => (!args.control && !matches(question.scope, item)) ||
+      const findings = Array.isArray(result.findings) && result.findings.length
+      if ((args.control && (reviewed || result.disposition !== 'divergent' || !result.artifact || !findings || !listed(result.failed_effects).length)) ||
+          !pairs.includes(pair) || observations.some(item => (args.control ? !item.entry || item.entry !== observations[0].entry : !matches(question.scope, item)) ||
           item.executable_sha256 !== observations[0].executable_sha256) ||
           (exact(result) && (!keys.length || pair !== OG && question.stage !== 'metal'))) return
       const next = structuredClone(state)
       const target = active(next)
       const control = question.results.find(item => item.control && item.id === args.controls &&
-        item.contract === identity.contract_sha256 && item.observations[0].entry === observations[0]?.entry)
+        item.contract === identity.contract_sha256 && item.observations.every(obs => obs.entry === observations[0]?.entry))
       const record = { id: prior?.id ?? randomUUID(), question: id, pair, reviewed, inputs,
         keys: keys.length ? keys : prior.keys, observations: keys.length ? observations : prior.observations,
         disposition: result.disposition, input_differences: result.input_differences,
-        effects: args.control ? result.failed_effects ?? [] :
-          (result.effects ?? []).filter(effect => reviewed || control?.effects.includes(effect)),
+        effects: args.control ? listed(result.failed_effects) :
+          listed(result.effects).filter(effect => reviewed || control?.effects.includes(effect)),
         controls: control?.control,
         control: args.control ? result.artifact : undefined,
         contract: identity.contract_sha256, revision: identity.comparator_source?.head,
@@ -148,7 +151,7 @@ export function scientificProgress(saved, persist) {
           exact(record) && prior.contract !== record.contract && !label(args.reason))) return
       if (exact(record) && record.effects.length && label(args.reason)) {
         for (const old of target.results.filter(item => args.supersedes?.includes(item.id) && discrepancy(item)))
-          if (old.pair === pair && old.reviewed === reviewed) old.resolved = { by: record.id, reason: args.reason }
+          if (old.question === id && old.pair === pair && old.reviewed === reviewed) old.resolved = { by: record.id, reason: args.reason }
       }
       if (prior) target.results.splice(question.results.indexOf(prior), 1, record)
       else target.results.push(record)

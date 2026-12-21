@@ -796,27 +796,43 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   assert.equal(science.progress(resolveQuestion).active.id, id)
   const dependency = science.progress({ ...resolveQuestion, action: 'depend', id,
     reason: 'Retained trace identifies the source attachment', scope: { ...resolveScope, entry: '0x123' },
-    effects: ['attachment'] })
-  const sub = (left, right) => {
-    const result = resolveResult(left, right, { effects: ['attachment'] })
+    effects: ['attachment', 'resolve-header-preservation'] })
+  const nested = science.progress({ ...resolveQuestion, action: 'depend', id: dependency.active.id,
+    reason: 'Sub-dependency establishes texture storage', scope: { ...resolveScope, entry: '0x456' },
+    effects: ['storage'] })
+  const scoped = (target, entry, effects, tag) => (left, right, args = {}, fields = {}) => {
+    const result = resolveResult(left, right, { effects, ...fields })
     for (const item of [result.identity.reference, result.identity.candidate]) {
-      item.entry = '0x123'
-      item.acquisition += '-dependency'
+      item.entry = entry
+      item.acquisition += tag
     }
-    science.observe(dependency.active.id, {}, result, true)
+    return science.observe(target, args, result, true)
   }
-  sub('gl', 'gl-live')
+  const sub2 = scoped(nested.active.id, '0x456', ['storage'], '-nested')
+  sub2('gl', 'gl-live')
+  assert.equal(science.progress({ action: 'advance', id: nested.active.id }, proof).ok, true)
+  sub2('gl', 'metal-live')
+  sub2('gl-live', 'metal-live')
+  assert.equal(science.progress({ ...settle, id: nested.active.id }, proof).active.id, dependency.active.id)
+  const sub = scoped(dependency.active.id, '0x123', ['attachment', 'resolve-header-preservation'], '-dependency')
+  const depDiscrepancy = scoped(dependency.active.id, '0x123', [], '-dep-bad')('gl', 'gl-live', {}, { disposition: 'divergent' })
+  const depResolver = sub('gl', 'gl-live', { supersedes: [depDiscrepancy], reason: 'Fixed attachment' })
   assert.equal(science.progress({ action: 'advance', id: dependency.active.id }, proof).ok, true)
   sub('gl', 'metal-live')
   sub('gl-live', 'metal-live')
   assert.equal(science.progress({ ...settle, id: dependency.active.id }, proof).active.id, id)
+  // Dependency effects with the same name cannot satisfy the parent's own scope.
+  assert.equal(science.progress(advance, proof).ok, false)
 
   const og = resolveResult('gl', 'gl-live')
   const mismatch = structuredClone(og)
   mismatch.identity.candidate.acquisition += '-other'
   mismatch.disposition = 'divergent'
+  mismatch.findings = ['destination copy omitted']
   const discrepancy = science.observe(id, {}, mismatch, true)
-  science.observe(id, {}, og, true)
+  // Parent comparison cannot supersede a dependency's discrepancy.
+  science.observe(id, { supersedes: [depDiscrepancy], reason: 'Wrong question' }, og, true)
+  assert.match(science.progress(advance, item => item.id !== depResolver).missing.join(' '), new RegExp(depDiscrepancy))
   assert.match(science.progress(advance, proof).missing.join(' '), new RegExp(discrepancy))
   const resolver = science.observe(id, { supersedes: [discrepancy], reason: 'Matched the corrected resource' }, og, true)
   const alternate = structuredClone(og)
@@ -829,6 +845,9 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   const negative = { ...mismatch, artifact: '.build/negative.json', failed_effects: ['resolve-copy'] }
   const unrelated = structuredClone(negative)
   for (const item of [unrelated.identity.reference, unrelated.identity.candidate]) item.entry = '0x123'
+  const badEntry = structuredClone(negative); badEntry.identity.candidate.entry = '0x123'
+  assert.equal(science.observe(id, { control: true }, badEntry, false), undefined)
+  assert.equal(science.observe(id, { control: true }, { ...negative, findings: [] }, false), undefined)
   let control = science.observe(id, { control: true }, unrelated, false)
   const compare = (left, right) => {
     const result = resolveResult(left, right, { effects: ['resolve-header-preservation', 'resolve-copy'] })
@@ -838,12 +857,22 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   }
   compare('gl', 'gl-live')
   assert.equal(science.progress(advance, proof).ok, false)
+  control = science.observe(id, { control: true }, { ...negative, failed_effects: ['other-effect'] }, false)
+  compare('gl', 'gl-live')
+  assert.equal(science.progress(advance, proof).ok, false)
   control = science.observe(id, { control: true }, negative, false)
   compare('gl', 'gl-live')
   assert.equal(science.progress(advance, proof).ok, true)
   compare('gl-live', 'metal-live')
   compare('gl', 'metal-live')
   assert.match(science.progress(settle, item => item.question !== dependency.active.id).missing.join(' '), /attachment/)
+  // Revisiting a dependency preserves sibling/nested dependencies without duplicating their results.
+  const revisit = science.progress({ ...resolveQuestion, action: 'depend', id,
+    reason: 'Re-verify attachment after change', scope: { ...resolveScope, entry: '0x123' }, effects: ['attachment'] })
+  assert.equal(revisit.active.id, dependency.active.id)
+  assert.equal(science.progress({ action: 'advance', id: revisit.active.id }, proof).ok, true)
+  assert.equal(science.progress({ ...settle, id: revisit.active.id }, proof).active.id, id)
+  assert.equal(science.records().filter(item => item.question === nested.active.id).length, 3)
   assert.equal(science.progress(advance, proof).ok, true)
   assert.equal(science.progress(settle, proof).settlement.provenance, 'provisional')
   assert.equal(scientificProgress(saved, () => {}).progress(resolveQuestion, proof).ok, true)
@@ -871,6 +900,8 @@ test('scientific tooling routes reviewed comparisons and refuses normal Metal be
     fs.mkdirSync(path.join(h.launchFacts.locations.evidence, 'research', name), { recursive: true })
   const comparison = { reference: 'evidence:dsh-trace-original',
     candidate: 'evidence:dsh-trace-candidat', out: '.build/differential' }
+  await assert.rejects(invoke('eu4_live_compare', { ...comparison, out: undefined, reviewed: true, control: true }),
+    /candidate comparator/)
   await invoke('eu4_live_compare', comparison)
   assert.deepEqual(h.spawned.map(spec => spec.cwd), [h.workspace, INFRA])
   assert.ok(!h.spawned[1].argv.includes('--out'))

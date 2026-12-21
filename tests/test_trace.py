@@ -104,25 +104,27 @@ def observation(spec: dict, *, status: str = "observed",
                                  evidence_tier="authentic-original")
 
 
+def _display_fixture(root: Path, *, uuid: str | None = "U") -> dict:
+    placement, isolate = root / "placement.dylib", root / "isolate.dylib"
+    placement.write_bytes(b"placement")
+    isolate.write_bytes(b"isolate")
+    return {"placement_library": str(placement), "isolation_library": str(isolate),
+            "placement_library_sha256": trace.sha256_file(placement),
+            "isolation_library_sha256": trace.sha256_file(isolate),
+            "placement_library_uuid": uuid or "placement-uuid",
+            "isolation_library_uuid": uuid or "isolation-uuid",
+            "window_probe": str(root / "probe"), "id": "8", "origin": "0,0",
+            "size": "1920x1200", "main_display_id": "1",
+            "pixel_width": 1920, "pixel_height": 1200}
+
+
 class TraceRequestTests(unittest.TestCase):
     def require_process_state(self) -> None:
         if trace.original_process._process_state(os.getpid()) is None:
             self.skipTest("the host process state is unavailable in this environment")
 
     def display_fixture(self) -> dict:
-        libs = support.scratch(self)
-        placement, isolate = libs / "placement.dylib", libs / "isolate.dylib"
-        placement.write_bytes(b"placement")
-        isolate.write_bytes(b"isolate")
-        return {"placement_library": str(placement),
-                "isolation_library": str(isolate),
-                "placement_library_sha256": trace.sha256_file(placement),
-                "isolation_library_sha256": trace.sha256_file(isolate),
-                "placement_library_uuid": "U",
-                "isolation_library_uuid": "U", "window_probe": str(libs / "probe"),
-                "id": "8", "origin": "0,0", "size": "1920x1200",
-                "main_display_id": "1", "pixel_width": 1920,
-                "pixel_height": 1200}
+        return _display_fixture(support.scratch(self))
 
     def test_memory_selector_parsing(self):
         self.assertEqual(trace._memory_spec("context=rdi:0:304:indirect"),
@@ -272,106 +274,56 @@ class TraceRequestTests(unittest.TestCase):
         self.assertTrue(any("window_count=1" in item for item in operational))
 
     def test_function_identity_alias_signature_and_corpus_rules(self):
-        self.assertFalse(trace.same_function_identity("Foo(int)", "Foo"))
-        self.assertFalse(trace.same_function_identity("Foo", "Foo()"))
-        self.assertFalse(trace.same_function_identity("Foo()", "Foo(int)"))
-        self.assertFalse(trace.same_function_identity("Foo(int)", "Foo(float)"))
-        self.assertFalse(trace.same_function_identity("Foo(int) const", "Foo(int)"))
-        self.assertFalse(trace.same_function_identity("Foo(int) const", "Foo(int) volatile"))
-        self.assertFalse(trace.same_function_identity("NS::Foo(int)", "Other::Foo(int)"))
-        self.assertTrue(trace.same_function_identity("NS :: Foo(int)", "NS::Foo(int)"))
-        self.assertFalse(trace.same_function_identity("Foo Bar", "FooBar"))
-        self.assertFalse(trace.same_function_identity("Foo(", "Foo("))
-        self.assertFalse(trace.same_function_identity("__ZN3Foo3BarEv", "Foo::Bar()"))
-        self.assertTrue(trace.same_function_identity(
-            "Foo(int)", "Foo", rva="0x15ebc40"))
-        aliases = {"Foo", "SetAll", "SShaderOpenGL::SetAll",
-                   "__ZN13SShaderOpenGL6SetAllEv"}
-        with mock.patch("tools.research.function_names", return_value=aliases):
-            self.assertTrue(trace.same_function_identity(
-                "Foo(int)", "Foo", rva="0x15ebc40"))
-            self.assertFalse(trace.same_function_identity(
-                "Foo", "Foo(int)", rva="0x15ebc40"))
-            self.assertFalse(trace.same_function_identity(
-                "Foo", "Foo()", rva="0x15ebc40"))
-            self.assertTrue(trace.same_function_identity(
-                "Foo()", "Foo", rva="0x15ebc40"))
-            self.assertFalse(trace.same_function_identity(
-                "SetAll", "SShaderOpenGL::SetAll()", rva="0x15ebc40"))
-            self.assertTrue(trace.same_function_identity(
-                "SShaderOpenGL::SetAll()", "SetAll", rva="0x15ebc40"))
-            self.assertFalse(trace.same_function_identity(
-                "__ZN13SShaderOpenGL6SetAllEv", "SShaderOpenGL::SetAll()",
-                rva="0x15ebc40"))
-            self.assertFalse(trace.same_function_identity(
-                "Other::SetAll()", "SShaderOpenGL::SetAll", rva="0x15ebc40"))
-            self.assertFalse(trace.same_function_identity(
-                "SetAll(int)", "SShaderOpenGL::SetAll()", rva="0x15ebc40"))
-        with mock.patch("tools.research.function_names",
-                        return_value={"Foo", "Foo(int)"}):
-            self.assertTrue(trace.same_function_identity(
-                "Foo", "Foo(int)", rva="0x15ebc40"))
-            self.assertTrue(trace.same_function_identity(
-                "Foo(int)", "Foo", rva="0x15ebc40"))
-        with mock.patch("tools.research.function_names",
-                        return_value={"Foo", "Foo(float)"}):
-            self.assertFalse(trace.same_function_identity(
-                "Foo", "Foo(int)", rva="0x15ebc40"))
-            self.assertTrue(trace.same_function_identity(
-                "Foo(int)", "Foo", rva="0x15ebc40"))
-        with mock.patch("tools.research.function_names",
-                        return_value={"__ZN13SShaderOpenGL6SetAllEv",
-                                      "SShaderOpenGL::SetAll()"}):
-            self.assertTrue(trace.same_function_identity(
-                "__ZN13SShaderOpenGL6SetAllEv", "SShaderOpenGL::SetAll()",
-                rva="0x15ebc40"))
-        with mock.patch("tools.research.function_names",
-                        return_value={"NS::Foo()"}):
-            self.assertFalse(trace.same_function_identity(
-                "NS::Foo", "NS::Foo(int)", rva="0x15ebc40"))
-            self.assertTrue(trace.same_function_identity(
-                "NS::Foo", "NS::Foo()", rva="0x15ebc40"))
-        with mock.patch("tools.research.function_names",
-                        return_value={"__ZN2NS3FooEv", "NS::Foo()"}):
-            self.assertFalse(trace.same_function_identity(
-                "NS::Foo(int)", "__ZN2NS3FooEv", rva="0x15ebc40"))
-        with mock.patch("tools.research.function_names",
-                        side_effect=research.ResearchError("corpus unavailable")):
-            with self.assertRaisesRegex(trace.TracePrerequisiteError,
-                                        "required function-identity prerequisite"):
-                trace.same_function_identity(
-                    "SetAll", "SShaderOpenGL::SetAll()", rva="0x15ebc40")
-            with self.assertRaisesRegex(trace.TracePrerequisiteError,
-                                        "corpus unavailable"):
-                trace._identity_match(
-                    "SetAll", "SShaderOpenGL::SetAll()", "0x15ebc40")
-        self.assertEqual(trace.normalized_function_name("__foo"), "_foo")
-        self.assertEqual(trace.normalized_function_name("_foo"), "foo")
-        self.assertFalse(trace.same_function_identity("__foo", "_foo"))
-        self.assertTrue(trace._exact_replacement_identity(
-            "_replacement", "replacement"))
-        self.assertFalse(trace._exact_replacement_identity(
-            "__replacement", "_replacement"))
-        self.assertFalse(trace._exact_replacement_identity(
-            "short_name", "namespace::full_replacement"))
+        for observed, expected, want in (
+                ("Foo(int)", "Foo", False), ("Foo", "Foo()", False), ("Foo()", "Foo(int)", False),
+                ("Foo(int)", "Foo(float)", False), ("Foo(int) const", "Foo(int)", False),
+                ("Foo(int) const", "Foo(int) volatile", False), ("NS::Foo(int)", "Other::Foo(int)", False),
+                ("NS :: Foo(int)", "NS::Foo(int)", True), ("Foo Bar", "FooBar", False),
+                ("Foo(", "Foo(", False), ("__ZN3Foo3BarEv", "Foo::Bar()", False), ("__foo", "_foo", False)):
+            self.assertIs(trace.same_function_identity(observed, expected), want, (observed, expected))
+        self.assertTrue(trace.same_function_identity("Foo(int)", "Foo", rva="0x15ebc40"))
+        corpus_cases = (
+            ({"Foo", "SetAll", "SShaderOpenGL::SetAll", "__ZN13SShaderOpenGL6SetAllEv"}, (
+                ("Foo(int)", "Foo", True), ("Foo", "Foo(int)", False), ("Foo", "Foo()", False),
+                ("Foo()", "Foo", True), ("SetAll", "SShaderOpenGL::SetAll()", False),
+                ("SShaderOpenGL::SetAll()", "SetAll", True),
+                ("__ZN13SShaderOpenGL6SetAllEv", "SShaderOpenGL::SetAll()", False),
+                ("Other::SetAll()", "SShaderOpenGL::SetAll", False),
+                ("SetAll(int)", "SShaderOpenGL::SetAll()", False))),
+            ({"Foo", "Foo(int)"}, (("Foo", "Foo(int)", True), ("Foo(int)", "Foo", True))),
+            ({"Foo", "Foo(float)"}, (("Foo", "Foo(int)", False), ("Foo(int)", "Foo", True))),
+            ({"__ZN13SShaderOpenGL6SetAllEv", "SShaderOpenGL::SetAll()"},
+             (("__ZN13SShaderOpenGL6SetAllEv", "SShaderOpenGL::SetAll()", True),)),
+            ({"NS::Foo()"}, (("NS::Foo", "NS::Foo(int)", False), ("NS::Foo", "NS::Foo()", True))),
+            ({"__ZN2NS3FooEv", "NS::Foo()"}, (("NS::Foo(int)", "__ZN2NS3FooEv", False),)),
+        )
+        for aliases, checks in corpus_cases:
+            with mock.patch("tools.research.function_names", return_value=aliases):
+                for observed, expected, want in checks:
+                    self.assertIs(trace.same_function_identity(observed, expected, rva="0x15ebc40"), want)
+        with mock.patch("tools.research.function_names", side_effect=research.ResearchError("corpus unavailable")):
+            with self.assertRaisesRegex(trace.TracePrerequisiteError, "required function-identity prerequisite"):
+                trace.same_function_identity("SetAll", "SShaderOpenGL::SetAll()", rva="0x15ebc40")
+            with self.assertRaisesRegex(trace.TracePrerequisiteError, "corpus unavailable"):
+                trace._identity_match("SetAll", "SShaderOpenGL::SetAll()", "0x15ebc40")
+        self.assertEqual((trace.normalized_function_name("__foo"), trace.normalized_function_name("_foo")),
+                         ("_foo", "foo"))
+        for observed, expected, want in (
+                ("_replacement", "replacement", True), ("__replacement", "_replacement", False),
+                ("short_name", "namespace::full_replacement", False)):
+            self.assertIs(trace._exact_replacement_identity(observed, expected), want)
 
     def test_observed_extraction_is_not_normalized_twice(self):
         self.assertEqual(trace.observed_function_identity(
             {"symbol_name": "__foo", "frame": "ignored"}), "__foo")
-        self.assertEqual(trace.observed_function_identity(
-            {"frame": "__foo"}), "__foo")
-        self.assertIsNone(trace.observed_function_identity(
-            {"symbol_name": "", "frame": ""}))
-        request, base = self.admission_fixture(function="__ZN2NS3FooEv")
-        document = observation(base)
-        document["invocations"][0]["function"]["symbol_name"] = "__ZN2NS3FooEv"
-        self.assertEqual(trace._admit(document, request, Path("/tmp"))["status"],
-                         "observed")
-        request, base = self.admission_fixture()
-        document = observation(base)
-        document["invocations"][0]["function"]["symbol_name"] = "_GfxSetConstantBuffer"
-        self.assertEqual(trace._admit(document, request, Path("/tmp"))["status"],
-                         "observed")
+        self.assertEqual(trace.observed_function_identity({"frame": "__foo"}), "__foo")
+        self.assertIsNone(trace.observed_function_identity({"symbol_name": "", "frame": ""}))
+        for extra, observed in (({"function": "__ZN2NS3FooEv"}, "__ZN2NS3FooEv"),
+                                ({}, "_GfxSetConstantBuffer")):
+            request, base = self.admission_fixture(**extra)
+            document = observation(base)
+            document["invocations"][0]["function"]["symbol_name"] = observed
+            self.assertEqual(trace._admit(document, request, Path("/tmp"))["status"], "observed")
         request, base = self.admission_fixture(function="_foo")
         document = observation(base)
         document["invocations"][0]["function"]["symbol_name"] = "__foo"
@@ -420,32 +372,22 @@ class TraceRequestTests(unittest.TestCase):
 
     def test_entry_mismatch_precedes_identity_corpus_lookup(self):
         request, base = self.admission_fixture(function="Foo")
-        document = observation(base)
-        function = document["invocations"][0]["function"]
-        function.update(symbol_name="Other::Foo(int)", frame="Other::Foo(int)",
-                        entry_rva="0x15ec36b")
-        with mock.patch.object(trace, "_corpus_aliases",
-                               side_effect=AssertionError("corpus consulted")) as corpus:
-            with self.assertRaisesRegex(trace.TraceError, "resolved function entry"):
-                trace._admit(document, request, Path("/tmp"))
-            corpus.assert_not_called()
-        for frame_pc in (None, 0x100000000 + int(request["rva"], 16) + 1):
-            with self.subTest(frame_pc=frame_pc):
+        for fields, pattern in (
+                ({"symbol_name": "Other::Foo(int)", "frame": "Other::Foo(int)", "entry_rva": "0x15ec36b"}, "resolved function entry"),
+                ({"symbol_name": "NS::Foo(int)", "frame": "NS::Foo(int)", "frame_pc": None}, "observed PC"),
+                ({"symbol_name": "NS::Foo(int)", "frame": "NS::Foo(int)", "frame_pc": 0x100000000 + int(request["rva"], 16) + 1}, "observed PC")):
+            with self.subTest(pattern=pattern, pc=fields.get("frame_pc")):
                 document = observation(base)
-                function = document["invocations"][0]["function"]
-                function.update(symbol_name="NS::Foo(int)", frame="NS::Foo(int)",
-                                frame_pc=frame_pc)
+                document["invocations"][0]["function"].update(fields)
                 with mock.patch.object(trace, "_corpus_aliases",
                                        side_effect=AssertionError("corpus consulted")) as corpus:
-                    with self.assertRaisesRegex(trace.TraceError, "observed PC"):
+                    with self.assertRaisesRegex(trace.TraceError, pattern):
                         trace._admit(document, request, Path("/tmp"))
                     corpus.assert_not_called()
         document = observation(base)
-        function = document["invocations"][0]["function"]
-        function.update(symbol_name="NS::Foo(int)", frame="NS::Foo(int)")
-        with mock.patch.object(
-                trace, "_corpus_aliases",
-                side_effect=trace.TracePrerequisiteError("corpus unavailable")):
+        document["invocations"][0]["function"].update(symbol_name="NS::Foo(int)", frame="NS::Foo(int)")
+        with mock.patch.object(trace, "_corpus_aliases",
+                               side_effect=trace.TracePrerequisiteError("corpus unavailable")):
             with self.assertRaisesRegex(trace.TracePrerequisiteError, "corpus unavailable"):
                 trace._admit(document, request, Path("/tmp"))
 
@@ -662,10 +604,6 @@ class TraceRequestTests(unittest.TestCase):
                                         "receipt"):
                 trace.original_process.run(Path("script"), request, exe=exe,
                                            timeout=2, out=root / "out-receipt")
-
-    DISPLAY = dict(window_pos="1755,27", display_name="EU4 Test",
-                   display_id="8", window_size="1728x1117", margin="27",
-                   display_origin="1728,0", display_size="1920x1200")
 
     def observe(self, binding, *, memory=(), mode="gl", candidate=None):
         return trace.observe(
@@ -1013,37 +951,33 @@ class ProducerVerifierTests(unittest.TestCase):
         result = compare_acquisitions(original, produced, evidence)
         self.assertNotIn(result["disposition"], ("exact", "divergent"), result)
 
-    def test_missing_metal_report_is_a_structured_scientific_result(self):
-        evidence, result, _ = self.produced("metal-live", omit_report=True)
-        self.assertFalse(result["ok"])
-        self.assertTrue(result["acquisition"])
-        self.assertTrue(any("Metal report" in problem
-                            for problem in result["scientific"]["problems"]), result)
-        root = Path(result["acquisition"])
-        self.assertTrue((root / "acquisition.json").is_file())
-        self.assertTrue((root / "native/observation.json").is_file())
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                self.assertRaisesRegex(trace.TraceError, "Metal report"):
-            trace.admit_acquisition(root)
-
-    def test_malformed_observation_is_a_structured_negative_result(self):
-        evidence, result, _ = self.produced(malformed_observation=True)
-        self.assertFalse(result["ok"])
-        self.assertTrue(result["acquisition"])
-        self.assertTrue(any("observation" in problem
-                            for problem in result["scientific"]["problems"]), result)
-        root = Path(result["acquisition"])
-        self.assertTrue((root / "native/observation.json").is_file())
-        self.assertTrue((root / "acquisition.json").is_file())
-
-    def test_partial_invocation_sequence_is_incomplete(self):
-        result = produce(self, mode="gl", count=2)
-        self.assertFalse(result["ok"], result)
-        self.assertTrue(result["operational"]["ok"], result)
-        self.assertEqual(result["scientific"]["status"], "incomplete")
-        self.assertEqual(result["status"], "incomplete")
-        self.assertIn("incomplete", " ".join(result["scientific"]["problems"]))
-        self.assertTrue(Path(result["acquisition"]).is_dir())
+    def test_structured_negative_acquisition_outcomes(self):
+        cases = (
+            ("missing metal report", "metal-live", {"omit_report": True}, True, None, "scientific", "Metal report", None),
+            ("malformed observation", "gl", {"malformed_observation": True}, True, None, "scientific", "observation", None),
+            ("partial invocation", "gl", {"count": 2}, True, None, "scientific", "incomplete", "incomplete"),
+            ("timeout", "gl", {"run_timeout": True}, True, "timed_out", "scientific", "exceeded", None),
+            ("lldb nonzero", "gl", {"lldb_returncode": 1}, True, "failed", "scientific", "LLDB exited", None),
+            ("debuggee crash", "gl", {"debuggee_state": "crashed"}, True, "crashed", "scientific", "crashed", None),
+            ("tampered request", "gl", {"request_tamper": True}, False, None, "operational", "request", None),
+        )
+        for label, mode, options, op_ok, outcome, bucket, problem, status in cases:
+            with self.subTest(case=label):
+                evidence, result, root = self.produced(mode, **options)
+                self.assertFalse(result["ok"], result)
+                self.assertEqual(result["operational"]["ok"], op_ok, result)
+                if outcome is not None:
+                    self.assertEqual(result["operational"]["execution_outcome"], outcome)
+                if status is not None:
+                    self.assertEqual((result["status"], result["scientific"]["status"]), (status, status))
+                self.assertIn(problem, " ".join(result[bucket]["problems"]))
+                self.assertTrue((root / "acquisition.json").is_file())
+                if label in ("missing metal report", "malformed observation", "debuggee crash"):
+                    self.assertTrue((root / "native/observation.json").is_file())
+                if label == "missing metal report":
+                    with mock.patch.object(trace, "evidence_root", return_value=evidence), \
+                            self.assertRaisesRegex(trace.TraceError, "Metal report"):
+                        trace.admit_acquisition(root)
 
     def test_failed_window_isolation_is_operational_when_reopened(self):
         evidence, result, root = self.produced()
@@ -1161,13 +1095,7 @@ class ProducerVerifierTests(unittest.TestCase):
         for mode, name, mutate, pattern in cases:
             with self.subTest(case=name):
                 evidence, produced, root = self.produced(mode)
-                request_path = root / "native/request.json"
-                request = json.loads(request_path.read_text())
-                mutate(request)
-                request_path.write_text(json.dumps(request))
-                record = json.loads((root / "acquisition.json").read_text())
-                record["request_sha256"] = trace.sha256_bytes(request_path.read_bytes())
-                (root / "acquisition.json").write_text(json.dumps(record))
+                _rewrite_retained(root, "native/request.json", "request_sha256", mutate)
                 with mock.patch.object(trace, "evidence_root", return_value=evidence), \
                         self.assertRaisesRegex(trace.TraceError, pattern):
                     trace.admit_acquisition(root)
@@ -1221,19 +1149,18 @@ class ProducerVerifierTests(unittest.TestCase):
                              ("incomplete", "not-run"))
         selected = produce(self, mode="gl", evidence=evidence, count=2, **selector)
         selected_root = Path(selected["acquisition"])
-        observation_path = selected_root / "native/observation.json"
-        observation = json.loads(observation_path.read_text())
-        second = copy.deepcopy(observation["invocations"][0])
-        second["invocation"] = 2
-        data = bytearray.fromhex(second["memory"]["exit"]["context"]["bytes"])
-        data[0] ^= 1
-        second["memory"]["exit"]["context"]["bytes"] = data.hex()
-        observation["invocations"].append(second)
-        observation["status"] = "captured"
-        observation_path.write_text(json.dumps(observation) + "\n")
-        record = json.loads((selected_root / "acquisition.json").read_text())
-        record["observation_sha256"] = trace.sha256_file(observation_path)
-        (selected_root / "acquisition.json").write_text(json.dumps(record) + "\n")
+
+        def append_divergent(observation):
+            second = copy.deepcopy(observation["invocations"][0])
+            second["invocation"] = 2
+            data = bytearray.fromhex(second["memory"]["exit"]["context"]["bytes"])
+            data[0] ^= 1
+            second["memory"]["exit"]["context"]["bytes"] = data.hex()
+            observation["invocations"].append(second)
+            observation["status"] = "captured"
+
+        _rewrite_retained(selected_root, "native/observation.json", "observation_sha256",
+                          append_divergent, suffix="\n")
         selected_doc = outcome(selected_root, scratch / "selected-out",
                                contextlib.nullcontext(), "--invocation", "2")
         self.assertEqual(selected_doc["verdict"], "differ")
@@ -1288,6 +1215,20 @@ class ProducerVerifierTests(unittest.TestCase):
                 self.assertTrue(any(finding in item for item
                                     in metal_result["findings"]), metal_result)
 
+    def _expected_references(self, root: Path, *, source=None, artifact=None,
+                             submitted: bool = False) -> dict:
+        canonical = root.resolve()
+        return {
+            "acquisition": str(canonical), "source": source, "artifact": artifact, "report": None,
+            "request": str((canonical / "native/request.json").resolve()),
+            "observation": str((canonical / "native/observation.json").resolve()),
+            "receipt": str((canonical / "acquisition.json").resolve()),
+            "lifecycle": str((canonical / "native/lifecycle.json").resolve()),
+            "restoration": str((canonical / "display-restoration.json").resolve()),
+            "submitted_request": str((canonical / "submitted-request.json").resolve()) if submitted else None,
+            "artifact_admission": str((canonical / "artifact-admission.json").resolve()) if submitted else None,
+        }
+
     def test_prepared_association_evidence_references_and_result_locations(self):
         evidence = self.evidence()
         research = evidence / "research"
@@ -1312,28 +1253,16 @@ class ProducerVerifierTests(unittest.TestCase):
         self.assertEqual(prepared["prepared_programs"]["directory"], str(association.resolve()))
         _, result, retained = self.produced("gl-live")
         refs = result["references"]
-        canonical = retained.resolve()
-        self.assertEqual(refs, {
-            "acquisition": str(canonical),
-            "source": refs["source"],
-            "artifact": {"path": str((canonical / "artifacts/libeu4-gl-live.dylib").resolve()),
-                         "sha256": json.loads(
-                             (canonical / "native/request.json").read_text())["library"]["sha256"]},
-            "request": str((canonical / "native/request.json").resolve()),
-            "observation": str((canonical / "native/observation.json").resolve()),
-            "report": None,
-            "receipt": str((canonical / "acquisition.json").resolve()),
-            "lifecycle": str((canonical / "native/lifecycle.json").resolve()),
-            "restoration": str((canonical / "display-restoration.json").resolve()),
-            "submitted_request": str((canonical / "submitted-request.json").resolve()),
-            "artifact_admission": str((canonical / "artifact-admission.json").resolve()),
-        })
+        lib_sha = json.loads((retained / "native/request.json").read_text())["library"]["sha256"]
+        self.assertEqual(refs, self._expected_references(
+            retained, source=refs["source"], submitted=True,
+            artifact={"path": str((retained.resolve() / "artifacts/libeu4-gl-live.dylib").resolve()),
+                      "sha256": lib_sha}))
         self.assertTrue(all(Path(refs[key]).is_file() for key in
                             ("request", "observation", "receipt", "lifecycle",
                              "restoration", "submitted_request", "artifact_admission")))
         self.assertEqual((result["source"]["build_association"], refs["artifact"]["sha256"]),
-                         ("unverified", json.loads(
-                             (retained / "native/request.json").read_text())["library"]["sha256"]))
+                         ("unverified", lib_sha))
 
     def test_comparison_uses_canonical_identity_across_aliases(self):
         evidence = self.evidence()
@@ -1389,34 +1318,15 @@ class ProducerVerifierTests(unittest.TestCase):
                 self.assertNotIsInstance(caught.exception, trace.TracePrerequisiteError)
 
     def test_trace_references_ignore_unrelated_parent_admission(self):
-        evidence = self.evidence()
-        produced = produce(self, mode="gl", evidence=evidence)
-        root = Path(produced["acquisition"])
+        evidence, _, root = self.produced()
         (root.parent / "artifact-admission.json").write_text(json.dumps({
             "source": {"head": "UNRELATED", "build_association": "verified"}}))
         (root / "metal-report.json").write_text("{}")
-        with mock.patch.object(trace, "evidence_root", return_value=evidence), \
-                mock.patch.object(trace, "TARGET", evidence / "target.json"):
-            fresh = trace.acquisition_report(root)
-            reopened = trace.acquisition_report(root)
+        fresh, reopened = _cold_report(evidence, root), _cold_report(evidence, root)
         self.assertTrue(fresh["operational"]["ok"], fresh)
-        canonical = root.resolve()
-        expected = {
-            "acquisition": str(canonical),
-            "source": None,
-            "artifact": None,
-            "request": str((canonical / "native/request.json").resolve()),
-            "observation": str((canonical / "native/observation.json").resolve()),
-            "report": None,
-            "receipt": str((canonical / "acquisition.json").resolve()),
-            "lifecycle": str((canonical / "native/lifecycle.json").resolve()),
-            "restoration": str((canonical / "display-restoration.json").resolve()),
-            "submitted_request": None,
-            "artifact_admission": None,
-        }
-        self.assertEqual(fresh["references"], expected)
-        self.assertEqual(reopened["references"], expected)
-        self.assertEqual(fresh["source"], None)
+        expected = self._expected_references(root)
+        self.assertEqual((fresh["references"], reopened["references"], fresh["source"]),
+                         (expected, expected, None))
 
     def test_malformed_prepared_reference_is_settled_request_refusal(self):
         evidence = self.evidence()
@@ -1457,46 +1367,27 @@ class ProducerVerifierTests(unittest.TestCase):
                                side_effect=AssertionError("corpus consulted")):
             result = compare_acquisitions(original, candidate, evidence)
         self.assertEqual(result["disposition"], "exact", result)
-        short = "_GfxCreateDepthStencilState"
-        full = "_GfxCreateDepthStencilState(int)"
+        short, full = "_GfxCreateDepthStencilState", "_GfxCreateDepthStencilState(int)"
+        def pair_compare(first_name, second_name, rva="0x15e9d61"):
+            return compare_acquisitions(
+                produce(self, mode="gl-live", evidence=evidence, rva=rva, function=first_name),
+                produce(self, mode="metal-live", evidence=evidence, rva=rva, function=second_name),
+                evidence)
         for reference_name, candidate_name in ((short, full), (full, short)):
             with self.subTest(reference=reference_name, candidate=candidate_name):
-                with mock.patch("tools.research.function_names",
-                                return_value={short}):
-                    reference = produce(self, mode="gl-live", evidence=evidence,
-                                        function=reference_name)
-                    candidate = produce(self, mode="metal-live", evidence=evidence,
-                                        function=candidate_name)
-                    result = compare_acquisitions(reference, candidate, evidence)
-                self.assertEqual(result["disposition"], "incomparable", result)
-                with mock.patch("tools.research.function_names",
-                                return_value={full}):
-                    reference = produce(self, mode="gl-live", evidence=evidence,
-                                        function=reference_name)
-                    candidate = produce(self, mode="metal-live", evidence=evidence,
-                                        function=candidate_name)
-                    calls = []
-                    def names(rva):
-                        calls.append(rva)
-                        return {full}
-                    with mock.patch("tools.research.function_names", side_effect=names):
-                        result = compare_acquisitions(reference, candidate, evidence)
-                self.assertEqual(result["disposition"], "exact", result)
+                with mock.patch("tools.research.function_names", return_value={short}):
+                    self.assertEqual(pair_compare(reference_name, candidate_name)["disposition"], "incomparable")
+                calls = []
+                with mock.patch("tools.research.function_names", side_effect=lambda rva: (calls.append(rva), {full})[1]):
+                    self.assertEqual(pair_compare(reference_name, candidate_name)["disposition"], "exact")
                 self.assertEqual(len(calls), 1)
         signed = ("SetAll(int)", "SShaderOpenGL::SetAll(int)")
         for first_name, second_name in (signed, signed[::-1]):
-            for aliases, disposition in (({"SetAll", "SShaderOpenGL::SetAll"},
-                                          "incomparable"),
-                                         ({"SShaderOpenGL::SetAll(int)"},
-                                          "unsupported")):
+            for aliases, disposition in (({"SetAll", "SShaderOpenGL::SetAll"}, "incomparable"),
+                                         ({"SShaderOpenGL::SetAll(int)"}, "unsupported")):
                 with self.subTest(aliases=aliases, reference=first_name):
                     with mock.patch("tools.research.function_names", return_value=aliases):
-                        reference = produce(self, mode="gl-live", evidence=evidence,
-                                            rva="0x15ebc40", function=first_name)
-                        candidate = produce(self, mode="metal-live", evidence=evidence,
-                                            rva="0x15ebc40", function=second_name)
-                        result = compare_acquisitions(reference, candidate, evidence)
-                    self.assertEqual(result["disposition"], disposition, result)
+                        self.assertEqual(pair_compare(first_name, second_name, "0x15ebc40")["disposition"], disposition)
 
     def test_comparison_prerequisite_is_operational_and_mismatch_scientific(self):
         evidence = self.evidence()
@@ -1912,35 +1803,99 @@ class ProducerVerifierTests(unittest.TestCase):
         assert_settled_refusal(self, refused, "closed")
         self.assertEqual(list(researched.iterdir()), [])
 
-    def test_failed_execution_with_cleanup_is_structured(self):
-        evidence, result, _ = self.produced(run_timeout=True)
-        self.assertFalse(result["ok"])
-        self.assertTrue(result["operational"]["ok"], result)
-        self.assertEqual(result["operational"]["execution_outcome"], "timed_out")
-        self.assertTrue(any("exceeded" in problem
-                            for problem in result["scientific"]["problems"]), result)
-        self.assertTrue(Path(result["acquisition"]).is_dir())
-
-    def test_lldb_nonzero_and_debuggee_crash_are_failed_experiments(self):
-        evidence, failed, _ = self.produced(lldb_returncode=1)
-        self.assertEqual((failed["ok"], failed["operational"]["execution_outcome"]),
-                         (False, "failed"))
-        self.assertTrue(any("LLDB exited" in problem
-                            for problem in failed["scientific"]["problems"]), failed)
-        crashed = produce(self, mode="gl", evidence=evidence, debuggee_state="crashed")
-        self.assertEqual((crashed["ok"], crashed["operational"]["execution_outcome"]),
-                         (False, "crashed"))
-        self.assertTrue(any("crashed" in problem
-                            for problem in crashed["scientific"]["problems"]), crashed)
-        self.assertTrue((Path(crashed["acquisition"]) / "native/observation.json").is_file())
-
-    def test_altered_effective_original_request_is_operational(self):
-        evidence, result, _ = self.produced(request_tamper=True)
-        self.assertFalse(result["ok"])
-        self.assertFalse(result["operational"]["ok"], result)
-        self.assertTrue(any("request" in problem
-                            for problem in result["operational"]["problems"]), result)
-        self.assertTrue(Path(result["acquisition"]).is_dir())
+    def test_progress_proof_enforces_build_freshness_admission_and_controls(self):
+        ninja = shutil.which("ninja")
+        if ninja is None:
+            self.skipTest("ninja is unavailable")
+        workspace = support.scratch(self, prefix="trace-ninja-").resolve()
+        build = workspace / ".build"
+        build.mkdir()
+        evidence, original, g_fresh = self.pair()
+        g_stale = produce(self, mode="gl-live", evidence=evidence)
+        g_bad = produce(self, mode="gl-live", evidence=evidence, effect_offset=0x04)
+        for root, current in ((Path(g_fresh["acquisition"]), True), (Path(g_stale["acquisition"]), False)):
+            admission = json.loads((root / "artifact-admission.json").read_text())
+            admission["source"]["build_current"] = current
+            (root / "artifact-admission.json").write_text(json.dumps(admission))
+        g_bytes = (Path(g_fresh["acquisition"]) / "artifacts/libeu4-gl-live.dylib").read_bytes()
+        g_src, m_src = workspace / "g.c", workspace / "m.c"
+        g_src.write_bytes(g_bytes)
+        m_src.write_text("m1")
+        (build / "build.ninja").write_text(
+            "rule cp\n  command = /bin/cp $in $out\n"
+            f"build libeu4-gl-live.dylib: cp {g_src}\n"
+            f"build libeu4-metal-live.dylib: cp {m_src}\n")
+        subprocess.check_call([ninja], cwd=build, stdout=subprocess.DEVNULL)
+        g_lib, m_lib = build / "libeu4-gl-live.dylib", build / "libeu4-metal-live.dylib"
+        self.assertEqual((artifacts.build_current(g_lib), artifacts.build_current(m_lib)), (True, True))
+        cmp_ok = compare_acquisitions(original, g_fresh, evidence)
+        cmp_stale = compare_acquisitions(original, g_stale, evidence)
+        cmp_neg = compare_acquisitions(original, g_bad, evidence)
+        cmp_neg["failed_effects"] = ["depth-stencil-create"]
+        cand_contract = workspace / "validation/function_compare.py"
+        cand_contract.parent.mkdir()
+        cand_contract.write_bytes(b"candidate-comparator")
+        cand_sha = trace.sha256_file(cand_contract)
+        cmp_neg["identity"]["contract_sha256"] = cand_sha
+        control_file = build / "control/live-differential.json"
+        control_file.parent.mkdir()
+        control_file.write_text(json.dumps(cmp_neg))
+        rev = "a" * 40
+        reviewed_sha = trace.sha256_file(Path(fc.__file__))
+        def rec(rid, cmp_res, reviewed, *, controls=None):
+            return {"id": rid, "reviewed": reviewed, "revision": rev,
+                    "contract": reviewed_sha if reviewed else cand_sha,
+                    "observations": [cmp_res["identity"]["reference"], cmp_res["identity"]["candidate"]],
+                    "effects": ["depth-stencil-create"], **({"controls": str(controls)} if controls else {})}
+        plan = {"workspace": str(workspace), "revision": rev, "reviewedContract": reviewed_sha,
+                "libraries": {"gl-live": str(g_lib), "metal-live": None},
+                "records": [rec("rev-ok", cmp_ok, True), rec("stale-acq", cmp_stale, True),
+                            rec("cand-ok", cmp_ok, False, controls=control_file),
+                            rec("cand-no-ctrl", cmp_ok, False)]}
+        with (retained_trace(evidence),
+              mock.patch.object(fc.artifacts, "source", return_value={"head": rev}),
+              mock.patch.object(fc.artifacts, "_git_observation", return_value="")):
+            self.assertEqual(fc.progress_proof(plan), ["rev-ok", "cand-ok"])
+            # R15: editing Metal-only source invalidates M but leaves G fresh and applicable.
+            time.sleep(0.02); m_src.write_text("m2")
+            self.assertEqual((artifacts.build_current(g_lib), artifacts.build_current(m_lib)), (True, False))
+            self.assertEqual(fc.progress_proof(plan), ["rev-ok", "cand-ok"])
+            # R12: editing G source without rebuild invalidates G even while binary bytes stay identical.
+            time.sleep(0.02); g_src.write_bytes(b"v2")
+            self.assertEqual(fc.progress_proof(plan), [])
+            # R12: rebuilding G changes binary digest and keeps old observation invalid.
+            subprocess.check_call([ninja, g_lib.name], cwd=build, stdout=subprocess.DEVNULL)
+            self.assertEqual(fc.progress_proof(plan), [])
+            # Restore fresh matching G binary and exercise R13 control rejections.
+            g_src.write_bytes(g_bytes)
+            subprocess.check_call([ninja, g_lib.name], cwd=build, stdout=subprocess.DEVNULL)
+            for mutate in (
+                    lambda d: d.update(findings=[]),
+                    lambda d: d.update(failed_effects=["other"]),
+                    lambda d: d["identity"]["candidate"].update(entry="0x123")):
+                mutated = copy.deepcopy(cmp_neg); mutate(mutated)
+                control_file.write_text(json.dumps(mutated))
+                self.assertEqual(fc.progress_proof(plan), ["rev-ok"])
+            control_file.write_text(json.dumps(cmp_neg))
+            # R13: modified or symlinked candidate comparator refuses provisional while keeping reviewed applicable.
+            cand_contract.write_bytes(b"changed-comparator")
+            self.assertEqual(fc.progress_proof(plan), ["rev-ok"])
+            cand_contract.unlink(); cand_contract.symlink_to(g_src)
+            self.assertEqual(fc.progress_proof(plan), ["rev-ok"])
+            cand_contract.unlink(); cand_contract.write_bytes(b"candidate-comparator")
+            # R13+R14: tampering with a control's retained lifecycle refuses provisional admission.
+            ctrl_life = Path(g_bad["acquisition"]) / "native/lifecycle.json"
+            ctrl_life_bytes = ctrl_life.read_bytes()
+            ctrl_life.write_text("{}")
+            self.assertEqual(fc.progress_proof(plan), ["rev-ok"])
+            ctrl_life.write_bytes(ctrl_life_bytes)
+            # R14: tampering with credited lifecycle.json invalidates admission with request/observation intact.
+            (Path(g_fresh["acquisition"]) / "native/lifecycle.json").write_text("{}")
+            self.assertEqual(fc.progress_proof(plan), [])
+            # R14: dirty integration tools/validation raises ObservationError.
+            with mock.patch.object(fc.artifacts, "_git_observation", return_value=" M tools/trace.py"):
+                with self.assertRaises(fc.ObservationError):
+                    fc.progress_proof(plan)
 
     def test_unknown_settlement_preserves_evidence(self):
         cases = (
@@ -2085,18 +2040,8 @@ class CandidateObservationTests(unittest.TestCase):
                         "size": 0x4C, "indirection": False, "phase": "exit"}],
             "library": {"path": str(library), "sha256": trace.sha256_file(library)},
             "replacement": {"symbol": REPLACEMENT, "uuid": MODULE_UUID},
-            "display": {"placement_library": str(root / "placement.dylib"),
-                        "isolation_library": str(root / "isolate.dylib"),
-                        "window_probe": str(root / "probe"),
-                        "id": "8", "origin": "0,0", "size": "1920x1200",
-                        "main_display_id": "1", "pixel_width": 1920,
-                        "pixel_height": 1200},
+            "display": _display_fixture(root, uuid=None),
         }
-        for role, path in (("placement", root / "placement.dylib"),
-                           ("isolation", root / "isolate.dylib")):
-            path.write_bytes(role.encode())
-            request["display"][f"{role}_library_sha256"] = trace.sha256_file(path)
-            request["display"][f"{role}_library_uuid"] = f"{role}-uuid"
         document = simulated_observation({
             "exe": request["executable"], "rva": request["rva"],
             "function": request["function"], "library": request["library"],

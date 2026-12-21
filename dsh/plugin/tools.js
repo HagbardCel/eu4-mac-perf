@@ -347,6 +347,7 @@ export const DEFINITIONS = [
         '--candidate', retained(args.candidate, 'candidate', config)]
       if (args.reviewed) {
         if (args.out !== undefined) throw new ToolError('Reviewed comparisons return JSON only.')
+        if (args.control) throw new ToolError('Run the negative control through the candidate comparator.')
       } else {
         argv.push('--out', candidate(args.out, 'out', config))
       }

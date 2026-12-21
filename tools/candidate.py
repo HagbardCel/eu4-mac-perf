@@ -86,7 +86,7 @@ def source(workspace: str) -> dict:
 def build_current(path: Path) -> bool:
     """Ask the configured Ninja target whether it needs work."""
     try:
-        result = bounded_run.run(["ninja", "-n", path.name], cwd=path.parent, timeout=5, handle_sigterm=False)
+        result = bounded_run.run(["ninja", "-n", "--", path.name], cwd=path.parent, timeout=5, handle_sigterm=False)
     except (OSError, TimeoutError):
         return False
     return result.returncode == 0 and result.stdout.strip() == "ninja: no work to do."

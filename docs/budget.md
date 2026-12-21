@@ -69,20 +69,30 @@ from `1c216aa1`.
 The follow-up replaces JavaScript source fingerprinting and partial
 revalidation with the existing Python acquisition admission and the bound
 Ninja target's dry-run result at acquisition and credit time. The progression
-controls cover invalidated discrepancy resolution, required dependencies,
-and scope and effect matching for negative controls.
+and proof checks cover invalidated discrepancy resolution (including question,
+pair and tier matching), flat dependency obligations without cross-function
+effect spoofing or nested-revisit duplication, clean reviewed `tools/` and
+`validation/` sources, and full control trace re-admission with entry,
+`findings` and `failed_effects` matching. Repeated test boilerplate in
+`tests/test_trace.py` was consolidated (preserving every assertion) to fund
+the persisted Python `progress_proof` / Ninja regression test and expanded JS
+progression controls below the approved ceiling.
 
 | Role / responsibility | Added from `89b46e5e` | Removed | Net |
 | --- | ---: | ---: | ---: |
-| Harness — DSH progression, routing and controls | 75 | 114 | −39 |
-| Harness — acquisition and comparison admission | 59 | 2 | +57 |
-| **Harness total** | **134** | **116** | **+18** |
+| Harness — DSH progression and routing (`dsh/plugin/`) | 50 | 80 | −30 |
+| Harness — acquisition and comparison admission (`tools/candidate.py`, `validation/function_compare.py`) | 75 | 3 | +72 |
+| Harness — DSH and Python regression controls (`dsh/plugin/tests/`, `tests/test_trace.py`) | 314 | 343 | −29 |
+| **Harness total** | **439** | **426** | **+13** |
 | Migration, informational | 0 | 0 | 0 |
 
-Harness **59,052 LOC** (+4,662 from B0, at the approved ceiling, temporary
-overlap 0), migration **12,509 LOC**, total **71,561 LOC**. The cumulative
-scientific continuation change adds 490 harness LOC and 36 migration LOC
-from `1c216aa1`.
+Harness **59,047 LOC** (+4,657 from B0, **5 below the ceiling**, temporary
+overlap 0), migration **12,509 LOC**, total **71,556 LOC**. The cumulative
+scientific continuation change adds **485 harness LOC** and **36 migration
+LOC** from `1c216aa1`. (The intermediate `5a597869` commit reached 59,052
+harness LOC before the follow-up fix for the missing `admitted_output_file`
+import, tightened proof/progression checks and test consolidation brought the
+final working tree to −5 net harness LOC from `5a597869`.)
 
 ### Window 4 integration, C1–C5 fixes, and Option 2 tooling V1/T1/T3 (`173b0e75`, 2026-12-21)
 
