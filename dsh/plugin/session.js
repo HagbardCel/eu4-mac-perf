@@ -638,8 +638,6 @@ export function createSession(ctx, config, scientific = []) {
     modifiedPaths,
     trackLive,
     science,
-    scienceFiles: () => git(workspace, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
-      'CMakeLists.txt', 'renderer', 'tools/process_identity.h']),
   }
 
   function remainingMs() {

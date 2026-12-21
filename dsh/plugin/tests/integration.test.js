@@ -818,79 +818,74 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   const discrepancy = science.observe(id, {}, mismatch, true)
   science.observe(id, {}, og, true)
   assert.match(science.progress(advance, proof).missing.join(' '), new RegExp(discrepancy))
-  science.observe(id, { supersedes: [discrepancy], reason: 'Matched the upstream resource after correcting reconstruction' }, og, true)
+  const resolver = science.observe(id, { supersedes: [discrepancy], reason: 'Matched the corrected resource' }, og, true)
+  const alternate = structuredClone(og)
+  alternate.identity.candidate.acquisition += '-alternate'
+  science.observe(id, {}, alternate, true)
+  assert.match(science.progress(advance, item => item.id !== resolver).missing.join(' '), new RegExp(discrepancy))
   const shifted = { ...resolveScope, invocations: { ...resolveScope.invocations, 'metal-live': 2 } }
   assert.equal(science.progress({ ...advance, scope: shifted, reason: 'M starts one invocation earlier' }, proof).ok, true)
-  assert.equal(science.progress({ ...settle, effects: ['attachment', 'resolve-copy'] }, proof).ok, false)
-  const control = science.observe(id, { control: true }, { ...mismatch, artifact: '.build/negative.json' }, false)
+  assert.equal(science.progress({ ...settle, effects: ['resolve-copy'] }, proof).ok, false)
+  const negative = { ...mismatch, artifact: '.build/negative.json', failed_effects: ['resolve-copy'] }
+  const unrelated = structuredClone(negative)
+  for (const item of [unrelated.identity.reference, unrelated.identity.candidate]) item.entry = '0x123'
+  let control = science.observe(id, { control: true }, unrelated, false)
   const compare = (left, right) => {
     const result = resolveResult(left, right, { effects: ['resolve-header-preservation', 'resolve-copy'] })
     if (right === 'metal-live') result.identity.candidate.invocation = 2
+    science.observe(id, {}, { ...result, effects: resolveQuestion.effects }, true)
     science.observe(id, { controls: control }, result, false)
   }
+  compare('gl', 'gl-live')
+  assert.equal(science.progress(advance, proof).ok, false)
+  control = science.observe(id, { control: true }, negative, false)
   compare('gl', 'gl-live')
   assert.equal(science.progress(advance, proof).ok, true)
   compare('gl-live', 'metal-live')
   compare('gl', 'metal-live')
+  assert.match(science.progress(settle, item => item.question !== dependency.active.id).missing.join(' '), /attachment/)
+  assert.equal(science.progress(advance, proof).ok, true)
   assert.equal(science.progress(settle, proof).settlement.provenance, 'provisional')
   assert.equal(scientificProgress(saved, () => {}).progress(resolveQuestion, proof).ok, true)
   assert.equal(scientificProgress(saved, () => {}).progress(resolveQuestion).active.id, id)
 })
 
 test('scientific tooling routes reviewed comparisons and refuses normal Metal before O/G', async t => {
-  const repo = repository(t), library = '.build/g.dylib'
-  write(repo.workspace, library, 'observed G')
-  const observed = resolveResult('gl', 'gl-live')
-  observed.identity.candidate.library_sha256 = createHash('sha256').update('observed G').digest('hex')
-  let contradict = false
-  const { h, agent } = await enteredSession(t, { repo, integrationCommit: COMMIT,
-    live: { candidateGl: { path: path.join(repo.workspace, library) } },
-    worker: spec => settledWorker(contradict && spec.cwd === INFRA ?
-      { ...observed, disposition: 'divergent' } : observed, { exitCode: 0, signal: null })() })
+  let applicable = true, contradict = false
+  const worker = spec => {
+    const index = spec.argv.indexOf('--progress')
+    return settledWorker(index < 0 ? resolveResult('gl', 'gl-live', { disposition: contradict && spec.cwd === INFRA ? 'divergent' : 'exact' }) :
+      { disposition: 'exact', applicable: JSON.parse(spec.argv[index + 1]).records.filter(() => applicable).map(record => record.id) },
+    { exitCode: 0, signal: null })()
+  }
+  const { h, agent } = await enteredSession(t, { integrationCommit: COMMIT, worker })
   const invoke = (name, args) => h.mounted.get(name).execute(args, { agent })
   const { active } = await invoke('eu4_progress', resolveQuestion)
-  assert.equal(h.launch().science.questions[0].id, active.id)
   const step = () => h.handlers.get('agent/pre-step')({ agent, turn: 1 }, async () => ({ kind: 'enter', messages: [] }))
   assert.match((await step()).messages[0].content[0].text, /destination header/)
   assert.equal((await step()).messages.length, 0)
   h.handlers.get('session/event')(agent.session, { type: 'compaction/end' })
   assert.match((await step()).messages[0].content[0].text, /destination header/)
   assert.match(sessionGuard(h)({ agent, name: 'update_goal', arguments: { action: 'complete' } }), /Settle/)
-  await assert.rejects(invoke('eu4_trace', { mode: 'metal-live' }), /O\/G/)
-  for (const fixture of ['dsh-trace-original', 'dsh-trace-candidat'])
-    for (const file of ['observation', 'request'])
-      write(h.launchFacts.locations.evidence, `research/${fixture}/native/${file}.json`, file)
-  for (const item of [observed.identity.reference, observed.identity.candidate]) {
-    item.observation_sha256 = createHash('sha256').update('observation').digest('hex')
-    item.request_sha256 = createHash('sha256').update('request').digest('hex')
-  }
+  for (const name of ['dsh-trace-original', 'dsh-trace-candidat'])
+    fs.mkdirSync(path.join(h.launchFacts.locations.evidence, 'research', name), { recursive: true })
   const comparison = { reference: 'evidence:dsh-trace-original',
     candidate: 'evidence:dsh-trace-candidat', out: '.build/differential' }
   await invoke('eu4_live_compare', comparison)
   assert.deepEqual(h.spawned.map(spec => spec.cwd), [h.workspace, INFRA])
   assert.ok(!h.spawned[1].argv.includes('--out'))
-  assert.equal(h.launch().science.questions[0].results[0].reviewed, true)
   const advance = { action: 'advance', id: active.id }
-  write(repo.workspace, 'docs/status.md', 'documentation only')
   assert.equal((await invoke('eu4_progress', advance)).ok, true)
-  const resumed = await enteredSession(t, { repo, integrationCommit: COMMIT, science: h.launch().science,
-    stopPath: path.join(repo.root, 'stopped-next'), live: { candidateGl: { path: path.join(repo.workspace, library) } } })
-  const continueProgress = () => resumed.h.mounted.get('eu4_progress').execute(advance, { agent: resumed.agent })
-  assert.equal((await continueProgress()).ok, true)
-  write(h.launchFacts.locations.evidence, 'research/dsh-trace-original/native/observation.json', 'changed')
-  assert.equal((await continueProgress()).active.stage, 'og')
-  write(h.launchFacts.locations.evidence, 'research/dsh-trace-original/native/observation.json', 'observation')
-  write(repo.workspace, library, 'rebuilt G')
-  await assert.rejects(invoke('eu4_trace', { mode: 'metal-live' }), /O\/G/)
-  write(repo.workspace, library, 'observed G')
-  assert.equal((await invoke('eu4_progress', advance)).ok, true)
-  write(repo.workspace, 'renderer/engine/gfx_state.cpp', 'source changed without rebuilding')
+  const resumed = await enteredSession(t, { repo: h.repo, integrationCommit: COMMIT, science: h.launch().science,
+    stopPath: path.join(h.root, 'stopped-next'), worker })
+  assert.equal((await resumed.h.mounted.get('eu4_progress').execute(advance, { agent: resumed.agent })).ok, true)
+  applicable = false
   await assert.rejects(invoke('eu4_trace', { mode: 'metal-live' }), /O\/G/)
   assert.equal(h.launch().science.questions[0].stage, 'og')
   contradict = true
   const result = await invoke('eu4_live_compare', comparison)
   assert.deepEqual([result.disposition, result.reviewed.disposition], ['exact', 'divergent'])
-  h.finishWriters()
+  h.finishWriters(); resumed.h.finishWriters()
 })
 
 test('the owner guard checks registration order, availability and job tools', async t => {

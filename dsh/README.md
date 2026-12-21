@@ -706,14 +706,22 @@ O/G/M observations. A question may require different observations for different
 effects.
 
 Scientific transitions are independent of Git checkpoints. The launch record
-carries the active question and its parents. Reuse retained inputs after
-checking their digests, the comparison contract, current bound binary and
-relevant source contents. A documentation edit leaves those checks unaffected.
-Missing or stale evidence reopens the relevant question. Normal Metal traces
-and captures recheck active O/G evidence. Pass `explore` with a concrete
-question for experimental Metal work. Existing operator acquisition bindings
-still apply. Settlement establishes the scope of the observed binaries. The
-recorded source-to-binary association remains unverified.
+carries the active question and its parents. Progression re-admits retained
+observations in the reviewed integration checkout and checks the corresponding
+comparison revision and bound binary. Candidate acquisitions record whether
+the bound Ninja target was current at snapshot time. Before granting credit,
+progression checks that the target is still current and the binary digest
+matches. Documentation edits and changes outside that target's inputs
+preserve applicability. Earlier captures without this build observation remain
+diagnostic. After consequential edits, rebuild and reacquire affected
+observations. Settlement establishes scope for the observed binaries, with
+source-to-binary association recorded as unverified.
+
+Discrepancies reopen when the evidence that resolved them loses applicability.
+Necessary dependencies keep their effect obligations attached to the parent
+until settlement. If a dependency loses applicability, revisit it using its
+original scope. Normal Metal traces and captures recheck active O/G evidence.
+Pass `explore` with a concrete question for experimental Metal work.
 
 `eu4_live_compare` diagnostically compares two retained acquisitions under the
 correspondence and effect contract: original against reconstructed GL, original
@@ -741,7 +749,11 @@ reviewed comparison for that pair. For a candidate negative control, select
 admitted observations with a known material mismatch and pass `control: true`.
 Use the resulting divergent comparison ID as `controls` for the exact
 candidate comparison of the matching observations. Record the scientific
-justification in the dossier. Both comparisons use the same contract digest.
+justification in the dossier. Both comparisons use the same contract digest
+and function entry. In the comparator, set `failed_effects` on a divergent
+result to the effects actually demonstrated incorrect by the control.
+Progression re-admits the control's retained observations and credits only
+effects named by both the negative and positive results.
 The `effects` list names covered effects. Header or argument checks leave
 unobserved GPU effects open. To resolve a discrepancy with a different
 observation, supply its ID in `supersedes` and explain the causal correction

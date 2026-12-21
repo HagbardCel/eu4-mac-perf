@@ -3437,10 +3437,57 @@ def compare_retained(reference: Path | str, candidate: Path | str, *,
     return result
 
 
+def progress_proof(plan: dict) -> list[str]:
+    from tools import trace
+
+    workspace = Path(plan["workspace"])
+    if (artifacts.source(str(REPO_ROOT))["head"] != plan["revision"]
+            or sha256_bytes(Path(__file__).read_bytes()) != plan["reviewedContract"]):
+        raise ObservationError("reviewed comparison revision changed")
+    contract = workspace / "validation/function_compare.py"
+    candidate_contract = sha256_bytes(admitted_output_file(contract, workspace).read_bytes()) if contract.is_file() else None
+    libraries = {mode: sha256_bytes(path.read_bytes()) for mode, value in plan["libraries"].items()
+                 if (path := Path(value)).is_file() and path.resolve() == path and artifacts.build_current(path)}
+    applicable = []
+    for record in plan["records"]:
+        try:
+            contract = plan["reviewedContract"] if record["reviewed"] else candidate_contract
+            if record["contract"] != contract or record["reviewed"] and record["revision"] != plan["revision"]:
+                continue
+            for item in record["observations"]:
+                admitted = trace.admit_acquisition(item["acquisition"], selected=item["invocation"])
+                if any(admitted["record"][key] != item[key] for key in ("request_sha256", "observation_sha256")):
+                    break
+                if item["mode"] != "gl" and (libraries.get(item["mode"]) != item["library_sha256"]
+                                            or (admitted["source"] or {}).get("build_current") is not True):
+                    break
+            else:
+                if record.get("controls"):
+                    control = json.loads(admitted_output_file(Path(record["controls"]), workspace).read_bytes())
+                    if (control["disposition"] != "divergent"
+                            or control["identity"]["contract_sha256"] != record["contract"]
+                            or control["identity"]["reference"]["entry"] != record["observations"][0]["entry"]
+                            or not set(record["effects"]) <= set(control.get("failed_effects", ()))):
+                        continue
+                    for item in (control["identity"][side] for side in ("reference", "candidate")):
+                        trace.admit_acquisition(item["acquisition"], selected=item["invocation"])
+                applicable.append(record["id"])
+        except trace.TracePrerequisiteError:
+            raise
+        except (trace.TraceError, EvidenceError, OSError, ValueError, KeyError, TypeError):
+            continue
+    return applicable
+
+
 def main(argv: list[str] | None = None) -> int:
     """Compare one retained original and one retained reconstructed acquisition."""
     import argparse
+    import sys
 
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) == 2 and argv[0] == "--progress":
+        print(json.dumps({"disposition": "exact", "applicable": progress_proof(json.loads(argv[1]))}))
+        return 0
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("--reference", required=True, type=Path)
     parser.add_argument("--candidate", required=True, type=Path)

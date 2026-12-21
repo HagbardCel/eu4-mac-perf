@@ -4,9 +4,8 @@
  * owns scientific validation and result classification; there is no Python
  * tool dispatcher.
  */
-import { createHash, randomBytes } from 'node:crypto'
-import { constants, lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { confined, inside, ToolError } from './session.js'
@@ -139,22 +138,6 @@ function candidate(value, name, config) {
   return path
 }
 
-const candidateDigest = (value, config, signal) => fileDigest(
-  candidate(value, 'scientific artifact', config), signal)
-
-async function fileDigest(path, signal) {
-  try {
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    try {
-      if (!(await file.stat()).isFile()) return
-      const digest = createHash('sha256')
-      for await (const chunk of file.createReadStream({ autoClose: false, signal })) digest.update(chunk)
-      return digest.digest('hex')
-    } finally { await file.close() }
-  } catch (error) {
-    if (!invalidPath(error) && !(error instanceof ToolError)) throw error
-  }
-}
 /** A model-supplied input may also name the one agent-readable diagnostic class. */
 function source(value, name, config, kind = 'file') {
   const prefix = 'evidence:'
@@ -670,39 +653,17 @@ async function invoke(ctx, config, definition, args, exec) {
   const science = session.science
   const current = science?.current()
   const exploration = args.explore?.trim()
-  const comparison = definition.name === 'eu4_live_compare'
+  const comparison = definition.name === 'eu4_live_compare' && !definition.proof
   const normalMetal = science && !exploration && (args.mode === 'metal-live' || definition.name === 'eu4_capture')
-  let source
-  if (science && (normalMetal || definition === progressTool || comparison && current)) {
-    const files = [...new Set((await session.scienceFiles()).split('\0').filter(Boolean))].sort()
-    const all = await Promise.all(files.map(async path => [path, await candidateDigest(path, config, signal)]))
-    const shared = all.filter(([path]) => !/^renderer\/(metal\/|adapter_metal|live\/(eu4_metal_live|metal_live_adapter)|engine\/gfx_init_metal)/.test(path))
-    const digest = files => createHash('sha256').update(JSON.stringify(files)).digest('hex')
-    source = { gl: digest(shared), metal: digest(all) }
-  }
   if (definition === progressTool || normalMetal) {
-    const libraries = {}
-    const contract = await candidateDigest('validation/function_compare.py', config, signal)
-    for (const [role, binding] of [['gl-live', config.live?.candidateGl], ['metal-live', config.live?.capture?.candidate]]) {
-      if (binding) libraries[role] = await candidateDigest(relative(config.roots.candidate, binding.path), config, signal)
-    }
-    const evidence = new Set()
-    for (const record of science.records()) {
-      try {
-        const valid = await Promise.all(record.observations.map(async (item, index) => {
-          const native = join(retained(record.inputs[index], 'observation', config), 'native')
-          return await fileDigest(join(native, 'observation.json'), signal) === item.observation_sha256 &&
-            await fileDigest(join(native, 'request.json'), signal) === item.request_sha256
-        }))
-        const control = record.controls && relative(config.roots.candidate, record.controls)
-        if (valid.every(Boolean) && (!control || await candidateDigest(control, config, signal))) evidence.add(record.id)
-      } catch (error) { if (!(error instanceof ToolError)) throw error }
-    }
-    const proof = record => evidence.has(record.id) &&
-      record.contract === (record.reviewed ? config.reviewedContract ?? record.contract : contract) &&
-      record.observations.every(item => item.mode === 'gl' || item.library_sha256 &&
-        item.library_sha256 === libraries[item.mode] && (item.mode === 'gl-live' ?
-        record.source?.gl === source.gl : record.source?.metal === source.metal))
+    const records = science.records().filter(record => record.disposition === 'exact' && !record.stale)
+    const libraries = { 'gl-live': config.live?.candidateGl?.path, 'metal-live': config.live?.capture?.candidate?.path }
+    const plan = { records, libraries, workspace: config.roots.candidate,
+      revision: config.integrationCommit, reviewedContract: config.reviewedContract }
+    const proofWorker = { name: 'eu4_live_compare', proof: true, privileged: true, module: 'validation.function_compare',
+      root: () => config.roots.integration, argv: () => ['--progress', JSON.stringify(plan)] }
+    const applicable = new Set(records.length ? (await invoke(ctx, config, proofWorker, {}, exec)).applicable : [])
+    const proof = record => applicable.has(record.id)
     signal.throwIfAborted()
     if (definition === progressTool) return science.progress(args, proof)
     const allowed = science.progress({ action: 'admit' }, proof)
@@ -794,14 +755,8 @@ async function invoke(ctx, config, definition, args, exec) {
     throw new ToolError('reviewed comparator revision changed during the session', true)
   }
   if (comparison && current && current.id === science.current()?.id && current.stage === science.current().stage) {
-    let evidence = result.value
-    if (args.control) {
-      if (args.reviewed) throw new ToolError('Run the negative control through the candidate comparator.')
-      const artifact = join(candidate(args.out, 'control', config), 'live-differential.json')
-      if (!await fileDigest(artifact, signal))
-        throw new ToolError('A negative control needs a retained candidate comparison result.')
-      evidence = { ...result.value, artifact }
-    }
+    let evidence = args.control && !args.reviewed
+      ? { ...result.value, artifact: join(candidate(args.out, 'control', config), 'live-differential.json') } : result.value
     if (!args.reviewed && !args.control) {
       const reviewed = await invoke(ctx, config, definition, { ...args, out: undefined, reviewed: true }, exec)
       const { identity } = reviewed
@@ -810,11 +765,11 @@ async function invoke(ctx, config, definition, args, exec) {
         return { ...result.value, reviewed, progression: 'Held by the reviewed comparison' }
       evidence = { ...result.value, identity: { ...identity,
         comparator_source: result.value.identity?.comparator_source, contract_sha256: result.value.identity?.contract_sha256 } }
-      const id = science.observe(current.id, args, evidence, false, source)
+      const id = science.observe(current.id, args, evidence, false)
       return { ...result.value, reviewed: { disposition: reviewed.disposition, effects: reviewed.effects }, id }
     }
     signal.throwIfAborted()
-    return { ...result.value, id: science.observe(current.id, args, evidence, Boolean(args.reviewed), source) }
+    return { ...result.value, id: science.observe(current.id, args, evidence, Boolean(args.reviewed)) }
   }
   if (science && definition.live && result.value.mode === 'metal-live')
     return { ...result.value, investigation: current?.id ?? null,

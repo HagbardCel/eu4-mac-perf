@@ -64,6 +64,26 @@ overlap 0), migration **12,509 LOC**, total **71,543 LOC**. The cumulative
 scientific continuation change adds 472 harness LOC and 36 migration LOC
 from `1c216aa1`.
 
+#### PR #375 causal validity corrections
+
+The follow-up replaces JavaScript source fingerprinting and partial
+revalidation with the existing Python acquisition admission and the bound
+Ninja target's dry-run result at acquisition and credit time. The progression
+controls cover invalidated discrepancy resolution, required dependencies,
+and scope and effect matching for negative controls.
+
+| Role / responsibility | Added from `89b46e5e` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — DSH progression, routing and controls | 75 | 114 | −39 |
+| Harness — acquisition and comparison admission | 59 | 2 | +57 |
+| **Harness total** | **134** | **116** | **+18** |
+| Migration, informational | 0 | 0 | 0 |
+
+Harness **59,052 LOC** (+4,662 from B0, at the approved ceiling, temporary
+overlap 0), migration **12,509 LOC**, total **71,561 LOC**. The cumulative
+scientific continuation change adds 490 harness LOC and 36 migration LOC
+from `1c216aa1`.
+
 ### Window 4 integration, C1–C5 fixes, and Option 2 tooling V1/T1/T3 (`173b0e75`, 2026-12-21)
 
 Integrated autonomous Window 4 (`7e828c1..d524f42`, `session-2eb94286`) onto

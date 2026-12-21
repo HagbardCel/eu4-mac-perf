@@ -94,3 +94,13 @@ The follow-up to `59ec3252` keeps materially distinct comparison results, suppor
 Normal Metal admission checks the active O/G evidence again. Recovery rechecks retained observation and request digests, comparator identity, the bound libraries and relevant source contents. It reopens affected findings when those checks fail. A source change can invalidate a result even when a library has yet to be rebuilt. Acquisition source context remains visible and the source-to-binary association remains unverified. Effect metadata now describes the observed scope of all 25 live function contracts. Generic image comparisons still serve as diagnostics. Scientific credit for a GPU effect requires corresponding admitted observations of that effect.
 
 The follow-up adds 69 net harness LOC and 24 net migration LOC. The two architecture builds were current. DSH integration passed all 30 tests. The combined trace and capture routing run passed 144 tests with nine skips. Four retained differentials reproduced their scoped outcomes.
+
+## Causal validity corrections
+
+Supersession now depends on the continuing applicability of the named resolving comparison. Completed dependencies carry scope-specific obligations back to their parent, and expired dependency proof prevents closure. Candidate control credit is restricted to failed effects demonstrated at the same function entry with the same version of the comparison contract.
+
+The candidate artifact snapshot records the configured Ninja target's dry-run freshness result alongside existing source context. Progression rechecks freshness and digest for the bound output. The target's own build graph determines input relevance. This replaces the JavaScript source exclusion rules. The recorded association between source and binary remains unverified. Historical acquisitions without the freshness observation remain usable for diagnosis.
+
+The reviewed comparison worker reuses normal trace admission for credited and control observations, then checks the pinned integration revision and comparator. This replaces partial revalidation in JavaScript. The follow-up uses the remaining 18 harness lines under the ceiling and adds no migration LOC.
+
+Both architecture builds were current. The focused Node regressions exercised the three incorrect progression decisions from the review. The DSH integration suite passed 30 tests. The trace and capture routing suites passed 144 tests and skipped nine. A temporary Ninja graph exercised target-specific freshness, a source change with an unchanged library, a rebuilt library digest mismatch, a stale acquisition snapshot and a refused acquisition admission. The live autonomous window remains the behavioral acceptance check.
