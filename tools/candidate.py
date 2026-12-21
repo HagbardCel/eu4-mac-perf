@@ -83,6 +83,15 @@ def source(workspace: str) -> dict:
             "build_association": "unverified"}
 
 
+def build_current(path: Path) -> bool:
+    """Ask the configured Ninja target whether it needs work."""
+    try:
+        result = bounded_run.run(["ninja", "-n", "--", path.name], cwd=path.parent, timeout=5, handle_sigterm=False)
+    except (OSError, TimeoutError):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "ninja: no work to do."
+
+
 def gl_live_environment(executable_sha256: str, site: str | None = None) -> dict:
     """The fixed activation environment for one admitted reconstructed-GL image."""
     if not isinstance(executable_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", executable_sha256):
@@ -164,7 +173,7 @@ def snapshot(binding: dict, submitted: dict, submitted_bytes: bytes, root: Path,
               "library": {"submitted_path": str(source_path),
                           "snapshot_path": str(target), "sha256": digest}}
     if binding.get("workspace"):
-        record["source"] = source(binding["workspace"])
+        record["source"] = {**source(binding["workspace"]), "build_current": build_current(source_path)}
     return {"path": str(target), "sha256": digest}, record
 
 
@@ -243,7 +252,8 @@ def verify(root: Path, request: dict, effective_sha256: str, problems: list[str]
     context = admission.get("source")
     if context is not None and (
             not isinstance(context, dict)
-            or set(context) != {"workspace", "head", "worktree_dirty", "build_association"}
+            or set(context) - {"build_current"} != {"workspace", "head", "worktree_dirty", "build_association"}
+            or type(context.get("build_current", False)) is not bool
             or not isinstance(context["workspace"], str) or not context["workspace"]
             or context["build_association"] != "unverified"
             or (context["head"] is not None and

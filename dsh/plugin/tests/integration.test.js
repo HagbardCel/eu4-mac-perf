@@ -9,6 +9,7 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import { apply } from '../index.js'
+import { scientificProgress } from '../progress.js'
 import { ToolError, checkpoint } from '../session.js'
 import { mountTools } from '../tools.js'
 
@@ -132,6 +133,7 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
     [{ invocation: '1' }, /invocation.*JSON integer.*1000000.*default 1/],
     [{ invocation: 1000001 }, /invocation.*1000000/],
     [{ count: 0 }, /count.*1 to 64.*default 1/], [{ count: 65 }, /count.*1 to 64/],
+    [{ caller_rva: 'bad' }, /caller_rva/], [{ caller_rva: 123 }, /caller_rva/],
   ]) await assert.rejects(routing.execute('eu4_trace', input('gl', fields)), problem)
   assert.equal(routing.spawned.length, 0)
   const association = path.join(routing.evidence, 'research', 'association')
@@ -148,11 +150,11 @@ test('eu4_trace constructs each execution configuration explicitly', async t => 
       args: [...base, '--mode', 'gl',
         ...observe(['rdi', 'rsi', 'rax'], ['description=rsi:0:40'])] },
     { input: input('gl-live', { replacement: 'eu4_gl_live_create_depth_stencil_state',
-        registers: ['rsi', 'rax'], memory, invocation: 1, count: 1 }),
+        registers: ['rsi', 'rax'], memory, invocation: 1, count: 1, caller_rva: '0x146e986' }),
       operator: { ...traceBase, candidate: live.candidateGl, candidateRole: 'gl' },
       args: [...base, '--mode', 'gl-live', '--replacement-symbol',
         'eu4_gl_live_create_depth_stencil_state', ...observe(['rsi', 'rax'], memory),
-        '--invocation', '1', '--count', '1'] },
+        '--caller-rva', '0x146e986', '--invocation', '1', '--count', '1'] },
     { input: input('metal-live', { replacement: 'eu4_metal_live_create_depth_stencil_state',
         registers: ['rsi', 'rax'], memory, prepared_association: 'evidence:association' }),
       operator: { ...traceBase, candidate: capture.candidate, candidateRole: 'metal' },
@@ -673,7 +675,7 @@ const wrapupMessage = kind => ({ role: 'user', source: { kind: 'tool-goal', form
 
 function sessionHarness(t, { seconds = 900, failSettlement = false, goal, terminals = [],
   repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false,
-  live, worker, agentPresets, spillRoot } = {}) {
+  live, worker, agentPresets, spillRoot, integrationCommit, science } = {}) {
   const evidence = path.join(repo.root, 'evidence')
   fs.mkdirSync(evidence, { recursive: true })
   if (lockRef) fs.writeFileSync(path.resolve(repo.gitDir, '../../refs/heads/candidate.lock'), '')
@@ -752,7 +754,7 @@ function sessionHarness(t, { seconds = 900, failSettlement = false, goal, termin
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
     ...(live ? { live } : {}),
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
-      deadline: String(Date.now() / 1000 + seconds), stopPath } })
+      deadline: String(Date.now() / 1000 + seconds), stopPath, integrationCommit, science } })
   return { ...repo, repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess, mounted,
     sessions, pluginFlush: () => pluginFlush,
     launch: () => JSON.parse(fs.readFileSync(recordPath, 'utf8')),
@@ -770,6 +772,152 @@ async function enteredSession(t, options = {}) {
   assert.equal((await flow.admit(1)).kind, 'enter')
   return { h, flow, ...flow }
 }
+
+const resolveScope = { entry: '0x15ece13', caller: '0xed7926',
+  invocations: { gl: 1, 'gl-live': 1, 'metal-live': 1 } }
+const resolveQuestion = { action: 'open', question: 'Does resolve preserve its destination header?',
+  scope: resolveScope, effects: ['resolve-header-preservation'] }
+
+function resolveResult(left, right, fields = {}) {
+  const observation = mode => ({ entry: resolveScope.entry, caller: resolveScope.caller,
+    invocation: 1, mode, acquisition: `retained-${mode}`, library_sha256: mode,
+    observation_sha256: `observation-${mode}`, executable_sha256: 'exe' })
+  return { disposition: 'exact', effects: resolveQuestion.effects, source: { head: COMMIT },
+    identity: { reference: observation(left), candidate: observation(right),
+      comparator_source: { head: COMMIT }, contract_sha256: 'contract' }, ...fields }
+}
+
+test('scientific progress retains dependencies and evaluates scoped effect evidence', () => {
+  let saved
+  const science = scientificProgress(null, value => { saved = structuredClone(value) })
+  const { id } = science.progress(resolveQuestion).active
+  const proof = () => true
+  const advance = { action: 'advance', id }, settle = { action: 'settle', id, dossier: 'resolve dossier' }
+  assert.equal(science.progress(resolveQuestion).active.id, id)
+  const dependency = science.progress({ ...resolveQuestion, action: 'depend', id,
+    reason: 'Retained trace identifies the source attachment', scope: { ...resolveScope, entry: '0x123' },
+    effects: ['attachment', 'resolve-header-preservation'] })
+  const nested = science.progress({ ...resolveQuestion, action: 'depend', id: dependency.active.id,
+    reason: 'Sub-dependency establishes texture storage', scope: { ...resolveScope, entry: '0x456' },
+    effects: ['storage'] })
+  const scoped = (target, entry, effects, tag) => (left, right, args = {}, fields = {}) => {
+    const result = resolveResult(left, right, { effects, ...fields })
+    for (const item of [result.identity.reference, result.identity.candidate]) {
+      item.entry = entry
+      item.acquisition += tag
+    }
+    return science.observe(target, args, result, true)
+  }
+  const sub2 = scoped(nested.active.id, '0x456', ['storage'], '-nested')
+  sub2('gl', 'gl-live')
+  assert.equal(science.progress({ action: 'advance', id: nested.active.id }, proof).ok, true)
+  sub2('gl', 'metal-live')
+  sub2('gl-live', 'metal-live')
+  assert.equal(science.progress({ ...settle, id: nested.active.id }, proof).active.id, dependency.active.id)
+  const sub = scoped(dependency.active.id, '0x123', ['attachment', 'resolve-header-preservation'], '-dependency')
+  const depDiscrepancy = scoped(dependency.active.id, '0x123', [], '-dep-bad')('gl', 'gl-live', {}, { disposition: 'divergent' })
+  const depResolver = sub('gl', 'gl-live', { supersedes: [depDiscrepancy], reason: 'Fixed attachment' })
+  assert.equal(science.progress({ action: 'advance', id: dependency.active.id }, proof).ok, true)
+  sub('gl', 'metal-live')
+  sub('gl-live', 'metal-live')
+  assert.equal(science.progress({ ...settle, id: dependency.active.id }, proof).active.id, id)
+  // Dependency effects with the same name cannot satisfy the parent's own scope.
+  assert.equal(science.progress(advance, proof).ok, false)
+
+  const og = resolveResult('gl', 'gl-live')
+  const mismatch = structuredClone(og)
+  mismatch.identity.candidate.acquisition += '-other'
+  mismatch.disposition = 'divergent'
+  mismatch.findings = ['destination copy omitted']
+  const discrepancy = science.observe(id, {}, mismatch, true)
+  // Parent comparison cannot supersede a dependency's discrepancy.
+  science.observe(id, { supersedes: [depDiscrepancy], reason: 'Wrong question' }, og, true)
+  assert.match(science.progress(advance, item => item.id !== depResolver).missing.join(' '), new RegExp(depDiscrepancy))
+  assert.match(science.progress(advance, proof).missing.join(' '), new RegExp(discrepancy))
+  const resolver = science.observe(id, { supersedes: [discrepancy], reason: 'Matched the corrected resource' }, og, true)
+  const alternate = structuredClone(og)
+  alternate.identity.candidate.acquisition += '-alternate'
+  science.observe(id, {}, alternate, true)
+  assert.match(science.progress(advance, item => item.id !== resolver).missing.join(' '), new RegExp(discrepancy))
+  const shifted = { ...resolveScope, invocations: { ...resolveScope.invocations, 'metal-live': 2 } }
+  assert.equal(science.progress({ ...advance, scope: shifted, reason: 'M starts one invocation earlier' }, proof).ok, true)
+  assert.equal(science.progress({ ...settle, effects: ['resolve-copy'] }, proof).ok, false)
+  const negative = { ...mismatch, artifact: '.build/negative.json', failed_effects: ['resolve-copy'] }
+  const unrelated = structuredClone(negative)
+  for (const item of [unrelated.identity.reference, unrelated.identity.candidate]) item.entry = '0x123'
+  const badEntry = structuredClone(negative); badEntry.identity.candidate.entry = '0x123'
+  assert.equal(science.observe(id, { control: true }, badEntry, false), undefined)
+  assert.equal(science.observe(id, { control: true }, { ...negative, findings: [] }, false), undefined)
+  let control = science.observe(id, { control: true }, unrelated, false)
+  const compare = (left, right) => {
+    const result = resolveResult(left, right, { effects: ['resolve-header-preservation', 'resolve-copy'] })
+    if (right === 'metal-live') result.identity.candidate.invocation = 2
+    science.observe(id, {}, { ...result, effects: resolveQuestion.effects }, true)
+    science.observe(id, { controls: control }, result, false)
+  }
+  compare('gl', 'gl-live')
+  assert.equal(science.progress(advance, proof).ok, false)
+  control = science.observe(id, { control: true }, { ...negative, failed_effects: ['other-effect'] }, false)
+  compare('gl', 'gl-live')
+  assert.equal(science.progress(advance, proof).ok, false)
+  control = science.observe(id, { control: true }, negative, false)
+  compare('gl', 'gl-live')
+  assert.equal(science.progress(advance, proof).ok, true)
+  compare('gl-live', 'metal-live')
+  compare('gl', 'metal-live')
+  assert.match(science.progress(settle, item => item.question !== dependency.active.id).missing.join(' '), /attachment/)
+  // Revisiting a dependency preserves sibling/nested dependencies without duplicating their results.
+  const revisit = science.progress({ ...resolveQuestion, action: 'depend', id,
+    reason: 'Re-verify attachment after change', scope: { ...resolveScope, entry: '0x123' }, effects: ['attachment'] })
+  assert.equal(revisit.active.id, dependency.active.id)
+  assert.equal(science.progress({ action: 'advance', id: revisit.active.id }, proof).ok, true)
+  assert.equal(science.progress({ ...settle, id: revisit.active.id }, proof).active.id, id)
+  assert.equal(science.records().filter(item => item.question === nested.active.id).length, 3)
+  assert.equal(science.progress(advance, proof).ok, true)
+  assert.equal(science.progress(settle, proof).settlement.provenance, 'provisional')
+  assert.equal(scientificProgress(saved, () => {}).progress(resolveQuestion, proof).ok, true)
+  assert.equal(scientificProgress(saved, () => {}).progress(resolveQuestion).active.id, id)
+})
+
+test('scientific tooling routes reviewed comparisons and refuses normal Metal before O/G', async t => {
+  let applicable = true, contradict = false
+  const worker = spec => {
+    const index = spec.argv.indexOf('--progress')
+    return settledWorker(index < 0 ? resolveResult('gl', 'gl-live', { disposition: contradict && spec.cwd === INFRA ? 'divergent' : 'exact' }) :
+      { disposition: 'exact', applicable: JSON.parse(spec.argv[index + 1]).records.filter(() => applicable).map(record => record.id) },
+    { exitCode: 0, signal: null })()
+  }
+  const { h, agent } = await enteredSession(t, { integrationCommit: COMMIT, worker })
+  const invoke = (name, args) => h.mounted.get(name).execute(args, { agent })
+  const { active } = await invoke('eu4_progress', resolveQuestion)
+  const step = () => h.handlers.get('agent/pre-step')({ agent, turn: 1 }, async () => ({ kind: 'enter', messages: [] }))
+  assert.match((await step()).messages[0].content[0].text, /destination header/)
+  assert.equal((await step()).messages.length, 0)
+  h.handlers.get('session/event')(agent.session, { type: 'compaction/end' })
+  assert.match((await step()).messages[0].content[0].text, /destination header/)
+  assert.match(sessionGuard(h)({ agent, name: 'update_goal', arguments: { action: 'complete' } }), /Settle/)
+  for (const name of ['dsh-trace-original', 'dsh-trace-candidat'])
+    fs.mkdirSync(path.join(h.launchFacts.locations.evidence, 'research', name), { recursive: true })
+  const comparison = { reference: 'evidence:dsh-trace-original',
+    candidate: 'evidence:dsh-trace-candidat', out: '.build/differential' }
+  await assert.rejects(invoke('eu4_live_compare', { ...comparison, out: undefined, reviewed: true, control: true }),
+    /candidate comparator/)
+  await invoke('eu4_live_compare', comparison)
+  assert.deepEqual(h.spawned.map(spec => spec.cwd), [h.workspace, INFRA])
+  assert.ok(!h.spawned[1].argv.includes('--out'))
+  const advance = { action: 'advance', id: active.id }
+  assert.equal((await invoke('eu4_progress', advance)).ok, true)
+  const resumed = await enteredSession(t, { repo: h.repo, integrationCommit: COMMIT, science: h.launch().science,
+    stopPath: path.join(h.root, 'stopped-next'), worker })
+  assert.equal((await resumed.h.mounted.get('eu4_progress').execute(advance, { agent: resumed.agent })).ok, true)
+  applicable = false
+  await assert.rejects(invoke('eu4_trace', { mode: 'metal-live' }), /O\/G/)
+  assert.equal(h.launch().science.questions[0].stage, 'og')
+  contradict = true
+  const result = await invoke('eu4_live_compare', comparison)
+  assert.deepEqual([result.disposition, result.reviewed.disposition], ['exact', 'divergent'])
+  h.finishWriters(); resumed.h.finishWriters()
+})
 
 test('the owner guard checks registration order, availability and job tools', async t => {
   const spillBase = path.join(scratch(t), 'dsh-spill-test')

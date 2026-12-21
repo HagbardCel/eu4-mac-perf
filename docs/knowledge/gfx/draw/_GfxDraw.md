@@ -173,6 +173,31 @@ draws without matching retained uniforms stop at the boundary. GPU attachment
 equality for this live draw, subsequent depth-stencil/rendering paths, other
 invocations and independent qualification remain open.
 
+## Round-12 offscreen target support and capture advance (2026-12-20)
+
+- **M offscreen draw path:** `wrapper_draw` no longer stops on offscreen
+  targets. When the engine target is null it resolves the adapter default
+  target; otherwise it validates the 0x44-byte header, resolves the
+  registered nondefault target through
+  `eu4_live_metal_render_target_index`, and requires
+  `header+0x0c == target_index + 1` before submitting the draw with that
+  canonical target. The shared Metal backend already carries target formats,
+  attachments, viewport and scissor through `execute_draw`.
+- **Capture evidence:** After the offscreen clear capability, M capture
+  `dsh-metal-wfq4jmx7/metal-live` (artifact `5190bb37...`) advanced from
+  4,681 to 4,684 ops, executing the offscreen-target draw and stopping at
+  `_GfxClearTexture` (`0x15ec836`, caller `0x15ec827`) with boundary
+  "renderbuffer/framebuffer clear is outside the admitted texture path".
+  The presented image remained `c668b054...` and zero GL traps/prohibited GL
+  were recorded.
+- **Scope and limits:** The O/G `_GfxDraw` comparator contract remains exact
+  from the loading/Sprite/RenderToScreen invocations (`dsh-trace-n5dd7sgi`
+  inv 1..12; O/G inv 4 and inv 8; G `eu4_gl_live_draw` is target-agnostic),
+  but this offscreen draw was not separately O/G traced: its evidence is M
+  continuation reach plus the shared target-aware backend and host/draw-unit
+  controls. Do not treat this as qualification or as proof of offscreen
+  target sampling/content equality.
+
 Both `eu4-live-host` architectures pass (253 arm64 / 257 x86_64 checks), both
 `eu4-direct-workload --engine-draw-unit` architectures pass the updated
 multi-layout, default-target and slot-0 tests, and focused trace contract tests
@@ -254,3 +279,148 @@ candidate-produced contents when claiming live composition. See
   program state, inputs, target continuity and all post-draw color bytes.
   A paired omission matched restoration, submitted zero draws and differed
   at every attachment pixel. [Verified scope, original seal and receipts](https://github.com/HagbardCel/eu4-mac-perf/blob/23e8b99c79231fe5b9de7844d152edcbfd51bc9a/plans/repository-refactor/r3-capture-preparation.md#authenticated-selected-draw-qualification)
+
+## Sprite draw completion (2026-12-20)
+
+- After the direct `_GfxSetBlendState` call at caller `0x14f6bb4` was
+  completed, the next M boundary was the direct Sprite `_GfxDraw` invocation
+  (caller `0x14f6c1b`). O/G/M traces at inv 4 are `exact`
+  (`.build/r10-draw-sprite-{og4,om4,gm4}`): O `dsh-trace-n5dd7sgi` (inv 1..12,
+  first Sprite inv 4), G `dsh-trace-xvtf3bu0` (inv 4), M `dsh-trace-ikctm10a`
+  (inv 1..4).
+- M had refused the dirty draw because the adapter's single retained-uniform
+  record belonged to a previous program; original GL uploads the active
+  constant buffer to the current program on a dirty draw regardless of prior
+  retained values. M now prepares dirty draws against a fresh record and
+  commits the real adapter record after submission.
+- The next admission rejected the original engine's 7-vec4 uniform upload
+  because the translated Sprite program's active interface consumes 6 vec4s.
+  `renderer/metal/backend.mm` now admits a captured uniform element count at
+  least the active prefix and packs only that prefix, matching the original's
+  extra trailing upload elements being unread. M capture
+  `evidence:dsh-metal-dpjq6exp/metal-live` advanced past the draw.
+- **Projected texture binding:** the follow-on `_GfxSetTextures` projected
+  base-level binding at caller `0xedfcc5` was completed O/G/M `exact` (see
+  [`_GfxSetTextures.md`](../textures/_GfxSetTextures.md#projected-base-level-texture-binding-completion-2026-12-20)).
+- **Font draw completion:** the next M boundary was the font `_GfxDraw` at
+  caller `0x1472daf` (`RenderToScreen`). O/G comparisons at inv 8 are `exact`:
+  draw O `dsh-trace-n5dd7sgi` ↔ G `dsh-trace-msax3hmv`
+  (`.build/font-draw-og-inv8`), and the paired `_GfxSetTextures`
+  O `dsh-trace-bf_otwg4` ↔ G `dsh-trace-mezhv79c`
+  (`.build/font-set-tex-og-inv8`). (The separate inv 10 comparisons
+  `font-draw-og-inv10`/`inv10b` differed in glyph vertex count — `378`, `210`,
+  `180`, each a multiple of 6 — because EU4 selects a random loading-screen tip
+  string per launch, not due to a renderer divergence.) The bound font sampler has anisotropy 4,
+  `GL_LINEAR` magnification, `GL_NEAREST` base minification, single-level
+  texture, and mip-combined min filter `GL_NEAREST_MIPMAP_NEAREST`; GL does not
+  apply anisotropic filtering with nearest minification. M now propagates
+  `texture_mip_levels` from `_GfxSetTextures` into the Metal texture binding and
+  selects the mip-combined min filter only for multi-level textures (base min
+  filter otherwise), clamps anisotropy to 1 when minification is not linear
+  Metal filtering, and refuses linear-min/non-linear-mag anisotropy. M capture
+  `evidence:dsh-metal-0_kru5zl/metal-live` (artifact SHA-256 `054ad3c6...`)
+  advanced from 19 to 104 operations with the presented image SHA-256
+  `c668b054...`, no GL traps, and no prohibited GL calls.
+- **Later frontiers in this worktree:** the 104-op capture stopped at
+  `_GfxLinkShader` invocation 101, now O/G/M `exact`
+  (see [`_GfxLinkShader.md`](../shaders/_GfxLinkShader.md#round-11-active-sampler-live-translation-2026-12-20)).
+  After fixing active sampler unit ownership, capture
+  `evidence:dsh-metal-zbew1rt4/metal-live` (artifact SHA-256 `41569d78...`)
+  advanced to 710 operations and stopped at `_GfxUpdateIndexBuffer` (caller
+  `0x11a2a9f`), now O/G/M `exact` (see
+  [`_GfxUpdateIndexBuffer.md`](../buffers/_GfxUpdateIndexBuffer.md#completion-2026-12-20)).
+  After implementing it, capture `evidence:dsh-metal-kojger9w/metal-live`
+  (artifact SHA-256 `60770496...`) advanced to 744 operations and stopped at
+  `_GfxDestroyShader` (`0x15ebb1c`, caller `0x1511e7d`,
+  `expected_unsupported_engine_boundary`). Establish O/G trace and comparison
+  for `_GfxDestroyShader` before implementing M.
+
+## Round-13 continuation frontier (2026-12-21)
+
+- The shared draw seam (`wrapper_draw_common`) was extended past terrain
+  `_GfxDrawIndexed` (O/G/M `exact`, see
+  [`_GfxDrawIndexed.md`](_GfxDrawIndexed.md#round-13-ogm-capability-completion-2026-12-21))
+  to all active uniform slots, all four vertex streams, up to 16 samplers, and
+  per-program retained uniforms. Capture `evidence:dsh-metal-w9ccsbp5/metal-live`
+  (artifact `d1aef159...`) then advanced to 13,301 operations (0 GL traps,
+  presented image `c668b054...`) and stopped at non-indexed `_GfxDraw`
+  (`0x15ea789`), caller `0x150d8bb` in
+  `CWrapWorldShadowMap::EndShadowScreenBlur(CGraphics&, bool)`, after three
+  `_GfxSetRenderTarget` calls (target indices 1/2/3: 2048×2048 and
+  1728×1117 targets). Boundary reason: "the derived program does not
+  reconcile the orientation of the render-target texture bound on unit 0"
+  from `check_program_workload` (`renderer/metal/backend.mm`): the derived
+  program's `flip_v` is false while the unit-0 texture is render-target-backed.
+  `_GfxLinkShader` live translation still supplies a zero-filled `flip_v`
+  orientation mask; establishing target-backed sampling orientation O/G/M
+  remains the next frontier and is not yet claimed.
+
+## Round-14 target-backed orientation continuation (2026-12-21)
+
+- **Clean-HEAD capture:** DSH checkpoint `1887391` (worktree clean) captured
+  exclusive-M `evidence:dsh-metal-nswnx4_v/metal-live` with artifact
+  `d1aef159ee54061ee2758cf4a53d1150d196516df641d07b8cd55bfc6ad03fc9`,
+  `ops_executed=13301`, 0 GL traps, presented image `c668b054...`, same
+  orientation boundary at caller `0x150d8bb`. This is a reach capture, not
+  qualification.
+- **O/G authorization attempt:** `eu4_trace` O `_GfxDraw` with
+  `caller_rva=0x150d8bb` (`evidence:dsh-trace-9bc9flyb`) stopped incomplete
+  at `breakpoint_hit_count=50`, `caller_match_count=0` under the 120 s session
+  cap before the caller was reached. G was not retried because the same
+  global-hit ordering/cap applies. The shadow-blur invocation's O/G exact
+  comparison is therefore withheld; the M orientation advance below is marked
+  **experimental reach** under the concrete question of whether the existing
+  translator can reconcile target-backed sampling, with O/G for the invariant
+  draw seam already established on loading/Sprite/font invocations and the
+  terrain DrawIndexed invocation.
+- **M orientation variant:** `Eu4LiveMetalAdapter` now retains the engine
+  attribute records (`eu4_live_metal_shader_set_attributes`) and exposes
+  `eu4_live_metal_shader_oriented_program`, which translates the retained
+  original GLSL stages with a requested flip-V unit mask, admits the variant
+  through `metal_incremental_create_program`, and caches it per shader/record.
+  `eu4_live_metal_texture_is_target_backed` identifies live render-target
+  texture storage. `wrapper_draw_common` computes the target-backed unit mask
+  from the bound program samplers and texture bindings and selects the
+  oriented variant before the canonical draw prepare; backend admission still
+  enforces `program->samplers[unit].flip_v == target_backed`.
+- **Sampler-parameter orientation:** live translation previously refused
+  `sampler2D` function parameters when any flip mask was active. The bounded
+  rewrite from `tools/shader_translate.py` (provenance propagation through
+  function signatures, nested calls, and an extra bool orientation parameter,
+  refusing unprovable provenance) was ported to
+  `renderer/metal/shader_translate.mm`. `validation/live_host.mm` adds
+  positive controls for flip-V variant reuse/refusal and sampler-parameter
+  translation, plus render-target backing lookup; arm64 `eu4-live-host`
+  312/0 and x86_64 316/0 checks pass.
+- **Continuation evidence:** experimental capture
+  `evidence:dsh-metal-_275w553/metal-live` (artifact `80bb132b...`) executed
+  the shadow-blur orientation draw and advanced 13,301 → 13,304 operations,
+  then stopped at terrain `_GfxDrawIndexed` caller `0x10d4e50` because the
+  translator refused sampler-parameter orientation. After the translator
+  port, capture `evidence:dsh-metal-bfdybiqa/metal-live` (artifact
+  `5553d1f274b7cd63b3a4049289770855f91c1b3004c2b7cd287571a3826d3346`,
+  0 GL traps/prohibited GL, presented image `c668b054...`) advanced
+  13,304 → **13,544 operations**. Final build capture
+  `evidence:dsh-metal-1gzcv3rk/metal-live` (artifact `ca658fe1...`) reproduces
+  the same 13,544-op boundary, 0 traps, and presented image, stopping at
+  non-indexed `_GfxDraw` caller `0x10d52fc` in
+  `CPdxMapTerrainLayer::DrawWater`: "anisotropic linear minification requires
+  linear Metal magnification". O/G/M exactness for the
+  shadow-blur, terrain-replay, and water draws plus pixel equality beyond the
+  retained presented image remain open.
+
+## Round-15 anisotropy resolution and continuation (2026-12-21)
+
+- macOS OpenGL CGL and Metal probes both showed anisotropic filtering applies
+  under linear minification independently of magnification filter (anisotropic
+  1/4/16 strip sums `32768/16384/4096` for both nearest and linear mag) and is
+  disabled by nearest minification. `renderer/metal/backend.mm` now clamps
+  anisotropy only for non-linear minification instead of refusing
+  linear-min/nearest-mag; direct-workload controls cover positive linear-min
+  nearest-mag, nearest-min clamp, and >16 refusal.
+- Capture `evidence:dsh-metal-wg6_bfpo/metal-live` (artifact `2a4e7951...`)
+  advanced past the water draw from 13,544 → 13,558 operations and stopped at
+  `_GfxResolve` caller `0xed7926`. After the O/G/M resolve work recorded in
+  `_GfxResolve.md`, capture `evidence:dsh-metal-b1h6cvg2/metal-live` (artifact
+  `ef15c97e...`) executed 897,948 operations without a boundary before the
+  capture deadline; no O/G exactness is claimed for the water/shadow draws.

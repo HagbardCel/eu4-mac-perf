@@ -19,12 +19,18 @@ namespace eu4::re::gfx {
 inline constexpr std::size_t kGfxDrawMasterMinSize = 0x171;
 inline constexpr std::size_t kGfxDrawShaderMinSize = 0x34;
 inline constexpr std::size_t kGfxDrawCbHeaderMinSize = 0x10;
-inline constexpr std::size_t kGfxDrawMaxUniformVec4s = 9;
-inline constexpr std::size_t kGfxDrawMaxUniformBytes = kGfxDrawMaxUniformVec4s * 16;
+inline constexpr std::size_t kGfxDrawMaxUniformSlots = kSlotCount;
+inline constexpr std::size_t kGfxDrawMaxUniformVec4s = 64;
+inline constexpr std::size_t kGfxDrawMaxUniformBindingBytes = kGfxDrawMaxUniformVec4s * 16;
+inline constexpr std::size_t kGfxDrawMaxUniformBytes =
+    kGfxDrawMaxUniformBindingBytes * kGfxDrawMaxUniformSlots;
 inline constexpr std::size_t kGfxDrawMaxAttributes = 16;
+inline constexpr std::size_t kGfxDrawMaxVertexSlots = 4;
+inline constexpr std::size_t kGfxDrawMaxSamplers = 16;
 
 inline constexpr std::size_t kGfxDrawModeOffset = 0x08;
 inline constexpr std::size_t kGfxDrawCountOffset = 0x64;
+inline constexpr std::size_t kGfxDrawIndexCountOffset = 0x68;
 inline constexpr std::size_t kGfxDrawShaderOffset = 0x70;
 inline constexpr std::size_t kGfxDrawTargetOffset = 0x78;
 inline constexpr std::size_t kGfxDrawShaderMagic1Offset = 0x04;
@@ -61,6 +67,11 @@ struct GfxUniformBinding final {
     std::uint32_t slot = 1;
 };
 
+struct GfxVertexStreamBinding final {
+    const void *buffer = nullptr;
+    std::uint32_t buffer_index = EU4_NO_BUFFER;
+};
+
 struct GfxDrawInputs final {
     const void *master = nullptr;
     std::size_t master_size = 0;
@@ -75,11 +86,20 @@ struct GfxDrawInputs final {
 
     const void *vertex_buffer = nullptr;
     std::uint32_t vertex_buffer_index = EU4_NO_BUFFER;
+    /* Optional four-slot stream table; when set it replaces the legacy slot-0
+       `vertex_buffer` / `vertex_buffer_index` pair. */
+    const GfxVertexStreamBinding *vertex_streams = nullptr;
+    bool indexed = false;
+    std::uint32_t index_buffer = EU4_NO_BUFFER;
+    std::int32_t base_vertex = 0;
 
     const GfxVertexLayout *layouts = nullptr;
     std::size_t layout_count = 0;
 
+    /* Legacy single-binding view; used when `uniform_bindings` is null. */
     GfxUniformBinding uniform = {};
+    const GfxUniformBinding *uniform_bindings = nullptr;
+    std::size_t uniform_binding_count = 0;
 
     const Eu4SamplerBinding *samplers = nullptr;
     std::size_t sampler_count = 0;
@@ -89,19 +109,26 @@ struct GfxDrawInputs final {
     Eu4State state = {};
 };
 
+struct GfxRetainedUniformSlot final {
+    bool present = false;
+    std::uint32_t slot = 0;
+    std::size_t byte_count = 0;
+    std::array<std::uint8_t, kGfxDrawMaxUniformBindingBytes> bytes = {};
+};
+
 struct GfxRetainedUniforms final {
     bool initialized = false;
     const void *shader = nullptr;
     std::uint32_t program_index = EU4_NO_PROGRAM;
-    std::size_t byte_count = 0;
-    std::array<std::uint8_t, kGfxDrawMaxUniformBytes> bytes = {};
+    std::size_t slot_count = 0;
+    std::array<GfxRetainedUniformSlot, kGfxDrawMaxUniformSlots> slots = {};
 };
 
 struct GfxDrawScratch final {
     std::array<Eu4Attribute, kGfxDrawMaxAttributes> attributes = {};
-    Eu4Uniform uniform = {};
-    Eu4SamplerBinding sampler = {};
-    Eu4TextureBinding texture_binding = {};
+    std::array<Eu4Uniform, kGfxDrawMaxUniformSlots> uniforms = {};
+    std::array<Eu4SamplerBinding, kGfxDrawMaxSamplers> samplers = {};
+    std::array<Eu4TextureBinding, kGfxDrawMaxSamplers> texture_bindings = {};
     std::size_t uniform_used_bytes = 0;
     std::array<std::uint8_t, kGfxDrawMaxUniformBytes> uniform_bytes = {};
 };
@@ -116,6 +143,9 @@ struct GfxDrawPrepared final {
     bool clear_vertex_dirty = false;
     bool commit_uniform = false;
     std::size_t uniform_byte_count = 0;
+    std::size_t uniform_count = 0;
+    std::array<std::uint32_t, kGfxDrawMaxUniformSlots> uniform_slots = {};
+    std::array<std::size_t, kGfxDrawMaxUniformSlots> uniform_slot_bytes = {};
 };
 
 // Prepare one canonical operation from caller-owned engine views without mutating master or

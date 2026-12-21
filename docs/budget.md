@@ -10,11 +10,162 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of **58,270 LOC** on 2026-12-20 (+3,880 from B0; raised from 58,016 → 58,230 for Workstream 2A/2B/2C and 58,230 → 58,270 for the `function_trace.py` `SBDebugger`/`SBListener` stop-handling fix). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
+**Harness limits.** The operator approved a permanent harness ceiling of **59,052 LOC** for [scientific continuation](assessment/implementation/08-scientific-continuation.md#bounded-allowance-and-protected-changes), an increase of 452 LOC from 58,600 and 4,662 LOC from B0. The earlier increases covered Workstream 2A/2B/2C (58,016 → 58,230), the LLDB stop-handling fix (58,230 → 58,270), Package A+B trace reliability (58,270 → 58,460), and Window 4 tooling V1/T1/T3 (58,460 → 58,600). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Native scientific continuation
+
+The [implementation assessment](assessment/implementation/08-scientific-continuation.md)
+records the justification for enabling growth, the approved request scope and
+the verification plan. The implementation uses native DSH continuation,
+existing comparison workers and launch-record persistence. This census is a
+working-tree delta from `1c216aa1` and includes the new progression module.
+
+| Role / responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — DSH tool, progression, launcher and recovery | 296 | 11 | +285 |
+| Harness — capture request handling | 4 | 0 | +4 |
+| Harness — reusable comparison routing and provenance | 24 | 15 | +9 |
+| Harness — DSH and capture controls | 107 | 2 | +105 |
+| **Harness total** | **431** | **28** | **+403** |
+| Migration — scoped effects in existing function contracts | 7 | 0 | +7 |
+| Migration — resolve observation control | 5 | 0 | +5 |
+| **Migration total, informational** | **12** | **0** | **+12** |
+
+Harness **58,965 LOC** (+4,575 from B0, **87 below the ceiling**, temporary
+overlap 0), migration **12,485 LOC**, total **71,450 LOC**. Harness growth
+falls within the assessed range. The migration delta is smaller than estimated
+because this package reports existing observation coverage for resolve and
+texture initialization. Additional graphics effects require their own
+observations and controls. The instruction changes remove operational
+restrictions in prose and contribute zero maintained LOC.
+
+#### PR #375 review corrections
+
+The review corrections replace the single-result progression logic and reuse
+the current tool runner, Git file inventory and retained observation admission.
+Persisted evidence retains its comparison and acquisition identity. The
+progression checks use source continuity and library digests, while acquisition
+provenance retains the unverified build association.
+
+| Role / responsibility | Added from `59ec3252` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — DSH progression, tool checks and recovery | 182 | 136 | +46 |
+| Harness — existing trace admission result | 1 | 1 | 0 |
+| Harness — DSH regression controls | 65 | 42 | +23 |
+| **Harness total** | **248** | **179** | **+69** |
+| Migration — effect descriptions and trace source provenance in function comparisons | 24 | 0 | +24 |
+
+Harness **59,034 LOC** (+4,644 from B0, **18 below the ceiling**, temporary
+overlap 0), migration **12,509 LOC**, total **71,543 LOC**. The cumulative
+scientific continuation change adds 472 harness LOC and 36 migration LOC
+from `1c216aa1`.
+
+#### PR #375 causal validity corrections
+
+The follow-up replaces JavaScript source fingerprinting and partial
+revalidation with the existing Python acquisition admission and the bound
+Ninja target's dry-run result at acquisition and credit time. The progression
+and proof checks cover invalidated discrepancy resolution (including question,
+pair and tier matching), flat dependency obligations without cross-function
+effect spoofing or nested-revisit duplication, clean reviewed `tools/` and
+`validation/` sources, and full control trace re-admission with entry,
+`findings` and `failed_effects` matching. Repeated test boilerplate in
+`tests/test_trace.py` was consolidated (preserving every assertion) to fund
+the persisted Python `progress_proof` / Ninja regression test and expanded JS
+progression controls below the approved ceiling.
+
+| Role / responsibility | Added from `89b46e5e` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — DSH progression and routing (`dsh/plugin/`) | 50 | 80 | −30 |
+| Harness — acquisition and comparison admission (`tools/candidate.py`, `validation/function_compare.py`) | 75 | 3 | +72 |
+| Harness — DSH and Python regression controls (`dsh/plugin/tests/`, `tests/test_trace.py`) | 314 | 343 | −29 |
+| **Harness total** | **439** | **426** | **+13** |
+| Migration, informational | 0 | 0 | 0 |
+
+Harness **59,047 LOC** (+4,657 from B0, **5 below the ceiling**, temporary
+overlap 0), migration **12,509 LOC**, total **71,556 LOC**. The cumulative
+scientific continuation change adds **485 harness LOC** and **36 migration
+LOC** from `1c216aa1`. (The intermediate `5a597869` commit reached 59,052
+harness LOC before the follow-up fix for the missing `admitted_output_file`
+import, tightened proof/progression checks and test consolidation brought the
+final working tree to −5 net harness LOC from `5a597869`.)
+
+### Window 4 integration, C1–C5 fixes, and Option 2 tooling V1/T1/T3 (`173b0e75`, 2026-12-21)
+
+Integrated autonomous Window 4 (`7e828c1..d524f42`, `session-2eb94286`) onto
+`redevelopment` (from `592fcff4`) together with candidate bug/test/doc fixes
+C1–C5 (per-shader retained uniforms across flip-V variants, pre-encode
+`_GfxResolve` validation + `bind_command_buffer`, `OrientationScope::Cube`
+overload refusal, `ResolveContractTests` + `live_host.mm` controls) and
+operator-approved Option 2 packages: **V1** (coherent E1-S01 over-capacity
+control in `validation/host.mm` + updated `TYPED_FIXTURE_SOURCES` pin in
+`validation/qualify.py`), **T1** (callsite-gated direct `E8 rel32` `caller_rva`
+breakpoints in `tools/trace/function_trace.py`), and **T3** (steady-state
+`window_probes` compaction with `window_probe_count` in
+`tools/original_process.py`). Permanent harness ceiling raised **58,460 →
+58,600 LOC** (estimate: ~+118 net harness LOC; actual: **+144 net harness
+LOC**, +26 LOC over estimate due to full display/checks `_probe_key`, coherent
+E1-S01 payload, and real-LLDB T1 test coverage; **38 lines below ceiling**,
+temporary overlap 0).
+
+| Role / Responsibility | Added from `592fcff4` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Research (`tools/trace/function_trace.py` T1) | +59 | −11 | +48 |
+| Harness — Shared (`tools/original_process.py` T3) | +29 | −2 | +27 |
+| Harness — Qualification (`validation/host.mm`, `validation/qualify.py` V1) | +15 | −11 | +4 |
+| Harness — Tests (`tests/test_capture.py` T3, `tests/test_trace.py` T1) | +66 | −1 | +65 |
+| **Total Harness (ΔH)** | **+169** | **−25** | **+144** |
+| Migration — Engine (`renderer/engine/gfx_draw.{hpp,cpp}`) | +285 | −107 | +178 |
+| Migration — Live (`renderer/live/eu4_{gl,metal}_live.*`, `metal_live_adapter.*`) | +646 | −126 | +520 |
+| Migration — Metal (`renderer/metal/{backend,shader_translate}.*`) | +452 | −81 | +371 |
+| Migration — Qualification contracts & host controls (`validation/function_compare.py`, `validation/live_host.mm`) | +423 | −7 | +416 |
+| Migration — Tests (`tests/direct_workload.mm`, `tests/test_trace.py` contracts) | +403 | −5 | +398 |
+| **Total Migration (ΔM, informational)** | **+2,209** | **−326** | **+1,883** |
+
+Harness **58,562 LOC** (`H_t`; +144 net from `592fcff4`, 38 lines under the
+approved **58,600 LOC** ceiling; cumulative **+4,172** from B0 `54,390`,
+temporary overlap 0), migration **12,473 LOC** (`M_t`, informational), total
+**71,035 LOC** (`C_t`). Documentation updates (`docs/status.md`,
+`docs/status-history.md`, `docs/budget.md`, and 8 knowledge dossiers) are
+outside the census.
+
+### Windows 1–3 integration, Option C1 exactness, and Package A+B harness hardening (`e7311fde`, 2026-12-20)
+
+Integrated the three autonomous candidate windows (`cffeedc7..9fdd0823`) onto
+`redevelopment` (from `490b69f2`) together with four candidate bug fixes,
+operator-approved Option C1 comparator exactness/tightening, and
+operator-approved Package A+B harness fixes (T1: relative `inner_budget` +
+`breakpoint_hit_count`/`caller_match_count`; T2: fatal Mach exception/signal
+fail-fast; T3: 5-byte `E9 rel32` `resolve_dispatch`; T4: optional `caller_rva`
+filtering across `tools/trace.py`, `tools/trace/function_trace.py`, and
+`dsh/plugin/tools.js`). Permanent harness ceiling raised **58,270 → 58,460
+LOC** (estimate: +170 net harness LOC; actual: **+150 net harness LOC**, −20
+LOC under estimate, 42 lines below ceiling, temporary overlap 0).
+
+| Role / Responsibility | Added from `490b69f2` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Agent (`dsh/plugin/tools.js`) | +6 | −0 | +6 |
+| Harness — Research (`tools/trace.py`, `tools/trace/function_trace.py`) | +143 | −46 | +97 |
+| Harness — Shared (`tools/original_process.py`) | +1 | −1 | 0 |
+| Harness — Tests (`dsh/plugin/tests/integration.test.js`, `tests/test_trace.py` T1–T4) | +52 | −5 | +47 |
+| **Total Harness (ΔH)** | **+202** | **−52** | **+150** |
+| Migration — Engine & shared draw (`renderer/draw_semantics.h`, `renderer/engine/gfx_{clear,init_metal,set_textures}.*`) | +63 | −32 | +31 |
+| Migration — Live (`renderer/live/eu4_{gl,metal}_live.*`, `metal_live_adapter.*`) | +1,592 | −110 | +1,482 |
+| Migration — Metal & Workload (`renderer/metal/{backend,shader_translate}.mm`, `renderer/workload.mm`) | +258 | −62 | +196 |
+| Migration — Qualification contracts & host controls (`validation/function_compare.py` [incl. C1 +44/−10], `validation/live_host.mm` [incl. +32/−2]) | +1,707 | −26 | +1,681 |
+| Migration — Tests (`tests/test_trace.py` candidate contracts [incl. C1 +51/−1]) | +1,492 | −1 | +1,491 |
+| **Total Migration (ΔM, informational)** | **+5,112** | **−231** | **+4,881** |
+
+Harness **58,418 LOC** (`H_t`; +150 net from `490b69f2`, 42 lines under the
+approved **58,460 LOC** ceiling; cumulative **+4,028** from B0 `54,390`,
+temporary overlap 0), migration **10,590 LOC** (`M_t`, informational), total
+**69,008 LOC** (`C_t`). Documentation updates (`AGENTS.migration.md`,
+`dsh/README.md`, `docs/status.md`, `docs/status-history.md`, `docs/budget.md`,
+and 20 knowledge dossiers) are outside the census.
 
 ### Persistent migration windows (2026-12-20)
 
@@ -771,7 +922,7 @@ groups = {
     "shader": lambda p: p == "tools/shader_translate.py",
     "agent": lambda p: p in ("dsh/run.py", "dsh/__init__.py",
                              "dsh/plugin/index.js", "dsh/plugin/session.js",
-                             "dsh/plugin/tools.js"),
+                             "dsh/plugin/tools.js", "dsh/plugin/progress.js"),
     "shared": lambda p: p in ("tools/compare.py", "tools/evidence.py",
                               "tools/process.py", "tools/original_process.py",
                               "tools/live_session.py", "tools/process_identity.h",

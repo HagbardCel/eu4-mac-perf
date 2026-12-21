@@ -137,6 +137,7 @@ function candidate(value, name, config) {
   }
   return path
 }
+
 /** A model-supplied input may also name the one agent-readable diagnostic class. */
 function source(value, name, config, kind = 'file') {
   const prefix = 'evidence:'
@@ -331,15 +332,25 @@ export const DEFINITIONS = [
     parameters: {
       reference: { type: 'string', required: true },
       candidate: { type: 'string', required: true },
-      out: { type: 'string', required: true },
+      out: { type: 'string', description: 'Fresh candidate output directory. Required for candidate comparison.' },
+      reviewed: { type: 'boolean', description: 'Use only the read-only integration comparator.' },
+      controls: { type: 'string', description: 'Recorded negative control ID for this comparator. The exact comparison is the positive control.' },
+      control: { type: 'boolean', description: 'Run a candidate comparison with known incorrect observations and retain its divergent result as a negative control.' },
+      supersedes: { type: 'array', items: { type: 'string' } },
+      reason: { type: 'string', description: 'Why this exact result addresses the named prior discrepancies.' },
       reference_invocation: { type: 'integer', description: 'Optional 1-based invocation number (1–1000000) selected from reference.' },
       candidate_invocation: { type: 'integer', description: 'Optional 1-based invocation number (1–1000000) selected from candidate.' },
     },
     module: 'validation.function_compare',
     argv: (args, config) => {
       const argv = ['--reference', retained(args.reference, 'reference', config),
-        '--candidate', retained(args.candidate, 'candidate', config),
-        '--out', candidate(args.out, 'out', config)]
+        '--candidate', retained(args.candidate, 'candidate', config)]
+      if (args.reviewed) {
+        if (args.out !== undefined) throw new ToolError('Reviewed comparisons return JSON only.')
+        if (args.control) throw new ToolError('Run the negative control through the candidate comparator.')
+      } else {
+        argv.push('--out', candidate(args.out, 'out', config))
+      }
       for (const [key, flag] of [['reference_invocation', '--reference-invocation'],
         ['candidate_invocation', '--candidate-invocation']]) {
         if (args[key] !== undefined) {
@@ -360,6 +371,7 @@ export const DEFINITIONS = [
       + 'Reports operational {ok, problems, settled} and scientific status; operational failure terminates the goal.',
     parameters: {
       request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is metal-live).' },
+      explore: { type: 'string', description: 'Concrete exploratory question for experimental Metal execution.' },
       mode: { type: 'string', enum: ['metal-live'], description: 'Run exclusive-Metal continuation directly without tools.capture prepare.' },
       prepared_association: { type: 'string', description: 'Admitted prepared association (evidence:<path> or candidate-relative) for direct metal-live.' },
     },
@@ -369,6 +381,8 @@ export const DEFINITIONS = [
     argv: (args, config) => {
       if (!config.live?.capture) throw new ToolError('the operator-bound rendering capture configuration is absent', true)
       const operator = { ...config.live.capture }
+      if (config.session.science)
+        operator.scientificMetal = config.scientificMetal
       if (config.live.candidateGl) operator.candidateGl = config.live.candidateGl
       if (args.mode === 'metal-live') {
         if (args.request !== undefined) throw new ToolError('request cannot be combined with direct mode metal-live')
@@ -392,6 +406,7 @@ export const DEFINITIONS = [
       function: { type: 'string', required: true },
       rva: { type: 'string', required: true },
       mode: { type: 'string', enum: ['gl', 'gl-live', 'metal-live'], required: true },
+      explore: { type: 'string', description: 'Concrete exploratory question for experimental Metal execution.' },
       replacement: { type: 'string' },
       registers: { type: 'array', items: { type: 'string' } },
       memory: { type: 'array', items: { type: 'string' } },
@@ -400,6 +415,7 @@ export const DEFINITIONS = [
         description: 'Admitted prepared association: evidence:<path>, candidate-relative or authorized absolute path.' },
       invocation: { type: 'integer', description: 'JSON integer 1–1000000, default 1.' },
       count: { type: 'integer', description: 'JSON integer 1–64, default 1.' },
+      caller_rva: { type: 'string', description: 'Optional 0x-prefixed caller return RVA filter; invocation/count apply to matching hits.' },
     },
     module: 'tools.trace',
     root: config => config.roots.integration,
@@ -443,6 +459,11 @@ export const DEFINITIONS = [
       }
       for (const [flag, key] of [['--observe-register', 'registers'], ['--observe-memory', 'memory']])
         for (const item of args[key] === undefined ? [] : strings(args[key], key)) argv.push(flag, item)
+      if (args.caller_rva !== undefined) {
+        if (typeof args.caller_rva !== 'string' || !/^0[xX][0-9a-fA-F]{1,12}$/.test(args.caller_rva))
+          throw new ToolError('caller_rva must be a 0x-prefixed hexadecimal RVA')
+        argv.push('--caller-rva', args.caller_rva)
+      }
       if (args.prepared_association !== undefined) argv.push('--prepared-association',
         required(args.prepared_association, 'prepared_association'))
       return optional(optional(argv, '--invocation', args.invocation), '--count', args.count)
@@ -536,8 +557,25 @@ function parameterSchema(spec) {
     additionalProperties: false }
 }
 
-export const activeDefinitions = config => config?.emulateAvailable === false
-  ? DEFINITIONS.filter(definition => definition.name !== 'eu4_emulate') : DEFINITIONS
+const progressTool = {
+  name: 'eu4_progress',
+  description: 'Open, expand or settle the active scientific investigation. Advance to Metal after O/G. Pass changed and reason to reopen affected evidence.',
+  parameters: {
+    action: { type: 'string', enum: ['open', 'depend', 'advance', 'settle'], required: true },
+    id: { type: 'string' }, question: { type: 'string' }, reason: { type: 'string' },
+    scope: { type: 'object', properties: {
+      entry: { type: 'string' }, caller: { type: 'string' },
+      invocations: { type: 'object', properties: Object.fromEntries(
+        ['gl', 'gl-live', 'metal-live'].map(role => [role, { type: 'integer' }])) },
+    } },
+    effects: { type: 'array', items: { type: 'string' }, maxItems: 32 },
+    changed: { type: 'string', enum: ['gl', 'metal', 'contract'] }, dossier: { type: 'string' },
+  },
+}
+
+export const activeDefinitions = config => [...DEFINITIONS.filter(definition =>
+  config?.emulateAvailable !== false || definition.name !== 'eu4_emulate'),
+  ...(config?.integrationCommit ? [progressTool] : [])]
 
 export function mountTools(ctx, config) {
   const active = activeDefinitions(config)
@@ -613,6 +651,32 @@ async function invoke(ctx, config, definition, args, exec) {
       request: args, failure, settlement, acquisition: details.acquisition ?? null,
       report: details.report ?? null }) === true) terminated = true
   }
+  const science = session.science
+  const current = science?.current()
+  const exploration = args.explore?.trim()
+  const comparison = definition.name === 'eu4_live_compare' && !definition.proof
+  const normalMetal = science && !exploration && (args.mode === 'metal-live' || definition.name === 'eu4_capture')
+  if (definition === progressTool || normalMetal) {
+    const records = science.records().filter(record => record.disposition === 'exact' && !record.stale)
+    const libraries = { 'gl-live': config.live?.candidateGl?.path, 'metal-live': config.live?.capture?.candidate?.path }
+    const plan = { records, libraries, workspace: config.roots.candidate,
+      revision: config.integrationCommit, reviewedContract: config.reviewedContract }
+    const proofWorker = { name: 'eu4_live_compare', proof: true, privileged: true, module: 'validation.function_compare',
+      root: () => config.roots.integration, argv: () => ['--progress', JSON.stringify(plan)] }
+    const applicable = new Set(records.length ? (await invoke(ctx, config, proofWorker, {}, exec)).applicable : [])
+    const proof = record => applicable.has(record.id)
+    signal.throwIfAborted()
+    if (definition === progressTool) return science.progress(args, proof)
+    const allowed = science.progress({ action: 'admit' }, proof)
+    if (!allowed.ok && args.mode === 'metal-live')
+      throw new ToolError(allowed.missing?.join('; ') || 'Advance current O/G evidence or supply an exploratory question.')
+    config = { ...config, scientificMetal: allowed.ok }
+  }
+  if (exploration) config = { ...config, scientificMetal: true }
+  if (comparison && args.reviewed) {
+    if (!config.integrationCommit) throw new ToolError('No reviewed comparison revision is bound.')
+    definition = { ...definition, privileged: true, root: config => config.roots.integration }
+  }
   let argv
   try {
     argv = await definition.argv(args, config)
@@ -685,5 +749,31 @@ async function invoke(ctx, config, definition, args, exec) {
     throw new ToolError(classification.message)
   if (result.outcome?.signal)
     throw new Error(`${definition.name} was interrupted by ${result.outcome.signal}`)
+  if (comparison && args.reviewed && (result.value.source?.head !== config.integrationCommit ||
+      config.reviewedContract && result.value.identity &&
+      result.value.identity.contract_sha256 !== config.reviewedContract)) {
+    fail('reviewed comparator revision changed during the session')
+    throw new ToolError('reviewed comparator revision changed during the session', true)
+  }
+  if (comparison && current && current.id === science.current()?.id && current.stage === science.current().stage) {
+    let evidence = args.control && !args.reviewed
+      ? { ...result.value, artifact: join(candidate(args.out, 'control', config), 'live-differential.json') } : result.value
+    if (!args.reviewed && !args.control) {
+      const reviewed = await invoke(ctx, config, definition, { ...args, out: undefined, reviewed: true }, exec)
+      const { identity } = reviewed
+      if (!identity || !['exact', 'unsupported'].includes(reviewed.disposition) ||
+          Object.keys(reviewed.input_differences ?? {}).length)
+        return { ...result.value, reviewed, progression: 'Held by the reviewed comparison' }
+      evidence = { ...result.value, identity: { ...identity,
+        comparator_source: result.value.identity?.comparator_source, contract_sha256: result.value.identity?.contract_sha256 } }
+      const id = science.observe(current.id, args, evidence, false)
+      return { ...result.value, reviewed: { disposition: reviewed.disposition, effects: reviewed.effects }, id }
+    }
+    signal.throwIfAborted()
+    return { ...result.value, id: science.observe(current.id, args, evidence, Boolean(args.reviewed)) }
+  }
+  if (science && definition.live && result.value.mode === 'metal-live')
+    return { ...result.value, investigation: current?.id ?? null,
+      ...(exploration ? { experimental_question: exploration } : {}) }
   return result.value
 }

@@ -28,7 +28,12 @@
 #define GL_TEXTURE_CUBE_MAP 0x8513u
 #define GL_SRGB8_ALPHA8 0x8C43u
 #define GL_RGBA16F 0x881Au
+#define GL_COMPRESSED_RGBA_S3TC_DXT1_EXT 0x83F1u
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT 0x8C4Du
+#define GL_COMPRESSED_RGBA_S3TC_DXT3_EXT 0x83F2u
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT 0x8C4Eu
 #define GL_COMPRESSED_RGBA_S3TC_DXT5_EXT 0x83F3u
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT 0x8C4Fu
 
 /* One diagnostic formatter: the format strings are NSStrings and may use %@. */
 static Eu4Status report(Eu4Status status, char *reason, size_t size,
@@ -1315,7 +1320,12 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, bool cube,
                             @"texture level layout disagrees with its format");
             }
             break;
+        case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
         case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
             if (!level->compressed || !known_layout(level->layout)) {
                 return fail(reason, size,
                             @"texture level has no usable compressed representation");
@@ -1770,21 +1780,19 @@ Eu4Status eu4_workload_admit_texture(const Eu4Texture *texture, char *reason,
         return fail(reason, reason_size,
                     @"the texture declares levels without descriptors");
     }
-    if (texture->target != GL_TEXTURE_2D || texture->level_count != 1 ||
-        texture->base_level != 0 || texture->max_level != 0) {
+    const bool cube = texture->target == GL_TEXTURE_CUBE_MAP;
+    if ((texture->target != GL_TEXTURE_2D && !cube) ||
+        texture->level_count != 1 || texture->base_level != 0 ||
+        texture->max_level != 0) {
         return unsupported(reason, reason_size,
-                           @"incremental textures require single-level 2-D storage");
+                           @"incremental textures require single-level 2-D or cube storage");
     }
     const Eu4TextureLevel *level = eu4_gfx_texture_level(texture, 0);
     if (level == NULL) {
         return fail(reason, reason_size, @"the texture declares no level zero");
     }
-    if (level->compressed) {
-        return unsupported(reason, reason_size,
-                           @"incremental textures must be uncompressed");
-    }
     uint64_t payload = 0;
-    return level_payload(level, false, true, &payload, reason, reason_size);
+    return level_payload(level, cube, true, &payload, reason, reason_size);
 }
 
 Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,

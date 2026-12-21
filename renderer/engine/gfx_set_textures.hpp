@@ -48,6 +48,10 @@ struct GfxTextureBindEffect final {
     bool lod_range = false;
     std::int32_t max_level = 0;
     bool anisotropy = false;
+    /* Texture header mip count (+0x40) used to select the applied min filter:
+       the engine chooses the mip-combined header field when the texture has
+       more than one level. */
+    std::uint32_t texture_mip_levels = 0;
 };
 
 struct GfxTextureEffects final {

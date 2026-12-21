@@ -82,3 +82,45 @@ depth `1.0` and stencil `0`, but this body does not establish that no earlier
 operation changed them. The supported `1.0 / 0` domain requires prior
 initialization or effective-state evidence; the stencil write mask likewise
 does not establish the attachment's actual bit width.
+
+## Reached offscreen-clear boundary and completion (2026-12-20)
+
+- **Initial boundary:** Clean exclusive-M capture
+  `evidence:dsh-metal-uewq_2cc/metal-live` (artifact `a767b022...`, presented
+  image preserved, 64 events) reached `_GfxClear` (`0x15ea552`, caller
+  `CBitmapFont::RenderToTexture` return RVA `0x146e986`) after 4,680 ops.
+  Immediately before it, M logged `render_target_created`
+  (`w=629 h=286 fmt=11 depth=0 texture=434 target=4`) and
+  `render_target_bound` (`w=629 h=286 target=5 target_index=4`); the clear
+  wrapper stopped at boundary with "clear targets an unregistered render
+  target".
+- **Offscreen clear capability completed:** The offscreen clear path now
+  resolves the registered nondefault target (629×286, depth=0) with the
+  canonical backend target index and translates the supplied colour/extent
+  without constructing a default-target checkpoint or an attachment-less
+  depth pass. `gfx_clear_translate` rejects zero masks (`flags == 0`) and
+  negative scissor origins (`x < 0 || y < 0`), and `compare_clear` refuses
+  non-null colour pointers whose `color` region was not captured
+  (`incomplete`). Default-target `ShowBasicLoadText` (`target=0`, 1728×1117,
+  `color=NULL`) traces O `dsh-trace-a5s06crk` inv 2 ↔ G `dsh-trace-360uja0p`
+  inv 2 ↔ M `dsh-trace-bw5935mz` inv 2 are `exact` (`.build/r12-clear-2-og`,
+  `.build/r12-clear-2-om`, `.build/r12-clear-2-gm`). M capture
+  `dsh-metal-fitmll_y/metal-live` (artifact `dacb8e3f...`) advanced from
+  4,680 to 4,681 ops past the offscreen `_GfxClear` (`caller 0x146e986`) and
+  stopped at `_GfxSetRasterizerState`.
+- **Round-13 trace status:** M trace `dsh-trace-qakng0ng` (artifact
+  `7021fa76...`, inv 71, caller `CBitmapFont::RenderToTexture` return RVA
+  `0x146e986`, selectors master `rdi:0:304:indirect`, color `rdx:0:16`) captured
+  the offscreen 629×286 clear with entry `rsi=1`, color bytes all zero and
+  master preserved. O/G caller-filtered attempts
+  (`dsh-trace-rb8lcvrn`, `dsh-trace-4m3xhbuh`, `dsh-trace-0wujwe_k`,
+  `dsh-trace-dl39xxov`) stopped incomplete after 35/28 hits because the 120 s
+  trace session cap expires before global hit 71; no O/G trace at this caller
+  exists yet, so O/M and G/M exactness for the offscreen clear must not be
+  claimed.
+- **Limits:** M checkpoint readback remains default-target-only; the
+  default-target O/G/M clear path remains the established `(0,0,0,1)`
+  full-window contract. The offscreen 629×286 `caller 0x146e986` clear has M
+  capture and M trace reach plus `live_host` control coverage only. Offscreen
+  scissored/partial clears, non-null colour mask variants and target
+  destruction beyond the reached `depth=0` path were not separately observed.

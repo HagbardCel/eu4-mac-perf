@@ -186,6 +186,12 @@ Eu4Status metal_incremental_create_target(
 Eu4Status metal_incremental_destroy_target(Eu4MetalResources *resources,
                                            uint32_t target_index, char *reason,
                                            size_t reason_size);
+/* Copy the source target's colour storage into a live texture's level zero
+ * origin on the existing command buffer, preserving encoder order. */
+Eu4Status metal_incremental_resolve_texture(
+    Eu4MetalResources *resources, uint32_t target_index, uint32_t texture_index,
+    uint32_t width, uint32_t height, id<MTLCommandBuffer> command, char *reason,
+    size_t reason_size);
 
 /* Commands must retain encoded resource references. The caller owns submission,
  * completion and synchronization before external consumption of the contents. */

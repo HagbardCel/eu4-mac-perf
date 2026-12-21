@@ -17,10 +17,11 @@ export function apply(ctx, config) {
   }
   const emulateAvailable = config?.emulateAvailable !== false
   const session = createSession(ctx, native,
-    activeDefinitions({ emulateAvailable }).map(definition => definition.name))
+    activeDefinitions({ emulateAvailable, integrationCommit: native.integrationCommit }).map(definition => definition.name))
   mountTools(ctx, { python, validatorCommit, evidenceRoot, researchCorpus, qualifierEnvironment, session,
     diagnostics, acquisition: new RegExp(`^${acquisitionPattern}$`), emulateAvailable,
     roots: { candidate: native.workspace, integration: infra, validator },
-    live: config?.live ?? null })
+    live: config?.live ?? null, integrationCommit: native.integrationCommit,
+    reviewedContract: native.reviewedContract })
   return session
 }

@@ -32,3 +32,18 @@ Indirect call instructions in the body: 4. An indirect site is not a resolved ca
 - `static-verified`: 68 instructions, static `success`, decompile `success`, in `gfx-batch-00044.zip`. First call in the body is `indirect` at instruction `0x00000000015ebdc3`. Non-logging calls, in first-seen order: `indirect`.
 - `inferred`: Binds the buffer name and either replaces the whole store or calls glBufferSubData. A null name is skipped. It also disables vertex attribs on the current shader when that shader exists.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
+
+## O/G/M capability completion (2026-12-20)
+
+- **G/M:** The guard at `0x15ebd81` was replaced by
+  `eu4_gl_live_update_vertex_buffer` (G) and exported
+  `eu4_metal_live_update_vertex_buffer` (M). The CPU-side buffer name/header
+  behavior and the current-shader attribute-disable side effect are retained;
+  the upload is issued directly to GL or submitted to the Metal adapter.
+  `compare_update_vertex_buffer` in `validation/function_compare.py` checks
+  the buffer header/data store, shader pointer clear/attribute handling,
+  caller-visible return and preserved bytes.
+- **Evidence:** O `dsh-trace-m4x4wsl4`, G `dsh-trace-mqwojud_`, M
+  `dsh-trace-ohl8zqri` (caller `0x14bfa60` sequence). Comparisons
+  `.build/r9-update-vb-og`, `.build/r9-update-vb-om`, and
+  `.build/r9-update-vb-gm` are all `exact`.

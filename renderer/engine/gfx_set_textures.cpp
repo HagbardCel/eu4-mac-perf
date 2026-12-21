@@ -44,6 +44,8 @@ Eu4Status apply_binding(std::uint32_t unit, void *texture, const void *sampler,
     binding.cube = load_at<std::uint8_t>(texture, kGfxTextureCubeFlagOffset) != 0;
     binding.sampler = sampler;
     binding.anisotropy = anisotropy;
+    binding.texture_mip_levels =
+        load_at<std::uint32_t>(texture, kGfxTextureMipCountOffset);
     if (sampler != nullptr) {
         const std::uint32_t texture_signature =
             load_at<std::uint32_t>(texture, kGfxTextureCacheSignatureOffset);

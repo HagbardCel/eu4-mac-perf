@@ -1464,6 +1464,44 @@ static int run_incremental_scenario(NSString *input, NSString *output,
             }
         }
         adapter->release(mip_context);
+        /* Linear minification applies anisotropy independently of the
+           magnification filter in both GL and Metal; nearest minification
+           clamps it to 1, and out-of-domain values are refused. */
+        Eu4Operation aniso_draw =
+            make_draw(0, replacement_buffer, replacement_texture, false, 0);
+        if (aniso_draw.value.draw.texture_binding_count < 1) {
+            fail("anisotropy control has no texture binding");
+        } else {
+            Eu4TextureBinding linear_binding =
+                aniso_draw.value.draw.texture_bindings[0];
+            linear_binding.sampler.min_filter = 0x2601u;
+            linear_binding.sampler.mag_filter = 0x2600u;
+            linear_binding.sampler.anisotropy = 4.0f;
+            linear_binding.sampler.gl_sampler_captured = true;
+            aniso_draw.value.draw.texture_bindings = &linear_binding;
+            if (adapter->execute(incremental, &aniso_draw, reason,
+                                 sizeof(reason)) != EU4_OK) {
+                fail("linear-minification anisotropic sampling with nearest magnification failed");
+            } else {
+                observe(0, known_full_blue, "anisotropic nearest magnifier");
+            }
+            Eu4TextureBinding nearest_binding = linear_binding;
+            nearest_binding.sampler.min_filter = 0x2600u;
+            aniso_draw.value.draw.texture_bindings = &nearest_binding;
+            if (adapter->execute(incremental, &aniso_draw, reason,
+                                 sizeof(reason)) != EU4_OK) {
+                fail("nearest-minification anisotropy clamp failed");
+            } else {
+                observe(0, known_full_blue, "nearest-minification anisotropy clamp");
+            }
+            Eu4TextureBinding excess_binding = linear_binding;
+            excess_binding.sampler.anisotropy = 32.0f;
+            aniso_draw.value.draw.texture_bindings = &excess_binding;
+            if (adapter->execute(incremental, &aniso_draw, reason,
+                                 sizeof(reason)) != EU4_UNSUPPORTED) {
+                fail("out-of-domain anisotropy was admitted");
+            }
+        }
     }
     /* 11. Target-backed feedback is refused by the common admission. */
     Eu4Texture target_storage = {.target = 0x0DE1u, .level_count = 0};
@@ -1855,8 +1893,10 @@ static int run_engine_draw_unit(NSString *output) {
     check(f.master.cb.dirty == 0 &&
           reinterpret_cast<const uint8_t *>(&f.master)[kGfxDrawVertexDirtyOffset] == 0 &&
           f.retained.initialized && f.retained.shader == f.shader &&
-          f.retained.program_index == 0u && f.retained.byte_count == 144u &&
-          memcmp(f.retained.bytes.data(), f.payload_a, 144u) == 0,
+          f.retained.program_index == 0u && f.retained.slot_count == 1 &&
+          f.retained.slots[0].present && f.retained.slots[0].slot == 1 &&
+          f.retained.slots[0].byte_count == 144u &&
+          memcmp(f.retained.slots[0].bytes.data(), f.payload_a, 144u) == 0,
           "commit populates retained and clears dirty flags");
     bad_in = f.inputs;
     bad_in.uniform.cb_header = nullptr; bad_in.uniform.cb_header_size = 0;
@@ -1899,9 +1939,157 @@ static int run_engine_draw_unit(NSString *output) {
     gfx_draw_commit_state(reinterpret_cast<void *const *>(&slot0_slot), &slot0_after,
                           &f.prepared);
     check(slot0_m.cb.dirty == 0u && slot0_after.initialized &&
-              slot0_after.shader == shader0 && slot0_after.byte_count == 144u &&
-              memcmp(slot0_after.bytes.data(), f.payload_a, 144u) == 0,
+              slot0_after.shader == shader0 && slot0_after.slot_count == 1 &&
+              slot0_after.slots[0].present && slot0_after.slots[0].slot == 0 &&
+              slot0_after.slots[0].byte_count == 144u &&
+              memcmp(slot0_after.slots[0].bytes.data(), f.payload_a, 144u) == 0,
           "slot-0 commit clears the dirty byte and retains the uniform bytes");
+
+    /* Multi-slot uniforms, multi-stream vertices and multi-sampler bindings. */
+    {
+        Eu4EngineFixture::Master multi = f.master;
+        uint8_t shader_m[kGfxDrawShaderMinSize];
+        memcpy(shader_m, f.shader, sizeof(shader_m));
+        const int32_t locs_m[6] = {2, 7, -1, -1, -1, -1};
+        memcpy(shader_m + kGfxDrawShaderSlotLocationsOffset, locs_m, sizeof(locs_m));
+        const void *shader_m_ptr = shader_m;
+        memcpy(reinterpret_cast<uint8_t *>(&multi) + kGfxDrawShaderOffset,
+               &shader_m_ptr, sizeof(shader_m_ptr));
+        uint8_t payload0[368], payload1[128];
+        for (size_t i = 0; i < sizeof(payload0); i++) payload0[i] = static_cast<uint8_t>(i ^ 0x3cu);
+        for (size_t i = 0; i < sizeof(payload1); i++) payload1[i] = static_cast<uint8_t>(i ^ 0xa5u);
+        Eu4EngineFixture::CbHeader hdr0 = {92u, 0u, payload0};
+        Eu4EngineFixture::CbHeader hdr1 = {32u, 0u, payload1};
+        multi.cb.slots[0].word_count = 23u;
+        multi.cb.slots[0].buffer = &hdr0;
+        multi.cb.slots[1].word_count = 8u;
+        multi.cb.slots[1].buffer = &hdr1;
+        multi.cb.dirty = 1u;
+        uint8_t vb1[148] = {};
+        const void *vb1_ptr = vb1;
+        memcpy(reinterpret_cast<uint8_t *>(&multi) + kGfxDrawVertexBuffer0Offset + 8u,
+               &vb1_ptr, sizeof(vb1_ptr));
+        const uint32_t off1 = 0x20u, stride1 = 64u;
+        memcpy(reinterpret_cast<uint8_t *>(&multi) + kGfxDrawVertexOffset0Offset + 4u,
+               &off1, 4);
+        memcpy(reinterpret_cast<uint8_t *>(&multi) + kGfxDrawVertexStride0Offset + 4u,
+               &stride1, 4);
+        GfxVertexLayout two_m[2] = {f.layout, f.layout};
+        two_m[1].slot = 1;
+        two_m[1].location = 1;
+        two_m[1].components = 4;
+        two_m[1].gl_type = 0x1406u;
+        two_m[1].element_offset = 8;
+        std::snprintf(two_m[1].name, sizeof two_m[1].name, "%s", "in_COLOR");
+        GfxVertexStreamBinding streams_m[kGfxDrawMaxVertexSlots] = {};
+        streams_m[0] = {.buffer = f.vb, .buffer_index = f.inputs.vertex_buffer_index};
+        streams_m[1] = {.buffer = vb1, .buffer_index = f.inputs.vertex_buffer_index + 1u};
+        GfxUniformBinding bindings_m[2] = {};
+        bindings_m[0] = {.location = 2, .vec4_count = 23,
+                         .cb_header = &hdr0, .cb_header_size = sizeof(hdr0),
+                         .cb_payload = payload0, .cb_payload_size = sizeof(payload0),
+                         .slot = 0};
+        bindings_m[1] = {.location = 7, .vec4_count = 8,
+                         .cb_header = &hdr1, .cb_header_size = sizeof(hdr1),
+                         .cb_payload = payload1, .cb_payload_size = sizeof(payload1),
+                         .slot = 1};
+        Eu4SamplerBinding samplers_m[2] = {};
+        Eu4TextureBinding textures_m[2] = {};
+        for (uint32_t i = 0; i < 2; i++) {
+            std::snprintf(samplers_m[i].name, sizeof samplers_m[i].name, "S%u", i);
+            samplers_m[i].unit = i;
+            textures_m[i].unit = i;
+            textures_m[i].texture_index = 3u + i;
+        }
+        GfxDrawInputs multi_in = f.inputs;
+        multi_in.master = &multi;
+        multi_in.shader = shader_m;
+        multi_in.vertex_streams = streams_m;
+        multi_in.layouts = two_m;
+        multi_in.layout_count = 2;
+        multi_in.uniform_bindings = bindings_m;
+        multi_in.uniform_binding_count = 2;
+        multi_in.samplers = samplers_m;
+        multi_in.sampler_count = 2;
+        multi_in.texture_bindings = textures_m;
+        multi_in.texture_binding_count = 2;
+        GfxRetainedUniforms multi_ret = {};
+        const void *multi_mh = &multi;
+        void *multi_master_ptr = &multi;
+        const Eu4DrawOperation &md = f.prepared.operation.value.draw;
+        check(prep(&multi_mh, 0, 0, &multi_in, &multi_ret) == EU4_OK &&
+                  f.prepared.has_operation && md.uniform_count == 2 &&
+                  strcmp(md.uniforms[0].name, "UNIFORM0[0]") == 0 &&
+                  strcmp(md.uniforms[1].name, "UNIFORM1[0]") == 0 &&
+                  md.uniforms[0].data.size == sizeof(payload0) &&
+                  md.uniforms[1].data.size == sizeof(payload1) &&
+                  md.uniforms[0].data.data == guarded.scratch.uniform_bytes.data() &&
+                  md.uniforms[1].data.data ==
+                      guarded.scratch.uniform_bytes.data() + sizeof(payload0) &&
+                  guarded.scratch.uniform_used_bytes == sizeof(payload0) + sizeof(payload1) &&
+                  memcmp(md.uniforms[0].data.data, payload0, sizeof(payload0)) == 0 &&
+                  memcmp(md.uniforms[1].data.data, payload1, sizeof(payload1)) == 0 &&
+                  md.attribute_count == 2 && md.attributes[0].buffer_index ==
+                      f.inputs.vertex_buffer_index &&
+                  md.attributes[1].buffer_index == f.inputs.vertex_buffer_index + 1u &&
+                  md.attributes[1].stride == 64 && md.attributes[1].offset == 40 &&
+                  md.sampler_count == 2 && md.samplers == guarded.scratch.samplers.data() &&
+                  md.texture_binding_count == 2 &&
+                  md.texture_bindings == guarded.scratch.texture_bindings.data() &&
+                  md.texture_bindings[1].unit == 1u &&
+                  md.texture_bindings[1].texture_index == 4u,
+              "multi-slot uniforms, streams and samplers prepare");
+        gfx_draw_commit_state(&multi_master_ptr, &multi_ret, &f.prepared);
+        check(multi.cb.dirty == 0u && multi_ret.initialized &&
+                  multi_ret.shader == shader_m && multi_ret.program_index == 0u &&
+                  multi_ret.slot_count == 2 && multi_ret.slots[0].slot == 0 &&
+                  multi_ret.slots[0].byte_count == sizeof(payload0) &&
+                  multi_ret.slots[1].slot == 1 &&
+                  multi_ret.slots[1].byte_count == sizeof(payload1) &&
+                  memcmp(multi_ret.slots[0].bytes.data(), payload0, sizeof(payload0)) == 0 &&
+                  memcmp(multi_ret.slots[1].bytes.data(), payload1, sizeof(payload1)) == 0,
+              "multi-slot commit retains both active slots");
+        multi.cb.dirty = 0u;
+        check(prep(&multi_mh, 0, 0, &multi_in, &multi_ret) == EU4_OK &&
+                  f.prepared.has_operation &&
+                  memcmp(guarded.scratch.uniform_bytes.data(), payload0, sizeof(payload0)) == 0 &&
+                  memcmp(guarded.scratch.uniform_bytes.data() + sizeof(payload0),
+                         payload1, sizeof(payload1)) == 0,
+              "multi-slot clean draw reuses both retained slots");
+        multi.cb.dirty = 1u;
+        GfxUniformBinding only_slot1[1] = {bindings_m[1]};
+        GfxDrawInputs bad_in = multi_in;
+        bad_in.uniform_bindings = only_slot1;
+        bad_in.uniform_binding_count = 1;
+        check_refusal(EU4_UNSUPPORTED, &multi, &multi_mh, 0, 0, &bad_in, &multi_ret,
+                      "missing active uniform binding");
+        GfxVertexStreamBinding streams_only0[kGfxDrawMaxVertexSlots] = {};
+        streams_only0[0] = streams_m[0];
+        bad_in = multi_in;
+        bad_in.vertex_streams = streams_only0;
+        check_refusal(EU4_UNSUPPORTED, &multi, &multi_mh, 0, 0, &bad_in, &multi_ret,
+                      "missing second vertex stream");
+        Eu4SamplerBinding dup_samplers[2] = {samplers_m[0], samplers_m[1]};
+        dup_samplers[1].unit = 0;
+        bad_in = multi_in;
+        bad_in.samplers = dup_samplers;
+        check_refusal(EU4_INVALID_INPUT, &multi, &multi_mh, 0, 0, &bad_in, &multi_ret,
+                      "duplicate sampler unit");
+        Eu4SamplerBinding many_samplers[kGfxDrawMaxSamplers + 1] = {};
+        Eu4TextureBinding many_textures[kGfxDrawMaxSamplers + 1] = {};
+        for (size_t i = 0; i <= kGfxDrawMaxSamplers; i++) {
+            std::snprintf(many_samplers[i].name, sizeof many_samplers[i].name, "S%zu", i);
+            many_samplers[i].unit = static_cast<uint32_t>(i);
+            many_textures[i].unit = static_cast<uint32_t>(i);
+        }
+        bad_in = multi_in;
+        bad_in.samplers = many_samplers;
+        bad_in.texture_bindings = many_textures;
+        bad_in.sampler_count = kGfxDrawMaxSamplers + 1;
+        bad_in.texture_binding_count = kGfxDrawMaxSamplers + 1;
+        check_refusal(EU4_UNSUPPORTED, &multi, &multi_mh, 0, 0, &bad_in, &multi_ret,
+                      "sampler capacity refusal", "capacity");
+    }
 
     const GfxRetainedUniforms saved_retained = f.retained;
     for (uint8_t dirty : {uint8_t{0}, uint8_t{1}}) {
@@ -1913,7 +2101,7 @@ static int run_engine_draw_unit(NSString *output) {
         bad_ret.program_index = 1u;
         check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &f.inputs, &bad_ret, "retained program mismatch");
         bad_ret = saved_retained;
-        bad_ret.byte_count = 64u;
+        bad_ret.slots[0].byte_count = 64u;
         check_refusal(EU4_UNSUPPORTED, &f.master, &mh, 0, 0, &f.inputs, &bad_ret, "retained byte_count mismatch");
     }
 

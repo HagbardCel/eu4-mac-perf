@@ -2,6 +2,141 @@
 
 Historical phase logs, corrective passes, and archived acceptance records. See [status.md](status.md#migration-orientation) for the current migration orientation.
 
+## Window 4 integration, C1–C5 fixes, and Option 2 tooling (V1, T1, T3) (2026-12-21)
+
+Integrated autonomous DSH Window 4 on `eu4-mac-perf-link8-next/workspace`
+(`7e828c1..d524f42`, `session-2eb94286-87f1-4b5a-aea3-de1697a40e71`, launch
+`720e0a3ea4f443668e85536ebebecbff`, 3 rounds, clean settlement, 0 operational
+failures, 28/28 live acquisitions `restored: true`) onto `redevelopment`,
+together with candidate fixes C1–C5 and operator-approved Option 2 packages
+V1, T1, and T3 (permanent harness ceiling raised `58,460 → 58,600 LOC`).
+
+- **Migration progress integrated (`7e828c1..d524f42` + C1–C5 fixes):**
+  Exclusive Metal expanded from 36 → 39 replacements (22 guards remaining; 24 GL
+  live sites; 25 `LIVE_CONTRACTS`), completing O/G/M `exact` for
+  `_GfxSetIndexBuffer` (`px27plss`/`1wm9sgac` ↔ `4dfiqzs2`),
+  `_GfxCreateRenderTargetTexture` `fmt=9` inv 37 (`lva3t90e`/`265sn2yk` ↔
+  `l8k80fcd`), `_GfxDrawIndexed` terrain inv 1 (`col1q1fw` ↔ `ny62_lca` ↔
+  `bp0ffhmv`), and O/G `exact` for `_GfxResolve` (`158mdvww` ↔ `9ws9kz71`; M
+  trace `eggiy7cn` timed out). Added dynamic `flip_v_mask` oriented shader
+  variants with `sampler2D` parameter propagation, empirically verified
+  linear-minification anisotropy, and `_GfxResolve` Metal blit support.
+  Exclusive Metal capture `dsh-metal-b1h6cvg2/metal-live` reached **897,948
+  operations** (~35 FPS, 28.6 ms/frame) into the main menu until the 120 s
+  deadline (0 GL traps, 0 prohibited GL, 0 invariant failures), with two open
+  caveats: `gfx_init_metal.cpp` leaves `caps[7..10]=0` (causing EU4 to write
+  `draw_trees=no` and skip `_GfxDrawIndexedInstanced`), and
+  `checkpoint-present.bgra` captures only Frame 0 (`c668b054...`).
+- **Candidate fixes applied before integration (C1–C5, `ΔH = 0`):**
+  - **C1:** Moved `GfxRetainedUniforms` onto `ShaderRecord` so flip-V program
+    variants of the same GL shader share latest uploaded uniforms instead of
+    reading stale or missing per-variant snapshots, with foreign-index refusal
+    and `live_host.mm` controls.
+  - **C2:** Hardened `metal_incremental_resolve_texture` (`backend.mm`) to
+    validate live target-backed destination (`owner >= 0`), single-sample
+    storage, full-height extent (`height == source.height == destination.height`),
+    and command-buffer binding (`check_command_buffer` + `bind_command_buffer`)
+    **before** encoding `MTLBlitCommandEncoder` (fixing a real bug where
+    resolving on a fresh command buffer failed `metal_incremental_complete`).
+  - **C3:** Rejected `OrientationScope::Cube` inside `sampler_positions`
+    overload matching and tracked generated `bool_names` uniqueness in
+    `renderer/metal/shader_translate.mm`, with cube-overload refusal control.
+  - **C4:** Added `ResolveContractTests` to `tests/test_trace.py`, tightened
+    `compare_resolve` to require non-null `rdi` handles, and added positive +
+    6 negative `_GfxResolve` controls to `validation/live_host.mm`.
+  - **C5:** Corrected misplaced/stale entries in `docs/knowledge/renderer/live-seams.md`.
+- **Operator-approved Option 2 packages (V1, T1, T3):**
+  - **V1:** Restored coherent `(kGfxDrawMaxUniformVec4s + 1)` E1-S01
+    over-capacity payload in `validation/host.mm` and updated
+    `TYPED_FIXTURE_SOURCES["validation/host.mm"]` in `validation/qualify.py`
+    to `30893ca4c56db74ee74028952a48954ba045abd82aafef133e9096cab5b3be1c`.
+  - **T1:** Added direct `E8 rel32` callsite-gated `caller_rva` breakpoints in
+    `tools/trace/function_trace.py` (with non-`E8` fallback and real LLDB
+    original/candidate + unit controls in `tests/test_trace.py`).
+  - **T3:** Compacted consecutive identical steady-state `window_probes` in
+    `tools/original_process.py::_probe_loop` (preserving all 0.25 s placement
+    enforcement, transitions, latest sample, and `window_probe_count`), with
+    compaction and verification controls in `tests/test_capture.py`.
+- **Independent qualification:** Integrated revision
+  `173b0e75745f2aba5cd80c4210949be524f6bb00` passed 14/14 mandatory cases
+  `exact` (`verdict: "pass"`, `independent: true`, `focused: false`) under
+  refreshed clean validator `eu4-validator-173b0e75` (`173b0e75`, receipt
+  `/Users/fabian/eu4-science/qualification/val-173b0e75-clean/qualification.json`,
+  SHA-256 `0c45c5e3d16436d52a98a31d71d5e419dfd7ec2d3c892993ddab16c7606b770d`).
+
+## Windows 1–3 integration and harness hardening (2026-12-20)
+
+Integrated three consecutive 120-minute autonomous DSH windows on
+`eu4-mac-perf-link8-next/workspace` (`cffeedc7..9fdd0823`: sessions
+`session-fa63eb3f`, `session-0188a253`, `session-368687c6`; launch records
+`26f3aa1f`, `62b06a0b`, `1a75927d`) onto `redevelopment`, together with
+post-audit candidate bug fixes, operator-approved Option C1 comparator
+exactness/tightening, and operator-approved Package A+B harness tooling fixes
+(T1–T4).
+
+- **Migration progress integrated (`cffeedc7..9fdd0823` + 4 code fixes):**
+  Exclusive Metal expanded from 28 → 36 replacements (25 guards remaining) and
+  advanced from 2 ops to **13,288 ops** (`dsh-metal-xghd5g4u/metal-live`,
+  0 GL traps, 0 prohibited GL, Frame-0 `checkpoint-present.bgra` exact vs
+  `dsh-capture-jl8vap8q`), covering BC1/BC3/L8/mipmapped textures, vertex/index
+  buffer updates, `_GfxBeginScene`, `_GfxDestroyShader`, `_GfxSetBlendState`,
+  `_GfxCreateRenderTargetTexture` (RGBA8/R32F/RGB8-as-RGBA8 `fmt=9`),
+  `_GfxSetRenderTarget`, offscreen `_GfxClear`, `_GfxSetRasterizerState`,
+  offscreen/Sprite/font `_GfxDraw`, `_GfxClearTexture` (including FBO/RBO
+  teardown), `_GfxUpdateTexture`, and `_GfxSetIndexBuffer` O/G (`px27plss` ↔
+  `1wm9sgac` `exact`). Four candidate bugs were fixed before integration:
+  `eu4_metal_live_update_texture` header readability check extended from `0x28`
+  to `0x38`; `eu4_metal_live_update_index_buffer` now checks adapter
+  registration before the zero-identity no-op so 0-based `ib_index == 0` is
+  never silently dropped; `gfx_clear_translate` now rejects `flags == 0` and
+  negative scissor origins (`x < 0 || y < 0`); and Round-9 `shader_translate.mm`
+  verbose attribute debug scaffolding was removed.
+- **Option C1 comparator exactness & tightening (operator-approved 2026-12-20):**
+  Preserves GL↔GL byte-exactness while declaring explicit `excluded_offsets` on
+  cross-Metal backend-local resource IDs (`compare_initialize_texture`,
+  `compare_create_index_buffer`, `compare_clear_texture`,
+  `compare_set_index_buffer`, `compare_update_texture`,
+  `compare_create_render_target_texture`). Tightened
+  `compare_set_rasterizer_state` to compare all 21 defined
+  `SRasterizerDescription` bytes (`0x10..0x18`, `0x1c..0x29`) while reporting
+  only the five C++ padding offsets (`0x19..0x1b, 0x2a..0x2b`) in
+  `excluded_offsets`, tightened `compare_clear` to refuse non-null colour
+  pointers lacking a captured `color` region (`incomplete`), and tightened
+  `compare_update_texture` to enforce exact GL↔GL texture names. Verified all
+  9 retained W3 trace pairs (`raster`, `clear`, `updtex`, `inittex`) plus
+  `_GfxSetIndexBuffer` (`px27plss` ↔ `1wm9sgac`) compare `exact`.
+- **Package A+B harness tooling fixes (T1–T4, operator-approved 2026-12-20,
+  ceiling raised 58,270 → 58,460 LOC):**
+  - **T1:** Replaced absolute `deadline_monotonic` with relative `inner_budget`
+    between `tools/original_process.py` and `tools/trace/function_trace.py`
+    (fixing cross-runtime `time.monotonic()` epoch skew between Homebrew
+    Python 3.14 and Apple LLDB Python) and exposed `breakpoint_hit_count` and
+    `caller_match_count` in `observation.json` / `scientific`.
+  - **T2:** `_wait_for_stop` now aborts immediately on unhandled Mach
+    exceptions (`eStopReasonException`) and fatal crash signals
+    (`SIGILL`/`SIGABRT`/`SIGFPE`/`SIGBUS`/`SIGSEGV`) instead of spinning on
+    `process.Continue()`.
+  - **T3:** `tools/trace.py` `resolve_dispatch` now accepts 5-byte `E9 rel32`
+    patches without requiring trailing `0x90` NOP padding at byte 5.
+  - **T4:** Added optional `caller_rva` (`0x`-hex text RVA) filtering to
+    `eu4_trace`, `tools/trace.py`, and `tools/trace/function_trace.py`,
+    recording authentic 1-based global hit indices and enforcing caller
+    correspondence at admission.
+- **Independent qualification & separation of reach vs equivalence:** Both raw
+  candidate `9fdd0823` and integrated `redevelopment` revision
+  `e7311fde05c8c4c9916356acd5d357f020045848` passed 14/14 mandatory cases
+  `exact` (`verdict: "pass"`, `independent: true`, `focused: false`) under
+  clean validator `eu4-validator-5e9d24c9`
+  (`5e9d24c9ea16308fc6f9881d6c977d53d88ce24b`, receipt
+  `/Users/fabian/eu4-science/qualification/val-e7311fde-clean-wt/qualification.json`,
+  SHA-256 `b7c315ee665ef584896405e6cb6dd00921906be975e8463fd6d53d49969c101e`).
+  Reach up to 13,288 ops includes capabilities whose specific branch paths
+  (offscreen `_GfxClear` `0x146e986`, non-default CCW `_GfxSetRasterizerState`
+  `0x146ea48`, `fmt=9` `_GfxCreateRenderTargetTexture` inv 37 M, offscreen
+  renders beyond Frame 0) have M reach and host controls but remain open for
+  scoped O/G/M trace or pixel comparisons; clean-HEAD re-capture after
+  settlement remains open for the next window.
+
 ## Persistent candidate continuation
 
 On December 20, 2026 the operator continued the existing isolated

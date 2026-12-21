@@ -51,7 +51,13 @@ static const size_t kBlitAlignment = 4u;
 #define GL_FORMAT_RGBA8 0x8058u
 #define GL_FORMAT_SRGB8_ALPHA8 0x8C43u
 #define GL_FORMAT_RGBA16F 0x881Au
+#define GL_FORMAT_R32F 0x822Eu
+#define GL_FORMAT_BC1 0x83F1u
+#define GL_FORMAT_BC1_SRGB 0x8C4Du
+#define GL_FORMAT_BC2 0x83F2u
+#define GL_FORMAT_BC2_SRGB 0x8C4Eu
 #define GL_FORMAT_BC3 0x83F3u
+#define GL_FORMAT_BC3_SRGB 0x8C4Fu
 
 struct Eu4MetalTextureEntry {
     __strong id<MTLTexture> texture = nil;
@@ -708,16 +714,18 @@ static Eu4Status check_target_supported(const Eu4Target *target, size_t index,
                           "the Metal backend does not implement sRGB targets");
     }
     const bool rgb8 = target->internal_format == 0x8051u;
-    if (!rgb8 && target->internal_format != GL_FORMAT_RGBA8) {
+    const bool r32f = target->internal_format == GL_FORMAT_R32F;
+    if (!rgb8 && target->internal_format != GL_FORMAT_RGBA8 && !r32f) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "target %zu internal format 0x%x is not reconstructed",
                           index, target->internal_format);
     }
     for (int i = 0; i < 4; i++) {
-        const uint32_t expected = rgb8 && i == 3 ? 0u : 8u;
+        const uint32_t expected =
+            r32f ? (i == 0 ? 32u : 0u) : (rgb8 && i == 3 ? 0u : 8u);
         if (target->color_bits[i] != expected) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "the Metal backend reconstructs 8-bit colour targets only");
+                              "the Metal backend reconstructs 8-bit and R32F colour targets only");
         }
     }
     if (target->initialization == EU4_ATTACHMENT_EXISTING) {
@@ -1007,7 +1015,7 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "captured uniform %s is not a floating-point "
                               "scalar or vector array", member->name);
         }
-        if (uniform->elements != elements) {
+        if (uniform->elements < elements) {
             return set_reason(reason, reason_size, mismatch,
                               "captured uniform %s has %u elements, but the "
                               "program requires %u", member->name,
@@ -1518,8 +1526,12 @@ static Eu4Status allocate_target(Eu4MetalResources *resources,
                                  const Eu4Target *definition, size_t i,
                                  Eu4MetalTargetEntry &target, char *reason,
                                  size_t reason_size) {
+    const MTLPixelFormat color_format =
+        definition->internal_format == GL_FORMAT_R32F
+            ? MTLPixelFormatR32Float
+            : MTLPixelFormatBGRA8Unorm;
     MTLTextureDescriptor *descriptor = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+        texture2DDescriptorWithPixelFormat:color_format
                                      width:definition->width
                                     height:definition->height
                                  mipmapped:NO];
@@ -1530,7 +1542,7 @@ static Eu4Status allocate_target(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "target %zu has no shared-storage colour texture", i);
     }
-    target.color_format = MTLPixelFormatBGRA8Unorm;
+    target.color_format = color_format;
     target.color_alpha_absent = definition->internal_format == 0x8051u;
     if (definition->initialization == EU4_ATTACHMENT_SEED &&
         upload_target_image(target.color, definition) == NO) {
@@ -1646,13 +1658,29 @@ static Eu4Status texture_pixel_format(const Eu4TextureLevel *level,
                                       MTLPixelFormat *format, char *reason,
                                       size_t reason_size) {
     if (level->compressed) {
-        if (level->internal_format != GL_FORMAT_BC3) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "compressed texture format 0x%x is not reconstructed",
-                              level->internal_format);
+        switch (level->internal_format) {
+            case GL_FORMAT_BC1:
+                *format = MTLPixelFormatBC1_RGBA;
+                return EU4_OK;
+            case GL_FORMAT_BC1_SRGB:
+                *format = MTLPixelFormatBC1_RGBA_sRGB;
+                return EU4_OK;
+            case GL_FORMAT_BC2:
+                *format = MTLPixelFormatBC2_RGBA;
+                return EU4_OK;
+            case GL_FORMAT_BC2_SRGB:
+                *format = MTLPixelFormatBC2_RGBA_sRGB;
+                return EU4_OK;
+            case GL_FORMAT_BC3:
+                *format = MTLPixelFormatBC3_RGBA;
+                return EU4_OK;
+            case GL_FORMAT_BC3_SRGB:
+                *format = MTLPixelFormatBC3_RGBA_sRGB;
+                return EU4_OK;
         }
-        *format = MTLPixelFormatBC3_RGBA;
-        return EU4_OK;
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "compressed texture format 0x%x is not reconstructed",
+                          level->internal_format);
     }
     switch (level->internal_format) {
         case GL_FORMAT_RGBA8:
@@ -1676,6 +1704,20 @@ static Eu4Status texture_pixel_format(const Eu4TextureLevel *level,
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "sampled texture internal format 0x%x is not reconstructed",
                               level->internal_format);
+    }
+}
+
+static bool bc_texture_format(MTLPixelFormat format) {
+    switch (format) {
+        case MTLPixelFormatBC1_RGBA:
+        case MTLPixelFormatBC1_RGBA_sRGB:
+        case MTLPixelFormatBC2_RGBA:
+        case MTLPixelFormatBC2_RGBA_sRGB:
+        case MTLPixelFormatBC3_RGBA:
+        case MTLPixelFormatBC3_RGBA_sRGB:
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -1720,10 +1762,10 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
                                                 reason_size);
         if (status != EU4_OK) return status;
         resources->textures[i].format = format;
-        if (format == MTLPixelFormatBC3_RGBA &&
+        if (bc_texture_format(format) &&
             resources->device.supportsBCTextureCompression == NO) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "the Metal device does not support BC3 textures");
+                              "the Metal device does not support BC textures");
         }
         for (int32_t offset = 0; offset <= resources->texture_depths[i];
              offset++) {
@@ -1746,7 +1788,7 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
             if (level->compressed &&
                 (level->width % 4u != 0 || level->height % 4u != 0)) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "BC3 texture %zu has a non-block-aligned level", i);
+                                  "BC texture %zu has a non-block-aligned level", i);
             }
             uint32_t tight_row = 0;
             uint64_t payload = 0;
@@ -1816,6 +1858,15 @@ static Eu4Status prepare_texture_resource(Eu4MetalResources *resources,
                               texture->base_level + offset);
         }
         if (cube) {
+            uint32_t extent_row = 0;
+            uint64_t extent_payload = 0;
+            if (!eu4_gfx_texture_extent(level->internal_format, level->width,
+                                        level->height, &extent_row,
+                                        &extent_payload)) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "texture %zu cube level %d has an unrepresentable "
+                                  "extent", index, (int)level->level);
+            }
             for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
                 if (level->faces[face].size == 0) continue;
                 [prepared replaceRegion:MTLRegionMake2D(0, 0, level->width,
@@ -1824,7 +1875,7 @@ static Eu4Status prepare_texture_resource(Eu4MetalResources *resources,
                                   slice:face
                               withBytes:level->faces[face].data
                             bytesPerRow:level->row_stride
-                          bytesPerImage:level->row_stride * level->height];
+                          bytesPerImage:(NSUInteger)extent_payload];
             }
         } else if (level->data.size != 0) {
             [prepared replaceRegion:MTLRegionMake2D(0, 0, level->width,
@@ -1999,10 +2050,12 @@ static Eu4Status validate_sampler_descriptor(
                           "the captured anisotropy is outside the Metal domain");
     }
     if (config->anisotropy > 1.0f &&
-        (config->min_filter != MTLSamplerMinMagFilterLinear ||
-         config->mag_filter != MTLSamplerMinMagFilterLinear)) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "anisotropic sampling requires linear Metal filters");
+        config->min_filter != MTLSamplerMinMagFilterLinear) {
+        /* GL anisotropic filtering only affects linear minification;
+           nearest minification keeps its isotropic single-texel sample.
+           With linear minification, macOS GL and Metal both apply
+           anisotropy independently of the magnification filter. */
+        config->anisotropy = 1.0f;
     }
     return EU4_OK;
 }
@@ -2979,7 +3032,8 @@ static Eu4Status execute_clear_op(Eu4MetalResources *resources, const Eu4Clear *
     const Eu4Target *target =
         &current_targets(resources)[clear->target];
     Eu4MetalTargetEntry &target_entry = resources->targets[clear->target];
-    if (record.clear_depth || record.clear_stencil) {
+    if ((record.clear_depth || record.clear_stencil) &&
+        (target_entry.depth_present || target_entry.stencil_present)) {
         MTLRenderPassDescriptor *pass =
             [MTLRenderPassDescriptor renderPassDescriptor];
         if (target_entry.depth_present) {
@@ -3656,6 +3710,11 @@ Eu4Status metal_incremental_create_texture(Eu4MetalResources *resources,
     MTLPixelFormat format = MTLPixelFormatInvalid;
     status = texture_pixel_format(base, &format, reason, reason_size);
     if (status != EU4_OK) return status;
+    if (bc_texture_format(format) &&
+        resources->device.supportsBCTextureCompression == NO) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the Metal device does not support BC textures");
+    }
     if (resources->textures.size() >= UINT32_MAX) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the texture table is full");
@@ -3828,6 +3887,88 @@ Eu4Status metal_incremental_destroy_target(Eu4MetalResources *resources,
     }
     resources->target_alive[target_index] = 0;
     resources->targets[target_index] = {};
+    return EU4_OK;
+}
+
+Eu4Status metal_incremental_resolve_texture(
+    Eu4MetalResources *resources, uint32_t target_index, uint32_t texture_index,
+    uint32_t width, uint32_t height, id<MTLCommandBuffer> command, char *reason,
+    size_t reason_size) {
+    Eu4Status status = check_incremental_context(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (command == nil) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the resolve is missing a command buffer");
+    }
+    if (!target_available(resources, target_index)) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve render target is not available");
+    }
+    if (texture_index >= resources->textures.size() ||
+        texture_index >= resources->texture_alive.size() ||
+        !resources->texture_alive[texture_index] ||
+        resources->textures[texture_index].texture == nil) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve destination texture is not available");
+    }
+    const Eu4MetalTargetEntry &target = resources->targets[target_index];
+    id<MTLTexture> source = target.color;
+    id<MTLTexture> destination = resources->textures[texture_index].texture;
+    if (source == nil || destination == nil) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve source or destination storage is missing");
+    }
+    if (target.color_defined == false || source == destination ||
+        resources->textures[texture_index].owner_target == (int32_t)target_index) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve source and destination alias or are undefined");
+    }
+    const int32_t owner = resources->textures[texture_index].owner_target;
+    if (owner < 0 || owner >= (int32_t)resources->targets.size() ||
+        (resources->incremental &&
+         ((size_t)owner >= resources->target_alive.size() ||
+          !resources->target_alive[owner]))) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve destination is not a live render target");
+    }
+    if (source.sampleCount != 1 || destination.sampleCount != 1) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "multisampled resolve textures are unsupported");
+    }
+    if (width == 0 || height == 0 ||
+        width > source.width || width > destination.width ||
+        height != source.height || height != destination.height) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve copy extent is unsupported");
+    }
+    if (source.pixelFormat != destination.pixelFormat) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve copy formats differ");
+    }
+    status = check_command_buffer(resources, command, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = bind_command_buffer(resources, command, reason, reason_size);
+    if (status != EU4_OK) return status;
+    id<MTLBlitCommandEncoder> encoder = [command blitCommandEncoder];
+    if (encoder == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the Metal blit encoder could not be created");
+    }
+    [encoder copyFromTexture:source
+                  sourceSlice:0
+                  sourceLevel:0
+                 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(width, height, 1)
+                    toTexture:destination
+             destinationSlice:0
+             destinationLevel:0
+            destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [encoder endEncoding];
+    Eu4MetalTargetEntry &owner_target = resources->targets[owner];
+    owner_target.color_defined = true;
+    if (!owner_target.depth_present && !owner_target.stencil_present) {
+        owner_target.initialized = true;
+    }
     return EU4_OK;
 }
 

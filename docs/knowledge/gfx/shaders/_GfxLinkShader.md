@@ -331,3 +331,48 @@ offline dynamic-translation controls in `validation/live_host.mm`.
   verified live (blocked on format-5 texture admission), and live translation
   currently passes a zero-filled `flip_v` orientation mask (no target-backed
   sampling orientation claim yet).
+
+### Round 9 dynamic link invocation 68 (2026-12-20)
+
+The current uncommitted candidate extended dynamic translation to the next
+loading-screen shader pair. Authentic traces: O `dsh-trace-666020o5`, G
+`dsh-trace-tjgqnvqw`, M `dsh-trace-ahd8yim9` (artifact SHA-256
+`6e786f1b...`, invocation 68). Comparisons `.build/r9-link-og68`,
+`.build/r9-link-om68`, and `.build/r9-link-gm68` are all `exact`; M capture
+`dsh-metal-dp6c3ud7/metal-live` reported `translated_program_admitted` and
+continued past the link. Cleanup debt retained from diagnosis: the temporary
+`translation_refused` diagnostic event and the verbose failure suffix in the
+M link-shader boundary report remain in the worktree pending removal.
+
+### Round 11 active sampler live translation (2026-12-20)
+
+- **Reached frontier and O/G:** after the font draw fix, M capture
+  `evidence:dsh-metal-0_kru5zl/metal-live` (artifact SHA-256 `054ad3c6...`)
+  advanced to 104 ops and stopped at `_GfxLinkShader` invocation 101 (caller
+  `0x1511f76`) because the live translator rejected `samplers tex15 and
+  vertextex0 share one unit`. O `dsh-trace-canw3jb_` ↔ G
+  `dsh-trace-0b4nix1t` (artifact SHA-256
+  `90acbcdf...`) are `exact` (`.build/r11-link-og101`): program 301, stages
+  302/303, 2 engine attributes, uniform locations `(1,30,-1,-1,-1,-1)`,
+  texture locations `tex0..tex15` active except `tex6`, and `vertextex0`
+  location `-1` (inactive), with return `1`. The O vertex stage source is
+  retained by `dsh-trace-wlqzkz4f`.
+- **Fix and M verification:** declaration-only sampler unit ownership was
+  overly broad because GL activity is determined by the compiled executable.
+  `renderer/metal/shader_translate.mm` now compiles the probe stages first,
+  filters sampler resources through SPIR-V-Cross
+  `get_active_interface_variables()`, assigns metadata/binding units only to
+  active declarations, and rejects a unit collision only when two active names
+  claim it. Inactive declarations are emitted at the inactive binding so they
+  occupy no engine unit. M trace `dsh-trace-zryn8jr8` (artifact SHA-256
+  `41569d78...`, returned true) matches O/G in
+  `.build/r11-link-om101` and `.build/r11-link-gm101`, both `exact`.
+  - The temporary `translation_refused` event and `[link invocation ...]`
+    suffix were removed; the prepared-miss reason is retained when dynamic
+    translation subsequently refuses, because the live-host negative controls
+    require that context.
+- **Continuation:** M capture `evidence:dsh-metal-zbew1rt4/metal-live`
+  (artifact SHA-256 `41569d78...`) advanced to 710 ops, then
+  `evidence:dsh-metal-kojger9w/metal-live` (artifact SHA-256 `60770496...`)
+  advanced to 744 ops after `_GfxUpdateIndexBuffer`; the next guard is
+  `_GfxDestroyShader` (`0x15ebb1c`, caller `0x1511e7d`).

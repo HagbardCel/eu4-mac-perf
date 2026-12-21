@@ -398,6 +398,34 @@ def _probe_placement(sample: dict, pid: int | None, placed: bool,
     raise LaunchError("actual game window isolation failed")
 
 
+def _probe_key(sample: object) -> tuple:
+    """State/geometry key for compacting consecutive steady-state window probes."""
+    if not isinstance(sample, dict):
+        return (None,)
+    gw = sample.get("game_window")
+    gw_key = ((gw.get("window_id"), gw.get("x"), gw.get("y"),
+               gw.get("width"), gw.get("height"))
+              if isinstance(gw, dict) else None)
+    checks = sample.get("checks")
+    disp = sample.get("display")
+    return (sample.get("pid"), sample.get("ok"), sample.get("on_display"),
+            sample.get("frontmost_is_target"), sample.get("window_count"),
+            sample.get("all_layer_window_count"), gw_key,
+            tuple(sorted(checks.items())) if isinstance(checks, dict) else None,
+            tuple(sorted(disp.items())) if isinstance(disp, dict) else None)
+
+
+def _record_probe(receipt: dict, sample: object) -> None:
+    """Retain every state transition plus the latest sample of each steady run."""
+    receipt["window_probe_count"] = receipt.get("window_probe_count", 0) + 1
+    probes = receipt["window_probes"]
+    key = _probe_key(sample)
+    if len(probes) >= 2 and _probe_key(probes[-1]) == key and _probe_key(probes[-2]) == key:
+        probes[-1] = sample
+    else:
+        probes.append(sample)
+
+
 def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stopped,
                 loaded_paths: list[str], complete, display: dict, *,
                 require_placement_for_lsof: bool = True) -> tuple[bool, str]:
@@ -407,7 +435,6 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
         result = process.run(command + ["--pid", str(game.pid)], timeout=min(remaining - 10, 2),
                              handle_sigterm=False)
         sample = json.loads(result.stdout)
-        receipt["window_probes"].append(sample)
         # A completed or exiting process can tear down its window during shutdown.
         if placed and isinstance(sample, dict) and sample.get("window_count") == 0 and \
                 sample.get("all_layer_window_count", 0) == 0:
@@ -420,8 +447,8 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
                 exited = game.poll() is not None
             if exited or complete(placed):
                 _probe_placement(sample, game.pid, False, display)
-                receipt["window_probes"].pop()
                 break
+        _record_probe(receipt, sample)
         placed = _probe_placement(sample, game.pid, placed, display)
         receipt["isolated"] = placed
         if (placed or not require_placement_for_lsof) and not receipt["loaded"] and \
@@ -1080,7 +1107,7 @@ def run(script: Path, request: dict, *, exe: Path, timeout: float,
             inner_budget = max(1.0, budget - min(TRACE_FLUSH_RESERVE, budget / 4.0))
             spec = dict(request, exe=str(Path(exe).resolve()),
                         out=str(observation_path),
-                        deadline_monotonic=time.monotonic() + inner_budget)
+                        inner_budget=inner_budget)
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
             environment = dict(os.environ, EU4_TRACE_SPEC=str(spec_path),
                                EU4_REPO_ROOT=str(REPO_ROOT))

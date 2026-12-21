@@ -4,11 +4,12 @@
  * admitted. Qualification consumes the last settled commit; it never commits.
  */
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
+import { scientificProgress } from './progress.js'
 
 const run = promisify(execFile)
 const GIT = '/usr/bin/git'
@@ -243,6 +244,14 @@ export function createSession(ctx, config, scientific = []) {
     writeFileSync(temporary, JSON.stringify(record, null, 2) + '\n', { mode: 0o600 })
     renameSync(temporary, recordPath)
   }
+  const science = config.integrationCommit && scientificProgress(config.science, science => {
+    try { updateLaunch({ science }) }
+    catch (error) {
+      failOperational(owner, { tool: 'scientific continuation', request: {}, failure: error.message })
+      throw new ToolError('scientific continuation could not persist its investigation', true)
+    }
+  })
+  let contextKey, compacted
   let owner, claimant, admittedTurn, pending, writing, flushBarrier = Promise.resolve(), stopped = false, shutdown, round
   let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false, operational
   const anchor = SHA.test(String(config.anchor ?? '')) ? config.anchor : head
@@ -507,7 +516,9 @@ export function createSession(ctx, config, scientific = []) {
     if (pause) void stop(true, 'paused').catch(error => ctx.logger.error(error))
   })
   ctx.on('session/event', (session, event) => {
-    if (event.type !== 'turn/end' || !owner || session !== owner.session) return
+    if (!owner || session !== owner.session) return
+    if (event.type === 'compaction/end') compacted = true
+    if (event.type !== 'turn/end') return
     if (event.data.turn === admittedTurn) { pending = admittedTurn; admittedTurn = undefined }
     if (event.data.reason.kind === 'aborted')
       stop(false).catch(error => ctx.logger.error(error))
@@ -555,6 +566,19 @@ export function createSession(ctx, config, scientific = []) {
         round = { stop: new AbortController(), exited: Promise.resolve(true),
           live: Promise.resolve(true) }; admittedTurn = turn
       }
+      if (science && !wrapupStep(agent, turn, messages)) {
+        const current = science.current()
+        const key = JSON.stringify([turn, current?.id, current?.stage])
+        if (key !== contextKey || compacted) {
+          contextKey = key; compacted = false
+          const text = current
+            ? `Active scientific investigation: ${current.question} (${current.id}, stage ${current.stage}). Use eu4_progress and compare the required effects: ${current.effects.join(', ')}.`
+            : 'Use eu4_progress open for the earliest material gap in scientific evidence.'
+          return { ...decision, messages: [...(decision.messages ?? []), { id: randomUUID(), role: 'user',
+            source: { kind: 'eu4-science', form: 'snapshot', sections: [{ name: 'eu4-science', text }] },
+            content: [{ type: 'text', text }] }] }
+        }
+      }
       return decision
     } finally {
       if (claimant === agent) claimant = undefined
@@ -569,6 +593,8 @@ export function createSession(ctx, config, scientific = []) {
     }
     const args = exec.arguments ?? {}
     const name = exec.name
+    if (science?.current() && name === 'update_goal' && args.action === 'complete')
+      return 'Settle the active scientific investigation before requesting goal completion.'
     const scientific = scientificTools.has(name)
     if (scientific && !ctx.tools.executable(name, exec.agent, exec.toolSet)
         || !scientific && typeof name === 'string' && name.startsWith('eu4_')) {
@@ -611,6 +637,7 @@ export function createSession(ctx, config, scientific = []) {
     qualificationTarget,
     modifiedPaths,
     trackLive,
+    science,
   }
 
   function remainingMs() {

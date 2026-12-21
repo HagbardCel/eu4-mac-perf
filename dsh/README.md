@@ -343,7 +343,8 @@ records the handoff, scoped observations and remaining discrepancies.
 | `eu4_translate` | `tools.shader_translate` | candidate worktree | confined candidate diagnostic |
 | `eu4_function_compare` | `tools.function_differential` | candidate worktree | confined candidate diagnostic |
 | `eu4_inspect` | `tools.evidence` | candidate worktree | confined diagnostic |
-| `eu4_live_compare` | `validation.function_compare` | candidate worktree | confined diagnostic |
+| `eu4_live_compare` | `validation.function_compare` | candidate or trusted integration checkout | diagnostic correspondence |
+| `eu4_progress` | native EU4 plugin | DSH session | scientific progression |
 | `eu4_capture` | `tools.capture acquire` | integration checkout | privileged operational owner |
 | `eu4_trace` | `tools.trace` | integration checkout | privileged operational owner |
 | `eu4_qualify` | `validation.qualify` | approved validator checkout | independent qualification |
@@ -462,7 +463,7 @@ evidence roots are not rejected as temporary storage, and exposing the optional
 read-only universal (`arm64`/`x86_64`) static `glslang`+`SPIRV-Cross` prefix
 via `EU4_SHADER_DEPS_PREFIX`, defaulting to `~/.local/share/eu4-shader-deps`
 when present). Candidate
-subprocesses have workspace writes and no network access. All 11 `eu4_*`
+subprocesses have workspace writes and no network access. Native `eu4_*`
 tools expose standard JSON Schema object
 parameter definitions (`type: "object"`, `properties`, `required`,
 `additionalProperties: false`). Confined
@@ -684,6 +685,44 @@ Its fixed module root and bound environment are not a general privileged
 command interface; if the deployment cannot establish that separation, run
 qualification manually instead.
 
+Use `eu4_progress open` for one material scientific gap. Supply `question`,
+`effects`, and `scope` with `entry`, `caller` and `invocations` keyed by
+`gl`, `gl-live` and `metal-live`. For example:
+
+```json
+{"action":"open","question":"Which resolve effects correspond at this call?","effects":["resolve-header-preservation","resolve-copy"],"scope":{"entry":"0x15ece13","caller":"0xed7926","invocations":{"gl":1,"gl-live":1,"metal-live":1}}}
+```
+
+Use the returned `id` for `depend`, `advance` and `settle`. A dependency
+also takes a question, scope, effects and a causal `reason` with a research
+or evidence reference. `advance` checks relevant O/G results. `settle` checks
+O/G, G/M and O/M results and takes the `dossier` reference. Add new effect
+obligations through `effects`. For consequential edits, use `changed`
+(`gl`, `metal` or `contract`) and `reason` to reopen the affected evidence.
+The Metal invocation may be omitted at opening. Supply `scope` and `reason`
+with `advance` or `settle` to refine correspondence. Completed dependencies
+contribute their effect evidence to the parent. Each effect uses corresponding
+O/G/M observations. A question may require different observations for different
+effects.
+
+Scientific transitions are independent of Git checkpoints. The launch record
+carries the active question and its parents. Progression re-admits retained
+observations in the reviewed integration checkout and checks the corresponding
+comparison revision and bound binary. Candidate acquisitions record whether
+the bound Ninja target was current at snapshot time. Before granting credit,
+progression checks that the target is still current and the binary digest
+matches. Documentation edits and changes outside that target's inputs
+preserve applicability. Earlier captures without this build observation remain
+diagnostic. After consequential edits, rebuild and reacquire affected
+observations. Settlement establishes scope for the observed binaries, with
+source-to-binary association recorded as unverified.
+
+Discrepancies reopen when the evidence that resolved them loses applicability.
+Necessary dependencies keep their effect obligations attached to the parent
+until settlement. If a dependency loses applicability, revisit it using its
+original scope. Normal Metal traces and captures recheck active O/G evidence.
+Pass `explore` with a concrete question for experimental Metal work.
+
 `eu4_live_compare` diagnostically compares two retained acquisitions under the
 correspondence and effect contract: original against reconstructed GL, original
 against exclusive Metal, or reconstructed GL against exclusive Metal. Both
@@ -702,6 +741,25 @@ replaces `_GfxInit` (while still strictly enforcing identical `caller_rva`,
 executable identity, function identity and provenance; recorded in
 `identity.invocation_correspondence`). An unsupported function or
 entry effect is reported explicitly rather than mapped to another comparator.
+
+Use `reviewed: true` without `out` for the JSON-only comparison from the
+launcher-bound integration revision. It uses the same admitted references.
+During an active investigation, candidate comparisons also run and report the
+reviewed comparison for that pair. For a candidate negative control, select
+admitted observations with a known material mismatch and pass `control: true`.
+Use the resulting divergent comparison ID as `controls` for the exact
+candidate comparison of the matching observations. Record the scientific
+justification in the dossier. Both comparisons use the same contract digest
+and function entry across both reference and candidate observations. In the
+comparator, set `failed_effects` and non-empty `findings` on a divergent
+result to the effects actually demonstrated incorrect by the control.
+Progression re-admits both control observations (verifying mode pair, entry,
+and request/observation digests) and credits only effects named by both the
+negative and positive results.
+The `effects` list names covered effects. Header or argument checks leave
+unobserved GPU effects open. To resolve a discrepancy with a different
+observation, supply its ID in `supersedes` and explain the causal correction
+in `reason`. Reviewed discrepancies require reviewed evidence.
 
 For corresponding vertex, shader and texture setter calls, an optional
 `input_differences` field reports observed entry values as
@@ -751,20 +809,28 @@ the authentic original entry, `mode: 'gl-live'` observes the declared
 `--live-candidate-gl`, and `mode: 'metal-live'` observes the declared
 `replacement` inside the operator-bound exclusive-Metal output from
 `--live-candidate-metal`. Function and RVA are validated against the pinned
-image text extent; registers, memory selectors, invocation and count are
-bounded. An optional `site` selector is forwarded through the fixed
+image text extent; registers, memory selectors, invocation, count and optional
+`caller_rva` (0x-prefixed caller return RVA within the pinned text extent) are
+bounded. When `caller_rva` is set, `invocation` and `count` select among hits
+from that caller while retaining authentic 1-based global invocation indices so
+`eu4_live_compare` and admission verify caller correspondence strictly. An
+optional `site` selector is forwarded through the fixed
 `EU4_GL_LIVE_SITE` slot; the candidate installer defines its meaning and refuses
 unknown selections. The trace never invokes a caller-supplied address. Each
 observation becomes a retained acquisition under the research destination,
 holding the admitted executable, the candidate snapshot and its provenance, the
 process lifecycle, the display/settings restoration and, when present, the
 scientific observation and Metal report. The result is a bounded summary
-(acquisition reference, status, selectors, invocation counts, observed dispatch,
+(acquisition reference, status, selectors, invocation counts,
+`breakpoint_hit_count` and `caller_match_count` diagnostics, observed dispatch,
 `invocations_summary` with `caller` and `caller_rva` when `count > 1`, and
 diagnostic findings); detailed observations remain in the retained files.
-LLDB receives an inner deadline 5 seconds ahead of the outer process budget so
+LLDB receives a relative `inner_budget` (avoiding cross-runtime
+`time.monotonic()` epoch skew) 5 seconds ahead of the outer process budget so
 multi-invocation probes flush captured invocations cleanly before timeout
-instead of losing observations.
+instead of losing observations, and aborts immediately on unhandled Mach
+exceptions or fatal crash signals (`SIGILL`/`SIGABRT`/`SIGFPE`/`SIGBUS`/`SIGSEGV`)
+instead of spinning on `Continue()`.
 Memory selectors accept `name@exit=register:offset:size` for a region that only
 exists after the call (the returned object read from `rax`).
 
@@ -774,8 +840,10 @@ scientific findings with the preserved acquisition reference rather than
 unhandled errors; genuine selector refusals are structured settled
 `request_error` results, while missing bindings, refused trusted destinations,
 failed launches and unsettled restoration terminate operationally. Dispatch is proven by
-resolving the retained patched original entry through `resolve_dispatch` to the
-observed replacement, not by the module merely being loaded.
+resolving the retained patched original entry (5-byte `E9 rel32`, with or
+without trailing NOP padding, and optional `FF 25` relay) through
+`resolve_dispatch` to the observed replacement, not by the module merely being
+loaded.
 
 Metal execution derives and retains the `eu4-metal-live/v1` configuration from
 the admitted snapshot, the pinned executable and an acquisition-confined report
