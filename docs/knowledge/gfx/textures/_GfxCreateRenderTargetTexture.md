@@ -143,9 +143,13 @@ format mapping already reconstructs this target. O probes at invocations
   (`0x15ec28e`, caller RVA `0x10d4b7c`, guarded engine/GL entry boundary).
   The M invocation-37 trace attempt `dsh-trace-gkdokmly` (`timed_out`,
   `ok: true`, `ops_executed=93`, observation missing) did not capture the
-  frame, so O/M and G/M exact comparisons for inv 37 remain open and must not
-  be presented as completed; next frontier is the M-guarded
-  `_GfxSetIndexBuffer` at this caller. Current G artifact is `527c6b96...`
-  (after the round-12 SetIndexBuffer G addition), M artifact `e11971e3...`;
-  DSH HEAD `4768a8d` (round-2 checkpoint), round-3 SetIndexBuffer G/trace
-  updates uncommitted, source association unverified.
+  frame. Later M invocation-37 trace `dsh-trace-l8k80fcd` (artifact
+  `7021fa76...`, observation `380faec5...`) captured the same caller
+  `CPdxMap::RenderRefraction`, return RVA `0x10c8607`, request `1728×1117
+  format=9 depth_flag=1 samples=0`. O `dsh-trace-lva3t90e` ↔ M is `exact`
+  (`.build/r13-create-rt-37-om2`); G `dsh-trace-265sn2yk` ↔ M is `exact`
+  (`.build/r13-create-rt-37-gm2`), both with `findings: []` and
+  `excluded_offsets: ["0x4".."0x17"]` (backend-local texture/count/target/
+  framebuffer identity words). Current G artifact is `624ffe51...`; M
+  artifact after round-13 draw seams is `d1aef159...`; DSH HEAD `7e828c1`,
+  round-13 edits uncommitted, source association unverified.

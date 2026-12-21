@@ -68,3 +68,78 @@ effect state setup while the subrecord still binds object constants.
 `CCountryNameCollection::RenderNames` calls the indexed draw at `0xe11647`
 (return `0xe1164c`). Use these as caller identities for observations.
 Keep rendering behavior driven by effective state and resources.
+
+## Round-13 O/G/M capability completion (2026-12-21)
+
+- **ABI confirmed at CPdxMapTerrainLayer::DrawTerrain:** O/G/M invocation 1
+  caller return RVA `0x10d4e50` has `rsi=24576` (`0x6000`), `rcx=0` base,
+  `rdx=0`, mode 4 (`GL_TRIANGLES`), master `+0x64=4225`, `+0x68=24576`;
+  master snapshot also carries the non-default CCW front face `0x901`.
+- **G:** `eu4_gl_live_draw_indexed` (site `draw_indexed`, 6-byte prologue
+  `55 48 89 e5 41 57 41 56`) validates master/shader, falls back to
+  `master+0x68` for nonpositive count, uploads dirty uniforms for all active
+  shader slots, enables all four vertex attribute slots, and calls
+  `glDrawElements` (base 0) or `glDrawElementsBaseVertex` (signed base).
+- **M:** `eu4_metal_live_draw_indexed` replaces `0x15eaa77` (same 6-byte
+  prologue), sharing `wrapper_draw_common` with `_GfxDraw`: count fallback from
+  `master+0x68`, bound Metal index buffer from `_GfxSetIndexBuffer` with
+  16-bit indices at offset 0, and backend `drawIndexedPrimitives` with native
+  index count. The draw seam now supports all active shader uniform slots
+  (up to 6; 64 vec4s per slot, compact staging up to 6 KiB), all four vertex
+  streams (slot header pointer, offset, stride, canonical buffer index), up to
+  16 program samplers with their bound textures/sampler headers, and
+  per-program retained uniform snapshots in the adapter. M still refuses
+  nonzero indexed base vertex, divisor/integer attribute layouts, >64
+  vec4s/slot, >16 samplers, and unadmitted target/state conditions.
+- **Evidence and exactness:** O `dsh-trace-col1q1fw` (artifact observation
+  `cc86069f...`), G `dsh-trace-ny62_lca` (artifact `624ffe51...`), M
+  `dsh-trace-bp0ffhmv` inv 1 (artifact `d1aef159...`, registers rdi/rsi/rdx/
+  rcx/rax, handle/master memory, returned true). O↔G
+  `.build/r13-draw-indexed-og`, O↔M `.build/r13-draw-indexed-om`, and G↔M
+  `.build/r13-draw-indexed-gm` are all `exact` with `findings: []` and
+  `excluded_offsets: []`.
+- **Controls and frontier:** `renderer/engine/gfx_draw.hpp/.cpp` gained
+  multi-uniform-slot, multi-vertex-stream, multi-sampler and indexed-draw
+  fields; host controls pass arm64 307/0 and x86_64 311/0, and both arch
+  `eu4-direct-workload --engine-draw-unit` controls pass (including new
+  positive two-slot/two-stream/two-sampler prepare, commit, and clean retained
+  reuse controls plus negative missing-binding, missing-stream, duplicate-unit
+  and 17-sampler capacity refusals). Because the
+  allowlisted `renderer/engine/gfx_draw.hpp` ABI was extended, note this
+  validator AST/ABI update in the dossier before any future qualification
+  (do not blindly `eu4_qualify`). After this replacement, exclusive-M capture
+  `evidence:dsh-metal-w9ccsbp5/metal-live` advanced to 13,301 operations and
+  discovered the next boundary at non-indexed `_GfxDraw` (`0x15ea789`, caller
+  `0x150d8bb`, `CWrapWorldShadowMap::EndShadowScreenBlur`): the derived program
+  does not reconcile the orientation of the render-target texture bound on
+  unit 0 (`flip_v` is currently false while the texture is target-backed).
+
+## Round-14 continuation past terrain replay (2026-12-21)
+
+- Clean-HEAD capture `evidence:dsh-metal-nswnx4_v/metal-live` at checkpoint
+  `1887391` confirmed the 13,301-op orientation boundary with zero GL traps and
+  the same presented image (`c668b054...`).
+- Experimental orientation capture `evidence:dsh-metal-_275w553/metal-live`
+  (artifact `80bb132b...`) executed the shadow-blur orientation draw and
+  stopped at a second terrain `_GfxDrawIndexed` caller `0x10d4e50`: live
+  translation refused target-backed orientation through `sampler2D` function
+  parameters. After porting the bounded sampler-parameter orientation rewrite
+  to `renderer/metal/shader_translate.mm` (with a positive host control),
+  capture `evidence:dsh-metal-bfdybiqa/metal-live` (artifact
+  `5553d1f274b7cd63b3a4049289770855f91c1b3004c2b7cd287571a3826d3346`,
+  0 GL traps/prohibited GL, presented image `c668b054...`) advanced
+  13,304 → 13,544 operations; final build capture
+  `evidence:dsh-metal-1gzcv3rk/metal-live` (artifact `ca658fe1...`) reproduces
+  the advance and stops at non-indexed `_GfxDraw` caller `0x10d52fc`
+  (`CPdxMapTerrainLayer::DrawWater`) with the anisotropic linear-minification
+  boundary.
+- **Round-15:** probe-backed anisotropy admission fix (linear minification
+  applies anisotropy independently of magnification filter in macOS GL and
+  Metal) let `evidence:dsh-metal-wg6_bfpo/metal-live` advance 13,544 → 13,558
+  ops to `_GfxResolve`, and after O/G/M resolve work
+  `evidence:dsh-metal-b1h6cvg2/metal-live` ran 897,948 operations without a
+  boundary before the capture deadline. See `_GfxDraw.md` and `_GfxResolve.md`.
+- Invocation-1 DrawIndexed O/G/M comparisons remain `exact` as recorded
+  above. O/G invocation traces for the later shadow-blur/terrain/water calls
+  are not established under the 120 s caller-filtered session cap; see
+  [`_GfxDraw.md`](_GfxDraw.md#round-14-target-backed-orientation-continuation-2026-12-21).

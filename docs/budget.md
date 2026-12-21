@@ -10,11 +10,50 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of **58,460 LOC** on 2026-12-20 (+4,070 from B0; raised from 58,016 → 58,230 for Workstream 2A/2B/2C, 58,230 → 58,270 for the `function_trace.py` `SBDebugger`/`SBListener` stop-handling fix, and 58,270 → 58,460 for Package A+B trace reliability & `caller_rva` filtering T1–T4). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
+**Harness limits.** The operator approved a permanent harness ceiling of **58,600 LOC** on 2026-12-21 (+4,210 from B0; raised from 58,016 → 58,230 for Workstream 2A/2B/2C, 58,230 → 58,270 for the `function_trace.py` `SBDebugger`/`SBListener` stop-handling fix, 58,270 → 58,460 for Package A+B trace reliability & `caller_rva` filtering T1–T4, and 58,460 → 58,600 for Option 2 packages V1/T1/T3: fixture pin refresh, callsite-gated `caller_rva` tracing, and bounded steady-state `window_probes`). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Window 4 integration, C1–C5 fixes, and Option 2 tooling V1/T1/T3 (2026-12-21)
+
+Integrated autonomous Window 4 (`7e828c1..d524f42`, `session-2eb94286`) onto
+`redevelopment` (from `592fcff4`) together with candidate bug/test/doc fixes
+C1–C5 (per-shader retained uniforms across flip-V variants, pre-encode
+`_GfxResolve` validation + `bind_command_buffer`, `OrientationScope::Cube`
+overload refusal, `ResolveContractTests` + `live_host.mm` controls) and
+operator-approved Option 2 packages: **V1** (coherent E1-S01 over-capacity
+control in `validation/host.mm` + updated `TYPED_FIXTURE_SOURCES` pin in
+`validation/qualify.py`), **T1** (callsite-gated direct `E8 rel32` `caller_rva`
+breakpoints in `tools/trace/function_trace.py`), and **T3** (steady-state
+`window_probes` compaction with `window_probe_count` in
+`tools/original_process.py`). Permanent harness ceiling raised **58,460 →
+58,600 LOC** (estimate: ~+118 net harness LOC; actual: **+144 net harness
+LOC**, +26 LOC over estimate due to full display/checks `_probe_key`, coherent
+E1-S01 payload, and real-LLDB T1 test coverage; **38 lines below ceiling**,
+temporary overlap 0).
+
+| Role / Responsibility | Added from `592fcff4` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Research (`tools/trace/function_trace.py` T1) | +59 | −11 | +48 |
+| Harness — Shared (`tools/original_process.py` T3) | +29 | −2 | +27 |
+| Harness — Qualification (`validation/host.mm`, `validation/qualify.py` V1) | +15 | −11 | +4 |
+| Harness — Tests (`tests/test_capture.py` T3, `tests/test_trace.py` T1) | +66 | −1 | +65 |
+| **Total Harness (ΔH)** | **+169** | **−25** | **+144** |
+| Migration — Engine (`renderer/engine/gfx_draw.{hpp,cpp}`) | +285 | −107 | +178 |
+| Migration — Live (`renderer/live/eu4_{gl,metal}_live.*`, `metal_live_adapter.*`) | +646 | −126 | +520 |
+| Migration — Metal (`renderer/metal/{backend,shader_translate}.*`) | +452 | −81 | +371 |
+| Migration — Qualification contracts & host controls (`validation/function_compare.py`, `validation/live_host.mm`) | +423 | −7 | +416 |
+| Migration — Tests (`tests/direct_workload.mm`, `tests/test_trace.py` contracts) | +403 | −5 | +398 |
+| **Total Migration (ΔM, informational)** | **+2,209** | **−326** | **+1,883** |
+
+Harness **58,562 LOC** (`H_t`; +144 net from `592fcff4`, 38 lines under the
+approved **58,600 LOC** ceiling; cumulative **+4,172** from B0 `54,390`,
+temporary overlap 0), migration **12,473 LOC** (`M_t`, informational), total
+**71,035 LOC** (`C_t`). Documentation updates (`docs/status.md`,
+`docs/status-history.md`, `docs/budget.md`, and 8 knowledge dossiers) are
+outside the census.
 
 ### Windows 1–3 integration, Option C1 exactness, and Package A+B harness hardening (`e7311fde`, 2026-12-20)
 

@@ -2271,7 +2271,8 @@ class NativeObserverTests(unittest.TestCase):
     """
 
     def observe(self, *, candidate: bool, variant: str = "", window_probe: bool = False,
-                count: int = 1, interior: bool = False, probe_body: str | None = None):
+                count: int = 1, interior: bool = False, probe_body: str | None = None,
+                caller_rva: str | None = None):
         if trace.original_process._process_state(os.getpid()) is None:
             self.skipTest("the host process state is unavailable in this environment")
         build = support.build("x86_64")
@@ -2324,6 +2325,8 @@ class NativeObserverTests(unittest.TestCase):
                    "function": "eu4_trace_fixture_entry", "rva": f"0x{requested:x}",
                    "registers": ["rdi", "rsi", "rax"], "memory": memory,
                    "timeout": 90, "invocation": 1, "count": count}
+        if caller_rva is not None:
+            request["caller_rva"] = caller_rva
         if candidate:
             environment["EU4_TRACE_FIXTURE_ACTIVE"] = "1"
             request["library"] = {"path": str(fixture),
@@ -2364,6 +2367,21 @@ class NativeObserverTests(unittest.TestCase):
         self.assertEqual(admitted["function"]["symbol_name"], "eu4_trace_fixture_entry")
         self.assertEqual(admitted["function"]["frame_pc"] - observation["image_base"],
                          int(request["rva"], 16))
+        # T1: direct E8 callsite gating works on both original and patched candidate targets.
+        caller_rva = f"0x{admitted['return_address'] - observation['image_base']:x}"
+        for is_cand in (False, True):
+            with self.subTest(caller_gated_candidate=is_cand):
+                gated, greq, gdest = self.observe(candidate=is_cand, caller_rva=caller_rva)
+                trace._admit_provenance(gated, greq, gdest, verified_artifact=True)
+                gadmitted = trace._admit_invocation(
+                    gated["invocations"][0], greq, gated["image_base"])
+                self.assertEqual(
+                    (gated["status"], gated["breakpoint_hit_count"],
+                     gated["caller_match_count"],
+                     gadmitted["return_address"] - gated["image_base"]),
+                    ("captured", 1, 1, int(caller_rva, 16)))
+                self.assertTrue(gadmitted["returned"] and gadmitted["return_matched"]
+                                and gadmitted["stack_matched"])
 
     def test_interior_breakpoint_cannot_satisfy_whole_function_entry(self):
         observation, request, destination = self.observe(candidate=False, interior=True)
@@ -4875,6 +4893,216 @@ class DrawContractTests(unittest.TestCase):
                          "divergent")
 
 
+class DrawIndexedContractTests(unittest.TestCase):
+    """Scoped `_GfxDrawIndexed` count/base/dirty-state and preservation contract."""
+
+    HANDLE = 0x1000
+    SHADER = 0x7000
+    TARGET = 0x8000
+    CB = 0x9000
+    VERTEX_BUFFER = 0xA000
+
+    @classmethod
+    def _state(cls, mode: str, *, candidate: bool, count_arg: int = 0,
+               base_arg: int = 0, fallback: int = 24576,
+               dirty_cb_entry: int = 1, dirty_vb_entry: int = 1,
+               dirty_cb_exit: int = 0, dirty_vb_exit: int = 0, mutate=None) -> dict:
+        def master(exit_phase: bool) -> dict:
+            data = bytearray(b"\xA5" * 0x171)
+            struct.pack_into("<Q", data, 0x00, cls.HANDLE)
+            struct.pack_into("<I", data, 0x08, 4)
+            struct.pack_into("<i", data, 0x64, 4225)
+            struct.pack_into("<i", data, 0x68, fallback)
+            struct.pack_into("<Q", data, 0x70, cls.SHADER)
+            struct.pack_into("<Q", data, 0x78, cls.TARGET)
+            struct.pack_into("<I", data, 0xD8, 9)
+            struct.pack_into("<Q", data, 0xE0, cls.CB)
+            struct.pack_into("<Q", data, 0x130, cls.VERTEX_BUFFER)
+            struct.pack_into("<I", data, 0x150, 0)
+            struct.pack_into("<I", data, 0x160, 8)
+            data[0x128] = dirty_cb_exit if exit_phase else dirty_cb_entry
+            data[0x170] = dirty_vb_exit if exit_phase else dirty_vb_entry
+            return {"address": cls.HANDLE, "bytes": data.hex()}
+
+        handle = {"address": cls.HANDLE,
+                  "bytes": struct.pack("<Q", cls.HANDLE).hex()}
+        observation = {
+            "status": "observed",
+            "evidence_tier": ("authentic-original" if mode == "gl"
+                              else "authentic-candidate"),
+            "image_base": 0x100000000,
+            "return_address": 0x100000000 + 0x10D4E50,
+            "invocation": 1, "admission": {"complete": True},
+            "registers": {
+                "entry": {"rdi": cls.HANDLE, "rsi": count_arg, "rdx": 0,
+                          "rcx": base_arg, "rax": 8192},
+                "exit": {"rdi": 0, "rsi": 105553138778304, "rdx": 0,
+                         "rcx": 0, "rax": 85},
+            },
+            "memory": {
+                "entry": {"handle": dict(handle), "master": master(False)},
+                "exit": {"handle": dict(handle), "master": master(True)},
+            },
+        }
+        if mutate:
+            mutate(observation)
+        symbol = ("eu4_gl_live_draw_indexed" if mode == "gl-live"
+                  else "eu4_metal_live_draw_indexed")
+        return {
+            "request": {
+                "function": "_GfxDrawIndexed", "rva": "0x15eaa77",
+                "executable_sha256": "a" * 64,
+                "replacement": ({"symbol": symbol} if candidate else None),
+            },
+            "observation": observation,
+            "record": {"mode": mode},
+        }
+
+    @staticmethod
+    def _patch(observation, region: str, offset: int, value: int, size: int = 4,
+               phase: str = "exit"):
+        record = observation["memory"][phase][region]
+        data = bytearray.fromhex(record["bytes"])
+        data[offset:offset + size] = value.to_bytes(size, "little")
+        record["bytes"] = data.hex()
+
+    def test_indexed_draw_transition_is_exact_across_modes(self):
+        original = self._state("gl", candidate=False)
+        for mode in ("gl-live", "metal-live"):
+            result = fc.compare_draw_indexed(
+                original, self._state(mode, candidate=True))
+            self.assertEqual(result["disposition"], "exact", result)
+
+    def test_count_base_arguments_and_index_fallback_are_compared(self):
+        original = self._state("gl", candidate=False, count_arg=0, base_arg=7)
+        self.assertEqual(fc.compare_draw_indexed(
+            original, self._state("gl-live", candidate=True, count_arg=0,
+                                  base_arg=7))["disposition"], "exact")
+        explicit = self._state("gl", candidate=False, count_arg=12, base_arg=0)
+        self.assertEqual(fc.compare_draw_indexed(
+            explicit, self._state("metal-live", candidate=True, count_arg=12,
+                                  base_arg=0))["disposition"], "exact")
+        cases = (
+            self._state("metal-live", candidate=True, count_arg=0, base_arg=8),
+            self._state("metal-live", candidate=True, count_arg=13, base_arg=7),
+            self._state("metal-live", candidate=True, count_arg=0, base_arg=7,
+                        fallback=8192),
+        )
+        for mismatch in cases:
+            self.assertEqual(
+                fc.compare_draw_indexed(original, mismatch)["disposition"],
+                "divergent")
+
+    def test_effect_and_preservation_mutations_diverge(self):
+        original = self._state("gl", candidate=False)
+        cases = (
+            lambda o: self._patch(o, "master", 0x128, 1, 1),
+            lambda o: self._patch(o, "master", 0x170, 1, 1),
+            lambda o: self._patch(o, "master", 0x70, 0x7100, 8),
+            lambda o: self._patch(o, "master", 0x08, 5),
+            lambda o: self._patch(o, "master", 0x00, 0, 8),
+            lambda o: self._patch(o, "master", 0x10, 0x7F, 1),
+            lambda o: self._patch(o, "master", 0x78, 0, 8, "entry"),
+            lambda o: self._patch(o, "handle", 0x00, 0x9999, 8),
+            lambda o: o["registers"]["entry"].__setitem__("rsi", 2),
+            lambda o: o["registers"]["entry"].__setitem__("rcx", 9),
+            lambda o: self._patch(o, "master", 0x68, 5, 4, "entry"),
+        )
+        for mutate in cases:
+            with self.subTest(mutant=mutate):
+                candidate = self._state("gl-live", candidate=True, mutate=mutate)
+                result = fc.compare_draw_indexed(original, candidate)
+                self.assertEqual(result["disposition"], "divergent", result)
+
+    def test_missing_shader_is_divergent(self):
+        original = self._state("gl", candidate=False)
+        no_shader = self._state(
+            "gl-live", candidate=True,
+            mutate=lambda o: self._patch(o, "master", 0x70, 0, 8, "entry"))
+        self.assertEqual(fc.compare_draw_indexed(original, no_shader)["disposition"],
+                         "divergent")
+
+
+class ResolveContractTests(unittest.TestCase):
+    HANDLE, TEXTURE = 0x1000, 0x2000
+
+    def _state(self, mode, *, candidate=False, texture_name=42, width=1728,
+               height=1117, mutate=None):
+        entry = bytearray(0x30)
+        struct.pack_into("<I", entry, 0x04, texture_name)
+        struct.pack_into("<I", entry, 0x28, width)
+        struct.pack_into("<I", entry, 0x2C, height)
+        exit_bytes = bytearray(entry)
+        observation = {
+            "status": "observed", "admission": {"complete": True},
+            "image_base": 0x100000000, "return_address": 0x100ED7926,
+            "invocation": 1,
+            "evidence_tier": ("authentic-candidate" if candidate
+                              else "authentic-original"),
+            "registers": {
+                "entry": {"rdi": self.HANDLE, "rsi": self.TEXTURE},
+                "exit": {"rdi": self.HANDLE, "rsi": self.TEXTURE}},
+            "memory": {
+                "entry": {"texture": {"address": self.TEXTURE,
+                                      "bytes": bytes(entry).hex()}},
+                "exit": {"texture": {"address": self.TEXTURE,
+                                     "bytes": bytes(exit_bytes).hex()}}},
+        }
+        if mutate is not None:
+            mutate(observation)
+        symbol = ("eu4_gl_live_resolve" if mode == "gl-live"
+                  else "eu4_metal_live_resolve")
+        request = {"function": "_GfxResolve", "rva": "0x15ece13",
+                   "replacement": {"symbol": symbol} if candidate else None,
+                   "executable_sha256": "a" * 64}
+        return {"request": request, "observation": observation,
+                "record": {"mode": mode}}
+
+    def test_resolve_exact_and_divergent_controls(self):
+        original = self._state("gl", texture_name=42)
+        gl_live = self._state("gl-live", candidate=True, texture_name=42)
+        og = fc.compare_resolve(original, gl_live)
+        self.assertEqual((og["disposition"], og["findings"], og["excluded_offsets"]),
+                         ("exact", [], []))
+        metal = self._state("metal-live", candidate=True, texture_name=622)
+        for pair in ((original, metal), (gl_live, metal)):
+            res = fc.compare_resolve(*pair)
+            self.assertEqual(
+                (res["disposition"], res["findings"], res["excluded_offsets"]),
+                ("exact", [], ["0x4", "0x5", "0x6", "0x7"]))
+        gl_diff_name = self._state("gl-live", candidate=True, texture_name=99)
+        self.assertEqual(
+            fc.compare_resolve(original, gl_diff_name)["disposition"], "divergent")
+        self.assertEqual(
+            fc.compare_resolve(
+                original, self._state("metal-live", candidate=True, width=800)
+            )["disposition"], "divergent")
+        self.assertEqual(
+            fc.compare_resolve(
+                self._state("gl", width=0),
+                self._state("gl-live", candidate=True, width=0)
+            )["disposition"], "divergent")
+        self.assertEqual(
+            fc.compare_resolve(
+                self._state("gl", mutate=lambda o: o["registers"]["entry"].__setitem__("rdi", 0)),
+                self._state("gl-live", candidate=True,
+                            mutate=lambda o: o["registers"]["entry"].__setitem__("rdi", 0))
+            )["disposition"], "divergent")
+        def _mutate_exit(obs):
+            raw = bytearray.fromhex(obs["memory"]["exit"]["texture"]["bytes"])
+            raw[0x10] ^= 0xFF
+            obs["memory"]["exit"]["texture"]["bytes"] = bytes(raw).hex()
+        self.assertEqual(
+            fc.compare_resolve(
+                original, self._state("metal-live", candidate=True, mutate=_mutate_exit)
+            )["disposition"], "divergent")
+        bad_addr = self._state(
+            "gl-live", candidate=True,
+            mutate=lambda o: o["memory"]["entry"]["texture"].__setitem__("address", 0))
+        self.assertEqual(
+            fc.compare_resolve(original, bad_addr)["disposition"], "incomplete")
+
+
 class BlendStateContractTests(unittest.TestCase):
     def _state(self, mode, *, candidate=False, object_mutation=None):
         descriptor = bytes(range(0x24))
@@ -5157,3 +5385,29 @@ class SetterTrustedPathTests(unittest.TestCase):
             [(1, "GfxInit", "0x15ea4dd"), (2, "Setup2d", "0x149aa10")])
         self.assertEqual((multi["scientific"]["breakpoint_hit_count"],
                           multi["scientific"]["caller_match_count"]), (12, 2))
+
+    def test_direct_callsite_decoder_and_fallback(self):
+        """T1: _direct_callsite recognizes direct E8 rel32 calls and falls back otherwise."""
+        import importlib.util
+        fake_lldb = mock.MagicMock(debugger=None)
+        with mock.patch.dict(sys.modules, {"lldb": fake_lldb}):
+            spec = importlib.util.spec_from_file_location("eu4_function_trace_test", trace.SCRIPT)
+            ft = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(ft)
+        base = 0x100000000
+        err = mock.MagicMock()
+        err.Success.return_value = True
+        proc = mock.MagicMock()
+        # Positive and negative rel32 targeting 0x15ea789 from caller_rva 0x150d8bb / 0x1600000.
+        for caller, target in ((0x150d8bb, 0x15ea789), (0x1600000, 0x15ea789)):
+            proc.ReadMemory.return_value = b"\xe8" + struct.pack("<i", target - caller)
+            self.assertEqual(ft._direct_callsite(proc, base, caller, target, err),
+                             base + caller - 5)
+        # Wrong target, non-E8 indirect call, short caller_rva, or failed read fall back to None.
+        proc.ReadMemory.return_value = b"\xe8" + struct.pack("<i", 0x1234)
+        self.assertIsNone(ft._direct_callsite(proc, base, 0x150d8bb, 0x15ea789, err))
+        proc.ReadMemory.return_value = b"\xff\xd0\x90\x90\x90"
+        self.assertIsNone(ft._direct_callsite(proc, base, 0x150d8bb, 0x15ea789, err))
+        self.assertIsNone(ft._direct_callsite(proc, base, 4, 0x15ea789, err))
+        err.Success.return_value = False
+        self.assertIsNone(ft._direct_callsite(proc, base, 0x150d8bb, 0x15ea789, err))

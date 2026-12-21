@@ -630,12 +630,16 @@ bool identifier_used_outside_line(const std::string &code,
     return false;
 }
 
-std::string unique_identifier(const std::string &code, const std::string &stem) {
+std::string unique_identifier(const std::string &code, const std::string &stem,
+                              const std::set<std::string> *extra = nullptr) {
     static const std::regex identifier(R"([A-Za-z_]\w*)");
     std::set<std::string> identifiers;
     for (std::sregex_iterator it(code.begin(), code.end(), identifier), end;
          it != end; ++it) {
         identifiers.insert((*it)[0]);
+    }
+    if (extra != nullptr) {
+        identifiers.insert(extra->begin(), extra->end());
     }
     std::string name = stem;
     while (identifiers.count(name)) name += "_";
@@ -648,6 +652,343 @@ struct CompiledStage {
     std::vector<uint32_t> spirv;
     std::string msl;
 };
+
+struct OrientationFunction {
+    std::string name;
+    std::vector<std::string> sampler_parameters;
+    std::vector<std::string> cube_parameters;
+    size_t params_start = 0;
+    size_t params_end = 0;
+    bool has_body = false;
+    size_t body_start = 0;
+    size_t body_end = 0;
+};
+
+struct OrientationSignature {
+    size_t arity = 0;
+    std::vector<size_t> sampler_positions;
+};
+
+struct OrientationScope {
+    enum Kind { Constant, Parameter, Cube } kind = Constant;
+    bool constant_value = false;
+    std::string bool_name;
+};
+
+std::vector<std::pair<size_t, size_t>> top_level_spans(const std::string &text) {
+    std::vector<std::pair<size_t, size_t>> spans;
+    int depth = 0;
+    size_t start = 0;
+    for (size_t i = 0; i < text.size(); i++) {
+        const char c = text[i];
+        if (c == '(') depth++;
+        else if (c == ')') depth--;
+        else if (c == ',' && depth == 0) {
+            spans.emplace_back(start, i);
+            start = i + 1;
+        }
+    }
+    bool any = false;
+    for (char c : text) {
+        if (!std::isspace(static_cast<unsigned char>(c))) { any = true; break; }
+    }
+    if (any) spans.emplace_back(start, text.size());
+    return spans;
+}
+
+std::string sampler_parameter_name(const std::string &parameter, const char *kind) {
+    static const std::regex sampler2d(R"(\bsampler2D\s+([A-Za-z_]\w*))");
+    static const std::regex samplercube(R"(\bsamplerCube\s+([A-Za-z_]\w*))");
+    std::smatch match;
+    const std::regex &pattern = std::strcmp(kind, "sampler2D") == 0
+                                    ? sampler2d : samplercube;
+    if (!std::regex_search(parameter, match, pattern)) return "";
+    return match[1].str();
+}
+
+bool call_argument_spans(const std::string &body, size_t open,
+                         std::vector<std::pair<size_t, size_t>> &spans,
+                         size_t &close) {
+    spans.clear();
+    int depth = 0;
+    size_t start = open + 1;
+    for (size_t i = start; i < body.size(); i++) {
+        const char c = body[i];
+        if (c == '(') depth++;
+        else if (c == ')') {
+            if (depth == 0) {
+                bool any = false;
+                for (size_t k = start; k < i; k++) {
+                    if (!std::isspace(static_cast<unsigned char>(body[k]))) {
+                        any = true;
+                        break;
+                    }
+                }
+                if (any) spans.emplace_back(start, i);
+                close = i;
+                return true;
+            }
+            depth--;
+        } else if (c == ',' && depth == 0) {
+            spans.emplace_back(start, i);
+            start = i + 1;
+        }
+    }
+    return false;
+}
+
+bool sampler_orientation(const std::string &argument,
+                         const std::map<std::string, OrientationScope> &scope,
+                         OrientationScope &out, std::string &error) {
+    size_t start = 0, end = argument.size();
+    while (start < end && std::isspace(static_cast<unsigned char>(argument[start]))) start++;
+    while (end > start && std::isspace(static_cast<unsigned char>(argument[end - 1]))) end--;
+    const std::string name = argument.substr(start, end - start);
+    static const std::regex identifier(R"([A-Za-z_]\w*)");
+    if (!std::regex_match(name, identifier)) {
+        error = "a target-backed program must pass a sampler by its declared name, not " + name;
+        return false;
+    }
+    auto found = scope.find(name);
+    if (found == scope.end()) {
+        error = "a target-backed program samples through a sampler that is not declared in the stage interface";
+        return false;
+    }
+    out = found->second;
+    return true;
+}
+
+std::string rewrite_sampler_orientation(
+    const std::string &code, const std::set<std::string> &flipped,
+    const std::set<std::string> &declared, const std::string &helper,
+    const std::string &orient_helper) {
+    if (flipped.empty()) return code;
+    if (helper.empty() || orient_helper.empty()) {
+        fail("target-backed orientation requires generated helpers");
+    }
+    static const std::regex header(
+        R"(^[ \t]*(?!(?:if|for|while|switch|return|else|do|discard|break|continue)\b)([A-Za-z_]\w*)[ \t]+([A-Za-z_]\w*)[ \t]*\(([^()]*)\)[ \t]*([;{]))",
+        std::regex_constants::ECMAScript | std::regex_constants::multiline);
+    std::map<std::string, std::vector<OrientationSignature>> signatures;
+    std::vector<OrientationFunction> functions;
+    for (std::sregex_iterator it(code.begin(), code.end(), header), end;
+         it != end; ++it) {
+        const std::smatch &match = *it;
+        const size_t params_start = static_cast<size_t>(match[3].first - code.begin());
+        const size_t params_end = static_cast<size_t>(match[3].second - code.begin());
+        const std::string params = code.substr(params_start, params_end - params_start);
+        const auto pieces = top_level_spans(params);
+        OrientationFunction function;
+        function.name = match[2].str();
+        function.params_start = params_start;
+        function.params_end = params_end;
+        OrientationSignature signature;
+        signature.arity = pieces.size();
+        for (size_t i = 0; i < pieces.size(); i++) {
+            const std::string piece = params.substr(pieces[i].first,
+                                                    pieces[i].second - pieces[i].first);
+            const std::string sampler = sampler_parameter_name(piece, "sampler2D");
+            function.sampler_parameters.push_back(sampler);
+            if (!sampler.empty()) signature.sampler_positions.push_back(i);
+            const std::string cube = sampler_parameter_name(piece, "samplerCube");
+            if (!cube.empty()) function.cube_parameters.push_back(cube);
+        }
+        if (!signature.sampler_positions.empty()) {
+            auto &known = signatures[function.name];
+            bool duplicate = false;
+            for (const OrientationSignature &entry : known) {
+                if (entry.arity == signature.arity &&
+                    entry.sampler_positions == signature.sampler_positions) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) known.push_back(signature);
+        }
+        const std::string delimiter = match[4].str();
+        if (delimiter == "{") {
+            const size_t open = static_cast<size_t>(match[4].first - code.begin());
+            function.has_body = true;
+            function.body_start = open;
+            int depth = 0;
+            for (size_t i = open; i < code.size(); i++) {
+                if (code[i] == '{') depth++;
+                else if (code[i] == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        function.body_end = i;
+                        break;
+                    }
+                }
+            }
+            if (function.body_end == 0) {
+                fail("unbalanced function body in the stage");
+            }
+        }
+        functions.push_back(std::move(function));
+    }
+    std::vector<std::pair<size_t, std::string>> edits;
+    static const std::set<std::string> legacy{
+        "texture2DProjLod", "texture2DProj", "texture2DLod", "texture2DGrad",
+        "textureCubeLod", "textureCube", "texture2D"};
+    static const std::regex call_pattern(R"(\b([A-Za-z_]\w*)\s*\()");
+    for (const OrientationFunction &function : functions) {
+        std::map<std::string, OrientationScope> scope;
+        for (const std::string &name : declared) {
+            OrientationScope entry;
+            entry.kind = OrientationScope::Constant;
+            entry.constant_value = flipped.count(name) != 0;
+            scope[name] = entry;
+        }
+        for (const std::string &name : function.cube_parameters) {
+            OrientationScope entry;
+            entry.kind = OrientationScope::Cube;
+            scope[name] = entry;
+        }
+        std::map<std::string, std::string> bool_names;
+        std::set<std::string> used_bools;
+        for (const std::string &name : function.sampler_parameters) {
+            if (name.empty() || bool_names.count(name) != 0) continue;
+            const std::string bool_name =
+                unique_identifier(code, name + "_flip", &used_bools);
+            used_bools.insert(bool_name);
+            bool_names[name] = bool_name;
+            OrientationScope entry;
+            entry.kind = OrientationScope::Parameter;
+            entry.bool_name = bool_name;
+            scope[name] = entry;
+        }
+        if (function.has_body) {
+            const std::string body = code.substr(function.body_start,
+                                                 function.body_end - function.body_start);
+            std::vector<std::pair<size_t, std::string>> body_edits;
+            for (std::sregex_iterator it(body.begin(), body.end(), call_pattern), end;
+                 it != end; ++it) {
+                const std::smatch &call = *it;
+                const std::string name = call[1].str();
+                const size_t open = static_cast<size_t>(call[0].first - body.begin()) +
+                                    static_cast<size_t>(call.length() - 1);
+                std::vector<std::pair<size_t, size_t>> spans;
+                size_t close = 0;
+                if (!call_argument_spans(body, open, spans, close)) {
+                    fail("unbalanced call in the stage");
+                }
+                std::vector<std::string> arguments;
+                for (const auto &span : spans) {
+                    arguments.push_back(body.substr(span.first, span.second - span.first));
+                }
+                auto signature_found = signatures.find(name);
+                if (signature_found != signatures.end()) {
+                    std::vector<OrientationSignature> candidates;
+                    for (const OrientationSignature &entry : signature_found->second) {
+                        if (entry.arity == arguments.size()) candidates.push_back(entry);
+                    }
+                    if (candidates.empty()) continue;
+                    struct Match {
+                        OrientationSignature signature;
+                        std::vector<OrientationScope> flips;
+                    };
+                    std::vector<Match> matches;
+                    for (const OrientationSignature &entry : candidates) {
+                        Match match;
+                        match.signature = entry;
+                        bool ok = true;
+                        for (size_t index : entry.sampler_positions) {
+                            OrientationScope flip;
+                            std::string error;
+                            if (index >= arguments.size() ||
+                                !sampler_orientation(arguments[index], scope, flip, error) ||
+                                flip.kind == OrientationScope::Cube) {
+                                ok = false;
+                                break;
+                            }
+                            match.flips.push_back(flip);
+                        }
+                        if (ok) matches.push_back(std::move(match));
+                    }
+                    if (matches.size() != 1) {
+                        fail("cannot establish the sampler provenance of call " + name);
+                    }
+                    const Match &match = matches[0];
+                    for (size_t i = 0; i < match.signature.sampler_positions.size(); i++) {
+                        const OrientationScope &flip = match.flips[i];
+                        const std::string value =
+                            flip.kind == OrientationScope::Constant
+                                ? (flip.constant_value ? "true" : "false")
+                                : flip.bool_name;
+                        const size_t position =
+                            spans[match.signature.sampler_positions[i]].second;
+                        body_edits.emplace_back(position, ", " + value);
+                    }
+                    continue;
+                }
+                if (legacy.count(name) == 0 || arguments.empty()) continue;
+                OrientationScope orientation;
+                std::string error;
+                if (!sampler_orientation(arguments[0], scope, orientation, error)) {
+                    fail(error);
+                }
+                if (orientation.kind == OrientationScope::Cube) continue;
+                if (orientation.kind == OrientationScope::Constant &&
+                    !orientation.constant_value) {
+                    continue;
+                }
+                const bool first_form = name == "texture2D" &&
+                                        (arguments.size() == 2 || arguments.size() == 3);
+                const bool lod_form = name == "texture2DLod" && arguments.size() == 3;
+                if ((!first_form && !lod_form) || arguments.size() < 2) {
+                    fail(name + " is outside the supported target-backed sampling forms");
+                }
+                size_t coordinate_start = spans[1].first;
+                size_t coordinate_end = spans[1].second;
+                while (coordinate_start < coordinate_end &&
+                       std::isspace(static_cast<unsigned char>(body[coordinate_start]))) {
+                    coordinate_start++;
+                }
+                while (coordinate_end > coordinate_start &&
+                       std::isspace(static_cast<unsigned char>(body[coordinate_end - 1]))) {
+                    coordinate_end--;
+                }
+                if (orientation.kind == OrientationScope::Constant) {
+                    body_edits.emplace_back(coordinate_start, helper + "(");
+                    body_edits.emplace_back(coordinate_end, ")");
+                } else {
+                    body_edits.emplace_back(coordinate_start, orient_helper + "(");
+                    body_edits.emplace_back(
+                        coordinate_end, ", " + orientation.bool_name + ")");
+                }
+            }
+            for (const auto &edit : body_edits) {
+                edits.emplace_back(function.body_start + edit.first, edit.second);
+            }
+        }
+        const std::string params = code.substr(function.params_start,
+                                               function.params_end - function.params_start);
+        const auto parameter_spans = top_level_spans(params);
+        for (size_t i = 0; i < parameter_spans.size() &&
+                           i < function.sampler_parameters.size(); i++) {
+            const std::string &parameter = function.sampler_parameters[i];
+            if (parameter.empty()) continue;
+            auto bool_found = bool_names.find(parameter);
+            if (bool_found == bool_names.end()) continue;
+            edits.emplace_back(function.params_start + parameter_spans[i].second,
+                               ", bool " + bool_found->second);
+        }
+    }
+    std::sort(edits.begin(), edits.end(),
+              [](const std::pair<size_t, std::string> &left,
+                 const std::pair<size_t, std::string> &right) {
+                  if (left.first != right.first) return left.first > right.first;
+                  return left.second > right.second;
+              });
+    std::string result = code;
+    for (const auto &edit : edits) {
+        if (edit.first > result.size()) fail("orientation rewrite offset is invalid");
+        result.insert(result.begin() + static_cast<long>(edit.first),
+                      edit.second.begin(), edit.second.end());
+    }
+    return result;
+}
 
 struct RewriteOptions {
     const std::vector<StageRecord> *records = nullptr;
@@ -678,11 +1019,15 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
     std::string sampling_helpers;
     const bool any_flipped = options.flipped != nullptr && !options.flipped->empty();
     std::string target_uv = "eu4_target_uv";
+    std::string orient_uv = "eu4_orient_uv";
     if (any_flipped) {
         std::string combined = code + "\n#version 450";
         target_uv = unique_identifier(combined, "eu4_target_uv");
-        sampling_helpers = "vec2 " + target_uv +
-                           "(vec2 uv) { return vec2(uv.x, 1.0 - uv.y); }\n";
+        orient_uv = unique_identifier(combined + "\n" + target_uv, "eu4_orient_uv");
+        sampling_helpers =
+            "vec2 " + target_uv +
+            "(vec2 uv) { return vec2(uv.x, 1.0 - uv.y); }\nvec2 " + orient_uv +
+            "(vec2 uv, bool flip) { return flip ? vec2(uv.x, 1.0 - uv.y) : uv; }\n";
     }
     std::vector<std::string> members;
     std::vector<std::tuple<std::string, std::string, uint32_t, bool>> inactive_uniforms;
@@ -858,76 +1203,16 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
         }
     }
     if (any_flipped) {
-        // Direct global sampler calls receive coordinate orientation. Calls
-        // through sampler-typed parameters are refused rather than guessed.
-        if (std::regex_search(text, std::regex(R"(\([^)]*\bsampler2D\s+[A-Za-z_])"))) {
-            fail("target-backed orientation through sampler parameters is not supported by the live translator");
+        std::set<std::string> declared;
+        if (options.samplers != nullptr) {
+            for (const auto &entry : *options.samplers) declared.insert(entry.first);
         }
-        for (const std::string &name : *options.flipped) {
-            static const std::regex texture_call(
-                R"(\btexture2D(Lod)?\s*\(\s*([A-Za-z_]\w*)\s*,\s*)");
-            std::string rebuilt;
-            size_t cursor = 0;
-            while (cursor < text.size()) {
-                std::smatch match;
-                const std::string rest = text.substr(cursor);
-                if (!std::regex_search(rest, match, texture_call)) {
-                    rebuilt += rest;
-                    break;
-                }
-                const size_t match_start = cursor + static_cast<size_t>(match.position());
-                const size_t match_end = match_start + static_cast<size_t>(match.length());
-                if (match[2] != name) {
-                    rebuilt += text.substr(cursor, match_end - cursor);
-                    cursor = match_end;
-                    continue;
-                }
-                // Find the top-level argument span of the coordinate.
-                size_t open = text.find('(', match_start);
-                int depth = 0;
-                size_t arg_start = match_end;
-                size_t arg_end = std::string::npos;
-                size_t comma_count = 0;
-                size_t coord_start = 0, coord_end = 0;
-                for (size_t q = open; q < text.size(); q++) {
-                    const char c = text[q];
-                    if (c == '(') depth++;
-                    else if (c == ')') {
-                        depth--;
-                        if (depth == 0) break;
-                    } else if (c == ',' && depth == 1) {
-                        comma_count++;
-                        if (comma_count == 1) coord_start = q + 1;
-                        if (comma_count == 2) coord_end = q;
-                    }
-                }
-                if (comma_count == 1) {
-                    size_t close = text.find(')', open);
-                    // Find matching close brace with depth.
-                    depth = 0;
-                    for (size_t q = open; q < text.size(); q++) {
-                        if (text[q] == '(') depth++;
-                        else if (text[q] == ')') {
-                            depth--;
-                            if (depth == 0) { close = q; break; }
-                        }
-                    }
-                    coord_end = close;
-                }
-                if (coord_start == 0 || coord_end == std::string::npos || coord_end < coord_start) {
-                    fail("target-backed sampling call has an unsupported form");
-                }
-                size_t cs = coord_start, ce = coord_end;
-                while (cs < ce && std::isspace(static_cast<unsigned char>(text[cs]))) cs++;
-                while (ce > cs && std::isspace(static_cast<unsigned char>(text[ce - 1]))) ce--;
-                rebuilt += text.substr(cursor, cs - cursor);
-                rebuilt += target_uv + "(" + text.substr(cs, ce - cs) + ")";
-                cursor = ce;
-                (void)arg_start;
-                (void)arg_end;
-            }
-            text = rebuilt;
+        if (options.inactive_samplers != nullptr) {
+            declared.insert(options.inactive_samplers->begin(),
+                            options.inactive_samplers->end());
         }
+        text = rewrite_sampler_orientation(text, *options.flipped, declared,
+                                           target_uv, orient_uv);
     }
     static const std::vector<std::pair<std::string, std::string>> legacy = {
         {"texture2DProjLod", "textureProjLod"},

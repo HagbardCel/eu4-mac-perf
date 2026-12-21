@@ -69,8 +69,23 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
   `.build/r12-raster-4-2-gm`). M trace artifact `5610191c...`, G artifact
   `dd1874e5...`. M capture `dsh-metal-tkvm8t9p/metal-live` passed the
   non-default CCW state boundary (`caller 0x146ea48`) and stopped at `_GfxDraw`.
-- **Limits:** Non-default CCW (`0x0901`, `caller 0x146ea48`) currently has
-  `live_host` control and M capture reach only (no O/G/M trace at that caller
-  yet — use `eu4_trace` with `caller_rva: "0x146ea48"` to close it). Wireframe
-  remains explicitly refused in M `gfx_apply_raster` and is covered by host
-  negative controls.
+- **Round-13 non-default CCW trace:** M `dsh-trace-c58ynfzu` (artifact
+  `d1aef159...`, `caller_rva: "0x146ea48"`, caller
+  `CBitmapFont::RenderToTexture`, selected global hit/invocation 141) captured
+  entry state `front_face=0x901` (`state` bytes
+  `05040000021b00000109000000010000...`), master entry snapshot, and the
+  post-call master snapshot update with `returned: true`, `ops_executed=4680`
+  and presented image `c668b054...`. O attempt `dsh-trace-edfnglm1`
+  (`caller_rva 0x146ea48`, same selectors) stopped incomplete with
+  `breakpoint_hit_count=43`, `caller_match_count=0` because the 120 s session
+  cap expires before hit 141; G was not retried after that operational limit.
+  Direct O/G traces at this caller remain open (M-only witness).
+- **Indirect CCW corroboration:** the terrain `_GfxDrawIndexed` O/G/M exact
+  traces `dsh-trace-col1q1fw` / `dsh-trace-ny62_lca` / `dsh-trace-bp0ffhmv`
+  all observe the master raster snapshot with front face `0x901` and compare
+  `exact`.
+- **Limits:** Non-default CCW (`0x0901`, `caller 0x146ea48`) has `live_host`
+  control, M capture reach and an M trace witness; O/G direct traces at this
+  caller are blocked by the 120 s trace session limit (global hit 141).
+  Wireframe remains explicitly refused in M `gfx_apply_raster` and is covered
+  by host negative controls.

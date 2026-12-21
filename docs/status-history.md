@@ -2,6 +2,62 @@
 
 Historical phase logs, corrective passes, and archived acceptance records. See [status.md](status.md#migration-orientation) for the current migration orientation.
 
+## Window 4 integration, C1–C5 fixes, and Option 2 tooling (V1, T1, T3) (2026-12-21)
+
+Integrated autonomous DSH Window 4 on `eu4-mac-perf-link8-next/workspace`
+(`7e828c1..d524f42`, `session-2eb94286-87f1-4b5a-aea3-de1697a40e71`, launch
+`720e0a3ea4f443668e85536ebebecbff`, 3 rounds, clean settlement, 0 operational
+failures, 28/28 live acquisitions `restored: true`) onto `redevelopment`,
+together with candidate fixes C1–C5 and operator-approved Option 2 packages
+V1, T1, and T3 (permanent harness ceiling raised `58,460 → 58,600 LOC`).
+
+- **Migration progress integrated (`7e828c1..d524f42` + C1–C5 fixes):**
+  Exclusive Metal expanded from 36 → 39 replacements (22 guards remaining; 24 GL
+  live sites; 25 `LIVE_CONTRACTS`), completing O/G/M `exact` for
+  `_GfxSetIndexBuffer` (`px27plss`/`1wm9sgac` ↔ `4dfiqzs2`),
+  `_GfxCreateRenderTargetTexture` `fmt=9` inv 37 (`lva3t90e`/`265sn2yk` ↔
+  `l8k80fcd`), `_GfxDrawIndexed` terrain inv 1 (`col1q1fw` ↔ `ny62_lca` ↔
+  `bp0ffhmv`), and O/G `exact` for `_GfxResolve` (`158mdvww` ↔ `9ws9kz71`; M
+  trace `eggiy7cn` timed out). Added dynamic `flip_v_mask` oriented shader
+  variants with `sampler2D` parameter propagation, empirically verified
+  linear-minification anisotropy, and `_GfxResolve` Metal blit support.
+  Exclusive Metal capture `dsh-metal-b1h6cvg2/metal-live` reached **897,948
+  operations** (~35 FPS, 28.6 ms/frame) into the main menu until the 120 s
+  deadline (0 GL traps, 0 prohibited GL, 0 invariant failures), with two open
+  caveats: `gfx_init_metal.cpp` leaves `caps[7..10]=0` (causing EU4 to write
+  `draw_trees=no` and skip `_GfxDrawIndexedInstanced`), and
+  `checkpoint-present.bgra` captures only Frame 0 (`c668b054...`).
+- **Candidate fixes applied before integration (C1–C5, `ΔH = 0`):**
+  - **C1:** Moved `GfxRetainedUniforms` onto `ShaderRecord` so flip-V program
+    variants of the same GL shader share latest uploaded uniforms instead of
+    reading stale or missing per-variant snapshots, with foreign-index refusal
+    and `live_host.mm` controls.
+  - **C2:** Hardened `metal_incremental_resolve_texture` (`backend.mm`) to
+    validate live target-backed destination (`owner >= 0`), single-sample
+    storage, full-height extent (`height == source.height == destination.height`),
+    and command-buffer binding (`check_command_buffer` + `bind_command_buffer`)
+    **before** encoding `MTLBlitCommandEncoder` (fixing a real bug where
+    resolving on a fresh command buffer failed `metal_incremental_complete`).
+  - **C3:** Rejected `OrientationScope::Cube` inside `sampler_positions`
+    overload matching and tracked generated `bool_names` uniqueness in
+    `renderer/metal/shader_translate.mm`, with cube-overload refusal control.
+  - **C4:** Added `ResolveContractTests` to `tests/test_trace.py`, tightened
+    `compare_resolve` to require non-null `rdi` handles, and added positive +
+    6 negative `_GfxResolve` controls to `validation/live_host.mm`.
+  - **C5:** Corrected misplaced/stale entries in `docs/knowledge/renderer/live-seams.md`.
+- **Operator-approved Option 2 packages (V1, T1, T3):**
+  - **V1:** Restored coherent `(kGfxDrawMaxUniformVec4s + 1)` E1-S01
+    over-capacity payload in `validation/host.mm` and updated
+    `TYPED_FIXTURE_SOURCES["validation/host.mm"]` in `validation/qualify.py`
+    to `30893ca4c56db74ee74028952a48954ba045abd82aafef133e9096cab5b3be1c`.
+  - **T1:** Added direct `E8 rel32` callsite-gated `caller_rva` breakpoints in
+    `tools/trace/function_trace.py` (with non-`E8` fallback and real LLDB
+    original/candidate + unit controls in `tests/test_trace.py`).
+  - **T3:** Compacted consecutive identical steady-state `window_probes` in
+    `tools/original_process.py::_probe_loop` (preserving all 0.25 s placement
+    enforcement, transitions, latest sample, and `window_probe_count`), with
+    compaction and verification controls in `tests/test_capture.py`.
+
 ## Windows 1–3 integration and harness hardening (2026-12-20)
 
 Integrated three consecutive 120-minute autonomous DSH windows on

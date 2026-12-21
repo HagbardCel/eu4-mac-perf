@@ -576,8 +576,8 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
             return reinterpret_cast<const uint8_t *>(&f.master)[off];
         };
 
-        /* Coherent 10-vec4 over-capacity control (E1-S01): setter writes word_count=10,
-           header declares 40 dwords over a readable 160-byte payload, while scratch caps at 144. */
+        /* Coherent over-capacity control (E1-S01): one vec4 past the per-binding
+           capacity with a readable payload; prepare must refuse without touching state. */
         uint8_t m_snap[sizeof(f.master)], r_snap[sizeof(f.retained)];
         auto snap_state = [&]() {
             memcpy(m_snap, &f.master, sizeof(m_snap));
@@ -588,12 +588,14 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
                    memcmp(&f.retained, r_snap, sizeof(r_snap)) == 0;
         };
 
-        uint8_t over_payload[160] = {};
-        Eu4EngineFixture::CbHeader over_hdr = {40u, 0u, over_payload};
+        uint8_t over_payload[(kGfxDrawMaxUniformVec4s + 1) * 16] = {};
+        Eu4EngineFixture::CbHeader over_hdr = {
+            static_cast<std::uint32_t>((kGfxDrawMaxUniformVec4s + 1) * 4), 0u, over_payload};
         gfx_set_constant_buffer(&f.cb_handle, &over_hdr, 1u, kSelectorReadFromBuffer);
         snap_state();
         GfxDrawInputs over = f.inputs;
-        over.uniform = {.location = 7, .vec4_count = 10u,
+        over.uniform = {.location = 7,
+                        .vec4_count = static_cast<std::uint32_t>(kGfxDrawMaxUniformVec4s + 1),
                         .cb_header = &over_hdr, .cb_header_size = sizeof(over_hdr),
                         .cb_payload = over_payload, .cb_payload_size = sizeof(over_payload)};
         require_ctrl(gfx_draw_prepare(&f.master_handle, 0, 0, &over, &f.retained,
@@ -601,7 +603,7 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
                              EU4_UNSUPPORTED &&
                          !f.prepared.has_operation && guarded.head == kCanary &&
                          guarded.tail == kCanary && state_unchanged(),
-                     "10-vec4 canary control failed");
+                     "over-capacity canary control failed");
         gfx_set_constant_buffer(&f.cb_handle, &f.cb_hdr, 1u, kSelectorReadFromBuffer);
 
         if (status == EU4_OK) {
@@ -646,9 +648,9 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
             require_ctrl(gfx_draw_prepare(&f.master_handle, 0, 0, &samp_in, &f.retained,
                                           &guarded.scratch, &f.prepared, reason, sizeof(reason)) ==
                                  EU4_OK &&
-                             samp_draw.sampler_count == 1 && samp_draw.samplers == &guarded.scratch.sampler &&
+                             samp_draw.sampler_count == 1 && samp_draw.samplers == guarded.scratch.samplers.data() &&
                              samp_draw.texture_binding_count == 1 &&
-                             samp_draw.texture_bindings == &guarded.scratch.texture_binding &&
+                             samp_draw.texture_bindings == guarded.scratch.texture_bindings.data() &&
                              strcmp(samp_draw.samplers[0].name, syn_s.name) == 0 &&
                              samp_draw.samplers[0].unit == 0 && samp_draw.texture_bindings[0].unit == 0 &&
                              samp_draw.texture_bindings[0].texture_index == 3u &&
@@ -708,8 +710,10 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
             }
             memset(guarded.scratch.uniform_bytes.data(), 0x5A, 144);
             require_ctrl(f.retained.initialized && f.retained.shader == f.shader &&
-                             f.retained.program_index == 0u && f.retained.byte_count == 144 &&
-                             memcmp(f.retained.bytes.data(), exp_ret, 144) == 0 &&
+                             f.retained.program_index == 0u && f.retained.slot_count == 1 &&
+                             f.retained.slots[0].present && f.retained.slots[0].slot == 1 &&
+                             f.retained.slots[0].byte_count == 144 &&
+                             memcmp(f.retained.slots[0].bytes.data(), exp_ret, 144) == 0 &&
                              read_byte(kDirtyOffset) == 0 &&
                              read_byte(kGfxDrawVertexDirtyOffset) == 0,
                          "post-commit state verification failed");

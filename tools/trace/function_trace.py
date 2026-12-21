@@ -337,6 +337,18 @@ def _resolved_symbol(target, module, name):
     return address if address else None
 
 
+def _direct_callsite(process, image_base, caller_rva, target_rva, error):
+    """Return callsite address if caller_rva-5 is a direct `E8 rel32` call to target_rva."""
+    if not isinstance(caller_rva, int) or caller_rva < 5:
+        return None
+    callsite = image_base + caller_rva - 5
+    code = process.ReadMemory(callsite, 5, error)
+    if not code or len(code) != 5 or not error.Success() or code[0] != 0xE8:
+        return None
+    rel = struct.unpack("<i", code[1:5])[0]
+    return callsite if (caller_rva + rel) == target_rva else None
+
+
 def main(debugger):
     started = time.monotonic()
     spec = json.loads(open(os.environ["EU4_TRACE_SPEC"], encoding="utf-8").read())
@@ -418,6 +430,7 @@ def main(debugger):
             else:
                 observation["status"] = "no-invocation"
             return
+        entry_rva = int(spec["rva"], 16)
         if candidate:
             module = target.FindModule(lldb.SBFileSpec(candidate["library"]))
             address = _resolved_symbol(target, module, candidate["symbol"])
@@ -427,20 +440,49 @@ def main(debugger):
                 return
             breakpoint = target.BreakpointCreateByAddress(address)
         else:
-            breakpoint = target.BreakpointCreateByAddress(image_base + int(spec["rva"], 16))
+            breakpoint = target.BreakpointCreateByAddress(image_base + entry_rva)
         if breakpoint.GetNumLocations() == 0:
             observation["status"] = "unknown-function"
             observation["detail"] = "the declared entry address did not bind"
             return
         gate.SetEnabled(False)
-        if target_caller is None:
+        call_gate = None
+        if target_caller is not None:
+            callsite = _direct_callsite(process, image_base, target_caller,
+                                        entry_rva, error)
+            if callsite is not None:
+                call_gate = target.BreakpointCreateByAddress(callsite)
+                if call_gate.GetNumLocations() == 0:
+                    target.BreakpointDelete(call_gate.GetID())
+                    call_gate = None
+        if call_gate is not None:
+            breakpoint.SetEnabled(False)
+            call_gate.SetIgnoreCount(invocation - 1)
+        elif target_caller is None:
             breakpoint.SetIgnoreCount(invocation - 1)
         aborted = err = None
-        min_hits = invocation if target_caller is None else 1
+        min_hits = invocation if (target_caller is None and call_gate is None) else 1
+        gate_min_hits = invocation
         while len(captured) < count:
+            tid = None
+            if call_gate is not None:
+                process.Continue()
+                gthread, err = _wait_for_stop(listener, process, call_gate,
+                                              deadline, min_hits=gate_min_hits)
+                if gthread is None:
+                    break
+                matched = call_gate.GetHitCount()
+                gate_min_hits = matched + 1
+                call_gate.SetIgnoreCount(0)
+                call_gate.SetEnabled(False)
+                tid = gthread.GetThreadID()
+                breakpoint.SetThreadID(tid)
+                breakpoint.SetEnabled(True)
             process.Continue()
             thread, err = _wait_for_stop(listener, process, breakpoint, deadline,
-                                         min_hits=min_hits)
+                                         thread_id=tid, min_hits=min_hits)
+            if call_gate is not None:
+                breakpoint.SetEnabled(False)
             if thread is None:
                 break
             hit = breakpoint.GetHitCount()
@@ -452,18 +494,24 @@ def main(debugger):
                 ret_addr = (int.from_bytes(ret_bytes, "little")
                             if ret_bytes is not None and error.Success() else None)
                 if ret_addr is None or (ret_addr - image_base) != target_caller:
+                    if call_gate is not None:
+                        call_gate.SetEnabled(True)
                     continue
-                matched += 1
-                if matched < invocation:
-                    continue
-            record, failure = _capture(debugger, listener, spec, process, target,
-                                       thread, breakpoint, deadline, error,
-                                       candidate, image_base)
-            record["invocation"] = hit
+                if call_gate is None:
+                    matched += 1
+                    if matched < invocation:
+                        continue
+            record, failure = _capture(
+                debugger, listener, spec, process, target, thread,
+                None if call_gate is not None else breakpoint,
+                deadline, error, candidate, image_base)
+            record["invocation"] = matched if call_gate is not None else hit
             captured.append(record)
             if failure is not None:
                 aborted = failure
                 break
+            if call_gate is not None:
+                call_gate.SetEnabled(True)
         if aborted is None and len(captured) < count and _is_fatal_error(err):
             aborted = err
         if aborted is not None:

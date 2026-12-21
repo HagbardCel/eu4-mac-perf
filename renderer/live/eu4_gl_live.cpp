@@ -71,6 +71,9 @@ constexpr uint32_t kSetTexturesRva = 0x15ecbf2;
 constexpr uint8_t kSetTexturesPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 constexpr uint32_t kDrawRva = 0x15ea789;
 constexpr uint8_t kDrawPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
+constexpr uint32_t kDrawIndexedRva = 0x15eaa77;
+constexpr uint8_t kDrawIndexedPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
+constexpr std::size_t kGfxDrawIndexedCountOffset = 0x68;
 constexpr uint32_t kSetVertexBuffersRva = 0x15ebf41;
 constexpr uint8_t kSetVertexBuffersPrologue[6] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57};
 constexpr uint32_t kCreateBlendStateRva = 0x15e9d11;
@@ -112,6 +115,8 @@ constexpr uint8_t kUpdateTexturePrologue[9] = {0x4d, 0x85, 0xc9, 0x0f, 0x84,
                                                0x84, 0x00, 0x00, 0x00};
 constexpr uint32_t kSetIndexBufferRva = 0x15ec28e;
 constexpr uint8_t kSetIndexBufferPrologue[6] = {0x48, 0x85, 0xf6, 0x74, 0x28, 0x55};
+constexpr uint32_t kResolveRva = 0x15ece13;
+constexpr uint8_t kResolvePrologue[5] = {0x48, 0x85, 0xf6, 0x74, 0x4a};
 constexpr uint32_t kRvaGlIbCount = 0x2238584;
 constexpr uint32_t kRvaGlIbCacheTop = 0x2238588;
 constexpr uint32_t kRvaGlIbCache = 0x2238590;
@@ -804,6 +809,63 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_draw(
                  static_cast<GLsizei>(effective_count));
 }
 
+extern "C" __attribute__((visibility("default"))) void eu4_gl_live_draw_indexed(
+    void **handle, std::int32_t count_arg, std::uint64_t ignored,
+    std::int32_t base_vertex) {
+    using namespace eu4::re::gfx;
+    (void)ignored;
+    if (!eu4_live_range_readable(handle, sizeof(void *))) {
+        refuse("the engine handle is unreadable");
+    }
+    void *master = *handle;
+    if (master == nullptr ||
+        !eu4_live_range_readable(master, kGfxDrawMasterMinSize)) {
+        refuse("the engine master is null or unreadable");
+    }
+    void *shader = const_cast<void *>(load_pointer(master, kGfxDrawShaderOffset));
+    if (shader == nullptr) return;
+    if (!eu4_live_range_readable(shader, kGfxDrawShaderMinSize)) {
+        refuse("the current shader header is unreadable");
+    }
+    const auto *bytes = static_cast<const std::uint8_t *>(master);
+    auto *writable = static_cast<std::uint8_t *>(master);
+    const std::int32_t effective_count =
+        count_arg < 1 ? load_i32(master, kGfxDrawIndexedCountOffset) : count_arg;
+    if (bytes[kDirtyOffset] != 0) {
+        if (load_u32(shader, kGfxDrawShaderMagic1Offset) == 0 ||
+            load_u32(shader, kGfxDrawShaderMagic2Offset) == 0) {
+            writable[kDirtyOffset] = 0;
+        } else {
+            gl_upload_dirty_uniforms(master, shader);
+            shader = const_cast<void *>(load_pointer(master, kGfxDrawShaderOffset));
+        }
+    }
+    if (shader != nullptr && bytes[kGfxDrawVertexDirtyOffset] != 0) {
+        gl_enable_vertex_attribute_arrays(master, shader);
+        writable[kGfxDrawVertexDirtyOffset] = 0;
+    }
+    const GLenum mode =
+        static_cast<GLenum>(load_u32(master, kGfxDrawModeOffset));
+    if (base_vertex == 0) {
+        glDrawElements(mode, static_cast<GLsizei>(effective_count),
+                       GL_UNSIGNED_SHORT, nullptr);
+        return;
+    }
+    using DrawElementsBaseVertexFn =
+        void (*)(GLenum, GLsizei, GLenum, const void *, GLint);
+    static DrawElementsBaseVertexFn draw_elements_base_vertex = nullptr;
+    if (draw_elements_base_vertex == nullptr) {
+        draw_elements_base_vertex = reinterpret_cast<DrawElementsBaseVertexFn>(
+            dlsym(RTLD_DEFAULT, "glDrawElementsBaseVertex"));
+        if (draw_elements_base_vertex == nullptr) {
+            refuse("glDrawElementsBaseVertex is unavailable");
+        }
+    }
+    draw_elements_base_vertex(mode, static_cast<GLsizei>(effective_count),
+                              GL_UNSIGNED_SHORT, nullptr,
+                              static_cast<GLint>(base_vertex));
+}
+
 extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_buffers(
     void **handle, std::int32_t count, void *const *buffers, std::uint32_t first_slot,
     const std::uint32_t *offsets, const std::uint32_t *strides) {
@@ -1225,6 +1287,26 @@ eu4_gl_live_set_index_buffer(void *handle, void *buffer) {
 }
 
 extern "C" __attribute__((visibility("default"))) void
+eu4_gl_live_resolve(void *handle, void *header) {
+    (void)handle;
+    if (header == nullptr) return;
+    if (!eu4_live_range_readable(header, 0x30)) {
+        refuse("the resolve texture header is unreadable");
+    }
+    const GLuint name = static_cast<GLuint>(load_u32(header, 4));
+    const std::uint32_t width = load_u32(header, 0x28);
+    const std::uint32_t height = load_u32(header, 0x2c);
+    if (width > 0x7fffffffu || height > 0x7fffffffu) {
+        refuse("the resolve extents are outside the admitted domain");
+    }
+    glBindTexture(0x0de1u, name);
+    glCopyTexSubImage2D(0x0de1u, 0, 0, 0, 0, 0,
+                        static_cast<GLsizei>(width),
+                        static_cast<GLsizei>(height));
+    glBindTexture(0x0de1u, 0);
+}
+
+extern "C" __attribute__((visibility("default"))) void
 eu4_gl_live_update_texture(void *handle, const void *data, std::int32_t width,
                            std::int32_t height, void *unused,
                            void *header) {
@@ -1450,6 +1532,9 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         {"draw", kDrawRva, "_GfxDraw",
          static_cast<uint8_t>(sizeof kDrawPrologue), kDrawPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_draw)},
+        {"draw_indexed", kDrawIndexedRva, "_GfxDrawIndexed",
+         static_cast<uint8_t>(sizeof kDrawIndexedPrologue), kDrawIndexedPrologue,
+         reinterpret_cast<void (*)(void)>(eu4_gl_live_draw_indexed)},
         {"present", kPresentRva, "_GfxPresent",
          static_cast<uint8_t>(sizeof kPresentPrologue), kPresentPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_present)},
@@ -1504,6 +1589,9 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
         {"set_index_buffer", kSetIndexBufferRva, "_GfxSetIndexBuffer", 6,
          kSetIndexBufferPrologue,
          reinterpret_cast<void (*)(void)>(eu4_gl_live_set_index_buffer)},
+        {"resolve", kResolveRva, "_GfxResolve",
+         static_cast<uint8_t>(sizeof kResolvePrologue), kResolvePrologue,
+         reinterpret_cast<void (*)(void)>(eu4_gl_live_resolve)},
         {"set_blend_state", kSetBlendStateRva, "_GfxSetBlendState",
          static_cast<uint8_t>(sizeof kSetBlendStatePrologue),
          kSetBlendStatePrologue,

@@ -2049,15 +2049,13 @@ static Eu4Status validate_sampler_descriptor(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the captured anisotropy is outside the Metal domain");
     }
-    if (config->anisotropy > 1.0f) {
-        if (config->min_filter != MTLSamplerMinMagFilterLinear) {
-            /* GL anisotropic filtering only affects linear minification;
-               nearest minification keeps its isotropic single-texel sample. */
-            config->anisotropy = 1.0f;
-        } else if (config->mag_filter != MTLSamplerMinMagFilterLinear) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "anisotropic linear minification requires linear Metal magnification");
-        }
+    if (config->anisotropy > 1.0f &&
+        config->min_filter != MTLSamplerMinMagFilterLinear) {
+        /* GL anisotropic filtering only affects linear minification;
+           nearest minification keeps its isotropic single-texel sample.
+           With linear minification, macOS GL and Metal both apply
+           anisotropy independently of the magnification filter. */
+        config->anisotropy = 1.0f;
     }
     return EU4_OK;
 }
@@ -3889,6 +3887,88 @@ Eu4Status metal_incremental_destroy_target(Eu4MetalResources *resources,
     }
     resources->target_alive[target_index] = 0;
     resources->targets[target_index] = {};
+    return EU4_OK;
+}
+
+Eu4Status metal_incremental_resolve_texture(
+    Eu4MetalResources *resources, uint32_t target_index, uint32_t texture_index,
+    uint32_t width, uint32_t height, id<MTLCommandBuffer> command, char *reason,
+    size_t reason_size) {
+    Eu4Status status = check_incremental_context(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (command == nil) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "the resolve is missing a command buffer");
+    }
+    if (!target_available(resources, target_index)) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve render target is not available");
+    }
+    if (texture_index >= resources->textures.size() ||
+        texture_index >= resources->texture_alive.size() ||
+        !resources->texture_alive[texture_index] ||
+        resources->textures[texture_index].texture == nil) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve destination texture is not available");
+    }
+    const Eu4MetalTargetEntry &target = resources->targets[target_index];
+    id<MTLTexture> source = target.color;
+    id<MTLTexture> destination = resources->textures[texture_index].texture;
+    if (source == nil || destination == nil) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve source or destination storage is missing");
+    }
+    if (target.color_defined == false || source == destination ||
+        resources->textures[texture_index].owner_target == (int32_t)target_index) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve source and destination alias or are undefined");
+    }
+    const int32_t owner = resources->textures[texture_index].owner_target;
+    if (owner < 0 || owner >= (int32_t)resources->targets.size() ||
+        (resources->incremental &&
+         ((size_t)owner >= resources->target_alive.size() ||
+          !resources->target_alive[owner]))) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve destination is not a live render target");
+    }
+    if (source.sampleCount != 1 || destination.sampleCount != 1) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "multisampled resolve textures are unsupported");
+    }
+    if (width == 0 || height == 0 ||
+        width > source.width || width > destination.width ||
+        height != source.height || height != destination.height) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve copy extent is unsupported");
+    }
+    if (source.pixelFormat != destination.pixelFormat) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve copy formats differ");
+    }
+    status = check_command_buffer(resources, command, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = bind_command_buffer(resources, command, reason, reason_size);
+    if (status != EU4_OK) return status;
+    id<MTLBlitCommandEncoder> encoder = [command blitCommandEncoder];
+    if (encoder == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the Metal blit encoder could not be created");
+    }
+    [encoder copyFromTexture:source
+                  sourceSlice:0
+                  sourceLevel:0
+                 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(width, height, 1)
+                    toTexture:destination
+             destinationSlice:0
+             destinationLevel:0
+            destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [encoder endEncoding];
+    Eu4MetalTargetEntry &owner_target = resources->targets[owner];
+    owner_target.color_defined = true;
+    if (!owner_target.depth_present && !owner_target.stencil_present) {
+        owner_target.initialized = true;
+    }
     return EU4_OK;
 }
 

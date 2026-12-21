@@ -1197,6 +1197,27 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertEqual((ok, reason, len(rec["window_probes"])), (False, "exited", 1))
         with self.assertRaisesRegex(op.LaunchError, "actual game window isolation failed"):
             run_case(done_on_second=False, exits_on_wait=False)
+        # T3: steady-state placed probes compact while retaining transitions, latest sample, and failures.
+        pre = dict(gone_sample)
+        moved = dict(ok_sample, game_window={"window_id": 7, "x": 1756, "y": 27, "width": 1728, "height": 1117})
+        steady = [dict(ok_sample, game_window={"window_id": 7, "x": 1755, "y": 27, "width": 1728, "height": 1117},
+                       seq=i) for i in range(6)]
+        samples = iter([dict(pre, seq=0), dict(pre, seq=1), dict(pre, seq=2), *steady, moved])
+        rec_t3 = {"window_probes": [], "isolated": False, "loaded": True}
+        seen = [0]
+        def done_after_10(_placed):
+            seen[0] += 1
+            return seen[0] >= 10
+        with mock.patch.object(op.process, "run", side_effect=lambda *a, **k: mock.Mock(
+                stdout=json.dumps(next(samples)))), mock.patch.object(op.time, "sleep"):
+            ok3, reason3 = op._probe_loop(FakeGame(False), ["probe"], rec_t3,
+                                          op.time.monotonic() + 30, lambda: False, [], done_after_10, display)
+        self.assertEqual((ok3, reason3, rec_t3["window_probe_count"], len(rec_t3["window_probes"])),
+                         (True, "complete", 10, 5))
+        self.assertEqual([p.get("seq") for p in rec_t3["window_probes"]], [0, 2, 0, 5, None])
+        problems: list[str] = []
+        op._verify_probe_samples(rec_t3["window_probes"], 99, problems, display)
+        self.assertEqual(problems, [])
 
     def test_settings_failure_after_replacement(self):
         for restore_failure in (False, True):

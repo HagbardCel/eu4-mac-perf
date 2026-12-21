@@ -82,11 +82,27 @@ Indirect call instructions in the body: 1. An indirect site is not a resolved ca
   identity word). Both preserve the buffer header (`count=0x6000`, identity
   `0x0c57`), write master `+0x68 = 0x6000`, and leave unrelated master bytes
   unchanged.
-- **Next open frontier:** implement the M replacement at `0x15ec28e` (replace
-  `guard_set_ib` in `EU4_GUARD_SITES` with a replacement mapping), preserving
-  null-buffer return, element-array buffer binding semantics and master `+0x68`
-  count write; then verify exclusive M trace/capture and O/M and G/M
-  comparisons. Existing M capture `dsh-metal-xghd5g4u/metal-live` still stops
-  at this guard (`caller_rva 0x10d4b7c`) after the format-9 render-target
-  creation/binding. Host controls on the current build: arm64 301/0, x86_64
-  305/0; `tests.test_trace` 134 tests OK (9 skipped).
+## Round-13 exclusive-M replacement and comparisons (2026-12-21)
+
+- **M:** `eu4_metal_live_set_index_buffer` is installed at `0x15ec28e` as a
+  replacement (removed from `EU4_GUARD_SITES`; kSites row uses 5-byte
+  `kSetIB5`). It preserves the null-buffer early return (no state mutation),
+  validates the master/handle and buffer header, binds the registered canonical
+  Metal index buffer through `eu4_live_metal_bind_index_buffer` (including
+  0-based canonical buffer index 0), reads the u32 count at `buffer+0`, and
+  stores it at `master+0x68`. The adapter tracks `index_buffer` on buffer
+  records, rejects null/unknown/non-index buffers, and clears the binding on
+  buffer destruction.
+- **M trace and exact pairs:** M `dsh-trace-4dfiqzs2` inv 1, caller
+  `CPdxMapTerrainLayer::DrawTerrain(...)`, return RVA `0x10d4b7c`, artifact
+  SHA-256 `7021fa76...`. O `dsh-trace-px27plss` ↔ M is `exact`
+  (`.build/r13-set-ib-om`); G `dsh-trace-1wm9sgac` ↔ M is `exact`
+  (`.build/r13-set-ib-gm`), both with `findings: []` and `excluded_offsets:
+  ["0x4","0x5","0x6","0x7"]` (backend-local buffer identity word).
+- **Controls:** `validation/live_host.mm` site counts updated to 111 total
+  rows (`repl=38, dest=3, call=3, guard=23, trap=44`); arm64 307/0, x86_64
+  311/0; `tests.test_trace` 139 tests OK (9 skipped). Negative controls cover
+  unregistered/non-index buffer rejection and master preservation.
+- **Continuation:** the replacement unblocked M draw continuation past 13,288
+  operations to `_GfxDrawIndexed` (closed in
+  [`_GfxDrawIndexed.md`](../draw/_GfxDrawIndexed.md)).

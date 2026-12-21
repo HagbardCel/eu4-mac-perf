@@ -108,10 +108,19 @@ does not establish the attachment's actual bit width.
   `dsh-metal-fitmll_y/metal-live` (artifact `dacb8e3f...`) advanced from
   4,680 to 4,681 ops past the offscreen `_GfxClear` (`caller 0x146e986`) and
   stopped at `_GfxSetRasterizerState`.
+- **Round-13 trace status:** M trace `dsh-trace-qakng0ng` (artifact
+  `7021fa76...`, inv 71, caller `CBitmapFont::RenderToTexture` return RVA
+  `0x146e986`, selectors master `rdi:0:304:indirect`, color `rdx:0:16`) captured
+  the offscreen 629×286 clear with entry `rsi=1`, color bytes all zero and
+  master preserved. O/G caller-filtered attempts
+  (`dsh-trace-rb8lcvrn`, `dsh-trace-4m3xhbuh`, `dsh-trace-0wujwe_k`,
+  `dsh-trace-dl39xxov`) stopped incomplete after 35/28 hits because the 120 s
+  trace session cap expires before global hit 71; no O/G trace at this caller
+  exists yet, so O/M and G/M exactness for the offscreen clear must not be
+  claimed.
 - **Limits:** M checkpoint readback remains default-target-only; the
   default-target O/G/M clear path remains the established `(0,0,0,1)`
   full-window contract. The offscreen 629×286 `caller 0x146e986` clear has M
-  capture reach and `live_host` control coverage only (no O/G/M trace at that
-  caller yet — use `eu4_trace` with `caller_rva: "0x146e986"` to close it).
-  Offscreen scissored/partial clears, non-null colour mask variants and target
+  capture and M trace reach plus `live_host` control coverage only. Offscreen
+  scissored/partial clears, non-null colour mask variants and target
   destruction beyond the reached `depth=0` path were not separately observed.

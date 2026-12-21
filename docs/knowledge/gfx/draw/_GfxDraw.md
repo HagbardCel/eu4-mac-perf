@@ -334,3 +334,93 @@ candidate-produced contents when claiming live composition. See
   `_GfxDestroyShader` (`0x15ebb1c`, caller `0x1511e7d`,
   `expected_unsupported_engine_boundary`). Establish O/G trace and comparison
   for `_GfxDestroyShader` before implementing M.
+
+## Round-13 continuation frontier (2026-12-21)
+
+- The shared draw seam (`wrapper_draw_common`) was extended past terrain
+  `_GfxDrawIndexed` (O/G/M `exact`, see
+  [`_GfxDrawIndexed.md`](_GfxDrawIndexed.md#round-13-ogm-capability-completion-2026-12-21))
+  to all active uniform slots, all four vertex streams, up to 16 samplers, and
+  per-program retained uniforms. Capture `evidence:dsh-metal-w9ccsbp5/metal-live`
+  (artifact `d1aef159...`) then advanced to 13,301 operations (0 GL traps,
+  presented image `c668b054...`) and stopped at non-indexed `_GfxDraw`
+  (`0x15ea789`), caller `0x150d8bb` in
+  `CWrapWorldShadowMap::EndShadowScreenBlur(CGraphics&, bool)`, after three
+  `_GfxSetRenderTarget` calls (target indices 1/2/3: 2048×2048 and
+  1728×1117 targets). Boundary reason: "the derived program does not
+  reconcile the orientation of the render-target texture bound on unit 0"
+  from `check_program_workload` (`renderer/metal/backend.mm`): the derived
+  program's `flip_v` is false while the unit-0 texture is render-target-backed.
+  `_GfxLinkShader` live translation still supplies a zero-filled `flip_v`
+  orientation mask; establishing target-backed sampling orientation O/G/M
+  remains the next frontier and is not yet claimed.
+
+## Round-14 target-backed orientation continuation (2026-12-21)
+
+- **Clean-HEAD capture:** DSH checkpoint `1887391` (worktree clean) captured
+  exclusive-M `evidence:dsh-metal-nswnx4_v/metal-live` with artifact
+  `d1aef159ee54061ee2758cf4a53d1150d196516df641d07b8cd55bfc6ad03fc9`,
+  `ops_executed=13301`, 0 GL traps, presented image `c668b054...`, same
+  orientation boundary at caller `0x150d8bb`. This is a reach capture, not
+  qualification.
+- **O/G authorization attempt:** `eu4_trace` O `_GfxDraw` with
+  `caller_rva=0x150d8bb` (`evidence:dsh-trace-9bc9flyb`) stopped incomplete
+  at `breakpoint_hit_count=50`, `caller_match_count=0` under the 120 s session
+  cap before the caller was reached. G was not retried because the same
+  global-hit ordering/cap applies. The shadow-blur invocation's O/G exact
+  comparison is therefore withheld; the M orientation advance below is marked
+  **experimental reach** under the concrete question of whether the existing
+  translator can reconcile target-backed sampling, with O/G for the invariant
+  draw seam already established on loading/Sprite/font invocations and the
+  terrain DrawIndexed invocation.
+- **M orientation variant:** `Eu4LiveMetalAdapter` now retains the engine
+  attribute records (`eu4_live_metal_shader_set_attributes`) and exposes
+  `eu4_live_metal_shader_oriented_program`, which translates the retained
+  original GLSL stages with a requested flip-V unit mask, admits the variant
+  through `metal_incremental_create_program`, and caches it per shader/record.
+  `eu4_live_metal_texture_is_target_backed` identifies live render-target
+  texture storage. `wrapper_draw_common` computes the target-backed unit mask
+  from the bound program samplers and texture bindings and selects the
+  oriented variant before the canonical draw prepare; backend admission still
+  enforces `program->samplers[unit].flip_v == target_backed`.
+- **Sampler-parameter orientation:** live translation previously refused
+  `sampler2D` function parameters when any flip mask was active. The bounded
+  rewrite from `tools/shader_translate.py` (provenance propagation through
+  function signatures, nested calls, and an extra bool orientation parameter,
+  refusing unprovable provenance) was ported to
+  `renderer/metal/shader_translate.mm`. `validation/live_host.mm` adds
+  positive controls for flip-V variant reuse/refusal and sampler-parameter
+  translation, plus render-target backing lookup; arm64 `eu4-live-host`
+  312/0 and x86_64 316/0 checks pass.
+- **Continuation evidence:** experimental capture
+  `evidence:dsh-metal-_275w553/metal-live` (artifact `80bb132b...`) executed
+  the shadow-blur orientation draw and advanced 13,301 → 13,304 operations,
+  then stopped at terrain `_GfxDrawIndexed` caller `0x10d4e50` because the
+  translator refused sampler-parameter orientation. After the translator
+  port, capture `evidence:dsh-metal-bfdybiqa/metal-live` (artifact
+  `5553d1f274b7cd63b3a4049289770855f91c1b3004c2b7cd287571a3826d3346`,
+  0 GL traps/prohibited GL, presented image `c668b054...`) advanced
+  13,304 → **13,544 operations**. Final build capture
+  `evidence:dsh-metal-1gzcv3rk/metal-live` (artifact `ca658fe1...`) reproduces
+  the same 13,544-op boundary, 0 traps, and presented image, stopping at
+  non-indexed `_GfxDraw` caller `0x10d52fc` in
+  `CPdxMapTerrainLayer::DrawWater`: "anisotropic linear minification requires
+  linear Metal magnification". O/G/M exactness for the
+  shadow-blur, terrain-replay, and water draws plus pixel equality beyond the
+  retained presented image remain open.
+
+## Round-15 anisotropy resolution and continuation (2026-12-21)
+
+- macOS OpenGL CGL and Metal probes both showed anisotropic filtering applies
+  under linear minification independently of magnification filter (anisotropic
+  1/4/16 strip sums `32768/16384/4096` for both nearest and linear mag) and is
+  disabled by nearest minification. `renderer/metal/backend.mm` now clamps
+  anisotropy only for non-linear minification instead of refusing
+  linear-min/nearest-mag; direct-workload controls cover positive linear-min
+  nearest-mag, nearest-min clamp, and >16 refusal.
+- Capture `evidence:dsh-metal-wg6_bfpo/metal-live` (artifact `2a4e7951...`)
+  advanced past the water draw from 13,544 → 13,558 operations and stopped at
+  `_GfxResolve` caller `0xed7926`. After the O/G/M resolve work recorded in
+  `_GfxResolve.md`, capture `evidence:dsh-metal-b1h6cvg2/metal-live` (artifact
+  `ef15c97e...`) executed 897,948 operations without a boundary before the
+  capture deadline; no O/G exactness is claimed for the water/shadow draws.
