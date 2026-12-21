@@ -57,6 +57,12 @@ V1, T1, and T3 (permanent harness ceiling raised `58,460 → 58,600 LOC`).
     `tools/original_process.py::_probe_loop` (preserving all 0.25 s placement
     enforcement, transitions, latest sample, and `window_probe_count`), with
     compaction and verification controls in `tests/test_capture.py`.
+- **Independent qualification:** Integrated revision
+  `173b0e75745f2aba5cd80c4210949be524f6bb00` passed 14/14 mandatory cases
+  `exact` (`verdict: "pass"`, `independent: true`, `focused: false`) under
+  refreshed clean validator `eu4-validator-173b0e75` (`173b0e75`, receipt
+  `/Users/fabian/eu4-science/qualification/val-173b0e75-clean/qualification.json`,
+  SHA-256 `0c45c5e3d16436d52a98a31d71d5e419dfd7ec2d3c892993ddab16c7606b770d`).
 
 ## Windows 1–3 integration and harness hardening (2026-12-20)
 

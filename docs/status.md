@@ -56,8 +56,11 @@
   Under Rosetta, `.build/x86_64/eu4-live-host` has an intermittent CoreAnimation
   `SIGSEGV` ([`status-history.md`](status-history.md#pre-existing-native-flake)):
   if `arm64` passes and `x86_64` hits signal 11, rerun once.
-- **Independent qualification:** Pending fresh 14/14 qualification under the
-  refreshed clean validator adopting the integrated Window 4 ABI (`V1`).
+- **Independent qualification:** `173b0e75` passed 14/14 mandatory cases `exact`
+  (`verdict: "pass"`, `independent: true`, `focused: false`) under clean
+  validator `eu4-validator-173b0e75` (`173b0e75`; receipt
+  `qualification/val-173b0e75-clean/qualification.json`, SHA-256
+  `0c45c5e3...`).
 
 ## Phase 7 activation (2026-12-17)
 
