@@ -3,6 +3,7 @@
 // +0xac viewport & positive dim checks (R14), R16 post-reserve fault,
 // R3/R6/R7/R15 hardening, signed settings walk, and live_patch TX.
 
+#include <algorithm>
 #include <climits>
 #include <csetjmp>
 #include <cstdio>
@@ -1788,7 +1789,8 @@ void control_shader_registry_and_projection() {
         "uniform vec4 UNIFORM0[1];\n"
         "uniform sampler2D tex0;\n"
         "varying vec2 v_uv;\n"
-        "void main() {\n"
+        "void main()\n"
+        "{\n"
         "  gl_FragColor = texture2D(tex0, v_uv) * UNIFORM0[0];\n"
         "}\n";
     const char *bad_frag =
@@ -1842,13 +1844,22 @@ void control_shader_registry_and_projection() {
               c, "zero orientation mask must return the canonical program");
         uint32_t flipped_prog = EU4_NO_PROGRAM;
         const Eu4MetalProgram *flipped_meta = nullptr;
+        auto bytes_contain = [](const Eu4Bytes &bytes, const char *needle) {
+            const size_t length = std::strlen(needle);
+            if (length == 0 || bytes.size < length) return false;
+            return std::search(bytes.data, bytes.data + bytes.size,
+                               needle, needle + length) !=
+                   bytes.data + bytes.size;
+        };
         check(eu4_live_metal_shader_oriented_program(
                   adapter, dyn_header, 1u, &flipped_prog, &flipped_meta, reason,
                   sizeof reason) == EU4_OK &&
                   flipped_prog != EU4_NO_PROGRAM && flipped_prog != linked_prog &&
                   flipped_meta != nullptr && flipped_meta->samplers[0].flip_v &&
-                  !linked_meta->samplers[0].flip_v,
-              c, "target-backed orientation variant must set sampler flip_v");
+                  !linked_meta->samplers[0].flip_v &&
+                  bytes_contain(flipped_meta->fragment, "eu4_target_uv") &&
+                  !bytes_contain(linked_meta->fragment, "eu4_target_uv"),
+              c, "target-backed orientation variant must set sampler flip_v and rewrite the derived MSL");
         uint32_t repeat_prog = EU4_NO_PROGRAM;
         const Eu4MetalProgram *repeat_meta = nullptr;
         check(eu4_live_metal_shader_oriented_program(

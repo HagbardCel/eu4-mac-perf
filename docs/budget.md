@@ -16,7 +16,34 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
-### Window 5 tooling fixes H1–H3 (2026-12-22)
+### Window 6 integration and W6-H2 test isolation fix (2026-12-22)
+
+Integrated autonomous Window 6 (`065d951..25a1a69`, `session-4173bda7`) onto
+`redevelopment` (from `3b1b9e35`) together with W6-H2 (`InventoryTests.setUp`
+isolates Seatbelt-inherited `EU4_AGENT_EVIDENCE` in `tests/test_evidence.py`,
++6 harness test LOC, within the approved 59,180 LOC ceiling). Window 6 fixed
+the Allman-style function-header regex in `renderer/metal/shader_translate.mm`
+(`\)\s*([;{])`), added an Allman `eu4_target_uv` MSL rewrite control in
+`validation/live_host.mm`, verified Credits/Options upright against authentic
+original GL `dsh-capture-v2sve592`, and closed 4 O/G/M reviewed `exact`
+triangles.
+
+| Role / Responsibility | Added from `3b1b9e35` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Test environment isolation (`tests/test_evidence.py`) | +6 | 0 | +6 |
+| **Total Harness (ΔH)** | **+6** | **0** | **+6** |
+| Migration — Metal shader orientation rewrite (`renderer/metal/shader_translate.mm`) | +1 | −1 | 0 |
+| Migration — Allman orientation host control (`validation/live_host.mm`) | +14 | −3 | +11 |
+| **Total Migration (ΔM, informational)** | **+15** | **−4** | **+11** |
+
+Harness **59,174 LOC** (`H_t`; +6 net from `3b1b9e35`, **6 lines below the
+approved 59,180 LOC ceiling**; cumulative **+4,784** from B0 `54,390`,
+temporary overlap 0), migration **12,627 LOC** (`M_t`, informational), total
+**71,801 LOC** (`C_t`). Documentation updates (`AGENTS.migration.md`,
+`docs/status.md`, `docs/budget.md`, and 7 knowledge dossiers) are outside the
+census.
+
+### Window 5 tooling fixes H1–H3 (`3b1b9e35`, 2026-12-22)
 
 Operator-approved harness tooling package (ceiling raised **59,052 → 59,180
 LOC**, estimate +108 net harness LOC; actual **+117 net harness LOC**, +9 over

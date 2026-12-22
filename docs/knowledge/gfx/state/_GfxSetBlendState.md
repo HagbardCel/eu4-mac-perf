@@ -69,3 +69,22 @@ Indirect call instructions in the body: 3. An indirect site is not a resolved ca
   `_GfxDraw` (`0x15ea789`, caller `0x14f6c1b`) with
   `expected_unsupported_engine_boundary` / "retained uniform belongs to another
   program".
+
+## CTextSprite target-backed label direct caller (2026-12-22)
+
+Static disassembly of `CTextSprite::RenderToContext` shows sequential direct
+`E8` calls: `_GfxUpdateConstantBuffer` at `0x101504855` (caller `0x150485a`),
+`_GfxSetConstantBuffer` at `0x101504870` (caller `0x1504875`),
+`_GfxSetTextures` at `0x10150488c` (caller `0x1504891`), `_GfxSetBlendState`
+at `0x101504898` (caller `0x150489d`), `_GfxSetShader` at `0x1015048a3`
+(caller `0x15048a8`), then `CPrimitivesContainer::Render` at `0x1015048b5`
+(caller `0x15048ba`, tail-jumping to `_GfxDraw` at `0x1014d2cad`). The label
+blend-state invocation is not yet traced: the active progress investigation is
+blocked at dependency `f95dc243-f741-4347-b127-09f9a1d184e1` whose
+`_GfxSetVertexBuffers` contract requires `shader_null=True`
+(`compare_set_vertex_buffers` domain `(1, 0, False, False, True, True)`) and
+whose narrowed G replacement refuses non-null current shader with `_Exit(3)`.
+A future root question can acquire O `dsh-trace-*` / G gl-live site
+`set_blend_state` / M metal-live invocation 1 at caller `0x150489d` with
+selectors handle/master/state and sample `dsh-trace-ar05q0zk` as the format
+reference.

@@ -169,3 +169,24 @@ excluded offsets, and zero `input_differences` (`master+0xa8 = 4`,
   passed in M capture `evidence:dsh-metal-0_kru5zl/metal-live` (104 ops), and
   later captures `dsh-metal-zbew1rt4` (710 ops) and `dsh-metal-kojger9w`
   (744 ops) continued beyond the font path to `_GfxDestroyShader`.
+
+### CTextSprite target-backed label binding (2026-12-22)
+
+`CTextSprite::RenderToContext` directly calls `_GfxSetTextures` at
+`0x10150488c` (return caller `0x1504891`) immediately before calling
+`CPrimitivesContainer::Render`, which tail-jumps to `_GfxDraw` at return caller
+`0x15048ba` for the Credits/Options target-backed labels. The direct-call gate
+therefore reaches the label texture-binding state even though the subsequent
+`_GfxDraw` entry is not traceable in 120 s. Invocation 1 traces:
+O `dsh-trace-p1088tvd` (count 2 captured, selected 1; `rsi=1`, flags 1,
+base unit 0; O trace request `dsh-trace-bf_otwg4` selectors), G
+`dsh-trace-kuxfjq8b` (artifact `eeef0dd...`, `build_current: true`, count 2)
+and M `dsh-trace-4uzk765l` (artifact `ead8d394...`, `build_current: true`,
+ops 41,071, status initialized). Reviewed comparisons O/G
+`325b4baa-6f3f-4fd6-a0a6-d059184dbb3e`, G/M
+`577f56c5-80cd-49e5-96ee-b24686a6496a` and O/M
+`276fc553-755d-46f3-afd4-b85985e3bc07` are all `exact` for
+`single-texture-binding-state` with no findings or input differences, settling
+dependency `7bacfcfb-c721-4289-bd62-36d21ad200db` under consumer investigation
+`58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444` (which remains open at stage `og` for
+the untraceable `_GfxDraw` entry).

@@ -370,8 +370,10 @@ tests.test_capture tests.test_workload` 45 tests pass).
     `.build/r16-menu-g/compare-bottom-diff.png` confirms only these two button
     interiors differ. This is a concrete M-specific vertical-orientation defect
     (whole button interior background plus label flipped, not generic
-    later-frame texture corruption); the responsible draw/texture path (likely
-    target-backed `flip_v` selection) and root cause remain open. Because the G
+    later-frame texture corruption); the responsible path was subsequently
+    identified as the target-backed `CTextSprite` label consumer caller
+    `0x15048ba` and fixed in the shader orientation rewrite (see below and
+    `_GfxDraw.md`). Because the G
     observation is `unsupported` and map camera differs, this is diagnostic
     guidance, not exact main-menu equality.
   - M capture tail events reachable through `eu4_inspect` on
@@ -385,3 +387,35 @@ tests.test_capture tests.test_workload` 45 tests pass).
     verified CPU-state callers. Font caller `0x1470f20` invocation 1 is
     nondeterministic across authentic runs (invocation 2 is O/G/M exact at 114
     vertices); `0x1472684` produced no hits in 120 s and is not used as proof.
+
+### Post-fix target-backed label orientation evidence (2026-12-22)
+
+The Credits/Options inversion was caused by `renderer/metal/shader_translate.mm`
+`rewrite_sampler_orientation` skipping Allman-style functions (the `{` was on
+the next line), so the program-43 target-backed label fragment sampled
+`tex0` without the `eu4_target_uv` vertical flip even though `flip_v` was set.
+The regex now uses `\)\s*([;{])`; standalone translation emits
+`tex0.sample(tex0Smplr, eu4_target_uv(param))` (see
+`.build/r17-menu/diag-prog43-fixed.metal`), and `validation/live_host.mm`
+checks the Allman-style flipped-MSL helper contract (arm64 329 / x86_64 333
+checks, 0 failures). Clean candidate capture
+`evidence:dsh-metal-1lp4u2fl/metal-live` (library SHA-256
+`ead8d39493178ff5a54299cde4727ba9aa2a52dc942fd2c810521a883f5475d4`,
+`build_current: true`, 884,882 ops, operational ok/settled, 120 s deadline)
+retains `checkpoint-present-later.bgra` SHA-256
+`7f3df071e04d67c3f43cabf122dea04c2910773e846b7e26c637bfbb87640e59`
+(first frame unchanged at `c668b054...`). On upright conversion against
+authentic original menu frame `dsh-capture-v2sve592/acquisition/frame-0-pre.bgra`,
+both labels are upright; Credits/Options label-region MAE fell from 25.99/23.05
+(pre-fix M frame) to 8.94/7.80 (clean post-fix frame), with residual glyph and
+background-map-camera pixel differences. No O/G/M `draw-cpu-state` trace for
+consumer caller `0x15048ba` is obtainable in the 120 s trace budget because the
+caller reaches `_GfxDraw` through `CPrimitivesContainer::Render`'s tail-jump
+rather than a direct `E8` call, and the fallback per-entry breakpoint scan hits
+only 61/103 calls in 120 s (`dsh-trace-7n83ekzz`/`dsh-trace-oagj4qza`).
+Investigation `58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444` remains open at stage
+`og` recording this acquisition limit; no exact menu-frame pixel claim is made.
+The direct-call producer half at caller `0x146f6a1` invocation 6 (168×63
+`CBitmapFont::RenderToTexture` target) is O/G/M exact for `draw-cpu-state`
+(O `dsh-trace-lzrlsj9y`, G `dsh-trace-fdk5hz8a`, M `dsh-trace-yf6e5s03`,
+comparisons `635b4cb8...`/`399b05c5...`/`a31ea9ef...`; see `_GfxDraw.md`).

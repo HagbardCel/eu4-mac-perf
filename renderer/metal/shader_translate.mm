@@ -767,7 +767,7 @@ std::string rewrite_sampler_orientation(
         fail("target-backed orientation requires generated helpers");
     }
     static const std::regex header(
-        R"(^[ \t]*(?!(?:if|for|while|switch|return|else|do|discard|break|continue)\b)([A-Za-z_]\w*)[ \t]+([A-Za-z_]\w*)[ \t]*\(([^()]*)\)[ \t]*([;{]))",
+        R"(^[ \t]*(?!(?:if|for|while|switch|return|else|do|discard|break|continue)\b)([A-Za-z_]\w*)[ \t]+([A-Za-z_]\w*)[ \t]*\(([^()]*)\)\s*([;{]))",
         std::regex_constants::ECMAScript | std::regex_constants::multiline);
     std::map<std::string, std::vector<OrientationSignature>> signatures;
     std::vector<OrientationFunction> functions;

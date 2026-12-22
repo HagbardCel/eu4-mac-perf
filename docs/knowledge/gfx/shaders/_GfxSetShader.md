@@ -106,3 +106,22 @@ qualification remained open there as well.
 ## Metal implication
 
 The maintained Metal draw encoding re-establishes the vertex bindings required by each drawing operation's own attributes on its render command encoder (`renderer/metal/backend.mm`), and pipelines/vertex descriptors are per-draw. Metal has no persistent OpenGL-style enabled-attribute-array state, so the old-shader attrib-disable walk has no mechanical counterpart in Metal. A Metal implementation must preserve the consequential rendering semantics through native per-draw ownership, not reproduce the GL global-state cleanup. The earlier proposal to refuse transitions between two non-null, different shader pointers was therefore not justified by Metal's binding model; an unchanged pointer must also not update dirty flags. The static findings do not mandate migrating `_GfxSetShader`; the actual next execution boundary is established by authentic continuation. The reconstructed GL path must still reproduce the original effects where that boundary is replaced.
+
+## CTextSprite target-backed label shader selection (2026-12-22)
+
+`CTextSprite::RenderToContext` directly calls `_GfxSetShader` at `0x1015048a3`
+(return caller `0x15048a8`) after `_GfxSetTextures` (`0x10150488c`, caller
+`0x1504891`) and immediately before calling `CPrimitivesContainer::Render`,
+whose tail-jump reaches `_GfxDraw` at caller `0x15048ba` for the target-backed
+Credits/Options labels. Invocation 1 traces: O `dsh-trace-fz2nvb7d` (`gl`),
+G `dsh-trace-0nzdkozs` (`gl-live`, artifact `eeef0dd...`,
+`build_current: true`) and M `dsh-trace-mai6fg2q` (`metal-live`, artifact
+`ead8d394...`, `build_current: true`, ops 40,785, status initialized).
+Reviewed comparisons O/G `2b2f5ea1-db64-41cc-b833-b2b24f3061ed`, G/M
+`e2aae6db-76d1-45c6-bc6c-799365a3be41` and O/M
+`a48f3eb7-0d04-482a-b629-5c9cb83d9d31` are all `exact` for
+`shader-selection-state` with no findings, input differences or exclusions.
+This settles dependency `2ec731ef-fde9-453c-990e-871786cf900e` under consumer
+investigation `58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444`, which remains open at
+stage `og` because the `_GfxDraw` entry itself has no traceable direct call
+callsite under the 120 s budget.

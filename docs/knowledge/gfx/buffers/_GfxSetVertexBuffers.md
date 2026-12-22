@@ -388,3 +388,35 @@ tests +247, agent +5, build +3. The approved differential envelope was
 before the increase was approved, which is recorded as a process deviation; the
 consolidation pass reduced the census from 51,494 to 51,490. Explicit approval
 of the final budget is required.
+
+## CTextSprite label pre-draw vertex binding attempt (2026-12-22, operational failure)
+
+Static disassembly of `CPrimitivesContainer::Render` (`0x14d2c44`, callers map
+straits, trade routes, arrows and `CTextSprite::RenderToContext`) shows a direct
+`E8` call to `_GfxSetVertexBuffers` at `0x14d2c6a` (return caller `0x14d2c6f`)
+immediately before its non-indexed tail-jump `jmp _GfxDraw` at `0x14d2cad`
+(the target-backed Credits/Options label path). Dependency
+`f95dc243-f741-4347-b127-09f9a1d184e1` was opened under consumer investigation
+`58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444` with scope entry `0x15ebf41`, caller
+`0x14d2c6f`, invocation 1 and effect `vertex-binding-state`. Authentic O trace
+`dsh-trace-9wtc72lr` succeeded (`caller_match_count=1`, `rsi=1`). The following
+G `gl-live` trace for the same request (`dsh-trace-u4bor1tp`, replacement
+`eu4_gl_live_set_vertex_buffers`, site `vertex_buffers`) failed operationally:
+`ok: false`, `operational.execution_outcome: failed`, debuggee exit status 3, 0
+breakpoint/caller matches, `scientific.status: no-invocation`. A second
+identical attempt `dsh-trace-p0jjfltd` at clean checkpoint HEAD `5a2dfcc` failed
+identically (exit status 3, 0 matches, `no-invocation`). Root cause is the
+narrowed G replacement itself: `eu4_gl_live_set_vertex_buffers`
+(`renderer/live/eu4_gl_live.cpp`) calls
+`refuse("current shader outside the admitted null-shader domain")` whenever
+`master+shader_offset` is non-null, and `refuse` prints and calls `_Exit(3)`.
+With only site `vertex_buffers` active via `EU4_GL_LIVE_SITE`, the original
+engine `_GfxSetShader` runs during startup and leaves a non-null current shader,
+so the G replacement exits 3 before reaching the target invocation. This is
+deterministic and not retried further; supporting this caller requires
+broadening the G vertex-binding contract beyond the admitted null-shader domain
+(separate implementation/approval work). The failed acquisitions remain at
+`/Users/fabian/eu4-science/research/dsh-trace-u4bor1tp` and
+`/Users/fabian/eu4-science/research/dsh-trace-p0jjfltd`; no further live traces
+or captures were attempted. Dependency `f95dc243-f741-4347-b127-09f9a1d184e1`
+remains open at stage `og` missing O/G `vertex-binding-state`.

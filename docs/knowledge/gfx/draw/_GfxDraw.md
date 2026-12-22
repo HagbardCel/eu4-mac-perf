@@ -469,8 +469,9 @@ candidate-produced contents when claiming live composition. See
   `cadb0ce2-c131-4027-b8dd-a69aa0d13492` and G/M
   `cc6557d7-6844-446d-9e89-2a2bbd5a44fd` are all `exact` for `draw-cpu-state`.
   First cornered-tile draw occurs later than the first font draw (M reached it
-  after 13,561 ops); whether this or another UI draw path is responsible for
-  the Credits/Options vertical inversion remains open.
+  after 13,561 ops); this caller's CPU state is exact, and the Credits/Options
+  vertical inversion was subsequently traced to the target-backed CTextSprite
+  label path described below rather than this draw.
 - The UI sprite `_GfxDraw` (`0x15ea789`) at `CSpriteType::RenderInternal`
   caller `0x14f6c1b` was captured on invocation 1 with
   `caller_match_count=1`: O `dsh-trace-k8r007dd`, G `dsh-trace-23lwg2ja`
@@ -504,13 +505,143 @@ candidate-produced contents when claiming live composition. See
   surfaces "value is not lossless JSON" even though the comparator ran; using
   matching scope and explicit invocation fields records the comparison.
 - The map-sky `_GfxDraw` (`0x15ea789`) at `CPdxMapSkyLayer::DrawSky` caller
-  `0x10d25c3` was captured on invocation 1 with `caller_match_count=1`:
-  O `dsh-trace-gz5_xl1e`, G `dsh-trace-5i35fl0n` (artifact `eeef0dd...`,
-  `build_current: true`, head `1a0fe70`) and M `dsh-trace-qpu23qje` (artifact
-  `4b9119...`, `build_current: true`, head `1a0fe70`, 13,553 ops,
-  `status: initialized`). Reviewed comparisons O/G
-  `83360e3e-5cc1-4b9e-ac0d-8002311a336e`, G/M
-  `b8e33da3-aedc-48bf-88fd-72fe10885aa0` and O/M
-  `c630e634-3146-4438-ac81-17aaaa595365` are all `exact` for `draw-cpu-state`.
-  The sky draw reaches the map background path after loading; later map/UI
-  orientation and pixel output remain open.
+  `0x10d25c3` was captured on invocation 1 with `caller_match_count=1` after
+  adding `caller_rva: 0x10d25c3` (without the filter the first `_GfxDraw` hit is
+  `CEU3Graphics::ShowBasicLoadText`, `dsh-trace-2f03c8ya`). O is
+  `dsh-trace-gz5_xl1e`, G is `dsh-trace-5i35fl0n` (artifact `eeef0dd...`,
+  `build_current: true`) and the current M trace is `dsh-trace-y44nx678`
+  (artifact
+  `ead8d39493178ff5a54299cde4727ba9aa2a52dc942fd2c810521a883f5475d4`,
+  `build_current: true`, head `065d951`, `worktree_dirty: true` after the
+  shader-orientation rewrite fix, 13,553 ops, `caller_match_count=1`,
+  `status: initialized`). The previous current-build M trace
+  `dsh-trace-sb10db0q` (artifact `fabc669...`) is superseded by the rebuilt
+  library. Reviewed comparisons at contract revision
+  `3b1b9e3536694309d9de78cb7ce251bb9c2c1fa8` are O/G
+  `83360e3e-5cc1-4b9e-ac0d-8002311a336e`, current G/M
+  `48930036-99d4-4d45-9b59-2fb5528f487e` and O/M
+  `76dd649b-f5ac-470e-84ba-33da18356ec6`, all `exact` for `draw-cpu-state`
+  with no findings or excluded offsets. The sky draw reaches the map background
+  path after loading; later map/UI orientation and pixel output remain open.
+
+### Target-backed CTextSprite menu labels and orientation rewrite (2026-12-22)
+
+- **Path and pre-fix defect:** the Credits/Options labels are target-backed
+  `CTextSprite` draws at `_GfxDraw` caller `0x15048ba`
+  (`CTextSprite::RenderToContext` calls `CPrimitivesContainer::Render` at
+  `0x1015048b5`, which tail-jumps to `_GfxDraw` at `0x1014d2cad`; there is no
+  direct `E8` call to `_GfxDraw` at this caller). Pre-fix diagnostic M capture
+  `evidence:dsh-metal-ikxrntcv` (library `d311dbf...`, exploratory probe)
+  recorded producer draws at callers `0x146f6a1`/`0x1470479` writing targets
+  45/46 for `CBitmapFont::RenderToTexture` (program 2, viewport 168×63, matrix
+  `xscale=0.0119047621`, `yscale=-0.0317460336`, translation `(-1,+1)`), and
+  consumer draws at caller `0x15048ba` sampling target-backed `t648`/`t649`
+  with a target-backed sampler (`tb=1`) and `flip_v` set (`p=150`, `f=1`,
+  viewport 1728×1117). The translated MSL for program 43
+  (`detail-prog43-frag.metal`) sampled `tex0.sample(tex0Smplr,
+  v.vTexCoord)` without applying the orientation helper, so the target
+  contents were vertically inverted in the menu.
+- **Root cause and fix:** `renderer/metal/shader_translate.mm`
+  `rewrite_sampler_orientation` only matched function headers whose `{` was on
+  the same line as `)`; Allman-style functions such as program 43's
+  `glsl_main` were skipped even though `flip_v` metadata was set. The regex
+  now uses `\)\s*([;{])`, matching the offline Python translator. Standalone
+  re-translation of program 43 (`.build/r17-menu/diag-prog43-fixed.metal`)
+  emits the `eu4_target_uv` helper (`float2(uv.x, 1.0 - uv.y)`) and
+  `tex0.sample(tex0Smplr, eu4_target_uv(param))`. `validation/live_host.mm`
+  now includes an Allman-style fragment variant and requires the flipped MSL
+  to contain `eu4_target_uv` while the linked MSL does not (arm64 329 checks,
+  x86_64 333 checks, 0 failures).
+- **Clean post-fix pixel evidence:** clean candidate capture
+  `evidence:dsh-metal-1lp4u2fl/metal-live` (library SHA-256
+  `ead8d39493178ff5a54299cde4727ba9aa2a52dc942fd2c810521a883f5475d4`,
+  `build_current: true`, head `065d951`, operational ok/terminated/settled,
+  884,882 ops, stopped by the 120 s deadline) retained
+  `checkpoint-present-later.bgra` SHA-256
+  `7f3df071e04d67c3f43cabf122dea04c2910773e846b7e26c637bfbb87640e59`;
+  its first frame `checkpoint-present.bgra` remains SHA-256
+  `c668b054e87ea92eea7de6161adc7eeeeef07ea19bfcbde0ef02f069ba77fe14`.
+  Against the authentic original menu frame
+  `evidence:dsh-capture-v2sve592/acquisition/frame-0-pre.bgra` (upright
+  conversion), Credits and Options now render upright. Label-region MAE
+  versus O dropped from 25.99 / 23.05 on the pre-fix M frame
+  (`.build/r17-menu/M2.bgra`) to 8.94 / 7.80 on the clean post-fix frame
+  (whole button crop MAE 13.83 → 4.83). Residual glyph rasterization/color and
+  background-map camera differences remain, so no exact main-menu pixel claim
+  is made.
+- **Trace-acquisition blocker for caller `0x15048ba`:** the trace tool's fast
+  `caller_rva` gate (`_direct_callsite`) requires a direct `E8` call to
+  `_GfxDraw` from `caller_rva-5`; this caller reaches `_GfxDraw` by tail-jump,
+  so the fallback scans every `_GfxDraw` entry. The O attempt
+  `dsh-trace-7n83ekzz` (caller_rva `0x15048ba`, 120 s) recorded 61 breakpoint
+  hits and 0 caller matches; it never reached the menu draw. Global invocation
+  skip is also infeasible: a temporary diagnostic counter (library
+  `2bc5176...`, removed and rebuilt to `ead8d394...`) recorded first
+  menu-label caller at non-indexed `_GfxDraw` draw index 2042
+  (diagnostic counter after completed presents `=161`, ordinal 162; 2 label
+  draws per menu frame; the retained ordinal-302 frame drew its labels at
+  indices 8482/8483 before its present), and the `invocation=8528` control
+  `dsh-trace-oagj4qza` reached only 103 breakpoint hits in 120 s
+  (`incomplete`). No O/G/M
+  `draw-cpu-state` comparison for caller `0x15048ba` is therefore currently
+  obtainable within the 120 s trace budget; active investigation
+  `58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444` remains at stage `og` with this
+  acquisition limit recorded.
+- **Producer O/G/M exactness (settled dependency `31bcaf36-2112-46cc-8e85-a4f25e29bab5`):**
+  the direct-`E8` `CBitmapFont::RenderToTexture` producer caller
+  `0x146f6a1` (`call 0x1015ea789` at `0x10146f69c`) was traced through the
+  fast callsite gate. Invocation correspondence: 1 = 629×286 earlier
+  render-to-texture, 2–3 = 179×37, 4 = 231×63, 5 = 179×37, 6 = first 168×63
+  target-45 Credits label producer, 7 = second 168×63 target-46 Options
+  producer. Invocation 6 traces are O `dsh-trace-lzrlsj9y`
+  (caller `0x146f6a1`, invocations 4–7 captured/selected 6, `rsi=54`),
+  G `dsh-trace-fdk5hz8a` (invocations 1–10 captured/selected 6, artifact
+  `eeef0dd...`, `build_current: true`) and current M `dsh-trace-yf6e5s03`
+  (`caller_match_count=6`, artifact `ead8d394...`, `build_current: true`,
+  ops 4,708, status initialized). Reviewed comparisons
+  O/G `635b4cb8-8dbf-4a3f-bda4-9823f75e50ab`, G/M
+  `399b05c5-5448-44e6-b557-3da6bd4fd983` and O/M
+  `a31ea9ef-1597-4e65-bb56-b843cef7c00e` are all `exact` for
+  `draw-cpu-state` with no findings/exclusions; the child investigation
+  settled and its triangle is carried as a dependency of the open consumer
+  investigation. The producer caller `0x1470479` (second glyph pass into the
+  same targets) remains a direct `E8` caller (`0x101470474`) and is traceable
+  if needed.
+- **Consumer texture-binding dependency (settled):** the same
+  `CTextSprite::RenderToContext` directly calls `_GfxSetTextures` at
+  `0x10150488c` (caller `0x1504891`, invocation 1) immediately before the
+  tail-jumped `_GfxDraw`. O `dsh-trace-p1088tvd`, G `dsh-trace-kuxfjq8b`,
+  M `dsh-trace-4uzk765l` (artifact `ead8d394...`, `build_current: true`,
+  41,071 ops) compare exact for `single-texture-binding-state`
+  (O/G `325b4baa-6f3f-4fd6-a0a6-d059184dbb3e`, G/M
+  `577f56c5-80cd-49e5-96ee-b24686a6496a`, O/M
+  `276fc553-755d-46f3-afd4-b85985e3bc07`, no findings/input differences),
+  settled as dependency `7bacfcfb-c721-4289-bd62-36d21ad200db`; details in
+  `_GfxSetTextures.md`.
+- **Open vertex-binding dependency (operational failure):**
+  `CPrimitivesContainer::Render` directly calls `_GfxSetVertexBuffers` at
+  `0x1014d2c6a` (caller `0x14d2c6f`) just before its tail-jump to `_GfxDraw`.
+  Dependency `f95dc243-f741-4347-b127-09f9a1d184e1` (entry `0x15ebf41`, caller
+  `0x14d2c6f`, invocation 1, effect `vertex-binding-state`) acquired O
+  `dsh-trace-9wtc72lr`, but G `gl-live` traces `dsh-trace-u4bor1tp` and
+  `dsh-trace-p0jjfltd` (clean checkpoint `5a2dfcc`) exited with status 3 before
+  any breakpoint hit. Cause: the narrowed G replacement
+  `eu4_gl_live_set_vertex_buffers` calls `refuse()` (`_Exit(3)`) on a non-null
+  current shader (`master+shader_offset != 0`), which startup `_GfxSetShader`
+  establishes before the menu label call. No further live retries; child
+  remains open at stage `og`; see `_GfxSetVertexBuffers.md`.
+- **Full `CTextSprite::RenderToContext` pre-draw sequence (static):** direct
+  `E8` calls in order: `_GfxUpdateConstantBuffer` `0x101504855` (caller
+  `0x150485a`), `_GfxSetConstantBuffer` `0x101504870` (caller `0x1504875`),
+  `_GfxSetTextures` `0x10150488c` (caller `0x1504891`),
+  `_GfxSetBlendState` `0x101504898` (caller `0x150489d`),
+  `_GfxSetShader` `0x1015048a3` (caller `0x15048a8`), then
+  `CPrimitivesContainer::Render` `0x1015048b5` (caller `0x15048ba`). Within
+  `Render`, direct `E8` calls are `_GfxSetVertexBuffers` `0x1014d2c6a` (caller
+  `0x14d2c6f`), `_GfxSetPrimitiveType` `0x1014d2c75` (caller `0x14d2c7a`), and
+  optional `_GfxSetIndexBuffer` `0x1014d2c86`; non-indexed labels tail-jump
+  `_GfxDraw` at `0x1014d2cad` (indexed tail-jumps `_GfxDrawIndexed` at
+  `0x1014d2c98`). Texture binding and shader selection are solid O/G/M exact;
+  vertex binding is blocked by the null-shader contract domain above;
+  blend-state (`blend-snapshot` contract) and constant-buffer callsites remain
+  future direct-call candidates.

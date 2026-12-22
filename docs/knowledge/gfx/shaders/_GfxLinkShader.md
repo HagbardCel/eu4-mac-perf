@@ -376,3 +376,23 @@ M link-shader boundary report remain in the worktree pending removal.
   `evidence:dsh-metal-kojger9w/metal-live` (artifact SHA-256 `60770496...`)
   advanced to 744 ops after `_GfxUpdateIndexBuffer`; the next guard is
   `_GfxDestroyShader` (`0x15ebb1c`, caller `0x1511e7d`).
+
+### Target-backed sampler orientation rewrite fix (2026-12-22)
+
+`renderer/metal/shader_translate.mm::rewrite_sampler_orientation` previously
+required the function-body `{` on the same line as `)` (`\)[ \t]*([;{])`), so
+Allman-style GLSL helper functions (notably program 43's `glsl_main`, used by
+the target-backed `CTextSprite` menu label draw) were skipped even when the
+flip-V orientation mask was set. The generated MSL then sampled
+`tex0.sample(tex0Smplr, v.vTexCoord)` unflipped. The regex now uses
+`\)\s*([;{])`, matching the offline Python translator, and standalone
+re-translation emits the `eu4_target_uv` helper and
+`tex0.sample(tex0Smplr, eu4_target_uv(param))`
+(`.build/r17-menu/diag-prog43-fixed.metal`). `validation/live_host.mm` adds an
+Allman-style fragment control requiring `eu4_target_uv` in flipped MSL and its
+absence in linked MSL (arm64 329 checks / x86_64 333 checks, 0 failures).
+Clean post-fix M capture `evidence:dsh-metal-1lp4u2fl/metal-live` (library
+`ead8d394...`, `build_current: true`) renders upright Credits/Options labels
+(button label-region MAE vs authentic O menu frame 8.94/7.80 vs pre-fix
+25.99/23.05; no exact main-menu pixel claim). See `_GfxDraw.md` for the trace
+acquisition blocker at caller `0x15048ba` and related evidence.

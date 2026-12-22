@@ -26,6 +26,12 @@ def write(path, document) -> None:
 
 
 class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("EU4_AGENT_EVIDENCE", None)
+
     def test_inventory_reports_records_without_reading_payloads(self):
         root = support.scratch(self, prefix="evidence-")
         shutil.copytree(support.FIXTURES / "tiny-gl",
