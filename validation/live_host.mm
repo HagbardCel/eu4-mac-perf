@@ -818,6 +818,69 @@ void control_native_presentation_refusals() {
     NSData *after_data = [NSData dataWithContentsOfFile:@(present_path.c_str())];
     check(after_data != nil && [after_data isEqualToData:present_data],
           c, "second presentation overwrote the retained first-present image");
+    Eu4LiveMetalReport present_report = {};
+    eu4_live_metal_get_report(adapter, &present_report);
+    check(present_report.present_count == 2 && present_report.presented_reached &&
+              !present_report.later_present_reached &&
+              present_report.later_present_index ==
+                  EU4_LIVE_METAL_LATER_PRESENT_INDEX,
+          c, "later presentation readback occurred before its bounded index");
+    eu4_live_test_set_later_present_index(adapter, 1);
+    eu4_live_metal_get_report(adapter, &present_report);
+    check(present_report.later_present_index ==
+              EU4_LIVE_METAL_LATER_PRESENT_INDEX,
+          c, "later presentation index accepted ordinal 1");
+    eu4_live_test_set_later_present_index(adapter, 3);
+    clear_op.value.clear.color[0] = 0.0f;
+    clear_op.value.clear.color[1] = 0.0f;
+    clear_op.value.clear.color[2] = 1.0f;
+    check(eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_OK,
+          c, "third native presentation failed");
+    const std::filesystem::path later_path =
+        std::filesystem::path(out_dir) / "checkpoint-present-later.bgra";
+    NSData *later_data = [NSData dataWithContentsOfFile:@(later_path.c_str())];
+    bool blue = later_data.length == 8u * 4u * 4u;
+    if (blue) {
+        const uint8_t *px = static_cast<const uint8_t *>(later_data.bytes);
+        for (size_t i = 0; i < 128; i += 4) {
+            blue = blue && px[i] == 255 && px[i + 1] == 0 && px[i + 2] == 0 &&
+                   px[i + 3] == 255;
+        }
+    }
+    eu4_live_metal_get_report(adapter, &present_report);
+    check(present_report.present_count == 3,
+          c, "later presentation count mismatch");
+    check(present_report.later_present_reached &&
+              present_report.later_present_index == 3 &&
+              std::strcmp(present_report.later_present_image,
+                          "checkpoint-present-later.bgra") == 0,
+          c, "bounded later presentation identity mismatch");
+    check(blue && later_data != nil,
+          c, "bounded later presentation image missing or wrong colour");
+    check(later_data != nil &&
+              eu4_sha256_bytes(later_data.bytes, later_data.length, reason) &&
+              std::strcmp(present_report.later_present_image_sha256, reason) == 0,
+          c, "bounded later presentation digest mismatch");
+    check(std::strcmp(present_report.presented_image,
+                      "checkpoint-present.bgra") == 0 &&
+              std::strcmp(present_report.presented_image_sha256, first_sha) == 0,
+          c, "later presentation changed the retained first-present record");
+    clear_op.value.clear.color[0] = 1.0f;
+    clear_op.value.clear.color[1] = 1.0f;
+    clear_op.value.clear.color[2] = 1.0f;
+    check(eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_OK,
+          c, "fourth native presentation failed");
+    NSData *later_after = [NSData dataWithContentsOfFile:@(later_path.c_str())];
+    NSData *first_after = [NSData dataWithContentsOfFile:@(present_path.c_str())];
+    eu4_live_metal_get_report(adapter, &present_report);
+    check(present_report.present_count == 4 &&
+              present_report.later_present_reached &&
+              later_data != nil && later_after != nil && first_after != nil &&
+              [later_after isEqualToData:later_data] &&
+              [first_after isEqualToData:present_data],
+          c, "a later presentation overwrote a retained presented image");
     std::filesystem::remove_all(out_dir);
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr, c, "the presentation refusal adapter did not shut down");

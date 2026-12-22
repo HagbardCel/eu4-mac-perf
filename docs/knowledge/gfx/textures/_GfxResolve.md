@@ -33,6 +33,30 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
 - `inferred`: Binds the texture and glCopyTexSubImage2D from the origin using the object's width and height at +0x28 and +0x2c.
 - `unknown`: Which callers depend on the return register, and which branches run in a real frame, are not established by the static body.
 
+## Round-16 O/G/M live verification (2026-12-21)
+
+- **Fresh matched O/G/M observations:** `dsh-trace-i2b6m6dc` (O),
+  `dsh-trace-llksv9op` (G, artifact `eeef0dd999281e4002cd7c624364984c2614bc7e84cdab0b0fd1beea1e49e37c`)
+  and `dsh-trace-tfsn8jku` (M, artifact
+  `4b9119eee1df9cb94de4c78a572ee948c0ae01520ad4d97eb1e4f458f7a26159`) all
+  capture invocation 1 at caller `0xed7926`
+  (`CEU3GraphicalMap::RenderPostEffects(bool)`), with `caller_match_count=1`.
+  G/M report `build_current: true` and the Metal report reaches
+  `status: initialized`, 13,558 ops executed and 64 events with no boundary.
+- **Reviewed comparisons exact for both required effects**
+  (`resolve-arguments`, `resolve-header-preservation`):
+  O/G `af0c27da-bab2-4b18-9cdd-cff007fea18f`, O/M
+  `81e0f1a7-6701-4ae6-bc64-6f8ef8577f9c`, G/M
+  `48916dfd-aff2-4f52-aeb7-cb6dcfd0a793`. All report `findings: []`; O/M and
+  G/M exclude offsets `0x4..0x7` (run-local GL texture names) while preserving
+  each texture header in-run over all 48 bytes. An initial comparison of stale O
+  `dsh-trace-158mdvww` (texture name 452) against fresh G (442)
+  `0bacfb85-c219-4875-848a-b646dc390004` was divergent for that run-local GL
+  name only and is superseded by the fresh matched O/G pair.
+- **Scope limit:** CPU observation contract and M continuation through
+  `_GfxResolve`; destination GPU pixel content of the resolve copy remains
+  unobserved by this trace.
+
 ## Round-15 live reach (2026-12-21)
 
 - **O trace:** `dsh-trace-158mdvww` inv 1 at caller `0xed7926`
@@ -52,7 +76,5 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
   (artifact `ef15c97e...`) passed `_GfxResolve` and executed 897,948 operations
   through `_GfxPresent` (`drawable_blit_submitted`) before the capture deadline
   with no recorded boundary, zero GL traps/prohibited GL and zero invariant
-  failures.
-  M trace `dsh-trace-eggiy7cn` was incomplete at 93 ops (0 hits), so O/M and
-  G/M exactness for this invocation remain open; only O/G exactness and M
-  continuation reach are claimed.
+  failures. The earlier M trace `dsh-trace-eggiy7cn` was incomplete at 93 ops
+  (0 hits); the Round-16 trace above resolves that pending O/M and G/M check.

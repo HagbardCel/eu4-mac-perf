@@ -36,17 +36,28 @@ typedef struct {
     const char *checkpoint_out_dir;  /* retained clear diagnostics directory */
 } Eu4LiveMetalConfig;
 
+/* Fixed bounded ordinal of the later presented-frame diagnostic readback. The
+ * first presentation retains checkpoint-present.bgra; presentation 302 retains
+ * the same default colour content as checkpoint-present-later.bgra for
+ * comparison with an original GL frame request that skips 300 presentations. */
+enum { EU4_LIVE_METAL_LATER_PRESENT_INDEX = 302 };
+
 typedef struct {
     uint64_t ops_executed;
     bool checkpoint_reached;
     bool presented_reached;
+    bool later_present_reached;
     bool terminal_failure;
+    uint32_t present_count;
+    uint32_t later_present_index;
     uint32_t checkpoint_width;
     uint32_t checkpoint_height;
     char checkpoint_image[64];
     char checkpoint_image_sha256[65];
     char presented_image[64];
     char presented_image_sha256[65];
+    char later_present_image[64];
+    char later_present_image_sha256[65];
 } Eu4LiveMetalReport;
 
 #ifdef __OBJC__
@@ -242,6 +253,8 @@ void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
 #ifdef EU4_LIVE_TESTING
 size_t eu4_live_test_active_adapters(void);
 void eu4_live_test_set_fault(int stage);
+void eu4_live_test_set_later_present_index(Eu4LiveMetalAdapter *adapter,
+                                           uint32_t index);
 #endif
 
 #ifdef __cplusplus

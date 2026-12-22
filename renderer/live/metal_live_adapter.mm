@@ -148,6 +148,13 @@ struct Eu4LiveMetalAdapter {
     Eu4LiveMetalReport report = {};
 };
 
+#ifdef EU4_LIVE_TESTING
+void eu4_live_test_set_later_present_index(Eu4LiveMetalAdapter *adapter,
+                                           uint32_t index) {
+    if (adapter != nullptr && index > 1) adapter->report.later_present_index = index;
+}
+#endif
+
 namespace {
 
 Eu4Status remember_reason(Eu4Status status, char *reason, size_t reason_size,
@@ -234,6 +241,7 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
         std::snprintf(adapter->checkpoint_dir, sizeof adapter->checkpoint_dir,
                       "%s", config->checkpoint_out_dir);
     }
+    adapter->report.later_present_index = EU4_LIVE_METAL_LATER_PRESENT_INDEX;
     adapter->seed.output_target = EU4_NO_TARGET;
     Eu4Status status = metal_prepare_incremental(device, &adapter->seed, nullptr, 0,
                                                  &adapter->resources, reason, reason_size);
@@ -700,14 +708,23 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
         destinationOrigin:MTLOriginMake(0, 0, 0)];
     [blit endEncoding];
     [adapter->command presentDrawable:drawable];
-    const bool capture_present =
-        adapter->checkpoint_dir[0] != '\0' && !adapter->report.presented_reached;
+    const uint32_t ordinal = adapter->report.present_count + 1;
+    const bool has_checkpoint = adapter->checkpoint_dir[0] != '\0';
+    const bool capture_present = has_checkpoint && !adapter->report.presented_reached;
+    const bool capture_later =
+        has_checkpoint && !adapter->report.later_present_reached &&
+        ordinal > 1 && ordinal == adapter->report.later_present_index;
+    const bool capture = capture_present || capture_later;
     char digest[65] = {0};
-    if (capture_present) {
+    char image_name[64] = "";
+    if (capture) {
+        std::snprintf(image_name, sizeof image_name, "%s",
+                      capture_present ? "checkpoint-present.bgra"
+                                      : "checkpoint-present-later.bgra");
         status = eu4_metal_submit_and_read_digest(
             adapter->resources, adapter->command, target,
             adapter->backbuffer_width, adapter->backbuffer_height,
-            adapter->checkpoint_dir, "checkpoint-present.bgra", digest, nullptr,
+            adapter->checkpoint_dir, image_name, digest, nullptr,
             reason, reason_size);
     } else {
         status = eu4_metal_submit_command(adapter->command, reason, reason_size);
@@ -721,13 +738,21 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
         adapter->report.terminal_failure = true;
         return status;
     }
+    adapter->report.present_count = ordinal;
     if (capture_present) {
         adapter->report.presented_reached = true;
         std::snprintf(adapter->report.presented_image,
-                      sizeof adapter->report.presented_image,
-                      "checkpoint-present.bgra");
+                      sizeof adapter->report.presented_image, "%s", image_name);
         std::snprintf(adapter->report.presented_image_sha256,
                       sizeof adapter->report.presented_image_sha256, "%s", digest);
+    }
+    if (capture_later) {
+        adapter->report.later_present_reached = true;
+        adapter->report.later_present_index = ordinal;
+        std::snprintf(adapter->report.later_present_image,
+                      sizeof adapter->report.later_present_image, "%s", image_name);
+        std::snprintf(adapter->report.later_present_image_sha256,
+                      sizeof adapter->report.later_present_image_sha256, "%s", digest);
     }
     return EU4_OK;
 }

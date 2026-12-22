@@ -118,9 +118,23 @@ does not establish the attachment's actual bit width.
   trace session cap expires before global hit 71; no O/G trace at this caller
   exists yet, so O/M and G/M exactness for the offscreen clear must not be
   claimed.
+- **Round-16 O/G/M caller-gated completion (2026-12-21):** With the T1 direct
+  `E8` callsite gate, fresh traces at caller `0x146e986`
+  (`CBitmapFont::RenderToTexture`) matched on invocation 1 with
+  `caller_match_count=1`: O `dsh-trace-6bgrixaf` (entry `rsi=1`, non-null zero
+  colour at `rdx`), G `dsh-trace-n88wvfm7` (artifact `eeef0dd...`,
+  `build_current: true`) and M `dsh-trace-_thx_rtr` (artifact `4b9119...`,
+  `build_current: true`, Metal report `status: initialized`, 4,680 ops). The
+  same selectors `master=rdi:0:304:indirect` and `color=rdx:0:16` are used in
+  reviewed comparisons O/G `8dae4d06-d82e-4fe6-8e33-03ee79359c70`, O/M
+  `c5ab1b8f-011a-499d-9a8d-b14058574bc9` and G/M
+  `840d84fa-4785-4cdc-9c8a-eb6ca98ec262`: all `exact` for
+  `clear-input-and-preservation`, no findings/excluded offsets, master and
+  colour memory preserved. This closes the offscreen 629×286 caller O/G/M input
+  and preservation gap previously blocked by the 120 s global-hit limit; actual
+  target pixel content of this clear remains unobserved by the trace contract.
 - **Limits:** M checkpoint readback remains default-target-only; the
   default-target O/G/M clear path remains the established `(0,0,0,1)`
-  full-window contract. The offscreen 629×286 `caller 0x146e986` clear has M
-  capture and M trace reach plus `live_host` control coverage only. Offscreen
-  scissored/partial clears, non-null colour mask variants and target
-  destruction beyond the reached `depth=0` path were not separately observed.
+  full-window contract. Offscreen scissored/partial clears, non-null colour mask
+  variants and target destruction beyond the reached `depth=0` path were not
+  separately observed.

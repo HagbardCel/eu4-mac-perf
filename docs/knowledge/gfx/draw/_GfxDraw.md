@@ -424,3 +424,93 @@ candidate-produced contents when claiming live composition. See
   `_GfxResolve.md`, capture `evidence:dsh-metal-b1h6cvg2/metal-live` (artifact
   `ef15c97e...`) executed 897,948 operations without a boundary before the
   capture deadline; no O/G exactness is claimed for the water/shadow draws.
+
+## Round-16 shadow-blur O/G/M caller-gated exactness (2026-12-21)
+
+- With the T1 direct `E8` callsite gate, `_GfxDraw` (`0x15ea789`) at
+  `CWrapWorldShadowMap::EndShadowScreenBlur` caller `0x150d8bb` was captured on
+  invocation 1 with `caller_match_count=1` for O `dsh-trace-o7brljpd`, G
+  `dsh-trace-k9w6oomn` (artifact `eeef0dd...`, `build_current: true`) and M
+  `dsh-trace-m0nkzukg` (artifact `4b9119...`, `build_current: true`, 13,300
+  ops, `status: initialized`) using `handle=rdi:0:8`,
+  `master=rdi:0:369:indirect`, registers `rdi,rsi,rdx`.
+- Reviewed comparisons O/G `b1bfca4e-cd3a-4e93-bf98-34823e90ca37`, O/M
+  `18eb114b-8ca7-4798-af5f-f89a269c18cc` and G/M
+  `025685ac-7893-4502-bd60-f66d96c63663` are all `exact` for `draw-cpu-state`,
+  with no findings or excluded offsets. This closes the shadow-blur CPU draw
+  seam gap and confirms the M target-backed orientation draw uses the same
+  inputs/master transition as O and G. Water `_GfxDraw` (`0x15ea789`) at
+  `CPdxMapTerrainLayer::DrawWater` caller `0x10d52fc` was likewise captured on
+  invocation 1 with `caller_match_count=1`: O `dsh-trace-jonzkncb`, G
+  `dsh-trace-__xgkjbz` (artifact `eeef0dd...`, `build_current: true`) and M
+  `dsh-trace-m_2opd63` (artifact `4b9119...`, `build_current: true`, 13,302
+  ops, `status: initialized`) with the same `handle`/`master` selectors.
+  Reviewed comparisons O/G `dd554660-c232-49de-bb8a-a6f3f77b10a5`, O/M
+  `ef2457c3-85ee-4b99-b5c7-edbdf5017282` and G/M
+  `ddaf92d0-85bd-4bf6-824e-f635e6516355` are all `exact` for `draw-cpu-state`.
+- The font `_GfxDraw` (`0x15ea789`) at `CBitmapFont::RenderToScreen`
+  caller `0x1472daf` was also captured on invocation 1 with
+  `caller_match_count=1`: O `dsh-trace-4f2fyd2m`, G `dsh-trace-3ho_wi4u`
+  (artifact `eeef0dd...`, `build_current: true`) and M `dsh-trace-tnsb2jxy`
+  (artifact `4b9119...`, `build_current: true`, 16 ops, `status: initialized`)
+  with the same `handle`/`master` selectors. Reviewed comparisons O/G
+  `8153f333-8529-4030-86a2-f9f9fdc1dc9b`, O/M
+  `2334648c-91d8-48b7-b13e-086101c6527d` and G/M
+  `edb2fce3-34e7-4047-9ed5-3cd5b46d5588` are all `exact` for `draw-cpu-state`.
+  Later-frame attachment equality, GPU pixel output for these draws, and
+  main-menu pixel equality remain open.
+- The UI cornered-tile `_GfxDraw` (`0x15ea789`) at
+  `CCorneredTileSpriteType::Render` caller `0x1486ad9` was captured on
+  invocation 1 with `caller_match_count=1`: O `dsh-trace-ew37927g`, G
+  `dsh-trace-lrziol2z` (artifact `eeef0dd...`, `build_current: true`) and M
+  `dsh-trace-qwm4cp7m` (artifact `4b9119...`, `build_current: true`, 13,561
+  ops, `status: initialized`). Reviewed comparisons O/G
+  `55cbe3d2-9cea-45b5-bf92-d13b49e8c1f7`, O/M
+  `cadb0ce2-c131-4027-b8dd-a69aa0d13492` and G/M
+  `cc6557d7-6844-446d-9e89-2a2bbd5a44fd` are all `exact` for `draw-cpu-state`.
+  First cornered-tile draw occurs later than the first font draw (M reached it
+  after 13,561 ops); whether this or another UI draw path is responsible for
+  the Credits/Options vertical inversion remains open.
+- The UI sprite `_GfxDraw` (`0x15ea789`) at `CSpriteType::RenderInternal`
+  caller `0x14f6c1b` was captured on invocation 1 with
+  `caller_match_count=1`: O `dsh-trace-k8r007dd`, G `dsh-trace-23lwg2ja`
+  (artifact `eeef0dd...`, `build_current: true`) and M `dsh-trace-9lyxrack`
+  (artifact `4b9119...`, `build_current: true`, 8 ops, `status: initialized`).
+  Reviewed comparisons O/G `da1bcb02-67b0-496b-ab4b-41830fc95558`, O/M
+  `dcd5dc0b-8986-4f3f-a2bc-2ab291d67a64` and G/M
+  `35a51051-4b16-48b3-8e2a-0a4a88ed9be0` are all `exact` for `draw-cpu-state`.
+  This early sprite caller is distinct from both the font and cornered-tile UI
+  callers; later-menu orientation and pixel effects remain open.
+- Nondeterminism limit (Round 16): the first `_GfxDraw` at
+  `CBitmapFont::RenderToScreen` caller `0x1470f20` varies between authentic
+  runs. O runs returned `rsi` (vertex count) 630 (`dsh-trace-nejv6io0`) and
+  510 (`dsh-trace-tj52u8cv`); the G run returned 300
+  (`dsh-trace-vewrknl1`). Reviewed O/G comparison
+  `f70a78a8-0191-4f2e-93f8-25b521fb3c4c` is `divergent` with
+  `count_arg differs (630 vs 300)` and `effective_count differs (630 vs 300)`,
+  consistent with run-to-run variation in this loading-screen font batch
+  rather than a settled renderer defect. Invocation 1 at this caller is
+  therefore not a deterministic comparison point. Invocation 2 returned a
+  stable vertex count 114 in two authentic O runs (`dsh-trace-dfriw9l8`,
+  `dsh-trace-46ims45t`), G (`dsh-trace-7eite0wt`, `caller_match_count=2`) and
+  M (`dsh-trace-x_qvemw4`, artifact `4b9119...`, 39 ops,
+  `caller_match_count=2`, `status: initialized`). Reviewed comparisons at
+  invocation 2 O/G `ae928479-dc36-4922-8323-918dc8b419bd` (superseding divergent
+  invocation-1 `f70a78a8-0191-4f2e-93f8-25b521fb3c4c`), G/M
+  `e2d44d7b-4428-4f24-a781-f160d5ec981f` and O/M
+  `4254ac0b-eae7-4e5f-9000-1356a532f60b` are all `exact` for `draw-cpu-state`.
+  Harness note: while an investigation is active, comparing traces whose scope
+  does not match it makes `science.observe` return `undefined`, so the tool
+  surfaces "value is not lossless JSON" even though the comparator ran; using
+  matching scope and explicit invocation fields records the comparison.
+- The map-sky `_GfxDraw` (`0x15ea789`) at `CPdxMapSkyLayer::DrawSky` caller
+  `0x10d25c3` was captured on invocation 1 with `caller_match_count=1`:
+  O `dsh-trace-gz5_xl1e`, G `dsh-trace-5i35fl0n` (artifact `eeef0dd...`,
+  `build_current: true`, head `1a0fe70`) and M `dsh-trace-qpu23qje` (artifact
+  `4b9119...`, `build_current: true`, head `1a0fe70`, 13,553 ops,
+  `status: initialized`). Reviewed comparisons O/G
+  `83360e3e-5cc1-4b9e-ac0d-8002311a336e`, G/M
+  `b8e33da3-aedc-48bf-88fd-72fe10885aa0` and O/M
+  `c630e634-3146-4438-ac81-17aaaa595365` are all `exact` for `draw-cpu-state`.
+  The sky draw reaches the map background path after loading; later map/UI
+  orientation and pixel output remain open.

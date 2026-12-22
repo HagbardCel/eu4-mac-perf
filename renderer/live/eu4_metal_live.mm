@@ -254,6 +254,12 @@ bool write_report_locked() {
         payload[@"presented_image"] = ns_str_or_null(live.presented_image);
         payload[@"presented_image_sha256"] =
             ns_str_or_null(live.presented_image_sha256);
+        payload[@"present_count"] = @(live.present_count);
+        payload[@"later_present_reached"] = @(live.later_present_reached);
+        payload[@"later_present_index"] = @(live.later_present_index);
+        payload[@"later_present_image"] = ns_str_or_null(live.later_present_image);
+        payload[@"later_present_image_sha256"] =
+            ns_str_or_null(live.later_present_image_sha256);
         if (g_rt.init_witness != nil) payload[@"init_witness"] = g_rt.init_witness;
         NSData *json = [NSJSONSerialization dataWithJSONObject:payload
                                                        options:NSJSONWritingSortedKeys

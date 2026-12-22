@@ -16,6 +16,30 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Window 5 integration and C1 guard (2026-12-22)
+
+Integrated autonomous Window 5 (`b7e3742..a6d54f0`, `session-9521e15f`) onto
+`redevelopment` (from `6a4ee405`) together with review fix C1 (`index > 1` /
+`ordinal > 1` guard in `renderer/live/metal_live_adapter.mm` and negative check
+in `validation/live_host.mm` so `checkpoint-present-later.bgra` cannot alias
+presentation 1). The only harness change exposes the 5 new read-only Metal
+report fields (`present_count`, `later_present_reached`, `later_present_index`,
+`later_present_image`, `later_present_image_sha256`) in `tools/evidence.py`.
+
+| Role / Responsibility | Added from `6a4ee405` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Evidence summary fields (`tools/evidence.py`) | +5 | −1 | +4 |
+| **Total Harness (ΔH)** | **+5** | **−1** | **+4** |
+| Migration — Live Metal later-present readback (`renderer/live/`) | +50 | −6 | +44 |
+| Migration — Live host controls (`validation/live_host.mm`) | +63 | 0 | +63 |
+| **Total Migration (ΔM, informational)** | **+113** | **−6** | **+107** |
+
+Harness **59,051 LOC** (`H_t`; +4 net from `6a4ee405`, **1 line below the
+approved 59,052 LOC ceiling**; cumulative **+4,661** from B0 `54,390`,
+temporary overlap 0), migration **12,616 LOC** (`M_t`, informational), total
+**71,667 LOC** (`C_t`). Documentation updates (`docs/status.md`,
+`docs/budget.md`, and 5 knowledge dossiers) are outside the census.
+
 ### Native scientific continuation
 
 The [implementation assessment](assessment/implementation/08-scientific-continuation.md)

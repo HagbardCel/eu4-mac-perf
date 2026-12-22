@@ -292,3 +292,96 @@ keeping `replayable` single-sample admission unchanged):
   (7,720,704 bytes)**. (Diagnostic comparison; original GL ran at `samples: 4`
   and Metal at `samples: 1` on a full-screen axis-aligned quad; MSAA interior
   geometry parity on later 3D/diagonal draws remains open.)
+
+### Bounded later-frame presented readback (2026-12-21)
+
+`renderer/live/metal_live_adapter.mm` now also retains one bounded later
+presented default-target image at fixed presentation ordinal
+`EU4_LIVE_METAL_LATER_PRESENT_INDEX = 302`
+(`later_present_index`, `later_present_reached`, `later_present_image`,
+`later_present_image_sha256`, plus `present_count`) as
+`checkpoint-present-later.bgra`; the first presented image is still captured
+once and never overwritten. `renderer/live/eu4_metal_live.mm` publishes the
+fields to `metal-report.json`, `tools/evidence.py` admits and summarizes them,
+and `validation/live_host.mm::control_native_presentation_refusals` covers the
+default index, test override, bounded later-image retention, report fields and
+non-overwrite on presentations 3/4 (ARM64 328 checks, x86_64 332 checks, 0
+failures; `env -u EU4_AGENT_EVIDENCE python3.14 -m unittest tests.test_evidence
+tests.test_capture tests.test_workload` 45 tests pass).
+
+- **Capture:** `evidence:dsh-metal-woiehorz/metal-live` (library SHA-256
+  `4b9119eee1df9cb94de4c78a572ee948c0ae01520ad4d97eb1e4f458f7a26159`,
+  prepared association `e3b-consolidated-association`, `ops_executed: 904365`,
+  `present_count: 2636`, stopped by the 120 s deadline, 0 GL traps, 0 prohibited
+  GL, 0 invariant failures). It retained `checkpoint-present.bgra`
+  (`c668b054e87ea92eea7de6161adc7eeeeef07ea19bfcbde0ef02f069ba77fe14`) and at
+  ordinal 302 `checkpoint-present-later.bgra`
+  (`e03936245d90f89527943506466c8dfde081ccdc4401220f3282a3d0f0cd2e34`,
+  `later_present_index: 302`).
+- **Fresh baseline check:** `checkpoint-present.bgra` (`top_left`) vs authentic
+  original `dsh-capture-jl8vap8q/acquisition/frame-0-pre.bgra` (`lower_left`)
+  remains `exact: true` (0 mismatched pixels/channels over 1,930,176 pixels).
+- **Later-frame observation:** exact pixel comparison of
+  `checkpoint-present-later.bgra` against either `checkpoint-present.bgra` or
+  the authentic original frame-0 capture is `exact: false` (1,930,153 /
+  1,930,176 mismatched pixels, MAE 33.682176, max channel error 255; the first
+  and original frame-0 images are pixel-identical, so the later presentation
+  has genuinely changed). Visual inspection of an RGBA conversion shows the EU4
+  main menu with map, title logo and menu buttons; main-menu pixel equality
+  against an authentic original menu frame is therefore **not** established.
+- **Blocked authentic original menu capture:** prepared original GL requests
+  (`.build/r16-menu-o`, `r16-menu-o3`, `r16-menu-o4`, `skip-presentations=300`)
+  were refused pre-launch as settled `request_error` (`the prepared library
+  differs from the operator binding`, `not_started`) for the workspace, outer
+  checkout and retained snapshot observer identities. The historical original
+  menu frames (`continuous-menu-readback-uwdo2rkj/menu-consecutive/frame-0-pre.bgra`
+  and `frame-1-pre.bgra`) are retained under `research/` outside the admitted
+  `evidence:dsh-*` diagnostic path, so they cannot be read through the current
+  sandbox/admission surface. No later original GL menu capture or equal
+  main-menu pixel result is claimed.
+- **Reconstructed-GL menu diagnostic (2026-12-21):** Prepared gl-live request
+  `.build/r16-menu-g` (`--gl-live --site present --frames 1
+  --skip-presentations 300`, candidate library `.build/x86_64/libeu4-gl-live.dylib`
+  SHA-256 `eeef0dd...`) acquired `evidence:dsh-gl-7b5q8dv0/gl-live`
+  (operational ok/terminated/settled, library artifact SHA-256
+  `eeef0dd999281e4002cd7c624364984c2614bc7e84cdab0b0fd1beea1e49e37c`,
+  `submission_count: 315`). The capture observer marked the observation
+  `status: "unsupported"` with reason `depth_attachment_present`, while still
+  retaining `frame-0-pre.bgra` (7,720,704 bytes, 1728×1117, SHA-256
+  `6e47c5a1884f734e075bff9aae36ee66a277c30295e4ef73c55f5c7a04005fef`,
+  diagnostic candidate evidence only, not an exact reference). Its RGBA
+  conversion shows a clean main menu.
+  - `checkpoint-present-later.bgra` vs this G menu frame differs overall
+    (`exact: false`, 1,799,970 / 1,930,176 pixels, MAE 24.074) mainly because
+    the menu background map camera pan/zoom differs between launches.
+  - Pixel-exact UI comparison shows almost all opaque UI is **identical**
+    between M and G: the title/logo, top menu panel labels (`Continue Game`,
+    `Lübeck - 25 January 1609`, `Single Player`, `Multiplayer`), version label,
+    bottom-right icon row, `Tutorial`, and `Exit` match (several regions 0
+    differing pixels). The only differing UI is the **Credits and Options
+    button interiors** (contiguous x≈697–1031, y≈1060–1105; outer panel frame
+    and background map corners untouched).
+  - Within those two buttons the Metal interior background and white label
+    glyphs are vertically inverted relative to G: the `Options` white-glyph
+    mask matches vertically flipped G at IoU 0.889 (best normal alignment
+    0.437); over the non-glyph background, vertical reflection about y≈1078.5
+    gives MAE 8.16 / correlation 0.775 versus best unflipped alignment MAE
+    20.61 / correlation 0.613. Amplified difference
+    `.build/r16-menu-g/compare-bottom-diff.png` confirms only these two button
+    interiors differ. This is a concrete M-specific vertical-orientation defect
+    (whole button interior background plus label flipped, not generic
+    later-frame texture corruption); the responsible draw/texture path (likely
+    target-backed `flip_v` selection) and root cause remain open. Because the G
+    observation is `unsupported` and map camera differs, this is diagnostic
+    guidance, not exact main-menu equality.
+  - M capture tail events reachable through `eu4_inspect` on
+    `evidence:dsh-metal-woiehorz` show each menu frame binding render targets
+    `w=1728 h=1117` (targets 4/3) and `w=864 h=558` (targets 41/40) before
+    `presented`; these intermediate targets are active during menu rendering.
+    Paired Round-16 T1 traces of the font (`0x1472daf`), cornered-tile
+    (`0x1486ad9`), and sprite (`0x14f6c1b`) UI `_GfxDraw` callers are O/G/M
+    exact for `draw-cpu-state` (see `_GfxDraw.md`), so the flip likely arises in
+    target-backed texture orientation or a later UI draw path rather than those
+    verified CPU-state callers. Font caller `0x1470f20` invocation 1 is
+    nondeterministic across authentic runs (invocation 2 is O/G/M exact at 114
+    vertices); `0x1472684` produced no hits in 120 s and is not used as proof.

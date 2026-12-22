@@ -84,8 +84,20 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
   traces `dsh-trace-col1q1fw` / `dsh-trace-ny62_lca` / `dsh-trace-bp0ffhmv`
   all observe the master raster snapshot with front face `0x901` and compare
   `exact`.
-- **Limits:** Non-default CCW (`0x0901`, `caller 0x146ea48`) has `live_host`
-  control, M capture reach and an M trace witness; O/G direct traces at this
-  caller are blocked by the 120 s trace session limit (global hit 141).
-  Wireframe remains explicitly refused in M `gfx_apply_raster` and is covered
-  by host negative controls.
+- **Round-16 O/G/M caller-gated completion (2026-12-21):** Using the T1 direct
+  `E8` callsite gate with `caller_rva: "0x146ea48"`, O
+  `dsh-trace-b3aqflg8`, G `dsh-trace-66kjzghb` (artifact `eeef0dd...`,
+  `build_current: true`) and M `dsh-trace-fwv3xuap` (artifact `4b9119...`,
+  `build_current: true`, Metal report `status: initialized`, 4,680 ops) each
+  matched invocation 1 with `caller_match_count=1` and the same selectors
+  `master=rdi:0:408:indirect`, `state=rsi:0:44`. Reviewed comparisons O/G
+  `68be89a7-69d1-4ce5-9043-2f4ec64130c4`, O/M
+  `bc4dc4ac-5dc9-4826-8afd-fd4153cac290` and G/M
+  `62ab9f12-7e91-42d3-b32d-c26f0c2a8be3` are all `exact` for
+  `rasterizer-snapshot` (excluded padding offsets `0x19,0x1a,0x1b,0x2a,0x2b`),
+  with non-default CCW `front_face=0x901` observed consistently across O/G/M and
+  the master raster snapshot preserved/updated as expected.
+- **Limits:** Non-default CCW (`0x0901`, `caller 0x146ea48`) now has `live_host`
+  control plus O/G/M trace exactness; indirect CCW corroboration remains the
+  terrain `_GfxDrawIndexed` exact traces. Wireframe remains explicitly refused
+  in M `gfx_apply_raster` and is covered by host negative controls.
