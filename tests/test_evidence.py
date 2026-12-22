@@ -264,6 +264,28 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual([entry["path"] for entry in result["research"]["entries"]],
                          ["research/dsh-trace-zzzzzzzz", "research/dsh-trace-aaaaaaaa"])
 
+    def test_gl_live_and_pre_observation_capture_inspection(self):
+        root = support.scratch(self, prefix="evidence-gl-live-")
+        gl_live = root / "research/dsh-gl-7b5q8dv0"
+        write(gl_live / "artifact-admission.json", {"mode": "gl-live", "source": {}, "library": {"sha256": "a" * 64}})
+        write(gl_live / "gl-live/request.json", {"mode": "gl-live", "site": "present", "selection": {"frames": 1}})
+        write(gl_live / "gl-live/observation.json", {"status": "unsupported", "reason": "depth_attachment_present",
+                                                     "submission_count": 315, "frame_count": 1, "submissions": []})
+        aborted = root / "research/dsh-capture-9j6mbq2q"
+        write(aborted / "acquisition/request.json", {"selection": {"mode": 4}})
+        write(aborted / "acquisition/launch-receipt.json", {"ok": False, "problems": ["cancelled"]})
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
+            entries = {e["path"]: e for e in evidence.inventory()["research"]["entries"]}
+            self.assertEqual(entries["research/dsh-gl-7b5q8dv0"]["gl_capture"]["mode"], "gl-live")
+            self.assertNotIn("gl_capture", entries["research/dsh-capture-9j6mbq2q"])
+            for target, expect_adm in ((gl_live, True), (gl_live / "gl-live", False)):
+                rep = evidence.inspect_gl_capture(target)
+                self.assertEqual((rep["kind"], rep["mode"], rep["observation"]["status"], bool(rep["admission"])),
+                                 ("gl-capture", "gl-live", "unsupported", expect_adm))
+            pre = evidence.inspect_gl_capture(aborted)
+            self.assertEqual((pre["kind"], pre["mode"], pre["observation"], pre["receipt"]["ok"]),
+                             ("gl-capture", "gl", None, False))
+
 
 class CorpusLocationTests(unittest.TestCase):
     def test_default_corpus_resolves_primary_checkout_from_linked_worktree(self):

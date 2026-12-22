@@ -1631,48 +1631,63 @@ def _acquire(directory: Path, operator: dict) -> dict:
     return dict(result, acquisition=str(raw))
 
 
-def _acquire_metal(operator: dict, *, prepared_association: str | None = None) -> dict:
-    """Prepare and execute one operator-bound exclusive-Metal capture directly."""
+def _acquire_direct(operator: dict, mode: str, *,
+                    prepared_association: str | None = None,
+                    selection: object = None) -> dict:
+    """Prepare and execute one operator-bound Metal or original GL capture directly."""
     try:
         exe = operator["files"]["exe"]
+        fixed = operator["files"].get("library")
         authorized = operator.get("modes") or [operator.get("mode") or "gl"]
         candidate = operator.get("candidate")
-        library_path = (candidate["path"] if isinstance(candidate, dict) and candidate.get("path")
-                        else operator["files"]["library"][0])
         workspace = operator.get("workspace") or (candidate or {}).get("workspace")
-        if not workspace:
-            raise CaptureError("the operator binding names no candidate workspace boundary")
+        if not workspace or (mode == "gl" and (not isinstance(fixed, (list, tuple)) or len(fixed) != 2)):
+            raise CaptureError("the operator binding is incomplete")
     except (KeyError, TypeError, ValueError, CaptureError) as error:
-        return _capture_failure(None, "metal-live", [f"the operator binding is malformed: {error}"],
+        return _capture_failure(None, mode, [f"the operator binding is malformed: {error}"],
                                 outcome="not_started", settled=True)
-    if "metal-live" not in authorized:
-        return _capture_failure(None, "metal-live",
-                                ["the operator binding does not authorize metal-live execution"],
+    if mode not in authorized:
+        return _capture_failure(None, mode,
+                                [f"the operator binding does not authorize {mode} execution"],
                                 outcome="not_started", settled=True, request_error=True)
     try:
-        lib = Path(library_path).expanduser().resolve()
-        if not lib.is_file():
-            raise CaptureRequestError(f"metal candidate library is absent: {lib}")
-        request = {
-            "format": 1, "mode": "metal-live",
-            "executable": {"path": exe[0], "sha256": exe[1]},
-            "library": {"path": str(lib), "sha256": sha256_file(lib)},
-        }
-        if prepared_association is not None:
-            root, research = authorized_prepared_root(
-                prepared_association, workspace, artifacts.evidence_root())
-            info = _association_closure(root, None, report_root=research)
-            request["prepared_programs"] = {
-                "directory": str(root),
-                "association_sha256": info["association_sha256"],
-            }
-    except (CaptureRequestError, EvidenceError, ValueError, TypeError) as error:
-        return _capture_failure(None, "metal-live", [str(error)], outcome="not_started",
-                                settled=True, request_error=True)
-    except (CaptureError, OSError) as error:
-        return _capture_failure(None, "metal-live", [str(error)], outcome="not_started",
+        request: dict = {"format": 1, "executable": {"path": exe[0], "sha256": exe[1]}}
+        if mode == "metal-live":
+            lib_path = (candidate["path"] if isinstance(candidate, dict) and candidate.get("path")
+                        else fixed[0])
+            lib = Path(lib_path).expanduser().resolve()
+            if not lib.is_file():
+                raise CaptureRequestError(f"metal candidate library is absent: {lib}")
+            request["mode"] = "metal-live"
+            request["library"] = {"path": str(lib), "sha256": sha256_file(lib)}
+            if prepared_association is not None:
+                root, research = authorized_prepared_root(
+                    prepared_association, workspace, artifacts.evidence_root())
+                info = _association_closure(root, None, report_root=research)
+                request["prepared_programs"] = {
+                    "directory": str(root),
+                    "association_sha256": info["association_sha256"],
+                }
+        else:
+            raw_sel = {} if selection is None else selection
+            if not isinstance(raw_sel, dict):
+                raise CaptureRequestError("capture selection must be an object")
+            if unknown := raw_sel.keys() - SELECTORS.keys():
+                raise CaptureRequestError(f"unknown capture selectors: {sorted(unknown)}")
+            parsed = {k: _bounded(k, int(v, 0) if k == "caller_rva" and isinstance(v, str) else v, *SELECTORS[k])
+                      for k, v in raw_sel.items() if v is not None}
+            if problem := _selection_problem(parsed):
+                raise CaptureRequestError(problem)
+            request["library"] = {"path": fixed[0], "sha256": fixed[1]}
+            request["selection"] = parsed
+    except (CaptureRequestError, CaptureError, EvidenceError, ValueError, TypeError) as error:
+        is_req = not (isinstance(error, CaptureError) and not isinstance(error, CaptureRequestError) and mode == "metal-live")
+        return _capture_failure(None, mode, [str(error)], outcome="not_started",
+                                settled=True, request_error=is_req)
+    except OSError as error:
+        return _capture_failure(None, mode, [str(error)], outcome="not_started",
                                 settled=True)
-    with TemporaryDirectory(prefix="eu4-metal-req-") as temporary:
+    with TemporaryDirectory(prefix=f"eu4-{mode}-req-") as temporary:
         req_dir = Path(temporary)
         (req_dir / "request.json").write_bytes(live_session.json_bytes(request))
         return _acquire(req_dir, operator)
@@ -1725,6 +1740,9 @@ def main(argv: list[str] | None = None) -> int:
     metal_parser.add_argument("operator", type=json.loads)
     metal_parser.add_argument("--prepared-association",
                               help="admitted prepared program association (evidence:<path> or candidate-relative)")
+    gl_parser = commands.add_parser("acquire-gl", help="run original GL capture directly with operator bindings")
+    gl_parser.add_argument("operator", type=json.loads)
+    gl_parser.add_argument("--selection", type=json.loads, default={})
     verify_parser = commands.add_parser("verify", help="validate a completed capture")
     verify_parser.add_argument("--out", required=True, type=Path)
     verify_parser.add_argument("--current", action="store_true",
@@ -1749,7 +1767,11 @@ def main(argv: list[str] | None = None) -> int:
             result = _acquire(arguments.request, arguments.operator)
             accepted = result["ok"]
         elif arguments.command == "acquire-metal":
-            result = _acquire_metal(arguments.operator, prepared_association=arguments.prepared_association)
+            result = _acquire_direct(arguments.operator, "metal-live",
+                                     prepared_association=arguments.prepared_association)
+            accepted = result["ok"]
+        elif arguments.command == "acquire-gl":
+            result = _acquire_direct(arguments.operator, "gl", selection=arguments.selection)
             accepted = result["ok"]
         elif arguments.command == "stage":
             result = stage_evidence(

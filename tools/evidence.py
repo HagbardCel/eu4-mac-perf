@@ -269,24 +269,23 @@ def _has_entry(directory: Path, *names: str) -> bool:
     return any((directory / n).exists() or (directory / n).is_symlink() for n in names)
 
 
-def _capture_dirs(directory: Path, subdir: str, required: tuple[str, ...],
-                  any_of: tuple[str, ...] = ()) -> tuple[Path, Path] | None:
+def _capture_dirs(directory: Path, subdirs: tuple[str, ...],
+                  any_of: tuple[str, ...]) -> tuple[Path, Path] | None:
     if directory.is_symlink() or not directory.is_dir():
         return None
-    for root_dir, raw_dir in ((directory, directory / subdir), (directory, directory)):
-        if raw_dir.is_symlink() or not raw_dir.is_dir():
-            continue
-        if all(_has_entry(raw_dir, n) for n in required) and (not any_of or _has_entry(raw_dir, *any_of)):
+    for root_dir, raw_dir in (*((directory, directory / s) for s in subdirs), (directory, directory)):
+        if not raw_dir.is_symlink() and raw_dir.is_dir() and _has_entry(raw_dir, *any_of):
             return root_dir, raw_dir
     return None
 
 
 def _metal_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
-    return _capture_dirs(directory, "metal-live", (), ("milestone-report.json", "metal-live-config.json"))
+    return _capture_dirs(directory, ("metal-live",), ("milestone-report.json", "metal-live-config.json"))
 
 
 def _gl_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
-    return _capture_dirs(directory, "acquisition", ("observation.json",), ("launch-receipt.json", "request.json"))
+    return _capture_dirs(directory, ("acquisition", "gl-live"),
+                         ("observation.json", "launch-receipt.json", "request.json"))
 
 
 def _capture_summary(directory: Path, dirs_fn, filename: str, keys: tuple[str, ...], extra: dict) -> dict | None:
@@ -307,9 +306,11 @@ def _metal_capture_summary(directory: Path) -> dict | None:
 
 
 def _gl_capture_summary(directory: Path) -> dict | None:
-    return _capture_summary(
-        directory, _gl_capture_dirs, "observation.json",
-        ("status", "submission_count", "frame_count"), {"mode": "gl"})
+    pair = _gl_capture_dirs(directory)
+    return None if pair is None else _capture_summary(
+        directory, lambda _: pair, "observation.json",
+        ("status", "submission_count", "frame_count"),
+        {"mode": "gl-live" if pair[1].name == "gl-live" else "gl"})
 
 
 def _optional_receipt(raw_dir: Path, root_dir: Path, keys: tuple[str, ...]) -> dict | None:
@@ -358,21 +359,31 @@ def inspect_gl_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
     if pair is None:
         raise EvidenceError("directory is not a supported GL capture")
     root_dir, raw_dir = pair
-    obs_raw, obs = _admitted_json(raw_dir / "observation.json", root_dir, RECEIPT_MAX_BYTES)
-    req = _admitted_json(raw_dir / "request.json", root_dir)[1] if _has_entry(raw_dir, "request.json") else {}
+    obs_raw, obs = (_admitted_json(raw_dir / "observation.json", root_dir, RECEIPT_MAX_BYTES)
+                    if _has_entry(raw_dir, "observation.json") else (None, None))
+    req_raw, req = (_admitted_json(raw_dir / "request.json", root_dir)
+                    if _has_entry(raw_dir, "request.json") else (None, {}))
     receipt = _optional_receipt(
         raw_dir, root_dir, ("ok", "pid", "stopping_reason", "isolated", "loaded", "audio_driver", "problems"))
-    subs = obs.get("submissions") if isinstance(obs.get("submissions"), list) else []
+    if obs_raw is None and req_raw is None and receipt is None:
+        raise EvidenceError("GL capture has no observation, request or launch receipt")
+    admission = (_optional_fields(root_dir / "artifact-admission.json", root_dir, ("mode", "source", "library"))
+                 if root_dir != raw_dir else None)
+    subs = obs.get("submissions") if isinstance(obs, dict) and isinstance(obs.get("submissions"), list) else []
     paged = page([{k: s[k] for k in ("index", "kind", "caller_rva", "mode", "count",
                                      "native_program", "before", "after") if k in s}
                   for s in subs if isinstance(s, dict)], limit, offset)
+    digest = (sha256_bytes(obs_raw) if obs_raw is not None else
+              sha256_bytes(req_raw) if req_raw is not None else
+              sha256_file(admitted_output_file(raw_dir / "launch-receipt.json", root_dir)))
     return {
-        "input": str(directory), "sha256": sha256_bytes(obs_raw),
-        "kind": "gl-capture", "mode": req.get("mode", "gl"),
-        "request": {k: req[k] for k in ("mode", "executable", "library") if k in req},
-        "receipt": receipt,
-        "observation": {k: obs[k] for k in ("status", "reason", "submission_count", "frame_count",
-                                            "context", "process", "frames", "artifacts") if k in obs},
+        "input": str(directory), "sha256": digest,
+        "kind": "gl-capture", "mode": req.get("mode", "gl-live" if raw_dir.name == "gl-live" else "gl"),
+        "request": {k: req[k] for k in ("mode", "executable", "library", "site", "selection") if k in req},
+        "admission": admission, "receipt": receipt,
+        "observation": ({k: obs[k] for k in ("status", "reason", "submission_count", "frame_count",
+                                             "context", "process", "frames", "artifacts") if k in obs}
+                        if isinstance(obs, dict) else None),
         "submissions": paged,
         "limits": {"listing_limit": limit, "offset": offset, "observation_max_bytes": RECEIPT_MAX_BYTES},
     }

@@ -10,13 +10,45 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of **59,052 LOC** for [scientific continuation](assessment/implementation/08-scientific-continuation.md#bounded-allowance-and-protected-changes), an increase of 452 LOC from 58,600 and 4,662 LOC from B0. The earlier increases covered Workstream 2A/2B/2C (58,016 → 58,230), the LLDB stop-handling fix (58,230 → 58,270), Package A+B trace reliability (58,270 → 58,460), and Window 4 tooling V1/T1/T3 (58,460 → 58,600). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
+**Harness limits.** The operator approved a permanent harness ceiling of **59,180 LOC** for Window 5 tooling fixes H1–H3 (lossless JSON tool output normalization, direct operator-bound `mode: "gl"` capture, and `dsh-gl-*`/pre-observation capture inspection), an increase of 128 LOC from 59,052 and 4,790 LOC from B0. The earlier increases covered Workstream 2A/2B/2C (58,016 → 58,230), the LLDB stop-handling fix (58,230 → 58,270), Package A+B trace reliability (58,270 → 58,460), Window 4 tooling V1/T1/T3 (58,460 → 58,600), and [scientific continuation](assessment/implementation/08-scientific-continuation.md#bounded-allowance-and-protected-changes) (58,600 → 59,052). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
-### Window 5 integration and C1 guard (2026-12-22)
+### Window 5 tooling fixes H1–H3 (2026-12-22)
+
+Operator-approved harness tooling package (ceiling raised **59,052 → 59,180
+LOC**, estimate +108 net harness LOC; actual **+117 net harness LOC**, +9 over
+estimate, **12 lines below ceiling**, temporary overlap 0):
+- **H1:** Single-point lossless JSON output normalization in
+  `dsh/plugin/tools.js` (`mountTools`), fixing DSH `INVALID_TOOL_OUTPUT` errors
+  on `eu4_progress` (41/41 in Window 5) and unrecorded `eu4_live_compare` (7/45).
+- **H2:** Direct operator-bound `mode: "gl"` capture (`acquire-gl` via shared
+  `_acquire_direct` in `tools/capture.py` + `eu4_capture` `mode: "gl"` and
+  bounded `selection` in `dsh/plugin/tools.js`), unblocking authentic original GL
+  later-frame captures inside Seatbelt without weakening isolation.
+- **H3:** Generalized `_capture_dirs` / `inspect_gl_capture` in
+  `tools/evidence.py` to support `dsh-gl-*` (`gl-live/` subdir +
+  `artifact-admission.json` + inventory summary) and pre-observation
+  `dsh-capture-*` directories.
+
+| Role / Responsibility | Added from `a4e6344e` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — DSH tool routing & lossless JSON (`dsh/plugin/tools.js`) | +25 | −14 | +11 |
+| Harness — Direct original GL capture (`tools/capture.py`) | +55 | −33 | +22 |
+| Harness — GL/gl-live capture inspection (`tools/evidence.py`) | +31 | −20 | +11 |
+| Harness — Controls (`integration.test.js`, `test_live.py`, `test_evidence.py`) | +87 | −14 | +73 |
+| **Total Harness (ΔH)** | **+198** | **−81** | **+117** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **59,168 LOC** (`H_t`; +117 net from `a4e6344e`, **12 lines below the
+approved 59,180 LOC ceiling**; cumulative **+4,778** from B0 `54,390`,
+temporary overlap 0), migration **12,616 LOC** (`M_t`, informational), total
+**71,784 LOC** (`C_t`). Documentation updates (`AGENTS.migration.md`,
+`dsh/README.md`, `docs/status.md`, `docs/budget.md`) are outside the census.
+
+### Window 5 integration and C1 guard (`a4e6344e`, 2026-12-22)
 
 Integrated autonomous Window 5 (`b7e3742..a6d54f0`, `session-9521e15f`) onto
 `redevelopment` (from `6a4ee405`) together with review fix C1 (`index > 1` /

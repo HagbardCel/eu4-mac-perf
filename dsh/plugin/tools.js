@@ -367,13 +367,16 @@ export const DEFINITIONS = [
     live: true,
     description: 'Acquire one rendering or exclusive-Metal capture in the operator-bound background display. '
       + 'Pass {"mode":"metal-live","prepared_association":"evidence:e3b-consolidated-association"} for direct Metal '
-      + 'continuation (no tools.capture prepare needed), or {"request":".build/<dir>"} for a prepared request. '
+      + 'continuation, {"mode":"gl","selection":{"frames":1,"skip_presentations":300}} for direct operator-bound '
+      + 'original GL capture (no tools.capture prepare needed), or {"request":".build/<dir>"} for a prepared request. '
       + 'Reports operational {ok, problems, settled} and scientific status; operational failure terminates the goal.',
     parameters: {
-      request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is metal-live).' },
+      request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is supplied).' },
       explore: { type: 'string', description: 'Concrete exploratory question for experimental Metal execution.' },
-      mode: { type: 'string', enum: ['metal-live'], description: 'Run exclusive-Metal continuation directly without tools.capture prepare.' },
+      mode: { type: 'string', enum: ['metal-live', 'gl'], description: 'Run exclusive-Metal or original GL capture directly without tools.capture prepare.' },
       prepared_association: { type: 'string', description: 'Admitted prepared association (evidence:<path> or candidate-relative) for direct metal-live.' },
+      selection: { type: 'object', additionalProperties: true,
+        description: 'Bounded GL capture selectors for direct mode gl (e.g. frames, skip_presentations, startup, caller_rva, submissions, duration_ms).' },
     },
     module: 'tools.capture',
     root: config => config.roots.integration,
@@ -384,15 +387,23 @@ export const DEFINITIONS = [
       if (config.session.science)
         operator.scientificMetal = config.scientificMetal
       if (config.live.candidateGl) operator.candidateGl = config.live.candidateGl
-      if (args.mode === 'metal-live') {
-        if (args.request !== undefined) throw new ToolError('request cannot be combined with direct mode metal-live')
-        const argv = ['acquire-metal', JSON.stringify(operator)]
-        if (args.prepared_association !== undefined) argv.push('--prepared-association',
-          required(args.prepared_association, 'prepared_association'))
-        return argv
+      if (args.mode !== undefined && args.mode !== 'metal-live' && args.mode !== 'gl')
+        throw new ToolError('mode must be metal-live or gl when supplied')
+      if (args.mode !== undefined && args.request !== undefined)
+        throw new ToolError(`request cannot be combined with direct mode ${args.mode}`)
+      if (args.prepared_association !== undefined && args.mode !== 'metal-live')
+        throw new ToolError('prepared_association requires mode metal-live')
+      if (args.selection !== undefined && args.mode !== 'gl')
+        throw new ToolError('selection requires mode gl')
+      if (args.mode === 'metal-live')
+        return ['acquire-metal', JSON.stringify(operator), ...(args.prepared_association === undefined
+          ? [] : ['--prepared-association', required(args.prepared_association, 'prepared_association')])]
+      if (args.mode === 'gl') {
+        if (args.selection !== undefined && !isRecord(args.selection))
+          throw new ToolError('selection must be a JSON object')
+        return ['acquire-gl', JSON.stringify(operator), ...(args.selection === undefined
+          ? [] : ['--selection', JSON.stringify(args.selection)])]
       }
-      if (args.mode !== undefined) throw new ToolError('mode must be metal-live when supplied')
-      if (args.prepared_association !== undefined) throw new ToolError('prepared_association requires mode metal-live')
       return ['acquire', candidate(args.request, 'request', config), JSON.stringify(operator)]
     },
   },
@@ -473,7 +484,7 @@ export const DEFINITIONS = [
     name: 'eu4_inspect',
     description: 'Inspect a retained workload (operation, resource or program), native-trace acquisition (dsh-trace-*), '
       + 'exclusive-Metal capture (dsh-metal-* or dsh-metal-*/metal-live; supports negative offset for tail events), '
-      + 'GL capture (dsh-capture-*), or prepared program association (e3b-*) from declared metadata; '
+      + 'GL capture (dsh-capture-* or dsh-gl-*), or prepared program association (e3b-*) from declared metadata; '
       + 'omit input to list evidence, e.g. {"limit":5,"offset":0}. Prefix retained research entries with evidence:.',
     parameters: {
       input: { type: 'string' },
@@ -585,7 +596,7 @@ export function mountTools(ctx, config) {
       parameters: parameterSchema(definition.parameters),
       output: { schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-      execute: (args, exec) => invoke(ctx, config, definition, args ?? {}, exec),
+      execute: async (args, exec) => JSON.parse(JSON.stringify(await invoke(ctx, config, definition, args ?? {}, exec))),
     }))
   }
   ctx.logger.info(`Mounted ${active.length} EU4 scientific tools with ${config.python}`)
@@ -655,7 +666,7 @@ async function invoke(ctx, config, definition, args, exec) {
   const current = science?.current()
   const exploration = args.explore?.trim()
   const comparison = definition.name === 'eu4_live_compare' && !definition.proof
-  const normalMetal = science && !exploration && (args.mode === 'metal-live' || definition.name === 'eu4_capture')
+  const normalMetal = science && !exploration && (args.mode === 'metal-live' || (definition.name === 'eu4_capture' && args.mode !== 'gl'))
   if (definition === progressTool || normalMetal) {
     const records = science.records().filter(record => record.disposition === 'exact' && !record.stale)
     const libraries = { 'gl-live': config.live?.candidateGl?.path, 'metal-live': config.live?.capture?.candidate?.path }

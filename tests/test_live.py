@@ -451,7 +451,7 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
             self.assertEqual(admission["library"]["submitted_path"], str(output))
             self.assertEqual(admission["source"], {"workspace": str(candidate_workspace.resolve()),
                                                    "head": head, "worktree_dirty": False,
-                                                   "build_association": "unverified"})
+                                                   "build_association": "unverified", "build_current": False})
             self.assertEqual(admission["submitted_request_sha256"], sha256_file(request_dir / "request.json"))
             self.assertEqual(admission["effective_request_sha256"], sha256_file(raw_a / "request.json"))
             self.assertEqual(runner.call_args.kwargs["library"], snapshot_a)
@@ -812,17 +812,33 @@ class CandidateMetalAdmissionTests(unittest.TestCase):
 
         with (mock.patch.object(capture.artifacts, "evidence_root", return_value=scratch / "evidence"),
               mock.patch.object(capture, "_acquire", side_effect=fake_acquire)):
-            res = capture._acquire_metal(operator, prepared_association="evidence:e3b")
+            res = capture._acquire_direct(operator, "metal-live", prepared_association="evidence:e3b")
             self.assertTrue(res["ok"])
             self.assertEqual((seen["request"]["mode"], seen["request"]["library"]["path"]), ("metal-live", str(lib)))
             self.assertEqual(seen["request"]["prepared_programs"]["directory"], str(assoc))
-            bad_ref = capture._acquire_metal(operator, prepared_association="evidence:../outside")
+            bad_ref = capture._acquire_direct(operator, "metal-live", prepared_association="evidence:../outside")
             self.assertEqual((bad_ref["request_error"], bad_ref["operational"]["settled"]), (True, True))
         lib.unlink()
-        missing = capture._acquire_metal(operator)
+        missing = capture._acquire_direct(operator, "metal-live")
         self.assertEqual((missing["request_error"], missing["operational"]["settled"]), (True, True))
-        denied = capture._acquire_metal({**operator, "modes": ["gl"]})
+        denied = capture._acquire_direct({**operator, "modes": ["gl"]}, "metal-live")
         self.assertEqual((denied["request_error"], denied["operational"]["settled"]), (True, True))
+        with mock.patch.object(capture, "_acquire", side_effect=fake_acquire):
+            gl_res = capture._acquire_direct(operator, "gl", selection={"frames": 1, "skip_presentations": 300})
+            self.assertTrue(gl_res["ok"])
+            self.assertNotIn("mode", seen["request"])
+            self.assertEqual(seen["request"]["library"], {"path": "/obs", "sha256": "o" * 64})
+            self.assertEqual(seen["request"]["selection"], {"frames": 1, "skip_presentations": 300})
+            hex_res = capture._acquire_direct(operator, "gl", selection={"caller_rva": "0xed7ba9", "submissions": 1})
+            self.assertEqual((hex_res["ok"], seen["request"]["selection"]["caller_rva"]), (True, 0xed7ba9))
+            for bad_sel in (["frames"], {"unknown": 1}, {"frames": 0}, {"frames": True},
+                            {"skip_presentations": 1}, {"frames": 1, "submissions": 1}):
+                bad = capture._acquire_direct(operator, "gl", selection=bad_sel)
+                self.assertEqual((bad["request_error"], bad["operational"]["settled"]), (True, True), bad_sel)
+        gl_denied = capture._acquire_direct({**operator, "modes": ["metal-live"]}, "gl")
+        self.assertEqual((gl_denied["request_error"], gl_denied["operational"]["settled"]), (True, True))
+        malformed = capture._acquire_direct({**operator, "files": {"exe": ["/exe", "e" * 64]}}, "gl")
+        self.assertEqual((malformed.get("request_error"), malformed["operational"]["settled"]), (None, True))
 
 
 class LiveLaunchEnvelopeTests(unittest.TestCase):

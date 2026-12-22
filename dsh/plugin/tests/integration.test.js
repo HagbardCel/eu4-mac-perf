@@ -282,9 +282,16 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
   await assert.rejects(missing.execute('eu4_capture', { request: 'prepared' }), /configuration is absent/)
   assert.equal(missing.operational.length, 1)
   const captureRouting = toolHarness(t, { live: { capture, candidateGl } })
-  await assert.rejects(captureRouting.execute('eu4_capture', { request: '/outside' }), /candidate-relative/)
-  await assert.rejects(captureRouting.execute('eu4_capture', { mode: 'metal-live', request: 'prepared' }), /cannot be combined/)
-  await assert.rejects(captureRouting.execute('eu4_capture', { prepared_association: 'evidence:e3b' }), /requires mode metal-live/)
+  for (const [args, pattern] of [
+    [{ request: '/outside' }, /candidate-relative/],
+    [{ mode: 'metal-live', request: 'prepared' }, /cannot be combined/],
+    [{ mode: 'metal-live', selection: { frames: 1 } }, /requires mode gl/],
+    [{ mode: 'gl', request: 'prepared' }, /cannot be combined/],
+    [{ mode: 'gl', prepared_association: 'evidence:e3b' }, /requires mode metal-live/],
+    [{ mode: 'gl', selection: ['frames'] }, /JSON object/],
+    [{ prepared_association: 'evidence:e3b' }, /requires mode metal-live/],
+    [{ selection: { frames: 1 } }, /requires mode gl/],
+  ]) await assert.rejects(captureRouting.execute('eu4_capture', args), pattern)
   await captureRouting.execute('eu4_capture', { request: 'prepared', operator: { mode: 'gl', limit: 999 },
     candidate: { path: '/evil' }, modes: ['gl'] })
   assert.deepEqual(captureRouting.spawned[0].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
@@ -295,6 +302,11 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
   assert.deepEqual(captureRouting.spawned[1].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
     'acquire-metal', JSON.stringify({ ...capture, candidateGl }),
     '--prepared-association', 'evidence:e3b-consolidated-association'])
+  await captureRouting.execute('eu4_capture', { mode: 'gl',
+    selection: { frames: 1, skip_presentations: 300 } })
+  assert.deepEqual(captureRouting.spawned[2].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
+    'acquire-gl', JSON.stringify({ ...capture, candidateGl }),
+    '--selection', JSON.stringify({ frames: 1, skip_presentations: 300 })])
 })
 
 test('infrastructure failures block independently of scientific and request results', async t => {
@@ -880,16 +892,28 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
 })
 
 test('scientific tooling routes reviewed comparisons and refuses normal Metal before O/G', async t => {
-  let applicable = true, contradict = false
+  const assertLosslessJson = value => {
+    assert.notEqual(value, undefined)
+    if (Array.isArray(value)) for (const item of value) assertLosslessJson(item)
+    else if (value && typeof value === 'object') for (const v of Object.values(value)) assertLosslessJson(v)
+  }
+  let applicable = true, contradict = false, outOfScope = false
   const worker = spec => {
     const index = spec.argv.indexOf('--progress')
-    return settledWorker(index < 0 ? resolveResult('gl', 'gl-live', { disposition: contradict && spec.cwd === INFRA ? 'divergent' : 'exact' }) :
+    if (spec.argv.includes('tools.capture')) return settledWorker({ ok: true, mode: 'gl',
+      operational: { ok: true, settled: true, problems: [] } }, { exitCode: 0, signal: null })()
+    const obs = resolveResult('gl', 'gl-live', { disposition: contradict && spec.cwd === INFRA ? 'divergent' : 'exact' })
+    if (outOfScope) obs.identity.reference.entry = '0x999'
+    return settledWorker(index < 0 ? obs :
       { disposition: 'exact', applicable: JSON.parse(spec.argv[index + 1]).records.filter(() => applicable).map(record => record.id) },
     { exitCode: 0, signal: null })()
   }
-  const { h, agent } = await enteredSession(t, { integrationCommit: COMMIT, worker })
+  const { h, agent } = await enteredSession(t, { integrationCommit: COMMIT, worker,
+    live: { capture: captureFixture({ exe: ['/exe', 'e'], library: ['/obs', 'o'] }) } })
   const invoke = (name, args) => h.mounted.get(name).execute(args, { agent })
-  const { active } = await invoke('eu4_progress', resolveQuestion)
+  const opened = await invoke('eu4_progress', resolveQuestion)
+  assertLosslessJson(opened)
+  const { active } = opened
   const step = () => h.handlers.get('agent/pre-step')({ agent, turn: 1 }, async () => ({ kind: 'enter', messages: [] }))
   assert.match((await step()).messages[0].content[0].text, /destination header/)
   assert.equal((await step()).messages.length, 0)
@@ -902,11 +926,22 @@ test('scientific tooling routes reviewed comparisons and refuses normal Metal be
     candidate: 'evidence:dsh-trace-candidat', out: '.build/differential' }
   await assert.rejects(invoke('eu4_live_compare', { ...comparison, out: undefined, reviewed: true, control: true }),
     /candidate comparator/)
-  await invoke('eu4_live_compare', comparison)
+  // Direct original GL capture is allowed before O/G advance without running --progress.
+  assert.equal((await invoke('eu4_capture', { mode: 'gl', selection: { frames: 1 } })).ok, true)
+  assert.equal(h.spawned.at(-1).argv.includes('acquire-gl'), true)
+  h.spawned.length = 0
+  outOfScope = true
+  const unrecorded = await invoke('eu4_live_compare', { ...comparison, out: undefined, reviewed: true })
+  assertLosslessJson(unrecorded)
+  assert.equal('id' in unrecorded, false)
+  outOfScope = false; h.spawned.length = 0
+  assertLosslessJson(await invoke('eu4_live_compare', comparison))
   assert.deepEqual(h.spawned.map(spec => spec.cwd), [h.workspace, INFRA])
   assert.ok(!h.spawned[1].argv.includes('--out'))
   const advance = { action: 'advance', id: active.id }
-  assert.equal((await invoke('eu4_progress', advance)).ok, true)
+  const advanced = await invoke('eu4_progress', advance)
+  assertLosslessJson(advanced)
+  assert.equal(advanced.ok, true)
   const resumed = await enteredSession(t, { repo: h.repo, integrationCommit: COMMIT, science: h.launch().science,
     stopPath: path.join(h.root, 'stopped-next'), worker })
   assert.equal((await resumed.h.mounted.get('eu4_progress').execute(advance, { agent: resumed.agent })).ok, true)
