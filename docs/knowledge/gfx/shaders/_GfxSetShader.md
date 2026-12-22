@@ -114,14 +114,81 @@ The maintained Metal draw encoding re-establishes the vertex bindings required b
 `0x1504891`) and immediately before calling `CPrimitivesContainer::Render`,
 whose tail-jump reaches `_GfxDraw` at caller `0x15048ba` for the target-backed
 Credits/Options labels. Invocation 1 traces: O `dsh-trace-fz2nvb7d` (`gl`),
-G `dsh-trace-0nzdkozs` (`gl-live`, artifact `eeef0dd...`,
-`build_current: true`) and M `dsh-trace-mai6fg2q` (`metal-live`, artifact
-`ead8d394...`, `build_current: true`, ops 40,785, status initialized).
-Reviewed comparisons O/G `2b2f5ea1-db64-41cc-b833-b2b24f3061ed`, G/M
-`e2aae6db-76d1-45c6-bc6c-799365a3be41` and O/M
-`a48f3eb7-0d04-482a-b629-5c9cb83d9d31` are all `exact` for
-`shader-selection-state` with no findings, input differences or exclusions.
-This settles dependency `2ec731ef-fde9-453c-990e-871786cf900e` under consumer
-investigation `58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444`, which remains open at
-stage `og` because the `_GfxDraw` entry itself has no traceable direct call
-callsite under the 120 s budget.
+current G `dsh-trace-oj_tdj4h` (`gl-live`, site `shader`, artifact
+`b1d86220…b6b4d58`, `build_current: true`, observation `0b7c7139…5cd2df`,
+request `6b2ff798…2013c9`; replayed after the vertex-binding G edit) and M
+`dsh-trace-mai6fg2q` (`metal-live`, artifact `ead8d394...`, `build_current:
+true`, ops 40,785, status initialized; superseded old G `dsh-trace-0nzdkozs`,
+artifact `eeef0dd...`). Replayed reviewed comparisons at revision
+`5ae2b3079ef4b1ceac9a951dbfe0f8dcaa753db4`: O/G
+`987e9c03-26e3-46ff-83f5-5fdf76e6e11a` (`.build/og-shader-15048a8`), G/M
+`c24d7852-231e-4782-8066-284924ad3db5` (`.build/gm-shader-15048a8`) and O/M
+`918d8244-2d2b-4cde-b03a-169233d14288` (`.build/om-shader-15048a8`), all
+`exact` for `shader-selection-state` with no findings, input differences or
+exclusions. This refreshes dependency `2ec731ef-fde9-453c-990e-871786cf900e`
+under consumer investigation `58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444`, which
+remains deferred at stage `og` because the `_GfxDraw` entry itself has no
+traceable direct call callsite under the 120 s budget (see `_GfxDraw.md`).
+
+## Target-backed label producer direct caller (2026-12-22)
+
+`CBitmapFont::RenderToTexture` directly calls `_GfxSetShader` at `0x1014703d2`
+(return caller `0x14703d7`) immediately before its second `_GfxDraw` glyph
+pass (`0x101470474`, caller `0x1470479`). Invocation 6 matches the Credits
+168x63 target sequence of the producer draw traces. Selectors were
+`handle=rdi:0:8`, `master=rdi:112:272:indirect`, `shader_header=rsi:0:120`,
+registers `rdi,rsi,rax`, invocation 6, count 1: O `dsh-trace-9kpzysd8`
+(`gl`, observation `b6877e9c…da47`, request `97716916…4ab7c2`), current G
+`dsh-trace-q_j8t04g` (`gl-live`, site `shader`, artifact
+`b1d86220…b6b4d58`, observation `2eec3f60…fcad09`, request
+`06d046ca…252714`) and M `dsh-trace-5ptt76j8` (`metal-live`, prepared
+association `e3b-consolidated-association`, artifact `ead8d394…f5475d4`,
+context active, 4,714 ops, observation `79b6f91d…98acb6`, request
+`d3a359e3…f2f1c660`). Reviewed comparisons at revision
+`5ae2b3079ef4b1ceac9a951dbfe0f8dcaa753db4`: O/G
+`8725fafa-7637-4051-9541-74d89bebc97a`
+(`.build/og-prodshader-14703d7-inv6`), G/M
+`e1297322-c783-4171-a7be-f6fa02abdc07`
+(`.build/gm-prodshader-14703d7-inv6`) and O/M
+`a9426d85-c33e-4605-8089-94c7073c9395`
+(`.build/om-prodshader-14703d7-inv6`) are all `exact` for
+`shader-selection-state` with no findings, exclusions or
+`input_differences`. Next producer state callsites remain `_GfxSetTextures`
+`0x10146f740` (caller `0x146f745`), `_GfxSetTextures` `0x1014703c0` (caller
+`0x14703c5`) and `_GfxSetVertexBuffers` `0x101470452` (caller `0x1470457`)
+at invocation 6; the second-pass `_GfxDraw` caller `0x1470479` is O/G/M exact
+in `_GfxDraw.md`.
+
+## Target-backed label producer first glyph-pass shader call (2026-12-22)
+
+The earlier producer `_GfxSetShader` callsite at `0x10146e993` (return caller
+`0x146e998`) executes only once per run (`caller_match_count=1` on fresh O
+`dsh-trace-hafhtv4j`, `gl`, selected invocation 1) — it does not have an
+invocation 6. Its first/only execution is invocation 1, so the originally
+opened invocation-6 question was deferred and re-opened for invocation 1 with
+identical selectors (`handle=rdi:0:8`, `master=rdi:112:272:indirect`,
+`shader_header=rsi:0:120`, registers `rdi,rsi,rax`). Fresh current-G
+`dsh-trace-4tg64mr0` (`gl-live`, site `shader`, artifact `b1d86220…b6b4d58`,
+observation `5472ee7a…cc3002`, request `baee5479…9f88c3`) and M
+`dsh-trace-dc1nd22s` (`metal-live`, prepared association
+`e3b-consolidated-association`, artifact `ead8d394…f5475d4`, Metal context
+active, 4,680 ops, observation `11f2c264…c6372e`, request `96952fdc…7c4306`)
+match at invocation 1 under reviewed comparator revision
+`5ae2b3079ef4b1ceac9a951dbfe0f8dcaa753db4` (contract `2341a63b…f397c29`):
+
+- O/G `55dd6b0d-ffb3-4ff1-932f-7e1c873d8c53`
+  (`.build/og-prodshader-146e998-inv1/live-differential.json`)
+- G/M `4213cd0d-3e5c-4699-b4f2-c0a2c5f6a672`
+  (`.build/gm-prodshader-146e998-inv1/live-differential.json`)
+- O/M `605c7680-ac84-4611-911b-372466d0ad16`
+  (`.build/om-prodshader-146e998-inv1/live-differential.json`)
+
+These IDs are the tool-returned comparison records; settlement also retained
+reviewed-comparator evidence counterparts `d2b89952…`, `17d64899…` and
+`0d975551…` under the same reviewed revision/contract. All three are `exact`
+for `shader-selection-state` with no findings, exclusions or
+`input_differences`; the earlier incomparability wording in the first
+invocation-6 question is superseded by this per-run invocation-1 scope.
+One transient early Metal trace `dsh-trace-u5zr3afa` stopped at 10 presents /
+93 ops with no invocation (debuggee still running) and was excluded; the
+retried `dc1nd22s` reached 4,680 ops and returned caller/memory cleanly.

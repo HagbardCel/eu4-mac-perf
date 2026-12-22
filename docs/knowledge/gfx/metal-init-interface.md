@@ -72,7 +72,7 @@ before relying on that value.
 - `+0x18c` (`uint8_t`): `1` (`ARB_texture_non_power_of_two` — natively supported by Metal `MTLTexture`; `CSettings::TestPOW2TextureCompatibility` at `0x10099dd68` reads `byte ^ 1` and persists settings, so `0` would silently force POW2 texture compatibility and alter UV computation).
 - `+0x18d` (`uint8_t`): `1` (unconditional `movb $1, 0x18d(%r12)` in original `_GfxInit` at `0x1015e9855`).
 - `+0x18e` (`uint8_t`): `1` (`ARB_shader_texture_lod` — explicitly admitted by the Metal translator/backend; reporting `0` induces `NO_SHADER_TEXTURE_LOD` fallback terrain shaders).
-- `+0x18f..+0x192` (`uint8_t[4]`): `0` (`ARB_draw_instanced`, `ARB_draw_elements_base_vertex`, `ARB_instanced_arrays`, `EXT_framebuffer_multisample`/`EXT_framebuffer_blit` — kept `0` because the reconstructed Metal backend currently rejects `instance_count != 1`, `base_vertex != 0`, `divisor != 0` layouts, and `samples != 1`).
+- `+0x18f..+0x192` (`uint8_t[4]`): `0` (`ARB_draw_instanced`, `ARB_draw_elements_base_vertex`, `ARB_instanced_arrays`, `EXT_framebuffer_multisample`/`EXT_framebuffer_blit` — kept `0` because the reconstructed Metal backend currently rejects `instance_count != 1`, `base_vertex != 0`, `divisor != 0` layouts, and `samples != 1`). Runtime O/G observations at `_GfxSetTextures` caller `0x146eaf0` inv 6 show `caps[7..10]=1,1,1,1` while M observes `0,0,0,0` (`_GfxInit.md#open-capability-parity-gap-caps710-2026-12-22`), so the disabled bytes are a measured parity gap rather than an original default.
 
 ## Initial objects
 

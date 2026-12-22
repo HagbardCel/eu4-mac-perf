@@ -98,3 +98,25 @@ observed executing authentically in the original configuration
 (`dsh-metal-jd4nko98`). Direct per-function Metal effect measurements,
 return-register use, other callers and downstream usage of selectors outside
 the supported subset remain unestablished.
+
+## CTextSprite label caller runtime observation (2026-12-22)
+
+The retained CPU-only setter is reached from `CPrimitivesContainer::Render`
+inside the authentic startup label path. Authentic O trace `dsh-trace-qx035fg3`
+(`gl`, entry `0x15ea76f`, caller return `0x14d2c7a` from the call at
+`0x14d2c75`, invocation 1, count 1, selectors `handle=rdi:0:8`,
+`master=rdi:0:369:indirect`, registers `rdi,rsi,rdx,rcx,rax`; observation
+`c16bdc79b5ecc5c2ffa6cbf7901ec6cd60c1a5542c9b03175750086c34d66602`)
+hit immediately (`breakpoint_hit_count: 1`, `caller_match_count: 1`,
+`operational.ok: true`, status `observed`). Entry `rsi=3` (label container
+selector 3 in this launch), exit `rax=4`, and master `+0x08` changes from 5 to
+4, matching the verified static table mapping `3 -> 4` (`GL_TRIANGLES`). A
+separate round-4 label observation `dsh-trace-caha114t` captured selector 4
+with master mode changing to 5 (`GL_TRIANGLE_STRIP`), so the label-path
+`CPrimitivesContainer` can supply either supported subset selector across
+launches. The setter is retained original CPU code in G and M with no
+replacement/site, so live G/M entry observations are unavailable without
+changing retention; question `ce91a98c-8881-4870-9628-91e3c0cafdc7` was
+deferred without O/G/M correspondence. This records runtime reachability and
+mapping behavior only; GL call/pixel output and independent qualification
+remain separate.

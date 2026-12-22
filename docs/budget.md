@@ -16,7 +16,34 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
-### Window 6 tooling fix W6-H1 (`eu4_progress defer`, 2026-12-22)
+### Window 7 integration (2026-12-22)
+
+Integrated autonomous Window 7 (`f9bedc5..886e608`, `session-06d05596`, 15
+rounds, clean expiry, 0 operational/tooling errors) onto `redevelopment` (from
+`5ae2b307`). Broadened reconstructed-GL `eu4_gl_live_set_vertex_buffers` to
+preserve the current-shader attribute-disable walk (`renderer/live/eu4_gl_live.cpp`,
+0 net LOC after consolidating `gl_disable_current_shader_attributes`), extended
+the function comparison contracts (`validation/function_compare.py`) and contract
+tests (`tests/test_trace.py`) for shader-present vertex bindings,
+cached-signature texture rebinds, and null-RSI `_GfxSetBlendState` with
+`failed_effects`, settled 4 new O/G/M reviewed `exact` triangles, and directly
+measured the `caps[7..10]` runtime parity gap (`O/G = 1,1,1,1` vs `M = 0,0,0,0`).
+
+| Role / Responsibility | Added from `5ae2b307` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| **Total Harness (ΔH)** | **0** | **0** | **0** |
+| Migration — Reconstructed GL (`renderer/live/eu4_gl_live.cpp`) | +33 | −33 | 0 |
+| Migration — Function comparison contracts (`validation/function_compare.py`) | +111 | −55 | +56 |
+| Migration — Contract controls (`tests/test_trace.py`) | +123 | −20 | +103 |
+| **Total Migration (ΔM, informational)** | **+267** | **−108** | **+159** |
+
+Harness **59,214 LOC** (`H_t`; +0 from `5ae2b307`, **16 lines below the
+approved 59,230 LOC ceiling**; cumulative **+4,824** from B0 `54,390`,
+temporary overlap 0), migration **12,786 LOC** (`M_t`, informational), total
+**72,000 LOC** (`C_t`). Documentation updates (`docs/status.md`,
+`docs/budget.md`, and 11 knowledge dossiers) are outside the census.
+
+### Window 6 tooling fix W6-H1 (`eu4_progress defer`, `5ae2b307`, 2026-12-22)
 
 Operator-approved harness fix (ceiling raised **59,180 → 59,230 LOC**, estimate
 +36 net harness LOC; actual **+40 net harness LOC**, +4 over estimate, **16

@@ -20,9 +20,9 @@
 // store and both dirty-byte writes; `_GfxSetTextures` (`0x15ecbf2`) walks the
 // pointer arrays and, through `InternalSetTextureAndSamplerState`, binds each
 // texture/sampler and updates the texture cache signature. The vertex-binding
-// replacement admits only the authentic loading-screen null-shader domain; the
-// shader and texture replacements preserve the full transition semantics through
-// direct GL calls.
+// replacement preserves the original semantics, including the current-shader
+// attribute-disable walk, through direct GL calls; the shader and texture
+// replacements likewise preserve the full transition semantics.
 
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/OpenGL.h>
@@ -392,6 +392,31 @@ void gl_upload_dirty_uniforms(void *master, const void *shader) {
                      static_cast<const GLfloat *>(payload));
     }
     bytes[kDirtyOffset] = 0;
+}
+
+void gl_disable_current_shader_attributes(void *master) {
+    using namespace eu4::re::gfx;
+    const void *shader = load_pointer(master, kGfxDrawShaderOffset);
+    if (shader == nullptr) return;
+    if (!eu4_live_range_readable(
+            shader, kGfxShaderAttributeCountOffset + sizeof(std::int32_t))) {
+        refuse("the current shader attribute header is unreadable");
+    }
+    const std::int32_t attribute_count = load_i32(shader, kGfxShaderAttributeCountOffset);
+    if (attribute_count <= 0) return;
+    const std::uint64_t records_bytes =
+        static_cast<std::uint64_t>(attribute_count) * kGfxShaderAttributeStride;
+    const void *records = load_pointer(shader, kGfxShaderAttributeBaseOffset);
+    if (records == nullptr || records_bytes > SIZE_MAX ||
+        !eu4_live_range_readable(records, static_cast<std::size_t>(records_bytes))) {
+        refuse("the current shader attribute array is unreadable");
+    }
+    for (std::int32_t index = attribute_count - 1; index >= 0; --index) {
+        const std::uint32_t location = load_u32(
+            records, static_cast<std::size_t>(index) * kGfxShaderAttributeStride +
+                         kGfxShaderAttributeLocationOffset);
+        glDisableVertexAttribArray(static_cast<GLuint>(location));
+    }
 }
 
 void gl_enable_vertex_attribute_arrays(void *master, const void *shader) {
@@ -882,9 +907,6 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_bu
         refuse("vertex binding outside the four-slot supported domain");
     }
     const auto n = static_cast<std::uint32_t>(count);
-    if (load_pointer(master, kGfxDrawShaderOffset) != nullptr) {
-        refuse("current shader outside the admitted null-shader domain");
-    }
     // The original skips a binding whose header identity (the GL buffer name) is zero.
     // Collapse that case to the shared null-binding path; the slot still advances.
     const void *admitted[kGfxVertexSlotCount] = {};
@@ -898,6 +920,9 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_bu
             admitted[i] = buffers[i];
         }
     }
+    // The original disables the current shader's attribute arrays, backwards,
+    // before storing any binding and independently of the binding count.
+    gl_disable_current_shader_attributes(master);
     char reason[192] = "";
     if (gfx_set_vertex_buffers(static_cast<void *const *>(handle), admitted, n, first_slot,
                                offsets, strides, reason, sizeof reason) != EU4_OK) {
@@ -1095,33 +1120,8 @@ eu4_gl_live_begin_scene(void *master) {
     if (!eu4_live_range_readable(master, 0x198)) {
         refuse("the engine master is null or unreadable");
     }
-    const void *shader = load_pointer(master, kGfxDrawShaderOffset);
-    if (shader != nullptr) {
-        if (!eu4_live_range_readable(
-                shader, kGfxShaderAttributeCountOffset + sizeof(std::int32_t))) {
-            refuse("the current shader attribute header is unreadable");
-        }
-        const std::int32_t attribute_count =
-            load_i32(shader, kGfxShaderAttributeCountOffset);
-        if (attribute_count > 0) {
-            const std::uint64_t records_bytes =
-                static_cast<std::uint64_t>(attribute_count) *
-                kGfxShaderAttributeStride;
-            const void *records =
-                load_pointer(shader, kGfxShaderAttributeBaseOffset);
-            if (records == nullptr || records_bytes > SIZE_MAX ||
-                !eu4_live_range_readable(
-                    records, static_cast<std::size_t>(records_bytes))) {
-                refuse("the current shader attribute array is unreadable");
-            }
-            for (std::int32_t index = attribute_count - 1; index >= 0; --index) {
-                const std::uint32_t location = load_u32(
-                    records, static_cast<std::size_t>(index) *
-                                 kGfxShaderAttributeStride +
-                                 kGfxShaderAttributeLocationOffset);
-                glDisableVertexAttribArray(static_cast<GLuint>(location));
-            }
-        }
+    if (load_pointer(master, kGfxDrawShaderOffset) != nullptr) {
+        gl_disable_current_shader_attributes(master);
         store_pointer(master, kGfxDrawShaderOffset, nullptr);
     }
     gl_apply_blend_state(master, load_pointer(master, 0x80));

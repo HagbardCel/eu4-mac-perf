@@ -179,14 +179,178 @@ excluded offsets, and zero `input_differences` (`master+0xa8 = 4`,
 therefore reaches the label texture-binding state even though the subsequent
 `_GfxDraw` entry is not traceable in 120 s. Invocation 1 traces:
 O `dsh-trace-p1088tvd` (count 2 captured, selected 1; `rsi=1`, flags 1,
-base unit 0; O trace request `dsh-trace-bf_otwg4` selectors), G
-`dsh-trace-kuxfjq8b` (artifact `eeef0dd...`, `build_current: true`, count 2)
-and M `dsh-trace-4uzk765l` (artifact `ead8d394...`, `build_current: true`,
-ops 41,071, status initialized). Reviewed comparisons O/G
-`325b4baa-6f3f-4fd6-a0a6-d059184dbb3e`, G/M
-`577f56c5-80cd-49e5-96ee-b24686a6496a` and O/M
-`276fc553-755d-46f3-afd4-b85985e3bc07` are all `exact` for
-`single-texture-binding-state` with no findings or input differences, settling
-dependency `7bacfcfb-c721-4289-bd62-36d21ad200db` under consumer investigation
-`58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444` (which remains open at stage `og` for
-the untraceable `_GfxDraw` entry).
+base unit 0; O trace request `dsh-trace-bf_otwg4` selectors), current G
+`dsh-trace-u4gsnykd` (site `set_textures`, artifact `b1d86220…b6b4d58`,
+`build_current: true`, count 2 captured/selected 1, observation `a44435d8…64ff9`,
+request `f1f48432…90f653`; replayed after the vertex-binding G edit) and M
+`dsh-trace-4uzk765l` (artifact `ead8d394...`, `build_current: true`, ops
+41,071, status initialized; superseded old G `dsh-trace-kuxfjq8b`, artifact
+`eeef0dd...`). Replayed reviewed comparisons at revision
+`5ae2b3079ef4b1ceac9a951dbfe0f8dcaa753db4`: O/G
+`60a99df9-b418-4d13-8e02-c1cfe6a61b11` (`.build/og-textures-1504891`), G/M
+`5941a3a1-4103-40be-9835-e6b8684b2257` (`.build/gm-textures-1504891`) and O/M
+`98902cad-71fa-483d-b482-7a73c57d714b` (`.build/om-textures-1504891`), all
+`exact` for `single-texture-binding-state` with no findings or input
+differences. This refreshes dependency `7bacfcfb-c721-4289-bd62-36d21ad200db`
+under consumer investigation `58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444` (deferred
+at stage `og` for the untraceable `_GfxDraw` entry; see `_GfxDraw.md`).
+
+### Target-backed label producer direct caller limit (2026-12-22)
+
+`CBitmapFont::RenderToTexture` also directly calls `_GfxSetTextures` at
+`0x10146f740` (return caller `0x146f745`) after its first `_GfxDraw` glyph
+pass, plus `0x10146eaeb` (caller `0x146eaf0`) and `0x1014703c0` (caller
+`0x14703c5`). Fresh invocation-6 O `dsh-trace-o2tye5d1` (`gl`, observation
+`64ce225e…ab38`, request `21ff07f9…d3ff`) and current G
+`dsh-trace-e7g8fz6r` (`gl-live`, site `set_textures`, artifact
+`b1d86220…b6b4d58`, observation `e5da8a72…c0ca3c`, request
+`e163ba88…fc38b`) at caller `0x146f745` are both traceable, but the current
+comparator returns `unsupported` for `single-texture-binding-state`: "the
+original observation is outside the admitted single-texture base-unit sampled
+domain" (candidate id `038883be-ccce-4439-935c-9d3713a6f45c`; older reviewed
+comparator also `unsupported`). The admitted domain requires a single
+base-unit texture with a first-time cache-signature mismatch; this
+producer rebind shape differs and was therefore deferred rather than claimed.
+No M observation was acquired for this unsupported domain. Next comparison
+candidates are the sibling producer `_GfxSetTextures` callsites
+`0x146eaf0`/`0x14703c5` (if they fall inside the admitted domain) and, if
+needed, a contract extension with a fresh material negative control.
+
+The second-pass producer call `_GfxSetTextures` at `0x1014703c0` (return
+caller `0x14703c5`) invocation 6 is also traceable but outside the same
+admitted domain: fresh O `dsh-trace-agkhfdd9` (`gl`, observation
+`45bab73e…3a5035`, request `ef8fb628…2d6804`) and current G
+`dsh-trace-contg5db` (`gl-live`, site `set_textures`, artifact
+`b1d86220…b6b4d58`, observation `63563daa…7f1b91d`, request
+`308e10cf…956e18`) return `unsupported` with the same finding (candidate id
+`83696468-877c-4f14-a574-78e715757267`; reviewed comparator also
+`unsupported`). Both post-first-draw/second-pass rebind callsites therefore
+require a texture-contract extension admitting an already-cached signature
+plus a fresh material negative control; no M observation was acquired for
+either unsupported shape and both questions were deferred without
+correspondence.
+
+### Cached-signature contract extension and second-pass producer (2026-12-22)
+
+The candidate comparator (`validation/function_compare.py`) was extended to
+admit both cache-signature entry states for the single base-unit sampled
+domain: when the entry signature already matches the sampler, the exit must
+stay matching the sampler with no transition; when it mismatches, the exit
+must transition to the sampler signature. Divergent comparisons now report
+`failed_effects: ["single-texture-binding-state"]`. `tests.test_trace` gained
+cached-signature exact/transition tests (140 tests OK, 9 skipped). A
+temporary G signature-clobber defect (`dsh-trace-129fziro`, artifact
+`f40fdfe7…3008d9`, clobbering the exit texture signature to 0 after the shared
+owner) was removed and both architectures rebuilt to restore G SHA-256
+`b1d862204a33b9afd161d45ddae6086ab77270236e75e80ee750a6114b6b4d58`.
+Material negative control `e3681c90-8a21-4c4f-a13b-f904efeaee67`
+(`.build/ctrl-tex-14703c5/live-differential.json`, contract SHA-256
+`5b304eacac17ad4cd9e40561753cdf9410193f28d1267c56fd5d1758fbd7a669`) compares
+normal O `dsh-trace-agkhfdd9` invocation 6 against that defect at caller
+`0x14703c5`: `divergent`, `failed_effects: ["single-texture-binding-state"]`,
+with findings on cache-signature initial mismatch, sampler match and
+transition.
+
+Under this extended contract the second-pass producer `_GfxSetTextures`
+caller `0x14703c5` invocation 6 is exact across fresh O
+`dsh-trace-agkhfdd9` (`gl`, observation `45bab73e…3a5035`, request
+`ef8fb628…2d6804`), current G `dsh-trace-contg5db` (`gl-live`, artifact
+`b1d86220…b6b4d58`, observation `63563daa…7f1b91d`, request
+`308e10cf…956e18`) and M `dsh-trace-1hxudsaq` (`metal-live`, prepared
+association `e3b-consolidated-association`, artifact `ead8d394…f5475d4`,
+Metal context active, 4,714 ops, observation `28b9d4c7…6052a`, request
+`f50b8378…eee3e`), with no findings/exclusions/`input_differences`:
+
+- O/G `664f64bb-a284-4cbb-8423-a2f8503bd411`
+  (`.build/og-prodtex2-14703c5-inv6-ctl/live-differential.json`)
+- G/M `4ffc8a0c-d38c-4345-90bb-8f7d513f8f88`
+  (`.build/gm-prodtex2-14703c5-inv6-ctl/live-differential.json`)
+- O/M `02c62f74-1cbb-4021-89b7-e41991692f5c`
+  (`.build/om-prodtex2-14703c5-inv6-ctl/live-differential.json`)
+
+Common normalized state: caller `0x14703c5`, count 1, flags 1, base unit 0,
+texture/sampler arrays nonzero, fallback texture, texture name and sampler
+signature nonzero, entry cache signature already matching the sampler,
+signature unchanged and still matching at exit, texture header outside the
+signature preserved, sampler/handle/arrays preserved, and master region
+preserved. The sibling post-first-draw rebind caller `0x146f745` has the same
+cached-signature shape and is now actionable under the extended contract with
+the same material control; old comparisons for it are superseded.
+
+### Post-first-draw cached rebind producer completion (2026-12-22)
+
+Under the same extended contract (`5b304eac…7a669`), the post-first-draw
+producer `_GfxSetTextures` caller `0x146f745` invocation 6 is O/G/M exact:
+fresh O `dsh-trace-o2tye5d1` (`gl`, observation `64ce225e…ab38`, request
+`21ff07f9…d3ff`), current G `dsh-trace-e7g8fz6r` (`gl-live`, artifact
+`b1d86220…b6b4d58`, observation `e5da8a72…c0ca3c`, request
+`e163ba88…fc38b`) and M `dsh-trace-l56_5b7q` (`metal-live`, prepared
+association `e3b-consolidated-association`, artifact `ead8d394…f5475d4`,
+Metal context active, 4,708 ops, observation `cb859f35…fba3`, request
+`c1fbfa54…4421`), with no findings/exclusions/`input_differences`:
+
+- O/G `2e305405-cdff-4253-8d89-133e55206cb4`
+  (`.build/og-prodtex1-146f745-inv6-ctl/live-differential.json`)
+- G/M `d0f62dc9-9f4f-4b1f-988f-18207d928441`
+  (`.build/gm-prodtex1-146f745-inv6-ctl/live-differential.json`)
+- O/M `14e3a201-9e7d-49f6-9e79-d11a4400c779`
+  (`.build/om-prodtex1-146f745-inv6-ctl/live-differential.json`)
+
+Each was credited under material negative control
+`60f28698-3db2-40af-95cc-b70274bf63fc`
+(`.build/ctrl-tex-146f745/live-differential.json`, divergent
+`failed_effects: ["single-texture-binding-state"]` against defect trace
+`dsh-trace-129fziro`; the defect was removed and G restored to
+`b1d86220…b6b4d58`). Common normalized state matches caller `0x14703c5`:
+count 1, flags 1, base unit 0, nonzero arrays/fallback/name/sampler
+signature, entry cache signature already matching the sampler, unchanged
+matching exit signature, header/sampler/handle/arrays/master preserved. All
+three producer `_GfxSetTextures` callsites invocation 6 are now settled; the
+earlier `unsupported` findings in this dossier are historical/superseded.
+
+After the later null-blend comparator extension changed the candidate contract
+to `321231bb…18765`, the post-first-draw O/G/M comparisons were refreshed in
+place (same record IDs O/G `2e305405…`, G/M `d0f62dc9…`, O/M `14e3a201…`)
+under `.build/og-prodtex1-146f745-inv6-ctl-v5`,
+`.build/gm-prodtex1-146f745-inv6-ctl-v6` and
+`.build/om-prodtex1-146f745-inv6-ctl-v6`, credited by refreshed divergent
+control `60f28698…` at `.build/ctrl-tex-146f745-v2/live-differential.json`
+(`failed_effects: ["single-texture-binding-state"]`); the earlier
+`5b304eac…` citations in the preceding sections are historical provenance.
+The second-pass caller `0x14703c5` was settled under `5b304eac…`; its records
+remain settled and are unaffected.
+
+### Target-backed label producer first glyph-pass binding (2026-12-22)
+
+The sibling direct call `_GfxSetTextures` at `0x10146eaeb` (return caller
+`0x146eaf0`) immediately before the first producer `_GfxDraw` invocation 6
+falls inside the admitted single-texture base-unit sampled domain. Fresh O
+`dsh-trace-y52babfq` (`gl`, observation `1dd83e17…33eccb`, request
+`02ea91ab…72cd51b`), current G `dsh-trace-qveucj3_` (`gl-live`, site
+`set_textures`, artifact `b1d86220…b6b4d58`, observation `997c019a…28c016`,
+request `7384ba07…632d015`) and M `dsh-trace-vvddd70e` (`metal-live`,
+prepared association `e3b-consolidated-association`, artifact
+`ead8d394…f5475d4`, Metal context active, 4,708 ops, observation
+`144e52f8…857cb`, request `16c9a4a2…0cf513`) all match at invocation 6 with
+no findings, exclusions or `input_differences` under reviewed comparator
+revision `5ae2b307…db4` (contract `2341a63b…f397c29`):
+
+- O/G `1dfdc044-800a-4558-b5a5-ef856a881230`
+  (`.build/og-prodtex0-146eaf0-inv6/live-differential.json`)
+- G/M `6c5861a1-7018-42a0-bec6-3d156109e173`
+  (`.build/gm-prodtex0-146eaf0-inv6/live-differential.json`)
+- O/M `8aaebdb0-a4ff-40e5-a8ba-6d1cfeb7f494`
+  (`.build/om-prodtex0-146eaf0-inv6/live-differential.json`)
+
+These IDs are the tool-returned comparison records; the settlement also
+retained reviewed-comparator evidence counterparts `a68c1706…`, `e35f5424…`
+and `d859cb41…` under the same reviewed revision/contract. Common normalized
+state: caller `0x146eaf0`, count 1, flags 1, base unit 0, texture/sampler
+arrays nonzero, fallback texture nonzero, texture name nonzero, sampler
+signature nonzero, initial texture cache-signature mismatch true, cache
+signature updated to the sampler signature, texture header outside the
+signature preserved, sampler/handle/arrays preserved, and master region
+preserved outside the allowed cache signature. The post-first-draw rebind
+callsite `0x146f745` and the second-pass callsite `0x14703c5` were outside
+this original admitted domain; both were later settled under the extended
+cached-signature contract in the sections above.

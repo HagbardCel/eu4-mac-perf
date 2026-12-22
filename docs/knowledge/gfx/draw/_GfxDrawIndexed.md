@@ -143,3 +143,65 @@ Keep rendering behavior driven by effective state and resources.
   above. O/G invocation traces for the later shadow-blur/terrain/water calls
   are not established under the 120 s caller-filtered session cap; see
   [`_GfxDraw.md`](_GfxDraw.md#round-14-target-backed-orientation-continuation-2026-12-21).
+
+## Open capability parity: `_GfxDrawIndexedInstanced` and caps[7] (2026-12-22)
+
+Static research for `_GfxDrawIndexedInstanced` (`entry_rva: 0x15eac9c`)
+establishes the original ABI and body: RDI is the handle, ESI is the signed
+index count (nonpositive selects `master+0x68`), EDX is the instance count;
+it flushes dirty uniforms across the shader slots, calls
+`SShaderOpenGL::EnableVertexAttribArrays` when the shader/dirty flag requires
+it, and finishes with `glDrawElementsInstancedARB(master+0x8 mode, count,
+0x1403 GL_UNSIGNED_SHORT, 0, instanceCount)`. Direct static callers are
+`CPdxMapTreeLayer::DrawTrees` (callsite `0x10d6900`, caller `0x10d630a`),
+`CPdxMapTreeLayer::DrawTreesShadowPass` (`0x10d6dd7`, caller `0x10d69e6`),
+`CPdxMeshObject::RenderNormals` (`0x14c8dee`, caller `0x14c8a02`) and
+`CPdxParticleObject::RenderBuckets` (`0x14d4f12`, caller `0x14d475e`).
+`renderer/live/eu4_metal_live.mm` has no replacement for this entry and
+`renderer/engine/gfx_draw.cpp` rejects instance counts other than 1 and
+divisor/integer layouts; `renderer/engine/gfx_init_metal.cpp` leaves caps[7]
+zero, so EU4 avoids these callsites (`draw_trees=no`). Next work: acquire O
+and G traces of a real `CPdxMapTreeLayer::DrawTrees` instanced call (O/G
+origins, count, instance count, mode, index/vertex state), then extend
+`GfxDrawInputs`/`Eu4DrawOperation`, the Metal draw encoder and attribute
+descriptor for per-instance step/divisor, add O/G/M comparisons with a
+material control, and only then set caps[7] in `gfx_init_metal.cpp`. The same
+capability study is needed for caps[8] (nonzero indexed base vertex already
+supported by O/G), caps[9] (instanced arrays/divisor) and caps[10]
+(multisample/blit). Authentic startup/main-menu reachability check on
+2026-12-22: O trace `dsh-trace-1_3b3oi1` at caller `0x10d630a`
+(`CPdxMapTreeLayer::DrawTrees`, invocation 1, count 1, selectors
+`handle=rdi:0:8`, `master=rdi:0:369:indirect`, registers `rdi,rsi,rdx,rax`)
+and broad O trace `dsh-trace-nxz9367h` (same selectors, no caller filter) both
+completed operationally (`operational.ok: true`) with `breakpoint_hit_count: 0`
+and status `incomplete`: no `_GfxDrawIndexedInstanced` call occurs in the
+startup/main-menu trace, so caps[7] instanced evidence also requires an in-map
+session. Question `0dd9142a-786e-45d8-86e5-95eb7247f10d` was deferred without
+O/G/M correspondence.
+
+### Base-vertex reachability limit (2026-12-22)
+
+Static search of `_GfxDrawIndexed` callers identified only
+`CCountryNameCollection::RenderNames` (`caller_rva 0xe11136`, callsite
+`0xe11647`, return caller `0xe1164c`) as a candidate nonzero-base-vertex
+caller; other directly decompiled callers (`DrawTerrain`, `DrawBorders`,
+`DrawInlandWater`, `RenderBuckets*`, `RenderNames` notes, `C2dPieChart::Render`,
+`CPrimitivesContainer::Render`) pass zero in the visible call expressions.
+The `RenderNames` pseudocode call is displayed as
+`_GfxDrawIndexed(pGVar7, iVar14 * 6, iVar14 << 2, local_64)` while the
+`_GfxDrawIndexed` body forwards its fourth parameter (`0x15eaa77`) to
+`glewDrawElementsBaseVertex`; runtime register values are required to
+disambiguate the third/fourth argument layout before implementing caps[8]
+(`local_64` is a stack float, so the decompiler argument typing is not
+authoritative).
+
+Fresh authentic O trace `dsh-trace-ww8s7__o` (`gl`, entry `0x15eaa77`,
+`caller_rva 0xe1164c`, invocation 1, count 1, selectors
+`handle=rdi:0:8`, `master=rdi:0:369:indirect`, registers
+`rdi,rsi,rdx,rcx,rax`) completed operationally (`operational.ok: true`) with
+`breakpoint_hit_count: 0`, `caller_match_count: 0`, status `incomplete`:
+the startup/main-menu trace never reaches `CCountryNameCollection::RenderNames`.
+The question `2b7e921f-8ea1-424f-a421-7df944738393` was deferred without
+O/G/M correspondence; `caps[8]` stays zero in M and no base-vertex M change
+is claimed. Next access to this callsite requires an in-map session or
+another reachable nonzero-base-vertex caller.

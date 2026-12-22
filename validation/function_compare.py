@@ -592,13 +592,14 @@ SET_SHADER_ENTRY = "0x15ebbb0"
 SET_TEXTURES_ENTRY = "0x15ecbf2"
 SETTER_ENTRY = "0x15ebf41"
 SETTER_FUNCTION = "_GfxSetVertexBuffers"
+SETTER_EFFECTS = ("vertex-binding-state",)
 SETTER_REGION_SIZE = 0x10D
 SETTER_MASTER_BASE = 0x64
 # Region-relative fields the setter may change; the rest must be preserved.
 SETTER_CHANGED = ((0x00, 4), (0x08, 4), (0xCC, 8), (0xEC, 4), (0xFC, 4), (0x10C, 1))
 SETTER_COMPARE = ("header_stride", "header_count", "pre_count", "pre_stride",
                   "post_count", "post_stride", "slot0_offset", "slot0_stride",
-                  "dirty")
+                  "shader_state", "slot0_entry_present", "dirty")
 
 
 def _setter_u32(region: bytes, relative: int) -> int:
@@ -646,6 +647,15 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
     preserved = (handle == handle_exit and handle_exit_address == handle_address and
                  element == element_exit and element_exit_address == element_address and
                  header == header_exit and header_exit_address == header_address)
+    shader_entry = _setter_u64(master_entry, 0x0C)
+    shader_exit = _setter_u64(master_exit, 0x0C)
+    if shader_entry == 0 and shader_exit == 0:
+        shader_state = "null"
+    elif shader_entry != 0 and shader_exit == shader_entry:
+        shader_state = "present"
+    else:
+        shader_state = "changed"
+    element_pointer = _setter_u64(element, 0)
     return {
         "tier": observation.get("evidence_tier"),
         "candidate": request.get("replacement"),
@@ -657,9 +667,8 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
         "first_slot": entry["rcx"] & 0xFFFFFFFF,
         "offsets_present": entry["r8"] != 0,
         "strides_present": entry["r9"] != 0,
-        "element_nonzero": _setter_u64(element, 0) != 0,
-        "shader_null": (_setter_u64(master_entry, 0x0C) == 0 and
-                        _setter_u64(master_exit, 0x0C) == 0),
+        "element_nonzero": element_pointer != 0,
+        "shader_state": shader_state,
         "header_stride": _setter_u32(header, 0),
         "header_count": _setter_u32(header, 4),
         "header_identity_nonzero": _setter_u32(header, 8) != 0,
@@ -669,9 +678,10 @@ def native_set_vertex_buffers(observation: dict, request: dict) -> dict:
         "post_stride": _setter_u32(master_exit, 0x08),
         "slot0_offset": _setter_u32(master_exit, 0xEC),
         "slot0_stride": _setter_u32(master_exit, 0xFC),
-        "slot0_pointer_role": (_setter_u64(master_entry, 0xCC) == 0 and
-                               _setter_u64(master_exit, 0xCC) ==
-                               _setter_u64(element, 0)),
+        "slot0_entry_present": _setter_u64(master_entry, 0xCC) != 0,
+        "slot0_exit_is_supplied": (element_pointer != 0 and
+                                   _setter_u64(master_exit, 0xCC) ==
+                                   element_pointer),
         "dirty": master_exit[0x10C],
         "preserved": not unexpected,
         "inputs_preserved": preserved,
@@ -871,15 +881,14 @@ def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
     if problem:
         return problem
     original, replacement = pair
-    domain = (1, 0, False, False, True, True)
+    domain = (1, 0, False, False, True)
     for label, state in (("original", original), ("reconstructed", replacement)):
         observed = (state["count"], state["first_slot"], state["offsets_present"],
-                    state["strides_present"], state["shader_null"],
-                    state["element_nonzero"])
+                    state["strides_present"], state["element_nonzero"])
         if observed != domain:
             return _disposition(
                 [f"the {label} observation is outside the admitted single-buffer "
-                 "slot-0 null-shader domain"], "unsupported", ())
+                 "slot-0 domain"], "unsupported", ())
         if state["mode"] in ("gl", "gl-live") and not state["header_identity_nonzero"]:
             return _disposition(
                 [f"the {label} observation has no allocated GL buffer identity"],
@@ -887,14 +896,19 @@ def compare_set_vertex_buffers(reference: dict, candidate: dict) -> dict:
     findings = [f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
                 for field in SETTER_COMPARE if original[field] != replacement[field]]
     for label, state in (("original", original), ("reconstructed", replacement)):
-        if not state["slot0_pointer_role"]:
+        if not state["slot0_exit_is_supplied"]:
             findings.append(f"the {label} slot-0 pointer is not the supplied resource")
+        if state["shader_state"] == "changed":
+            findings.append(f"the {label} changed the current-shader pointer")
         if not state["preserved"]:
             findings.append(f"the {label} changed unexpected master offsets "
                             f"{[hex(o) for o in state['unexpected_changes']]}")
         if not state["inputs_preserved"]:
             findings.append(f"the {label} modified the supplied handle/element/header")
-    return _disposition(findings, "exact" if not findings else "divergent", ())
+    result = _disposition(findings, "exact" if not findings else "divergent", ())
+    if findings:
+        result["failed_effects"] = list(SETTER_EFFECTS)
+    return result
 
 
 SET_TEXTURES_FUNCTION = "_GfxSetTextures"
@@ -902,6 +916,7 @@ SET_TEXTURES_MASTER_START = 0x98
 SET_TEXTURES_MASTER_SIZE = 0xF0
 SET_TEXTURES_TEXTURE_HEADER_SIZE = 0x44
 SET_TEXTURES_SAMPLER_HEADER_SIZE = 0x2C
+TEXTURES_EFFECTS = ("single-texture-binding-state",)
 TEXTURES_COMPARE = ("count", "flags", "base_unit", "texture_array_nonzero",
                     "sampler_array_nonzero", "fallback_texture_nonzero",
                     "texture_name_nonzero", "sampler_signature_nonzero",
@@ -1019,13 +1034,12 @@ def compare_set_textures(reference: dict, candidate: dict) -> dict:
     if problem:
         return problem
     original, replacement = pair
-    domain = (1, 1, 0, True, True, True, True, True, True)
+    domain = (1, 1, 0, True, True, True, True, True)
     for label, state in (("original", original), ("reconstructed", replacement)):
         observed = (state["count"], state["flags"], state["base_unit"],
                     state["texture_array_nonzero"], state["sampler_array_nonzero"],
                     state["fallback_texture_nonzero"],
-                    state["texture_name_nonzero"], state["sampler_signature_nonzero"],
-                    state["texture_signature_initial_mismatch"])
+                    state["texture_name_nonzero"], state["sampler_signature_nonzero"])
         if observed != domain:
             return _disposition(
                 [f"the {label} observation is outside the admitted single-texture "
@@ -1043,11 +1057,17 @@ def compare_set_textures(reference: dict, candidate: dict) -> dict:
             findings.append(f"the {label} modified the sampler header")
         if not state["inputs_preserved"]:
             findings.append(f"the {label} modified the supplied handle or arrays")
-        if not state["texture_signature_changed"] or \
-                not state["texture_signature_matches_sampler"]:
-            findings.append(f"the {label} texture cache signature did not become "
+        if not state["texture_signature_matches_sampler"]:
+            findings.append(f"the {label} texture cache signature does not match "
                             "the sampler signature")
-    return _disposition(findings, "exact" if not findings else "divergent", ())
+        if state["texture_signature_changed"] != \
+                state["texture_signature_initial_mismatch"]:
+            findings.append(f"the {label} texture cache signature transition "
+                            "does not match the entry signature state")
+    result = _disposition(findings, "exact" if not findings else "divergent", ())
+    if findings:
+        result["failed_effects"] = list(TEXTURES_EFFECTS)
+    return result
 
 
 DRAW_FUNCTION = "_GfxDraw"
@@ -2806,18 +2826,26 @@ SET_BLEND_STATE_COMPARE = (
     "state_header", "state_preserved", "handle_preserved",
     "master_self_preserved", "snapshot_entry", "snapshot_exit",
     "snapshot_matches_state", "other_preserved", "state_pointer_nonzero",
-    "state_snapshot", "state_descriptor")
+    "state_snapshot", "state_descriptor", "null_state")
+BLEND_STATE_EFFECTS = ("blend-snapshot",)
 
 
 def native_set_blend_state(observation: dict, request: dict) -> dict:
-    """Normalize one admitted `_GfxSetBlendState` master snapshot transition."""
+    """Normalize one admitted `_GfxSetBlendState` master snapshot transition.
+
+    The original body resolves a null RSI descriptor through `master+0x80`
+    before copying the 0x24-byte blend snapshot. The null-descriptor shape is
+    admitted with the state region absent or explicitly unresolved at address
+    zero; snapshot bytes and all preservation checks remain required.
+    """
     image_base, return_address, entry, _final = _admitted_invocation(observation)
     handle_arg = entry.get("rdi")
     state_arg = entry.get("rsi")
     if not isinstance(handle_arg, int) or handle_arg == 0:
         raise ObservationError("the RDI handle pointer was not observed")
-    if not isinstance(state_arg, int) or state_arg == 0:
+    if not isinstance(state_arg, int):
         raise ObservationError("the RSI blend-state pointer was not observed")
+    null_state = state_arg == 0
     handle_address, handle_entry = _native_region(
         observation, "entry", "handle", 8)
     exit_handle_address, handle_exit = _native_region(
@@ -2826,10 +2854,6 @@ def native_set_blend_state(observation: dict, request: dict) -> dict:
         observation, "entry", "master", SET_BLEND_STATE_MASTER_SIZE)
     exit_master_address, master_exit = _native_region(
         observation, "exit", "master", SET_BLEND_STATE_MASTER_SIZE)
-    state_address, state_entry = _native_region(
-        observation, "entry", "state", SET_BLEND_STATE_STATE_SIZE)
-    exit_state_address, state_exit = _native_region(
-        observation, "exit", "state", SET_BLEND_STATE_STATE_SIZE)
     if handle_address != handle_arg or exit_handle_address != handle_address:
         raise ObservationError("the handle identity is not the RDI argument")
     master_pointer = _setter_u64(handle_entry, 0)
@@ -2837,8 +2861,34 @@ def native_set_blend_state(observation: dict, request: dict) -> dict:
             exit_master_address != master_address:
         raise ObservationError(
             "the master region identity is not the handle's master pointer")
-    if state_address != state_arg or exit_state_address != state_address:
-        raise ObservationError("the blend-state identity is not the RSI argument")
+    if null_state:
+        for phase in ("entry", "exit"):
+            region = (((observation.get("memory") or {}).get(phase) or {})
+                      .get("state"))
+            if region is not None and (
+                    region.get("address") != 0 or
+                    region.get("bytes") is not None):
+                raise ObservationError(
+                    "the null blend-state descriptor unexpectedly resolved")
+        state_header = "null"
+        state_snapshot = "null"
+        state_descriptor = "null"
+        state_preserved = True
+        snapshot_matches_state = None
+    else:
+        state_address, state_entry = _native_region(
+            observation, "entry", "state", SET_BLEND_STATE_STATE_SIZE)
+        exit_state_address, state_exit = _native_region(
+            observation, "exit", "state", SET_BLEND_STATE_STATE_SIZE)
+        if state_address != state_arg or exit_state_address != state_address:
+            raise ObservationError(
+                "the blend-state identity is not the RSI argument")
+        state_header = state_entry.hex()
+        state_snapshot = state_entry[:SET_BLEND_STATE_SNAPSHOT_SIZE].hex()
+        state_descriptor = state_entry[SET_BLEND_STATE_SNAPSHOT_SIZE:].hex()
+        state_preserved = state_entry == state_exit
+        snapshot_matches_state = (
+            master_exit[0x0C:0x30] == state_entry[:SET_BLEND_STATE_SNAPSHOT_SIZE])
     allowed = set(range(0x0C, 0x30))
     unexpected = [index for index in range(SET_BLEND_STATE_MASTER_SIZE)
                   if index not in allowed and
@@ -2853,19 +2903,19 @@ def native_set_blend_state(observation: dict, request: dict) -> dict:
         "executable_sha256": request.get("executable_sha256"),
         "invocation": observation.get("invocation"),
         "caller_rva": return_address - image_base,
-        "state_header": state_entry.hex(),
-        "state_snapshot": state_entry[:SET_BLEND_STATE_SNAPSHOT_SIZE].hex(),
-        "state_descriptor": state_entry[SET_BLEND_STATE_SNAPSHOT_SIZE:].hex(),
-        "state_pointer_nonzero": state_arg != 0,
-        "state_preserved": state_entry == state_exit,
+        "state_header": state_header,
+        "state_snapshot": state_snapshot,
+        "state_descriptor": state_descriptor,
+        "state_pointer_nonzero": not null_state,
+        "null_state": null_state,
+        "state_preserved": state_preserved,
         "handle_preserved": (handle_entry == handle_exit and
                              exit_handle_address == handle_address),
         "master_self_preserved": (
             self_entry == master_address and self_exit == master_address),
         "snapshot_entry": snapshot_entry.hex(),
         "snapshot_exit": snapshot_exit.hex(),
-        "snapshot_matches_state": (
-            snapshot_exit == state_entry[:SET_BLEND_STATE_SNAPSHOT_SIZE]),
+        "snapshot_matches_state": snapshot_matches_state,
         "other_preserved": not unexpected,
         "unexpected_changes": unexpected,
     }
@@ -2882,31 +2932,37 @@ def compare_set_blend_state(reference: dict, candidate: dict) -> dict:
     for label, state in (("original", original),
                          ("reconstructed", replacement)):
         if not state["state_preserved"]:
-            return _disposition(
-                [f"the {label} observation modified the blend-state header"],
-                "divergent", ())
+            return _divergent_with_effect(
+                f"the {label} observation modified the blend-state header")
         if not state["handle_preserved"]:
-            return _disposition(
-                [f"the {label} observation modified the engine handle"],
-                "divergent", ())
+            return _divergent_with_effect(
+                f"the {label} observation modified the engine handle")
         if not state["master_self_preserved"]:
-            return _disposition(
-                [f"the {label} observation changed the master self pointer"],
-                "divergent", ())
+            return _divergent_with_effect(
+                f"the {label} observation changed the master self pointer")
         if not state["other_preserved"]:
-            return _disposition(
-                [f"the {label} observation changed unexpected master offsets "
-                 f"{[hex(offset) for offset in state['unexpected_changes']]}"],
-                "divergent", ())
-        if not state["snapshot_matches_state"]:
-            return _disposition(
-                [f"the {label} observation did not copy the blend snapshot "
-                 "into the master"], "divergent", ())
+            return _divergent_with_effect(
+                f"the {label} observation changed unexpected master offsets "
+                f"{[hex(offset) for offset in state['unexpected_changes']]}")
+        if not state["null_state"] and not state["snapshot_matches_state"]:
+            return _divergent_with_effect(
+                f"the {label} observation did not copy the blend snapshot "
+                "into the master")
     findings = [
         f"{field} differs ({original[field]!r} vs {replacement[field]!r})"
         for field in SET_BLEND_STATE_COMPARE
         if original[field] != replacement[field]]
-    return _disposition(findings, "exact" if not findings else "divergent", ())
+    if not findings:
+        return _disposition(findings, "exact", ())
+    result = _disposition(findings, "divergent", ())
+    result["failed_effects"] = list(BLEND_STATE_EFFECTS)
+    return result
+
+
+def _divergent_with_effect(message: str, effects=BLEND_STATE_EFFECTS) -> dict:
+    result = _disposition([message], "divergent", ())
+    result["failed_effects"] = list(effects)
+    return result
 
 
 CREATE_RENDER_TARGET_TEXTURE_FUNCTION = "_GfxCreateRenderTargetTexture"
@@ -3298,7 +3354,7 @@ LIVE_CONTRACTS = {
 # Describe only effects directly established by these existing observations.
 # New contracts declare their own coverage here as part of their controls.
 LIVE_EFFECTS = {
-    SETTER_ENTRY: ("vertex-binding-state",),
+    SETTER_ENTRY: SETTER_EFFECTS,
     SET_SHADER_ENTRY: ("shader-selection-state",),
     SET_TEXTURES_ENTRY: ("single-texture-binding-state",),
     DRAW_ENTRY: ("draw-cpu-state",),

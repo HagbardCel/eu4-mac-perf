@@ -508,21 +508,24 @@ candidate-produced contents when claiming live composition. See
   `0x10d25c3` was captured on invocation 1 with `caller_match_count=1` after
   adding `caller_rva: 0x10d25c3` (without the filter the first `_GfxDraw` hit is
   `CEU3Graphics::ShowBasicLoadText`, `dsh-trace-2f03c8ya`). O is
-  `dsh-trace-gz5_xl1e`, G is `dsh-trace-5i35fl0n` (artifact `eeef0dd...`,
-  `build_current: true`) and the current M trace is `dsh-trace-y44nx678`
+  `dsh-trace-gz5_xl1e` and the current M trace is `dsh-trace-y44nx678`
   (artifact
   `ead8d39493178ff5a54299cde4727ba9aa2a52dc942fd2c810521a883f5475d4`,
-  `build_current: true`, head `065d951`, `worktree_dirty: true` after the
-  shader-orientation rewrite fix, 13,553 ops, `caller_match_count=1`,
-  `status: initialized`). The previous current-build M trace
-  `dsh-trace-sb10db0q` (artifact `fabc669...`) is superseded by the rebuilt
-  library. Reviewed comparisons at contract revision
-  `3b1b9e3536694309d9de78cb7ce251bb9c2c1fa8` are O/G
-  `83360e3e-5cc1-4b9e-ac0d-8002311a336e`, current G/M
-  `48930036-99d4-4d45-9b59-2fb5528f487e` and O/M
-  `76dd649b-f5ac-470e-84ba-33da18356ec6`, all `exact` for `draw-cpu-state`
-  with no findings or excluded offsets. The sky draw reaches the map background
-  path after loading; later map/UI orientation and pixel output remain open.
+  `build_current: true`, 13,553 ops, `caller_match_count=1`,
+  `status: initialized`). After the G vertex-binding edit, the current G trace
+  is `dsh-trace-bitkbe2e` (artifact
+  `b1d862204a33b9afd161d45ddae6086ab77270236e75e80ee750a6114b6b4d58`,
+  `build_current: true`, observation `06cb3857…d2981`, request
+  `b89140ab…dcef9`); `dsh-trace-5i35fl0n` (artifact `eeef0dd...`) and
+  `dsh-trace-sb10db0q` (artifact `fabc669...`) are superseded by rebuilt
+  libraries. Replayed reviewed comparisons at revision
+  `5ae2b3079ef4b1ceac9a951dbfe0f8dcaa753db4` are O/G
+  `aa0dbe45-3841-417b-b4ce-36c7c99a2d30` (`.build/og-mapsky-10d25c3`), G/M
+  `1ac11ba1-ad59-4a85-ac2f-9581381fcf2c` (`.build/gm-mapsky-10d25c3-metal`)
+  and O/M `55ba0d91-a03a-4ede-9db7-5c434fca2668`
+  (`.build/om-mapsky-10d25c3-metal`), all `exact` for `draw-cpu-state` with no
+  findings or excluded offsets. The sky draw reaches the map background path
+  after loading; later map/UI orientation and pixel output remain open.
 
 ### Target-backed CTextSprite menu labels and orientation rewrite (2026-12-22)
 
@@ -585,8 +588,29 @@ candidate-produced contents when claiming live composition. See
   (`incomplete`). No O/G/M
   `draw-cpu-state` comparison for caller `0x15048ba` is therefore currently
   obtainable within the 120 s trace budget; active investigation
-  `58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444` remains at stage `og` with this
-  acquisition limit recorded.
+  `58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444` was deferred with this acquisition
+  limit recorded; its direct-call dependencies (producer, texture binding,
+  blend-state and vertex binding) are settled and were replayed on current G
+  artifact `b1d86220…b6b4d58`.
+- **Direct callsite fallback for the label path (2026-12-22):** the caller
+  reaches `_GfxDraw` by tail-jump, but `CTextSprite::RenderToContext` directly
+  `E8`-calls `CPrimitivesContainer::Render` at `0x1015048b5` (return caller
+  `0x15048ba`). Authentic O trace `dsh-trace-caha114t` (`gl`, entry
+  `0x14d2c44`, caller `0x15048ba`, invocation 1, count 1, selectors
+  `container=rdi:0:48`, `handle=rsi:0:8`, `master=rsi:0:369:indirect`,
+  registers `rdi,rsi,rdx,rcx,r8,r9,rax`; observation
+  `c97e0ce1080527db59195ce1884e80e1be4061fcce25cc281e951f43f90e8110`)
+  hit immediately (`breakpoint_hit_count: 1`, `caller_match_count: 1`,
+  `operational.ok: true`, status `observed`). Container bytes at entry:
+  `04000000000000001400000000000000509eb7130060000000000000000000000400000000000000000000000000803f`
+  (count 4, index pointer at +0x18 null -> non-indexed `_GfxDraw` path,
+  primitive type 4 at +0x20), with handle pointer at entry and master region
+  captured entry/exit before/after the inner `_GfxSetVertexBuffers`,
+  `_GfxSetPrimitiveType`, and `_GfxDraw` calls. `CPrimitivesContainer::Render`
+  is a retained original CPU function (not replaced in G/M), so live G/M
+  entry observations are unavailable without changing retention; this O trace
+  documents reachability and inputs but does not close the missing
+  `draw-cpu-state` comparison at `_GfxDraw` caller `0x15048ba`.
 - **Producer O/G/M exactness (settled dependency `31bcaf36-2112-46cc-8e85-a4f25e29bab5`):**
   the direct-`E8` `CBitmapFont::RenderToTexture` producer caller
   `0x146f6a1` (`call 0x1015ea789` at `0x10146f69c`) was traced through the
@@ -595,41 +619,71 @@ candidate-produced contents when claiming live composition. See
   target-45 Credits label producer, 7 = second 168×63 target-46 Options
   producer. Invocation 6 traces are O `dsh-trace-lzrlsj9y`
   (caller `0x146f6a1`, invocations 4–7 captured/selected 6, `rsi=54`),
-  G `dsh-trace-fdk5hz8a` (invocations 1–10 captured/selected 6, artifact
-  `eeef0dd...`, `build_current: true`) and current M `dsh-trace-yf6e5s03`
-  (`caller_match_count=6`, artifact `ead8d394...`, `build_current: true`,
-  ops 4,708, status initialized). Reviewed comparisons
-  O/G `635b4cb8-8dbf-4a3f-bda4-9823f75e50ab`, G/M
-  `399b05c5-5448-44e6-b557-3da6bd4fd983` and O/M
-  `a31ea9ef-1597-4e65-bb56-b843cef7c00e` are all `exact` for
-  `draw-cpu-state` with no findings/exclusions; the child investigation
-  settled and its triangle is carried as a dependency of the open consumer
-  investigation. The producer caller `0x1470479` (second glyph pass into the
-  same targets) remains a direct `E8` caller (`0x101470474`) and is traceable
-  if needed.
+  current G `dsh-trace-cqpwnyhy` (invocation 6, site `draw`, artifact
+  `b1d86220…b6b4d58`, `build_current: true`, observation `6f9ad434…e5bb`,
+  request `f467f7ad…cdc2`; replayed after the vertex-binding G edit) and
+  current M `dsh-trace-yf6e5s03` (`caller_match_count=6`, artifact
+  `ead8d394...`, `build_current: true`, ops 4,708, status initialized;
+  superseded old G `dsh-trace-fdk5hz8a`, artifact `eeef0dd...`). Replayed
+  reviewed comparisons at revision `5ae2b3079ef4b1ceac9a951dbfe0f8dcaa753db4`:
+  O/G `be26bda3-4fd3-4ed0-b668-a785f13e64a8`
+  (`.build/og-producer-146f6a1-inv6`), G/M
+  `54d57f4e-6aec-4214-9ba3-4e2a16e9ffdb` (`.build/gm-producer-146f6a1-inv6`)
+  and O/M `23105c04-e62b-4160-bf88-61d3ebbb7590`
+  (`.build/om-producer-146f6a1-inv6`), all `exact` for `draw-cpu-state` with
+  no findings/exclusions/input_differences; this refreshes settled dependency
+  `31bcaf36-2112-46cc-8e85-a4f25e29bab5` for the consumer investigation. The
+  second glyph-pass caller `0x1470479` (direct `E8` call at `0x101470474`,
+  invocation 6 = same Credits 168x63 target sequence, `rsi=42` vs first-pass
+  `rsi=54`) is also now O/G/M exact on the current G artifact: O
+  `dsh-trace-yy3pixl4` (`gl`), G `dsh-trace-q7ks4ryh` (`gl-live`, artifact
+  `b1d86220…b6b4d58`) and M `dsh-trace-_sncvekl` (`metal-live`, artifact
+  `ead8d394…f5475d4`, context active, 4,714 ops); reviewed O/G
+  `d39f0299-6220-469d-8519-ae2cfca1c395`
+  (`.build/og-producer2-1470479-inv6`), G/M
+  `fbcf805f-127e-4572-95fc-e1f1f17276e4`
+  (`.build/gm-producer2-1470479-inv6`) and O/M
+  `c7dedfa3-de2e-4de2-9b17-e291a145b324`
+  (`.build/om-producer2-1470479-inv6`) all `exact` for `draw-cpu-state` with
+  no findings/exclusions/input_differences.
 - **Consumer texture-binding dependency (settled):** the same
   `CTextSprite::RenderToContext` directly calls `_GfxSetTextures` at
   `0x10150488c` (caller `0x1504891`, invocation 1) immediately before the
-  tail-jumped `_GfxDraw`. O `dsh-trace-p1088tvd`, G `dsh-trace-kuxfjq8b`,
-  M `dsh-trace-4uzk765l` (artifact `ead8d394...`, `build_current: true`,
-  41,071 ops) compare exact for `single-texture-binding-state`
-  (O/G `325b4baa-6f3f-4fd6-a0a6-d059184dbb3e`, G/M
-  `577f56c5-80cd-49e5-96ee-b24686a6496a`, O/M
-  `276fc553-755d-46f3-afd4-b85985e3bc07`, no findings/input differences),
-  settled as dependency `7bacfcfb-c721-4289-bd62-36d21ad200db`; details in
+  tail-jumped `_GfxDraw`. O `dsh-trace-p1088tvd`, current G
+  `dsh-trace-u4gsnykd` (artifact `b1d86220…b6b4d58`, count 2 selected 1,
+  site `set_textures`, replayed after the vertex-binding G edit) and M
+  `dsh-trace-4uzk765l` (artifact `ead8d394...`, `build_current: true`,
+  41,071 ops; superseded old G `dsh-trace-kuxfjq8b`) compare exact at
+  revision `5ae2b3079ef4b1ceac9a951dbfe0f8dcaa753db4` for
+  `single-texture-binding-state` (O/G `60a99df9-b418-4d13-8e02-c1cfe6a61b11`,
+  G/M `5941a3a1-4103-40be-9835-e6b8684b2257`, O/M
+  `98902cad-71fa-483d-b482-7a73c57d714b`, no findings/input differences),
+  refreshing dependency `7bacfcfb-c721-4289-bd62-36d21ad200db`; details in
   `_GfxSetTextures.md`.
-- **Open vertex-binding dependency (operational failure):**
+- **Settled vertex-binding dependency (2026-12-22):**
   `CPrimitivesContainer::Render` directly calls `_GfxSetVertexBuffers` at
   `0x1014d2c6a` (caller `0x14d2c6f`) just before its tail-jump to `_GfxDraw`.
-  Dependency `f95dc243-f741-4347-b127-09f9a1d184e1` (entry `0x15ebf41`, caller
-  `0x14d2c6f`, invocation 1, effect `vertex-binding-state`) acquired O
-  `dsh-trace-9wtc72lr`, but G `gl-live` traces `dsh-trace-u4bor1tp` and
-  `dsh-trace-p0jjfltd` (clean checkpoint `5a2dfcc`) exited with status 3 before
-  any breakpoint hit. Cause: the narrowed G replacement
-  `eu4_gl_live_set_vertex_buffers` calls `refuse()` (`_Exit(3)`) on a non-null
-  current shader (`master+shader_offset != 0`), which startup `_GfxSetShader`
-  establishes before the menu label call. No further live retries; child
-  remains open at stage `og`; see `_GfxSetVertexBuffers.md`.
+  The G replacement `eu4_gl_live_set_vertex_buffers` was broadened to preserve
+  the original current-shader attribute-disable walk, and
+  `compare_set_vertex_buffers` now admits the shader-present, prior-slot-0
+  domain with `shader_state`/slot-0 role checks and material negative-control
+  `failed_effects`. Fresh observations at caller `0x14d2c6f`, invocation 1:
+  O `dsh-trace-9wtc72lr` (`gl`), G `dsh-trace-ts7z3ixt` (`gl-live`, site
+  `vertex_buffers`, artifact `b1d86220…b6b4d58`), M `dsh-trace-dm94mvu4`
+  (`metal-live`, prepared association `e3b-consolidated-association`, artifact
+  `ead8d394…f5475d4`, context active, 13,302 ops); negative control
+  `4d6b6d71-773f-4500-929b-c49d0b5858ab` (temporary G count-clobber defect
+  `dsh-trace-awi8k9at`, divergent findings `pre_count differs (6 vs 0)`,
+  `post_count differs (424 vs 0)`). Candidate comparisons are `exact`
+  for O/G `1f728d63-6e37-42e3-88c0-227710cf7954`, G/M
+  `20da1baf-fd9b-4435-ac2d-f18005fc6ff2` and O/M
+  `55de4b43-9a5c-4354-8960-4fd4720d2324` with no findings, exclusions or
+  `input_differences`; common normalized state has shader present, header
+  stride/count 28/424, pre count/stride 6/8, post 424/28, slot-0 offset 0,
+  stride 28, prior binding present, exit pointer supplied, dirty 1 and all
+  other master bytes preserved. Dependency `f95dc243-f741-4347-b127-09f9a1d184e1`
+  settled; details and limits (the walk's GL calls are not captured by the
+  master-region observation) are in `_GfxSetVertexBuffers.md`.
 - **Full `CTextSprite::RenderToContext` pre-draw sequence (static):** direct
   `E8` calls in order: `_GfxUpdateConstantBuffer` `0x101504855` (caller
   `0x150485a`), `_GfxSetConstantBuffer` `0x101504870` (caller `0x1504875`),
@@ -641,7 +695,12 @@ candidate-produced contents when claiming live composition. See
   `0x14d2c6f`), `_GfxSetPrimitiveType` `0x1014d2c75` (caller `0x14d2c7a`), and
   optional `_GfxSetIndexBuffer` `0x1014d2c86`; non-indexed labels tail-jump
   `_GfxDraw` at `0x1014d2cad` (indexed tail-jumps `_GfxDrawIndexed` at
-  `0x1014d2c98`). Texture binding and shader selection are solid O/G/M exact;
-  vertex binding is blocked by the null-shader contract domain above;
-  blend-state (`blend-snapshot` contract) and constant-buffer callsites remain
-  future direct-call candidates.
+  `0x1014d2c98`). Texture binding, shader selection, blend-state
+  (`blend-snapshot`, caller `0x150489d` invocation 1 settled reviewed in
+  `_GfxSetBlendState.md` with fresh O/G/M traces) and vertex binding are solid
+  O/G/M exact and replayed on current G artifact `b1d86220…b6b4d58`; the two
+  constant-buffer callsites are intentionally retained original CPU-only
+  functions, and `_GfxSetPrimitiveType` at caller `0x14d2c7a` is likewise
+  retained original and was observed passing through under M. The subsequent
+  `_GfxDraw` entry at caller `0x15048ba` remains deferred on the 120 s trace
+  budget.

@@ -114,14 +114,16 @@ records. The body binds no GL buffer, uploads no data and submits no draw.
 `_GfxSetVertexBuffers` does not make GL array-buffer binding current; the draw
 helper (`0x15ea970`) performs `glBindBuffer`/`glVertexAttribPointer` later.
 
-The 2026-12-12 observation shows that the authentic loading-screen invocation
-has a **null current shader** at `master + 0x70` before and after the call, so
-the original does not execute the walk there. The narrowed G replacement
-therefore admits only that null-shader domain and refuses a non-null shader
-before any state mutation; the statically recovered walk (original order,
-`glDisableVertexAttribArrayARB`) remains documented here and in Git history,
-to be restored if a later authentic invocation requires it. Other invocations,
-including the fullscreen-draw caller, remain unobserved for shader state.
+The 2026-12-12 loading-screen observation has a **null current shader** at
+`master + 0x70` before and after the call, so the original does not execute the
+walk there. The 2026-12-22 CTextSprite label consumer observation at caller
+`0x14d2c6f` has a **non-null current shader**, so the walk executes there. The
+current G replacement (`eu4_gl_live_set_vertex_buffers`) validates the shader
+header and attribute-record array, performs the original backwards walk with
+`glDisableVertexAttribArray` (the macOS entry behind the GLEW ARB alias) before
+the shared binding stores, and preserves the unconditional dirty-byte write.
+The 2026-12-12 narrowed null-shader-only version is superseded; see the
+[consumer completion record](#ctextsprite-label-consumer-vertex-binding-completion-2026-12-22).
 
 The reconstructed Metal replacement performs no GL work: the Metal binding
 model has no per-attribute array state, and the shared dirty byte `+0x170` is
@@ -190,7 +192,7 @@ shader state; equality is not assumed across callers.
 | Responsibility | Owner |
 | --- | --- |
 | ABI and master-state semantics | `renderer/engine/gfx_set_vertex_buffers.{hpp,cpp}` (`gfx_set_vertex_buffers`) |
-| G live replacement (null-shader domain) | `renderer/live/eu4_gl_live.cpp` |
+| G live replacement (stores + current-shader attribute-disable walk) | `renderer/live/eu4_gl_live.cpp` |
 | M live replacement, registry validation | `renderer/live/eu4_metal_live.mm` |
 | Existing master layout constants | `renderer/engine/gfx_draw.hpp` (reused unchanged) |
 | Downstream consumption | existing `gfx_draw_prepare()` / `gfx_draw_commit_state()` |
@@ -373,11 +375,13 @@ fields agree across O/G/M; and all other captured master bytes are preserved
 within each individual execution. It does **not** establish cross-backend
 buffer-content
 equivalence, draw submission or presentation; those need separate
-creation/payload and rendering evidence. Other invocations (including the
-fullscreen-draw caller) remain unobserved for shader state; the narrowed G
-replacement refuses a non-null shader. The settings workaround (staged trashed
-file, GOG path created/removed by the procedure, staged file removed) remains an
-operational note; display isolation checks passed in each session.
+creation/payload and rendering evidence. The 2026-12-12 scope was the
+single-buffer slot-0 null-shader domain; the 2026-12-22 extension additionally
+admits a present (preserved) current-shader pointer and a prior slot-0 binding,
+as recorded below. Other invocations (including the fullscreen-draw caller) and
+shader states remain observed only where named. The settings workaround (staged
+trashed file, GOG path created/removed by the procedure, staged file removed)
+remains an operational note; display isolation checks passed in each session.
 
 ### Final census
 
@@ -420,3 +424,163 @@ broadening the G vertex-binding contract beyond the admitted null-shader domain
 `/Users/fabian/eu4-science/research/dsh-trace-p0jjfltd`; no further live traces
 or captures were attempted. Dependency `f95dc243-f741-4347-b127-09f9a1d184e1`
 remains open at stage `og` missing O/G `vertex-binding-state`.
+
+## CTextSprite label consumer vertex-binding completion (2026-12-22)
+
+### Implemented broadening
+
+- **G live replacement** (`eu4_gl_live_set_vertex_buffers`,
+  `renderer/live/eu4_gl_live.cpp`): removed the null-shader refusal and added
+  `gl_disable_current_shader_attributes`, shared with `eu4_gl_live_begin_scene`.
+  When `master + 0x70` is non-null it validates the shader attribute header
+  (`+0x18` count) and record array (`+0x10`, `count * 0x28` bytes), then walks
+  records backwards calling `glDisableVertexAttribArray(record + 0x0c)` before
+  the shared `gfx_set_vertex_buffers` binding stores. The walk runs
+  independently of the binding count, matching the original order at
+  `0x15ebf41`. The shared CPU owner (`renderer/engine/gfx_set_vertex_buffers.cpp`)
+  is unchanged: it still performs the backend-independent master stores and
+  unconditional dirty-byte write. The Metal replacement already delegates to
+  the same shared owner with registry validation and performs no GL work, so no
+  M code change was needed.
+- **Comparator** (`validation/function_compare.py`,
+  `native_set_vertex_buffers`/`compare_set_vertex_buffers`): normalization now
+  records `shader_state` (`null` / `present` / `changed`),
+  `slot0_entry_present` and `slot0_exit_is_supplied`; `SETTER_COMPARE` adds
+  `shader_state` and `slot0_entry_present`. The admitted single-buffer slot-0
+  domain still requires count 1, first slot 0, absent optional arrays, a
+  nonzero buffer element and (GL) a nonzero buffer identity; it now admits
+  both `null` and `present` current-shader states instead of only `null`.
+  Shader-pointer preservation is enforced by the allowed-change mask, and
+  divergent results name `failed_effects: ["vertex-binding-state"]` so the
+  material negative control satisfies progression.
+- **Tests**: `SetterTrustedPathTests` extended with shader-present exact,
+  mixed shader-state divergence, changed-shader-pointer, slot-0 entry
+  presence/exit-supplied, count/offset/dirty and unsupported-domain controls
+  (8 tests); full `tests.test_trace` 138 tests OK (9 skipped); native
+  `eu4-live-host` controls 329/333 checks on arm64/x86_64; both architectures
+  rebuilt. The temporary negative-control defect was removed and the rebuilt G
+  library returned to SHA-256 `b1d862204a33b9afd161d45ddae6086ab77270236e75e80ee750a6114b6b4d58`.
+
+### Acquisitions and negative control
+
+All acquisitions use matching selectors (`handle`, `master` 269 bytes from
+`rdi+100`, `buffer_element`, `buffer_header`), caller/return `0x1014d2c6f`
+(`CPrimitivesContainer::Render(GfxDeferredContextGFX*)`), invocation 1, count 1,
+executable `b3d38876…141d`, dirty candidate worktree at HEAD `f9bedc57`.
+
+| Role | Acquisition | Details |
+| --- | --- | --- |
+| O original | `dsh-trace-9wtc72lr` | `gl`; observation `84baf63f…24ebe`; request `860c640d…a0784e` |
+| G reconstructed | `dsh-trace-ts7z3ixt` | `gl-live`, site `vertex_buffers`, replacement `eu4_gl_live_set_vertex_buffers`; artifact `b1d86220…b6b4d58`; observation `0f136243…d5d7b3`; request `0094134f…bd1da0` |
+| M exclusive | `dsh-trace-dm94mvu4` | `metal-live`, replacement `eu4_metal_live_set_vertex_buffers`, prepared association `evidence:e3b-consolidated-association`; artifact `ead8d394…f5475d4`; observation `7bd02383…dee8e247`; request `59def6aa…79e0ab91`; dispatch `eu4_metal_live_set_vertex_buffers`, Metal context active, 13,302 ops, no GL/interop diagnostics |
+| Negative control defect | `dsh-trace-awi8k9at` | temporary G defect (`store_u32(master, kGfxDrawCountOffset, 0)` after the shared stores); artifact `a0e076bb…4cecd24`; observation `0892d265…6a2332`; request `2bebaf58…b45d52e` |
+
+The control comparison `4d6b6d71-773f-4500-929b-c49d0b5858ab` (`.build/neg-vb-14d2c6f/live-differential.json`)
+reports `divergent` with findings `pre_count differs (6 vs 0)` and
+`post_count differs (424 vs 0)` and `failed_effects: ["vertex-binding-state"]`.
+
+### Comparisons and common normalized state
+
+Contract SHA-256 `a1a457b43850e5a81dd676155cc92e7fa5ca5028e4aa150813cee551cc8a5413`;
+no exclusions and no `input_differences` in any pair.
+
+- O/G `1f728d63-6e37-42e3-88c0-227710cf7954` (`exact`, `.build/og-vb-14d2c6f-final/live-differential.json`)
+- G/M `20da1baf-fd9b-4435-ac2d-f18005fc6ff2` (`exact`, `.build/gm-vb-14d2c6f/live-differential.json`)
+- O/M `55de4b43-9a5c-4354-8960-4fd4720d2324` (`exact`, `.build/om-vb-14d2c6f/live-differential.json`)
+
+All three report `effects: ["vertex-binding-state"]`, empty findings and empty
+excluded offsets. Common normalized values: caller `0x14d2c6f`, count 1, first
+slot 0, optional offset/stride arrays absent, element nonzero, `shader_state:
+present`, header stride 28, header count 424, `header_identity_nonzero: true`,
+pre count 6, pre stride 8, post count 424, post stride 28, slot-0 offset 0,
+slot-0 stride 28, `slot0_entry_present: true`, `slot0_exit_is_supplied: true`,
+dirty byte 1, all unallowed master bytes preserved, and handle/element/header
+preserved. Backend resource identity values are never compared numerically
+across configurations.
+
+### Limits
+
+The master-region observation does not capture the current shader's attribute
+records or the individual GL calls, so the G attribute-disable walk is
+statically faithful and a prerequisite for subsequent draw behavior, but its
+GL side effect is not directly compared by `vertex-binding-state`. The admitted
+domain remains the single-buffer slot-0 call shape; zero-count, nonzero first
+slot, optional offset/stride arrays, multi-slot and null/zero-identity binding
+paths are not covered by these acquisitions. Buffer-content equivalence, draw
+submission, rendering and independent qualification remain separate open work.
+Dependency `f95dc243-f741-4347-b127-09f9a1d184e1` is settled for this scope.
+
+## Target-backed label producer direct caller (2026-12-22)
+
+`CBitmapFont::RenderToTexture` directly calls `_GfxSetVertexBuffers` at
+`0x101470452` (return caller `0x1470457`) immediately before its second
+`_GfxDraw` glyph pass (`0x101470474`, caller `0x1470479`). Invocation 6
+matches the Credits 168x63 target sequence. After advancing O/G, the
+broadened shader-present comparator admitted the call shape (O entry `rsi=1`,
+`rcx=0`, `r8=r9=0`, nonzero element): O `dsh-trace-ehbwa9w2` (`gl`,
+observation `504f4c63…207f18f`, request `7aaef509…0bcf3`), current G
+`dsh-trace-2_0flolp` (`gl-live`, site `vertex_buffers`, artifact
+`b1d86220…b6b4d58`, observation `64866786…a44233`, request
+`65a37834…cf871c`) and M `dsh-trace-wxk3r88x` (`metal-live`, prepared
+association `e3b-consolidated-association`, artifact `ead8d394…f5475d4`,
+context active, 4,714 ops, observation `cc36dc28…24c9139`, request
+`25e86590…6a7a50`). The older reviewed comparator reports `unsupported` for
+this shader-present domain (finding "outside the admitted single-buffer
+slot-0 null-shader domain", contract `2341a63b…`); the current candidate
+comparator (contract SHA-256 `a1a457b4…8a5413`) reports `exact` for all three
+pairs with no findings/exclusions/`input_differences` after crediting
+negative control `8dbe799d-dbe3-40d8-a04a-751dc9c66525`
+(`.build/ctrl-prodvb-1470457-samecaller/live-differential.json`, divergent
+with `failed_effects: ["vertex-binding-state"]` and findings `pre_count
+differs (6 vs 0)`, `post_count differs (424 vs 0)`, built from retained
+normal O `dsh-trace-9wtc72lr` and defect G `dsh-trace-awi8k9at`):
+
+- O/G `89151985-f467-40ac-9145-d698c32acc95`
+  (`.build/og-prodvb-1470457-inv6-ctl2/live-differential.json`)
+- G/M `1a95a06b-efcb-4ec1-a9a4-955b2853f903`
+  (`.build/gm-prodvb-1470457-inv6-ctl/live-differential.json`)
+- O/M `ed0e7341-254e-46c3-b883-667d06afbbb0`
+  (`.build/om-prodvb-1470457-inv6-ctl/live-differential.json`)
+
+Limits match the consumer scope: the master-region observation does not
+capture the current shader's attribute-disable GL walk or draw submissions,
+and backend resource identities are not compared numerically. Next producer
+state callsites remain `_GfxSetTextures` `0x10146f740` (caller `0x146f745`)
+and `_GfxSetTextures` `0x1014703c0` (caller `0x14703c5`) at invocation 6;
+the shader call `0x14703d7`, blend-state call `0x146f6d0` and both producer
+draws are already O/G/M exact on the current G artifact.
+
+### First glyph-pass producer direct caller (2026-12-22)
+
+The earlier `_GfxSetVertexBuffers` callsite at `0x10146f680` (return caller
+`0x146f685`) immediately before the first producer `_GfxDraw` invocation 6
+also falls in the broadened shader-present single-buffer slot-0 domain (O
+entry `rsi=1`, `rcx=0`, `r8=r9=0`, nonzero element): fresh O
+`dsh-trace-kro0ihlq` (`gl`, observation `56296fc1…c055265`, request
+`117b5846…46871`), current G `dsh-trace-ebxn9icb` (`gl-live`, site
+`vertex_buffers`, artifact `b1d86220…b6b4d58`, observation `5f492a3f…446daf`,
+request `88e7344b…f5ef6`) and M `dsh-trace-eot8ra0c` (`metal-live`, prepared
+association `e3b-consolidated-association`, artifact `ead8d394…f5475d4`,
+context active, 4,708 ops, observation `cb68e1ce…ba2dd`, request
+`9bd381bb…f2c39`). The older reviewed comparator reports `unsupported` for
+this shader-present domain; the current candidate comparator (contract
+`a1a457b4…8a5413`) reports `exact` for all three pairs with no
+findings/exclusions/`input_differences`, credited under negative control
+`c349483b-bf37-4327-b311-e61b7eb01655`
+(`.build/ctrl-vb-146f685/live-differential.json`, divergent
+`failed_effects: ["vertex-binding-state"]`, findings `pre_count differs
+(6 vs 0)` and `post_count differs (424 vs 0)`):
+
+- O/G `6bcda6fb-0a86-4213-a091-3bf9079bd6a5`
+  (`.build/og-prodvbfirst-146f685-inv6-ctl/live-differential.json`)
+- G/M `f38fe583-f753-4be1-9d52-f144eb6fffaf`
+  (`.build/gm-prodvbfirst-146f685-inv6-ctl/live-differential.json`)
+- O/M `c68f920b-8473-43a0-bee6-613642f1cc74`
+  (`.build/om-prodvbfirst-146f685-inv6-ctl/live-differential.json`)
+
+As with the other vertex-binding producer acquisitions, the master-region
+observation does not capture the GL attribute-disable walk or draw submission.
+The remaining producer setup callsites are the deferred null-state
+`_GfxSetBlendState` `0x146eaaa` and the post-first-draw `_GfxSetTextures`
+`0x146f745` (outside the admitted texture domain) plus
+`_GfxSetTextures` `0x14703c5` (unverified).
