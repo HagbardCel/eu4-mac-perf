@@ -570,9 +570,9 @@ function parameterSchema(spec) {
 
 const progressTool = {
   name: 'eu4_progress',
-  description: 'Open, expand or settle the active scientific investigation. Advance to Metal after O/G. Pass changed and reason to reopen affected evidence.',
+  description: 'Open, expand, defer or settle the active scientific investigation. Advance to Metal after O/G. Pass changed and reason to reopen affected evidence; pass id, reason and dossier to defer an unachievable scope without credit.',
   parameters: {
-    action: { type: 'string', enum: ['open', 'depend', 'advance', 'settle'], required: true },
+    action: { type: 'string', enum: ['open', 'depend', 'advance', 'settle', 'defer'], required: true },
     id: { type: 'string' }, question: { type: 'string' }, reason: { type: 'string' },
     scope: { type: 'object', properties: {
       entry: { type: 'string' }, caller: { type: 'string' },

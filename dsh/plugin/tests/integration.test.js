@@ -889,6 +889,28 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   assert.equal(science.progress(settle, proof).settlement.provenance, 'provisional')
   assert.equal(scientificProgress(saved, () => {}).progress(resolveQuestion, proof).ok, true)
   assert.equal(scientificProgress(saved, () => {}).progress(resolveQuestion).active.id, id)
+
+  // Deferring records the acquisition limit without crediting correspondence or unlocking Metal.
+  const deferSaved = {}
+  const def = scientificProgress(null, value => { deferSaved.state = structuredClone(value) })
+  const rootId = def.progress(resolveQuestion).active.id
+  assert.equal(def.progress({ action: 'defer', id: rootId }).ok, false)
+  assert.equal(def.progress({ action: 'defer', id: rootId, reason: 'Tail-jump caller' }).ok, false)
+  const childId = def.progress({ ...resolveQuestion, action: 'depend', id: rootId,
+    reason: 'Check child caller', scope: { ...resolveScope, entry: '0x789' }, effects: ['child-effect'] }).active.id
+  const deferChild = def.progress({ action: 'defer', id: childId,
+    reason: 'Child caller outside current domain', dossier: 'docs/child.md' })
+  assert.deepEqual([deferChild.ok, deferChild.active.id, deferChild.active.stage], [true, rootId, 'og'])
+  assert.equal(deferChild.active.dependencies, undefined)
+  assert.equal(def.progress({ action: 'admit' }, proof).ok, false)
+  const deferRoot = def.progress({ action: 'defer', id: rootId,
+    reason: 'Tail-jump caller unreachable in 120s', dossier: 'docs/root.md' })
+  assert.deepEqual([deferRoot.ok, deferRoot.active, deferRoot.deferred.id], [true, null, rootId])
+  assert.equal(def.progress({ action: 'admit' }, proof).ok, false)
+  const recovered = scientificProgress(deferSaved.state, () => {})
+  assert.equal(recovered.current(), undefined)
+  assert.equal(deferSaved.state.deferred.length, 2)
+  assert.equal(recovered.progress({ ...resolveQuestion, scope: { ...resolveScope, entry: '0xabc' } }).ok, true)
 })
 
 test('scientific tooling routes reviewed comparisons and refuses normal Metal before O/G', async t => {
@@ -951,6 +973,12 @@ test('scientific tooling routes reviewed comparisons and refuses normal Metal be
   contradict = true
   const result = await invoke('eu4_live_compare', comparison)
   assert.deepEqual([result.disposition, result.reviewed.disposition], ['exact', 'divergent'])
+  const deferred = await invoke('eu4_progress', { action: 'defer', id: active.id,
+    reason: 'Unreachable tail-jump', dossier: 'docs/knowledge/gfx/draw/_GfxDraw.md' })
+  assertLosslessJson(deferred)
+  assert.deepEqual([deferred.ok, deferred.active], [true, null])
+  await assert.rejects(invoke('eu4_trace', { mode: 'metal-live' }), /Advance current O\/G/)
+  assert.equal((await invoke('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0xabc' } })).ok, true)
   h.finishWriters(); resumed.h.finishWriters()
 })
 

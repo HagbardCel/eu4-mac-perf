@@ -71,6 +71,18 @@ export function scientificProgress(saved, persist) {
       } else if (!question || question.id !== args.id && args.action !== 'admit') {
         return answer(false, 'Use the current investigation ID.')
       }
+      if (args.action === 'defer') {
+        if (!label(args.reason) || !label(args.dossier))
+          return answer(false, 'Explain why this investigation is deferred and name its dossier.')
+        next.questions.pop()
+        const parent = active(next)
+        if (parent) parent.stage = 'og'
+        const deferred = { id: question.id, question: question.question, scope: question.scope,
+          effects: question.effects, reason: args.reason, dossier: args.dossier }
+        next.deferred = [...(next.deferred ?? []).slice(-31), deferred]
+        publish(next)
+        return answer(true, 'Deferred without correspondence', { deferred })
+      }
 
       if (args.scope) {
         const scope = { ...question.scope, ...args.scope,

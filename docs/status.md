@@ -47,11 +47,12 @@
      remaining CTextSprite pre-draw calls (`_GfxSetBlendState` `0x150489d`).
   3. Investigate residual post-fix main-menu glyph/color differences vs authentic
      O `dsh-capture-v2sve592`.
-- **Harness tooling (V1/T1/T3 + scientific continuation + H1–H3 + W6-H2):**
+- **Harness tooling (V1/T1/T3 + scientific continuation + H1–H3 + W6-H1/H2):**
   callsite-gated `E8` `caller_rva` traces; compact `window_probes`; lossless
-  JSON `eu4_progress`/`eu4_live_compare`; direct operator-bound `eu4_capture`
-  `mode: "gl"`; `eu4_inspect` supports `dsh-gl-*` and pre-observation GL
-  captures; `InventoryTests` isolates `EU4_AGENT_EVIDENCE`.
+  JSON `eu4_progress` (with `defer` for documented limits)/`eu4_live_compare`;
+  direct operator-bound `eu4_capture` `mode: "gl"`; `eu4_inspect` supports
+  `dsh-gl-*` and pre-observation GL captures; `InventoryTests` isolates
+  `EU4_AGENT_EVIDENCE`.
 - **Notes:** Start with the active frontier dossier, [`live-seams.md`](knowledge/renderer/live-seams.md),
   and `eu4_research`. Rosetta `.build/x86_64/eu4-live-host` intermittent CA
   `SIGSEGV` ([`status-history.md`](status-history.md#pre-existing-native-flake)):

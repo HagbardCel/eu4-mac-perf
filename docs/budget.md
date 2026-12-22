@@ -10,13 +10,37 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of **59,180 LOC** for Window 5 tooling fixes H1–H3 (lossless JSON tool output normalization, direct operator-bound `mode: "gl"` capture, and `dsh-gl-*`/pre-observation capture inspection), an increase of 128 LOC from 59,052 and 4,790 LOC from B0. The earlier increases covered Workstream 2A/2B/2C (58,016 → 58,230), the LLDB stop-handling fix (58,230 → 58,270), Package A+B trace reliability (58,270 → 58,460), Window 4 tooling V1/T1/T3 (58,460 → 58,600), and [scientific continuation](assessment/implementation/08-scientific-continuation.md#bounded-allowance-and-protected-changes) (58,600 → 59,052). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
+**Harness limits.** The operator approved a permanent harness ceiling of **59,230 LOC** for Window 6 tooling fix W6-H1 (`eu4_progress defer` action), an increase of 50 LOC from 59,180 and 4,840 LOC from B0. The earlier increases covered Workstream 2A/2B/2C (58,016 → 58,230), the LLDB stop-handling fix (58,230 → 58,270), Package A+B trace reliability (58,270 → 58,460), Window 4 tooling V1/T1/T3 (58,460 → 58,600), [scientific continuation](assessment/implementation/08-scientific-continuation.md#bounded-allowance-and-protected-changes) (58,600 → 59,052), and Window 5 tooling fixes H1–H3 (59,052 → 59,180). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
-### Window 6 integration and W6-H2 test isolation fix (2026-12-22)
+### Window 6 tooling fix W6-H1 (`eu4_progress defer`, 2026-12-22)
+
+Operator-approved harness fix (ceiling raised **59,180 → 59,230 LOC**, estimate
++36 net harness LOC; actual **+40 net harness LOC**, +4 over estimate, **16
+lines below ceiling**, temporary overlap 0). Adds `action: "defer"` (requiring
+`id`, `reason`, and `dossier`) to `dsh/plugin/progress.js` and
+`dsh/plugin/tools.js` so unachievable or acquisition-limited investigations can
+be popped and recorded in a bounded `deferred` audit log without crediting
+correspondence, carrying unestablished effects onto parents, or unlocking normal
+Metal.
+
+| Role / Responsibility | Added from `d34e5b45` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Scientific progression & tool schema (`dsh/plugin/{progress,tools}.js`) | +14 | −2 | +12 |
+| Harness — Deferral controls (`dsh/plugin/tests/integration.test.js`) | +28 | 0 | +28 |
+| **Total Harness (ΔH)** | **+42** | **−2** | **+40** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **59,214 LOC** (`H_t`; +40 net from `d34e5b45`, **16 lines below the
+approved 59,230 LOC ceiling**; cumulative **+4,824** from B0 `54,390`,
+temporary overlap 0), migration **12,627 LOC** (`M_t`, informational), total
+**71,841 LOC** (`C_t`). Documentation updates (`AGENTS.migration.md`,
+`docs/status.md`, `docs/budget.md`) are outside the census.
+
+### Window 6 integration and W6-H2 test isolation fix (`d34e5b45`, 2026-12-22)
 
 Integrated autonomous Window 6 (`065d951..25a1a69`, `session-4173bda7`) onto
 `redevelopment` (from `3b1b9e35`) together with W6-H2 (`InventoryTests.setUp`
