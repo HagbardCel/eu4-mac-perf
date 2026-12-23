@@ -550,11 +550,26 @@ byte for byte. `depth_attachment_present` prevented replay projection.
 | O repeat | `dsh-capture-chob_imu/acquisition` | `c1b9d4fa21a50ff22345e78e752889fa597894540596f48acdff07c58867d5b3` |
 | G, `all` | `dsh-gl-nligsrcy/gl-live` | `3038057e84846d2d38bfc55a4137bbe8dc7c3673e0086c83c16cf471f92b33dc` |
 
-The reviewed worker at `1248a7893bbafdb3086cdaecd48f573bda50848c` admitted
-all three retained images. Using the same verified bytes, cumulative G
-matched both O images in every declared region, **0 mismatches across
-20,832 pixels including alpha**. Coordinates below are top-left with
-inclusive endpoints.
+The reviewed worker (`tools/compare.py --reviewed-frames
+1248a7893bbafdb3086cdaecd48f573bda50848c`) admitted all three retained
+`frame-0-pre.bgra` files through `tools.capture.verified_frame` and produced
+the full-frame comparison counts below. Because `tools/compare.py` intentionally
+compares complete authenticated framebuffers without region cropping, the
+region counts below were derived offline directly from the same verified bytes:
+verify each `frame-0-pre.bgra` has exact length `7,720,704` bytes
+(`1728 × 1117 × 4`) and matches its admitted SHA-256 above; decode it using the
+same conversion as `tools.compare.canonical_pixels(..., width=1728, height=1117,
+layout="BGRA8", origin="lower_left")` (reshape row-major `uint8` as
+`(1117, 1728, 4)`, permute channels `[2, 1, 0, 3]` from `BGRA8` to `RGBA8`, and
+reverse rows `[::-1]` from OpenGL `lower_left` origin to `top_left` coordinates
+with `y = 0` at the top); extract each region with inclusive top-left bounds
+`pixels[y0:y1+1, x0:x1+1, :]`; and count pixels where any of the four `RGBA8`
+channels differs (`(a != b).any(axis=2)`, zero tolerance including alpha) across
+all three pairs (`O` vs `O repeat`, `O` vs `G`, and `O repeat` vs `G`).
+
+Cumulative G matched both O images in every declared region, **0 mismatches
+across 20,832 pixels including alpha** (`1.08%` of the `1,930,176`-pixel
+framebuffer). Coordinates below are top-left with inclusive endpoints.
 
 | Region | x | y | O/O mismatches | O/G mismatches against either O |
 | --- | --- | --- | ---: | ---: |
@@ -563,16 +578,46 @@ inclusive endpoints.
 | Options | 864–1031 | 1064–1094 | 0 / 5,208 | 0 / 5,208 |
 | Exit | 1032–1199 | 1064–1094 | 0 / 5,208 | 0 / 5,208 |
 
-A separate offline check of the previously documented Credits/Options
-top strip (x 696–1031, y 1052–1062) matched for all three pairs, at
-0 / 3,696 pixels. The G frame retained all 25 installed slots. Its admitted
-library digest and installation list match the earlier authenticated
-`_GfxPresent` and `_GfxDraw` traces. Those traces demonstrate invocation of
-the two entries in separate executions.
+Using the same offline extraction and exact four-channel comparison, a
+supplementary check of the previously documented Credits/Options top strip
+(`x` 696–1031, `y` 1052–1062) matched for all three pairs at 0 / 3,696 pixels
+(`24,528 / 1,930,176` pixels, `1.27%`, combined with the four declared bands).
+The G frame retained all 25 installed slots. Its admitted library digest and
+installation list match the earlier authenticated `_GfxPresent` and `_GfxDraw`
+traces. Those traces demonstrate invocation of the two entries in separate
+executions.
 
 Full-frame O/O differed at 1,067,623 / 1,930,176 pixels. The two full-frame
-O/G counts were 1,353,696 and 1,319,516. The exact conclusion applies to
-the scoped main-menu regions. Full-frame rendering, other engine effects and
-independent qualification require their own evidence. Together with the
-earlier individual-site capture, cumulative dispatch traces and native
-refusal controls, this completes the scoped authentic tooling diagnostic.
+O/G counts were 1,353,696 and 1,319,516. The exact conclusion applies only to
+the scoped main-menu regions above. Broader reproducible menu regions,
+full-frame rendering, other engine effects and independent qualification require
+their own evidence.
+
+Tooling acceptance boundary at `1248a789`:
+
+- **Authentic EU4 capture, trace and reviewed comparison acceptance:**
+  established by these three diagnostic windows on the pinned EU4 binary —
+  operational rejection on owner-SIGKILL splash exit (`dsh-capture-eb1syoi0`),
+  clean exit-0 anchor-301 single-site (`present`) and cumulative (`all`,
+  25-slot) captures, separate authenticated cumulative `_GfxPresent`
+  (`dsh-trace-rk5vqfie`) and `_GfxDraw` (`dsh-trace-odf_n7e6`) dispatch traces,
+  reviewed full-frame admission despite `depth_attachment_present`, and
+  anchor-901 O/O repeatability and exact O/G RGBA8 agreement in the scoped
+  menu regions above.
+- **Native fixture-based refusal and admission controls:** verified offline (not
+  inside EU4) by native fixture controls on `eu4-trace-host` +
+  `libeu4-trace-fixture.dylib` — paired with `libeu4-gl-capture.dylib` for
+  capture refusal in `tests/test_capture.py`
+  (`CaptureRoleRoutingTests.test_native_g_refusal_before_frame_with_real_process_settlement`)
+  and with the LLDB observer for trace refusal in `tests/test_trace.py`
+  (`NativeObserverTests.test_native_g_refusal_reaches_natural_exit`) — plus
+  retained-artifact and routing unit controls in `tests/test_trace.py`
+  (`ProducerVerifierTests.test_retained_g_refusal_requires_mode_dispatch_exit_and_restoration`),
+  `tests/test_capture.py`
+  (`CaptureRoleRoutingTests.test_reviewed_frames_admit_unsupported_projection_and_detect_difference`)
+  and `dsh/plugin/tests/integration.test.js` (`retained framebuffer comparisons
+  use the bound integration worker`).
+- **Authentic EU4 reconstruction refusal behavior:** not yet observed inside
+  EU4 because the tested anchor-301 and anchor-901 runs did not encounter a
+  `eu4_gl_live_refuse_domain` boundary; record and verify authentic EU4 refusal
+  settlement separately if and when a live EU4 run triggers one.
