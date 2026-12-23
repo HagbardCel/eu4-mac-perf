@@ -431,8 +431,8 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
                 require_placement_for_lsof: bool = True) -> tuple[bool, str]:
     """Shared window-isolation monitoring loop."""
     placed = False
-    while not stopped() and game.poll() is None and (remaining := deadline - time.monotonic()) > 10:
-        result = process.run(command + ["--pid", str(game.pid)], timeout=min(remaining - 10, 2),
+    while not stopped() and game.poll() is None and (remaining := deadline - time.monotonic()) > 12:
+        result = process.run(command + ["--pid", str(game.pid)], timeout=2,
                              handle_sigterm=False)
         sample = json.loads(result.stdout)
         # A completed or exiting process can tear down its window during shutdown.
@@ -452,9 +452,9 @@ def _probe_loop(game, command: list[str], receipt: dict, deadline: float, stoppe
         placed = _probe_placement(sample, game.pid, placed, display)
         receipt["isolated"] = placed
         if (placed or not require_placement_for_lsof) and not receipt["loaded"] and \
-                not stopped() and (remaining := deadline - time.monotonic()) > 10:
+                not stopped() and (remaining := deadline - time.monotonic()) > 12:
             maps = process.run(["/usr/sbin/lsof", "-a", "-p", str(game.pid), "-d", "txt", "-Fn"],
-                               timeout=min(remaining - 10, 2), handle_sigterm=False)
+                               timeout=2, handle_sigterm=False)
             lines = set(maps.stdout.splitlines())
             receipt["loaded"] = all("n" + path in lines for path in loaded_paths)
             if receipt["loaded"]:
@@ -652,7 +652,7 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
     try:
         with (directory / "game.stdout").open("xb") as stdout, \
                 (directory / "game.stderr").open("xb") as stderr:
-            if stopped() or deadline - time.monotonic() <= 10:
+            if stopped() or deadline - time.monotonic() <= 12:
                 raise LaunchError(f"{protocol} cancelled or expired before launch")
             game = subprocess.Popen([str(executable)], cwd=executable.parent, env=env,
                                     stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,

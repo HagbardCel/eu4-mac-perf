@@ -5,7 +5,7 @@
 - **Continuation.** Resume the persistent candidate at its own HEAD; check its
   latest dossier before using the integrated baseline below ([Between windows](../dsh/README.md#between-windows)).
 - **Integrated renderer on `redevelopment` (Windows 1–8 + C1–C5 + V1/T1/T3 +
-  H1–H3 + W6-H1/H2).** Exclusive Metal covers `_GfxInit`, dynamic GLSL 1.20→MSL
+  H1–H3 + W6-H1/H2 + W8-H1).** Exclusive Metal covers `_GfxInit`, dynamic GLSL 1.20→MSL
   (`flip_v` incl. Allman `\)\s*([;{])`, `sampler2D` params), 6-slot/64-vec4
   uniforms, 4 vertex streams, 16 samplers, 16-bit indexed draws, anisotropy,
   offscreen targets (RGBA8/R32F/fmt=9), `_GfxResolve`, `_GfxPresent`, and
@@ -51,10 +51,10 @@
   2. Advance `caps[7..10]` parity (`_GfxInit.md`): `CPdxMapBorderLayer::DoInit`
      (`caps[8]` base-vertex), MSAA `samples=4` + resolve/blit (`caps[10]`), and
      `_GfxDrawIndexedInstanced` (`caps[7]`/`caps[9]`; `draw_trees=no` in GOG `settings.txt`).
-- **Harness tooling (V1/T1/T3 + scientific continuation + H1–H3 + W6-H1/H2):**
-  callsite-gated `E8` traces, compact `window_probes`, lossless JSON
-  `eu4_progress` (with `defer`)/`eu4_live_compare`, direct `eu4_capture`
-  `mode: "gl"`, `dsh-gl-*` inspection, `InventoryTests` env isolation.
+- **Harness tooling (V1/T1/T3 + scientific continuation + H1–H3 + W6-H1/H2 + W8-H1):**
+  callsite-gated `E8` traces, compact `window_probes`, full-2s probe deadline
+  guard, lossless JSON `eu4_progress` (`defer`)/`eu4_live_compare`, direct
+  `eu4_capture` `mode: "gl"`, `dsh-gl-*` inspection, `InventoryTests` isolation.
 - **Notes:** Start with the active dossier, [`live-seams.md`](knowledge/renderer/live-seams.md),
   and `eu4_research`. Rosetta `x86_64/eu4-live-host` CA `SIGSEGV`
   ([`status-history.md`](status-history.md#pre-existing-native-flake)): rerun once.

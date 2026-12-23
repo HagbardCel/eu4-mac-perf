@@ -16,6 +16,31 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Window 8 tooling fix W8-H1 (`_probe_loop` deadline tail guard, 2026-12-23)
+
+Operator-approved protected-boundary fix (within the existing **59,230 LOC**
+ceiling, estimate +10 net harness LOC; actual **+10 net harness LOC**, 0 LOC
+variance, **6 lines below ceiling**, temporary overlap 0). Raises the
+`_probe_loop` polling gate and `_run_monitored` pre-launch check in
+`tools/original_process.py` from `10s` to `12s` (`10s` teardown reserve + full
+`2s` probe budget) with fixed `timeout=2` for `eu4-window-probe` and `lsof`,
+eliminating clipped sub-second `TimeoutError` aborts at the deadline tail
+(`dsh-metal-6ycqawo3`) without weakening isolation or genuine probe-hang
+detection.
+
+| Role / Responsibility | Added from `167a10f0` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Shared (`tools/original_process.py`) | +5 | −5 | 0 |
+| Harness — Tests (`tests/test_capture.py`) | +10 | 0 | +10 |
+| **Total Harness (ΔH)** | **+15** | **−5** | **+10** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **59,224 LOC** (`H_t`; +10 net from `167a10f0`, **6 lines below the
+approved 59,230 LOC ceiling**; cumulative **+4,834** from B0 `54,390`,
+temporary overlap 0), migration **12,786 LOC** (`M_t`, informational), total
+**72,010 LOC** (`C_t`). Documentation updates (`docs/status.md`,
+`docs/budget.md`) are outside the census.
+
 ### Window 8 integration (2026-12-23)
 
 Integrated verified autonomous Window 8 documentation/evidence progress

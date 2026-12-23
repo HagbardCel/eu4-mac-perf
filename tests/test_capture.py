@@ -1218,6 +1218,16 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         problems: list[str] = []
         op._verify_probe_samples(rec_t3["window_probes"], 99, problems, display)
         self.assertEqual(problems, [])
+        # W8-H1: <=12s tail exits as deadline without clipped probes; >12s uses timeout=2 and propagates TimeoutError.
+        rec_tail = {"window_probes": [], "isolated": False, "loaded": False}
+        with mock.patch.object(op.process, "run", side_effect=AssertionError("clipped")):
+            self.assertEqual(op._probe_loop(FakeGame(False), ["probe"], rec_tail, op.time.monotonic() + 10.02,
+                             lambda: False, ["lib"], lambda _p: False, display), (False, "deadline"))
+        with mock.patch.object(op.process, "run", side_effect=TimeoutError("process exceeded 2s")) as hang:
+            with self.assertRaisesRegex(TimeoutError, "process exceeded 2s"):
+                op._probe_loop(FakeGame(False), ["probe"], rec_tail, op.time.monotonic() + 30,
+                               lambda: False, ["lib"], lambda _p: False, display)
+        self.assertEqual(hang.call_args.kwargs["timeout"], 2)
 
     def test_settings_failure_after_replacement(self):
         for restore_failure in (False, True):
