@@ -212,3 +212,31 @@ stage `og` (`O/G needs blend-snapshot`), blocking the M trace. Question
 limit; no M trace or correspondence is claimed for the null-descriptor shape.
 All trace/comparison tools were operational; the limit is scientific/contract
 coverage in the reviewed comparator.
+
+## Null-RSI blend-state completion (2026-12-22)
+
+The reviewed comparator (revision `43f3687a7e3fb43ca8029f5607503a75c2747500`)
+now admits the null-descriptor shape while retaining snapshot/master/identity
+requirements, so the deferred shape was reopened as question
+`5f9b89b2-6a3d-4a33-9f46-a4fa8a2c8b25` (scope entry `0x15ea0bf`, caller
+`0x146eaaa`, invocations gl/gl-live 6; effect `blend-snapshot`).
+- **O/G:** `dsh-trace-6b3nkqck` vs `dsh-trace-x_p05gf0` reviewed `exact`
+  (`55f6f9eb-611a-4443-903a-a8ea58d7d14a`, contract
+  `321231bbf71e0699be75dcb647568a9684abc2d7e2f75c3ba8f6d72954f18765`, no
+  findings/exclusions); progress advanced to metal.
+- **M:** `dsh-trace-gnbj9vr4` (`metal-live`, replacement
+  `eu4_metal_live_set_blend_state`, prepared association
+  `e3b-consolidated-association`, caller match 6/selected 6, context active,
+  4,708 ops, artifact `ead8d394…5475d4`, observation
+  `14c0260d…4ae88fde`, request `3b06f58f…16d4665`) records entry/exit
+  `rsi=0`, preserved handle/master self-pointer, and exit snapshot
+  `000000000100000000000000068000000100000000000000068000000602000001010101`
+  identical to O. Exit `rax` differs (O `0x100000000`, G/M `0x01010101`) but
+  the return register is unspecified and outside the contract.
+- **G/M and O/M:** reviewed `exact` for `blend-snapshot`, no
+  findings/exclusions/input differences: G/M
+  `0a09dd5a-bd2a-49b9-96b3-86b547c0873e`, O/M
+  `0a422434-18fc-42fc-a728-95b375b2b571`, comparator revision `43f3687a…`.
+- **Limits:** CPU snapshot/shadow comparison only; G issues direct-GL calls
+  and M stores the snapshot consumed by its draw seam. GL call/pixel output,
+  return register, and independent qualification remain separate.

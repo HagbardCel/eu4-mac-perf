@@ -16,6 +16,35 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Window 8 integration (2026-12-23)
+
+Integrated verified autonomous Window 8 documentation/evidence progress
+(`0393b85..bd2b2c4`, `session-ec746615`, 1 round, terminated operationally at
+minute 37.9 by the `_probe_loop` clipped-timeout bug in
+`tools/original_process.py` during `dsh-metal-6ycqawo3`) onto `redevelopment`
+(from `43f3687a`). Window 8 completed and settled the null-RSI
+`_GfxSetBlendState` (`0x146eaaa` inv 6) O/G/M reviewed `exact` triangle
+(O `dsh-trace-6b3nkqck`, G `dsh-trace-x_p05gf0`, M `dsh-trace-gnbj9vr4`) and
+localized the remaining main-menu UI pixel discrepancies against authentic O
+`dsh-capture-v2sve592`. Temporary diagnostic draw-logging scaffolding
+(`/* EU4_DIAG_BEGIN */ ... /* EU4_DIAG_END */`, 137 lines in
+`renderer/metal/backend.mm` committed in `bd2b2c4` on operational abort) was
+excluded from `redevelopment` and removed from the persistent candidate via a
+linear maintenance commit while retaining `.build/r17-menu/diag-draws.txt`
+(19 programs, 256 draws).
+
+| Role / Responsibility | Added from `43f3687a` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| **Total Harness (ΔH)** | **0** | **0** | **0** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **59,214 LOC** (`H_t`; +0 from `43f3687a`, **16 lines below the
+approved 59,230 LOC ceiling**; cumulative **+4,824** from B0 `54,390`,
+temporary overlap 0), migration **12,786 LOC** (`M_t`, informational), total
+**72,000 LOC** (`C_t`). Documentation updates (`AGENTS.migration.md`,
+`docs/status.md`, `docs/budget.md`, `_GfxSetBlendState.md`, `_GfxPresent.md`)
+are outside the census.
+
 ### Window 7 integration (2026-12-22)
 
 Integrated autonomous Window 7 (`f9bedc5..886e608`, `session-06d05596`, 15

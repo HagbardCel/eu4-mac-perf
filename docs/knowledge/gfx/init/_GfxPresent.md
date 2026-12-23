@@ -413,9 +413,45 @@ consumer caller `0x15048ba` is obtainable in the 120 s trace budget because the
 caller reaches `_GfxDraw` through `CPrimitivesContainer::Render`'s tail-jump
 rather than a direct `E8` call, and the fallback per-entry breakpoint scan hits
 only 61/103 calls in 120 s (`dsh-trace-7n83ekzz`/`dsh-trace-oagj4qza`).
-Investigation `58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444` remains open at stage
-`og` recording this acquisition limit; no exact menu-frame pixel claim is made.
+Investigation `58a2d9e9-dfc5-4d07-bd52-7f4fe10f3444` was deferred in Window 7
+recording this acquisition limit; no exact menu-frame pixel claim is made.
 The direct-call producer half at caller `0x146f6a1` invocation 6 (168×63
 `CBitmapFont::RenderToTexture` target) is O/G/M exact for `draw-cpu-state`
 (O `dsh-trace-lzrlsj9y`, G `dsh-trace-fdk5hz8a`, M `dsh-trace-yf6e5s03`,
 comparisons `635b4cb8...`/`399b05c5...`/`a31ea9ef...`; see `_GfxDraw.md`).
+
+### Window 8 main-menu residual localization (2026-12-22)
+
+Direct upright RGB comparison between authentic original GL
+`dsh-capture-v2sve592/acquisition/frame-0-pre.bgra` (bottom-up BGRA, flipped +
+BGR→RGB) and clean post-fix exclusive Metal
+`dsh-metal-1lp4u2fl/metal-live/checkpoint-present-later.bgra` (top-down BGRA,
+BGR→RGB only) isolates the residual main-menu UI discrepancy (full-frame RGB
+MAE `14.29`, dominated outside UI by map animation/camera phase):
+- **Plain-font bottom-bar buttons are pixel-exact:** in the glyph band
+  `y=1064..1094`, `Tutorial` (`x=528..695`, 420 bright pixels `>170`) and
+  `Exit` (`x=1032..1199`, 267 bright pixels) have **IoU `1.000`** and **MAE
+  `0.000`** between O and M.
+- **Deterministic 1-px downward shift on Credits+Options top-border strip:**
+  for `x=696..1031` (width 336 = two 168-px button cells) and `y=1052..1062`,
+  unshifted O vs M MAE is `46.152` (max `202`), whereas shifted
+  `M[y] - O[y-1]` MAE drops to **`0.008`** (max `1`). Left/right cap columns
+  and rows `>=1064` align unshifted. Static research confirms
+  `CBitmapFont::RenderToTexture` (`0x146d900`) renders glyphs only into the
+  168×63 targets (no background copy), `_GfxGetRenderType` returns `2` in both
+  O and M, and `CCorneredTileSpriteType::Render` (`0x1486ad9`) does not appear
+  in the menu draw probe.
+- **Target-backed glyph intensity/antialiasing residual:** in `y=1064..1094`,
+  `Credits` (`x=696..863`) has bright-pixel count O `331` vs M `317`, IoU
+  `0.917`, MAE `4.358`; `Options` (`x=864..1031`) has O `372` vs M `352`, IoU
+  `0.910`, MAE `4.741`.
+- **Diagnostic draw capture retained in candidate scratch:** Window 8 ran
+  exploratory diagnostic captures `dsh-metal-1ubebc34/metal-live` (1,107,474
+  ops, 3,213 presents, operational ok, `stopping_reason: "deadline"`) and
+  `dsh-metal-6ycqawo3/metal-live` (1,147,211 ops, 3,327 presents; flushed
+  `.build/r17-menu/diag-draws.txt` with 19 translated programs + 256-draw UI
+  tail in the candidate workspace before aborting on the `_probe_loop`
+  clipped-timeout bug `process exceeded 0.0188307500211522s`). Temporary
+  diagnostic code in `renderer/metal/backend.mm` was excluded from
+  `redevelopment` and cleaned from the candidate; root-cause analysis of
+  `.build/r17-menu/diag-draws.txt` remains open.
