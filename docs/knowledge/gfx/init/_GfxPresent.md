@@ -455,3 +455,124 @@ MAE `14.29`, dominated outside UI by map animation/camera phase):
   diagnostic code in `renderer/metal/backend.mm` was excluded from
   `redevelopment` and cleaned from the candidate; root-cause analysis of
   `.build/r17-menu/diag-draws.txt` remains open.
+
+
+### Cumulative G acceptance diagnostic stopped at original splash (2026-12-23)
+
+The short operator-authorized diagnostic used integration revision
+`1248a7893bbafdb3086cdaecd48f573bda50848c` and clean persistent candidate
+`67cd04997f077db3dd11c0238e955d648ace68d6`. The bound G build had SHA-256
+`733addd790bc2b2ec46e9fda31ea04237522c9b8d32d99565bc61ab67693d5a7`.
+The original GL observer had SHA-256
+`1ec1409b5fc81f7afa6426815c88b59a4d0fc065b2bcfca0ad0208952116bc54`.
+
+The first original run (`frames: 1`, after the SDL presentation) retained
+`dsh-capture-eb1syoi0/acquisition`. The observer recorded a 1728×1117 BGRA
+pre-swap image at four samples and an unavailable replay projection. Its
+frame digest `69d41a8870679dcb3158bd3f3fad2f4afff11106e45990ab9a3ffc0f5dcc7670`
+matches the retained historical engine splash `dsh-capture-jl8vap8q`.
+The launch receipt recorded verified background placement and no observed
+foreground activation. After the observation, the owner requested SIGTERM.
+The process did not exit within the existing five-second grace and the owner
+used SIGKILL. Reaping and byte-for-byte settings restoration were confirmed.
+The verifier rejected the acquisition for its exit outcome, so the matching
+artifact digests receive no O/O reproducibility credit.
+
+The diagnostic stopped at that operational failure. The second O run,
+individual-site G, cumulative G and the dispatch traces remain outstanding.
+The earlier splash run also required owner SIGKILL at this boundary. A
+subsequent separately authorized diagnostic can target a reproducible later
+presentation with a verified shutdown, or investigate the early shutdown
+under the existing safeguards.
+
+
+### Later-presentation cumulative G diagnostic (2026-12-23)
+
+The second short operator-authorized window used the same integration revision
+`1248a7893bbafdb3086cdaecd48f573bda50848c`, clean candidate `67cd049`,
+original observer and G artifact as the preceding splash diagnostic. Each
+frame request selected `frames: 1, skip_presentations: 300`. The observer
+reported anchor 301 and retained a 1728×1117, four-sample, lower-left BGRA8
+pre-swap image in each run. All four capture processes exited at zero after
+the owner's termination request. The two traces also settled cleanly.
+Background containment and settings restoration passed. EU4 sometimes
+normalized the unrelated `graceful_exit` entry. The final settings digest
+matched the final restoration receipt.
+
+| Mode | Retained acquisition | Frame SHA-256 prefix | Replay projection |
+| --- | --- | --- | --- |
+| O, first run | `dsh-capture-v9_wt5is/acquisition` | `3497b64e1c90` | Unavailable |
+| O, repeat | `dsh-capture-v5ks3mef/acquisition` | `f62ac953e025` | Prefix |
+| G, `present` only | `dsh-gl-bk9q50cm/gl-live` | `cb958e533934` | Prefix |
+| G, `all` | `dsh-gl-067rwvip/gl-live` | `68436d2952b6` | Prefix |
+
+The observer reported `depth_attachment_present` in all four cases. The
+reviewed comparator still admitted the framebuffer bytes. The first G
+acquisition retained only the `present` patch in its installation record.
+The cumulative acquisition retained all 25 entries. Separate authenticated
+`site: "all"` traces observed invocation 1 of both replacements and their
+returns with an independently decoded jump to each replacement.
+
+| Entry | Trace | Observation SHA-256 |
+| --- | --- | --- |
+| `_GfxPresent` | `dsh-trace-rk5vqfie` | `1ab3bf081e5885496646f29e3d9e2ea8a66fbf4731b5f357d41f163defd9ebd4` |
+| `_GfxDraw` | `dsh-trace-odf_n7e6` | `b856c50fcfd51f4f585fd9b46955ca92556d8a53d1c3918d305b31a3e0b7c685` |
+
+The reviewed comparison found 1,878,183 differing pixels out of 1,930,176 in
+O/O. The first O frame still showed loading logos and a tip. The repeat O and
+both G frames had progressed beyond that overlay. The first O frame differed
+from `present`-only G at 1,863,761 pixels and from cumulative G at 1,867,429.
+Against the repeat O, the counts were 1,710,536 and 1,608,735 respectively.
+The previously documented bottom-bar label regions also differed in O/O, so
+they do not supply a deterministic region at this boundary. These comparisons
+demonstrate the reviewed capture and comparison path and expose variation in
+startup timing. They provide no reconstruction discrepancy or equivalence
+verdict. The next comparison needs two authentic O observations at a common
+rendering state with a reproducible frame or explicitly scoped region, followed
+by G at that same state.
+
+
+### Reproducible main-menu button regions under cumulative G (2026-12-23)
+
+A third bounded diagnostic used the same committed integration, clean candidate
+and admitted G and observer binaries. It selected `frames: 1,
+skip_presentations: 900` and declared the four existing 168×31 menu-button
+label bands before running. Both independent O acquisitions matched the
+historical main-menu reference in all four bands. Their new O/O comparison
+established exact RGBA8 repeatability in those bands. All three acquisitions
+reached anchor 901, recorded 1728×1117 pre-swap BGRA8 at four samples and
+settled with the process reaped at exit zero and original settings restored
+byte for byte. `depth_attachment_present` prevented replay projection.
+
+| Configuration | Retained acquisition | Frame SHA-256 |
+| --- | --- | --- |
+| O | `dsh-capture-i8r7ynne/acquisition` | `b1669b2b9b222a9ac0f7da012fffc93ecb2f0333bd5c353e28ebb985b54c34c8` |
+| O repeat | `dsh-capture-chob_imu/acquisition` | `c1b9d4fa21a50ff22345e78e752889fa597894540596f48acdff07c58867d5b3` |
+| G, `all` | `dsh-gl-nligsrcy/gl-live` | `3038057e84846d2d38bfc55a4137bbe8dc7c3673e0086c83c16cf471f92b33dc` |
+
+The reviewed worker at `1248a7893bbafdb3086cdaecd48f573bda50848c` admitted
+all three retained images. Using the same verified bytes, cumulative G
+matched both O images in every declared region, **0 mismatches across
+20,832 pixels including alpha**. Coordinates below are top-left with
+inclusive endpoints.
+
+| Region | x | y | O/O mismatches | O/G mismatches against either O |
+| --- | --- | --- | ---: | ---: |
+| Tutorial | 528–695 | 1064–1094 | 0 / 5,208 | 0 / 5,208 |
+| Credits | 696–863 | 1064–1094 | 0 / 5,208 | 0 / 5,208 |
+| Options | 864–1031 | 1064–1094 | 0 / 5,208 | 0 / 5,208 |
+| Exit | 1032–1199 | 1064–1094 | 0 / 5,208 | 0 / 5,208 |
+
+A separate offline check of the previously documented Credits/Options
+top strip (x 696–1031, y 1052–1062) matched for all three pairs, at
+0 / 3,696 pixels. The G frame retained all 25 installed slots. Its admitted
+library digest and installation list match the earlier authenticated
+`_GfxPresent` and `_GfxDraw` traces. Those traces demonstrate invocation of
+the two entries in separate executions.
+
+Full-frame O/O differed at 1,067,623 / 1,930,176 pixels. The two full-frame
+O/G counts were 1,353,696 and 1,319,516. The exact conclusion applies to
+the scoped main-menu regions. Full-frame rendering, other engine effects and
+independent qualification require their own evidence. Together with the
+earlier individual-site capture, cumulative dispatch traces and native
+refusal controls, this completes the scoped authentic tooling diagnostic.

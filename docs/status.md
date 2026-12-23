@@ -40,11 +40,18 @@
     W8/W9 null-RSI `0x146eaaa` inv 6), `_GfxClear` (inv 2 + `0x146e986`),
     `_GfxSetRasterizerState` (inv 2 O/G, 4↔2 + CCW `0x146ea48`), `_GfxClearTexture`,
     `_GfxUpdateTexture`, `_GfxCreateRenderTargetTexture` (1 + `fmt=9` 37), `_GfxSetRenderTarget`.
+- **Cumulative G main-menu observation:** `dsh-gl-nligsrcy` retained a
+  verified frame and all 25 installed slots. Two authentic O runs established
+  repeatability in the Tutorial, Credits, Options and Exit label bands.
+  Cumulative G matched both at **0 / 20,832 RGBA8 pixels**. The earlier
+  `dsh-trace-rk5vqfie` and `dsh-trace-odf_n7e6` observations authenticated
+  present and draw dispatch on the same G artifact. Full-frame O/O differed.
+  [Presentation dossier](knowledge/gfx/init/_GfxPresent.md#reproducible-main-menu-button-regions-under-cumulative-g-2026-12-23)
 - **Open priorities (T1 callsite-gated `eu4_trace` `caller_rva`):**
-  1. Reacquire clean M traces on the rebuilt blend-fix artifact, exercise cumulative G
-     (`mode: "gl-live", site: "all"`) with reviewed `eu4_compare` on retained O/G frames,
-     and isolate M-only consumer sampling (`p150`/target-backed `CTextSprite`) causing
-     the Credits/Options shift and row duplication.
+  1. Reacquire clean M traces on the rebuilt blend-fix artifact and use the
+     reproducible menu regions to isolate consumer sampling
+     (`p150`/target-backed `CTextSprite`) in the Credits/Options shift and row
+     duplication.
   2. Advance `caps[7..10]` parity (`_GfxInit.md`): `CPdxMapBorderLayer::DoInit` (`caps[8]`),
      MSAA `samples=4` + resolve/blit (`caps[10]`), `_GfxDrawIndexedInstanced` (`caps[7]`/`caps[9]`).
 - **Harness tooling (V1/T1/T3 + continuation + H1–H3 + W6-H1/H2 + W8-H1 + Cumulative G):**
