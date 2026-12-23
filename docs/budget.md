@@ -11,15 +11,50 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
 **Harness limits.** The operator approved a permanent harness ceiling of
-**59,780 LOC** for cumulative reconstructed OpenGL validation, an increase of
-550 LOC from 59,230 and 5,390 LOC from B0. The allowance history below records
-earlier increases. Only measured harness savings free capacity for other work.
+**62,530 LOC** for complete authentic OpenGL capture and shared replay
+(PR #376, `c245449a`: initial +1,750 to 61,530 LOC plus +1,000 adjustment for
+empirically discovered authentic EU4 formats, surface geometry witness, and
+`FBO 0` default-drawable replay; +2,750 from 59,780 and +8,140 from B0). The
+allowance history below records earlier increases. Only measured harness
+savings free capacity for other work.
 Preserve historical records. Report any breach and resolve it before further
 growth. Promotion and merge require compliance with the approved ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Complete authentic OpenGL capture and shared replay (PR #376, `c245449a`, 2026-12-23)
+
+Operator-approved expansion of PR #376 (`docs/cumulative-g-menu-acceptance`,
+`c245449a`, permanent harness ceiling raised **59,780 → 61,530 → 62,530 LOC**,
+temporary overlap **0**). Extends the shared OpenGL/Metal canonical workload
+contract, conservative aspect-level definedness and effective-clear semantics,
+`EU4_OP_TRANSFER` (`glCopyTexSubImage2D` / `glBlitFramebufferEXT`), depth/stencil
+and 4× MSAA OpenGL replay, invisible `NSOpenGLView` `FBO 0` default-drawable
+replay in `renderer/adapter_gl.mm` (pure headless CGL preserved for all
+offscreen workloads), independent Cocoa surface geometry witness and
+`launch-receipt.json` cross-verification, Metal compatible single-sample
+target transfer reuse and explicit `EU4_UNSUPPORTED` refusals, and all 11
+required regression controls. All PR #376 deltas are accounted conservatively
+under the harness account `H_t`.
+
+| Role / Responsibility | Added from `795ac2fe` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Workload contract & shared semantics (`draw_semantics.h`, `workload.{h,mm}`, `workload_view.py`) | +627 | −30 | +597 |
+| Harness — Shared replay backends (`renderer/gl/backend.c`, `renderer/metal/backend.mm`) | +550 | −150 | +400 |
+| Harness — Acquisition, adapters & verification (`renderer/adapter_gl.mm`, `tools/capture/*`, `tools/capture.py`) | +1,518 | −367 | +1,151 |
+| Harness — Build & qualification alignment (`CMakeLists.txt`, `validation/host.mm`, `validation/qualify.py`) | +6 | −5 | +1 |
+| Harness — Regression controls & native fixtures (`tests/direct_workload.mm`, `tests/test_{workload,rendering,capture}.py`) | +458 | −19 | +439 |
+| **Total Harness (ΔH)** | **+3,159** | **−571** | **+2,588** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **62,348 LOC** (`H_t`; **+2,588 net harness LOC**, **182 below** the
+approved **62,530 LOC** ceiling; 56 LOC under the revised +2,644 projection;
+cumulative **+7,958** from B0 `54,390`, temporary overlap **0**), migration
+**13,001 LOC** (`M_t`, informational), total **75,349 LOC** (`C_t`).
+Documentation updates (`docs/budget.md`, `docs/status.md`, `_GfxPresent.md`)
+are outside the census.
 
 ### Window 9 integration (`blend[2]==0` alpha normalization and GPU host control, 2026-12-23)
 

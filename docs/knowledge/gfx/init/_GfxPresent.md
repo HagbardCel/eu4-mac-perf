@@ -621,3 +621,78 @@ Tooling acceptance boundary at `1248a789`:
   EU4 because the tested anchor-301 and anchor-901 runs did not encounter a
   `eu4_gl_live_refuse_domain` boundary; record and verify authentic EU4 refusal
   settlement separately if and when a live EU4 run triggers one.
+
+
+### Complete authentic 2-frame OpenGL capture and replay (`c245449a`, 2026-12-23)
+
+PR #376 extended the shared OpenGL/Metal canonical workload infrastructure
+(`renderer/workload.{h,mm}`, `renderer/draw_semantics.h`,
+`tools/workload_view.py`, `renderer/gl/backend.c`, `renderer/metal/backend.mm`,
+`renderer/adapter_gl.mm`, `tools/capture/*`, `tools/capture.py`) to capture,
+verify and replay complete authentic EU4 main-menu frames without launching EU4
+again.
+
+#### Empirical authentic main-menu rendering profile
+
+Observed across two consecutive anchor-901 frames (`frames: 2,
+skip_presentations: 900`, 655 canonical operations = 18 clears, 633 draws, 2
+`glCopyTexSubImage2D` resolves, 2 `EU4_OP_FRAME` boundaries):
+
+- **7 targets** (no shared depth renderbuffers): 4× MSAA `RGBA8` + `D32` + `S8`
+  default drawable (`1728×1117`, `drawable: true`), `RGB8` + `D32` (`1728×1117`),
+  `R32F` + `D32` (`2048×2048`), `RGBA8` + `D32` (`1728×1117`), `RGBA8`
+  (`1728×1117`), and two `RGBA8` bloom targets (`864×558`). All 18 clears carry
+  full-target scissor boxes with masks `0x4000`, `0x4100` and `0x4500`; no
+  target invents synthetic initial contents.
+- **67 textures, 17 programs, 1,614 resources:** `DXT1/3/5`, `RGBA8`, `RGB8`,
+  `LUMINANCE8` (`EU4_LAYOUT_L8`, 1-byte `GL_LUMINANCE` readback/upload to avoid
+  GL 2.1 `R+G+B` channel summation), multi-level mipmap chains, an 11-level
+  `DXT1` cube map, and one standalone `1728×1117 RGBA8` texture resolved from
+  the 4× MSAA drawable each frame via `EU4_OP_TRANSFER` (`glCopyTexSubImage2D`)
+  and sampled by bloom and post-process composite passes.
+- **Independent drawable geometry witness:** `kCGLCPSurfaceBackingSize` reports
+  `0×0` on EU4's default drawable; `tools/capture/gl_interpose.mm` records an
+  independent Cocoa content-view backing witness (`surface`) cross-checked by
+  `tools/capture.py` against `launch-receipt.json` `window_probes`, while still
+  refusing the `GL_VIEWPORT`-based `view_region` fallback for replay admission.
+- **Apple Silicon `FBO 0` vs offscreen-FBO fidelity finding:** replaying the
+  4× MSAA drawable target into an offscreen 4× MSAA FBO diverged on
+  `741,239 / 1,930,176` pixels (`38.40%`), including a 1-row `GL_NEAREST`
+  tie-breaking flip on Credits/Options (`v * 63 = k.0`) and 3D `dFdy`/sample
+  shifts across water, rivers and terrain, because macOS Metal-backed OpenGL
+  renders `FBO 0` top-down whereas offscreen FBOs render bottom-up. Opening an
+  invisible, non-activating `NSOpenGLView` default framebuffer (`FBO 0`,
+  `GL_BACK`, with `kCGLCESurfaceBackingSize`) in `renderer/adapter_gl.mm`
+  strictly when a workload declares `drawable: true` (keeping pure headless CGL
+  for all offscreen workloads) eliminated every mismatch on both `x86_64` and
+  `arm64`.
+
+#### Acceptance Gates A–F on clean final build `c245449a`
+
+All live captures used isolated `tools/live_session.py` / `tools/capture.py`
+execution on `EU4 Test` (`1920×1200`, HiDPI off, `1728×1117` windowed, 27 px
+margin, focus guard enabled), settled at process exit with display settings
+restored, and verified `ok: true, status: "complete", worktree_dirty: false,
+build_current: true`. Replay used `tools.replay` (`eu4-gl-host`, trusted
+`gl_observer.mm` active) and exact `tools.compare.compare_observations`.
+
+| Gate | Retained acquisition | Workload SHA-256 | Observations compared | `x86_64` GL mismatches | `arm64` GL mismatches |
+| --- | --- | --- | --- | ---: | ---: |
+| **A (Baseline)** | `dsh-capture-rp_erqh0/acquisition` (3 ops, offscreen) | `f9a6713accbe8f72601bb8e80e63f7a3db65ea05d20d22e47c24990891e95e21` | op 2 target 1 (`864×558`, `58c1070d7bc8...`) | **0 / 482,112** | **0 / 482,112** |
+| **B, C, E (Auth O, 2 frames)** | `dsh-capture-ea2z3s2q/acquisition` (655 ops) | `6e23d9d8027e6c0c0f55bdcaee702a85bc991b406ee2c266cd3863ce93ef63c3` | op 325 (`773d60f63239...`), op 653 (`fc8f55605ee1...`) | **0 / 1,930,176** (F0), **0 / 1,930,176** (F1) | **0 / 1,930,176** (F0), **0 / 1,930,176** (F1) |
+| **D, E (Cumul. G `all`, 2 frames)** | `dsh-gl-4v3uaoj9/gl-live` (655 ops, 25/25 slots) | `1e6dec03d46958ff48a95683f2ef062cac2b4e07c7163b5e8fb6b528b6518ec8` | op 325 (`160a817d8e08...`), op 653 (`10dd1dcdee9c...`) | **0 / 1,930,176** (F0), **0 / 1,930,176** (F1) | **0 / 1,930,176** (F0), **0 / 1,930,176** (F1) |
+
+- **Gate F (Metal):** existing exact Metal replay cases and `eu4-live-host` GPU
+  controls pass on both architectures; compatible single-sample `target → target`
+  partial transfers execute exact on Metal; both new 655-op O and cumulative G
+  shared workloads load and validate cleanly on `eu4-metal-host` (`arm64` and
+  `x86_64`) and return precise `EU4_UNSUPPORTED` (`exit_code: 3`,
+  `"no Metal program matches this shader identity pair"`).
+- **Scientific scope & qualification status:** Gate C compares replayed O
+  against that same O execution's captured framebuffers; Gate D compares
+  replayed cumulative G against that same G execution's captured framebuffers.
+  This establishes faithful offline capture and bit-exact OpenGL replay of both
+  executions across two consecutive frames, not full-frame O/G engine
+  equivalence between independent launches. These retained captures remain
+  development evidence until independently qualified on a reviewed validator
+  revision.

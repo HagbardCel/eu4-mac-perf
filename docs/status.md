@@ -49,6 +49,19 @@
   `dsh-trace-odf_n7e6` observations authenticated present and draw dispatch on
   the same G artifact. Full-frame O/O differed.
   [Presentation dossier](knowledge/gfx/init/_GfxPresent.md#reproducible-main-menu-button-regions-under-cumulative-g-2026-12-23)
+- **Complete authentic OpenGL main-menu capture & replay (PR #376 candidate `c245449a`):**
+  Shared OpenGL/Metal workload infrastructure captures, verifies and replays
+  complete 2-frame authentic EU4 main-menu workloads (7 targets incl. 4× MSAA
+  `RGBA8+D32+S8` drawable, `RGB8+D32`, `R32F+D32`, 67 textures incl.
+  `DXT1/3/5`, `LUMINANCE8`, 11-level `DXT1` cube map, 17 programs,
+  `glCopyTexSubImage2D` MSAA resolve, 655 ops across 2 consecutive frames) at
+  **0 / 1,930,176 differing RGBA8 pixels per frame** on both `x86_64` and
+  `arm64` via `eu4-gl-host` (`FBO 0` default drawable): authentic O
+  (`dsh-capture-ea2z3s2q/acquisition`) and cumulative G `site="all"`
+  (`dsh-gl-4v3uaoj9/gl-live`, all 25 slots), plus baseline Gate A
+  (`dsh-capture-rp_erqh0/acquisition`, 0 / 482,112). Development evidence, not
+  independent qualification.
+  [Replay acceptance section](knowledge/gfx/init/_GfxPresent.md#complete-authentic-2-frame-opengl-capture-and-replay-c245449a-2026-12-23)
 - **Open priorities (T1 callsite-gated `eu4_trace` `caller_rva`):**
   1. Extend cumulative O/G validation beyond the initial ~1.08% label bands to
      broader reproducible menu regions (starting offline on the three retained
