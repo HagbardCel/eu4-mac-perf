@@ -391,7 +391,13 @@ association (no separate `tools.capture prepare` step required):
 ```
 
 The standalone `tools.capture prepare --metal --out <dir>` + `{"request": "<dir>"}`
-flow remains supported for offline scripts and GL/gl-live captures.
+flow remains supported for offline scripts and GL/gl-live captures. Direct
+G takes `{"mode":"gl-live","site":"all","selection":{"frames":1}}`.
+`site` also accepts an individual registration. The separately admitted
+candidate and trusted GL observer share the same process. Use retained
+`dsh-capture-*/acquisition/frame-N-pre.bgra` and
+`dsh-gl-*/gl-live/frame-N-pre.bgra` evidence paths as both sides of
+`eu4_compare` for reviewed framebuffer comparison.
 The pinned executable and fixed observer/display libraries come from the
 current `live.capture.files` binding; `mode: "metal-live"` resolves the authorized
 `.build/x86_64/libeu4-metal-live.dylib` candidate output. A settled expected
@@ -937,9 +943,11 @@ environment (`EU4_GL_LIVE_EXECUTABLE_SHA256` and, when selected,
 `EU4_GL_LIVE_SITE`), verified as loaded, and both identities are retained in
 the effective request, observer checks and launch receipt. A reconstructed-GL
 acquisition is candidate evidence even when the executable matches the
-original and is excluded from original-only staging. Loading both images does
-not establish reconstructed rendering; active-context correspondence and
-effect-specific dispatch remain separate claims. The fixed Metal capture mode
+original and is excluded from original-only staging. The observer retains the installation record from the committed slots.
+Use authenticated function traces for actual dispatch and corresponding
+observations for active-context rendering and state comparisons. A dedicated
+G refusal is scientific when the launch or trace verifies the refusal,
+natural exit, isolation and settlement. The fixed Metal capture mode
 remains available without a candidate binding.
 
 Capture verification evaluates the available records for all settled outcomes,

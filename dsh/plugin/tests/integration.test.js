@@ -98,7 +98,7 @@ function toolHarness(t, options = {}) {
     trackLive: options.trackLive ?? (() => {}) }
   mountTools(ctx, { python: PYTHON,
     roots: { candidate: workspace, integration: INFRA, validator: VALIDATOR },
-    validatorCommit: COMMIT, evidenceRoot: evidence,
+    validatorCommit: COMMIT, integrationCommit: options.integrationCommit, evidenceRoot: evidence,
     ...(options.researchCorpus ? { researchCorpus: options.researchCorpus } : {}),
     ...(options.emulateAvailable !== undefined ? { emulateAvailable: options.emulateAvailable } : {}),
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: root, TMPDIR: root }, session,
@@ -307,6 +307,24 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
   assert.deepEqual(captureRouting.spawned[2].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
     'acquire-gl', JSON.stringify({ ...capture, candidateGl }),
     '--selection', JSON.stringify({ frames: 1, skip_presentations: 300 })])
+})
+
+test('retained framebuffer comparisons use the bound integration worker', async t => {
+  const h = toolHarness(t, { integrationCommit: COMMIT, stdout: JSON.stringify({
+    exact: false, pixels: 1, mismatched_pixels: 1, comparator_revision: COMMIT,
+  }) })
+  const inputs = ['dsh-capture-original/acquisition/frame-0-pre.bgra', 'dsh-gl-candidate/gl-live/frame-0-pre.bgra']
+  for (const input of inputs) {
+    const file = path.join(h.evidence, 'research', input)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, 'image')
+  }
+  const [reference, actual] = inputs.map(value => 'evidence:' + value)
+  assert.equal((await h.execute('eu4_compare', { reference, actual })).mismatched_pixels, 1)
+  assert.equal(h.spawned[0].cwd, INFRA)
+  assert.ok(h.spawned[0].argv.includes('--reviewed-frames'))
+  assert.equal(h.confined.length, 0)
+  await assert.rejects(h.execute('eu4_compare', { reference: 'in', actual }), /retained reference/)
 })
 
 test('infrastructure failures block independently of scientific and request results', async t => {
@@ -948,8 +966,8 @@ test('scientific tooling routes reviewed comparisons and refuses normal Metal be
     candidate: 'evidence:dsh-trace-candidat', out: '.build/differential' }
   await assert.rejects(invoke('eu4_live_compare', { ...comparison, out: undefined, reviewed: true, control: true }),
     /candidate comparator/)
-  // Direct original GL capture is allowed before O/G advance without running --progress.
-  assert.equal((await invoke('eu4_capture', { mode: 'gl', selection: { frames: 1 } })).ok, true)
+  for (const choice of [{ mode: 'gl' }, { mode: 'gl-live', site: 'all' }])
+    assert.equal((await invoke('eu4_capture', { ...choice, selection: { frames: 1 } })).ok, true)
   assert.equal(h.spawned.at(-1).argv.includes('acquire-gl'), true)
   h.spawned.length = 0
   outOfScope = true

@@ -143,8 +143,7 @@ endforeach()
 add_library(eu4-trace-display SHARED validation/trace_display.cpp)
 set_target_properties(eu4-trace-display PROPERTIES OSX_ARCHITECTURES x86_64)
 
-# Minimal live reconstructed-OpenGL seam. One reconstructed engine entry, the
-# shared patcher and the shared state reconstruction; no renderer is linked.
+# Live reconstructed OpenGL entries, the shared patcher and state helpers.
 add_library(eu4-gl-live SHARED
   renderer/live/eu4_gl_live.cpp
   renderer/live/live_patch.cpp

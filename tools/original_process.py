@@ -672,7 +672,8 @@ def _run_monitored(prepared: dict, request: dict, directory: Path, *,
         try:
             _settle(directory, game, receipt, stopped, failure,
                     deadline, protocol, finalize=finalize,
-                    wait_for_native_exit=native_exit and done and failure is None)
+                    wait_for_native_exit=(native_exit or receipt.get("gl_refusal") is True)
+                    and done and failure is None)
         finally:
             if previous is not None:
                 signal.signal(signal.SIGTERM, previous)
@@ -717,6 +718,15 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         else:
             matched = identity.get("library_sha256") == prepared["library"]["sha256"]
         if native.get("pid") == receipt["pid"] and matched:
+            if "gl_refusal" in native:
+                from tools.candidate import gl_refusal
+                try:
+                    if prepared.get("mode") != "gl-live":
+                        return False
+                    gl_refusal(native, prepared.get("site"))
+                except ValueError:
+                    return False
+                receipt["gl_refusal"] = True
             receipt["observed"] = True
             return True
         return False
@@ -734,7 +744,7 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
                 digest = None
             if digest is not None:
                 receipt["observation_sha256"] = digest
-        _, outcome_problems = launch_process_outcome(receipt)
+        _, outcome_problems = launch_process_outcome(receipt, gl_refused=receipt.get("gl_refusal") is True)
         receipt["ok"] = bool(
             receipt.get("observed") is True and digest is not None
             and not outcome_problems and receipt.get("failure") is None)
@@ -879,7 +889,7 @@ def metal_report_observation(report: dict | None) -> tuple[dict, list[str]]:
     return summary, issues
 
 
-def launch_process_outcome(launch: dict) -> tuple[str, list[str]]:
+def launch_process_outcome(launch: dict, *, gl_refused: bool = False) -> tuple[str, list[str]]:
     """Classify one bounded launch's process outcome separately from cleanup."""
     cleanup = launch.get("cleanup")
     if not isinstance(cleanup, dict):
@@ -890,6 +900,10 @@ def launch_process_outcome(launch: dict) -> tuple[str, list[str]]:
         return "failed", ["process termination or reaping was not verified"]
     by_owner = cleanup.get("terminated_by_owner") is True
     rc, sig = cleanup.get("exit_code"), cleanup.get("signal")
+    if gl_refused:
+        if launch.get("mode") == "gl-live" and cleanup.get("terminated_by_owner") is False and rc == 4 and sig is None:
+            return "reconstruction_refused", []
+        return "failed", ["G refusal did not establish natural exit 4"]
     if sig is not None and (not by_owner or sig != signal.SIGTERM):
         return "crash", [f"subprocess crashed with signal {sig}"]
     if by_owner and type(rc) is int and ((rc, sig) in ((0, None),

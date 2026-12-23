@@ -10,11 +10,43 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of **59,230 LOC** for Window 6 tooling fix W6-H1 (`eu4_progress defer` action), an increase of 50 LOC from 59,180 and 4,840 LOC from B0. The earlier increases covered Workstream 2A/2B/2C (58,016 → 58,230), the LLDB stop-handling fix (58,230 → 58,270), Package A+B trace reliability (58,270 → 58,460), Window 4 tooling V1/T1/T3 (58,460 → 58,600), [scientific continuation](assessment/implementation/08-scientific-continuation.md#bounded-allowance-and-protected-changes) (58,600 → 59,052), and Window 5 tooling fixes H1–H3 (59,052 → 59,180). Only measured harness savings free capacity for other work. Preserve historical records. Report any breach and resolve it before further growth. Do not promote or merge above the approved harness ceiling.
+**Harness limits.** The operator approved a permanent harness ceiling of
+**59,780 LOC** for cumulative reconstructed OpenGL validation, an increase of
+550 LOC from 59,230 and 5,390 LOC from B0. The allowance history below records
+earlier increases. Only measured harness savings free capacity for other work.
+Preserve historical records. Report any breach and resolve it before further
+growth. Promotion and merge require compliance with the approved ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Cumulative reconstructed OpenGL validation
+
+The operator approved the protected changes to capture admission, observation
+provenance, reviewed framebuffer comparison and scientific refusal settlement
+before implementation. Reuse the existing patch transaction, capture worker,
+LLDB observer, evidence admission and canonical comparator. The growth covers
+transaction evidence, direct G capture, independent framebuffer admission and
+the boundary between reconstruction refusals and operational failures. The
+regression controls cover those distinctions in both native observation paths
+and in reviewed comparison routing.
+
+| Responsibility | Added from `9406c0f3` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Enabling and shared tooling | 420 | 85 | +335 |
+| Harness — Regression controls and native fixtures | 209 | 8 | +201 |
+| **Harness total** | **629** | **93** | **+536** |
+| Migration — Live G installer and refusals | 67 | 46 | +21 |
+| **Combined** | **696** | **139** | **+557** |
+
+Harness **59,760 LOC**, 20 below the approved ceiling. Cumulative harness
+growth from B0 is **+5,370 LOC**. Migration **12,807 LOC**, informational.
+Combined census **72,567 LOC**. Temporary overlap **0**. Actual harness growth
+exceeded the +500 estimate by 36 LOC, mainly in explicit refusal and trusted
+comparison verification. The existing native fixture was extended under the
+harness account. Authentic O/G acceptance requires a separately authorized
+diagnostic window.
 
 ### Window 8 tooling fix W8-H1 (`_probe_loop` deadline tail guard, 2026-12-23)
 

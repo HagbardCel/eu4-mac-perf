@@ -495,6 +495,10 @@ def _public_summary(report: dict, root: Path, mode: str,
                 set(admitted["memory"].get("entry") or {}) |
                 set(admitted["memory"].get("exit") or {}))
         result["observation"] = summary
+    if report["operational"]["ok"] and raw.get("gl_installation"):
+        result["gl_installation"] = raw["gl_installation"]
+        if raw.get("gl_refusal"):
+            result["scientific"]["refusing_site"] = raw["gl_refusal"]
     raw_invocations = raw.get("invocations") if isinstance(raw.get("invocations"), list) else None
     if raw_invocations and (len(raw_invocations) > 1
                             or (report.get("request") or request or {}).get("count", 1) > 1):
@@ -822,6 +826,14 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
                     integrity.append(f"the candidate admission record is inadmissible: {error}")
             elif (directory / "artifact-admission.json").exists():
                 integrity.append("an original acquisition carries a candidate admission record")
+            if mode == "gl-live" and isinstance(observation, dict) and (
+                    request.get("site") == "all" or "gl_installation" in observation):
+                try:
+                    installed = artifacts.gl_installation(observation.get("gl_installation"), request.get("site"))
+                    if "gl_refusal" not in observation and int(request["rva"], 16) not in installed.values():
+                        integrity.append("the traced entry is absent from the G installation")
+                except (KeyError, ValueError, TypeError) as error:
+                    integrity.append(str(error))
             metal = request.get("metal")
             if (mode == "metal-live" and isinstance(metal, dict) and
                     isinstance(metal.get("config_path"), str) and
@@ -869,6 +881,8 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
                 scientific.append(message)
             if lldb_launch_state(lifecycle) != "terminated":
                 integrity.append("the acquisition did not establish clean process settlement")
+            if debuggee_exit == 4 and not isinstance(observation, dict):
+                integrity.append("exit 4 has no G refusal observation")
         if isinstance(restoration, dict):
             if not live_session.restoration_ok(restoration):
                 integrity.append("the acquisition did not establish display restoration")
@@ -886,9 +900,38 @@ def acquisition_report(directory: Path | str, *, selected: int | None = None) ->
         admitted = None
         if isinstance(observation, dict) and isinstance(request, dict):
             try:
-                admitted = _admit(observation, request, directory,
-                                  selected=selected, verified_artifact=True,
-                                  operational=integrity)
+                if "gl_refusal" in observation or isinstance(lifecycle, dict) and (
+                        lifecycle.get("debuggee_exit_status") == 4 or
+                        mode == "gl-live" and lifecycle.get("debuggee_exit_status") == 3):
+                    try:
+                        if (mode != "gl-live" or observation.get("status") != "unsupported" or
+                                observation.get("schema") != "native-function-observation/v3" or
+                                observation.get("launch", {}).get("executable") != request["executable"] or
+                                admission is None or integrity or not settled or execution_outcome != "failed" or
+                                lifecycle.get("failure") or lifecycle.get("lldb_return_code") != 0 or
+                                lifecycle.get("timed_out") or lifecycle.get("interrupted") or
+                                lifecycle.get("debuggee_exit_status") != 4 or
+                                lifecycle.get("debuggee_state") != "exited" or
+                                observation.get("killed") is not True):
+                            raise TraceError("the trace did not establish an admitted natural G refusal")
+                        _admit_provenance(observation, request, directory, True)
+                        rva = artifacts.gl_refusal(observation, request.get("site"))
+                        module = observation["refusal_module"]
+                        if (module["path"] != request["library"]["path"] or
+                                module["uuid"] != request["replacement"]["uuid"]):
+                            raise TraceError("the refusal is outside the admitted G module")
+                        dispatch = observation["refusal_dispatch"]
+                        _admit_dispatch(dispatch, observation["image_base"], rva, dispatch["target"])
+                        _admit_display(observation, request, pid, allow_pre_window=False)
+                        execution_outcome = "reconstruction_refused"
+                    except (TraceError, original_process.LaunchError, ValueError, KeyError, TypeError,
+                            OSError, AttributeError) as error:
+                        integrity.append(str(error))
+                    scientific.append(str(observation.get("reason") or "G refusal unverified"))
+                else:
+                    admitted = _admit(observation, request, directory,
+                                      selected=selected, verified_artifact=True,
+                                      operational=integrity)
             except TracePrerequisiteError as error:
                 integrity.append(str(error))
                 identity_prerequisite = True
@@ -1097,6 +1140,21 @@ def _exact_replacement_identity(observed: object, expected: object) -> bool:
     return left is not None and right is not None and left == right
 
 
+def _admit_dispatch(dispatch: dict, image_base: int, rva: int, frame_pc: int) -> None:
+    if type(frame_pc) is not int or frame_pc <= 0 or type(image_base) is not int or image_base <= 0:
+        raise TraceError("replacement dispatch lacks a native entry or image base")
+    read = _retained_reader(dispatch)
+    if read is None:
+        raise TraceError("the installed entry bytes were not retained")
+    resolved = resolve_dispatch(read, image_base, rva, frame_pc)
+    if (resolved["target"] != frame_pc
+            or resolved["hops"] != dispatch.get("hops")
+            or resolved["entry_bytes"] != dispatch.get("entry_bytes")
+            or resolved["relay_bytes"] != dispatch.get("relay_bytes")):
+        raise TraceError(
+            "the retained entry bytes do not resolve to the observed replacement")
+
+
 def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
     """Admission checks for one retained invocation of one acquisition."""
     if not isinstance(record, dict):
@@ -1140,17 +1198,7 @@ def _admit_invocation(record: dict, request: dict, image_base: int) -> dict:
         if (not isinstance(load, int) or not isinstance(offset, int)
                 or frame_pc - load != offset):
             raise TraceError("the observed frame is not the resolved replacement entry")
-        dispatch = record.get("dispatch") or {}
-        read = _retained_reader(dispatch)
-        if read is None:
-            raise TraceError("the installed entry bytes were not retained")
-        resolved = resolve_dispatch(read, image_base, int(request["rva"], 16), frame_pc)
-        if (resolved["target"] != frame_pc
-                or resolved["hops"] != dispatch.get("hops")
-                or resolved["entry_bytes"] != dispatch.get("entry_bytes")
-                or resolved["relay_bytes"] != dispatch.get("relay_bytes")):
-            raise TraceError(
-                "the retained entry bytes do not resolve to the observed replacement")
+        _admit_dispatch(record.get("dispatch") or {}, image_base, int(request["rva"], 16), frame_pc)
     registers = record.get("registers") or {}
     if (not isinstance(registers.get("entry"), dict)
             or not isinstance(registers.get("exit"), dict)):
@@ -1249,7 +1297,7 @@ def _admit_provenance(observation: dict, request: dict, root: Path,
         raise TraceError("the retained artifact is not the observed module")
 
 
-def _admit_display(record: dict, request: dict, pid: int) -> None:
+def _admit_display(record: dict, request: dict, pid: int, *, allow_pre_window: bool = True) -> None:
     """Display isolation and placement observations for one admitted record."""
     display = request.get("display")
     if not isinstance(display, dict):
@@ -1274,7 +1322,7 @@ def _admit_display(record: dict, request: dict, pid: int) -> None:
         raise TraceError("the trace did not retain the required window probe")
     try:
         state = original_process.verify_window_observation(
-            record.get("window_observation"), pid, display, allow_pre_window=True)
+            record.get("window_observation"), pid, display, allow_pre_window=allow_pre_window)
         exit_sample = record.get("window_observation_exit")
         if state == "pre_window":
             if exit_sample is None:

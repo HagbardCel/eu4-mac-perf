@@ -20,6 +20,7 @@ if os.environ.get("EU4_REPO_ROOT") not in (None, *sys.path):
     sys.path.insert(0, os.environ["EU4_REPO_ROOT"])
 from tools.trace import resolve_dispatch
 from tools import original_process
+from tools.candidate import gl_refusal
 
 
 def _register_value(frame, name):
@@ -130,8 +131,12 @@ def _is_fatal_error(err):
         or err.startswith("process crashed"))
 
 
+class ReconstructionRefused(Exception):
+    pass
+
+
 def _wait_for_stop(listener, process, breakpoint, deadline, *,
-                   thread_id=None, expected_rsp=None, min_hits=1):
+                   thread_id=None, expected_rsp=None, min_hits=1, refusal=None):
     bp_id = breakpoint.GetID()
     event = lldb.SBEvent()
     while time.monotonic() < deadline:
@@ -147,6 +152,13 @@ def _wait_for_stop(listener, process, breakpoint, deadline, *,
             return None, f"process {lldb.SBDebugger.StateAsCString(state).lower()} before return"
         if state != lldb.eStateStopped or lldb.SBProcess.GetRestartedFromEvent(event):
             continue
+        if refusal:
+            refused, observe = refusal
+            for thread in process:
+                if (thread.GetStopReason() == lldb.eStopReasonBreakpoint and
+                        thread.GetStopReasonDataAtIndex(0) == refused.GetID()):
+                    observe(thread)
+                    raise ReconstructionRefused
         if breakpoint.GetHitCount() >= min_hits:
             for index in range(process.GetNumThreads()):
                 cand = process.GetThreadAtIndex(index)
@@ -167,10 +179,12 @@ def _wait_for_stop(listener, process, breakpoint, deadline, *,
 
 
 def _wait_for_return(debugger, listener, process, target, thread, entry_bp,
-                     return_address, entry_rsp, deadline):
+                     return_address, entry_rsp, deadline, refusal=None):
     """Wait for the exact entry invocation to return without Rosetta StepOut skips."""
     if (not isinstance(return_address, int) or return_address <= 0
             or not isinstance(entry_rsp, int)):
+        if refusal:
+            return thread, "exact return address or stack pointer is unavailable"
         debugger.SetAsync(False)
         try:
             step_error = thread.StepOut()
@@ -192,7 +206,7 @@ def _wait_for_return(debugger, listener, process, target, thread, entry_bp,
         process.Continue()
         matched, err = _wait_for_stop(
             listener, process, ret_bp, deadline,
-            thread_id=entry_tid, expected_rsp=entry_rsp + 8)
+            thread_id=entry_tid, expected_rsp=entry_rsp + 8, refusal=refusal)
         if matched is not None:
             return matched, None
         if err == DEADLINE_ERROR:
@@ -204,14 +218,7 @@ def _wait_for_return(debugger, listener, process, target, thread, entry_bp,
             entry_bp.SetEnabled(True)
 
 
-def _capture(debugger, listener, spec, process, target, thread, breakpoint,
-             deadline, error, candidate, image_base):
-    """Capture one breakpoint invocation as an authentic observation record."""
-    record = {}
-    process.SetSelectedThread(thread)
-    frame = thread.GetSelectedFrame()
-    record["thread_id"] = thread.GetThreadID()
-    record["thread_name"] = thread.GetName()
+def _loaded_display(target, spec):
     loaded = {}
     for role, key in (("placement", "placement_library"),
                       ("isolation", "isolation_library")):
@@ -224,7 +231,18 @@ def _capture(debugger, listener, spec, process, target, thread, breakpoint,
                 loaded_record["load_address"] = library.GetObjectFileHeaderAddress().GetLoadAddress(target)
                 loaded_record["uuid"] = library.GetUUIDString() or ""
         loaded[role] = loaded_record
-    record["loaded_libraries"] = loaded
+    return loaded
+
+
+def _capture(debugger, listener, spec, process, target, thread, breakpoint,
+             deadline, error, candidate, image_base, refusal=None):
+    """Capture one breakpoint invocation as an authentic observation record."""
+    record = {}
+    process.SetSelectedThread(thread)
+    frame = thread.GetSelectedFrame()
+    record["thread_id"] = thread.GetThreadID()
+    record["thread_name"] = thread.GetName()
+    record["loaded_libraries"] = _loaded_display(target, spec)
     if candidate:
         module_record = target.FindModule(lldb.SBFileSpec(candidate["library"]))
         symbol = (module_record.FindSymbol(candidate["symbol"])
@@ -293,7 +311,7 @@ def _capture(debugger, listener, spec, process, target, thread, breakpoint,
             return record, failure
     thread, step_error = _wait_for_return(
         debugger, listener, process, target, thread, breakpoint,
-        record.get("return_address"), entry_rsp, deadline)
+        record.get("return_address"), entry_rsp, deadline, refusal)
     process.SetSelectedThread(thread)
     frame = thread.GetSelectedFrame()
     record["registers"]["exit"] = _registers(frame, spec["registers"])
@@ -335,6 +353,32 @@ def _resolved_symbol(target, module, name):
         return None
     address = symbol.GetStartAddress().GetLoadAddress(target)
     return address if address else None
+
+
+def _observe_refusal(target, process, module, thread, spec, observation, deadline):
+    error = lldb.SBError()
+    frame = thread.GetFrameAtIndex(0)
+    caller = thread.GetFrameAtIndex(1)
+    observation["gl_refusal"] = process.ReadCStringFromMemory(_register_value(frame, "rdi"), 64, error)
+    observation["reason"] = process.ReadCStringFromMemory(_register_value(frame, "rsi"), 512, error)
+    observation["status"] = "incomplete"
+    if caller.IsValid() and caller.GetModule() == module and caller.GetSymbol().IsValid():
+        def read(address, size):
+            data = process.ReadMemory(address, size, error)
+            return data if error.Success() else None
+
+        replacement = caller.GetSymbol().GetStartAddress().GetLoadAddress(target)
+        try:
+            rva = gl_refusal(observation, spec.get("site"))
+        except ValueError:
+            return
+        observation["refusal_dispatch"] = resolve_dispatch(read, observation["image_base"], rva, replacement)
+        observation["refusal_module"] = {"path": module.GetFileSpec().fullpath, "uuid": module.GetUUIDString()}
+        sample, state, failure = _probe_window(spec["display"], process, deadline)
+        observation["window_observation"] = sample
+        observation["loaded_libraries"] = _loaded_display(target, spec)
+        if failure is None and state == "placed" and observation["refusal_dispatch"]["target"]:
+            observation["status"] = "unsupported"
 
 
 def _direct_callsite(process, image_base, caller_rva, target_rva, error):
@@ -400,7 +444,7 @@ def main(debugger):
     except OSError as error:
         observation["pid_capture_error"] = str(error)
     captured = []
-    breakpoint = None
+    breakpoint = refusal = None
     matched = 0
     caller_rva = spec.get("caller_rva")
     target_caller = int(caller_rva, 16) if isinstance(caller_rva, str) else None
@@ -433,6 +477,15 @@ def main(debugger):
         entry_rva = int(spec["rva"], 16)
         if candidate:
             module = target.FindModule(lldb.SBFileSpec(candidate["library"]))
+            if spec.get("mode") == "gl-live":
+                installed = _resolved_symbol(target, module, "eu4_gl_live_installed")
+                if installed:
+                    observation["gl_installation"] = process.ReadCStringFromMemory(installed, 8192, error)
+                address = _resolved_symbol(target, module, "eu4_gl_live_refuse_domain")
+                if address:
+                    refusal = (target.BreakpointCreateByAddress(address),
+                               lambda thread: _observe_refusal(target, process, module,
+                                                               thread, spec, observation, deadline))
             address = _resolved_symbol(target, module, candidate["symbol"])
             if not address:
                 observation["status"] = "unknown-function"
@@ -468,7 +521,7 @@ def main(debugger):
             if call_gate is not None:
                 process.Continue()
                 gthread, err = _wait_for_stop(listener, process, call_gate,
-                                              deadline, min_hits=gate_min_hits)
+                                              deadline, min_hits=gate_min_hits, refusal=refusal)
                 if gthread is None:
                     break
                 matched = call_gate.GetHitCount()
@@ -480,7 +533,7 @@ def main(debugger):
                 breakpoint.SetEnabled(True)
             process.Continue()
             thread, err = _wait_for_stop(listener, process, breakpoint, deadline,
-                                         thread_id=tid, min_hits=min_hits)
+                                         thread_id=tid, min_hits=min_hits, refusal=refusal)
             if call_gate is not None:
                 breakpoint.SetEnabled(False)
             if thread is None:
@@ -504,7 +557,7 @@ def main(debugger):
             record, failure = _capture(
                 debugger, listener, spec, process, target, thread,
                 None if call_gate is not None else breakpoint,
-                deadline, error, candidate, image_base)
+                deadline, error, candidate, image_base, refusal)
             record["invocation"] = matched if call_gate is not None else hit
             captured.append(record)
             if failure is not None:
@@ -519,6 +572,10 @@ def main(debugger):
             observation["detail"] = aborted
         elif not captured:
             observation["status"] = "no-invocation"
+    except ReconstructionRefused:
+        target.DisableAllBreakpoints()
+        process.Continue()
+        _wait_for_stop(listener, process, refusal[0], deadline)
     finally:
         if breakpoint is not None:
             try:
@@ -536,23 +593,20 @@ def main(debugger):
         except Exception:
             observation["debuggee_state"] = "unknown"
         try:
-            result = process.Kill()
+            result = process.Kill() if state != lldb.eStateExited else None
             state = process.GetState()
-            # A detached process is not necessarily terminated; only an exited
-            # or killed debuggee establishes it here. Otherwise the process
-            # owner's PID-based emergency settlement decides.
-            killed = ((result is None or result.Success()) and
-                      state in (lldb.eStateExited, lldb.eStateKilled))
+            # The debugger owns a verified exit. Other states use PID-based settlement.
+            killed = (result is None or result.Success()) and state == lldb.eStateExited
         except Exception:
             killed = False
         observation["killed"] = killed
         observation["invocations"] = captured
         observation["requested_count"] = count
         observation["captured_count"] = len(captured)
-        if 0 < len(captured) < count and observation.get("status") not in ("incomplete", "unknown-function"):
+        if 0 < len(captured) < count and observation.get("status") not in ("incomplete", "unknown-function", "unsupported"):
             observation["detail"] = (
                 f"captured {len(captured)} of {count} requested invocations before trace budget")
-        if captured and observation.get("status") not in ("incomplete", "unknown-function"):
+        if captured and observation.get("status") not in ("incomplete", "unknown-function", "unsupported"):
             observation["status"] = "captured"
         _write(spec, observation)
 

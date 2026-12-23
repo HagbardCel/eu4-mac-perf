@@ -104,6 +104,38 @@ def gl_live_environment(executable_sha256: str, site: str | None = None) -> dict
     return environment
 
 
+def gl_installation(record: object, site: str | None) -> dict[str, int]:
+    """Decode bounded committed-slot identities from the admitted G module."""
+    if not isinstance(record, str) or not record.endswith("\n") or len(record) >= 8192:
+        raise ValueError("the G installation record is missing or malformed")
+    rows = record.splitlines()
+    if not 1 <= len(rows) <= 80:
+        raise ValueError("the G installation slot count is invalid")
+    entries = {}
+    for row in rows:
+        match = re.fullmatch(r"([a-z0-9_]+) ([0-9a-f]{8}) (_Gfx[A-Za-z0-9]+)", row)
+        if not match:
+            raise ValueError("the G installation entry is malformed")
+        selector, address, _ = match.groups()
+        rva = int(address, 16)
+        if not rva or selector == "all" or selector in entries or rva in entries.values():
+            raise ValueError("the G installation entries are inconsistent")
+        entries[selector] = rva
+    if site != "all" and set(entries) != {site or "depth_state"}:
+        raise ValueError("the G installation record disagrees with the selector")
+    return entries
+
+
+def gl_refusal(record: dict, site: str | None) -> int:
+    entries = gl_installation(record.get("gl_installation"), site)
+    refusing_site = record.get("gl_refusal")
+    reason = record.get("reason")
+    if (not isinstance(refusing_site, str) or refusing_site not in entries or
+            not isinstance(reason, str) or not 1 <= len(reason) <= 511):
+        raise ValueError("the G reconstruction refusal does not identify an installed domain")
+    return entries[refusing_site]
+
+
 def dependency_closure(dependencies: list[str]) -> None:
     for path in dependencies:
         if path.startswith(("@rpath/", "@loader_path/", "@executable_path/")):

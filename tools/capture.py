@@ -419,7 +419,7 @@ def verify(directory: Path | str, *, current: bool = False) -> dict:
     return _verify(directory, current=current)[0]
 
 
-def _verify(directory: Path | str, *, current: bool = False
+def _verify(directory: Path | str, *, current: bool = False, frame: dict | None = None
             ) -> tuple[dict, dict, bytes]:
     """The one acquisition admission operation.
 
@@ -484,19 +484,43 @@ def _verify(directory: Path | str, *, current: bool = False
     projection = observation.get("projection") if observation is not None else None
     prefix = projection == "prefix" and status == "unsupported"
     process_outcome = None
+    refusal = isinstance(observation, dict) and "gl_refusal" in observation
     if observation is not None:
         try:
             _verify_observation(request, observation, retained, operational, scientific)
+            if status == "failed" and (candidate_mode or request["executable"]["sha256"] == target()["sha256"]):
+                operational.append(f"the trusted GL observer failed: {observation.get('reason', '')}")
             if sum(len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode()) + 1
                    for field in ("submissions", "lifecycle")
                    for row in observation.get(field, [])) > 16 * 2**20:
                 raise EvidenceError("the retained submission and lifecycle metadata exceeds its limit")
-            if status == "complete" or prefix:
+            if frame is not None:
+                if ("frames" not in request["selection"] or
+                        (status, projection) not in {("complete", "complete"),
+                            ("unsupported", "prefix"), ("unsupported", "unavailable")}):
+                    raise EvidenceError("the acquisition has no supported framebuffer observation")
+                expected_start = "context_activation" if request["selection"].get("startup") else "after_present"
+                if observation.get("start") != expected_start:
+                    raise EvidenceError("the framebuffer lacks its requested presentation anchor")
+                records = observation["artifacts"]
+                _verify_diagnostic(directory, observation, [
+                    row for row in records if FRAME_IMAGE.fullmatch(row["path"])
+                ], request["selection"].get("max_bytes", 256 * 2**20), frame=frame)
+                controls = {row["path"] for row in records} | {
+                    "request.json", "observation.json", "launch-receipt.json", "display-restoration.json"}
+                if len(controls) != len(records) + 4 or len(_identities(directory, controls)) != len(controls):
+                    raise EvidenceError("frame artifacts alias acquisition records")
+                if frame.get("bytes") is None:
+                    raise EvidenceError("the selected framebuffer is missing")
+                frame.update(request_sha256=retained, observation_sha256=observation_digest,
+                             projection=projection, status=status,
+                             start=observation.get("start"), start_presentation=observation.get("start_presentation"))
+            elif status == "complete" or prefix:
                 if "submissions" in observation and projection != (
                         "prefix" if prefix else "complete"):
                     raise EvidenceError("the acquisition has no canonical projection witness")
                 _verify_workload(directory, request, observation, scientific, prefix=prefix)
-            elif "frames" in request["selection"] or observation.get("artifacts"):
+            elif not refusal and ("frames" in request["selection"] or observation.get("artifacts")):
                 _verify_diagnostic(directory, observation, observation.get("artifacts", []),
                                    request["selection"].get("max_bytes", 256 * 2**20))
         except CAPTURE_RECORD_ERRORS as error:
@@ -530,7 +554,9 @@ def _verify(directory: Path | str, *, current: bool = False
                         "the acquisition has no matching verified isolation receipt: " +
                         "; ".join(receipt_problems))
                 process_outcome, outcome_problems = \
-                    original_process.launch_process_outcome(launch)
+                    original_process.launch_process_outcome(launch, gl_refused=refusal and not operational)
+                if refusal and (launch.get("gl_refusal") is not True or admission is None):
+                    operational.append("the G refusal has no matching admitted launch")
                 operational.extend(outcome_problems)
             except (KeyError, TypeError, ValueError, AttributeError) as error:
                 operational.append(
@@ -565,11 +591,15 @@ def _verify(directory: Path | str, *, current: bool = False
         settled = (not require_launch and not launch_path.exists()
                    and not restoration_seen)
     problems = operational + scientific
-    prefix_admitted = prefix and not problems
-    if observation is not None and status != "complete":
+    prefix_admitted = frame is None and prefix and not problems
+    if frame is not None and (not isinstance(executable, dict) or executable.get("sha256") != target()["sha256"] or
+                              (candidate_mode and (admission is None or not observation or
+                                                   not observation.get("gl_installation")))):
+        operational.append("the framebuffer has no authentic acquisition binding")
+    if frame is None and observation is not None and status != "complete":
         scientific.append(f"status is {status!r}: {observation.get('reason', '')}")
     summary = {
-        "ok": (not operational and not scientific and status == "complete" and
+        "ok": (frame is None and not operational and not scientific and status == "complete" and
                not current_problems),
         "status": status, "prefix_admitted": prefix_admitted,
         "mode": mode, "evidence_tier": tier,
@@ -584,6 +614,10 @@ def _verify(directory: Path | str, *, current: bool = False
         if isinstance(observation, dict) and
         isinstance(observation.get("artifacts"), list) else 0,
     }
+    if observation is not None and observation.get("gl_installation") is not None:
+        summary["gl_installation"] = observation["gl_installation"]
+    if refusal:
+        summary["scientific"]["refusing_site"] = observation["gl_refusal"]
     summary.update(references=references, source=references["source"])
     return summary, request, observation_bytes
 
@@ -904,6 +938,12 @@ def _verify_observation(request: dict, observation: dict,
         if process.get("candidate_library_sha256") != library.get("sha256") or \
                 process.get("candidate_loaded") is not True:
             integrity.append("the reconstructed GL candidate was not verified as loaded")
+        if (request.get("site") == "all" or "gl_installation" in observation or
+                observation.get("reason") == "candidate_installation_unverified"):
+            try:
+                artifacts.gl_installation(observation.get("gl_installation"), request.get("site"))
+            except ValueError as error:
+                integrity.append(str(error))
     else:
         for role, key in (("executable", "sha256"), ("library", "library_sha256")):
             entry = _mapping(request.get(role), f"request {role}", integrity)
@@ -913,6 +953,16 @@ def _verify_observation(request: dict, observation: dict,
             not isinstance(process.get("macos_build"), str) or \
             not process.get("macos_build"):
         integrity.append("the process provenance is incomplete")
+    if "gl_refusal" in observation:
+        try:
+            if (request.get("mode") != "gl-live" or observation.get("status") != "unsupported" or
+                    observation.get("projection") != "unavailable" or
+                    any(key in observation for key in ("artifacts", "submissions", "frame_count"))):
+                raise ValueError("the observation is not an exclusive G refusal")
+            artifacts.gl_refusal(observation, request.get("site"))
+        except ValueError as error:
+            integrity.append(str(error))
+        return
     selection = request.get("selection") or {}
     if "caller_rva" in selection and _integer(selection["caller_rva"]):
         if process.get("caller_rva") != f"0x{selection['caller_rva']:x}":
@@ -1205,7 +1255,34 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         problems.append("the observation has the wrong operation or target association or image identity")
 
 
-def _verify_diagnostic(directory: Path, observation: dict, records: list, limit: int) -> None:
+FRAME_IMAGE = re.compile(r"frame-[0-9]+-pre\.bgra")
+
+
+def verified_frame(path: Path, *, role: str) -> tuple[bytes, dict]:
+    """Admit one retained framebuffer independently of replay projection."""
+    research = artifacts.evidence_root().resolve() / "research"
+    parts = path.relative_to(research).parts
+    if len(parts) != 3 or not FRAME_IMAGE.fullmatch(path.name) or path.resolve() != path:
+        raise EvidenceError("expected a retained GL framebuffer path")
+    acquisition, raw, _ = parts
+    original = raw == "acquisition" and re.fullmatch(r"dsh-capture-[\w-]+", acquisition)
+    candidate = raw == "gl-live" and re.fullmatch(r"dsh-gl-[\w-]+", acquisition)
+    if not (original or (role == "actual" and candidate)):
+        raise EvidenceError("expected an admitted original or reconstructed GL framebuffer")
+    frame = {"file": path.name}
+    result, request, _ = _verify(path.parent, frame=frame)
+    operational = result["operational"]
+    if (result["mode"] != ("gl-live" if candidate else None) or
+            not (operational["ok"] and operational["settled"]) or
+            result["scientific"]["problems"] or "bytes" not in frame):
+        raise EvidenceError("frame admission failed: " + "; ".join(
+            operational["problems"] + result["scientific"]["problems"]))
+    return frame.pop("bytes"), dict(frame, acquisition=acquisition, mode=result["mode"] or "gl",
+                                    site=request.get("site"))
+
+
+def _verify_diagnostic(directory: Path, observation: dict, records: list, limit: int,
+                       *, frame: dict | None = None) -> None:
     witnessed = [event for event in observation["submissions"] if "image" in event]
     images = {event["image"]: event for event in witnessed}
     files = {record["path"]: record for record in records}
@@ -1224,13 +1301,26 @@ def _verify_diagnostic(directory: Path, observation: dict, records: list, limit:
             if view["viewport"] != [0, 0, before["width"], before["height"]] or view["scale"] != 1 or \
                     before["draw_framebuffer"] != 0 or before["draw_buffer"] != 0x405:
                 raise EvidenceError("diagnostic view region disagrees with the back-buffer read")
-        verified_file(directory, name, record["bytes"], record["sha256"])
         retained += record["bytes"]
+        if retained > limit:
+            raise EvidenceError("diagnostic evidence exceeds the retained byte limit")
+        if frame is not None:
+            _bounded("frame width", before["width"], 1, 8192)
+            _bounded("frame height", before["height"], 1, 8192)
+            _bounded("frame samples", before["samples"], 0, 256)
+            if (before["context"] != event["context"] or
+                    tuple(before[key] for key in ("draw_framebuffer", "read_framebuffer",
+                          "draw_buffer", "format", "framebuffer_status")) !=
+                    (0, 0, 0x405, 0x8058, 0x8cd5)):
+                raise EvidenceError("the framebuffer has no verified back-buffer witness")
+        payload = verified_file(directory, name, record["bytes"], record["sha256"])
+        if frame is not None and name == frame["file"]:
+            frame.update(bytes=payload, sha256=record["sha256"], index=event["frame"],
+                         sequence=event["sequence"], side=event["side"], layout="BGRA8", origin="lower_left",
+                         **{key: before[key] for key in ("width", "height", "samples")})
     controls = files.keys() | {"request.json", "observation.json"}
     if len(_identities(directory, controls)) != len(controls):
         raise EvidenceError("diagnostic evidence aliases a control artifact")
-    if retained > limit:
-        raise EvidenceError("diagnostic evidence exceeds the retained byte limit")
 
 
 def _capture_members(directory: Path, observation: dict) -> tuple[dict, dict, list]:
@@ -1633,8 +1723,8 @@ def _acquire(directory: Path, operator: dict) -> dict:
 
 def _acquire_direct(operator: dict, mode: str, *,
                     prepared_association: str | None = None,
-                    selection: object = None) -> dict:
-    """Prepare and execute one operator-bound Metal or original GL capture directly."""
+                    selection: object = None, site: str | None = None) -> dict:
+    """Prepare and execute one operator-bound capture directly."""
     try:
         exe = operator["files"]["exe"]
         fixed = operator["files"].get("library")
@@ -1651,6 +1741,9 @@ def _acquire_direct(operator: dict, mode: str, *,
                                 [f"the operator binding does not authorize {mode} execution"],
                                 outcome="not_started", settled=True, request_error=True)
     try:
+        if site is not None and (mode != "gl-live" or not isinstance(site, str)
+                                 or not artifacts.SITE_SELECTOR.fullmatch(site)):
+            raise CaptureRequestError("site requires a valid gl-live selector")
         request: dict = {"format": 1, "executable": {"path": exe[0], "sha256": exe[1]}}
         if mode == "metal-live":
             lib_path = (candidate["path"] if isinstance(candidate, dict) and candidate.get("path")
@@ -1678,10 +1771,21 @@ def _acquire_direct(operator: dict, mode: str, *,
                       for k, v in raw_sel.items() if v is not None}
             if problem := _selection_problem(parsed):
                 raise CaptureRequestError(problem)
-            request["library"] = {"path": fixed[0], "sha256": fixed[1]}
+            if mode == "gl-live":
+                gl = operator.get("candidateGl")
+                if not isinstance(gl, dict) or not gl.get("path"):
+                    raise CaptureError("the operator binding has no reconstructed-GL candidate output")
+                lib = Path(gl["path"])
+                if not lib.is_file():
+                    raise CaptureRequestError(f"GL candidate library is absent: {lib}")
+                request.update(mode=mode, library={"path": str(lib), "sha256": sha256_file(lib)})
+                if site is not None:
+                    request["site"] = site
+            else:
+                request["library"] = {"path": fixed[0], "sha256": fixed[1]}
             request["selection"] = parsed
     except (CaptureRequestError, CaptureError, EvidenceError, ValueError, TypeError) as error:
-        is_req = not (isinstance(error, CaptureError) and not isinstance(error, CaptureRequestError) and mode == "metal-live")
+        is_req = not (isinstance(error, CaptureError) and not isinstance(error, CaptureRequestError) and mode in ("gl-live", "metal-live"))
         return _capture_failure(None, mode, [str(error)], outcome="not_started",
                                 settled=True, request_error=is_req)
     except OSError as error:
@@ -1743,6 +1847,8 @@ def main(argv: list[str] | None = None) -> int:
     gl_parser = commands.add_parser("acquire-gl", help="run original GL capture directly with operator bindings")
     gl_parser.add_argument("operator", type=json.loads)
     gl_parser.add_argument("--selection", type=json.loads, default={})
+    gl_parser.add_argument("--mode", choices=("gl", "gl-live"), default="gl")
+    gl_parser.add_argument("--site")
     verify_parser = commands.add_parser("verify", help="validate a completed capture")
     verify_parser.add_argument("--out", required=True, type=Path)
     verify_parser.add_argument("--current", action="store_true",
@@ -1771,7 +1877,8 @@ def main(argv: list[str] | None = None) -> int:
                                      prepared_association=arguments.prepared_association)
             accepted = result["ok"]
         elif arguments.command == "acquire-gl":
-            result = _acquire_direct(arguments.operator, "gl", selection=arguments.selection)
+            result = _acquire_direct(arguments.operator, arguments.mode,
+                                     selection=arguments.selection, site=arguments.site)
             accepted = result["ok"]
         elif arguments.command == "stage":
             result = stage_evidence(

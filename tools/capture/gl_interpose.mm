@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <dlfcn.h>
 #include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
@@ -212,6 +213,15 @@ static bool candidate_loaded(void) {
     return false;
 }
 
+static NSString *installed_sites(void) {
+    void *module = dlopen(g_config.candidate_path, RTLD_NOLOAD | RTLD_FIRST | RTLD_LAZY);
+    if (!module) return nil;
+    const char *record = (const char *)dlsym(module, "eu4_gl_live_installed");
+    NSString *sites = record && strnlen(record, 8192) < 8192 ? text(record) : nil;
+    dlclose(module);
+    return sites.length ? sites : nil;
+}
+
 static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
     if (!g_config.enabled || (g_config.start_clear ? !clear : !draw)) return 0;
     if (g_config.selectors[@"mode"] && draw->mode != [g_config.selectors[@"mode"] unsignedIntValue]) return 0;
@@ -384,12 +394,15 @@ static void start(Transaction &tx, void *caller) {
             tx.report[@"process"][@"candidate_library_sha256"] =
                 text(g_config.library_sha256);
             tx.report[@"process"][@"candidate_loaded"] = @(loaded ? YES : NO);
+            tx.report[@"gl_installation"] = loaded ? installed_sites() : nil;
             if (strcmp(identity.executable_sha256, g_config.executable_sha256) != 0)
                 tx.failure = @"executable_identity_mismatch";
             else if (strcmp(identity.library_sha256, g_config.observer_sha256) != 0)
                 tx.failure = @"observer_identity_mismatch";
             else if (!loaded)
                 tx.failure = @"candidate_library_not_loaded";
+            else if (!tx.report[@"gl_installation"])
+                tx.failure = @"candidate_installation_unverified";
         } else if (strcmp(identity.executable_sha256, g_config.executable_sha256) != 0)
             tx.failure = @"executable_identity_mismatch";
         else if (strcmp(identity.library_sha256, g_config.library_sha256) != 0)
@@ -400,6 +413,27 @@ static void start(Transaction &tx, void *caller) {
     tx.report[@"pid"] = @(getpid());
     tx.report[@"thread"] = @(tx.thread);
     tx.report[@"request_sha256"] = text(g_config.request_sha256);
+}
+
+extern "C" __attribute__((visibility("default")))
+void eu4_gl_capture_refused(const char *site, const char *reason) {
+    if (!getenv("EU4_GL_CAPTURE_REQUEST")) return;
+    @autoreleasepool {
+        pthread_once(&g_once, initialise);
+        if (!g_config.enabled || !g_config.gl_live) return;
+        Transaction tx{};
+        start(tx, nullptr);
+        if (tx.directory < 0) return;
+        if (!tx.failure) {
+            tx.report[@"status"] = @"unsupported";
+            tx.report[@"reason"] = text(reason);
+            tx.report[@"projection"] = @"unavailable";
+            tx.report[@"gl_refusal"] = text(site);
+            NSData *data = encode(tx.report);
+            if (data) write_exclusive(tx.directory, -1, @"observation.json", data, nil);
+        }
+        close(tx.directory);
+    }
 }
 
 static bool retain_metadata(Transaction &tx, NSMutableArray *rows, NSDictionary *record) {

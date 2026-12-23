@@ -26,6 +26,14 @@ Support investigation of the earliest authentic M discrepancy or guard. Check en
 
 Preserve [O → G → M](docs/architecture.md#reconstruction-methodology) for each replacement, including mixed-function portions. Recover original semantics and ABI. Establish faithful G dispatch and ownership without delegating the claimed effect. **Evaluate authentic O/G before implementing or reusing M.** Resolve discrepancies and missing evidence. Verify exclusive M initialization and dispatch, then establish G/M and direct O/M in scope.
 
+At meaningful reconstruction checkpoints, compare cumulative G directly with
+corresponding authentic O rendering and consequential intermediate effects.
+Individual function results establish local effects. Cumulative rendering
+results apply to the observed situation and demonstrated dispatch. Investigate
+material O/G divergences before attributing them to Metal. Related functions
+may require consecutive G-focused sessions before their capability is ready
+for M.
+
 Earlier experimental M requires a documented question unsuited to normal order. Mark it experimental and return to missing G work and comparisons. Record evidence, limitations and regressions.
 
 ### Scientific interpretation

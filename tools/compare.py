@@ -371,6 +371,36 @@ def compare_observations(reference: dict, candidate: dict, *,
     }
 
 
+def _reviewed_frames(args) -> dict:
+    from tools.capture import CaptureError, verified_frame
+
+    try:
+        reference, expected = verified_frame(args.reference, role="reference")
+        actual, observed = verified_frame(args.actual, role="actual")
+    except CaptureError as error:
+        raise EvidenceError(str(error)) from error
+    for field in ("width", "height", "samples"):
+        if expected[field] != observed[field]:
+            raise EvidenceError(f"the framebuffer observations disagree on {field}")
+    for role, frame in (("reference", expected), ("actual", observed)):
+        for field in ("width", "height", "layout", "origin"):
+            given = getattr(args, field if field in ("width", "height") else f"{role}_{field}")
+            if given is not None and given != frame[field]:
+                raise EvidenceError(f"the supplied {role} {field} disagrees with its witness")
+    result = compare_pixels(reference, actual, width=expected["width"], height=expected["height"],
+                            reference_layout=expected["layout"], reference_origin=expected["origin"],
+                            actual_layout=observed["layout"], actual_origin=observed["origin"])
+    return dict(result, reference=expected, actual=observed)
+
+
+def _reviewed_revision(revision: str) -> None:
+    root = str(REPO_ROOT)
+    if (artifacts._git_observation(root, "rev-parse", "HEAD") != revision or
+            artifacts._git_observation(root, "status", "--porcelain", "--",
+                                       "tools", "docs/knowledge/target.json") != ""):
+        raise RuntimeError("the reviewed framebuffer comparator revision is unavailable or changed")
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
@@ -383,6 +413,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--actual", type=Path)
     parser.add_argument("--actual-manifest", type=Path,
                         help="candidate observations.json; payloads are relative to it")
+    parser.add_argument("--reviewed-frames", metavar="REVISION")
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
     parser.add_argument("--reference-layout")
@@ -404,6 +435,7 @@ def main(argv: list[str] | None = None) -> int:
             if arguments.actual_manifest is None:
                 parser.error("--reference-manifest requires --actual-manifest")
             reject_mixed(
+                ("--reviewed-frames", arguments.reviewed_frames),
                 ("--actual", arguments.actual),
                 ("--width", arguments.width),
                 ("--height", arguments.height),
@@ -428,15 +460,21 @@ def main(argv: list[str] | None = None) -> int:
                 ("--actual-manifest", arguments.actual_manifest),
                 ("--first-operation", arguments.first_operation),
                 ("--operation-count", arguments.operation_count))
-            if arguments.width is None or arguments.height is None:
-                parser.error("image comparison requires --width and --height")
-            result = compare_files(
-                arguments.reference, arguments.actual,
-                width=arguments.width, height=arguments.height,
-                reference_layout=arguments.reference_layout or "BGRA8",
-                reference_origin=arguments.reference_origin or "lower_left",
-                actual_layout=arguments.actual_layout or "BGRA8",
-                actual_origin=arguments.actual_origin or "top_left")
+            if arguments.reviewed_frames is not None:
+                _reviewed_revision(arguments.reviewed_frames)
+                result = _reviewed_frames(arguments)
+                _reviewed_revision(arguments.reviewed_frames)
+                result["comparator_revision"] = arguments.reviewed_frames
+            else:
+                if arguments.width is None or arguments.height is None:
+                    parser.error("image comparison requires --width and --height")
+                result = compare_files(
+                    arguments.reference, arguments.actual,
+                    width=arguments.width, height=arguments.height,
+                    reference_layout=arguments.reference_layout or "BGRA8",
+                    reference_origin=arguments.reference_origin or "lower_left",
+                    actual_layout=arguments.actual_layout or "BGRA8",
+                    actual_origin=arguments.actual_origin or "top_left")
             exact = result["exact"]
         result.update(diagnostic=True, source=artifacts.source(str(REPO_ROOT)))
         print(json.dumps(result, indent=2, sort_keys=True))
@@ -445,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
             NotADirectoryError) as refused:
         print(f"compare: {refused}", file=sys.stderr)
         return 2
-    except OSError as error:
+    except (OSError, RuntimeError) as error:
         return unavailable(error)
 
 

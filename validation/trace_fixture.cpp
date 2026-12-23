@@ -2,6 +2,7 @@
 // stub entry with the maintained transactional patcher and exports the
 // replacement the observer resolves.
 
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -12,8 +13,24 @@
 
 #include "live/live_patch.h"
 
+extern "C" {
+__attribute__((visibility("default"))) char eu4_gl_live_installed[8192];
+}
+
+extern "C" [[noreturn]] __attribute__((noinline, visibility("default")))
+void eu4_gl_live_refuse_domain(const char *site, const char *reason) {
+    using Observer = void (*)(const char *, const char *);
+    auto observe = reinterpret_cast<Observer>(dlsym(RTLD_DEFAULT, "eu4_gl_capture_refused"));
+    if (observe) observe(site, reason);
+    std::_Exit(4);
+}
+
 extern "C" __attribute__((visibility("default"))) void *
 eu4_trace_fixture_replacement(void *handle, const void *description) {
+    if (const char *refusal = std::getenv("EU4_TRACE_FIXTURE_REFUSE")) {
+        if (std::strcmp(refusal, "capture") == 0) std::raise(SIGSTOP);
+        eu4_gl_live_refuse_domain("fixture", "native fixture domain");
+    }
     (void)handle;
     auto *object = static_cast<std::uint8_t *>(::operator new(0x4C, std::nothrow));
     if (object == nullptr) return nullptr;
@@ -60,4 +77,10 @@ __attribute__((constructor)) static void eu4_trace_fixture_install(void) {
         std::fprintf(stderr, "\n");
         std::_Exit(failed == 0 ? 6 : 7);
     }
+    Dl_info executable = {};
+    if (!dladdr(entry, &executable)) std::_Exit(8);
+    const auto rva = reinterpret_cast<uintptr_t>(entry) -
+                     reinterpret_cast<uintptr_t>(executable.dli_fbase);
+    std::snprintf(eu4_gl_live_installed, sizeof eu4_gl_live_installed,
+                  "fixture %08x _GfxFixture\n", static_cast<unsigned>(rva));
 }

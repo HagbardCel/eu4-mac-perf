@@ -260,7 +260,7 @@ export const DEFINITIONS = [
   {
     name: 'eu4_compare',
     description: 'Diagnostically compare two images (reference/actual, width, height, layouts, origins) or ordered '
-      + 'observation manifests (reference_manifest/actual_manifest, first_operation, operation_count); divergence is scientific, malformed input a request error.',
+      + 'observation manifests (reference_manifest/actual_manifest, first_operation, operation_count). Two retained GL frames use the reviewed comparator.',
     parameters: {
       reference: { type: 'string' }, actual: { type: 'string' },
       width: { type: 'integer' }, height: { type: 'integer' },
@@ -271,11 +271,12 @@ export const DEFINITIONS = [
     },
     module: 'tools.compare',
     argv: (args, config) => {
-      const argv = []
+      const reviewed = typeof args.actual === 'string' && args.actual.startsWith('evidence:')
+      const argv = reviewed ? ['--reviewed-frames', config.integrationCommit] : []
       for (const name of ['reference', 'reference_manifest'])
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, source(args[name], name, config))
       for (const name of ['actual', 'actual_manifest'])
-        if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, candidate(args[name], name, config))
+        if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, (reviewed && name === 'actual' ? source : candidate)(args[name], name, config))
       for (const name of ['width', 'height', 'first_operation', 'operation_count'])
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, present(args[name], name))
       for (const name of ['reference_layout', 'reference_origin', 'actual_layout', 'actual_origin'])
@@ -373,8 +374,9 @@ export const DEFINITIONS = [
     parameters: {
       request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is supplied).' },
       explore: { type: 'string', description: 'Concrete exploratory question for experimental Metal execution.' },
-      mode: { type: 'string', enum: ['metal-live', 'gl'], description: 'Run exclusive-Metal or original GL capture directly without tools.capture prepare.' },
+      mode: { type: 'string', enum: ['metal-live', 'gl', 'gl-live'], description: 'Run Metal, original GL or reconstructed GL directly.' },
       prepared_association: { type: 'string', description: 'Admitted prepared association (evidence:<path> or candidate-relative) for direct metal-live.' },
+      site: { type: 'string', description: 'Reconstructed GL installation selector, including all.' },
       selection: { type: 'object', additionalProperties: true,
         description: 'Bounded GL capture selectors for direct mode gl (e.g. frames, skip_presentations, startup, caller_rva, submissions, duration_ms).' },
     },
@@ -387,21 +389,23 @@ export const DEFINITIONS = [
       if (config.session.science)
         operator.scientificMetal = config.scientificMetal
       if (config.live.candidateGl) operator.candidateGl = config.live.candidateGl
-      if (args.mode !== undefined && args.mode !== 'metal-live' && args.mode !== 'gl')
-        throw new ToolError('mode must be metal-live or gl when supplied')
+      if (args.mode !== undefined && !['metal-live', 'gl', 'gl-live'].includes(args.mode))
+        throw new ToolError('mode must be metal-live, gl or gl-live when supplied')
       if (args.mode !== undefined && args.request !== undefined)
         throw new ToolError(`request cannot be combined with direct mode ${args.mode}`)
       if (args.prepared_association !== undefined && args.mode !== 'metal-live')
         throw new ToolError('prepared_association requires mode metal-live')
-      if (args.selection !== undefined && args.mode !== 'gl')
-        throw new ToolError('selection requires mode gl')
+      if (args.selection !== undefined && !['gl', 'gl-live'].includes(args.mode))
+        throw new ToolError('selection requires mode gl or gl-live')
+      if (args.site !== undefined && args.mode !== 'gl-live') throw new ToolError('site requires mode gl-live')
       if (args.mode === 'metal-live')
         return ['acquire-metal', JSON.stringify(operator), ...(args.prepared_association === undefined
           ? [] : ['--prepared-association', required(args.prepared_association, 'prepared_association')])]
-      if (args.mode === 'gl') {
+      if (args.mode === 'gl' || args.mode === 'gl-live') {
         if (args.selection !== undefined && !isRecord(args.selection))
           throw new ToolError('selection must be a JSON object')
-        return ['acquire-gl', JSON.stringify(operator), ...(args.selection === undefined
+        return ['acquire-gl', JSON.stringify(operator), ...(args.mode === 'gl-live' ? ['--mode', args.mode] : []),
+          ...optional([], '--site', args.site), ...(args.selection === undefined
           ? [] : ['--selection', JSON.stringify(args.selection)])]
       }
       return ['acquire', candidate(args.request, 'request', config), JSON.stringify(operator)]
@@ -666,7 +670,7 @@ async function invoke(ctx, config, definition, args, exec) {
   const current = science?.current()
   const exploration = args.explore?.trim()
   const comparison = definition.name === 'eu4_live_compare' && !definition.proof
-  const normalMetal = science && !exploration && (args.mode === 'metal-live' || (definition.name === 'eu4_capture' && args.mode !== 'gl'))
+  const normalMetal = science && !exploration && (args.mode === 'metal-live' || (definition.name === 'eu4_capture' && args.mode === undefined))
   if (definition === progressTool || normalMetal) {
     const records = science.records().filter(record => record.disposition === 'exact' && !record.stale)
     const libraries = { 'gl-live': config.live?.candidateGl?.path, 'metal-live': config.live?.capture?.candidate?.path }
@@ -684,7 +688,11 @@ async function invoke(ctx, config, definition, args, exec) {
     config = { ...config, scientificMetal: allowed.ok }
   }
   if (exploration) config = { ...config, scientificMetal: true }
-  if (comparison && args.reviewed) {
+  const reviewedFrames = definition.name === 'eu4_compare' && typeof args.actual === 'string'
+    && args.actual.startsWith('evidence:')
+  if (reviewedFrames && (typeof args.reference !== 'string' || !args.reference.startsWith('evidence:')))
+    throw new ToolError('Reviewed framebuffer comparison requires a retained reference and actual image.')
+  if ((comparison && args.reviewed) || reviewedFrames) {
     if (!config.integrationCommit) throw new ToolError('No reviewed comparison revision is bound.')
     definition = { ...definition, privileged: true, root: config => config.roots.integration }
   }
@@ -760,7 +768,8 @@ async function invoke(ctx, config, definition, args, exec) {
     throw new ToolError(classification.message)
   if (result.outcome?.signal)
     throw new Error(`${definition.name} was interrupted by ${result.outcome.signal}`)
-  if (comparison && args.reviewed && (result.value.source?.head !== config.integrationCommit ||
+  if (reviewedFrames && result.value.comparator_revision !== config.integrationCommit ||
+      comparison && args.reviewed && (result.value.source?.head !== config.integrationCommit ||
       config.reviewedContract && result.value.identity &&
       result.value.identity.contract_sha256 !== config.reviewedContract)) {
     fail('reviewed comparator revision changed during the session')

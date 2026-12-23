@@ -1,18 +1,5 @@
-// Minimal live reconstructed-OpenGL seam. This dylib installs exactly one explicitly
-// selected replacement through the shared transactional patcher: the qualified
-// `_GfxCreateDepthStencilState` by default, `_GfxCreateBlendState` for
-// `EU4_GL_LIVE_SITE=blend_state`, the narrowed `_GfxSetVertexBuffers` for
-// `EU4_GL_LIVE_SITE=vertex_buffers`, `_GfxSetShader` for
-// `EU4_GL_LIVE_SITE=shader`, `_GfxSetTextures` for
-// `EU4_GL_LIVE_SITE=set_textures`, `_GfxSetDepthStencilState` for
-// `EU4_GL_LIVE_SITE=set_depth_state`, `_GfxPresent` for
-// `EU4_GL_LIVE_SITE=present`, `_GfxLinkShader` for
-// `EU4_GL_LIVE_SITE=link_shader`, or `_GfxDraw` for
-// `EU4_GL_LIVE_SITE=draw`. Unknown selections are refused.
-//
-// Activation is the pinned digest in `EU4_GL_LIVE_EXECUTABLE_SHA256`; without it the
-// library is inert, and a failed precondition terminates rather than running the original.
-//
+// Live OpenGL reconstruction on the original engine's context. With the pinned
+// executable digest, install a selected entry or the entire registration table.
 // Verified original contracts (pinned 1.37.5): `_GfxCreateDepthStencilState`
 // (`0x15e9d61`) fills a 0x4c-byte header and returns it; `_GfxSetVertexBuffers`
 // (`0x15ebf41`) stores the master bindings; `_GfxSetShader` (`0x15ebbb0`) performs
@@ -57,6 +44,15 @@ extern "C" __attribute__((visibility("default"))) void *
 eu4_gl_live_create_blend_state(void *handle, const void *description) {
     (void)handle;
     return eu4::re::gfx::gfx_create_blend_state(description);
+}
+
+extern "C" [[noreturn]] __attribute__((noinline, visibility("default")))
+void eu4_gl_live_refuse_domain(const char *site, const char *reason) {
+    using Observer = void (*)(const char *, const char *);
+    auto observe = reinterpret_cast<Observer>(dlsym(RTLD_DEFAULT, "eu4_gl_capture_refused"));
+    if (observe) observe(site, reason);
+    std::fprintf(stderr, "eu4_gl_live: %s: %s\n", site, reason);
+    std::_Exit(4);
 }
 
 namespace {
@@ -593,7 +589,7 @@ extern "C" __attribute__((visibility("default"))) int eu4_gl_live_link_shader(
             std::size_t format_length = 0;
             while (eu4_live_range_readable(format + format_length, 1) &&
                    format[format_length] != '\0') {
-                if (format_length == 95) refuse("the attribute name format is too long");
+                if (format_length == 95) eu4_gl_live_refuse_domain("link_shader", "the attribute name format is too long");
                 ++format_length;
             }
             if (!eu4_live_range_readable(format + format_length, 1)) {
@@ -603,7 +599,7 @@ extern "C" __attribute__((visibility("default"))) int eu4_gl_live_link_shader(
                 if (format[i] != '%') continue;
                 if (i + 1 >= format_length ||
                     (format[i + 1] != '%' && format[i + 1] != 'd')) {
-                    refuse("the attribute name format is unsupported");
+                    eu4_gl_live_refuse_domain("link_shader", "the attribute name format is unsupported");
                 }
                 ++i;
             }
@@ -612,7 +608,7 @@ extern "C" __attribute__((visibility("default"))) int eu4_gl_live_link_shader(
                 name, sizeof name, format,
                 static_cast<int>(load_u32(record, 0x08u)));
             if (written < 0 || static_cast<std::size_t>(written) >= sizeof name) {
-                refuse("the attribute name is too long");
+                eu4_gl_live_refuse_domain("link_shader", "the attribute name is too long");
             }
             glBindAttribLocation(
                 program,
@@ -904,7 +900,7 @@ extern "C" __attribute__((visibility("default"))) void eu4_gl_live_set_vertex_bu
     }
     if (count < 0 || !gfx_vertex_binding_admitted(static_cast<std::uint32_t>(count),
                                                   first_slot)) {
-        refuse("vertex binding outside the four-slot supported domain");
+        eu4_gl_live_refuse_domain("vertex_buffers", "vertex binding outside the four-slot supported domain");
     }
     const auto n = static_cast<std::uint32_t>(count);
     // The original skips a binding whose header identity (the GL buffer name) is zero.
@@ -952,7 +948,7 @@ eu4_gl_live_update_vertex_buffer(void **handle, const void *buffer,
     const std::int32_t fallback_count = load_i32(buffer, 4);
     const std::int32_t elements = count_arg < 1 ? fallback_count : count_arg;
     if (stride <= 0 || elements <= 0) {
-        refuse("the vertex buffer upload extent is outside the admitted domain");
+        eu4_gl_live_refuse_domain("update_vertex_buffer", "the vertex buffer upload extent is outside the admitted domain");
     }
     const std::uint64_t bytes =
         static_cast<std::uint64_t>(stride) * static_cast<std::uint64_t>(elements);
@@ -1017,7 +1013,7 @@ eu4_gl_live_update_index_buffer(void *handle, const void *buffer,
     const std::int32_t fallback_count = load_i32(buffer, 0);
     const std::int32_t elements = count_arg < 1 ? fallback_count : count_arg;
     if (elements <= 0) {
-        refuse("the index buffer upload extent is outside the admitted domain");
+        eu4_gl_live_refuse_domain("update_index_buffer", "the index buffer upload extent is outside the admitted domain");
     }
     const std::uint64_t bytes =
         static_cast<std::uint64_t>(elements) * 2u;
@@ -1297,7 +1293,7 @@ eu4_gl_live_resolve(void *handle, void *header) {
     const std::uint32_t width = load_u32(header, 0x28);
     const std::uint32_t height = load_u32(header, 0x2c);
     if (width > 0x7fffffffu || height > 0x7fffffffu) {
-        refuse("the resolve extents are outside the admitted domain");
+        eu4_gl_live_refuse_domain("resolve", "the resolve extents are outside the admitted domain");
     }
     glBindTexture(0x0de1u, name);
     glCopyTexSubImage2D(0x0de1u, 0, 0, 0, 0, 0,
@@ -1317,7 +1313,7 @@ eu4_gl_live_update_texture(void *handle, const void *data, std::int32_t width,
         refuse("the update-texture header is unreadable");
     }
     if (width < 0 || height < 0) {
-        refuse("the update-texture extents are outside the admitted domain");
+        eu4_gl_live_refuse_domain("update_texture", "the update-texture extents are outside the admitted domain");
     }
     if (width > 0 && height > 0 &&
         (data == nullptr || !eu4_live_range_readable(data, 1))) {
@@ -1487,6 +1483,11 @@ eu4_gl_live_create_render_target_texture(void *handle, std::uint32_t width,
     return header;
 }
 
+// Bounded newline-delimited committed slot identities, read by trusted observers.
+extern "C" {
+__attribute__((visibility("default"))) char eu4_gl_live_installed[8192];
+}
+
 __attribute__((constructor)) static void eu4_gl_live_install(void) {
     const char *pinned = std::getenv("EU4_GL_LIVE_EXECUTABLE_SHA256");
     if (pinned == nullptr) return;
@@ -1506,8 +1507,6 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     if (!eu4_text_range(identity.image_base, &text_lo, &text_hi, nullptr)) {
         refuse("the admitted executable has no patchable __text extent");
     }
-    // One explicit intervention per session from the typed registration table.
-    // Unknown selections are refused; depth_state remains the default.
     struct GlLiveRegistration {
         const char *selector;
         uint32_t rva;
@@ -1605,27 +1604,49 @@ __attribute__((constructor)) static void eu4_gl_live_install(void) {
     };
     const char *selection = std::getenv("EU4_GL_LIVE_SITE");
     if (selection == nullptr) selection = "depth_state";
-    const GlLiveRegistration *chosen = nullptr;
-    for (const GlLiveRegistration &registration : registrations) {
-        if (std::strcmp(selection, registration.selector) == 0) {
-            chosen = &registration;
-            break;
-        }
+    const bool all = std::strcmp(selection, "all") == 0;
+    constexpr size_t capacity = sizeof registrations / sizeof registrations[0];
+    static_assert(capacity <= EU4_PATCH_SLOT_CAP);
+    Eu4LiveSite sites[capacity];
+    const GlLiveRegistration *selected[capacity];
+    int count = 0;
+    for (const auto &registration : registrations) {
+        if (!all && std::strcmp(selection, registration.selector) != 0) continue;
+        if (!registration.rva) refuse("invalid GL registration RVA");
+        for (int i = 0; i < count; ++i)
+            if (std::strcmp(selected[i]->selector, registration.selector) == 0)
+                refuse("duplicate GL registration selector");
+        selected[count] = &registration;
+        sites[count++] = {registration.rva, registration.symbol, registration.length,
+                         registration.prefix, 0, "replacement", "replacement", registration.wrapper};
     }
-    if (chosen == nullptr) refuse("unknown EU4_GL_LIVE_SITE selection");
-    Eu4LiveSite site = {
-        chosen->rva, chosen->symbol, chosen->length, chosen->prefix, 0,
-        "replacement", "replacement", chosen->wrapper};
+    if (!count) refuse("unknown EU4_GL_LIVE_SITE selection");
     static Eu4PatchTx tx;
     int failed = -1;
-    if (!eu4_patch_install(&tx,
-                           reinterpret_cast<const uint8_t *>(identity.image_base),
-                           static_cast<size_t>(text_lo), static_cast<size_t>(text_hi),
-                           &site, 1, nullptr, nullptr, &failed)) {
-        char message[192];
-        std::snprintf(message, sizeof message,
-                      "patch transaction refused %s @ 0x%x (restored)", site.symbol,
-                      site.rva);
-        refuse(message);
+    auto *base = reinterpret_cast<const uint8_t *>(identity.image_base);
+    if (!eu4_patch_install(&tx, base, static_cast<size_t>(text_lo), static_cast<size_t>(text_hi),
+                           sites, count, nullptr, nullptr, &failed)) {
+        if (failed >= 0 && failed < count) {
+            std::fprintf(stderr, "eu4_gl_live: patch refused %s @ 0x%x\n",
+                         sites[failed].symbol, sites[failed].rva);
+        }
+        refuse("GL patch transaction failed");
     }
+    char record[sizeof eu4_gl_live_installed];
+    size_t used = 0;
+    bool committed = tx.count == count;
+    for (int i = 0; committed && i < count; ++i) {
+        const auto &slot = tx.slots[i];
+        const auto &site = sites[i];
+        committed = slot.live && slot.address == base + site.rva && slot.length == site.length;
+        int n = std::snprintf(record + used, sizeof record - used, "%s %08x %s\n",
+                              selected[i]->selector, site.rva, site.symbol);
+        if (n < 0 || static_cast<size_t>(n) >= sizeof record - used) committed = false;
+        else used += static_cast<size_t>(n);
+    }
+    if (!committed) {
+        eu4_patch_restore(&tx);
+        refuse("GL committed slots disagree with the selection");
+    }
+    std::memcpy(eu4_gl_live_installed, record, used + 1);
 }

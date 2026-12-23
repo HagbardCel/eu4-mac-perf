@@ -25,7 +25,7 @@
     IoU 0.917/0.910; no exact menu pixel claim). Caps at `0x146eaf0` inv 6:
     O/G `caps[7..10]=1,1,1,1` vs M `0,0,0,0` (border state 2 vs 1; `draw_trees=no`).
 - **39 Metal replacements, 3 destroy wrappers, 3 callsites, 22 guards, 44 traps;
-  24 GL live sites; 25 `LIVE_CONTRACTS` (`validation/function_compare.py`).**
+  25 GL live sites; 25 `LIVE_CONTRACTS` (`validation/function_compare.py`).**
   - **O/G/M `exact` (scoped):** `_GfxCreateDepthStencilState`,
     `_GfxCreateBlendState`, `_GfxSetVertexBuffers` (null-shader + Window-7
     shader-present `0x146f685`/`0x1470457` inv 6), `_GfxSetShader` (inv 1,

@@ -44,6 +44,17 @@ comparison applies to every applicable effect. An incomparable observation is
 not an exact result, a synthetic pass is not authentic equivalence, and a
 matching final image does not establish an unobserved consequential update.
 
+Cumulative G installs the reconstructed entries together as a migration
+instrument. At rendering-affecting reconstruction checkpoints, compare
+corresponding authentic O and G framebuffer and intermediate observations.
+Use repeated O when animation or startup state makes correspondence uncertain.
+A verified transaction establishes the installed set. An authenticated trace
+establishes execution of its observed replacement. Rendering and state
+comparisons establish combined behavior within their observed scope.
+Continue strengthening G across sessions when relevant combined effects
+still require investigation. Settlement of migrated effects requires all
+applicable O/G, G/M and O/M observations.
+
 The differentials isolate causes and require positive evidence:
 
 - **O/G** detects reverse-engineering and original-semantics errors. It requires

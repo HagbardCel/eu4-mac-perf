@@ -826,7 +826,7 @@ class CaptureTests(unittest.TestCase):
                  "early_exit": (1, 0), "cancelled": None, "clean_success": None,
                  "report_not_object": None, "process_not_object": None,
                  "substituted": None, "crash_after_observation": (2, -signal.SIGSEGV),
-                 "exit5_after_observation": (2, 5)}
+                 "exit5_after_observation": (2, 5), "exit4_after_observation": (2, 4)}
         for scenario, exit in exits.items():
             with self.subTest(scenario=scenario):
                 scratch = support.scratch(self, prefix=f"gl-owner-{scenario}-").resolve()
@@ -875,12 +875,12 @@ class CaptureTests(unittest.TestCase):
                                      "terminated")
                     self.assertEqual((receipt["ok"], receipt["isolated"], receipt["loaded"],
                                       receipt["observed"]), (True, True, True, True))
-                elif scenario in ("crash_after_observation", "exit5_after_observation"):
+                elif scenario in ("crash_after_observation", "exit5_after_observation", "exit4_after_observation"):
                     self.assertEqual((receipt["observed"], receipt["ok"]), (True, False))
                     verdict = capture.verify(out)
                     self.assertFalse(verdict["ok"])
                     self.assertFalse(verdict["operational"]["ok"])
-                    expected = "signal 11" if scenario.startswith("crash") else "exit 5"
+                    expected = "signal 11" if scenario.startswith("crash") else f"exit {exit[1]}"
                     self.assertIn(expected, " ".join(verdict["operational"]["problems"]))
                 else:
                     self.assertEqual((receipt["ok"], receipt["observed"]), (False, False))
@@ -978,6 +978,120 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         with self.patched(fixture, runner=runner):
             result = capture._acquire(fixture.request_dir, fixture.operator)
         return result, seen
+
+    def test_reviewed_frames_admit_unsupported_projection_and_detect_difference(self):
+        from tools.compare import _reviewed_frames
+        fixture = self.fixture(gl_live=True)
+        frame_name = "frame-0-pre.bgra"
+        diverge = False
+
+        def run(launch, raw, *, candidate=None, **_kwargs):
+            effective = capture.load_request(raw)
+            pid = 51 if candidate else 52
+            payload = bytes((0, 0, int(bool(candidate) and diverge), 255))
+            (raw / frame_name).write_bytes(payload)
+            process = dict(architecture="x86_64", macos_build="test", main_image_matched=True,
+                           image_base="0x100000000", sha256=sha256_file(fixture.exe),
+                           library_sha256=sha256_file(fixture.observer))
+            before = dict(width=1, height=1, samples=4, context="0x1", draw_framebuffer=0,
+                          read_framebuffer=0, draw_buffer=0x405, format=0x8058, framebuffer_status=0x8cd5)
+            digest = sha256_file(raw / "request.json")
+            observation = dict(status="unsupported", projection="unavailable", reason="depth_attachment_present",
+                               pid=pid, request_sha256=digest, process=process, frame_count=1,
+                               requested_boundary_reached=True, start="after_present", start_presentation=1, thread=1,
+                               submissions=[dict(kind="NSOpenGLContext.flushBuffer", image=frame_name, frame=0,
+                                                 side="before_swap", forwarded=True, sequence=0, thread=1,
+                                                 context="0x1", before=before)],
+                               artifacts=[dict(path=frame_name, bytes=4, sha256=sha256_bytes(payload))])
+            loaded = [str(fixture.observer)]
+            if candidate:
+                observation["gl_installation"] = "present 015ea6cb _GfxPresent\n"
+                process.update(candidate_loaded=True, candidate_library_sha256=sha256_file(candidate))
+                loaded.append(str(candidate))
+            report = raw / "observation.json"
+            report.write_text(json.dumps(observation))
+            receipt = acquisition_receipt(effective, launch["display"], request_sha256=digest, pid=pid,
+                                          observation_sha256=sha256_file(report), loaded_paths=loaded)
+            receipt["window_probes"][0].update(pid=pid, game_window={"window_id": 91})
+            (raw / "launch-receipt.json").write_text(json.dumps(receipt))
+            return receipt
+
+        with self.patched(fixture, runner=run):
+            original = capture._acquire_direct(fixture.operator, "gl", selection={"frames": 1})
+            candidate = capture._acquire_direct(fixture.operator, "gl-live", site="all", selection={"frames": 1})
+            paths = [Path(row["acquisition"]) / frame_name for row in (original, candidate)]
+            args = SimpleNamespace(reference=paths[0], actual=paths[1], width=1, height=1,
+                                   reference_layout=None, reference_origin=None, actual_layout=None, actual_origin=None)
+            self.assertEqual(_reviewed_frames(args)["mismatched_pixels"], 0)
+            diverge = True
+            changed = capture._acquire_direct(fixture.operator, "gl-live", site="all", selection={"frames": 1})
+            args.actual = Path(changed["acquisition"]) / frame_name
+            self.assertEqual(_reviewed_frames(args)["mismatched_pixels"], 1)
+            self.assertFalse(capture.verify(paths[1].parent)["ok"])
+            args.actual.write_bytes(b"bad!")
+            with self.assertRaisesRegex(EvidenceError, "sha256"):
+                _reviewed_frames(args)
+
+    def test_native_g_refusal_before_frame_with_real_process_settlement(self):
+        fixture = self.fixture(gl_live=True)
+        build = support.build("x86_64")
+        for native, destination in (
+                ("eu4-trace-host", fixture.exe), ("libeu4-gl-capture.dylib", fixture.observer),
+                ("libeu4-trace-fixture.dylib", fixture.candidate)):
+            if not (build / native).is_file():
+                self.skipTest(f"native control is missing {native}")
+            shutil.copy2(build / native, destination)
+        target = json.loads(fixture.target.read_bytes())
+        target["sha256"] = sha256_file(fixture.exe)
+        fixture.target.write_text(json.dumps(target))
+        for binding in fixture.operator["files"].values():
+            binding[1] = sha256_file(Path(binding[0]))
+        lease = os.open(os.devnull, os.O_RDONLY)
+        self.addCleanup(os.close, lease)
+        fixture.mocks.lease.acquire.return_value.__enter__.return_value = (lease, lease)
+        owner = original_process.run_capture
+
+        def run(launch, raw, *, executable, library, candidate, **kwargs):
+            probe = support.fake_process_run(library, candidate, library)
+
+            def monitor(command, **options):
+                pid = int(command[command.index("-p" if "lsof" in command[0] else "--pid") + 1])
+                if "lsof" in command[0]:
+                    stopped = os.waitid(os.P_PID, pid, os.WSTOPPED | os.WEXITED | os.WNOWAIT)
+                    if stopped.si_code == os.CLD_STOPPED:
+                        os.kill(pid, signal.SIGCONT)
+                return probe(command, **options)
+
+            with mock.patch.object(original_process.process, "run", side_effect=monitor):
+                return owner(launch, raw, executable=executable, library=library, candidate=candidate, **kwargs)
+
+        with (mock.patch.dict(os.environ, {"EU4_TRACE_FIXTURE_ACTIVE": "1",
+                                          "EU4_TRACE_FIXTURE_REFUSE": "capture"}),
+              self.patched(fixture, runner=run)):
+            result = capture._acquire_direct(fixture.operator, "gl-live", site="all", selection={"frames": 1})
+            self.assertEqual(result["operational"]["process_outcome"], "reconstruction_refused", result)
+            self.assertTrue(result["operational"]["ok"], result)
+            self.assertTrue(result["operational"]["settled"], result)
+            self.assertEqual(result["scientific"]["refusing_site"], "fixture")
+            self.assertFalse(result["ok"])
+            raw = Path(result["acquisition"])
+            self.assertFalse((raw / "frame-0-pre.bgra").exists())
+            receipt = raw / "launch-receipt.json"
+            original = receipt.read_bytes()
+            for mutate in (
+                lambda r: r.update(isolated=False),
+                lambda r: r.update(loaded=False),
+                lambda r: r.update(gl_refusal=False),
+                lambda r: r["cleanup"].update(terminated_by_owner=True),
+                lambda r: r["cleanup"].update(exit_code=3),
+            ):
+                changed = json.loads(original)
+                mutate(changed)
+                receipt.write_text(json.dumps(changed))
+                self.assertFalse(capture.verify(raw)["operational"]["ok"], changed)
+            receipt.write_bytes(original)
+            (raw / "display-restoration.json").write_text(support.restoration_document(False))
+            self.assertFalse(capture.verify(raw)["operational"]["ok"])
 
     def test_gl_live_capture_binds_observer_and_candidate_separately(self):
         fixture = self.fixture(gl_live=True)

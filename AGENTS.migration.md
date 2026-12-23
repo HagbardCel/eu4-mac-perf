@@ -4,18 +4,17 @@ Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer whil
 
 ## Start with the reached execution path
 
-1. Check branch/HEAD/edits (`git status --short --branch && git log --oneline -5 --first-parent`). If HEAD leads `docs/status.md`, run `git show --stat HEAD`, trust the worktree and refresh `docs/status.md` at checkpoint. Read UTC deadline from `<goal_round>` (never `cat /goal` or dump env); run `date -u` at most once before a new trace if stale.
+1. Check branch, HEAD and pending edits. If HEAD leads the status page, inspect the latest change and refresh status at checkpoint. Read the UTC deadline from `<goal_round>`. Run `date -u` at most once before a new trace if stale.
 2. Read [`docs/status.md`](docs/status.md#migration-orientation) (`limit: 70`) and the linked dossier section. Use [`live-seams.md`](docs/knowledge/renderer/live-seams.md) to locate a seam, then read only the enclosing function and immediate dependencies. Other branches provide leads only.
 3. Open `eu4_progress` on the earliest material evidence gap (scope + required effects). Use `depend` for an evidenced prerequisite, or `defer` (`id`, `reason`, `dossier`) if an active scope hits a documented limit, then move on. Use later-frame discrepancies to guide investigation.
 
 ### Tool discipline and quick reference
 
-- **Tooling:** Native `grep`, bounded `read` (≤ 400 lines, 24 KiB; spills readable via `read`/`grep`), `glob`, `edit`, `write`. No `bash` `cat`/`sed`/`head`/`tail`/`find`/`ls`/`grep` on repo files or ad-hoc Python for `dsh-*` metadata (`eu4_inspect`). Reserve `bash` for builds, tests, read-only Git, GL `tools.capture prepare`, `shasum`, table decoding, `llvm-objdump`/`nm`/`otool` (VA `0x100000000 + rva`).
-- **Batch 3–6 read-only calls in parallel.** Skip `README.md`, `tools/{capture,trace}.py`, `dsh/plugin/tools.js`, `dsh/README.md` unless a tool fails.
-- **Build & controls:** Fresh: `cmake -S . -B .build/arm64 -G Ninja -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release && cmake --build .build/arm64` (same `x86_64`; incremental: `cmake --build .build/arm64 && cmake --build .build/x86_64`). Run `./.build/{arm64,x86_64}/eu4-live-host` and `python3.14 -m unittest <module.Class>` (**run `tests.test_trace` after editing `validation/function_compare.py` before `eu4_live_compare`**). Rerun `x86_64` once on Rosetta/CA SIGSEGV if `arm64` passes.
-- **Metal & GL capture:** After `eu4_progress advance`, call `eu4_capture` `{"mode":"metal-live","prepared_association":"evidence:e3b-consolidated-association"}` (exploratory: add `explore`). Original GL: `{"mode":"gl","selection":{"frames":1,"skip_presentations":300}}`.
+- Use native `grep`, `read` (≤ 400 lines, 24 KiB), `glob`, `edit` and `write`. Batch 3–6 reads. Reserve shell use for builds, tests, read-only Git, capture preparation, hashes, table decoding and binary inspection. Use `eu4_inspect` for retained evidence metadata.
+- **Build & controls:** [Build both Release architectures](README.md#build). Run both `eu4-live-host` binaries and focused `unittest` controls. Run `tests.test_trace` after contract changes. Rerun x86-64 once on Rosetta/CA SIGSEGV if arm64 passes.
+- **Capture:** Use `mode: "gl"` for O, `mode: "gl-live", site: "all"` for cumulative G, and `mode: "metal-live"` after advancement or with an exploratory question. Use `eu4_compare` with both retained GL frame paths. See [capture and comparison examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability).
 - **`eu4_inspect`:** Use `evidence:dsh-{trace,metal,gl,capture}-<id>` or `evidence:e3b-consolidated-association` (never `evidence:research/...`); negative `offset` for Metal tail events; omit `input` for newest-first list.
-- **`eu4_trace`:** `gl` omits `replacement`/`site`; `gl-live` takes `replacement`+`site`; `metal-live` takes `replacement`+`prepared_association`. Optional `caller_rva` (`0x` return RVA) filters to one caller (`invocation`/`count` select matches, recording global hit IDs; `breakpoint_hit_count`/`caller_match_count` report hit totals; crashes abort promptly). Check dossier limits before traces; use `count > 1` for sequential calls; reuse matching `gl` traces; never credit other branches’ traces.
+- **`eu4_trace`:** G takes `replacement` and `site`, M takes `replacement` and `prepared_association`. Optional `caller_rva` filters by return RVA. Use `count > 1` for sequential calls. Reuse matching O traces and check dossier limits before tracing.
 - **`eu4_live_compare`:** `reference_invocation`+`candidate_invocation` pair shifted post-init calls with matching `caller_rva`; omit `out` when `reviewed: true`.
 - **`eu4_research`:** `resolve` interior callsites before `decompile` (`limit: 4000`). Quote FTS5 phrases with punctuation. **Omit `out` on routine lookups**; record verified tables/offsets in the dossier before checkpointing so the next round does not re-decompile them.
 - **`eu4_translate`:** Supply an admitted retained workload from `eu4_inspect` (not a historical dir or Metal receipt).
@@ -35,8 +34,18 @@ Include replaced parts of mixed functions; related functions can form one capabi
 1. Establish original semantics, ABI, state, resource interactions and GL effects via authentic O and static research.
 2. Implement/reuse faithful G and prove dispatch/ownership without delegating claimed effects (**never call original EU4 RVAs via `g_image_base + rva`**, e.g. `SShaderOpenGL::SetAll`; issue GL/GLEW or GL backend calls directly). CPU effects need no artificial draw.
 3. **Evaluate authentic O/G and call `eu4_progress advance` before normal M implementation.** Use shared source, builds and tests as needed. Extend missing contracts in `validation/function_compare.py`. Record a material negative comparison with `control: true` and pass its ID in `controls` on the exact candidate comparison.
-4. Implement/reuse native M (read `live-seams.md` first). Verify exclusive dispatch and compare G/M and O/M over the same observations. Record limits and regressions. Call `eu4_progress settle` with the dossier reference before opening the next question. Never hardcode MSL by shader digest.
+4. Continue G until the relevant rendering effects are established. When proceeding to M, implement or reuse native M (read `live-seams.md` first). Verify exclusive dispatch and compare G/M and O/M over the same observations. Record limits and regressions. Call `eu4_progress settle` with the dossier reference before opening the next question. Never hardcode MSL by shader digest.
 5. Report consequential edits with `advance`, `changed` and `reason`. Replay applicable retained comparisons after edits or recovery. Reacquire affected observations as needed. Keep independent qualification separate.
+
+Exercise cumulative G after material rendering changes, newly coherent
+sequences, divergence fixes and newly reproducible situations. Establish
+correspondence with O/O where needed. Compare pixels and consequential
+effects, trace the earliest divergence, correct G and repeat local and
+cumulative checks. Incidental CPU-only edits need no new frame.
+
+Consecutive sessions may focus entirely on G. Carry open questions and M
+obligations in the dossier. Respect the active-question and full-triangle
+rules. Advance, settle and defer only when the scientific conditions hold.
 
 Earlier exploratory M needs a concrete question unsuited to normal order: record why, mark experimental, return to missing G work. Frontier reach never proves correctness.
 
@@ -63,6 +72,6 @@ Operator approval is required for new enabling subsystems, substantial dependenc
 - DSH checkpoints changed rounds at `turn/end`, including unfinished work. Scientific stages can change within a round. Before round end, **replace** (don't append) the candidate summary in `docs/status.md` (≤ 70 lines) and log artifact IDs, caller, pairing, observed and open effects, comparison provenance, exclusions and next comparison in the dossier.
 - Work through scientific difficulties. Investigate `input_differences`, unverified branches, O/M state or clean-build checks. No filler rounds or blind qualification.
 - DSH owns continuation, history and checkpoints. Never stage, commit, pull, switch branches, merge or chase integration changes. Put instruction proposals in ordinary docs; never edit auto-loaded instructions.
-- Fix malformed requests, candidate Python errors and scientific mismatches. **Stop immediately on operational failure** (`operational.ok: false`, missing/crashing trusted tools, sandbox denial, unsettled launch/restoration—not candidate `gl-live` exit-3 refusals with `operational.ok: true`); no shell substitutes, offline fallback or repeated blocked rounds; report tool, request, failure, state, launch record and trace path.
+- Fix malformed requests, candidate Python errors and scientific mismatches. **Stop immediately on operational failure**, including unsettled restoration. Continue through authenticated G domain refusals with `operational.ok: true`. On an operational stop, report the tool, request, failure, state and evidence. Avoid shell substitutes, offline fallback and retries.
 - End normally only on expiry, cancellation, mission-wide blocker or completion. Reconnects never reset the deadline; DSH stops new rounds at `<10m` left (after checkpointing). With `>=10m` left, ending starts the next round—never emit empty "stopping" rounds; at `<10m`, finish and checkpoint for [native settlement](dsh/README.md#deadline-cancellation-checkpoints). Never poll or mark complete to stop.
-- Update dossiers and `docs/status.md` (integrated vs. candidate). Report reach vs. correctness, retained/replaced work, checks/differentials/qualification, gaps, informational LOC deltas, decisions, termination reason, confirmed checkpoints vs. pending edits, and operational vs. scientific failures.
+- Update dossiers and `docs/status.md` (integrated vs. candidate). Report registered G sites, authentic local O/G comparisons, cumulative installed and exercised sites, exact O/G rendering scope and unresolved discrepancies. Report exclusive M reach and correctness separately. Include retained/replaced work, checks/differentials/qualification, gaps, informational LOC deltas, decisions, termination reason, confirmed checkpoints vs. pending edits, and operational vs. scientific failures.

@@ -473,6 +473,11 @@ projection disposition separately. A verified `prefix` is diagnostic and
 cannot pass complete-workload admission or staging. It carries only reference
 images actually associated with that prefix. An unsupported submission can
 therefore leave a usable canonical prefix with a missing final image.
+Reviewed `eu4_compare` admits individual retained O and G pre-swap images
+using the capture verifier and compares the same authenticated bytes. It
+binds frame geometry, association, digests and operational settlement even
+when replay is unsupported. Report the scope of corresponding observations
+and any consequential effects that still require measurement.
 Pre-presentation images use the preceding replay operation as their ordered
 comparison position. The launch receipt binds the prepared request and
 records the actual window probe samples and cleanup disposition. While

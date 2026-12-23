@@ -931,6 +931,33 @@ class ProducerVerifierTests(unittest.TestCase):
         return (evidence, produce(self, mode="gl", evidence=evidence),
                 produce(self, mode="gl-live", evidence=evidence, **candidate))
 
+    def test_retained_g_refusal_requires_mode_dispatch_exit_and_restoration(self):
+        for mode, marker, restored in (
+                ("gl-live", True, True), ("gl-live", False, True),
+                ("gl", False, True), ("gl-live", True, False)):
+            with self.subTest(mode=mode, marker=marker, restored=restored):
+                evidence, _, root = self.produced(mode)
+                def stop(record):
+                    record.update(debuggee_state="exited", debuggee_exit_status=4)
+                    if marker:
+                        row = record["invocations"][0]
+                        record.update(status="unsupported", reason="domain", gl_refusal="depth_state",
+                                      gl_installation="depth_state 015e9d61 _GfxCreateDepthStencilState\n",
+                                      refusal_module=row["module"], refusal_dispatch=row["dispatch"],
+                                      loaded_libraries=row["loaded_libraries"],
+                                      window_observation=row["window_observation"])
+                _rewrite_retained(root, "native/observation.json", "observation_sha256", stop)
+                _rewrite_retained(root, "native/lifecycle.json", "lifecycle_sha256",
+                                  lambda row: row.update(debuggee_state="exited", debuggee_exit_status=4))
+                if not restored:
+                    _rewrite_retained(root, "display-restoration.json", "restoration_sha256",
+                                      lambda row: row.update(restored=False))
+                with retained_trace(evidence):
+                    result = trace.acquisition_report(root)
+                self.assertEqual(result["operational"]["ok"], marker and restored, result)
+                self.assertFalse(result["ok"])
+                self.assertIsNone(result["admitted"])
+
     def test_metal_configuration_and_report_controls(self):
         evidence, original, _ = self.produced()
         produced = produce(self, mode="metal-live", evidence=evidence)
@@ -2217,7 +2244,7 @@ class NativeObserverTests(unittest.TestCase):
 
     def observe(self, *, candidate: bool, variant: str = "", window_probe: bool = False,
                 count: int = 1, interior: bool = False, probe_body: str | None = None,
-                caller_rva: str | None = None):
+                caller_rva: str | None = None, refusal: bool = False, invocation: int = 1):
         if trace.original_process._process_state(os.getpid()) is None:
             self.skipTest("the host process state is unavailable in this environment")
         build = support.build("x86_64")
@@ -2269,7 +2296,7 @@ class NativeObserverTests(unittest.TestCase):
                    "display": display_record,
                    "function": "eu4_trace_fixture_entry", "rva": f"0x{requested:x}",
                    "registers": ["rdi", "rsi", "rax"], "memory": memory,
-                   "timeout": 90, "invocation": 1, "count": count}
+                   "timeout": 90, "invocation": invocation, "count": count}
         if caller_rva is not None:
             request["caller_rva"] = caller_rva
         if candidate:
@@ -2279,9 +2306,28 @@ class NativeObserverTests(unittest.TestCase):
             request["replacement"] = {
                 "symbol": "eu4_trace_fixture_replacement",
                 "uuid": trace.original_process._library_uuid(fixture)}
+        if refusal:
+            request.update(mode="gl-live", site="all")
+            environment["EU4_TRACE_FIXTURE_REFUSE"] = "trace"
         observation, request, destination = trace.original_process.run(
             trace.SCRIPT, request, exe=host, timeout=90, out=out)
         return observation, request, root
+
+    def test_native_g_refusal_reaches_natural_exit(self):
+        display = {"id": "8", "size": "1920x1200", "main_display_id": "1"}
+        placed = {"pid": 0, "display": support.display_observation(display), "ok": True,
+                  "frontmost_is_target": False, "on_display": True}
+        body = json.dumps(placed).replace('"pid": 0', '"pid": %s')
+        for invocation in (1, 2):
+            observation, _, root = self.observe(
+                candidate=True, refusal=True, window_probe=True,
+                probe_body=f"""printf '{body}\n' "$pid"
+""", invocation=invocation)
+            self.assertEqual(observation["status"], "unsupported", observation)
+            self.assertEqual(observation["debuggee_exit_status"], 4)
+            self.assertEqual(observation["gl_refusal"], "fixture")
+            self.assertIsNotNone(observation["refusal_dispatch"]["target"], observation)
+            self.assertTrue(trace._settled(trace._document(root / "out/lifecycle.json")))
 
     def test_candidate_observation_is_admitted(self):
         for variant in ("", "-debug"):

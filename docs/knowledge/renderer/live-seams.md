@@ -49,9 +49,9 @@ Use exact symbol matches to open the function that owns the current effect. For 
   4. Update the expected guard/replacement counts in `validation/live_host.mm` (`site_table_guards_and_hardening`) and rebuild both architectures.
 
 ### `renderer/live/eu4_gl_live.cpp`
-- Export `extern "C" __attribute__((visibility("default"))) <ret> eu4_gl_live_<name>(...)` using `eu4_live_range_readable` and engine helpers under `renderer/engine/` (24 registered `site` entries covering init/state/buffer/shader/texture/render-target/clear/draw/present/resolve, including `set_index_buffer`, `draw_indexed`, `update_texture`, `update_index_buffer`, `destroy_shader`, `set_rasterizer_state`, `clear`, `create_render_target_texture`, `set_render_target`, `resolve`).
+- Export `extern "C" __attribute__((visibility("default"))) <ret> eu4_gl_live_<name>(...)` using `eu4_live_range_readable` and engine helpers under `renderer/engine/` (25 registered `site` entries covering init/state/buffer/shader/texture/render-target/clear/draw/present/resolve, including `set_index_buffer`, `draw_indexed`, `update_texture`, `update_index_buffer`, `destroy_shader`, `set_rasterizer_state`, `clear`, `create_render_target_texture`, `set_render_target`, `resolve`).
 - Add one `{ "<site>", kRva, "_Gfx...", len, kPrologue, reinterpret_cast<void (*)(void)>(eu4_gl_live_<name>) }` row to `registrations[]` in `eu4_gl_live_install`.
-- Invoke via `eu4_trace` with `mode: "gl-live"`, `site: "<site>"`, `replacement: "eu4_gl_live_<name>"`.
+- Invoke via `eu4_trace` with `mode: "gl-live"`, `site: "<site>"`, `replacement: "eu4_gl_live_<name>"`. Use `site: "all"` for cumulative dispatch, and cite the trace for each exercised site claimed.
 
 ## 4. Live Differential Contract (`validation/function_compare.py`)
 
