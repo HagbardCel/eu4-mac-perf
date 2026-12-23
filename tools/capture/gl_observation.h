@@ -51,10 +51,28 @@ typedef struct {
     int32_t width;
     int32_t height;
     int32_t samples;
+    int32_t color_bits[4];
     int32_t depth_type;
+    uint32_t depth_name;
+    int32_t depth_format;
+    int32_t depth_bits;
     int32_t stencil_type;
+    uint32_t stencil_name;
+    int32_t stencil_format;
+    int32_t stencil_bits;
     uint32_t framebuffer_status;
 } Eu4GlContinuity;
+
+/* Independent Cocoa content-view geometry witness for default drawables whose
+ * CGL surface backing size is not explicitly enabled (never uses GL_VIEWPORT). */
+typedef struct {
+    bool valid;
+    int64_t window_number;
+    double backing_scale;
+    int32_t bounds[2];
+    int32_t backing[2];
+    int32_t content[2];
+} Eu4GlSurfaceWitness;
 
 typedef enum {
     EU4_GL_SCOPE_FULL = 0,      /* qualification: observe every supported input */
@@ -79,11 +97,16 @@ typedef struct {
 
     Eu4Draw draw;
     Eu4GlScope scope;
+    bool skip_pre_image;
     bool skip_post_image;
-    bool drawable_image, drawable_view_extent_used;
+    bool drawable_image, drawable_view_extent_used, surface_witness_used;
     int32_t drawable_view_extent[2];
+    Eu4GlSurfaceWitness surface;
     bool (*known_attachment)(void *, const Eu4GlContinuity *);
     bool (*target_texture)(void *, uint32_t);
+    bool (*reuse_texture)(void *, uint32_t name, uint32_t target,
+                          int32_t base_level, int32_t max_level,
+                          uint32_t min_filter);
     void *attachment_owner;
     uint32_t native_program[2];
     int32_t uniform_probe;   /* capture only: 1 + a selected zero-based element */
@@ -110,6 +133,14 @@ typedef struct {
 
     Eu4GlContinuity continuity[2];
     bool continuity_present[2];
+    /* Blit destination framebuffer witness and target (when draw != read). */
+    Eu4GlContinuity dst_continuity[2];
+    bool dst_continuity_present[2];
+    Eu4Target dst_target[2];
+    /* Copy destination 2D texture witness (for glCopyTexSubImage2D). */
+    Eu4Texture copy_dest_texture;
+    uint32_t copy_dest_native_texture;
+    bool copy_dest_reused;
 
     /* Process-local native object names aligned to the canonical resource
      * indices of each phase's observed workload. They are witnesses, not
@@ -135,6 +166,17 @@ Eu4Status eu4_gl_observe_present(Eu4GlObservation *observation, char *reason, si
 
 Eu4Status eu4_gl_observe_clear(Eu4GlObservation *observation, uint32_t mask,
                               char *reason, size_t reason_size);
+
+Eu4Status eu4_gl_observe_copy(Eu4GlObservation *observation, uint32_t target,
+                              int32_t level, int32_t dx, int32_t dy,
+                              int32_t x, int32_t y, int32_t width,
+                              int32_t height, char *reason, size_t reason_size);
+
+Eu4Status eu4_gl_observe_blit(Eu4GlObservation *observation,
+                              int32_t sx0, int32_t sy0, int32_t sx1, int32_t sy1,
+                              int32_t dx0, int32_t dy0, int32_t dx1, int32_t dy1,
+                              uint32_t mask, uint32_t filter, char *reason,
+                              size_t reason_size);
 
 /* Observe the complete effective input state again (qualification contract). */
 Eu4Status eu4_gl_observe_after(Eu4GlObservation *observation, char *reason,

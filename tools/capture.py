@@ -563,13 +563,27 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
                     f"the launch receipt is malformed: {type(error).__name__}: {error}")
             if observation is not None and "submissions" in observation:
                 try:
-                    windows = {p["game_window"]["window_id"] for p in probes
-                               if p.get("ok") is True}
+                    placed_probes = [p for p in probes if p.get("ok") is True]
+                    windows = {p["game_window"]["window_id"] for p in placed_probes}
+                    expected_sizes = {
+                        tuple(p["expected"]["size"]) for p in placed_probes
+                        if isinstance(p.get("expected"), dict) and
+                        isinstance(p["expected"].get("size"), list)
+                    }
                     if any(event["view_region"]["window"] not in windows
                            for event in observation["submissions"]
                            if "view_region" in event):
                         scientific.append(
                             "the diagnostic drawable was outside the verified window")
+                    for event in observation["submissions"]:
+                        if "surface" not in event:
+                            continue
+                        surf = event["surface"]
+                        if surf["window_number"] not in windows or (
+                                expected_sizes and tuple(surf["content"]) not in expected_sizes):
+                            scientific.append(
+                                "the drawable surface witness disagrees with the verified window")
+                            break
                 except (KeyError, TypeError, ValueError, AttributeError) as error:
                     scientific.append(
                         f"the retained drawable witness is malformed: {error}")
@@ -998,34 +1012,118 @@ def _verify_observation(request: dict, observation: dict,
         legacy_gl_context(observation.get("context"))
 
 
-def _verify_continuity(event: dict, selection: dict, problems: list[str]) -> None:
-    before_continuity = _mapping(event.get("before"), "before continuity", problems)
-    after = _mapping(event.get("after"), "after observation", problems)
+def _verify_continuity_pair(before_continuity: dict, after: dict,
+                            selection: dict, problems: list[str], *,
+                            check_selection: bool = True) -> None:
     for field in CONTINUITY_FIELDS:
         if field not in before_continuity or field not in after:
             problems.append(f"continuity field {field} is missing")
         elif type(before_continuity[field]) is not type(after[field]) or \
                 before_continuity[field] != after[field]:
             problems.append(f"continuity failed on {field}")
+    for extra in ("color_bits", "depth_name", "depth_format", "depth_bits",
+                  "stencil_name", "stencil_format", "stencil_bits"):
+        if extra in before_continuity or extra in after:
+            if before_continuity.get(extra) != after.get(extra):
+                problems.append(f"continuity failed on {extra}")
     if not _address(before_continuity.get("context")):
         problems.append("the context witness is invalid")
     drawable = before_continuity.get("draw_framebuffer") == 0
-    expected = {"attachment_type": 0 if drawable else 0x1702, "draw_buffer": 0x405 if drawable else 0x8CE0,
-                "framebuffer_status": 0x8CD5, "format": 0x8058, "attachment_level": 0,
-                "depth_type": 0, "stencil_type": 0}
-    if any(not _integer(before_continuity.get(key)) or before_continuity[key] != value for key, value in expected.items()):
+    att_type = before_continuity.get("attachment_type")
+    valid_att = (att_type == 0) if drawable else (att_type in (0x1702, 0x8D41))
+    valid_buf = (0x405 if drawable else 0x8CE0)
+    if not (_integer(att_type) and valid_att and
+            _integer(before_continuity.get("draw_buffer")) and
+            before_continuity["draw_buffer"] == valid_buf and
+            _integer(before_continuity.get("framebuffer_status")) and
+            before_continuity["framebuffer_status"] == 0x8CD5 and
+            _integer(before_continuity.get("format")) and
+            before_continuity["format"] in (0x8058, 0x8051, 0x8C43, 0x822E) and
+            _integer(before_continuity.get("attachment_level")) and
+            before_continuity["attachment_level"] == 0 and
+            _integer(before_continuity.get("depth_type")) and
+            before_continuity["depth_type"] in (0, 0x8D41) and
+            _integer(before_continuity.get("stencil_type")) and
+            before_continuity["stencil_type"] in (0, 0x8D41)):
         problems.append("unsupported observed attachment configuration")
     if any(not _integer(before_continuity.get(key)) or before_continuity[key] < 0
            for key in ("draw_framebuffer", "read_framebuffer", "read_buffer", "attachment_name")) or \
             before_continuity.get("draw_framebuffer") != before_continuity.get("read_framebuffer") or \
             not (0 if drawable else 1) <= before_continuity.get("attachment_name", -1) <= 0xFFFFFFFF:
         problems.append("the framebuffer or attachment witness is invalid")
-    if not _integer(before_continuity.get("samples")) or before_continuity["samples"] not in (0, 1):
+    if not _integer(before_continuity.get("samples")) or not 0 <= before_continuity["samples"] <= 64:
         problems.append("the observed sample count is invalid")
     for field in ("width", "height"):
         value, key = before_continuity.get(field), f"expected_{field}"
-        if not _integer(value) or not 1 <= value <= 8192 or (key in selection and selection[key] != value):
+        if not _integer(value) or not 1 <= value <= 8192 or (
+                check_selection and key in selection and selection[key] != value):
             problems.append(f"the observed {key} does not satisfy the request")
+
+
+def _verify_continuity(event: dict, selection: dict, problems: list[str]) -> None:
+    before_continuity = _mapping(event.get("before"), "before continuity", problems)
+    after = _mapping(event.get("after"), "after observation", problems)
+    _verify_continuity_pair(before_continuity, after, selection, problems)
+    if event.get("kind") == "glBlitFramebufferEXT":
+        dst_before = _mapping(event.get("dst_before"), "destination before continuity", problems)
+        dst_after = _mapping(event.get("dst_after"), "destination after observation", problems)
+        _verify_continuity_pair(dst_before, dst_after, selection, problems, check_selection=False)
+
+
+def _scissor_covers(box: list[int], width: int, height: int) -> bool:
+    return box[0] <= 0 and box[1] <= 0 and box[0] + box[2] >= width and box[1] + box[3] >= height
+
+
+def _effective_clear_aspects(target: dict, op: dict) -> int:
+    state = op["state"]
+    scissor = state["scissor"]
+    if scissor["enabled"] and not _scissor_covers(scissor["box"], target["width"], target["height"]):
+        return 0
+    mask = op["mask"]
+    aspects = 0
+    if mask & 0x4000:
+        if all(state["color_mask"][i] for i in range(4) if target["color_bits"][i] > 0):
+            aspects |= 1
+    if (mask & 0x0100) and target["depth_bits"] > 0 and state["depth"]["write"]:
+        aspects |= 2
+    if (mask & 0x0400) and target["stencil_bits"] > 0 and (
+            state.get("gl_state", {}).get("stencil", {}).get("write_mask", 0) & 0xFF) == 0xFF:
+        aspects |= 4
+    return aspects
+
+
+def _verify_surface_witness(event: dict, before: dict, problems: list[str]) -> None:
+    if "view_region" in event:
+        problems.append("diagnostic viewport fallback is not admissible for replay")
+    if "surface" not in event:
+        return
+    surface = _mapping(event.get("surface"), "surface witness", problems)
+    scale = surface.get("backing_scale")
+    bounds = surface.get("bounds")
+    backing = surface.get("backing")
+    content = surface.get("content")
+    if (not _integer(surface.get("window_number")) or
+            isinstance(scale, bool) or not isinstance(scale, (int, float)) or scale <= 0 or
+            not all(isinstance(v, list) and len(v) == 2 and all(_integer(x) and x > 0 for x in v)
+                    for v in (bounds, backing, content)) or
+            bounds != content or
+            [round(bounds[0] * scale), round(bounds[1] * scale)] != backing or
+            backing != [before.get("width"), before.get("height")]):
+        problems.append("surface geometry witness disagrees with the observed drawable")
+
+
+def _verify_target_continuity(target: dict, before: dict, problems: list[str]) -> None:
+    for field in ("width", "height"):
+        if target[field] != before[field]:
+            problems.append(f"the target {field} disagrees with the attachment")
+    expected_samples = max(before["samples"], 1) if _integer(before.get("samples")) else -1
+    expected_depth = before.get("depth_bits", 0)
+    expected_stencil = before.get("stencil_bits", 0)
+    if (target["internal_format"] != before["format"] or
+            target["samples"] != expected_samples or
+            target["depth_bits"] != expected_depth or
+            target["stencil_bits"] != expected_stencil):
+        problems.append("the target format, samples or attachments disagree with continuity")
 
 
 def _verify_workload(directory: Path, request: dict, observation: dict,
@@ -1117,6 +1215,34 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     target_allocations = set()
     offset = 0
     context = None
+    modern = "submissions" in observation
+
+    def check_target_binding(target_id: str, witness_str: str | None, cont: dict,
+                             *, is_post_swap_clear: bool = False,
+                             clear_establishes_color: bool = False) -> None:
+        nonlocal drawable, needs_clear
+        target_index, target = targets[target_id]
+        if cont["draw_framebuffer"] == 0:
+            if needs_clear:
+                if not is_post_swap_clear or not clear_establishes_color:
+                    raise EvidenceError("post-swap drawable contents require a full color clear")
+                needs_clear = False
+            if drawable is not None and drawable[0] != target_index:
+                raise EvidenceError("the canonical drawable target changed")
+            drawable = (target_index, cont)
+            if modern and witness_str != "drawable":
+                raise EvidenceError("contradictory drawable witness")
+        elif modern:
+            if cont["attachment_type"] == 0x1702:
+                if allocation("texture", target["color_texture"], witness_str) != f'texture/{cont["attachment_name"]}':
+                    raise EvidenceError("canonical target disagrees with native attachment")
+                target_allocations.add(witness_str)
+            elif cont["attachment_type"] == 0x8D41:
+                if allocation("renderbuffer", target_id, witness_str) != f'renderbuffer/{cont["attachment_name"]}':
+                    raise EvidenceError("canonical target disagrees with native attachment")
+            else:
+                raise EvidenceError("unsupported native target attachment type")
+
     for sequence, event in enumerate(events):
         end = event["operation_end"]
         if not all(_integer(event[k]) for k in ("sequence", "first_operation", "operation_end")) or \
@@ -1145,6 +1271,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         before = event["before"]
         op = ops[end - 1]
         if op["kind"] == "frame":
+            _verify_surface_witness(event, before, problems)
             if not frame_request or end != offset + 1 or drawable is None or needs_clear or \
                     event.get("kind") != "NSOpenGLContext.flushBuffer" or \
                     event.get("side") != "before_swap" or event.get("frame") != len(expected_images) or \
@@ -1154,26 +1281,72 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             needs_clear, offset = True, end
             continue
         _verify_continuity(event, start_selection, problems)
+        _verify_surface_witness(event, before, problems)
         context = before["context"] if context is None else context
         if before["context"] != context:
             problems.append("submission context disagrees with the transaction")
+        event_kind = event.get("kind")
+        if event_kind in ("glCopyTexSubImage2D", "glBlitFramebufferEXT"):
+            if op["kind"] != "transfer" or end != offset + 1:
+                raise EvidenceError("canonical transfer disagrees with the native submission")
+            if not isinstance(event.get("native"), dict):
+                raise EvidenceError("transfer submission lacks native witness")
+            native = event["native"]
+            src_index, src_target = targets[op["source_target"]]
+            _verify_target_continuity(src_target, before, problems)
+            check_target_binding(op["source_target"], event.get("native_source_target"), before)
+            if event.get("source_target") != op["source_target"] or event.get("updates", []) != []:
+                raise EvidenceError("transfer source or updates disagree with native witness")
+            if event_kind == "glCopyTexSubImage2D":
+                sx, sy, sw, sh = native["source_region"]
+                dx, dy = native["destination_offset"]
+                if (op.get("destination_texture") != event.get("destination_texture") or
+                        "destination_target" in op or
+                        op.get("destination_level") != native["level"] or
+                        op["src_rect"] != [sx, sy, sx + sw, sy + sh] or
+                        op["dst_rect"] != [dx, dy, dx + sw, dy + sh] or
+                        op["mask"] != 0x4000 or op["filter"] != 0x2600 or
+                        native.get("texture_target") != 0x0DE1 or
+                        native.get("read_framebuffer") != before["read_framebuffer"]):
+                    raise EvidenceError("copy transfer witness disagrees with canonical operation")
+                dst_key = allocation("texture", op["destination_texture"],
+                                     event.get("native_destination_texture"))
+                if dst_key != f'texture/{native["destination_texture"]}':
+                    raise EvidenceError("copy transfer destination texture witness disagrees")
+                uploads.discard(dst_key)
+            else:
+                dst_before = event["dst_before"]
+                dst_index, dst_target = targets[op["destination_target"]]
+                _verify_target_continuity(dst_target, dst_before, problems)
+                if (op.get("destination_target") != event.get("destination_target") or
+                        "destination_texture" in op or
+                        op["src_rect"] != native["source_region"] or
+                        op["dst_rect"] != native["destination_region"] or
+                        op["mask"] != native["mask"] or
+                        op["filter"] != native["filter"] or
+                        native.get("read_framebuffer") != before["read_framebuffer"] or
+                        native.get("draw_framebuffer") != dst_before["draw_framebuffer"]):
+                    raise EvidenceError("blit transfer witness disagrees with canonical operation")
+                full_blit = bool(
+                    (op["mask"] & 0x4000) and
+                    not (op.get("scissor", {}).get("enabled") and not _scissor_covers(
+                        op["scissor"]["box"], dst_target["width"], dst_target["height"])) and
+                    min(op["dst_rect"][0], op["dst_rect"][2]) <= 0 and
+                    min(op["dst_rect"][1], op["dst_rect"][3]) <= 0 and
+                    max(op["dst_rect"][0], op["dst_rect"][2]) >= dst_target["width"] and
+                    max(op["dst_rect"][1], op["dst_rect"][3]) >= dst_target["height"])
+                check_target_binding(op["destination_target"],
+                                     event.get("native_destination_target"), dst_before,
+                                     is_post_swap_clear=True,
+                                     clear_establishes_color=full_blit)
+            offset = end
+            continue
         target_index, target = targets[op["target"]]
-        modern = "submissions" in observation
-        if before["draw_framebuffer"] == 0:
-            if needs_clear and (op["kind"] != "clear" or op["mask"] != 0x4000
-                                or op["state"]["scissor"]["enabled"] or not all(op["state"]["color_mask"])):
-                raise EvidenceError("post-swap drawable contents require a full color clear")
-            if drawable is not None and drawable[0] != target_index:
-                raise EvidenceError("the canonical drawable target changed")
-            needs_clear, drawable = False, (target_index, before)
-            if modern and event.get("native_target") != "drawable":
-                raise EvidenceError("contradictory drawable witness")
-        elif modern:
-            witness = event["native_target"]
-            if allocation("texture", target["color_texture"], witness) != f'texture/{before["attachment_name"]}':
-                raise EvidenceError("canonical target disagrees with native attachment")
-            target_allocations.add(witness)
-        kind = "clear" if event.get("kind") == "glClear" else "draw"
+        kind = "clear" if event_kind == "glClear" else "draw"
+        clear_full_color = (kind == "clear" and (_effective_clear_aspects(target, op) & 1) != 0)
+        check_target_binding(op["target"], event.get("native_target"), before,
+                             is_post_swap_clear=(kind == "clear"),
+                             clear_establishes_color=clear_full_color)
         if op["kind"] != kind or any(row["kind"] not in ("buffer_update", "texture_update")
                                     for row in ops[offset:end - 1]):
             raise EvidenceError("canonical operations disagree with the native submission")
@@ -1181,12 +1354,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                        event.get("program") != op.get("program")):
             raise EvidenceError("canonical updates, target or program disagree with the native witness")
         offset = end
-        for field in ("width", "height"):
-            if target[field] != before[field]:
-                problems.append(f"the target {field} disagrees with the attachment")
-        if target["internal_format"] != before["format"] or target["samples"] != 1 or \
-                target["depth_bits"] != 0 or target["stencil_bits"] != 0:
-            problems.append("the target format, samples or attachments disagree with continuity")
+        _verify_target_continuity(target, before, problems)
         if sequence == 0 and not frame_request and (kind == "clear") != bool(selection.get("start_clear")):
             problems.append("the observed start does not satisfy the request")
         if kind == "clear":
@@ -1250,7 +1418,8 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                 observation.get("start") != start:
             problems.append("the presentation boundaries disagree with the request")
     elif not prefix:
-        expected_images = [(offset - 1, targets[ops[-1]["target"]][0], f"observed-{offset - 1}-post.bgra")]
+        last_target = ops[-1].get("target") or ops[-1].get("destination_target") or workload["output"]
+        expected_images = [(offset - 1, targets[last_target][0], f"observed-{offset - 1}-post.bgra")]
     if [(image["operation"], image["target"], image["file"]) for image in images] != expected_images:
         problems.append("the observation has the wrong operation or target association or image identity")
 

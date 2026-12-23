@@ -25,9 +25,13 @@
 #define GL_TEXTURE_2D 0x0DE1u
 #define GL_RGBA8 0x8058u
 #define GL_RGB8 0x8051u
+#define GL_LUMINANCE8 0x8040u
+#define GL_R32F 0x822Eu
 #define GL_TEXTURE_CUBE_MAP 0x8513u
 #define GL_SRGB8_ALPHA8 0x8C43u
 #define GL_RGBA16F 0x881Au
+#define GL_NEAREST_FILTER 0x2600u
+#define GL_LINEAR_FILTER 0x2601u
 #define GL_COMPRESSED_RGBA_S3TC_DXT1_EXT 0x83F1u
 #define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT 0x8C4Du
 #define GL_COMPRESSED_RGBA_S3TC_DXT3_EXT 0x83F2u
@@ -94,6 +98,7 @@ static bool parse_layout(NSString *text, Eu4Layout *out) {
     if ([text isEqualToString:@"RGBA8"]) { *out = EU4_LAYOUT_RGBA8; return true; }
     if ([text isEqualToString:@"BGRA8"]) { *out = EU4_LAYOUT_BGRA8; return true; }
     if ([text isEqualToString:@"RGBA16F"]) { *out = EU4_LAYOUT_RGBA16F; return true; }
+    if ([text isEqualToString:@"L8"]) { *out = EU4_LAYOUT_L8; return true; }
     return false;
 }
 
@@ -206,9 +211,15 @@ static Eu4Status load_target(Eu4Loader *loader, NSDictionary *object,
             target->initialization = EU4_ATTACHMENT_CLEAR;
         } else if ([initialization isEqualToString:@"existing"]) {
             target->initialization = EU4_ATTACHMENT_EXISTING;
+        } else if ([initialization isEqualToString:@"undefined"]) {
+            target->initialization = EU4_ATTACHMENT_UNDEFINED;
         } else {
             return fail(reason, size, @"target initialization %@ is unknown", initialization);
         }
+    }
+    if (object[@"drawable"] != nil &&
+        eu4_io_field(object, @"drawable", &target->drawable) == false) {
+        return fail(reason, size, @"target drawable flag is not a boolean");
     }
 
     /* Parse every supplied initialization field; eu4_workload_validate decides
@@ -1010,9 +1021,70 @@ static Eu4Status load_operation(Eu4Loader *loader, Eu4Workload *workload,
         recreate->texture = resolved.unsignedIntValue;
         return EU4_OK;
     }
-    if ([kind isEqualToString:@"copy"]) {
-        return unsupported(reason, size,
-                           @"operation %@ has no admitted execution semantics", kind);
+    if ([kind isEqualToString:@"transfer"]) {
+        operation->kind = EU4_OP_TRANSFER;
+        Eu4Transfer *transfer = &operation->value.transfer;
+        transfer->destination_target = EU4_NO_TARGET;
+        transfer->destination_texture = EU4_NO_TEXTURE_INDEX;
+        Eu4Status status = resolve_reference(
+            targets, record[@"source_target"], @"transfer source", "target",
+            &transfer->source_target, reason, size);
+        if (status != EU4_OK) return status;
+        const bool has_target = record[@"destination_target"] != nil;
+        const bool has_texture = record[@"destination_texture"] != nil;
+        if (has_target == has_texture) {
+            return fail(reason, size,
+                        @"transfer %lu must name exactly one destination target or texture",
+                        (unsigned long)i);
+        }
+        if (has_texture) {
+            transfer->dst_is_texture = true;
+            status = resolve_reference(
+                textures, record[@"destination_texture"], @"transfer destination",
+                "texture", &transfer->destination_texture, reason, size);
+            if (status != EU4_OK) return status;
+            if (!eu4_io_field(record, @"destination_level",
+                              &transfer->destination_level)) {
+                return fail(reason, size,
+                            @"transfer %lu is missing its destination level",
+                            (unsigned long)i);
+            }
+        } else {
+            if (record[@"destination_level"] != nil) {
+                return fail(reason, size,
+                            @"target transfer %lu cannot declare a texture level",
+                            (unsigned long)i);
+            }
+            status = resolve_reference(
+                targets, record[@"destination_target"], @"transfer destination",
+                "target", &transfer->destination_target, reason, size);
+            if (status != EU4_OK) return status;
+        }
+        if (!eu4_io_array_values(record, @"src_rect", transfer->src_rect, 4) ||
+            !eu4_io_array_values(record, @"dst_rect", transfer->dst_rect, 4) ||
+            !eu4_io_field(record, @"mask", &transfer->mask) ||
+            !eu4_io_field(record, @"filter", &transfer->filter)) {
+            return fail(reason, size,
+                        @"transfer %lu is missing its region, mask or filter",
+                        (unsigned long)i);
+        }
+        if (record[@"scissor"] != nil) {
+            NSDictionary *scissor = record[@"scissor"];
+            if (![scissor isKindOfClass:NSDictionary.class] ||
+                !eu4_io_field(scissor, @"enabled", &transfer->scissor) ||
+                !eu4_io_array_values(scissor, @"box", transfer->scissor_box, 4)) {
+                return fail(reason, size,
+                            @"transfer %lu scissor state is incomplete",
+                            (unsigned long)i);
+            }
+        }
+        if (record[@"framebuffer_srgb"] != nil &&
+            !eu4_io_field(record, @"framebuffer_srgb", &transfer->framebuffer_srgb)) {
+            return fail(reason, size,
+                        @"transfer %lu framebuffer_srgb is not a boolean",
+                        (unsigned long)i);
+        }
+        return EU4_OK;
     }
     return fail(reason, size, @"operation %lu has an unknown kind %@",
                 (unsigned long)i, kind);
@@ -1122,8 +1194,11 @@ Eu4Status eu4_workload_admit_target(const Eu4Target *target, bool incremental,
     if (target == NULL || (incremental && target->color_texture != -1)) {
         return fail(reason, reason_size, @"creation needs a target without a texture index");
     }
-    const bool undefined = incremental &&
-                           target->initialization == EU4_ATTACHMENT_UNDEFINED;
+    if (target->drawable && target->color_texture >= 0) {
+        return fail(reason, reason_size,
+                    @"a drawable target cannot be backed by a workload texture");
+    }
+    const bool undefined = target->initialization == EU4_ATTACHMENT_UNDEFINED;
     if (target->initialization != EU4_ATTACHMENT_SEED &&
         target->initialization != EU4_ATTACHMENT_CLEAR &&
         target->initialization != EU4_ATTACHMENT_EXISTING && !undefined) {
@@ -1141,8 +1216,13 @@ Eu4Status eu4_workload_admit_target(const Eu4Target *target, bool incremental,
     if (target->samples == 0) {
         return fail(reason, reason_size, @"target has a zero sample count");
     }
+    if (target->samples > 1 && target->initialization == EU4_ATTACHMENT_SEED) {
+        return fail(reason, reason_size,
+                    @"a multisampled target cannot be initialized from a single-sample seed image");
+    }
     if ((target->internal_format == GL_RGBA8 ||
          target->internal_format == GL_RGB8 ||
+         target->internal_format == GL_R32F ||
          target->internal_format == GL_SRGB8_ALPHA8) &&
         target->srgb != (target->internal_format == GL_SRGB8_ALPHA8)) {
         return fail(reason, reason_size,
@@ -1153,6 +1233,12 @@ Eu4Status eu4_workload_admit_target(const Eu4Target *target, bool incremental,
          target->color_bits[2] != 8 || target->color_bits[3] != 0)) {
         return fail(reason, reason_size,
                     @"RGB8 target has an invalid component precision");
+    }
+    if (target->internal_format == GL_R32F &&
+        (target->color_bits[0] != 32 || target->color_bits[1] != 0 ||
+         target->color_bits[2] != 0 || target->color_bits[3] != 0)) {
+        return fail(reason, reason_size,
+                    @"R32F target has an invalid component precision");
     }
 
     bool has_seed = target->initial_color.data != NULL ||
@@ -1297,6 +1383,12 @@ static Eu4Status level_payload(const Eu4TextureLevel *level, bool cube,
     }
     /* The declared payload encoding must agree with the internal format. */
     switch (level->internal_format) {
+        case GL_LUMINANCE8:
+            if (level->compressed || level->layout != EU4_LAYOUT_L8) {
+                return fail(reason, size,
+                            @"texture level layout disagrees with its format");
+            }
+            break;
         case GL_RGB8:
             if (level->compressed ||
                 (level->layout != EU4_LAYOUT_RGBA8 &&
@@ -2045,6 +2137,179 @@ Eu4Status eu4_workload_admit_operation(const Eu4Workload *workload,
         return EU4_OK;
     }
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
+    if (operation->kind == EU4_OP_TRANSFER) {
+        const Eu4Transfer *transfer = &operation->value.transfer;
+        if (transfer->source_target >= workload->target_count ||
+            (state->target_alive && !state->target_alive[transfer->source_target])) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfers from a missing target", ordinal);
+        }
+        const Eu4Target *src = &workload->targets[transfer->source_target];
+        if (transfer->mask == 0 ||
+            (transfer->mask & ~(EU4_CLEAR_COLOR | EU4_CLEAR_DEPTH |
+                                EU4_CLEAR_STENCIL)) != 0) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfer has an invalid buffer mask", ordinal);
+        }
+        if (transfer->filter != GL_NEAREST_FILTER &&
+            transfer->filter != GL_LINEAR_FILTER) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfer has an invalid filter", ordinal);
+        }
+        if ((transfer->mask & (EU4_CLEAR_DEPTH | EU4_CLEAR_STENCIL)) != 0 &&
+            transfer->filter != GL_NEAREST_FILTER) {
+            return fail(reason, reason_size,
+                        @"operation %zu depth or stencil transfer requires nearest filtering",
+                        ordinal);
+        }
+        if ((transfer->mask & EU4_CLEAR_DEPTH) != 0 && src->depth_bits == 0) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfers depth from a target without depth", ordinal);
+        }
+        if ((transfer->mask & EU4_CLEAR_STENCIL) != 0 && src->stencil_bits == 0) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfers stencil from a target without stencil", ordinal);
+        }
+        if (transfer->scissor &&
+            (transfer->scissor_box[2] < 0 || transfer->scissor_box[3] < 0)) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfer scissor has a negative extent", ordinal);
+        }
+        auto rect_in_bounds = [](const int32_t r[4], uint32_t w, uint32_t h) {
+            return r[0] >= 0 && r[1] >= 0 && r[2] >= 0 && r[3] >= 0 &&
+                   r[0] != r[2] && r[1] != r[3] &&
+                   (uint32_t)r[0] <= w && (uint32_t)r[2] <= w &&
+                   (uint32_t)r[1] <= h && (uint32_t)r[3] <= h;
+        };
+        if (!rect_in_bounds(transfer->src_rect, src->width, src->height)) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfer source rectangle is outside its target",
+                        ordinal);
+        }
+        if (transfer->dst_is_texture) {
+            if (transfer->destination_target != EU4_NO_TARGET ||
+                transfer->destination_texture >= state->texture_count ||
+                !state->texture_alive[transfer->destination_texture]) {
+                return fail(reason, reason_size,
+                            @"operation %zu transfers to a missing texture", ordinal);
+            }
+            if (src->color_texture >= 0 &&
+                (uint32_t)src->color_texture == transfer->destination_texture) {
+                return fail(reason, reason_size,
+                            @"operation %zu transfers a target into its own colour texture",
+                            ordinal);
+            }
+            if (transfer->mask != EU4_CLEAR_COLOR ||
+                transfer->filter != GL_NEAREST_FILTER ||
+                transfer->scissor) {
+                return fail(reason, reason_size,
+                            @"operation %zu texture transfer requires un-scissored nearest colour copy",
+                            ordinal);
+            }
+            const Eu4Texture *tex = &state->textures[transfer->destination_texture];
+            if (tex->target != GL_TEXTURE_2D) {
+                return unsupported(reason, reason_size,
+                                   @"operation %zu transfers into a non-2D texture", ordinal);
+            }
+            uint32_t dst_w = 0, dst_h = 0;
+            if (tex->level_count == 0) {
+                if (transfer->destination_level != 0) {
+                    return fail(reason, reason_size,
+                                @"operation %zu transfers to a nonzero level of target storage",
+                                ordinal);
+                }
+                bool found = false;
+                for (size_t t = 0; t < workload->target_count; t++) {
+                    if (workload->targets[t].color_texture ==
+                        (int32_t)transfer->destination_texture) {
+                        dst_w = workload->targets[t].width;
+                        dst_h = workload->targets[t].height;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    return fail(reason, reason_size,
+                                @"operation %zu destination target texture has no owner",
+                                ordinal);
+                }
+            } else {
+                const Eu4TextureLevel *level =
+                    eu4_gfx_texture_level(tex, transfer->destination_level);
+                if (level == NULL) {
+                    return fail(reason, reason_size,
+                                @"operation %zu transfers to an undeclared texture level",
+                                ordinal);
+                }
+                if (level->compressed) {
+                    return unsupported(reason, reason_size,
+                                       @"operation %zu transfers into a compressed texture",
+                                       ordinal);
+                }
+                dst_w = level->width;
+                dst_h = level->height;
+            }
+            if (!rect_in_bounds(transfer->dst_rect, dst_w, dst_h) ||
+                transfer->src_rect[2] <= transfer->src_rect[0] ||
+                transfer->src_rect[3] <= transfer->src_rect[1] ||
+                transfer->dst_rect[2] <= transfer->dst_rect[0] ||
+                transfer->dst_rect[3] <= transfer->dst_rect[1] ||
+                (transfer->src_rect[2] - transfer->src_rect[0]) !=
+                    (transfer->dst_rect[2] - transfer->dst_rect[0]) ||
+                (transfer->src_rect[3] - transfer->src_rect[1]) !=
+                    (transfer->dst_rect[3] - transfer->dst_rect[1])) {
+                return fail(reason, reason_size,
+                            @"operation %zu texture transfer rectangles do not match or exceed bounds",
+                            ordinal);
+            }
+            return EU4_OK;
+        }
+        if (transfer->destination_texture != EU4_NO_TEXTURE_INDEX ||
+            transfer->destination_level != 0 ||
+            transfer->destination_target >= workload->target_count ||
+            (state->target_alive && !state->target_alive[transfer->destination_target])) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfers to a missing target", ordinal);
+        }
+        if (transfer->destination_target == transfer->source_target) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfers a target onto itself", ordinal);
+        }
+        const Eu4Target *dst = &workload->targets[transfer->destination_target];
+        if (!rect_in_bounds(transfer->dst_rect, dst->width, dst->height)) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfer destination rectangle is outside its target",
+                        ordinal);
+        }
+        if ((transfer->mask & EU4_CLEAR_DEPTH) != 0 && dst->depth_bits == 0) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfers depth to a target without depth", ordinal);
+        }
+        if ((transfer->mask & EU4_CLEAR_STENCIL) != 0 && dst->stencil_bits == 0) {
+            return fail(reason, reason_size,
+                        @"operation %zu transfers stencil to a target without stencil", ordinal);
+        }
+        if (src->samples > 1) {
+            if (dst->samples != 1 && dst->samples != src->samples) {
+                return fail(reason, reason_size,
+                            @"operation %zu multisample transfer sample counts are incompatible",
+                            ordinal);
+            }
+            if ((transfer->src_rect[2] - transfer->src_rect[0]) !=
+                    (transfer->dst_rect[2] - transfer->dst_rect[0]) ||
+                (transfer->src_rect[3] - transfer->src_rect[1]) !=
+                    (transfer->dst_rect[3] - transfer->dst_rect[1])) {
+                return fail(reason, reason_size,
+                            @"operation %zu multisample resolve requires matching extents",
+                            ordinal);
+            }
+        } else if (dst->samples > 1) {
+            return fail(reason, reason_size,
+                        @"operation %zu cannot transfer single-sample into multisampled target",
+                        ordinal);
+        }
+        return EU4_OK;
+    }
     return fail(reason, reason_size, @"operation %zu has an unknown kind", ordinal);
 }
 
@@ -2060,7 +2325,12 @@ static Eu4Status validate_initial(const Eu4Workload *workload, bool seed,
     if (!empty && (workload->target_count == 0 || workload->targets == NULL)) {
         return fail(reason, reason_size, @"ordered workload declares no targets");
     }
-    if (!empty && (workload->program_count == 0 || workload->programs == NULL)) {
+    bool has_draw = false;
+    for (size_t i = 0; i < workload->operation_count && workload->operations != NULL; i++) {
+        if (workload->operations[i].kind == EU4_OP_DRAW) { has_draw = true; break; }
+    }
+    if (!empty && ((workload->program_count == 0 && has_draw) ||
+                   (workload->program_count > 0 && workload->programs == NULL))) {
         return fail(reason, reason_size, @"ordered workload declares no programs");
     }
     if (!empty && workload->output_target >= workload->target_count) {
@@ -2126,20 +2396,44 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
         sizeof(Eu4Bytes));
     uint8_t **effective = (uint8_t **)calloc(workload->buffer_count == 0 ? 1 :
                                              workload->buffer_count, sizeof(uint8_t *));
+    uint8_t *target_defined = (uint8_t *)calloc(workload->target_count, sizeof(uint8_t));
+    int32_t *texture_owner = (int32_t *)malloc(
+        (workload->texture_count == 0 ? 1 : workload->texture_count) * sizeof(int32_t));
     if (indexed == NULL || effective == NULL || alive == NULL ||
-        texture_alive == NULL || current == NULL) {
+        texture_alive == NULL || current == NULL || target_defined == NULL ||
+        texture_owner == NULL) {
         free(indexed);
         free(effective);
         free(alive);
         free(texture_alive);
         free(current);
+        free(target_defined);
+        free(texture_owner);
         return fail(reason, reason_size, @"out of memory");
     }
     for (size_t i = 0; i < workload->buffer_count; i++) {
         alive[i] = 1;
         current[i] = workload->buffers[i];
     }
-    for (size_t i = 0; i < workload->texture_count; i++) texture_alive[i] = 1;
+    for (size_t i = 0; i < workload->texture_count; i++) {
+        texture_alive[i] = 1;
+        texture_owner[i] = -1;
+    }
+    size_t drawable_count = 0;
+    for (size_t i = 0; i < workload->target_count; i++) {
+        target_defined[i] = (uint8_t)eu4_gfx_target_initial_aspects(&workload->targets[i]);
+        if (workload->targets[i].drawable) drawable_count++;
+        if (workload->targets[i].color_texture >= 0) {
+            texture_owner[workload->targets[i].color_texture] = (int32_t)i;
+        }
+    }
+    if (drawable_count > 1) {
+        for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);
+        free(effective); free(indexed); free(alive); free(texture_alive);
+        free(current); free(target_defined); free(texture_owner);
+        return fail(reason, reason_size,
+                    @"an ordered workload may declare at most one drawable target");
+    }
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
         if (operation->kind == EU4_OP_DRAW &&
@@ -2168,10 +2462,133 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                                               index_bytes, index_size, reason,
                                               reason_size);
         if (result != EU4_OK) break;
-        if (operation->kind == EU4_OP_FRAME && i == 0) {
-            result = fail(reason, reason_size,
-                          @"a frame boundary must follow an operation");
-            break;
+        if (operation->kind == EU4_OP_CLEAR) {
+            const Eu4Clear *clear = &operation->value.clear;
+            const Eu4Target *target = &workload->targets[clear->target];
+            const uint32_t established = eu4_gfx_effective_clear_aspects(target, clear);
+            const bool zero_area = clear->state.scissor &&
+                (clear->state.scissor_box[2] <= 0 || clear->state.scissor_box[3] <= 0);
+            if (!zero_area) {
+                bool writes_color = (clear->mask & EU4_CLEAR_COLOR) != 0 &&
+                    ((target->color_bits[0] && clear->state.color_mask[0]) ||
+                     (target->color_bits[1] && clear->state.color_mask[1]) ||
+                     (target->color_bits[2] && clear->state.color_mask[2]) ||
+                     (target->color_bits[3] && clear->state.color_mask[3]));
+                if (writes_color && !(established & EU4_ASPECT_COLOR) &&
+                    !(target_defined[clear->target] & EU4_ASPECT_COLOR)) {
+                    result = fail(reason, reason_size,
+                                  @"operation %zu partial colour clear requires defined colour contents",
+                                  i);
+                    break;
+                }
+                if ((clear->mask & EU4_CLEAR_DEPTH) != 0 && clear->state.depth_write &&
+                    !(established & EU4_ASPECT_DEPTH) &&
+                    !(target_defined[clear->target] & EU4_ASPECT_DEPTH)) {
+                    result = fail(reason, reason_size,
+                                  @"operation %zu partial depth clear requires defined depth contents",
+                                  i);
+                    break;
+                }
+                if ((clear->mask & EU4_CLEAR_STENCIL) != 0 &&
+                    (clear->state.stencil_write_mask & 0xFFu) != 0u &&
+                    !(established & EU4_ASPECT_STENCIL) &&
+                    !(target_defined[clear->target] & EU4_ASPECT_STENCIL)) {
+                    result = fail(reason, reason_size,
+                                  @"operation %zu partial stencil clear requires defined stencil contents",
+                                  i);
+                    break;
+                }
+            }
+            target_defined[clear->target] |= (uint8_t)established;
+            continue;
+        }
+        if (operation->kind == EU4_OP_DRAW) {
+            const Eu4DrawOperation *draw = &operation->value.draw;
+            const Eu4Target *target = &workload->targets[draw->target];
+            const uint8_t defined = target_defined[draw->target];
+            if (draw->state.blend && !(defined & EU4_ASPECT_COLOR)) {
+                result = fail(reason, reason_size,
+                              @"operation %zu blends onto an undefined colour attachment", i);
+                break;
+            }
+            if (draw->state.depth_test && target->depth_bits > 0 &&
+                !(defined & EU4_ASPECT_DEPTH)) {
+                result = fail(reason, reason_size,
+                              @"operation %zu depth-tests an undefined depth attachment", i);
+                break;
+            }
+            if (draw->state.stencil_test && target->stencil_bits > 0 &&
+                !(defined & EU4_ASPECT_STENCIL)) {
+                result = fail(reason, reason_size,
+                              @"operation %zu stencil-tests an undefined stencil attachment", i);
+                break;
+            }
+            for (size_t b = 0; b < draw->texture_binding_count; b++) {
+                int32_t owner = texture_owner[draw->texture_bindings[b].texture_index];
+                if (owner >= 0 && !(target_defined[owner] & EU4_ASPECT_COLOR)) {
+                    result = fail(reason, reason_size,
+                                  @"operation %zu samples a target with undefined colour contents",
+                                  i);
+                    break;
+                }
+            }
+            if (result != EU4_OK) break;
+            continue;
+        }
+        if (operation->kind == EU4_OP_TRANSFER) {
+            const Eu4Transfer *transfer = &operation->value.transfer;
+            const uint8_t required = (uint8_t)eu4_gfx_clear_mask_to_aspects(transfer->mask);
+            if ((target_defined[transfer->source_target] & required) != required) {
+                result = fail(reason, reason_size,
+                              @"operation %zu transfers from an undefined attachment aspect", i);
+                break;
+            }
+            if (!transfer->dst_is_texture) {
+                const Eu4Target *dst = &workload->targets[transfer->destination_target];
+                if (eu4_gfx_transfer_covers_extent(transfer->dst_rect, transfer->scissor,
+                                                   transfer->scissor_box,
+                                                   dst->width, dst->height)) {
+                    target_defined[transfer->destination_target] |= required;
+                } else if ((target_defined[transfer->destination_target] & required) != required) {
+                    result = fail(reason, reason_size,
+                                  @"operation %zu partial transfer requires defined destination contents",
+                                  i);
+                    break;
+                }
+            } else {
+                int32_t owner = texture_owner[transfer->destination_texture];
+                if (owner >= 0) {
+                    const Eu4Target *dst = &workload->targets[owner];
+                    if (eu4_gfx_transfer_covers_extent(transfer->dst_rect, false, NULL,
+                                                       dst->width, dst->height)) {
+                        target_defined[owner] |= EU4_ASPECT_COLOR;
+                    } else if (!(target_defined[owner] & EU4_ASPECT_COLOR)) {
+                        result = fail(reason, reason_size,
+                                      @"operation %zu partial transfer requires defined target texture contents",
+                                      i);
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if (operation->kind == EU4_OP_FRAME) {
+            if (i == 0) {
+                result = fail(reason, reason_size,
+                              @"a frame boundary must follow an operation");
+                break;
+            }
+            if (!(target_defined[workload->output_target] & EU4_ASPECT_COLOR)) {
+                result = fail(reason, reason_size,
+                              @"operation %zu presents a target with undefined colour contents", i);
+                break;
+            }
+            if (i + 1 < workload->operation_count) {
+                for (size_t t = 0; t < workload->target_count; t++) {
+                    if (workload->targets[t].drawable) target_defined[t] = 0u;
+                }
+            }
+            continue;
         }
         if (operation->kind == EU4_OP_BUFFER_UPDATE) {
             const Eu4BufferUpdate *update = &operation->value.buffer_update;
@@ -2214,12 +2631,19 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             continue;
         }
     }
+    if (result == EU4_OK &&
+        !(target_defined[workload->output_target] & EU4_ASPECT_COLOR)) {
+        result = fail(reason, reason_size,
+                      @"ordered workload output target has undefined colour contents");
+    }
     for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);
     free(effective);
     free(indexed);
     free(alive);
     free(texture_alive);
     free(current);
+    free(target_defined);
+    free(texture_owner);
     return result;
 }
 
@@ -2282,7 +2706,7 @@ static Eu4Status load_document(NSString *directory, Eu4Workload *workload,
     workload->owner = (void *)CFBridgingRetain(loader.by_id);
 
     NSArray *resources = eu4_io_array(root, @"resources");
-    if (resources == nil || resources.count == 0) {
+    if (resources == nil || (root[@"operations"] == nil && resources.count == 0)) {
         return fail(reason, reason_size, @"workload declares no resources");
     }
     for (NSUInteger i = 0; i < resources.count; i++) {

@@ -157,12 +157,12 @@ static Eu4Status run_dynamic_lifecycle(
         return metal_incremental_create_target(prepared, &input, sampleable,
                                                 &index, &texture, reason, reason_size);
     };
-    Eu4Operation ordered_clear = clear(0, EU4_CLEAR_COLOR);
+    Eu4Operation ordered_clear = clear(0, EU4_CLEAR_DEPTH);
     Eu4Workload ordered = {.targets = &target, .target_count = 1,
                            .programs = &fixture.source, .program_count = 1,
                            .operations = &ordered_clear, .operation_count = 1};
     if (!expect(eu4_workload_validate(&ordered, reason, reason_size), EU4_INVALID_INPUT,
-                "ordered undefined target")) return EU4_EXECUTION_ERROR;
+                "ordered undefined colour after depth-only clear")) return EU4_EXECUTION_ERROR;
     Eu4Target bad_target = target;
     bad_target.samples = 2;
     if (!expect(create_target(bad_target, true, color_depth, alias),

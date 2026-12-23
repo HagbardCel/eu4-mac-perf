@@ -56,7 +56,8 @@ typedef enum {
 typedef enum {
     EU4_LAYOUT_RGBA8 = 0,
     EU4_LAYOUT_BGRA8,
-    EU4_LAYOUT_RGBA16F
+    EU4_LAYOUT_RGBA16F,
+    EU4_LAYOUT_L8
 } Eu4Layout;
 
 /* Row origin of an uploaded image. GL images are lower-left. */
@@ -72,7 +73,7 @@ typedef enum {
     EU4_ATTACHMENT_SEED = 0,   /* explicitly supplied pre-draw image */
     EU4_ATTACHMENT_CLEAR,      /* explicit clear values */
     EU4_ATTACHMENT_EXISTING,   /* contents retained in a backend resource */
-    EU4_ATTACHMENT_UNDEFINED   /* newly allocated incremental storage */
+    EU4_ATTACHMENT_UNDEFINED   /* uninitialized storage; established before consumption */
 } Eu4AttachmentInit;
 
 #define EU4_NAME_CAP 64
@@ -101,6 +102,9 @@ typedef struct {
     float initial_depth;
     bool initial_stencil_present;
     uint8_t initial_stencil;
+    /* True when this target represents a presented window drawable whose
+     * attachment contents become undefined across an interior frame swap. */
+    bool drawable;
 } Eu4Target;
 
 typedef struct {
@@ -303,7 +307,8 @@ typedef enum {
     EU4_OP_TEXTURE_UPDATE,
     EU4_OP_TEXTURE_DESTROY,
     EU4_OP_TEXTURE_RECREATE,
-    EU4_OP_FRAME
+    EU4_OP_FRAME,
+    EU4_OP_TRANSFER
 } Eu4OperationKind;
 
 /* One draw with its complete applicable per-draw state. The program, target
@@ -367,6 +372,25 @@ typedef struct {
     Eu4Bytes data;
 } Eu4BufferRecreate;
 
+/* Canonical framebuffer transfer or multisample resolve. Copies from
+ * `source_target` to either `destination_target` (glBlitFramebuffer) or a 2D
+ * `destination_texture` mip level (glCopyTexSubImage2D). Source contents must
+ * come from preceding operations, never from captured texture uploads. */
+typedef struct {
+    uint32_t source_target;
+    bool dst_is_texture;
+    uint32_t destination_target;
+    uint32_t destination_texture;
+    int32_t destination_level;
+    int32_t src_rect[4];        /* x0, y0, x1, y1 in lower-left coordinates */
+    int32_t dst_rect[4];        /* x0, y0, x1, y1 in lower-left coordinates */
+    uint32_t mask;              /* EU4_CLEAR_COLOR/DEPTH/STENCIL bitmask */
+    uint32_t filter;            /* GL_NEAREST (0x2600) or GL_LINEAR (0x2601) */
+    bool scissor;
+    int32_t scissor_box[4];
+    bool framebuffer_srgb;
+} Eu4Transfer;
+
 typedef struct {
     Eu4OperationKind kind;
     union {
@@ -378,6 +402,7 @@ typedef struct {
         Eu4TextureUpdate texture_update;
         Eu4TextureDestroy texture_destroy;
         Eu4TextureRecreate texture_recreate;
+        Eu4Transfer transfer;
     } value;
 } Eu4Operation;
 

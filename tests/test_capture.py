@@ -282,10 +282,10 @@ class CaptureTests(unittest.TestCase):
                       "missing_context", "submission_thread", "submission_context",
                       "unexplained_absence", "readback_failure")
         for variant, reason in (
-                ("draw", "post-swap drawable"), ("scissor", "post-swap drawable"),
-                ("mask", "post-swap drawable"), ("association", "wrong operation or target"),
-                ("offscreen", "presentation witness"), ("ordinal", "starting presentation"),
-                ("drawable_target", "canonical drawable target changed"),
+                ("draw", "undefined colour contents"), ("scissor", "partial colour clear"),
+                ("mask", "partial colour clear"), ("association", "wrong operation or target"),
+                ("offscreen", "undefined colour contents"), ("ordinal", "starting presentation"),
+                ("drawable_target", "at most one drawable target"),
                 ("missing_image", "image attribution"), ("context", "boundary or context"),
                 ("missing_witness", "image attribution"), ("count", "boundary or context"),
                 ("swapped", "image identity"), ("missing_context", "boundary or context"),
@@ -367,24 +367,81 @@ class CaptureTests(unittest.TestCase):
         report = self.report(directory)
         self.assertEqual(report.get("skipped_startup_contexts"), 1)
         self.assertEqual((report["status"], report["projection"], report["frame_count"]),
-                         ("unsupported", "unavailable", 1))
+                         ("complete", "complete", 1))
         present = report["submissions"][-1]
         self.assertEqual((present["kind"], present["image"]),
                          ("NSOpenGLContext.flushBuffer", "frame-0-pre.bgra"))
         self.assertGreater(present["before"]["samples"], 1)
         self.assertEqual((directory / "frame-0-pre.bgra").read_bytes(), b"\x00\xff\x00\xff" * 16)
-        self.assertFalse((directory / "workload.json").exists())
         verdict = capture.verify(directory)
-        self.assertFalse(verdict["ok"])
-        self.assertTrue(verdict["operational"]["ok"], verdict)
-        self.assertEqual(len(verdict["scientific"]["problems"]), 1, verdict)
-        self.assertIn("status is 'unsupported'", verdict["scientific"]["problems"][0])
+        self.assertTrue(verdict["ok"], verdict)
+        manifest = json.loads((directory / "observations.json").read_bytes())
+        schedule = [(i["operation"], i["target"]) for i in manifest["observations"]]
+        output, _, _ = support.replay_run(self, "gl", directory, observations=schedule)
+        actual = json.loads((output / "observations.json").read_bytes())
+        comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
+        self.assertTrue(comparison["exact"], comparison)
 
         switched = self.prepare(frames=2, startup=1, max_operations=8)
         self.render(control="startup-msaa", environment=capture.runtime_environment(switched))
         failed = self.report(switched)
         self.assertEqual((failed["status"], failed["reason"], failed["frame_count"]),
                          ("incomplete", "presentation_continuity_unestablished", 1))
+
+    def test_native_msaa_depth_transfer_capture_and_tamper_refusals(self):
+        directory = self.prepare(frames=1, max_operations=16)
+        self.render(control="transfer-chain", environment=capture.runtime_environment(directory))
+        verdict = capture.verify(directory)
+        self.assertTrue(verdict["ok"], verdict)
+        workload = json.loads((directory / "workload.json").read_bytes())
+        self.assertEqual(
+            [op["kind"] for op in workload["operations"]],
+            ["clear", "draw", "draw", "transfer", "transfer", "clear", "draw", "frame"])
+        drawable = next(t for t in workload["targets"] if t.get("drawable"))
+        self.assertEqual((drawable["samples"], drawable["depth_bits"]), (4, 32))
+        manifest = json.loads((directory / "observations.json").read_bytes())
+        schedule = [(i["operation"], i["target"]) for i in manifest["observations"]]
+        output, _, _ = support.replay_run(self, "gl", directory, observations=schedule)
+        actual = json.loads((output / "observations.json").read_bytes())
+        comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
+        self.assertTrue(comparison["exact"], comparison)
+        green, blue = b"\x00\xff\x00\xff", b"\xff\x00\x00\xff"
+        self.assertEqual((directory / "frame-0-pre.bgra").read_bytes(),
+                         (green * 2 + blue * 2) * 2 + blue * 8)
+
+        # Control 11: tampered transfer witnesses and sample counts must be refused.
+        for variant, fragment in (
+                ("src_rect", "copy transfer witness disagrees"),
+                ("dst_rect", "copy transfer witness disagrees"),
+                ("mask", "transfers depth to a target without depth"),
+                ("filter", "blit transfer witness disagrees"),
+                ("dst_texture", "copy transfer destination texture witness disagrees"),
+                ("samples", "target format, samples or attachments disagree")):
+            with self.subTest(variant=variant):
+                scratch = scratch_copy(self, directory)
+                report = self.report(scratch)
+                doc = json.loads((scratch / "workload.json").read_bytes())
+                copy_op = doc["operations"][3]
+                if variant == "src_rect":
+                    copy_op["src_rect"] = [0, 0, 3, 3]
+                    copy_op["dst_rect"] = [0, 0, 3, 3]
+                elif variant == "dst_rect":
+                    copy_op["dst_rect"] = [1, 1, 3, 3]
+                elif variant == "mask":
+                    doc["operations"][4]["mask"] = 16640
+                elif variant == "filter":
+                    doc["operations"][4]["filter"] = 9729
+                elif variant == "dst_texture":
+                    report["submissions"][3]["native_destination_texture"] = "texture/999/0"
+                elif variant == "samples":
+                    doc["targets"][0]["samples"] = 1
+                    report["submissions"][0]["before"]["samples"] = 0
+                    report["submissions"][0]["after"]["samples"] = 0
+                support.write_workload(scratch, doc)
+                self._rebind_workload(scratch, report)
+                (scratch / "observation.json").write_text(json.dumps(report))
+                problems = all_problems(capture.verify(scratch))
+                self.assertIn(fragment, " ".join(problems))
 
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)
@@ -461,7 +518,7 @@ class CaptureTests(unittest.TestCase):
 
     def test_observation_failure_table_still_forwards(self):
         cases = {
-            "depth attachment": ({"depth": True}, "depth_attachment_present"),
+            "depth attachment": ({"depth": True}, "unknown_attachment_initialization"),
             "unsupported sampled texture": ({"rgb_texture": True},
                                             "unsupported_texture_format"),
         }

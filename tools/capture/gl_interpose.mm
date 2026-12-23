@@ -22,8 +22,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <math.h>
 #include "capture/gl_observation.h"
 #include "capture/gl_serialize.h"
+#include "draw_semantics.h"
 #include "process_identity.h"
 
 #if defined(__x86_64__)
@@ -260,9 +262,8 @@ static NSDictionary *process_record(const Eu4ProcessIdentity *identity, bool cal
     return process;
 }
 
-static NSString *continuity_result(const Eu4GlObservation *observation) {
-    const Eu4GlContinuity *before = &observation->continuity[0];
-    const Eu4GlContinuity *after = &observation->continuity[1];
+static NSString *continuity_pair_result(const Eu4GlContinuity *before,
+                                        const Eu4GlContinuity *after) {
     if (before->context != after->context) return @"context_changed";
     if (before->draw_framebuffer != after->draw_framebuffer ||
         before->read_framebuffer != after->read_framebuffer ||
@@ -275,11 +276,65 @@ static NSString *continuity_result(const Eu4GlObservation *observation) {
         before->attachment_level != after->attachment_level ||
         before->internal_format != after->internal_format ||
         before->width != after->width || before->height != after->height ||
-        before->samples != after->samples || before->depth_type != after->depth_type ||
-        before->stencil_type != after->stencil_type) {
+        before->samples != after->samples ||
+        before->depth_type != after->depth_type ||
+        before->depth_name != after->depth_name ||
+        before->depth_format != after->depth_format ||
+        before->depth_bits != after->depth_bits ||
+        before->stencil_type != after->stencil_type ||
+        before->stencil_name != after->stencil_name ||
+        before->stencil_format != after->stencil_format ||
+        before->stencil_bits != after->stencil_bits ||
+        memcmp(before->color_bits, after->color_bits, sizeof(before->color_bits)) != 0) {
         return @"attachment_changed";
     }
     return nil;
+}
+
+static NSString *continuity_result(const Eu4GlObservation *observation) {
+    NSString *error = continuity_pair_result(&observation->continuity[0],
+                                             &observation->continuity[1]);
+    if (error) return error;
+    if (observation->dst_continuity_present[0]) {
+        if (!observation->dst_continuity_present[1]) return @"attachment_changed";
+        return continuity_pair_result(&observation->dst_continuity[0],
+                                      &observation->dst_continuity[1]);
+    }
+    return nil;
+}
+
+/* Independent Cocoa content-view geometry witness (never queries GL_VIEWPORT). */
+static void collect_surface_witness(NSOpenGLContext *cocoa,
+                                    Eu4GlSurfaceWitness *out) {
+    memset(out, 0, sizeof(*out));
+    if (!NSThread.isMainThread) return;
+    NSOpenGLContext *ctx = cocoa ?: NSOpenGLContext.currentContext;
+    if (!ctx || !ctx.CGLContextObj ||
+        ctx.CGLContextObj != CGLGetCurrentContext()) return;
+    NSView *view = ctx.view;
+    NSWindow *window = view.window;
+    if (!view || !window || view != window.contentView) return;
+    double scale = (double)window.backingScaleFactor;
+    if (!isfinite(scale) || scale <= 0.0) return;
+    NSSize bounds = view.bounds.size;
+    NSSize backing = [view convertRectToBacking:view.bounds].size;
+    NSSize content = [window contentRectForFrameRect:window.frame].size;
+    long long bw = llround(bounds.width), bh = llround(bounds.height);
+    long long kw = llround(backing.width), kh = llround(backing.height);
+    long long cw = llround(content.width), ch = llround(content.height);
+    if (bw <= 0 || bh <= 0 || kw <= 0 || kh <= 0 || cw <= 0 || ch <= 0 ||
+        bw > 8192 || bh > 8192 || kw > 8192 || kh > 8192) return;
+    if (bw != cw || bh != ch ||
+        llround(bw * scale) != kw || llround(bh * scale) != kh) return;
+    out->valid = true;
+    out->window_number = (int64_t)window.windowNumber;
+    out->backing_scale = scale;
+    out->bounds[0] = (int32_t)bw;
+    out->bounds[1] = (int32_t)bh;
+    out->backing[0] = (int32_t)kw;
+    out->backing[1] = (int32_t)kh;
+    out->content[0] = (int32_t)cw;
+    out->content[1] = (int32_t)ch;
 }
 
 /* One checked read loop for a file opened relative to the admitted directory. */
@@ -468,13 +523,17 @@ static NSString *record_image(Transaction &tx, const Eu4GlObservation &observati
     }
     tx.images[file] = pixels;
     tx.acquisition.bytes += size;
+    const Eu4GlContinuity &image_witness =
+        (phase == 1 && observation.dst_continuity_present[1])
+            ? observation.dst_continuity[1]
+            : observation.continuity[phase];
     if (reference) {
         NSUInteger target = [tx.acquisition.targets indexOfObjectPassingTest:
             ^BOOL(NSDictionary *record, NSUInteger, BOOL *) {
                 return [record[@"id"] isEqual:tx.acquisition.output];
             }];
         [tx.observations addObject:@{@"operation": @(i), @"target": @(target),
-            @"width": @(observation.continuity[phase].width), @"height": @(observation.continuity[phase].height),
+            @"width": @(image_witness.width), @"height": @(image_witness.height),
             @"layout": @"BGRA8", @"origin": @"lower_left", @"sha256": text(digest), @"file": file}];
     }
     return file;
@@ -489,6 +548,15 @@ static void finish(Transaction &tx) {
     if (!tx.failure && tx.unrepresented) {
         tx.failure = tx.unrepresented;
         tx.status = @"unsupported";
+    }
+    if (!tx.failure && tx.projection_valid && tx.acquisition.operations.count &&
+        tx.acquisition.output &&
+        ![tx.acquisition.operations.lastObject[@"kind"] isEqual:@"frame"] &&
+        ([tx.acquisition.target_defined[tx.acquisition.output] unsignedIntValue] &
+         EU4_ASPECT_COLOR) == 0) {
+        tx.failure = @"unknown_attachment_initialization";
+        tx.status = @"unsupported";
+        tx.projection_valid = false;
     }
     bool observed = g_config.frames ? tx.frames == g_config.frames :
         tx.submissions.count == g_config.submissions;
@@ -605,15 +673,19 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             Eu4GlObservation observation = {};
             observation.scope = EU4_GL_SCOPE_CAPTURE;
             observation.drawable_image = true;
-            // A 1x content view and matching viewport can witness a diagnostic region.
+            collect_surface_witness(context, &observation.surface);
+            // A 1x content view and matching viewport can witness a diagnostic-only region
+            // if independent surface geometry was unavailable; never admitted for replay.
             NSView *view = NSThread.isMainThread ? context.view : nil;
             NSWindow *window = view.window;
             NSSize size = view.bounds.size;
             GLint viewport[4] = {};
-            if (view && view == window.contentView && window.backingScaleFactor == 1)
+            if (!observation.surface.valid && view && view == window.contentView &&
+                window.backingScaleFactor == 1)
                 glGetIntegerv(GL_VIEWPORT, viewport);
-            if (!viewport[0] && !viewport[1] && viewport[2] == size.width &&
-                viewport[3] == size.height && viewport[2] > 0 && viewport[3] > 0) {
+            if (!observation.surface.valid && !viewport[0] && !viewport[1] &&
+                viewport[2] == size.width && viewport[3] == size.height &&
+                viewport[2] > 0 && viewport[3] > 0) {
                 observation.drawable_view_extent[0] = viewport[2];
                 observation.drawable_view_extent[1] = viewport[3];
             }
@@ -626,14 +698,17 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
                 @"first_operation": @(tx->acquisition.operations.count)} mutableCopy];
             NSDictionary *drawable = tx->acquisition.target_ids[@"drawable"];
             const Eu4GlContinuity &witness = observation.continuity[0];
+            bool color_defined = drawable &&
+                ([tx->acquisition.target_defined[drawable[@"id"]] unsignedIntValue] &
+                 EU4_ASPECT_COLOR) != 0;
             bool replayable = status == EU4_OK && !observation.drawable_view_extent_used &&
-                !tx->unrepresented && !tx->drawable_needs_clear &&
+                !tx->unrepresented && !tx->drawable_needs_clear && color_defined &&
                 [drawable[@"width"] intValue] == witness.width &&
                 [drawable[@"height"] intValue] == witness.height &&
                 [drawable[@"internal_format"] intValue] == witness.internal_format &&
                 [drawable[@"samples"] intValue] == std::max(witness.samples, 1) &&
-                witness.samples <= 1 &&
-                !witness.depth_type && !witness.stencil_type &&
+                [drawable[@"depth_bits"] intValue] == witness.depth_bits &&
+                [drawable[@"stencil_bits"] intValue] == witness.stencil_bits &&
                 tx->acquisition.operations.count < g_config.max_operations;
             if (replayable) {
                 tx->acquisition.output = drawable[@"id"];
@@ -642,6 +717,8 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             event[@"operation_end"] = @(tx->acquisition.operations.count);
             if (status == EU4_OK) {
                 event[@"before"] = eu4_gl_continuity_record(&observation, 0);
+                if (observation.surface_witness_used)
+                    event[@"surface"] = eu4_gl_surface_record(&observation.surface);
                 if (observation.drawable_view_extent_used)
                     event[@"view_region"] = @{@"window": @(window.windowNumber), @"scale": @1,
                         @"viewport": @[@0, @0, @(viewport[2]), @(viewport[3])]};
@@ -661,6 +738,7 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             retain_metadata(*tx, tx->submissions, event);
             tx->frames++;
             tx->drawable_needs_clear = true;
+            if (drawable) tx->acquisition.target_defined[drawable[@"id"]] = @0;
             if (!replayable)
                 tx->unrepresented = tx->unrepresented ?: @"drawable_continuity_unrepresented";
             if (tx->failure || tx->frames == g_config.frames) close_transaction();
@@ -733,9 +811,27 @@ __attribute__((constructor)) static void install_cocoa_observation() {
     if (current) g_current = (ContextMethod)method_setImplementation(current, (IMP)observe_activation);
 }
 
+enum CaptureSubmissionKind {
+    CAP_DRAW = 0,
+    CAP_CLEAR,
+    CAP_COPY,
+    CAP_BLIT,
+    CAP_UNSUPPORTED
+};
+
+struct TransferArgs {
+    uint32_t target;
+    int32_t level;
+    int32_t sx0, sy0, sx1, sy1;
+    int32_t dx0, dy0, dx1, dy1;
+    uint32_t mask, filter;
+};
+
 template <class Forward>
-static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *caller,
-                               NSString *kind, Forward forward, NSString *unsupported = nil,
+static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *draw,
+                               GLbitfield mask, const TransferArgs *transfer,
+                               void *caller, NSString *kind, Forward forward,
+                               NSString *unsupported = nil,
                                NSDictionary *(^describe)(void) = nil) {
     if (g_recursing) {
         forward();
@@ -744,7 +840,7 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
     pthread_once(&g_once, initialise);
     pthread_mutex_lock(&g_transaction_lock);
     if (!g_finished && !g_acquisition && !g_config.frames &&
-        select_submission(draw, [kind isEqualToString:@"glClear"], caller)) {
+        select_submission(draw, cap_kind == CAP_CLEAR, caller)) {
         @autoreleasepool { begin_transaction(caller, draw ? @"selected_draw" : @"selected_clear"); }
     }
     if (!g_acquisition) {
@@ -786,9 +882,11 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
         observation.scope = EU4_GL_SCOPE_CAPTURE;
         observation.known_attachment = eu4_gl_known_attachment;
         observation.target_texture = eu4_gl_target_texture;
+        observation.reuse_texture = eu4_gl_reuse_texture;
         observation.attachment_owner = &tx.acquisition;
         observation.uniform_probe = g_config.uniform_probe;
         observation.skip_post_image = g_config.frames || tx.submissions.count + 1 != g_config.submissions;
+        collect_surface_witness(nil, &observation.surface);
         NSMutableDictionary *event = [@{@"sequence": @(tx.submissions.count),
             @"kind": kind,
             @"thread": @(thread), @"first_operation": @(tx.acquisition.operations.count)}
@@ -796,10 +894,23 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
         if (describe) event[@"native"] = describe();
         char reason[512] = {};
         if (tx.failure == nil) {
-            Eu4Status result = draw
-                ? eu4_gl_observe_before(&observation, draw, reason, sizeof(reason))
-                : eu4_gl_observe_clear(&observation, mask, reason, sizeof(reason));
-            if (draw && observation.native_program[0])
+            Eu4Status result = EU4_UNSUPPORTED;
+            if (cap_kind == CAP_DRAW) {
+                result = eu4_gl_observe_before(&observation, draw, reason, sizeof(reason));
+            } else if (cap_kind == CAP_CLEAR) {
+                result = eu4_gl_observe_clear(&observation, mask, reason, sizeof(reason));
+            } else if (cap_kind == CAP_COPY && transfer) {
+                result = eu4_gl_observe_copy(&observation, transfer->target,
+                    transfer->level, transfer->dx0, transfer->dy0,
+                    transfer->sx0, transfer->sy0, transfer->sx1, transfer->sy1,
+                    reason, sizeof(reason));
+            } else if (cap_kind == CAP_BLIT && transfer) {
+                result = eu4_gl_observe_blit(&observation,
+                    transfer->sx0, transfer->sy0, transfer->sx1, transfer->sy1,
+                    transfer->dx0, transfer->dy0, transfer->dx1, transfer->dy1,
+                    transfer->mask, transfer->filter, reason, sizeof(reason));
+            }
+            if (cap_kind == CAP_DRAW && observation.native_program[0])
                 event[@"interface"] = eu4_gl_interface_record(&observation, result != EU4_OK || tx.unrepresented);
             const Eu4GlContinuity &witness = observation.continuity[0];
             if (result == EU4_OK && tx.submissions.count == 0 &&
@@ -812,12 +923,25 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
                 tx.failure = text(reason);
                 tx.status = result == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
             }
-            if (result == EU4_OK && !witness.draw_framebuffer && tx.drawable_needs_clear) {
-                const Eu4Clear &clear = observation.operation[0].value.clear;
-                bool full = !draw && !clear.state.scissor &&
-                    clear.state.color_mask[0] && clear.state.color_mask[1] &&
-                    clear.state.color_mask[2] && clear.state.color_mask[3];
-                if (full) tx.drawable_needs_clear = false;
+            bool touches_drawable = !witness.draw_framebuffer ||
+                (observation.dst_continuity_present[0] && !observation.dst_continuity[0].draw_framebuffer);
+            if (result == EU4_OK && touches_drawable && tx.drawable_needs_clear) {
+                bool established_color = false;
+                if (cap_kind == CAP_CLEAR) {
+                    uint32_t est = eu4_gfx_effective_clear_aspects(
+                        &observation.target[0], &observation.operation[0].value.clear);
+                    established_color = (est & EU4_ASPECT_COLOR) != 0;
+                } else if (cap_kind == CAP_BLIT && observation.dst_continuity_present[0] &&
+                           !observation.dst_continuity[0].draw_framebuffer &&
+                           witness.draw_framebuffer) {
+                    const Eu4Transfer &t = observation.operation[0].value.transfer;
+                    established_color = (t.mask & EU4_CLEAR_COLOR) != 0 &&
+                        eu4_gfx_transfer_covers_extent(
+                            t.dst_rect, t.scissor, t.scissor_box,
+                            observation.dst_target[0].width,
+                            observation.dst_target[0].height);
+                }
+                if (established_color) tx.drawable_needs_clear = false;
                 else {
                     tx.failure = @"post_swap_drawable_contents_unknown";
                     tx.status = @"unsupported";
@@ -825,6 +949,10 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
             }
             if (result == EU4_OK) {
                 event[@"before"] = eu4_gl_continuity_record(&observation, 0);
+                if (observation.dst_continuity_present[0])
+                    event[@"dst_before"] = eu4_gl_continuity_dict(&observation.dst_continuity[0], @"before");
+                if (observation.surface_witness_used)
+                    event[@"surface"] = eu4_gl_surface_record(&observation.surface);
                 event[@"active_attributes"] = @(observation.active_attributes[0]);
                 event[@"active_uniforms"] = @(observation.active_uniforms[0]);
             }
@@ -844,6 +972,8 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
                 tx.status = result == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
             } else {
                 event[@"after"] = eu4_gl_continuity_record(&observation, 1);
+                if (observation.dst_continuity_present[1])
+                    event[@"dst_after"] = eu4_gl_continuity_dict(&observation.dst_continuity[1], @"after");
                 tx.failure = continuity_result(&observation);
                 if (!tx.failure && !tx.unrepresented) {
                     NSUInteger start = tx.acquisition.operations.count;
@@ -854,8 +984,9 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
                     } else {
                         event[@"updates"] = [tx.acquisition.operations subarrayWithRange:
                             NSMakeRange(start, tx.acquisition.operations.count - start - 1)];
-                        if (!draw) event[@"mask"] = @(mask);
-                        if (!observation.skip_post_image) record_image(tx, observation, 1);
+                        if (cap_kind == CAP_CLEAR) event[@"mask"] = @(mask);
+                        if (!observation.skip_post_image && observation.image[1])
+                            record_image(tx, observation, 1);
                     }
                 }
             }
@@ -887,7 +1018,7 @@ static void capture_submission(const Eu4Draw *draw, GLbitfield mask, void *calle
 static void capture_arrays(GLenum mode, GLint first, GLsizei count) {
     Eu4Draw draw = {.mode = mode, .first = first, .count = (uint32_t)count,
                     .index_buffer = EU4_NO_BUFFER, .instance_count = 1};
-    capture_submission(&draw, 0, __builtin_return_address(0), @"glDrawArrays",
+    capture_submission(CAP_DRAW, &draw, 0, nullptr, __builtin_return_address(0), @"glDrawArrays",
                  [&] { glDrawArrays(mode, first, count); });
 }
 
@@ -897,18 +1028,18 @@ static void capture_elements(GLenum mode, GLsizei count, GLenum type,
     Eu4Draw draw = {.mode = mode, .count = (uint32_t)count, .indexed = true,
                     .index_type = type, .index_buffer = EU4_NO_BUFFER,
                     .index_offset = (uint32_t)offset, .instance_count = 1};
-    capture_submission(&draw, 0, __builtin_return_address(0), @"glDrawElements",
+    capture_submission(CAP_DRAW, &draw, 0, nullptr, __builtin_return_address(0), @"glDrawElements",
                  [&] { glDrawElements(mode, count, type, indices); },
                  offset > UINT32_MAX ? @"index_offset_unsupported" : nil);
 }
 
 static void capture_end() {
-    capture_submission(nullptr, 0, __builtin_return_address(0), @"glEnd",
+    capture_submission(CAP_UNSUPPORTED, nullptr, 0, nullptr, __builtin_return_address(0), @"glEnd",
                        [] { glEnd(); }, @"immediate_mode_unrepresented");
 }
 
 static void capture_clear(GLbitfield mask) {
-    capture_submission(nullptr, mask, __builtin_return_address(0), @"glClear",
+    capture_submission(CAP_CLEAR, nullptr, mask, nullptr, __builtin_return_address(0), @"glClear",
                        [&] { glClear(mask); });
 }
 
@@ -920,9 +1051,11 @@ static GLint binding(GLenum name) {
 
 static void capture_copy(GLenum target, GLint level, GLint dx, GLint dy, GLint x,
                          GLint y, GLsizei width, GLsizei height) {
-    capture_submission(nullptr, 0, __builtin_return_address(0), @"glCopyTexSubImage2D",
+    TransferArgs args = {target, level, x, y, width, height, dx, dy, 0, 0, 0, 0};
+    capture_submission(CAP_COPY, nullptr, 0, &args, __builtin_return_address(0),
+        @"glCopyTexSubImage2D",
         [&] { glCopyTexSubImage2D(target, level, dx, dy, x, y, width, height); },
-        @"framebuffer_copy_unrepresented", ^NSDictionary *{
+        nil, ^NSDictionary *{
             return @{@"read_framebuffer": @(binding(GL_READ_FRAMEBUFFER_BINDING)),
                 @"read_buffer": @(binding(GL_READ_BUFFER)), @"texture_target": @(target),
                 @"destination_texture": target == GL_TEXTURE_2D
@@ -1064,7 +1197,7 @@ static void capture_base_vertex(GLenum mode, GLsizei count, GLenum type,
     Eu4Draw draw = {.mode = mode, .count = (uint32_t)count, .indexed = true,
                     .index_type = type, .index_buffer = EU4_NO_BUFFER,
                     .index_offset = (uint32_t)offset, .base_vertex = base, .instance_count = 1};
-    capture_submission(&draw, 0, __builtin_return_address(0), @"glDrawElementsBaseVertex",
+    capture_submission(CAP_DRAW, &draw, 0, nullptr, __builtin_return_address(0), @"glDrawElementsBaseVertex",
         [&] { g_base_vertex.load()(mode, count, type, indices, base); },
         offset > UINT32_MAX || base != 0 ? @"base_vertex_or_offset_unsupported" : nil);
 }
@@ -1073,16 +1206,22 @@ static void capture_instanced(GLenum mode, GLsizei count, GLenum type,
                               const void *indices, GLsizei instances) {
     Eu4Draw draw = {.mode = mode, .count = (uint32_t)count, .indexed = true,
                     .index_type = type, .instance_count = (uint32_t)instances};
-    capture_submission(&draw, 0, __builtin_return_address(0), @"glDrawElementsInstancedARB",
+    capture_submission(CAP_UNSUPPORTED, &draw, 0, nullptr, __builtin_return_address(0), @"glDrawElementsInstancedARB",
         [&] { g_instanced.load()(mode, count, type, indices, instances); },
         @"instanced_draw_unsupported");
 }
 
+template <bool Dynamic>
 static void capture_blit(GLint sx, GLint sy, GLint ex, GLint ey, GLint dx, GLint dy,
                          GLint fx, GLint fy, GLbitfield mask, GLenum filter) {
-    capture_submission(nullptr, 0, __builtin_return_address(0), @"glBlitFramebufferEXT",
-        [&] { g_blit.load()(sx, sy, ex, ey, dx, dy, fx, fy, mask, filter); },
-        @"framebuffer_blit_unrepresented", ^NSDictionary *{
+    TransferArgs args = {0, 0, sx, sy, ex, ey, dx, dy, fx, fy, mask, filter};
+    capture_submission(CAP_BLIT, nullptr, 0, &args, __builtin_return_address(0),
+        @"glBlitFramebufferEXT",
+        [&] {
+            if constexpr (Dynamic) g_blit.load()(sx, sy, ex, ey, dx, dy, fx, fy, mask, filter);
+            else glBlitFramebufferEXT(sx, sy, ex, ey, dx, dy, fx, fy, mask, filter);
+        },
+        nil, ^NSDictionary *{
             return @{@"read_framebuffer": @(binding(GL_READ_FRAMEBUFFER_BINDING)),
                 @"draw_framebuffer": @(binding(GL_DRAW_FRAMEBUFFER_BINDING)),
                 @"read_buffer": @(binding(GL_READ_BUFFER)), @"draw_buffer": @(binding(GL_DRAW_BUFFER)),
@@ -1104,9 +1243,11 @@ static void *resolve_route(void *handle, const char *name, Function wrapper,
 }
 
 static void *capture_lookup(void *handle, const char *name) {
-    /* Keep relative lookups in the original call frame. Only a concrete GL
-     * handle and a small set of observed engine resolver names are routed. */
-    if ((intptr_t)handle > 0 && name && getenv("EU4_GL_CAPTURE_REQUEST")) {
+    /* Keep relative lookups (RTLD_NEXT/RTLD_SELF) in the original call frame.
+     * Concrete handles and RTLD_DEFAULT route the small set of GL resolvers
+     * used by both original EU4 and reconstructed G functions. */
+    if (((intptr_t)handle > 0 || handle == RTLD_DEFAULT) && name &&
+        getenv("EU4_GL_CAPTURE_REQUEST")) {
         if (strcmp(name, "glDrawElementsBaseVertex") == 0)
             return resolve_route(handle, name, capture_base_vertex, g_base_vertex);
         if (strcmp(name, "glDrawElementsInstancedARB") == 0)
@@ -1120,7 +1261,7 @@ static void *capture_lookup(void *handle, const char *name) {
         if (strcmp(name, "glCompressedTexImage2D") == 0)
             return resolve_route(handle, name, capture_compressed_image, g_compressed_image);
         if (strcmp(name, "glBlitFramebufferEXT") == 0)
-            return resolve_route(handle, name, capture_blit, g_blit);
+            return resolve_route(handle, name, capture_blit<true>, g_blit);
     }
     [[clang::musttail]] return dlsym(handle, name);
 }
@@ -1134,6 +1275,7 @@ __attribute__((used)) static const struct {
     {(const void *)capture_clear, (const void *)glClear},
     {(const void *)capture_end, (const void *)glEnd},
     {(const void *)capture_copy, (const void *)glCopyTexSubImage2D},
+    {(const void *)capture_blit<false>, (const void *)glBlitFramebufferEXT},
     {(const void *)capture_lookup, (const void *)dlsym},
     {(const void *)capture_buffer_data<false>, (const void *)glBufferData},
     {(const void *)capture_buffer_sub_data<false>, (const void *)glBufferSubData},

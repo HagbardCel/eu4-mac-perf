@@ -333,7 +333,7 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 2, 2, 0, GL_RGBA,
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, 2, 2, 0, GL_RGBA,
                      GL_UNSIGNED_BYTE, texture.bytes);
         glActiveTexture(GL_TEXTURE3);
     }
@@ -547,6 +547,125 @@ static int run_drawable_capture_control(bool startup_msaa = false) {
     glDeleteTextures(1, &texture);
     glDeleteProgram(program);
     [drawable clearDrawable];
+    [window orderOut:nil];
+    return 0;
+}
+
+static int run_transfer_chain_control(void) {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000, -10000, 4, 4)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    const NSOpenGLPixelFormatAttribute attrs[] = {
+        NSOpenGLPFADoubleBuffer, NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8,
+        NSOpenGLPFADepthSize, 32, NSOpenGLPFAStencilSize, 8,
+        NSOpenGLPFAMultisample, NSOpenGLPFASampleBuffers, 1, NSOpenGLPFASamples, 4, 0,
+    };
+    NSOpenGLPixelFormat *fmt = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
+    NSOpenGLContext *ctx = [[NSOpenGLContext alloc] initWithFormat:fmt shareContext:nil];
+    if (!ctx) return 4;
+    [window orderBack:nil];
+    [ctx setView:window.contentView];
+    [ctx makeCurrentContext];
+    [ctx update];
+    GLint extent[] = {4, 4};
+    if (CGLSetParameter(ctx.CGLContextObj, kCGLCPSurfaceBackingSize, extent) ||
+        CGLEnable(ctx.CGLContextObj, kCGLCESurfaceBackingSize)) return 4;
+
+    uint8_t blue_pixels[4 * 4 * 4];
+    for (size_t i = 0; i < 16; i++) {
+        blue_pixels[i * 4 + 0] = 0; blue_pixels[i * 4 + 1] = 0;
+        blue_pixels[i * 4 + 2] = 255; blue_pixels[i * 4 + 3] = 255;
+    }
+    GLuint resolved_tex = 0, blit_tex = 0, blit_fbo = 0, vbo = 0;
+    glGenTextures(1, &resolved_tex);
+    glBindTexture(GL_TEXTURE_2D, resolved_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, blue_pixels);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenTextures(1, &blit_tex);
+    glBindTexture(GL_TEXTURE_2D, blit_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, blue_pixels);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glGenFramebuffers(1, &blit_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, blit_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, blit_tex, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    const GLuint color_prog = compile_control_program(
+        "#version 120\nattribute vec3 Position; void main(){gl_Position=vec4(Position,1);}",
+        "#version 120\nuniform vec4 Tint; void main(){gl_FragColor=Tint;}");
+    const GLuint sample_prog = compile_control_program(
+        "#version 120\nattribute vec3 Position; varying vec2 v_uv;\n"
+        "void main(){v_uv=Position.xy*0.5+0.5; gl_Position=vec4(Position,1);}",
+        "#version 120\nuniform sampler2D Input; varying vec2 v_uv;\n"
+        "void main(){gl_FragColor=texture2D(Input, v_uv);}");
+    /* 0..5: fullscreen quad at z=0.6; 6..11: bottom-left quadrant at z=-0.6 */
+    const GLfloat verts[] = {
+        -1,-1, 0.6f,  1,-1, 0.6f, -1, 1, 0.6f, -1, 1, 0.6f,  1,-1, 0.6f,  1, 1, 0.6f,
+        -1,-1,-0.6f,  0,-1,-0.6f, -1, 0,-0.6f, -1, 0,-0.6f,  0,-1,-0.6f,  0, 0,-0.6f,
+    };
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
+    glViewport(0, 0, 4, 4);
+    [ctx flushBuffer];
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, 0, 4, 4);
+    glDepthMask(GL_TRUE);
+    glClearColor(1, 0, 0, 1);
+    glClearDepth(1.0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glUseProgram(color_prog);
+    GLint cpos = glGetAttribLocation(color_prog, "Position");
+    glEnableVertexAttribArray((GLuint)cpos);
+    glVertexAttribPointer((GLuint)cpos, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glUniform4f(glGetUniformLocation(color_prog, "Tint"), 0, 1, 0, 1);
+    glDrawArrays(GL_TRIANGLES, 6, 6); /* near green quad on bottom-left */
+    glUniform4f(glGetUniformLocation(color_prog, "Tint"), 1, 1, 0, 1);
+    glDrawArrays(GL_TRIANGLES, 0, 6); /* farther yellow quad occluded on bottom-left */
+
+    /* Partial resolve copy of bottom-left [0,0,2,2] into blue resolved_tex */
+    glBindTexture(GL_TEXTURE_2D, resolved_tex);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 2, 2);
+    /* Full blit resolve from MSAA drawable into offscreen blit_fbo */
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, blit_fbo);
+    glReadBuffer(GL_BACK);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glBlitFramebufferEXT(0, 0, 4, 4, 0, 0, 4, 4, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDrawBuffer(GL_BACK);
+    glReadBuffer(GL_BACK);
+    glDisable(GL_DEPTH_TEST);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glUseProgram(sample_prog);
+    GLint spos = glGetAttribLocation(sample_prog, "Position");
+    glEnableVertexAttribArray((GLuint)spos);
+    glVertexAttribPointer((GLuint)spos, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, resolved_tex);
+    glUniform1i(glGetUniformLocation(sample_prog, "Input"), 0);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    [ctx flushBuffer];
+
+    glDeleteBuffers(1, &vbo);
+    glDeleteFramebuffers(1, &blit_fbo);
+    glDeleteTextures(1, &blit_tex);
+    glDeleteTextures(1, &resolved_tex);
+    glDeleteProgram(color_prog);
+    glDeleteProgram(sample_prog);
+    [ctx clearDrawable];
     [window orderOut:nil];
     return 0;
 }
@@ -2188,7 +2307,8 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
-        bool capture = false, depth = false, rgb_texture = false, drawable = false, startup_msaa = false;
+        bool capture = false, depth = false, rgb_texture = false, drawable = false,
+             startup_msaa = false, transfer_chain = false;
         CaptureControl control = CaptureControl::Single;
         bool incremental = false, engine_draw_unit = false;
         bool cube_observation = false, preexisting_error = false;
@@ -2203,6 +2323,7 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--metadata"]) control = CaptureControl::Metadata;
             else if ([flag isEqualToString:@"--drawable"]) drawable = true;
             else if ([flag isEqualToString:@"--startup-msaa"]) startup_msaa = true;
+            else if ([flag isEqualToString:@"--transfer-chain"]) transfer_chain = true;
             else if ([flag isEqualToString:@"--depth"]) depth = true;
             else if ([flag isEqualToString:@"--rgb-texture"]) rgb_texture = true;
             else if ([flag isEqualToString:@"--observe-cube-inconsistent"])
@@ -2236,9 +2357,11 @@ int main(int argc, char **argv) {
             int metal = run_incremental_metal(input, output);
             return gl != 0 ? gl : metal;
         }
-        if (capture)
+        if (capture) {
+            if (transfer_chain) return run_transfer_chain_control();
             return (drawable || startup_msaa) ? run_drawable_capture_control(startup_msaa) :
                 run_capture_control(input, output, depth, rgb_texture, control);
+        }
         if (cube_observation || preexisting_error)
             return run_cube_observation_control(output, preexisting_error);
         /* The borrowed byte views are only valid while these objects live. */

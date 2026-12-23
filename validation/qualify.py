@@ -91,7 +91,7 @@ TYPED_FIXTURE_SOURCES = {
         "1c8a277bfc4b2a183718e1476d0b946f5c4ffffc0c73e6a1efdd7179d6966822"
     ),
     "validation/host.mm": (
-        "30893ca4c56db74ee74028952a48954ba045abd82aafef133e9096cab5b3be1c"
+        "401a77463368010b1e62b726ca708835079078557e1cb7b17e4ee194fb15d00c"
     ),
 }
 
@@ -491,7 +491,8 @@ def compile_gl(candidate_sources: Path, build_dir: Path, architecture: str,
          str(REPO_ROOT / "tools/capture/gl_serialize.mm"),
          str(REPO_ROOT / "validation/host.mm"),
          str(REPO_ROOT / "renderer/adapter_gl.mm"),
-         str(REPO_ROOT / "renderer/workload.mm"), str(object_path)], "OpenGL")
+         str(REPO_ROOT / "renderer/workload.mm"), str(object_path)], "OpenGL",
+        extra_flags=("-framework", "AppKit"))
     recipe.append(link)
     return executable, recipe
 
