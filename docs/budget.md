@@ -21,6 +21,29 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Window 9 integration (`blend[2]==0` alpha normalization and GPU host control, 2026-12-23)
+
+Integrated autonomous Window 9 (`session-ed0d09e2`, candidate `011f8fe`) onto
+`redevelopment` (`47cf6830`): copies RGB blend factors and equation to the
+alpha slots in `renderer/live/eu4_metal_live.mm` when `blend[2] == 0`
+(non-separate `glBlendFunc`/`glBlendEquation` semantics), adds a GPU-executed
+positive (`blend[2]==0`) and discriminating negative (`blend[2]==1`) draw
+control in `validation/live_host.mm`, and records Window 9 target-backed
+producer diagnostics in `_GfxDraw.md`, `_GfxSetBlendState.md`, and
+`docs/status.md`.
+
+| Role / Responsibility | Added from `47cf6830` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness | 0 | 0 | 0 |
+| Migration — Live Metal blend fix (`renderer/live/eu4_metal_live.mm`) | +5 | 0 | +5 |
+| Migration — Live host GPU blend control (`validation/live_host.mm`) | +189 | 0 | +189 |
+| **Total Migration (ΔM, informational)** | **+194** | **0** | **+194** |
+
+Harness **59,760 LOC** (`H_t`; **0 net harness LOC**, 20 below the approved
+**59,780 LOC** ceiling; cumulative **+5,370** from B0 `54,390`, temporary
+overlap **0**), migration **13,001 LOC** (`M_t`, informational), total
+**72,761 LOC** (`C_t`).
+
 ### Cumulative reconstructed OpenGL validation
 
 The operator approved the protected changes to capture admission, observation

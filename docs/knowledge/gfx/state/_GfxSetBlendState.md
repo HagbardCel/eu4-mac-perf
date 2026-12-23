@@ -236,7 +236,23 @@ requirements, so the deferred shape was reopened as question
 - **G/M and O/M:** reviewed `exact` for `blend-snapshot`, no
   findings/exclusions/input differences: G/M
   `0a09dd5a-bd2a-49b9-96b3-86b547c0873e`, O/M
-  `0a422434-18fc-42fc-a728-95b375b2b571`, comparator revision `43f3687a…`.
+  `0a422434-18fc-42fc-a728-95b375b2b571`, comparator revision `43f3687a…` (and
+  replayed/settled at `9406c0f3…` in Window 9).
 - **Limits:** CPU snapshot/shadow comparison only; G issues direct-GL calls
   and M stores the snapshot consumed by its draw seam. GL call/pixel output,
   return register, and independent qualification remain separate.
+
+### Non-separate blend alpha-factor semantics (2026-12-23)
+
+The Window 9 producer target diagnostic in
+[`_GfxDraw.md`](../draw/_GfxDraw.md#window-9-target-backed-producer-content-diagnostic-2026-12-23)
+found that the G and O producer glyph pass stores snapshot `blend[2]=0` with
+RGB factors `GL_SRC_ALPHA/GL_ONE_MINUS_SRC_ALPHA` and placeholder alpha slots
+`GL_ONE/GL_ZERO`. `gl_apply_blend_state` correctly issues `glBlendFunc` for
+`blend[2]==0`, applying the RGB factors to alpha as well; the M live draw
+loader was reading the unused alpha slots directly, producing wrong target
+alpha in the second glyph pass. The O/G/M `blend-snapshot` comparison remains
+exact for the CPU snapshot and did not detect this GL-call/pixel semantic; the
+concrete M implementation fix, native host control, and exploratory frame
+measurements are recorded in `_GfxDraw.md`. Existing M trace records built
+before that fix are stale for the current M artifact.

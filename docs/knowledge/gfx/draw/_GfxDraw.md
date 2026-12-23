@@ -704,3 +704,80 @@ candidate-produced contents when claiming live composition. See
   retained original and was observed passing through under M. The subsequent
   `_GfxDraw` entry at caller `0x15048ba` remains deferred on the 120 s trace
   budget.
+
+## Window 9 target-backed producer content diagnostic (2026-12-23)
+
+- **Question and limit:** active investigation `c179d4e0-e255-4f3e-9329-fd57c4a7c293`
+  (entry `0x15ea789`, caller `0x146f6a1`, invocation 6) asked whether the
+  target45/46 Credits/Options residuals originate in
+  `CBitmapFont::RenderToTexture` target content or downstream. Its required
+  effects (`target-45-texture-content`, `target-46-texture-content`,
+  `producer-output-orientation`, `menu-cell-pixel-residual`) are GPU pixel
+  predicates. The reviewed trace comparator exposes only
+  `LIVE_EFFECTS[DRAW_ENTRY] = draw-cpu-state`, and no O-side target readback
+  exists in the trace contract; the investigation was therefore deferred on
+  this contract limit, while the following exploratory diagnostic answers the
+  pixel question without progression credit.
+- **Exploratory observations (dirty candidate diagnostics, later reverted):**
+  G `dsh-trace-wlrrcoag` (`gl-live`, selected caller `0x1470479` invocation 6,
+  artifact `e01bd7a3…3a1b0`, worktree dirty) dumped final `glGetTexImage` for
+  both 168×63 targets 512/513; a parallel `glReadPixels` dump was byte-exact
+  with them (`g-fbo-512/513.bgra == g-target-512/513.bgra`), verifying the GL
+  readback. M `dsh-trace-0_7ay_rw` (exploratory `metal-live` at `_GfxPresent`
+  invocation 302, artifact `53f66673…42505`, worktree dirty) dumped final
+  shared-storage target45/46 through `getBytes`. Scratch dumps are retained in
+  candidate `.build/r18-menu/g-target-{512,513}.bgra` and `m-target-{45,46}.bgra`.
+- **Producer content result:** M target memory is vertically flipped relative
+  to GL `glGetTexImage` (M raw reversed rows). After that flip, M target45 RGB
+  equals G target512 RGB and M target46 RGB equals G target513 RGB exactly
+  (**10,584/10,584 pixels exact for both**). Thus target background, borders,
+  and glyph color content from the producer are identical in G and M; the
+  top-strip shift and central-band row duplication outside the glyph rectangle
+  cannot originate in producer RGB output.
+- **Producer alpha defect found:** M and G alpha differ only inside the
+  second glyph-pass rectangle (Credits target columns 50–117, rows 19–44:
+  1,494 pixels; Options columns 46–121, rows 19–44: 1,689 pixels), with RGB
+  still exact there. Outside it target RGBA is identical. Producer master blend
+  snapshot state is `01000000 02030000 03030000 06800000 01000000 00000000 06800000 06020000 01010101`:
+  blend enabled, `blend[2]=0` (non-separate), RGB factors
+  `GL_SRC_ALPHA/GL_ONE_MINUS_SRC_ALPHA`, equations `GL_FUNC_ADD`; the stored
+  alpha-factor fields are `GL_ONE/GL_ZERO`. In G `gl_apply_blend_state` (and
+  original GL semantics) `blend[2]==0` issues `glBlendFunc`/`glBlendEquation`,
+  so RGB factors also apply to alpha (`dst_a' = s² + dst_a(1-s)`); at
+  transparent glyph texels this preserves background alpha 255. The M live
+  draw loader read the unused alpha fields directly and emitted alpha factors
+  `ONE/ZERO`, producing `dst_a' = s` (`alpha=0` where G preserved 255). This
+  is a genuine M producer-draw pipeline defect, not a target-format or
+  readback artifact; it explains the glyph-region alpha differences and part
+  of the glyph dimming.
+- **Fix, native control, and exploratory check:** `renderer/live/eu4_metal_live.mm`
+  now copies `blend_src_rgb`/`blend_dst_rgb`/`blend_eq_rgb` into the alpha slots
+  when `blend[2]==0`, with positive (`blend[2]==0`) and discriminating negative
+  (`blend[2]==1`) GPU draw controls in `validation/live_host.mm`. On candidate
+  `011f8fe` (`libeu4-metal-live.dylib` SHA-256
+  `a533108599f5459e1a8d586436bb6895d2f54ca5b18c3029dbf972f65147c2a0`),
+  exploratory M trace `dsh-trace-_fo33vhl` (same `_GfxPresent` invocation 302,
+  worktree dirty pre-commit) reduced target-cell MAE vs O from Credits
+  `10.6242` to `9.5587` and Options `10.8138` to `9.6014`; glyph-rectangle MAE
+  fell Credits `9.0956` to `4.0479` and Options `9.2766` to `4.0894` (old M
+  trace checkpoint `86dbda62…` vs new `05ac703e…`, both exploratory and
+  map-camera phase differs outside UI).
+- **Remaining consumer residual:** G final frame
+  `dsh-gl-7b5q8dv0/gl-live/frame-0-pre.bgra` vs O
+  `dsh-capture-v2sve592/acquisition/frame-0-pre.bgra` is **exact over both
+  full 168×63 Credits/Options target cells (10,584/10,584 pixels each,
+  MAE 0)**. Mapping screen rows to target rows shows a shared O/G consumer
+  sampling pattern (target rows 15/31/40 duplicated, 16/32 skipped), while M
+  additionally shifts the top strip down one pixel (`y=1052..1063`) and in
+  `y=1065..1079` alternates duplicating odd raw rows and skipping even rows
+  (row 31/40 duplication and rows ≥1080 agree again). This is downstream of
+  producer RGB content (`p150`/target-backed `CTextSprite` consumer sampling),
+  not in target45/46 texture production; the producer alpha fix narrows the
+  glyph residual but does not remove this consumer mapping defect.
+- **Limits/next:** exploratory traces and diagnostic dumps are not reviewed
+  progression evidence; the diagnostic edits were removed and clean GL/M
+  artifacts restored before the blend-alpha fix, then rebuilt with the fix.
+  Existing M trace records built against `ead8d394…5475d4` are superseded for
+  the current M artifact. Reacquire affected M traces after progression, and
+  next isolate the M target-backed consumer sampling/UV path vs G/O using a
+  traceable seam or bounded capture differential.

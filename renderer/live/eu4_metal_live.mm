@@ -2540,6 +2540,11 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
     state.blend_src_alpha = load_u32_at(blend, 0x10);
     state.blend_dst_alpha = load_u32_at(blend, 0x14);
     state.blend_eq_alpha = load_u32_at(blend, 0x18);
+    if (blend[2] == 0) {
+        state.blend_src_alpha = state.blend_src_rgb;
+        state.blend_dst_alpha = state.blend_dst_rgb;
+        state.blend_eq_alpha = state.blend_eq_rgb;
+    }
     for (size_t i = 0; i < 4; i++) state.color_mask[i] = blend[0x20 + i];
 
     state.depth_test = depth[0] != 0;

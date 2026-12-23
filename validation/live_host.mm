@@ -2295,6 +2295,194 @@ void control_first_engine_clear_checkpoint() {
     if (g_failures == base) pass(c);
 }
 
+// Non-separate blend states (blend[2] == 0) apply RGB blend factors/equation
+// to alpha as well, ignoring unused placeholder alpha slots (+0x10..+0x18),
+// while separate blend states (blend[2] != 0) preserve distinct alpha slots.
+void control_blend_alpha_normalization() {
+    const char *c = "blend_alpha_normalization";
+    const int base = g_failures;
+    CAMetalLayer *layer = nil;
+    Eu4LiveMetalAdapter *adapter = adopt_from_frame(c, &layer);
+    if (adapter == nullptr) return;
+    HostAlloc st;
+    HostAlloc::cur = &st;
+    uint8_t handle[0x20] = {};
+    store_u32(handle, 0, 1);
+    char reason[256] = "";
+    GfxInitMetalState init = make_state(adapter, 8, 4);
+    void *master = gfx_init_begin(&init);
+    if (master == nullptr || gfx_init_fill(handle, &init, reason, sizeof reason) != 0) {
+        check(false, c, "engine initialization failed");
+        HostAlloc::cur = nullptr;
+        return;
+    }
+    eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+    auto *mbytes = static_cast<uint8_t *>(master);
+    store_u32(mbytes, kGfxInitViewportOffset + 0x00, 2);
+    store_u32(mbytes, kGfxInitViewportOffset + 0x04, 4);
+    store_u32(mbytes, kGfxInitViewportOffset + 0x10, 0);
+    store_u32(mbytes, kGfxInitViewportOffset + 0x14, 0);
+    store_u32(mbytes, kGfxDrawModeOffset, 4u);
+    mbytes[kGfxInitDepthSnapshotOffset] = 0;
+    mbytes[kGfxInitDepthSnapshotOffset + 1] = 0;
+    mbytes[kGfxInitRasterSnapshotOffset + 0x0d] = 0;
+
+    int count = 0;
+    const Eu4LiveSite *sites = eu4_live_sites(&count);
+    const Eu4LiveSite *set_target = find_site(sites, count, "_GfxSetRenderTarget");
+    const Eu4LiveSite *clear = find_site(sites, count, "_GfxClear");
+    const Eu4LiveSite *create_vb = find_site(sites, count, "_GfxCreateVertexBuffer");
+    const Eu4LiveSite *destroy_vb = find_site(sites, count, "_GfxDestroyVertexBuffer");
+    const Eu4LiveSite *set_vbs = find_site(sites, count, "_GfxSetVertexBuffers");
+    const Eu4LiveSite *set_blend = find_site(sites, count, "_GfxSetBlendState");
+    const Eu4LiveSite *draw = find_site(sites, count, "_GfxDraw");
+    check(set_target && clear && create_vb && destroy_vb && set_vbs && set_blend && draw,
+          c, "required draw or blend sites are missing");
+    if (!set_target || !clear || !create_vb || !destroy_vb || !set_vbs || !set_blend || !draw) {
+        void *slot = master;
+        gfx_init_teardown(&slot, &init);
+        HostAlloc::cur = nullptr;
+        return;
+    }
+
+    uint8_t rt_header[0x44] = {};
+    uint32_t rt_tex = EU4_NO_TEXTURE_INDEX, rt_idx = EU4_NO_TARGET;
+    check(eu4_live_metal_create_render_target_texture(
+              adapter, rt_header, 4, 2, 0x8058u, 0, &rt_tex, &rt_idx,
+              reason, sizeof reason) == EU4_OK,
+          c, "blend control target could not be created");
+    store_u32(rt_header, 0x0c, rt_idx + 1u);
+    store_u32(rt_header, 0x28, 4);
+    store_u32(rt_header, 0x2c, 2);
+
+    const char *vert_src =
+        "#version 120\n"
+        "attribute vec2 in_POSITION;\n"
+        "void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
+    const char *frag_src =
+        "#version 120\n"
+        "uniform vec4 UNIFORM0[1];\n"
+        "void main() { gl_FragColor = UNIFORM0[0]; }\n";
+    Eu4ShaderAttributeInput attr_in = {};
+    std::snprintf(attr_in.name, sizeof attr_in.name, "in_POSITION");
+    attr_in.components = 2;
+    uint8_t shader_header[0x78] = {};
+    uint32_t sh_slot = UINT32_MAX, sh_prog = EU4_NO_PROGRAM;
+    char digest[65] = "";
+    check(eu4_live_metal_reserve_shader(adapter, &sh_slot, reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_publish_shader(adapter, sh_slot, shader_header, reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_add_stage(adapter, shader_header, true,
+                                              reinterpret_cast<const uint8_t *>(vert_src),
+                                              std::strlen(vert_src), digest, sizeof digest,
+                                              reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_add_stage(adapter, shader_header, false,
+                                              reinterpret_cast<const uint8_t *>(frag_src),
+                                              std::strlen(frag_src), digest, sizeof digest,
+                                              reason, sizeof reason) == EU4_OK &&
+              eu4_live_metal_shader_translate_link(adapter, shader_header, &attr_in, 1,
+                                                   &sh_prog, reason, sizeof reason) == EU4_OK,
+          c, "blend control shader link failed");
+
+    uint8_t attr_rec[kGfxShaderAttributeStride] = {};
+    const char *attr_name = "in_POSITION";
+    std::memcpy(attr_rec, &attr_name, sizeof attr_name);
+    store_u32(attr_rec, 0x10, 2u);
+    store_u32(attr_rec, 0x14, 0x1406u);
+    const void *attr_ptr = attr_rec;
+    store_u32(shader_header, kGfxDrawShaderMagic1Offset, 1u);
+    store_u32(shader_header, kGfxDrawShaderMagic2Offset, 1u);
+    std::memcpy(shader_header + kGfxShaderAttributeBaseOffset, &attr_ptr, sizeof attr_ptr);
+    store_u32(shader_header, kGfxShaderAttributeCountOffset, 1u);
+    store_u32(shader_header, kGfxDrawShaderSlotLocationsOffset, 0u);
+    for (size_t s = 1; s < kSlotCount; ++s) {
+        store_u32(shader_header, kGfxDrawShaderSlotLocationsOffset + s * 4u, 0xffffffffu);
+    }
+    const void *sh_ptr = shader_header;
+    std::memcpy(mbytes + kGfxDrawShaderOffset, &sh_ptr, sizeof sh_ptr);
+
+    const float transparent_red[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+    uint8_t cb_header[0x10] = {};
+    store_u32(cb_header, 0, 4u);
+    const void *cb_data = transparent_red;
+    std::memcpy(cb_header + 8, &cb_data, sizeof cb_data);
+    const void *cb_ptr = cb_header;
+    store_u32(mbytes, kWordCountBase, 1u);
+    std::memcpy(mbytes + kBufferBase, &cb_ptr, sizeof cb_ptr);
+    mbytes[kDirtyOffset] = 1u;
+
+    void *slot = master;
+    eu4_live_test_set_state(true, true, true, nullptr);
+    eu4_live_test_set_witness(master, &slot, init.window, adapter, (__bridge void *)layer);
+    const float verts[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
+    void *vb = reinterpret_cast<void *(*)(void *, const void *, uint32_t, uint32_t,
+                                          uint32_t, const char *)>(create_vb->wrapper)(
+        master, verts, 3, 8, 1, "blend-tri");
+    check(vb != nullptr, c, "blend control vertex buffer creation failed");
+    // Descriptor: blend=1, RGB=SRC_ALPHA(4)/ONE_MINUS_SRC_ALPHA(5)/ADD(0),
+    // placeholder alpha=ONE(1)/ZERO(0)/ADD(0) -> gfx_create_blend_state sets blend[2]=0.
+    const uint32_t non_sep_desc[9] = {1u, 4u, 5u, 0u, 1u, 0u, 0u, 0x0fu, 6u};
+    // Separate alpha=ZERO(0)/ZERO(0)/ADD(0) -> gfx_create_blend_state sets blend[2]=1.
+    const uint32_t sep_desc[9] = {1u, 4u, 5u, 0u, 0u, 0u, 0u, 0x0fu, 6u};
+    void *non_sep_blend = gfx_create_blend_state(non_sep_desc);
+    void *sep_blend = gfx_create_blend_state(sep_desc);
+    check(non_sep_blend != nullptr && static_cast<const uint8_t *>(non_sep_blend)[2] == 0 &&
+              sep_blend != nullptr && static_cast<const uint8_t *>(sep_blend)[2] == 1,
+          c, "blend state descriptors did not produce expected non-separate/separate flags");
+
+    if (vb != nullptr && non_sep_blend != nullptr && sep_blend != nullptr) {
+        void *vb_list[1] = {vb};
+        reinterpret_cast<void (*)(void *, int32_t, void *const *, uint32_t,
+                                  const uint32_t *, const uint32_t *)>(set_vbs->wrapper)(
+            master, 1, vb_list, 0, nullptr, nullptr);
+        reinterpret_cast<void (*)(void *, void *)>(set_target->wrapper)(master, rt_header);
+        const float bg[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+        auto run_case = [&](void *blend_state, uint8_t out_px[4]) {
+            reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
+                master, 1u, bg);
+            reinterpret_cast<void (*)(void *, void *)>(set_blend->wrapper)(master, blend_state);
+            reinterpret_cast<void (*)(void *, int32_t, int32_t)>(draw->wrapper)(master, 3, 0);
+            check(eu4_live_metal_commit_pending(adapter, reason, sizeof reason) == EU4_OK,
+                  c, "committing blend control draw failed");
+            id<MTLTexture> rt_mtl =
+                metal_target_texture(eu4_live_metal_resources(adapter), rt_idx);
+            check(rt_mtl != nil, c, "blend control target texture was not materialized");
+            if (rt_mtl != nil) {
+                [rt_mtl getBytes:out_px bytesPerRow:4
+                      fromRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0];
+            }
+        };
+        uint8_t px_non_sep[4] = {}, px_sep[4] = {};
+        run_case(non_sep_blend, px_non_sep);
+        char msg[160];
+        std::snprintf(msg, sizeof msg,
+                      "non-separate blend[2]==0 wrong BGRA=(%u,%u,%u,%u)",
+                      px_non_sep[0], px_non_sep[1], px_non_sep[2], px_non_sep[3]);
+        check(px_non_sep[3] == 255 &&
+                  std::abs(static_cast<int>(px_non_sep[0]) - 191) <= 1 &&
+                  std::abs(static_cast<int>(px_non_sep[1]) - 128) <= 1 &&
+                  std::abs(static_cast<int>(px_non_sep[2]) - 64) <= 1,
+              c, msg);
+        run_case(sep_blend, px_sep);
+        std::snprintf(msg, sizeof msg,
+                      "separate blend[2]==1 wrong BGRA=(%u,%u,%u,%u)",
+                      px_sep[0], px_sep[1], px_sep[2], px_sep[3]);
+        check(px_sep[3] == 0 &&
+                  std::abs(static_cast<int>(px_sep[0]) - 191) <= 1 &&
+                  std::abs(static_cast<int>(px_sep[1]) - 128) <= 1 &&
+                  std::abs(static_cast<int>(px_sep[2]) - 64) <= 1,
+              c, msg);
+    }
+    gfx_destroy_state(non_sep_blend);
+    gfx_destroy_state(sep_blend);
+    if (vb != nullptr) {
+        reinterpret_cast<void (*)(void *)>(destroy_vb->wrapper)(vb);
+    }
+    eu4_live_test_set_state(false, false, false, nullptr);
+    gfx_init_teardown(&slot, &init);
+    HostAlloc::cur = nullptr;
+    if (g_failures == base) pass(c);
+}
+
 // The reconstructed-OpenGL entry takes the verified original ABI: rdi is not
 // read, rsi is the 0x28-byte descriptor, rax is the 0x4c-byte header. The
 // installer refuses a process whose executable digest is not the pinned one
@@ -2480,6 +2668,7 @@ int main() {
         control_engine_resource_creation();
         control_shader_registry_and_projection();
         control_first_engine_clear_checkpoint();
+        control_blend_alpha_normalization();
         control_site_table_guards_and_hardening();
         control_patch_transaction();
         control_reconstructed_gl_entry();
