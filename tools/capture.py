@@ -1051,6 +1051,11 @@ def _verify_continuity_pair(before_continuity: dict, after: dict,
             before_continuity.get("draw_framebuffer") != before_continuity.get("read_framebuffer") or \
             not (0 if drawable else 1) <= before_continuity.get("attachment_name", -1) <= 0xFFFFFFFF:
         problems.append("the framebuffer or attachment witness is invalid")
+    for aspect in ("depth", "stencil"):
+        if before_continuity.get(f"{aspect}_type") == 0x8D41 and not drawable:
+            name = before_continuity.get(f"{aspect}_name")
+            if not _integer(name) or not 1 <= name <= 0xFFFFFFFF:
+                problems.append(f"the {aspect} attachment witness is invalid")
     if not _integer(before_continuity.get("samples")) or not 0 <= before_continuity["samples"] <= 64:
         problems.append("the observed sample count is invalid")
     for field in ("width", "height"):
@@ -1119,10 +1124,13 @@ def _verify_target_continuity(target: dict, before: dict, problems: list[str]) -
     expected_samples = max(before["samples"], 1) if _integer(before.get("samples")) else -1
     expected_depth = before.get("depth_bits", 0)
     expected_stencil = before.get("stencil_bits", 0)
+    expected_drawable = before.get("draw_framebuffer") == 0
     if (target["internal_format"] != before["format"] or
             target["samples"] != expected_samples or
             target["depth_bits"] != expected_depth or
-            target["stencil_bits"] != expected_stencil):
+            target["stencil_bits"] != expected_stencil or
+            bool(target.get("drawable", False)) != expected_drawable or
+            ("color_bits" in before and target.get("color_bits") != before["color_bits"])):
         problems.append("the target format, samples or attachments disagree with continuity")
 
 
@@ -1194,13 +1202,15 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     for row in observation.get("lifecycle", []):
         position = row["before_submission"]
         if not _integer(position) or not edge <= position < len(events) or \
-                row["kind"] not in ("buffer", "texture") or \
+                row["kind"] not in ("buffer", "texture", "renderbuffer") or \
                 row["action"] not in ("storage", "content", "opaque", "delete") or \
                 not _integer(row["name"]) or row["name"] <= 0 or not _integer(row["generation"]):
             raise EvidenceError("the resource lifecycle witness is malformed")
         lifecycle.setdefault(position, []).append(row)
         edge = position
     generations, allocations, inverse, uploads = {}, {}, {}, set()
+    opaque_textures, established_textures, gpu_written_textures = set(), set(), set()
+    target_attachments, rb_owners = {}, {}
 
     def allocation(kind, identity, witness):
         if not isinstance(witness, str) or not re.fullmatch(rf"{kind}/[1-9][0-9]*/[0-9]+", witness):
@@ -1216,6 +1226,27 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     offset = 0
     context = None
     modern = "submissions" in observation
+
+    def rb_alloc(cont: dict, aspect: str) -> str | None:
+        name = cont.get(f"{aspect}_name", 0)
+        if cont["draw_framebuffer"] != 0 and cont.get(f"{aspect}_type") == 0x8D41 and _integer(name) and name > 0:
+            key = f"renderbuffer/{name}"
+            return f"{key}/{generations.get(key, 0)}"
+        return None
+
+    def attachment_sig(cont: dict) -> tuple:
+        drawable_fbo = cont["draw_framebuffer"] == 0
+        if drawable_fbo:
+            color = ("drawable", 0, 0)
+        else:
+            kind = "texture" if cont["attachment_type"] == 0x1702 else "renderbuffer"
+            ckey = f'{kind}/{cont["attachment_name"]}'
+            color = (f"{ckey}/{generations.get(ckey, 0)}", cont["attachment_type"], cont["attachment_level"])
+        aspects = tuple(
+            ((f"drawable_{a}" if cont.get(f"{a}_bits", 0) > 0 else "none") if drawable_fbo else (rb_alloc(cont, a) or "none"),
+             cont.get(f"{a}_type", 0), cont.get(f"{a}_format", 0), cont.get(f"{a}_bits", 0))
+            for a in ("depth", "stencil"))
+        return (color, *aspects)
 
     def check_target_binding(target_id: str, witness_str: str | None, cont: dict,
                              *, is_post_swap_clear: bool = False,
@@ -1237,11 +1268,23 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                 if allocation("texture", target["color_texture"], witness_str) != f'texture/{cont["attachment_name"]}':
                     raise EvidenceError("canonical target disagrees with native attachment")
                 target_allocations.add(witness_str)
+                established_textures.add(witness_str)
+                gpu_written_textures.add(witness_str)
             elif cont["attachment_type"] == 0x8D41:
                 if allocation("renderbuffer", target_id, witness_str) != f'renderbuffer/{cont["attachment_name"]}':
                     raise EvidenceError("canonical target disagrees with native attachment")
+                target_allocations.add(witness_str)
             else:
                 raise EvidenceError("unsupported native target attachment type")
+        for aspect in ("depth", "stencil"):
+            alloc = rb_alloc(cont, aspect)
+            if alloc is not None:
+                if rb_owners.setdefault(alloc, target_id) != target_id:
+                    raise EvidenceError(f"unsupported shared {aspect} attachment")
+                target_allocations.add(alloc)
+        sig = attachment_sig(cont)
+        if target_attachments.setdefault(target_id, sig) != sig:
+            raise EvidenceError("target native attachment identity changed across submissions")
 
     for sequence, event in enumerate(events):
         end = event["operation_end"]
@@ -1260,9 +1303,13 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             if row["generation"] != generation:
                 raise EvidenceError("unwitnessed resource generation transition")
             generations[key] = generation
-            uploads.discard(key)
-            if row["kind"] == "texture" and row["action"] == "content":
+            if row["action"] in ("storage", "delete"):
+                uploads.discard(key)
+                opaque_textures.discard(key)
+            elif row["kind"] == "texture" and row["action"] == "content":
                 uploads.add(key)
+            elif row["kind"] == "texture" and row["action"] == "opaque":
+                opaque_textures.add(key)
         if refusal:
             break
         if not offset < end <= len(ops):
@@ -1275,7 +1322,9 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             if not frame_request or end != offset + 1 or drawable is None or needs_clear or \
                     event.get("kind") != "NSOpenGLContext.flushBuffer" or \
                     event.get("side") != "before_swap" or event.get("frame") != len(expected_images) or \
-                    any(before.get(key) != drawable[1][key] for key in CONTINUITY_FIELDS):
+                    any(before.get(key) != drawable[1][key] for key in CONTINUITY_FIELDS) or \
+                    before.get("color_bits") != drawable[1].get("color_bits") or \
+                    target_attachments.get(workload["targets"][drawable[0]]["id"]) != attachment_sig(before):
                 raise EvidenceError("the presentation witness has broken continuity")
             expected_images.append((end - 2, drawable[0], event.get("image")))
             needs_clear, offset = True, end
@@ -1309,11 +1358,20 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                         native.get("texture_target") != 0x0DE1 or
                         native.get("read_framebuffer") != before["read_framebuffer"]):
                     raise EvidenceError("copy transfer witness disagrees with canonical operation")
-                dst_key = allocation("texture", op["destination_texture"],
-                                     event.get("native_destination_texture"))
+                dst_witness = event.get("native_destination_texture")
+                dst_key = allocation("texture", op["destination_texture"], dst_witness)
                 if dst_key != f'texture/{native["destination_texture"]}':
                     raise EvidenceError("copy transfer destination texture witness disagrees")
+                if dst_witness in established_textures:
+                    if dst_key in opaque_textures:
+                        raise EvidenceError("unrepresented opaque texture mutation")
+                    if dst_key in uploads:
+                        raise EvidenceError("unrepresented CPU texture update before copy transfer")
+                else:
+                    opaque_textures.discard(dst_key)
+                    established_textures.add(dst_witness)
                 uploads.discard(dst_key)
+                gpu_written_textures.add(dst_witness)
             else:
                 dst_before = event["dst_before"]
                 dst_index, dst_target = targets[op["destination_target"]]
@@ -1372,9 +1430,21 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                     raise EvidenceError("native allocations do not match canonical resources")
                 for identity, witness in zip(identities, native, strict=True):
                     key = allocation(kind, identity, witness)
-                    if kind == "texture" and identity in updated and key not in uploads:
-                        raise EvidenceError("texture update lacks witnessed CPU upload")
-                    uploads.discard(key)
+                    if kind == "texture":
+                        if witness in established_textures:
+                            if key in opaque_textures:
+                                raise EvidenceError("unrepresented opaque texture mutation")
+                            if key in uploads and witness in gpu_written_textures:
+                                raise EvidenceError("CPU texture update after GPU transfer is unrepresented")
+                        else:
+                            opaque_textures.discard(key)
+                            established_textures.add(witness)
+                        if identity in updated:
+                            if witness in gpu_written_textures:
+                                raise EvidenceError("CPU texture update after GPU transfer is unrepresented")
+                            if key not in uploads:
+                                raise EvidenceError("texture update lacks witnessed CPU upload")
+                        uploads.discard(key)
             if updated - set(event["buffers"] + event["textures"]):
                 raise EvidenceError("inferred update affects an unconsumed allocation")
         attributes, uniforms, samplers = (op[k] for k in ("attributes", "uniforms", "samplers"))

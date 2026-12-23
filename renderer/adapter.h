@@ -12,6 +12,7 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "workload.h"
 
@@ -78,7 +79,23 @@ static inline Eu4Status eu4_observation_schedule_check(
             }
         }
     }
-    return EU4_OK;
+    uint32_t *obs_ops = (uint32_t *)malloc(schedule->count * sizeof(uint32_t));
+    uint32_t *obs_targets = (uint32_t *)malloc(schedule->count * sizeof(uint32_t));
+    if (obs_ops == NULL || obs_targets == NULL) {
+        free(obs_ops);
+        free(obs_targets);
+        snprintf(reason, reason_size, "out of memory for observation admission");
+        return EU4_EXECUTION_ERROR;
+    }
+    for (size_t i = 0; i < schedule->count; i++) {
+        obs_ops[i] = schedule->items[i].operation;
+        obs_targets[i] = schedule->items[i].target;
+    }
+    Eu4Status defined = eu4_workload_check_observations(
+        workload, obs_ops, obs_targets, schedule->count, reason, reason_size);
+    free(obs_ops);
+    free(obs_targets);
+    return defined;
 }
 
 /* Create the legacy CGL context both development replay and the native test

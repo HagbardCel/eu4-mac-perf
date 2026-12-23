@@ -2374,8 +2374,10 @@ static Eu4Status validate_initial(const Eu4Workload *workload, bool seed,
     return EU4_OK;
 }
 
-static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
-                                  size_t reason_size) {
+static Eu4Status validate_ordered_with_observations(
+    const Eu4Workload *workload, const uint32_t *obs_ops,
+    const uint32_t *obs_targets, size_t obs_count, char *reason,
+    size_t reason_size) {
     Eu4Status status = validate_initial(workload, false, reason, reason_size);
     if (status != EU4_OK) return status;
     if (workload->operation_count == 0 || workload->operations == NULL) {
@@ -2446,6 +2448,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     Eu4AdmissionState state = {
         current, alive, workload->textures, texture_alive,
         workload->buffer_count, workload->texture_count, true, true, nullptr, nullptr};
+    size_t next_obs = 0;
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
         const uint8_t *index_bytes = NULL;
@@ -2465,60 +2468,44 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
         if (operation->kind == EU4_OP_CLEAR) {
             const Eu4Clear *clear = &operation->value.clear;
             const Eu4Target *target = &workload->targets[clear->target];
-            const uint32_t established = eu4_gfx_effective_clear_aspects(target, clear);
-            const bool zero_area = clear->state.scissor &&
-                (clear->state.scissor_box[2] <= 0 || clear->state.scissor_box[3] <= 0);
-            if (!zero_area) {
-                bool writes_color = (clear->mask & EU4_CLEAR_COLOR) != 0 &&
-                    ((target->color_bits[0] && clear->state.color_mask[0]) ||
-                     (target->color_bits[1] && clear->state.color_mask[1]) ||
-                     (target->color_bits[2] && clear->state.color_mask[2]) ||
-                     (target->color_bits[3] && clear->state.color_mask[3]));
-                if (writes_color && !(established & EU4_ASPECT_COLOR) &&
-                    !(target_defined[clear->target] & EU4_ASPECT_COLOR)) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu partial colour clear requires defined colour contents",
-                                  i);
-                    break;
-                }
-                if ((clear->mask & EU4_CLEAR_DEPTH) != 0 && clear->state.depth_write &&
-                    !(established & EU4_ASPECT_DEPTH) &&
-                    !(target_defined[clear->target] & EU4_ASPECT_DEPTH)) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu partial depth clear requires defined depth contents",
-                                  i);
-                    break;
-                }
-                if ((clear->mask & EU4_CLEAR_STENCIL) != 0 &&
-                    (clear->state.stencil_write_mask & 0xFFu) != 0u &&
-                    !(established & EU4_ASPECT_STENCIL) &&
-                    !(target_defined[clear->target] & EU4_ASPECT_STENCIL)) {
-                    result = fail(reason, reason_size,
-                                  @"operation %zu partial stencil clear requires defined stencil contents",
-                                  i);
-                    break;
-                }
+            uint32_t established = 0u;
+            const uint32_t bad = eu4_gfx_clear_undefined_write(
+                target, clear, target_defined[clear->target], &established);
+            if (bad & EU4_ASPECT_COLOR) {
+                result = fail(reason, reason_size,
+                              @"operation %zu partial colour clear requires defined colour contents",
+                              i);
+                break;
+            }
+            if (bad & EU4_ASPECT_DEPTH) {
+                result = fail(reason, reason_size,
+                              @"operation %zu partial depth clear requires defined depth contents",
+                              i);
+                break;
+            }
+            if (bad & EU4_ASPECT_STENCIL) {
+                result = fail(reason, reason_size,
+                              @"operation %zu partial stencil clear requires defined stencil contents",
+                              i);
+                break;
             }
             target_defined[clear->target] |= (uint8_t)established;
-            continue;
-        }
-        if (operation->kind == EU4_OP_DRAW) {
+        } else if (operation->kind == EU4_OP_DRAW) {
             const Eu4DrawOperation *draw = &operation->value.draw;
             const Eu4Target *target = &workload->targets[draw->target];
-            const uint8_t defined = target_defined[draw->target];
-            if (draw->state.blend && !(defined & EU4_ASPECT_COLOR)) {
+            const uint32_t bad = eu4_gfx_draw_undefined_reads(
+                target, &draw->state, target_defined[draw->target]);
+            if (bad & EU4_ASPECT_COLOR) {
                 result = fail(reason, reason_size,
                               @"operation %zu blends onto an undefined colour attachment", i);
                 break;
             }
-            if (draw->state.depth_test && target->depth_bits > 0 &&
-                !(defined & EU4_ASPECT_DEPTH)) {
+            if (bad & EU4_ASPECT_DEPTH) {
                 result = fail(reason, reason_size,
                               @"operation %zu depth-tests an undefined depth attachment", i);
                 break;
             }
-            if (draw->state.stencil_test && target->stencil_bits > 0 &&
-                !(defined & EU4_ASPECT_STENCIL)) {
+            if (bad & EU4_ASPECT_STENCIL) {
                 result = fail(reason, reason_size,
                               @"operation %zu stencil-tests an undefined stencil attachment", i);
                 break;
@@ -2533,9 +2520,7 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                 }
             }
             if (result != EU4_OK) break;
-            continue;
-        }
-        if (operation->kind == EU4_OP_TRANSFER) {
+        } else if (operation->kind == EU4_OP_TRANSFER) {
             const Eu4Transfer *transfer = &operation->value.transfer;
             const uint8_t required = (uint8_t)eu4_gfx_clear_mask_to_aspects(transfer->mask);
             if ((target_defined[transfer->source_target] & required) != required) {
@@ -2545,34 +2530,33 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
             }
             if (!transfer->dst_is_texture) {
                 const Eu4Target *dst = &workload->targets[transfer->destination_target];
-                if (eu4_gfx_transfer_covers_extent(transfer->dst_rect, transfer->scissor,
-                                                   transfer->scissor_box,
-                                                   dst->width, dst->height)) {
-                    target_defined[transfer->destination_target] |= required;
-                } else if ((target_defined[transfer->destination_target] & required) != required) {
+                uint32_t def = target_defined[transfer->destination_target];
+                if (!eu4_gfx_transfer_apply_defined(transfer->dst_rect, transfer->scissor,
+                                                    transfer->scissor_box,
+                                                    dst->width, dst->height, required, &def)) {
                     result = fail(reason, reason_size,
                                   @"operation %zu partial transfer requires defined destination contents",
                                   i);
                     break;
                 }
+                target_defined[transfer->destination_target] = (uint8_t)def;
             } else {
                 int32_t owner = texture_owner[transfer->destination_texture];
                 if (owner >= 0) {
                     const Eu4Target *dst = &workload->targets[owner];
-                    if (eu4_gfx_transfer_covers_extent(transfer->dst_rect, false, NULL,
-                                                       dst->width, dst->height)) {
-                        target_defined[owner] |= EU4_ASPECT_COLOR;
-                    } else if (!(target_defined[owner] & EU4_ASPECT_COLOR)) {
+                    uint32_t def = target_defined[owner];
+                    if (!eu4_gfx_transfer_apply_defined(transfer->dst_rect, false, NULL,
+                                                        dst->width, dst->height,
+                                                        EU4_ASPECT_COLOR, &def)) {
                         result = fail(reason, reason_size,
                                       @"operation %zu partial transfer requires defined target texture contents",
                                       i);
                         break;
                     }
+                    target_defined[owner] = (uint8_t)def;
                 }
             }
-            continue;
-        }
-        if (operation->kind == EU4_OP_FRAME) {
+        } else if (operation->kind == EU4_OP_FRAME) {
             if (i == 0) {
                 result = fail(reason, reason_size,
                               @"a frame boundary must follow an operation");
@@ -2588,48 +2572,50 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                     if (workload->targets[t].drawable) target_defined[t] = 0u;
                 }
             }
-            continue;
-        }
-        if (operation->kind == EU4_OP_BUFFER_UPDATE) {
+        } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
             const Eu4BufferUpdate *update = &operation->value.buffer_update;
-            if (update->data.size == 0 || !indexed[update->buffer]) continue;
-            size_t size = current[update->buffer].bytes.size;
-            if (effective[update->buffer] == NULL) {
-                effective[update->buffer] =
-                    (uint8_t *)malloc(size == 0 ? 1 : size);
+            if (update->data.size > 0 && indexed[update->buffer]) {
+                size_t size = current[update->buffer].bytes.size;
                 if (effective[update->buffer] == NULL) {
-                    result = fail(reason, reason_size, @"out of memory");
-                    break;
+                    effective[update->buffer] =
+                        (uint8_t *)malloc(size == 0 ? 1 : size);
+                    if (effective[update->buffer] == NULL) {
+                        result = fail(reason, reason_size, @"out of memory");
+                        break;
+                    }
+                    memcpy(effective[update->buffer],
+                           current[update->buffer].bytes.data,
+                           size);
                 }
-                memcpy(effective[update->buffer],
-                       current[update->buffer].bytes.data,
-                       size);
+                memcpy(effective[update->buffer] + update->offset,
+                       update->data.data, update->data.size);
             }
-            memcpy(effective[update->buffer] + update->offset,
-                   update->data.data, update->data.size);
-            continue;
-        }
-        if (operation->kind == EU4_OP_BUFFER_DESTROY) {
+        } else if (operation->kind == EU4_OP_BUFFER_DESTROY) {
             alive[operation->value.buffer_destroy.buffer] = 0;
-            continue;
-        }
-        if (operation->kind == EU4_OP_BUFFER_RECREATE) {
+        } else if (operation->kind == EU4_OP_BUFFER_RECREATE) {
             const Eu4BufferRecreate *recreate =
                 &operation->value.buffer_recreate;
             current[recreate->buffer].bytes = recreate->data;
             free(effective[recreate->buffer]);
             effective[recreate->buffer] = NULL;
             alive[recreate->buffer] = 1;
-            continue;
-        }
-        if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
+        } else if (operation->kind == EU4_OP_TEXTURE_DESTROY) {
             texture_alive[operation->value.texture_destroy.texture] = 0;
-            continue;
-        }
-        if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
+        } else if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
             texture_alive[operation->value.texture_recreate.texture] = 1;
-            continue;
         }
+        while (next_obs < obs_count && obs_ops[next_obs] == i) {
+            const uint32_t observed_target = obs_targets[next_obs];
+            if (observed_target >= workload->target_count ||
+                !(target_defined[observed_target] & EU4_ASPECT_COLOR)) {
+                result = fail(reason, reason_size,
+                              @"observation %zu reads target %u with undefined colour contents",
+                              next_obs, observed_target);
+                break;
+            }
+            next_obs++;
+        }
+        if (result != EU4_OK) break;
     }
     if (result == EU4_OK &&
         !(target_defined[workload->output_target] & EU4_ASPECT_COLOR)) {
@@ -2645,6 +2631,25 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
     free(target_defined);
     free(texture_owner);
     return result;
+}
+
+static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
+                                  size_t reason_size) {
+    return validate_ordered_with_observations(workload, NULL, NULL, 0, reason,
+                                              reason_size);
+}
+
+Eu4Status eu4_workload_check_observations(const Eu4Workload *workload,
+                                          const uint32_t *operations,
+                                          const uint32_t *targets,
+                                          size_t count, char *reason,
+                                          size_t reason_size) {
+    if (count == 0) return EU4_OK;
+    if (workload == NULL || operations == NULL || targets == NULL) {
+        return fail(reason, reason_size, @"observation schedule is missing");
+    }
+    return validate_ordered_with_observations(workload, operations, targets,
+                                              count, reason, reason_size);
 }
 
 Eu4Status eu4_workload_admit_seed(const Eu4Workload *workload, char *reason,

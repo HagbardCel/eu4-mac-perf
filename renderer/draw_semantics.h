@@ -368,6 +368,50 @@ static inline uint32_t eu4_gfx_effective_clear_aspects(const Eu4Target *target,
     return established;
 }
 
+/* Aspects partially written by a clear while still undefined (0 when valid).
+ * Also returns the aspects fully established by the clear when requested. */
+static inline uint32_t eu4_gfx_clear_undefined_write(const Eu4Target *target,
+                                                     const Eu4Clear *clear,
+                                                     uint32_t defined,
+                                                     uint32_t *established_out) {
+    const uint32_t established = eu4_gfx_effective_clear_aspects(target, clear);
+    if (established_out != NULL) *established_out = established;
+    if (clear->state.scissor &&
+        (clear->state.scissor_box[2] <= 0 || clear->state.scissor_box[3] <= 0)) {
+        return 0u;
+    }
+    uint32_t written = 0u;
+    if ((clear->mask & EU4_CLEAR_COLOR) != 0 &&
+        ((target->color_bits[0] && clear->state.color_mask[0]) ||
+         (target->color_bits[1] && clear->state.color_mask[1]) ||
+         (target->color_bits[2] && clear->state.color_mask[2]) ||
+         (target->color_bits[3] && clear->state.color_mask[3]))) {
+        written |= EU4_ASPECT_COLOR;
+    }
+    if ((clear->mask & EU4_CLEAR_DEPTH) != 0 && target->depth_bits > 0 &&
+        clear->state.depth_write) written |= EU4_ASPECT_DEPTH;
+    if ((clear->mask & EU4_CLEAR_STENCIL) != 0 && target->stencil_bits > 0 &&
+        (clear->state.stencil_write_mask & 0xFFu) != 0u) written |= EU4_ASPECT_STENCIL;
+    return written & ~established & ~defined;
+}
+
+/* Undefined target aspects read by a draw's blend/depth/stencil state. */
+static inline uint32_t eu4_gfx_draw_undefined_reads(const Eu4Target *target,
+                                                    const Eu4State *state,
+                                                    uint32_t defined) {
+    uint32_t bad = 0u;
+    if (state->blend && !(defined & EU4_ASPECT_COLOR)) bad |= EU4_ASPECT_COLOR;
+    if (state->depth_test && target->depth_bits > 0 &&
+        !(defined & EU4_ASPECT_DEPTH)) {
+        bad |= EU4_ASPECT_DEPTH;
+    }
+    if (state->stencil_test && target->stencil_bits > 0 &&
+        !(defined & EU4_ASPECT_STENCIL)) {
+        bad |= EU4_ASPECT_STENCIL;
+    }
+    return bad;
+}
+
 static inline bool eu4_gfx_transfer_covers_extent(const int32_t rect[4],
                                                   bool scissor,
                                                   const int32_t scissor_box[4],
@@ -384,6 +428,22 @@ static inline bool eu4_gfx_transfer_covers_extent(const int32_t rect[4],
     return lo_x <= 0 && lo_y <= 0 &&
            (int64_t)hi_x >= (int64_t)width &&
            (int64_t)hi_y >= (int64_t)height;
+}
+
+/* Update destination definedness for a transfer; returns false if a partial
+ * transfer writes into an aspect whose prior contents are undefined. */
+static inline bool eu4_gfx_transfer_apply_defined(const int32_t rect[4],
+                                                  bool scissor,
+                                                  const int32_t scissor_box[4],
+                                                  uint32_t width,
+                                                  uint32_t height,
+                                                  uint32_t required,
+                                                  uint32_t *defined) {
+    if (eu4_gfx_transfer_covers_extent(rect, scissor, scissor_box, width, height)) {
+        *defined |= required;
+        return true;
+    }
+    return (*defined & required) == required;
 }
 
 #endif

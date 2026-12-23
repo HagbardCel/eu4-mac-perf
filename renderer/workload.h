@@ -476,6 +476,15 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size);
 
+/* Verify that every scheduled intermediate observation (in strictly increasing
+ * (operation, target) order) reads a target whose colour contents are defined
+ * at that point in the ordered workload. */
+Eu4Status eu4_workload_check_observations(const Eu4Workload *workload,
+                                          const uint32_t *operations,
+                                          const uint32_t *targets,
+                                          size_t count, char *reason,
+                                          size_t reason_size);
+
 /* Admit an incremental seed: valid admitted programs, targets and target-owned
  * storage only, with no future operations and no borrowed initial buffer or
  * sampled-texture payloads. An empty seed has no targets or programs and

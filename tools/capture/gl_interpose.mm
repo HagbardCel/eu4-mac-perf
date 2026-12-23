@@ -9,6 +9,7 @@
 #include <atomic>
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
+#include <OpenGL/glext.h>
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -703,12 +704,7 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
                  EU4_ASPECT_COLOR) != 0;
             bool replayable = status == EU4_OK && !observation.drawable_view_extent_used &&
                 !tx->unrepresented && !tx->drawable_needs_clear && color_defined &&
-                [drawable[@"width"] intValue] == witness.width &&
-                [drawable[@"height"] intValue] == witness.height &&
-                [drawable[@"internal_format"] intValue] == witness.internal_format &&
-                [drawable[@"samples"] intValue] == std::max(witness.samples, 1) &&
-                [drawable[@"depth_bits"] intValue] == witness.depth_bits &&
-                [drawable[@"stencil_bits"] intValue] == witness.stencil_bits &&
+                eu4_gl_drawable_matches(tx->acquisition, &witness) &&
                 tx->acquisition.operations.count < g_config.max_operations;
             if (replayable) {
                 tx->acquisition.output = drawable[@"id"];
@@ -769,6 +765,7 @@ static bool reanchor_empty_transaction(Transaction &tx, CGLContextObj current,
     [tx.lifecycle removeAllObjects];
     [tx.acquisition.generations removeAllObjects];
     [tx.acquisition.cpu_texture_writes removeAllObjects];
+    [tx.acquisition.opaque_texture_writes removeAllObjects];
     tx.metadata_bytes = 0;
     tx.report[@"thread"] = @(tx.thread);
     if (cocoa) tx.report[@"context_class"] = NSStringFromClass(cocoa.class);
@@ -1090,12 +1087,23 @@ static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_st
                     tx.status = @"unsupported";
                     tx.failure = @"target_texture_mutation_unrepresented";
                 }
+                if ([kind isEqual:@"renderbuffer"] && ![action isEqual:@"delete"] &&
+                    eu4_gl_target_renderbuffer(&tx.acquisition, name)) {
+                    tx.status = @"unsupported";
+                    tx.failure = @"target_renderbuffer_mutation_unrepresented";
+                }
                 NSString *key = [NSString stringWithFormat:@"%@/%u", kind, name];
                 unsigned generation = [tx.acquisition.generations[key] unsignedIntValue];
-                if (new_storage) tx.acquisition.generations[key] = @(++generation);
-                [tx.acquisition.cpu_texture_writes removeObject:key];
-                if ([kind isEqual:@"texture"] && [action isEqual:@"content"])
-                    [tx.acquisition.cpu_texture_writes addObject:key];
+                if (new_storage) {
+                    tx.acquisition.generations[key] = @(++generation);
+                    [tx.acquisition.cpu_texture_writes removeObject:key];
+                    [tx.acquisition.opaque_texture_writes removeObject:key];
+                } else if ([kind isEqual:@"texture"]) {
+                    if ([action isEqual:@"content"])
+                        [tx.acquisition.cpu_texture_writes addObject:key];
+                    else if ([action isEqual:@"opaque"])
+                        [tx.acquisition.opaque_texture_writes addObject:key];
+                }
                 retain_metadata(tx, tx.lifecycle, @{@"before_submission": @(tx.submissions.count),
                     @"kind": kind, @"name": @(name), @"generation": @(generation),
                     @"action": action, @"resolved": @(resolved)});
@@ -1112,9 +1120,22 @@ static GLuint buffer_binding(GLenum target) {
     return 0;
 }
 
+static bool cube_face_target(GLenum target) {
+    return target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X &&
+           target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
+}
+
 static GLuint texture_binding(GLenum target) {
-    return !g_recursing && g_acquisition && target == GL_TEXTURE_2D
-        ? (GLuint)binding(GL_TEXTURE_BINDING_2D) : 0;
+    if (g_recursing || !g_acquisition) return 0;
+    if (target == GL_TEXTURE_2D) return (GLuint)binding(GL_TEXTURE_BINDING_2D);
+    if (target == GL_TEXTURE_CUBE_MAP || cube_face_target(target))
+        return (GLuint)binding(GL_TEXTURE_BINDING_CUBE_MAP);
+    return 0;
+}
+
+static GLuint renderbuffer_binding(GLenum target) {
+    return !g_recursing && g_acquisition && target == GL_RENDERBUFFER
+        ? (GLuint)binding(GL_RENDERBUFFER_BINDING) : 0;
 }
 
 using BufferData = void (*)(GLenum, GLsizeiptr, const void *, GLenum);
@@ -1147,22 +1168,44 @@ static void capture_delete_buffers(GLsizei count, const GLuint *names) {
             if (!glIsBuffer(names[i])) lifecycle(@"buffer", names[i], @"delete", true, arb);
 }
 
+static void record_tex_storage(GLuint name, GLenum target, GLint level,
+                               bool pbo, bool resolved = false) {
+    if (!name) return;
+    if (target == GL_TEXTURE_2D && level == 0 && !pbo)
+        lifecycle(@"texture", name, @"storage", true, resolved);
+    else
+        lifecycle(@"texture", name, @"opaque", false, resolved);
+}
+
 static void capture_tex_image(GLenum target, GLint level, GLint internal, GLsizei width,
                               GLsizei height, GLint border, GLenum format, GLenum type,
                               const void *pixels) {
     GLuint name = texture_binding(target);
+    bool pbo = name && binding(GL_PIXEL_UNPACK_BUFFER_BINDING) != 0;
     glTexImage2D(target, level, internal, width, height, border, format, type, pixels);
-    if (level == 0) lifecycle(@"texture", name, @"storage", true);
+    record_tex_storage(name, target, level, pbo);
 }
 
 static void capture_tex_sub_image(GLenum target, GLint level, GLint x, GLint y,
                                   GLsizei width, GLsizei height, GLenum format,
                                   GLenum type, const void *pixels) {
     GLuint name = texture_binding(target);
+    GLint gen_mip = 0;
+    if (name && target == GL_TEXTURE_2D && level == 0)
+        glGetTexParameteriv(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, &gen_mip);
     glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
-    if (name && level == 0)
-        lifecycle(@"texture", name, pixels && !binding(GL_PIXEL_UNPACK_BUFFER_BINDING)
-                  ? @"content" : @"opaque", false);
+    if (!name) return;
+    bool ok = target == GL_TEXTURE_2D && level == 0 && pixels &&
+        !binding(GL_PIXEL_UNPACK_BUFFER_BINDING) && !gen_mip;
+    lifecycle(@"texture", name, ok ? @"content" : @"opaque", false);
+}
+
+static void capture_copy_image(GLenum target, GLint level, GLenum internal,
+                               GLint x, GLint y, GLsizei width, GLsizei height,
+                               GLint border) {
+    GLuint name = texture_binding(target);
+    glCopyTexImage2D(target, level, internal, x, y, width, height, border);
+    if (name) lifecycle(@"texture", name, @"opaque", false);
 }
 
 static void capture_delete_textures(GLsizei count, const GLuint *names) {
@@ -1172,16 +1215,75 @@ static void capture_delete_textures(GLsizei count, const GLuint *names) {
             if (!glIsTexture(names[i])) lifecycle(@"texture", names[i], @"delete", true);
 }
 
-using CompressedImage = void (*)(GLenum, GLint, GLenum, GLsizei, GLsizei,
-                                GLint, GLsizei, const void *);
+using CompressedImage = void (*)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void *);
+using CompressedSubImage = void (*)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLsizei, const void *);
+using GenMipmap = void (*)(GLenum);
+using RbStorage = void (*)(GLenum, GLenum, GLsizei, GLsizei);
+using RbStorageMsaa = void (*)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+using DeleteRbs = void (*)(GLsizei, const GLuint *);
 static std::atomic<CompressedImage> g_compressed_image;
+static std::atomic<CompressedSubImage> g_compressed_sub_image;
+static std::atomic<GenMipmap> g_gen_mipmap, g_gen_mipmap_ext;
+static std::atomic<RbStorage> g_rb_storage, g_rb_storage_ext;
+static std::atomic<RbStorageMsaa> g_rb_storage_msaa, g_rb_storage_msaa_ext;
+static std::atomic<DeleteRbs> g_delete_rbs, g_delete_rbs_ext;
 
+template <class Fn, Fn Direct, std::atomic<Fn> *Dynamic>
+static Fn dispatch_gl() {
+    if constexpr (Dynamic != nullptr) return Dynamic->load();
+    else return Direct;
+}
+
+template <CompressedImage Direct, std::atomic<CompressedImage> *Dynamic>
 static void capture_compressed_image(GLenum target, GLint level, GLenum format,
                                      GLsizei width, GLsizei height, GLint border,
                                      GLsizei size, const void *data) {
     GLuint name = texture_binding(target);
-    g_compressed_image.load()(target, level, format, width, height, border, size, data);
-    if (level == 0) lifecycle(@"texture", name, @"storage", true, true);
+    bool pbo = name && binding(GL_PIXEL_UNPACK_BUFFER_BINDING) != 0;
+    dispatch_gl<CompressedImage, Direct, Dynamic>()(
+        target, level, format, width, height, border, size, data);
+    record_tex_storage(name, target, level, pbo, Dynamic != nullptr);
+}
+
+template <CompressedSubImage Direct, std::atomic<CompressedSubImage> *Dynamic>
+static void capture_compressed_sub_image(GLenum target, GLint level, GLint x, GLint y,
+                                         GLsizei width, GLsizei height, GLenum format,
+                                         GLsizei size, const void *data) {
+    GLuint name = texture_binding(target);
+    dispatch_gl<CompressedSubImage, Direct, Dynamic>()(
+        target, level, x, y, width, height, format, size, data);
+    if (name) lifecycle(@"texture", name, @"opaque", false, Dynamic != nullptr);
+}
+
+template <GenMipmap Direct, std::atomic<GenMipmap> *Dynamic>
+static void capture_generate_mipmap(GLenum target) {
+    GLuint name = texture_binding(target);
+    dispatch_gl<GenMipmap, Direct, Dynamic>()(target);
+    if (name) lifecycle(@"texture", name, @"opaque", false, Dynamic != nullptr);
+}
+
+template <RbStorage Direct, std::atomic<RbStorage> *Dynamic>
+static void capture_rb_storage(GLenum target, GLenum format, GLsizei width, GLsizei height) {
+    GLuint name = renderbuffer_binding(target);
+    dispatch_gl<RbStorage, Direct, Dynamic>()(target, format, width, height);
+    lifecycle(@"renderbuffer", name, @"storage", true, Dynamic != nullptr);
+}
+
+template <RbStorageMsaa Direct, std::atomic<RbStorageMsaa> *Dynamic>
+static void capture_rb_storage_msaa(GLenum target, GLsizei samples, GLenum format,
+                                    GLsizei width, GLsizei height) {
+    GLuint name = renderbuffer_binding(target);
+    dispatch_gl<RbStorageMsaa, Direct, Dynamic>()(target, samples, format, width, height);
+    lifecycle(@"renderbuffer", name, @"storage", true, Dynamic != nullptr);
+}
+
+template <DeleteRbs Direct, std::atomic<DeleteRbs> *Dynamic>
+static void capture_delete_rbs(GLsizei count, const GLuint *names) {
+    dispatch_gl<DeleteRbs, Direct, Dynamic>()(count, names);
+    if (!g_recursing && g_acquisition && names)
+        for (GLsizei i = 0; i < count; i++)
+            if (!glIsRenderbuffer(names[i]))
+                lifecycle(@"renderbuffer", names[i], @"delete", true, Dynamic != nullptr);
 }
 
 using BaseVertex = void (*)(GLenum, GLsizei, GLenum, const void *, GLint);
@@ -1259,7 +1361,25 @@ static void *capture_lookup(void *handle, const char *name) {
         if (strcmp(name, "glDeleteBuffersARB") == 0)
             return resolve_route(handle, name, capture_delete_buffers<true>, g_delete_buffers_arb);
         if (strcmp(name, "glCompressedTexImage2D") == 0)
-            return resolve_route(handle, name, capture_compressed_image, g_compressed_image);
+            return resolve_route(handle, name, capture_compressed_image<nullptr, &g_compressed_image>, g_compressed_image);
+        if (strcmp(name, "glCompressedTexSubImage2D") == 0)
+            return resolve_route(handle, name, capture_compressed_sub_image<nullptr, &g_compressed_sub_image>, g_compressed_sub_image);
+        if (strcmp(name, "glGenerateMipmap") == 0)
+            return resolve_route(handle, name, capture_generate_mipmap<nullptr, &g_gen_mipmap>, g_gen_mipmap);
+        if (strcmp(name, "glGenerateMipmapEXT") == 0)
+            return resolve_route(handle, name, capture_generate_mipmap<nullptr, &g_gen_mipmap_ext>, g_gen_mipmap_ext);
+        if (strcmp(name, "glRenderbufferStorage") == 0)
+            return resolve_route(handle, name, capture_rb_storage<nullptr, &g_rb_storage>, g_rb_storage);
+        if (strcmp(name, "glRenderbufferStorageEXT") == 0)
+            return resolve_route(handle, name, capture_rb_storage<nullptr, &g_rb_storage_ext>, g_rb_storage_ext);
+        if (strcmp(name, "glRenderbufferStorageMultisample") == 0)
+            return resolve_route(handle, name, capture_rb_storage_msaa<nullptr, &g_rb_storage_msaa>, g_rb_storage_msaa);
+        if (strcmp(name, "glRenderbufferStorageMultisampleEXT") == 0)
+            return resolve_route(handle, name, capture_rb_storage_msaa<nullptr, &g_rb_storage_msaa_ext>, g_rb_storage_msaa_ext);
+        if (strcmp(name, "glDeleteRenderbuffers") == 0)
+            return resolve_route(handle, name, capture_delete_rbs<nullptr, &g_delete_rbs>, g_delete_rbs);
+        if (strcmp(name, "glDeleteRenderbuffersEXT") == 0)
+            return resolve_route(handle, name, capture_delete_rbs<nullptr, &g_delete_rbs_ext>, g_delete_rbs_ext);
         if (strcmp(name, "glBlitFramebufferEXT") == 0)
             return resolve_route(handle, name, capture_blit<true>, g_blit);
     }
@@ -1275,6 +1395,7 @@ __attribute__((used)) static const struct {
     {(const void *)capture_clear, (const void *)glClear},
     {(const void *)capture_end, (const void *)glEnd},
     {(const void *)capture_copy, (const void *)glCopyTexSubImage2D},
+    {(const void *)capture_copy_image, (const void *)glCopyTexImage2D},
     {(const void *)capture_blit<false>, (const void *)glBlitFramebufferEXT},
     {(const void *)capture_lookup, (const void *)dlsym},
     {(const void *)capture_buffer_data<false>, (const void *)glBufferData},
@@ -1283,4 +1404,14 @@ __attribute__((used)) static const struct {
     {(const void *)capture_tex_image, (const void *)glTexImage2D},
     {(const void *)capture_tex_sub_image, (const void *)glTexSubImage2D},
     {(const void *)capture_delete_textures, (const void *)glDeleteTextures},
+    {(const void *)capture_compressed_image<glCompressedTexImage2D, nullptr>, (const void *)glCompressedTexImage2D},
+    {(const void *)capture_compressed_sub_image<glCompressedTexSubImage2D, nullptr>, (const void *)glCompressedTexSubImage2D},
+    {(const void *)capture_generate_mipmap<glGenerateMipmap, nullptr>, (const void *)glGenerateMipmap},
+    {(const void *)capture_generate_mipmap<glGenerateMipmapEXT, nullptr>, (const void *)glGenerateMipmapEXT},
+    {(const void *)capture_rb_storage<glRenderbufferStorage, nullptr>, (const void *)glRenderbufferStorage},
+    {(const void *)capture_rb_storage<glRenderbufferStorageEXT, nullptr>, (const void *)glRenderbufferStorageEXT},
+    {(const void *)capture_rb_storage_msaa<glRenderbufferStorageMultisample, nullptr>, (const void *)glRenderbufferStorageMultisample},
+    {(const void *)capture_rb_storage_msaa<glRenderbufferStorageMultisampleEXT, nullptr>, (const void *)glRenderbufferStorageMultisampleEXT},
+    {(const void *)capture_delete_rbs<glDeleteRenderbuffers, nullptr>, (const void *)glDeleteRenderbuffers},
+    {(const void *)capture_delete_rbs<glDeleteRenderbuffersEXT, nullptr>, (const void *)glDeleteRenderbuffersEXT},
 };

@@ -3332,13 +3332,39 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
+/* Shared target-to-target colour copy for ordered EU4_OP_TRANSFER and
+ * metal_incremental_resolve_texture. Initializes any pending source and
+ * destination attachment state before encoding the blit so deferred clears
+ * (including depth/stencil-backed targets) never overwrite transferred pixels. */
+static Eu4Status encode_target_color_copy(
+    Eu4MetalResources *resources, uint32_t src_index, uint32_t dst_index,
+    uint32_t sx, uint32_t sy, uint32_t width, uint32_t height, uint32_t dx,
+    uint32_t dy, bool full, id<MTLCommandBuffer> command, char *reason,
+    size_t reason_size) {
+    Eu4Status status = ensure_target_initialized(resources, src_index, command,
+                                                 reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = ensure_target_initialized(resources, dst_index, command, reason,
+                                       reason_size);
+    if (status != EU4_OK) return status;
+    Eu4MetalTargetEntry &src_entry = resources->targets[src_index];
+    Eu4MetalTargetEntry &dst_entry = resources->targets[dst_index];
+    if (!src_entry.color_defined || (!full && !dst_entry.color_defined)) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "transfer requires defined source and partial destination contents");
+    }
+    status = encode_color_texture_copy(command, src_entry.color, sx, sy, width,
+                                       height, dst_entry.color, 0, dx, dy,
+                                       reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (full) dst_entry.color_defined = true;
+    return EU4_OK;
+}
+
 static Eu4Status execute_transfer(Eu4MetalResources *resources,
                                   const Eu4Transfer *transfer,
                                   id<MTLCommandBuffer> command, char *reason,
                                   size_t reason_size) {
-    Eu4Status status = ensure_target_initialized(resources, transfer->source_target,
-                                                 command, reason, reason_size);
-    if (status != EU4_OK) return status;
     const uint32_t dst_index = transfer->dst_is_texture
         ? (uint32_t)resources->textures[transfer->destination_texture].owner_target
         : transfer->destination_target;
@@ -3346,34 +3372,15 @@ static Eu4Status execute_transfer(Eu4MetalResources *resources,
     const Eu4Target *dst = &current_targets(resources)[dst_index];
     const bool full = eu4_gfx_transfer_covers_extent(
         transfer->dst_rect, false, NULL, dst->width, dst->height);
-    if (!full) {
-        status = ensure_target_initialized(resources, dst_index, command, reason,
-                                           reason_size);
-        if (status != EU4_OK) return status;
-    }
-    Eu4MetalTargetEntry &src_entry = resources->targets[transfer->source_target];
-    Eu4MetalTargetEntry &dst_entry = resources->targets[dst_index];
-    if (!src_entry.color_defined || (!full && !dst_entry.color_defined)) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "transfer requires defined source and partial destination contents");
-    }
     const uint32_t width = (uint32_t)(transfer->src_rect[2] - transfer->src_rect[0]);
     const uint32_t height = (uint32_t)(transfer->src_rect[3] - transfer->src_rect[1]);
     const uint32_t sx = (uint32_t)transfer->src_rect[0];
     const uint32_t sy = src->height - (uint32_t)transfer->src_rect[3];
     const uint32_t dx = (uint32_t)transfer->dst_rect[0];
     const uint32_t dy = dst->height - (uint32_t)transfer->dst_rect[3];
-    status = encode_color_texture_copy(command, src_entry.color, sx, sy, width,
-                                       height, dst_entry.color, 0, dx, dy,
-                                       reason, reason_size);
-    if (status != EU4_OK) return status;
-    if (full) {
-        dst_entry.color_defined = true;
-        if (!dst_entry.depth_present && !dst_entry.stencil_present) {
-            dst_entry.initialized = true;
-        }
-    }
-    return EU4_OK;
+    return encode_target_color_copy(resources, transfer->source_target,
+                                    dst_index, sx, sy, width, height, dx, dy,
+                                    full, command, reason, reason_size);
 }
 
 static Eu4Status check_operation(Eu4MetalResources *resources,
@@ -4110,16 +4117,10 @@ Eu4Status metal_incremental_resolve_texture(
     if (status != EU4_OK) return status;
     status = bind_command_buffer(resources, command, reason, reason_size);
     if (status != EU4_OK) return status;
-    status = encode_color_texture_copy(command, source, 0, 0, width, height,
-                                       destination, 0, 0, 0, reason,
-                                       reason_size);
-    if (status != EU4_OK) return status;
-    Eu4MetalTargetEntry &owner_target = resources->targets[owner];
-    owner_target.color_defined = true;
-    if (!owner_target.depth_present && !owner_target.stencil_present) {
-        owner_target.initialized = true;
-    }
-    return EU4_OK;
+    const bool full = (width == destination.width && height == destination.height);
+    return encode_target_color_copy(resources, target_index, (uint32_t)owner,
+                                    0, 0, width, height, 0, 0, full, command,
+                                    reason, reason_size);
 }
 
 Eu4Status metal_incremental_execute(Eu4MetalResources *resources,

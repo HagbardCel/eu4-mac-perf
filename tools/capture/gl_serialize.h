@@ -39,11 +39,14 @@ struct Eu4GlAcquisition {
     NSMutableDictionary *program_ids = [NSMutableDictionary dictionary];
     NSMutableDictionary *texture_ids = [NSMutableDictionary dictionary];
     NSMutableDictionary *target_ids = [NSMutableDictionary dictionary];
+    NSMutableDictionary *target_attachments = [NSMutableDictionary dictionary];
     NSMutableDictionary *target_defined = [NSMutableDictionary dictionary];
     NSMutableDictionary *texture_owner = [NSMutableDictionary dictionary];
     NSMutableDictionary *rb_owners = [NSMutableDictionary dictionary];
     NSMutableDictionary *generations = [NSMutableDictionary dictionary];
     NSMutableSet *cpu_texture_writes = [NSMutableSet set];
+    NSMutableSet *opaque_texture_writes = [NSMutableSet set];
+    NSMutableSet *gpu_written_textures = [NSMutableSet set];
     NSUInteger bytes = 0, byte_limit = 0;
     NSString *projection_error;
     NSMutableDictionary *effective = [NSMutableDictionary dictionary];
@@ -51,7 +54,10 @@ struct Eu4GlAcquisition {
 };
 
 bool eu4_gl_target_texture(void *owner, uint32_t name);
+bool eu4_gl_target_renderbuffer(void *owner, uint32_t name);
 bool eu4_gl_known_attachment(void *owner, const Eu4GlContinuity *witness);
+bool eu4_gl_drawable_matches(const Eu4GlAcquisition &acquisition,
+                             const Eu4GlContinuity *witness);
 bool eu4_gl_reuse_texture(void *owner, uint32_t name, uint32_t target,
                           int32_t base_level, int32_t max_level,
                           uint32_t min_filter);
