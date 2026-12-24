@@ -56,6 +56,7 @@ struct StageRecord {
 
 struct FunctionSpan {
     std::string name;
+    uint32_t parameter_count = 0;
     size_t header_start = 0;
     size_t body_start = 0;
     size_t body_end = 0;
@@ -296,6 +297,18 @@ bool is_identifier_char(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
 }
 
+uint32_t count_parameters(const std::string &text) {
+    if (trim(text).empty()) return 0;
+    uint32_t count = 1;
+    int depth = 0;
+    for (const char c : text) {
+        if (c == '(') depth++;
+        else if (c == ')') depth--;
+        else if (c == ',' && depth == 0) count++;
+    }
+    return count;
+}
+
 /* Collect top-level function definitions/declarations with the same header
  * grammar as the offline translator. */
 std::vector<FunctionSpan> functions_of(const std::string &code) {
@@ -365,6 +378,8 @@ std::vector<FunctionSpan> functions_of(const std::string &code) {
         }
         FunctionSpan span;
         span.name = name;
+        span.parameter_count = count_parameters(
+            code.substr(open + 1, close - open - 1));
         span.header_start = line_start;
         if (code[p] == '{') {
             span.body_start = p;
@@ -392,30 +407,76 @@ std::vector<FunctionSpan> functions_of(const std::string &code) {
     return result;
 }
 
-std::set<std::string> reachable_functions(const std::string &code) {
-    const std::vector<FunctionSpan> functions = functions_of(code);
-    std::set<std::string> definitions;
-    for (const FunctionSpan &f : functions) {
-        if (f.has_body) definitions.insert(f.name);
+/* Top-level argument count of one call. Braced initializers are outside this
+ * scanner and retain every overload conservatively. */
+bool call_arity(const std::string &body, size_t open, uint32_t &count) {
+    int depth = 0;
+    uint32_t commas = 0;
+    size_t start = open + 1;
+    for (size_t i = open + 1; i < body.size(); i++) {
+        const char c = body[i];
+        if (c == '{' || c == '}') return false;
+        if (c == '(') depth++;
+        else if (c == ')') {
+            if (depth == 0) {
+                const bool current_empty = trim(body.substr(start, i - start)).empty();
+                if (current_empty) {
+                    if (commas != 0) return false;
+                    count = 0;
+                } else {
+                    count = commas + 1;
+                }
+                return true;
+            }
+            depth--;
+        } else if (c == ',' && depth == 0) {
+            if (trim(body.substr(start, i - start)).empty()) return false;
+            commas++;
+            start = i + 1;
+        }
     }
-    std::set<std::string> reachable;
+    return false;
+}
+
+/* Definition header positions reachable from `main` by arity-aware overload
+ * resolution, mirroring tools/shader_translate.py. Same-arity overloads stay
+ * conservative; an unmatched or unbounded call retains every overload. */
+std::set<size_t> reachable_functions(const std::string &code) {
+    const std::vector<FunctionSpan> functions = functions_of(code);
+    std::map<std::string, std::vector<const FunctionSpan *>> definitions;
+    for (const FunctionSpan &f : functions) {
+        if (f.has_body) definitions[f.name].push_back(&f);
+    }
+    std::set<size_t> reachable;
     if (!definitions.count("main")) return reachable;
-    std::vector<std::string> pending = {"main"};
+    std::vector<const FunctionSpan *> pending = definitions["main"];
     static const std::regex call_pattern(R"(\b([A-Za-z_]\w*)\s*\()");
     while (!pending.empty()) {
-        std::string name = pending.back();
+        const FunctionSpan *f = pending.back();
         pending.pop_back();
-        if (reachable.count(name)) continue;
-        reachable.insert(name);
-        for (const FunctionSpan &f : functions) {
-            if (!f.has_body || f.name != name) continue;
-            const std::string body =
-                code.substr(f.body_start, f.body_end - f.body_start + 1);
-            for (std::sregex_iterator it(body.begin(), body.end(), call_pattern),
-                     end; it != end; ++it) {
-                const std::string callee = (*it)[1];
-                if (definitions.count(callee)) pending.push_back(callee);
+        if (reachable.count(f->header_start)) continue;
+        reachable.insert(f->header_start);
+        const std::string body =
+            code.substr(f->body_start, f->body_end - f->body_start + 1);
+        for (std::sregex_iterator it(body.begin(), body.end(), call_pattern),
+                 end; it != end; ++it) {
+            const auto found = definitions.find((*it)[1]);
+            if (found == definitions.end()) continue;
+            std::vector<const FunctionSpan *> chosen = found->second;
+            if (chosen.size() > 1) {
+                const size_t open =
+                    (*it).position(0) + (*it).str(0).size() - 1;
+                uint32_t arity = 0;
+                if (call_arity(body, open, arity)) {
+                    std::vector<const FunctionSpan *> matching;
+                    for (const FunctionSpan *candidate : chosen) {
+                        if (candidate->parameter_count == arity)
+                            matching.push_back(candidate);
+                    }
+                    if (!matching.empty()) chosen = std::move(matching);
+                }
             }
+            for (const FunctionSpan *callee : chosen) pending.push_back(callee);
         }
     }
     return reachable;
@@ -424,11 +485,11 @@ std::set<std::string> reachable_functions(const std::string &code) {
 /* Remove unreachable function definitions. Returns the effective text. */
 std::string remove_unreachable_functions(const std::string &code) {
     const std::vector<FunctionSpan> functions = functions_of(code);
-    const std::set<std::string> reachable = reachable_functions(code);
+    const std::set<size_t> reachable = reachable_functions(code);
     if (reachable.empty()) return code;
     std::vector<FunctionSpan> dead;
     for (const FunctionSpan &f : functions) {
-        if (f.has_body && !reachable.count(f.name)) dead.push_back(f);
+        if (f.has_body && !reachable.count(f.header_start)) dead.push_back(f);
     }
     std::sort(dead.begin(), dead.end(),
               [](const FunctionSpan &a, const FunctionSpan &b) {
@@ -1024,10 +1085,14 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
         std::string combined = code + "\n#version 450";
         target_uv = unique_identifier(combined, "eu4_target_uv");
         orient_uv = unique_identifier(combined + "\n" + target_uv, "eu4_orient_uv");
+        /* Mirroring v maps an exact GL texel boundary v = k/H to the
+           half-open interval (1 - (k + 1)/H, 1 - k/H]; nudge the flipped
+           coordinate downward by one part in a million so nearest sampling
+           selects the same row as GL's floor(v * H) at those boundaries. */
         sampling_helpers =
             "vec2 " + target_uv +
-            "(vec2 uv) { return vec2(uv.x, 1.0 - uv.y); }\nvec2 " + orient_uv +
-            "(vec2 uv, bool flip) { return flip ? vec2(uv.x, 1.0 - uv.y) : uv; }\n";
+            "(vec2 uv) { return vec2(uv.x, 1.0 - uv.y - 0.000001); }\nvec2 " + orient_uv +
+            "(vec2 uv, bool flip) { return flip ? vec2(uv.x, 1.0 - uv.y - 0.000001) : uv; }\n";
     }
     std::vector<std::string> members;
     std::vector<std::tuple<std::string, std::string, uint32_t, bool>> inactive_uniforms;

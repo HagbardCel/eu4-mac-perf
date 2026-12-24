@@ -278,46 +278,87 @@ def _referenced_identifiers(code: str, records: dict[int, tuple]) -> set[str]:
                       if number not in records)
     return set(_IDENTIFIER.findall(body))
 
-def _reachable_functions(code: str) -> set[str] | None:
-    """Function names reachable from `main`; None when the entry point is absent."""
+def _call_arity(body: str, open_paren: int) -> int | None:
+    """Top-level argument count of one call, or None when it cannot be bounded.
+
+    A comma inside a brace initializer is outside this lightweight scanner;
+    returning None makes callers keep every overload conservatively.
+    """
+    try:
+        spans, close = _argument_spans(body, open_paren)
+    except TranslationError:
+        return None
+    if any(character in body[open_paren:close + 1]
+           for character in "{}"):
+        return None
+    return len(spans)
+
+
+def _reachable_definitions(code: str) -> tuple[set[int] | None,
+                                                list[dict]]:
+    """Definitions reachable from `main` by arity-aware overload resolution.
+
+    A call may only enter a definition with the same parameter count. When
+    several same-name definitions share that count (or the call arguments
+    cannot be bounded), every one is retained conservatively; an unmatched
+    arity also retains every overload rather than claiming reachability.
+    """
     _signatures, functions = _functions(code)
     definitions: dict[str, list[dict]] = {}
     for function in functions:
         if function["body_start"] is not None:
             definitions.setdefault(function["name"], []).append(function)
     if "main" not in definitions:
-        return None
-    reachable: set[str] = set()
-    pending = ["main"]
+        return None, functions
+    reachable: set[int] = set()
+    pending: list[dict] = list(definitions["main"])
     while pending:
-        name = pending.pop()
-        if name in reachable:
+        function = pending.pop()
+        header = function["header_start"]
+        if header in reachable:
             continue
-        reachable.add(name)
-        for function in definitions.get(name, []):
-            body = code[function["body_start"]:function["body_end"]]
-            for call in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", body):
-                if call.group(1) in definitions:
-                    pending.append(call.group(1))
+        reachable.add(header)
+        body = code[function["body_start"]:function["body_end"] + 1]
+        for call in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", body):
+            candidates = definitions.get(call.group(1))
+            if not candidates:
+                continue
+            chosen = candidates
+            if len(candidates) > 1:
+                arity = _call_arity(body, call.end() - 1)
+                if arity is not None:
+                    matching = [candidate for candidate in candidates
+                                if candidate["parameter_count"] == arity]
+                    if matching:
+                        chosen = matching
+            pending.extend(chosen)
+    return reachable, functions
+
+
+def _reachable_functions(code: str) -> set[int] | None:
+    """Reachable definition header positions; None when `main` is absent."""
+    reachable, _functions_list = _reachable_definitions(code)
     return reachable
 
 
 def _remove_unreachable_functions(code: str) -> tuple[str, list[str]]:
     """Remove function definitions unreachable from `main`.
 
-    A function no reachable call can enter cannot affect the executable. Removing
-    it before the array-extent reconciliation lets a captured prefix extent be
+    A function no reachable call can enter cannot affect the executable. An
+    uncalled overload of a called function is itself unreachable; overloads
+    sharing its parameter count stay conservative. Removing dead definitions
+    before the array-extent reconciliation lets a captured prefix extent be
     applied without retaining dead out-of-prefix accesses; it is not a way to
     accept a live access outside the captured interface.
     """
-    reachable = _reachable_functions(code)
+    reachable, functions = _reachable_definitions(code)
     if reachable is None:
         return code, []
-    _signatures, functions = _functions(code)
     spans = []
     removed = []
     for function in functions:
-        if function["body_start"] is None or function["name"] in reachable:
+        if (function["body_start"] is None or
+                function["header_start"] in reachable):
             continue
         spans.append((function["header_start"], function["body_end"] + 1))
         removed.append(function["name"])
@@ -327,7 +368,7 @@ def _remove_unreachable_functions(code: str) -> tuple[str, list[str]]:
 
 
 def _array_accesses(code: str, name: str,
-                    reachable: set[str] | None) -> tuple[set[int], bool]:
+                    reachable: set[int] | None) -> tuple[set[int], bool]:
     """Constant indices used by reachable functions to read one declared array.
 
     Accesses in functions unreachable from `main` cannot affect the executable
@@ -338,7 +379,8 @@ def _array_accesses(code: str, name: str,
     bodies = [code[function["body_start"]:function["body_end"]]
               for function in functions
               if function["body_start"] is not None
-              and (reachable is None or function["name"] in reachable)]
+              and (reachable is None or
+                   function["header_start"] in reachable)]
     indexes: set[int] = set()
     dynamic = False
     pattern = re.compile(r"\b" + re.escape(name) + r"\s*\[\s*([^\]]+)\s*\]")
@@ -563,8 +605,10 @@ def _functions(code: str) -> tuple[dict[str, list[tuple[str | None, ...]]],
             if body_end is None:
                 raise TranslationError(
                     "unbalanced function body in the fragment stage")
+        parameter_count = len(_list_spans(text)) if text.strip() else 0
         functions.append({
             "name": match.group(2), "parameters": parameters,
+            "parameter_count": parameter_count,
             "header_start": match.start(), "params_start": match.start(3),
             "params_end": match.end(3),
             "body_start": body_start, "body_end": body_end,
@@ -716,10 +760,12 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                                     "eu4_target_uv")
         orient_helper = _unique_identifier(
             code + "\n" + "\n".join(output) + helper, "eu4_orient_uv")
+        # At an exact texel boundary the flipped half-open interval must
+        # select the same GL-nearest row, so nudge the coordinate downward.
         output.insert(1, f"vec2 {helper}(vec2 uv) {{ "
-                         "return vec2(uv.x, 1.0 - uv.y); }")
+                         "return vec2(uv.x, 1.0 - uv.y - 0.000001); }")
         output.insert(1, f"vec2 {orient_helper}(vec2 uv, bool flip) {{ "
-                         "return flip ? vec2(uv.x, 1.0 - uv.y) : uv; }")
+                         "return flip ? vec2(uv.x, 1.0 - uv.y - 0.000001) : uv; }")
     members = []
     inactive = set()
     for number, line in enumerate(code.splitlines()):

@@ -67,6 +67,7 @@ struct Eu4MetalTextureEntry {
 
 struct Eu4MetalTargetEntry {
     __strong id<MTLTexture> color = nil;
+    __strong id<MTLTexture> resolve = nil;  /* single-sample MSAA resolve cache */
     __strong id<MTLTexture> depth = nil;
     __strong id<MTLTexture> stencil = nil;  /* combined texture when both present */
     MTLPixelFormat color_format = MTLPixelFormatInvalid;
@@ -141,6 +142,7 @@ struct Eu4MetalPipelineKey {
     uint32_t color_format = 0;
     uint32_t depth_format = 0;
     uint32_t stencil_format = 0;
+    uint32_t sample_count = 1;
     bool blend = false;
     bool color_alpha_absent = false;
     uint32_t src_rgb = 0;
@@ -156,7 +158,8 @@ struct Eu4MetalPipelineKey {
     bool operator==(const Eu4MetalPipelineKey &other) const {
         return program == other.program && color_format == other.color_format &&
                depth_format == other.depth_format &&
-               stencil_format == other.stencil_format && blend == other.blend &&
+               stencil_format == other.stencil_format &&
+               sample_count == other.sample_count && blend == other.blend &&
                color_alpha_absent == other.color_alpha_absent &&
                src_rgb == other.src_rgb && dst_rgb == other.dst_rgb &&
                src_alpha == other.src_alpha && dst_alpha == other.dst_alpha &&
@@ -174,6 +177,12 @@ struct Eu4MetalPipelineEntry {
 struct Eu4MetalClearPipelineEntry {
     MTLPixelFormat format = MTLPixelFormatInvalid;
     MTLColorWriteMask mask = MTLColorWriteMaskNone;
+    uint32_t sample_count = 1;
+    __strong id<MTLRenderPipelineState> state = nil;
+};
+
+struct Eu4MetalCopyPipelineEntry {
+    MTLPixelFormat format = MTLPixelFormatInvalid;
     __strong id<MTLRenderPipelineState> state = nil;
 };
 
@@ -238,6 +247,8 @@ struct Eu4MetalResources {
     std::vector<Eu4MetalProgramState> programs;
     std::vector<Eu4MetalPipelineEntry> pipelines;
     std::vector<Eu4MetalClearPipelineEntry> clear_pipelines;
+    std::vector<Eu4MetalCopyPipelineEntry> copy_pipelines;
+    __strong id<MTLSamplerState> copy_sampler = nil;
     std::vector<Eu4MetalDrawRecord> draw_records;
     std::vector<Eu4MetalClearRecord> clear_records;
     std::vector<Eu4MetalUpdateRecord> update_records;
@@ -699,10 +710,13 @@ static Eu4Status check_supported_state(const Eu4DrawOperation *draw,
 /* Backend admission for one target descriptor. */
 static Eu4Status check_target_supported(const Eu4Target *target, size_t index,
                                         char *reason, size_t reason_size) {
-    if (target->samples != 1) {
+    if (target->samples != 1 && target->samples != 4) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "target %zu is not a single-sample target", index);
+                          "target %zu sample count %u is not reconstructed "
+                          "(single-sample and 4x MSAA only)", index,
+                          target->samples);
     }
+    const bool multisample = target->samples == 4;
     if (target->srgb) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the Metal backend does not implement sRGB targets");
@@ -720,6 +734,23 @@ static Eu4Status check_target_supported(const Eu4Target *target, size_t index,
         if (target->color_bits[i] != expected) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "the Metal backend reconstructs 8-bit and R32F colour targets only");
+        }
+    }
+    if (multisample) {
+        if (target->internal_format != GL_FORMAT_RGBA8 &&
+            target->internal_format != 0x8051u) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "target %zu is a multisample target with an "
+                              "unsupported colour format", index);
+        }
+        if (target->color_texture >= 0) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "target %zu exposes a multisample colour texture "
+                              "for direct sampling", index);
+        }
+        if (target->initialization == EU4_ATTACHMENT_SEED) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "target %zu is a seeded multisample target", index);
         }
     }
     if (target->initialization == EU4_ATTACHMENT_EXISTING) {
@@ -1524,21 +1555,43 @@ static Eu4Status allocate_target(Eu4MetalResources *resources,
         definition->internal_format == GL_FORMAT_R32F
             ? MTLPixelFormatR32Float
             : MTLPixelFormatBGRA8Unorm;
+    const bool multisample = definition->samples > 1;
     MTLTextureDescriptor *descriptor = [MTLTextureDescriptor
         texture2DDescriptorWithPixelFormat:color_format
                                      width:definition->width
                                     height:definition->height
                                  mipmapped:NO];
-    descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-    descriptor.storageMode = MTLStorageModeShared;
+    if (multisample) {
+        descriptor.textureType = MTLTextureType2DMultisample;
+        descriptor.sampleCount = (NSUInteger)definition->samples;
+        descriptor.usage = MTLTextureUsageRenderTarget;
+        descriptor.storageMode = MTLStorageModePrivate;
+    } else {
+        descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        descriptor.storageMode = MTLStorageModeShared;
+    }
     target.color = [resources->device newTextureWithDescriptor:descriptor];
     if (target.color == nil) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "target %zu has no shared-storage colour texture", i);
+                          "target %zu has no supported colour texture", i);
     }
     target.color_format = color_format;
     target.color_alpha_absent = definition->internal_format == 0x8051u;
-    if (definition->initialization == EU4_ATTACHMENT_SEED &&
+    if (multisample) {
+        MTLTextureDescriptor *resolved = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:color_format
+                                         width:definition->width
+                                        height:definition->height
+                                     mipmapped:NO];
+        resolved.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        resolved.storageMode = MTLStorageModeShared;
+        target.resolve = [resources->device newTextureWithDescriptor:resolved];
+        if (target.resolve == nil) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "target %zu has no shared-storage resolve texture", i);
+        }
+    }
+    if (!multisample && definition->initialization == EU4_ATTACHMENT_SEED &&
         upload_target_image(target.color, definition) == NO) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "target %zu seed image could not be uploaded", i);
@@ -1555,6 +1608,10 @@ static Eu4Status allocate_target(Eu4MetalResources *resources,
                                      mipmapped:NO];
         combined.usage = MTLTextureUsageRenderTarget;
         combined.storageMode = MTLStorageModePrivate;
+        if (multisample) {
+            combined.textureType = MTLTextureType2DMultisample;
+            combined.sampleCount = (NSUInteger)definition->samples;
+        }
         target.depth = [resources->device newTextureWithDescriptor:combined];
         target.stencil = target.depth;
         target.depth_format = MTLPixelFormatDepth32Float_Stencil8;
@@ -1567,6 +1624,10 @@ static Eu4Status allocate_target(Eu4MetalResources *resources,
                                      mipmapped:NO];
         depth_descriptor.usage = MTLTextureUsageRenderTarget;
         depth_descriptor.storageMode = MTLStorageModePrivate;
+        if (multisample) {
+            depth_descriptor.textureType = MTLTextureType2DMultisample;
+            depth_descriptor.sampleCount = (NSUInteger)definition->samples;
+        }
         target.depth = [resources->device newTextureWithDescriptor:depth_descriptor];
         target.depth_format = MTLPixelFormatDepth32Float;
     } else if (stencil) {
@@ -1577,6 +1638,10 @@ static Eu4Status allocate_target(Eu4MetalResources *resources,
                                      mipmapped:NO];
         stencil_descriptor.usage = MTLTextureUsageRenderTarget;
         stencil_descriptor.storageMode = MTLStorageModePrivate;
+        if (multisample) {
+            stencil_descriptor.textureType = MTLTextureType2DMultisample;
+            stencil_descriptor.sampleCount = (NSUInteger)definition->samples;
+        }
         target.stencil = [resources->device newTextureWithDescriptor:stencil_descriptor];
         target.stencil_format = MTLPixelFormatStencil8;
     }
@@ -1678,6 +1743,7 @@ static Eu4Status texture_pixel_format(const Eu4TextureLevel *level,
     }
     switch (level->internal_format) {
         case GL_FORMAT_RGBA8:
+        case 0x8051u: /* GL_RGB8: the captured payload has four-byte rows */
             if (level->layout == EU4_LAYOUT_BGRA8) {
                 *format = MTLPixelFormatBGRA8Unorm;
             } else if (level->layout == EU4_LAYOUT_RGBA8) {
@@ -1686,6 +1752,13 @@ static Eu4Status texture_pixel_format(const Eu4TextureLevel *level,
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                                   "RGBA8 texture declares an unsupported layout");
             }
+            return EU4_OK;
+        case 0x8040u: /* GL_LUMINANCE8, expanded to RGBA8 at upload */
+            if (level->layout != EU4_LAYOUT_L8) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "L8 texture declares an unsupported layout");
+            }
+            *format = MTLPixelFormatRGBA8Unorm;
             return EU4_OK;
         case GL_FORMAT_RGBA16F:
             if (level->layout != EU4_LAYOUT_RGBA16F) {
@@ -1713,6 +1786,12 @@ static bool bc_texture_format(MTLPixelFormat format) {
         default:
             return false;
     }
+}
+
+static bool renderable_texture_format(MTLPixelFormat format) {
+    return format == MTLPixelFormatBGRA8Unorm ||
+           format == MTLPixelFormatRGBA8Unorm ||
+           format == MTLPixelFormatRGBA16Float;
 }
 
 /* One persistent native texture per canonical texture resource. A target-backed
@@ -1779,10 +1858,13 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
                                   "texture %zu mip level %d changes its native "
                                   "pixel representation", i, (int)level->level);
             }
-            if (level->compressed &&
+            /* Metal requires compressed base dimensions aligned to one 4x4
+               block; its native mip chain accepts the derived smaller levels
+               with block-rounded row strides (verified for 11x4, 5x2, 2x1). */
+            if (level->compressed && level->level == texture->base_level &&
                 (level->width % 4u != 0 || level->height % 4u != 0)) {
                 return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "BC texture %zu has a non-block-aligned level", i);
+                                  "BC texture %zu has a non-block-aligned base level", i);
             }
             uint32_t tight_row = 0;
             uint64_t payload = 0;
@@ -1813,6 +1895,54 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
     return EU4_OK;
 }
 
+static void upload_uncompressed_slice(id<MTLTexture> texture,
+                                      uint32_t mip_level, uint32_t slice,
+                                      uint32_t width, uint32_t height,
+                                      uint32_t internal_format,
+                                      Eu4Layout layout,
+                                      const uint8_t *bytes,
+                                      uint32_t row_stride) {
+    const MTLRegion region = MTLRegionMake2D(0, 0, width, height);
+    if (internal_format == 0x8040u && layout == EU4_LAYOUT_L8) {
+        std::vector<uint8_t> expanded((size_t)width * height * 4u);
+        for (uint32_t y = 0; y < height; y++) {
+            const uint8_t *src = bytes + (size_t)y * row_stride;
+            uint8_t *dst = expanded.data() + (size_t)y * width * 4u;
+            for (uint32_t x = 0; x < width; x++) {
+                const uint8_t value = src[x];
+                dst[x * 4u + 0u] = value;
+                dst[x * 4u + 1u] = value;
+                dst[x * 4u + 2u] = value;
+                dst[x * 4u + 3u] = 255u;
+            }
+        }
+        [texture replaceRegion:region mipmapLevel:(NSUInteger)mip_level
+                         slice:(NSUInteger)slice withBytes:expanded.data()
+                   bytesPerRow:(NSUInteger)width * 4u
+                 bytesPerImage:(NSUInteger)width * height * 4u];
+        return;
+    }
+    if (internal_format == 0x8051u &&
+        (layout == EU4_LAYOUT_RGBA8 || layout == EU4_LAYOUT_BGRA8)) {
+        std::vector<uint8_t> opaque((size_t)width * height * 4u);
+        for (uint32_t y = 0; y < height; y++) {
+            const uint8_t *src = bytes + (size_t)y * row_stride;
+            uint8_t *dst = opaque.data() + (size_t)y * width * 4u;
+            std::memcpy(dst, src, (size_t)width * 4u);
+            for (uint32_t x = 0; x < width; x++) dst[x * 4u + 3u] = 255u;
+        }
+        [texture replaceRegion:region mipmapLevel:(NSUInteger)mip_level
+                         slice:(NSUInteger)slice withBytes:opaque.data()
+                   bytesPerRow:(NSUInteger)width * 4u
+                 bytesPerImage:(NSUInteger)width * height * 4u];
+        return;
+    }
+    [texture replaceRegion:region mipmapLevel:(NSUInteger)mip_level
+                     slice:(NSUInteger)slice withBytes:bytes
+               bytesPerRow:(NSUInteger)row_stride
+             bytesPerImage:(NSUInteger)row_stride * height];
+}
+
 static Eu4Status prepare_texture_resource(Eu4MetalResources *resources,
                                           size_t index,
                                           const Eu4Texture *texture,
@@ -1835,7 +1965,9 @@ static Eu4Status prepare_texture_resource(Eu4MetalResources *resources,
     descriptor.mipmapLevelCount = (NSUInteger)(depth + 1);
     descriptor.arrayLength = 1;
     descriptor.sampleCount = 1;
-    descriptor.usage = MTLTextureUsageShaderRead;
+    descriptor.usage = MTLTextureUsageShaderRead |
+                       (!cube && renderable_texture_format(format)
+                            ? MTLTextureUsageRenderTarget : 0);
     descriptor.storageMode = MTLStorageModeShared;
     __strong id<MTLTexture> prepared =
         [resources->device newTextureWithDescriptor:descriptor];
@@ -1863,20 +1995,34 @@ static Eu4Status prepare_texture_resource(Eu4MetalResources *resources,
             }
             for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; face++) {
                 if (level->faces[face].size == 0) continue;
+                if (level->compressed) {
+                    [prepared replaceRegion:MTLRegionMake2D(0, 0, level->width,
+                                                            level->height)
+                                mipmapLevel:(NSUInteger)offset
+                                      slice:face
+                                  withBytes:level->faces[face].data
+                                bytesPerRow:level->row_stride
+                              bytesPerImage:(NSUInteger)extent_payload];
+                } else {
+                    upload_uncompressed_slice(
+                        prepared, (uint32_t)offset, face, level->width,
+                        level->height, level->internal_format, level->layout,
+                        level->faces[face].data, level->row_stride);
+                }
+            }
+        } else if (level->data.size != 0) {
+            if (level->compressed) {
                 [prepared replaceRegion:MTLRegionMake2D(0, 0, level->width,
                                                         level->height)
                             mipmapLevel:(NSUInteger)offset
-                                  slice:face
-                              withBytes:level->faces[face].data
-                            bytesPerRow:level->row_stride
-                          bytesPerImage:(NSUInteger)extent_payload];
+                              withBytes:level->data.data
+                            bytesPerRow:level->row_stride];
+            } else {
+                upload_uncompressed_slice(
+                    prepared, (uint32_t)offset, 0, level->width, level->height,
+                    level->internal_format, level->layout, level->data.data,
+                    level->row_stride);
             }
-        } else if (level->data.size != 0) {
-            [prepared replaceRegion:MTLRegionMake2D(0, 0, level->width,
-                                                    level->height)
-                        mipmapLevel:(NSUInteger)offset
-                          withBytes:level->data.data
-                        bytesPerRow:level->row_stride];
         }
     }
     resources->textures[index].texture = prepared;
@@ -2087,11 +2233,13 @@ static Eu4Status prepare_sampler_slot(Eu4MetalResources *resources,
 
 static Eu4Status ensure_clear_pipeline(Eu4MetalResources *resources,
                                        MTLPixelFormat format,
-                                       MTLColorWriteMask mask, uint32_t *out,
+                                       MTLColorWriteMask mask,
+                                       uint32_t sample_count, uint32_t *out,
                                        char *reason, size_t reason_size) {
     for (size_t i = 0; i < resources->clear_pipelines.size(); i++) {
         const Eu4MetalClearPipelineEntry &entry = resources->clear_pipelines[i];
-        if (entry.format == format && entry.mask == mask) {
+        if (entry.format == format && entry.mask == mask &&
+            entry.sample_count == sample_count) {
             *out = (uint32_t)i;
             return EU4_OK;
         }
@@ -2117,7 +2265,7 @@ static Eu4Status ensure_clear_pipeline(Eu4MetalResources *resources,
         [[MTLRenderPipelineDescriptor alloc] init];
     descriptor.vertexFunction = resources->clear_vertex;
     descriptor.fragmentFunction = resources->clear_fragment;
-    descriptor.rasterSampleCount = 1;
+    descriptor.rasterSampleCount = sample_count;
     descriptor.colorAttachments[0].pixelFormat = format;
     descriptor.colorAttachments[0].blendingEnabled = NO;
     descriptor.colorAttachments[0].writeMask = mask;
@@ -2133,9 +2281,76 @@ static Eu4Status ensure_clear_pipeline(Eu4MetalResources *resources,
     Eu4MetalClearPipelineEntry entry;
     entry.format = format;
     entry.mask = mask;
+    entry.sample_count = sample_count;
     entry.state = prepared;
     resources->clear_pipelines.push_back(entry);
     *out = (uint32_t)(resources->clear_pipelines.size() - 1);
+    return EU4_OK;
+}
+
+static Eu4Status ensure_copy_pipeline(Eu4MetalResources *resources,
+                                      MTLPixelFormat format, uint32_t *out,
+                                      char *reason, size_t reason_size) {
+    for (size_t i = 0; i < resources->copy_pipelines.size(); i++) {
+        if (resources->copy_pipelines[i].format == format) {
+            *out = (uint32_t)i;
+            return EU4_OK;
+        }
+    }
+    id<MTLLibrary> library = nil;
+    id<MTLFunction> vertex = nil;
+    id<MTLFunction> fragment = nil;
+    Eu4Status status = compile_source(
+        resources->device,
+        {(const uint8_t *)kCopyShaderSource, sizeof(kCopyShaderSource) - 1},
+        "copy", &library, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = library_function(library, "eu4_copy_vertex", "copy", &vertex,
+                              reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = library_function(library, "eu4_copy_fragment", "copy", &fragment,
+                              reason, reason_size);
+    if (status != EU4_OK) return status;
+    MTLRenderPipelineDescriptor *descriptor =
+        [[MTLRenderPipelineDescriptor alloc] init];
+    descriptor.vertexFunction = vertex;
+    descriptor.fragmentFunction = fragment;
+    descriptor.rasterSampleCount = 1;
+    descriptor.colorAttachments[0].pixelFormat = format;
+    descriptor.colorAttachments[0].blendingEnabled = NO;
+    descriptor.colorAttachments[0].writeMask = MTLColorWriteMaskAll;
+    NSError *error = nil;
+    id<MTLRenderPipelineState> prepared =
+        [resources->device newRenderPipelineStateWithDescriptor:descriptor
+                                                         error:&error];
+    if (prepared == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the copy pipeline could not be created: %s",
+                          error.localizedDescription.UTF8String);
+    }
+    Eu4MetalCopyPipelineEntry entry;
+    entry.format = format;
+    entry.state = prepared;
+    resources->copy_pipelines.push_back(entry);
+    *out = (uint32_t)(resources->copy_pipelines.size() - 1);
+    return EU4_OK;
+}
+
+static Eu4Status ensure_copy_sampler(Eu4MetalResources *resources,
+                                     char *reason, size_t reason_size) {
+    if (resources->copy_sampler != nil) return EU4_OK;
+    MTLSamplerDescriptor *descriptor = [[MTLSamplerDescriptor alloc] init];
+    descriptor.minFilter = MTLSamplerMinMagFilterNearest;
+    descriptor.magFilter = MTLSamplerMinMagFilterNearest;
+    descriptor.mipFilter = MTLSamplerMipFilterNotMipmapped;
+    descriptor.sAddressMode = MTLSamplerAddressModeClampToEdge;
+    descriptor.tAddressMode = MTLSamplerAddressModeClampToEdge;
+    resources->copy_sampler =
+        [resources->device newSamplerStateWithDescriptor:descriptor];
+    if (resources->copy_sampler == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the copy sampler state could not be created");
+    }
     return EU4_OK;
 }
 
@@ -2223,6 +2438,9 @@ static void draw_pipeline_key(const Eu4DrawOperation *draw,
                             ? (uint32_t)target_entry.depth_format : 0;
     key->stencil_format = target_entry.stencil_present
                               ? (uint32_t)target_entry.stencil_format : 0;
+    key->sample_count = resources->incremental
+        ? resources->target_descriptors[draw->target].samples
+        : resources->workload->targets[draw->target].samples;
     const Eu4State *state = &draw->state;
     key->blend = state->blend;
     if (state->blend) {
@@ -2315,7 +2533,7 @@ static Eu4Status prepare_pipeline(Eu4MetalResources *resources,
     descriptor.vertexFunction = program.vertex;
     descriptor.fragmentFunction = program.fragment;
     descriptor.vertexDescriptor = vertex;
-    descriptor.rasterSampleCount = 1;
+    descriptor.rasterSampleCount = key.sample_count;
     MTLRenderPipelineColorAttachmentDescriptor *attachment =
         descriptor.colorAttachments[0];
     attachment.pixelFormat = (MTLPixelFormat)key.color_format;
@@ -2548,8 +2766,8 @@ static Eu4Status prepare_clear_op(Eu4MetalResources *resources,
                                   "partial clear requires defined colour contents");
             }
             Eu4Status status = ensure_clear_pipeline(
-                resources, entry.color_format, mask, &record.clear_pipeline,
-                reason, reason_size);
+                resources, entry.color_format, mask, target->samples,
+                &record.clear_pipeline, reason, reason_size);
             if (status != EU4_OK) return status;
         }
     }
@@ -2629,6 +2847,10 @@ static Eu4Status prepare_update(Eu4MetalResources *resources,
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "a texture update targets a level without native storage");
         }
+        if (level->compressed) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "compressed texture updates are not reconstructed on Metal");
+        }
         if (level->row_stride == 0) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                               "a texture update level has no staging row stride");
@@ -2646,11 +2868,10 @@ static Eu4Status prepare_update(Eu4MetalResources *resources,
             return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                               "a texture-update source could not be created");
         }
-        [record.texture_source
-            replaceRegion:MTLRegionMake2D(0, 0, level->width, level->height)
-              mipmapLevel:0
-                withBytes:texture_update->data.data
-              bytesPerRow:level->row_stride];
+        upload_uncompressed_slice(
+            record.texture_source, 0, 0, level->width, level->height,
+            level->internal_format, level->layout, texture_update->data.data,
+            level->row_stride);
         record.texture = texture_update->texture;
         record.level = native_level;
         record.width = level->width;
@@ -2864,6 +3085,50 @@ static Eu4Status ensure_target_initialized(Eu4MetalResources *resources,
         [encoder endEncoding];
     }
     target.initialized = true;
+    return EU4_OK;
+}
+
+/* Resolve one MSAA colour attachment into its single-sample cache. A resolve
+ * pass loads the multisample tile and stores both the multisample contents
+ * (for later rendering) and the resolved single-sample texture. */
+static Eu4Status resolve_multisample_target(Eu4MetalResources *resources,
+                                            uint32_t target_index,
+                                            id<MTLCommandBuffer> command,
+                                            char *reason, size_t reason_size) {
+    if (target_index >= resources->targets.size()) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "multisample resolve references a missing target");
+    }
+    const Eu4Target *definition = &current_targets(resources)[target_index];
+    if (definition->samples <= 1) return EU4_OK;
+    Eu4Status status = ensure_target_initialized(resources, target_index,
+                                                 command, reason, reason_size);
+    if (status != EU4_OK) return status;
+    Eu4MetalTargetEntry &entry = resources->targets[target_index];
+    if (entry.resolve == nil || entry.color == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the multisample target has no resolve attachment");
+    }
+    if (!entry.color_defined) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "multisample resolve requires defined colour contents");
+    }
+    MTLRenderPassDescriptor *pass =
+        [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = entry.color;
+    pass.colorAttachments[0].resolveTexture = entry.resolve;
+    pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+    pass.colorAttachments[0].storeAction =
+        MTLStoreActionStoreAndMultisampleResolve;
+    pass.colorAttachments[0].resolveLevel = 0;
+    pass.colorAttachments[0].resolveSlice = 0;
+    id<MTLRenderCommandEncoder> encoder =
+        [command renderCommandEncoderWithDescriptor:pass];
+    if (encoder == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the multisample resolve encoder could not be created");
+    }
+    [encoder endEncoding];
     return EU4_OK;
 }
 
@@ -3285,9 +3550,9 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
                           "operation %zu transfers from a missing target", i);
     }
     const Eu4Target *src = &current_targets(resources)[transfer->source_target];
-    if (src->samples != 1) {
+    if (src->samples != 1 && src->samples != 4) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "operation %zu multisample resolve is not implemented on Metal", i);
+                          "operation %zu source sample count is not supported on Metal", i);
     }
     if (transfer->mask != EU4_CLEAR_COLOR || transfer->scissor ||
         transfer->framebuffer_srgb) {
@@ -3314,8 +3579,33 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
         }
         dst_target_index = resources->textures[transfer->destination_texture].owner_target;
         if (dst_target_index < 0) {
-            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                              "operation %zu transfer into a non-target texture is not implemented on Metal", i);
+            const Eu4Texture *destination =
+                &resources->workload->textures[transfer->destination_texture];
+            const Eu4TextureLevel *level =
+                eu4_gfx_texture_level(destination, 0);
+            MTLPixelFormat dst_format = MTLPixelFormatInvalid;
+            if (destination->target != GL_TEXTURE_2D ||
+                destination->base_level != 0 || level == nullptr ||
+                level->compressed ||
+                level->internal_format != src->internal_format ||
+                texture_pixel_format(level, &dst_format, reason, reason_size) !=
+                    EU4_OK ||
+                !renderable_texture_format(dst_format)) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "operation %zu standalone texture transfer "
+                                  "requires a matching renderable 2D colour level", i);
+            }
+            if (transfer->src_rect[0] != 0 || transfer->src_rect[1] != 0 ||
+                transfer->src_rect[2] != src->width ||
+                transfer->src_rect[3] != src->height ||
+                transfer->dst_rect[0] != 0 || transfer->dst_rect[1] != 0 ||
+                transfer->dst_rect[2] != level->width ||
+                transfer->dst_rect[3] != level->height) {
+                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                                  "operation %zu standalone texture transfer "
+                                  "requires full source and destination extents", i);
+            }
+            return EU4_OK;
         }
     } else {
         if (transfer->destination_target >= resources->targets.size()) {
@@ -3353,7 +3643,15 @@ static Eu4Status encode_target_color_copy(
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "transfer requires defined source and partial destination contents");
     }
-    status = encode_color_texture_copy(command, src_entry.color, sx, sy, width,
+    const Eu4Target *src_definition = &current_targets(resources)[src_index];
+    id<MTLTexture> source = src_entry.color;
+    if (src_definition->samples > 1) {
+        status = resolve_multisample_target(resources, src_index, command,
+                                            reason, reason_size);
+        if (status != EU4_OK) return status;
+        source = src_entry.resolve;
+    }
+    status = encode_color_texture_copy(command, source, sx, sy, width,
                                        height, dst_entry.color, 0, dx, dy,
                                        reason, reason_size);
     if (status != EU4_OK) return status;
@@ -3365,6 +3663,65 @@ static Eu4Status execute_transfer(Eu4MetalResources *resources,
                                   const Eu4Transfer *transfer,
                                   id<MTLCommandBuffer> command, char *reason,
                                   size_t reason_size) {
+    if (transfer->dst_is_texture &&
+        resources->textures[transfer->destination_texture].owner_target < 0) {
+        const uint32_t src_index = transfer->source_target;
+        Eu4Status status = ensure_target_initialized(resources, src_index,
+                                                     command, reason, reason_size);
+        if (status != EU4_OK) return status;
+        const Eu4Target *source_definition =
+            &current_targets(resources)[src_index];
+        Eu4MetalTargetEntry &source_entry = resources->targets[src_index];
+        if (!source_entry.color_defined) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "transfer requires defined source colour contents");
+        }
+        id<MTLTexture> source = source_entry.color;
+        if (source_definition->samples > 1) {
+            status = resolve_multisample_target(resources, src_index, command,
+                                                reason, reason_size);
+            if (status != EU4_OK) return status;
+            source = source_entry.resolve;
+        }
+        id<MTLTexture> destination =
+            resources->textures[transfer->destination_texture].texture;
+        if (destination == nil || destination.textureType != MTLTextureType2D ||
+            destination.sampleCount != 1) {
+            return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                              "the standalone transfer destination is unavailable");
+        }
+        uint32_t copy_pipeline = 0;
+        status = ensure_copy_pipeline(resources, destination.pixelFormat,
+                                      &copy_pipeline, reason, reason_size);
+        if (status != EU4_OK) return status;
+        status = ensure_copy_sampler(resources, reason, reason_size);
+        if (status != EU4_OK) return status;
+        MTLRenderPassDescriptor *pass =
+            [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = destination;
+        pass.colorAttachments[0].level = 0;
+        pass.colorAttachments[0].slice = 0;
+        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> encoder =
+            [command renderCommandEncoderWithDescriptor:pass];
+        if (encoder == nil) {
+            return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                              "the standalone texture copy encoder could not be created");
+        }
+        [encoder setRenderPipelineState:
+            resources->copy_pipelines[copy_pipeline].state];
+        [encoder setViewport:(MTLViewport){0, 0, (double)destination.width,
+                                          (double)destination.height, 0.0, 1.0}];
+        [encoder setScissorRect:(MTLScissorRect){0, 0, destination.width,
+                                                 destination.height}];
+        [encoder setFragmentTexture:source atIndex:0];
+        [encoder setFragmentSamplerState:resources->copy_sampler atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0
+                    vertexCount:3];
+        [encoder endEncoding];
+        return EU4_OK;
+    }
     const uint32_t dst_index = transfer->dst_is_texture
         ? (uint32_t)resources->textures[transfer->destination_texture].owner_target
         : transfer->destination_target;
@@ -4376,7 +4733,18 @@ Eu4Status metal_prepare_readback(Eu4MetalResources *resources,
         resources->execution_failed = true;
         return status;
     }
-    *texture = resources->targets[target_index].color;
+    const Eu4Target *definition = &current_targets(resources)[target_index];
+    if (definition->samples > 1) {
+        status = resolve_multisample_target(resources, target_index, command,
+                                            reason, reason_size);
+        if (status != EU4_OK) {
+            resources->execution_failed = true;
+            return status;
+        }
+        *texture = resources->targets[target_index].resolve;
+    } else {
+        *texture = resources->targets[target_index].color;
+    }
     return EU4_OK;
 }
 

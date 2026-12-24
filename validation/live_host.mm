@@ -1949,6 +1949,39 @@ void control_shader_registry_and_projection() {
                   reason, sizeof reason) == EU4_UNSUPPORTED &&
                   cube_bad == nullptr,
               c, "ambiguous sampler2D/samplerCube helper overload must be refused");
+        // C++ arity-aware overload pruning: dead 2-arg overload using refused
+        // gl_FragCoord is pruned; same-arity overload stays conservatively refused.
+        const char *dead_arity_frag =
+            "#version 120\n"
+            "uniform sampler2D tex0;\n"
+            "varying vec2 v_uv;\n"
+            "vec4 sample_it(vec2 uv) { return texture2D(tex0, uv); }\n"
+            "vec4 sample_it(vec2 uv, float s) { return vec4(gl_FragCoord.xy * s, uv); }\n"
+            "void main() { gl_FragColor = sample_it(v_uv); }\n";
+        Eu4TranslatedProgram *arity_ok = nullptr;
+        check(eu4_shader_translate_program(
+                  reinterpret_cast<const uint8_t *>(dyn_vert), std::strlen(dyn_vert),
+                  reinterpret_cast<const uint8_t *>(dead_arity_frag),
+                  std::strlen(dead_arity_frag), &attr, 1, flip0, &arity_ok,
+                  reason, sizeof reason) == EU4_OK &&
+                  arity_ok != nullptr,
+              c, "dead arity overload must be pruned in C++ translator");
+        if (arity_ok != nullptr) eu4_translated_program_free(arity_ok);
+        const char *same_arity_frag =
+            "#version 120\n"
+            "uniform sampler2D tex0;\n"
+            "varying vec2 v_uv;\n"
+            "vec4 sample_it(vec2 uv) { return texture2D(tex0, uv); }\n"
+            "vec4 sample_it(vec3 uv) { return vec4(gl_FragCoord.xy, uv.xy); }\n"
+            "void main() { gl_FragColor = sample_it(v_uv); }\n";
+        Eu4TranslatedProgram *arity_bad = nullptr;
+        check(eu4_shader_translate_program(
+                  reinterpret_cast<const uint8_t *>(dyn_vert), std::strlen(dyn_vert),
+                  reinterpret_cast<const uint8_t *>(same_arity_frag),
+                  std::strlen(same_arity_frag), &attr, 1, nullptr, &arity_bad,
+                  reason, sizeof reason) == EU4_UNSUPPORTED &&
+                  arity_bad == nullptr,
+              c, "same-arity overload must remain conservatively retained in C++ translator");
     }
     Eu4TranslatedProgram *bad_translated = nullptr;
     check(eu4_shader_translate_program(

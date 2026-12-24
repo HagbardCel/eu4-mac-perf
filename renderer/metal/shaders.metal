@@ -72,3 +72,36 @@ fragment float4 eu4_clear_fragment(constant float4 &color [[buffer(0)]]) {
     return color;
 }
 )MSL";
+
+/* Full-extent colour copy for a standalone texture destination. The source is
+ * a resolved render-target texture (Metal top-left rows). The destination is
+ * an uploaded texture whose row 0 follows GL texture memory; GL copy semantics
+ * write the source image bottom row to destination row 0, so UV is flipped
+ * vertically relative to destination rows. Nearest sampling at pixel centres
+ * copies each texel exactly and converts BGRA8Unorm source to RGBA8Unorm. */
+static const char kCopyShaderSource[] = R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct CopyOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex CopyOut eu4_copy_vertex(uint vertex_id [[vertex_id]]) {
+    const float2 position[3] = {float2(-1.0, -1.0), float2(3.0, -1.0),
+                                float2(-1.0, 3.0)};
+    const float2 uv[3] = {float2(0.0, 0.0), float2(2.0, 0.0),
+                          float2(0.0, 2.0)};
+    CopyOut out;
+    out.position = float4(position[vertex_id], 0.0, 1.0);
+    out.uv = uv[vertex_id];
+    return out;
+}
+
+fragment float4 eu4_copy_fragment(CopyOut in [[stage_in]],
+                                  texture2d<float> source [[texture(0)]],
+                                  sampler sourceSampler [[sampler(0)]]) {
+    return source.sample(sourceSampler, in.uv);
+}
+)MSL";

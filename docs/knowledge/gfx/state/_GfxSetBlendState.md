@@ -256,3 +256,43 @@ exact for the CPU snapshot and did not detect this GL-call/pixel semantic; the
 concrete M implementation fix, native host control, and exploratory frame
 measurements are recorded in `_GfxDraw.md`. Existing M trace records built
 before that fix are stale for the current M artifact.
+
+### Null-RSI blend-state reacquisition on rebuilt artifacts (2026-12-24)
+
+Reacquired the null-RSI caller `0x146eaaa` invocation 6 `blend-snapshot`
+triangle on rebuilt candidate `21679cb` (worktree clean at acquisition):
+O `dsh-trace-6b3nkqck`, G `dsh-trace-2js5jz_4` (library `733addd7…`), M
+`dsh-trace-8x8kyh04` (library `ee734c4c…`, observation
+`dc857037a65388a5d63c4b3782a899626fc0f0793f226e1c0eda6288c339e04b`). Reviewed
+comparisons are all `exact` for `blend-snapshot` with no findings, exclusions
+or input differences: O/G `f6182c35-839c-4e95-968b-cea17ae3dd3c`, G/M
+`19874a04-0c3a-4a94-a6d4-d36f61fe6116`, O/M
+`5b2f1fdc-bd66-42ef-a351-fd9479261b95` (comparator revision `9713d381…`,
+contract `321231bb…`). Question `5f9b89b2-6a3d-4a33-9f46-a4fa8a2c8b25` was
+settled with this dossier. The subsequent shader-translator boundary fix
+changes the current M artifact to `1a8e4551…`; on that final worktree-dirty
+artifact (`21679cb` + shared translator/test edits) the M trace
+`dsh-trace-98j6543s` (observation `927f6d8f…`, 4,708 ops, returned true)
+reacquired the same null-RSI caller `0x146eaaa` invocation 6 snapshot, and
+reviewed G/M `efb07653-e3cf-442b-965b-40b524fc6e2b` and O/M
+`504695b1-f2e9-4dcc-85a0-a09fa193a338` are again `exact` with no findings,
+exclusions or input differences; the question is settled on the final
+artifact. The blend snapshot is source-independent of the shader helper.
+
+On the subsequent MSAA/BC/RGB8/L8 backend rebuild (`libeu4-metal-live.dylib`
+`4ca59a9d97249afd20fb6f0531e8faa7a9b1694414c5715bd960ceb94560086f`) the
+settlement was reopened by progress proof because the old M record bound
+`1a8e4551…`; it was re-driven through O/G `advance` and a fresh matched
+`metal-live` trace. An initial unfiltered trace `dsh-trace-rkaawxuw` hit a
+different caller (`0x1470d23`, `CBitmapFont::RenderToScreen`) at invocation 6
+and was not used. With `caller_rva=0x146eaaa`, `dsh-trace-y3r6w3n_` captured
+the same null-RSI invocation 6 on the new artifact (`4ca59a9d…`, observation
+`39f7e13a3bffc51c381abc5234976b0afac37c5e2de2f8ac89da7f501e9f9b73`,
+request `6e61f16c…`, `rsi=0`, 4,707 ops, returned true, exit snapshot
+`000000000100000000000000068000000100000000000000068000000602000001010101`).
+Reviewed comparisons remain `exact` with no findings/exclusions or input
+differences: O/G `f6182c35-839c-4e95-968b-cea17ae3dd3c`, G/M
+`293c14d6-607b-49df-8c48-84362e1b1376`, O/M
+`264dddf5-d776-44ca-8bca-33f53ee2b43d` (comparator `9713d381…`, contract
+`321231bb…`). Question `5f9b89b2-6a3d-4a33-9f46-a4fa8a2c8b25` is settled on
+the current artifact with this dossier; no `_GfxSetBlendState` code changed.

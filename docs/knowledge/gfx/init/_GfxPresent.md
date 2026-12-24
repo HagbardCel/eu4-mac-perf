@@ -623,6 +623,38 @@ Tooling acceptance boundary at `1248a789`:
   settlement separately if and when a live EU4 run triggers one.
 
 
+### Extended reproducible main-menu regions under cumulative G (2026-12-24)
+
+Question on extended reproducible main-menu regions under cumulative G:
+retained anchor-901 O (`dsh-capture-i8r7ynne/acquisition`,
+SHA-256 `b1669b2b…34c8`), O repeat (`dsh-capture-chob_imu/acquisition`,
+`c1b9d4fa…d5b3`) and cumulative G `site=all`
+(`dsh-gl-nligsrcy/gl-live`, `3038057e…33dc`) were re-read offline from their
+verified 7,720,704-byte `frame-0-pre.bgra` files. Using the same canonical
+decoding as the prior section (reshape `(1117,1728,4)`, permute `[2,1,0,3]`,
+reverse rows to top-left coordinates), four disjoint maximal axis-aligned
+static bottom-UI interiors were measured with zero-tolerance four-channel
+inclusive comparison across all three pairs (`O/O`, `O/G` and `O repeat/G`).
+All four are **0 mismatches including alpha** in every pair:
+
+| Region | x | y | Pixels | O/O | O/G | O repeat/G |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Central menu upper panel interior | 643–1040 | 898–1042 | 57,710 | 0 | 0 | 0 |
+| Central menu lower/button panel interior | 539–1191 | 1043–1114 | 47,016 | 0 | 0 | 0 |
+| Bottom-left version label interior | 216–410 | 1049–1114 | 12,870 | 0 | 0 | 0 |
+| Bottom-right icon bar interior | 1323–1679 | 1048–1111 | 22,848 | 0 | 0 | 0 |
+
+The four new regions total **140,444 pixels (`7.276%` of 1,930,176)**. Combined
+with the previously declared label bands and top strip (which remain exact as
+documented above), the distinct replicated/compared exact area is **141,033
+pixels (`7.307%`)**; the remaining frame is not claimed exact and O/O
+full-frame still differs at 1,067,623 pixels. These are offline region
+measurements from the retained verified frame bytes, not a new capture or
+independent qualification; the progress question is deferred on the absence of
+a reviewed trace comparator for frame-region exactness. Frame hashes,
+full-frame counts and the reviewed framebuffer admission remain those of the
+prior section.
+
 ### Complete authentic 2-frame OpenGL capture and replay (`af34bcb6`, 2026-12-24)
 
 PR #376 (`c245449a` → R1–R4 `2481bd4b` → R5–R6 `af34bcb6`) extended the shared
@@ -747,3 +779,234 @@ architectures alongside the fresh `af34bcb6` captures below.
   equivalence between independent launches. These retained captures remain
   development evidence until independently qualified on a reviewed validator
   revision.
+
+### Native Metal replay of the complete authentic two-frame workload (2026-12-24)
+
+The exclusive Metal host now translates and executes all 17 programs and all
+655 canonical operations (633 draws, 2 submissions) of the complete authentic
+two-frame workload `evidence:dsh-capture-wmqm7sic/acquisition`. This closes the
+previous translation refusal on programs 8/9 (overload-aware uniform-prefix
+reachability; see
+`../shaders/_GfxLinkShader.md#overload-aware-reachability-for-uniform-prefix-admission-2026-12-24`)
+and the Metal backend capability gaps encountered in order during replay:
+
+- **4x MSAA render targets and resolve:** the default drawable target-1
+  (`1728x1117`, `RGBA8`, samples=4, `D32`+`S8`) allocates multisample
+  color/depth/stencil textures with a private single-sample resolve cache;
+  pipelines carry `rasterSampleCount`; observations/readback and transfers
+  resolve with `MTLStoreActionStoreAndMultisampleResolve`; sample counts other
+  than 1 or 4 remain refused.
+- **Resolve-to-standalone texture copy:** the two `EU4_OP_TRANSFER` resolves
+  from target-1 into standalone `RGBA8` texture-37 (`1728x1117`) execute via a
+  fullscreen copy render pass (`kCopyShaderSource`) with vertically flipped UV
+  to preserve GL `glCopyTexSubImage2D` row orientation. The destination texture
+  receives `MTLTextureUsageRenderTarget` for renderable formats.
+- **Compressed mip boundaries:** Metal accepts BC1/BC3/BC2 chains whose derived
+  low mip levels are smaller than a 4x4 block (verified natively for 11x4, 5x2
+  and 2x1 with block-rounded row strides); admission now requires alignment
+  only on the compressed base level.
+- **Captured sampled formats:** `GL_RGB8` (`0x8051`) four-byte captured rows map
+  to `RGBA8Unorm`/`BGRA8Unorm` by declared layout; `GL_LUMINANCE8` (`0x8040`,
+  `EU4_LAYOUT_L8`) is expanded at upload to `RGBA8Unorm` as `(L,L,L,255)`,
+  matching GL luminance sampling. The L8 texture is the 5632x2048 driver
+  texture sampled by programs 5/6.
+
+Replay command and evidence:
+
+- `eu4_replay backend metal input evidence:dsh-capture-wmqm7sic/acquisition
+  program .build/translate-auth-2frame-v2/program.json out
+  .build/metal-auth-2frame-v5 observations ["325:1","653:1"]` completed with
+  `exit_code: 0`, `prepared: true`, `submissions: 2` on arm64 host
+  `9eeb87dc0f4c1aaf29f2aa96e74b7ddbc75112c37d2ce1f7e59a4e6819fb2fd1`
+  (x86_64 host `d0b873f3…`). Observation manifest SHA-256
+  `03c96914f972efda1c4fd444b149ea501f2c4096b171d6ab0f48c5e4e93bdf28`;
+  candidate frame payloads `9052e441…` (op 325) and `77626e1c…` (op 653).
+- G control replay under the same 655-op workload
+  (`.build/gl-auth-2frame-v5`) reproduces both retained O frames exactly
+  (`0 / 1,930,176` each; op 325 `31c24911…`, op 653 `64003b88…`), confirming
+  the capture/replay reference and the comparison domain. An intermediate
+  observation schedule (`.build/metal-auth-obs8-v6` vs
+  `.build/gl-auth-2frame-v5`, ops `1:0, 7:1, 14:1, 20:1, 285:1, 291:1,
+  325:1, 653:1`) localizes the Metal divergence.
+
+Metal vs G/O exact comparison (saved offline readings, not qualification):
+
+| Observation | Differing pixels | MAE | Max channel error | Alpha mismatches |
+| --- | ---: | ---: | ---: | ---: |
+| op 1 target 0 (program 0, offscreen RGB8 base) | 32 | 0.0000043 | 1 | 0 |
+| op 7 target 1 (clear) | 0 | 0 | 0 | 0 |
+| op 14 target 1 (program 3) | 12 | 0.0000016 | 1 | 0 |
+| op 20 target 1 (first program 4 terrain draw) | 11,061 | 0.002496 | 79 | 0 |
+| op 285 target 1 (before UI overlay) | 938,999 | 1.046429 | 74 | 9 |
+| op 291 target 1 (after composite) | 961,131 | 0.881303 | 47 | 0 |
+| op 325 target 1 (frame 0 final) | 841,875 | 0.744107 | 47 | 516 |
+| op 653 target 1 (frame 1 final) | 842,266 | 0.739799 | 63 | 516 |
+
+The final frame error is dominated by small differences across the rendered map
+(op 325 histogram: 243,564 px at 1, 190,023 at 2, 132,196 at 3, 89,809 at 4,
+and 7,297 at >=12), while large errors are sparse (op 20 has 136 px >=8 with
+max 79). Static UI regions remain nearly or exactly identical: top strip
+0/3,696, version label 0/12,870, bottom-right bar 0/22,848, central lower panel
+10/47,016 (max 1), central upper panel 372/57,710 (max 1). Together with op 7
+exact and the fact that op 1 already has 32 single-level differences in
+single-sample RGB8 target 0, this points to small legacy-GL vs Metal texture
+filtering/blending rounding differences that accumulate across the 503
+overlapping program-4 terrain draws, plus sparse MSAA sample-pattern/raster
+edge differences on high-contrast geometry. It is not a missing-resource or
+translation failure.
+
+**Claim boundary and next comparison:** the complete authentic two-frame
+workload is now translated and executes exclusively on Metal with all 655
+operations, but the Metal images are **not exact** against O/G. No full-frame
+exactness or O/G/M equivalence is claimed. Active investigation `4fad7ba3`
+(question: overload prefix admission and exact Metal replay) is deferred on
+this documented GPU precision limit rather than advanced; next comparison
+would isolate op 1 (single-sample BC1/RGB8 filtering, 32 px +/-1) and the op 20
+sparse edge pixels under a controlled synthetic sampler/raster fixture to
+separate GL dithering/fixed-point filtering from MSAA sample pattern before
+further backend changes. Updated Metal backend controls: `tests.test_rendering`
+Gate F now proves 4x MSAA transfer resolve on both GL and Metal and refuses
+sample count 8; `tests.test_trace` + `tests.test_shader_translation` pass
+(155 tests, 10 skipped); `eu4-live-host` passes arm64 341/0 and x86_64 345/0
+(lib `4ca59a9d97249afd20fb6f0531e8faa7a9b1694414c5715bd960ceb94560086f`),
+and both `eu4-direct-workload --engine-draw-unit` controls exit 0. The full
+`tests.test_rendering` run has 10 pre-existing environment errors from the
+sandbox-unreadable external `/Users/fabian/eu4-science/workloads/sprite/input`
+fixture; no assertion failures occur in the accessible tests.
+
+### Isolation of the native Metal authentic-replay residual (2026-12-24)
+
+Follow-up diagnostic on the deferred replay-exactness question (new active
+question `e0235c0c-ff5d-4cb8-94b3-f5df6bb89594`, scope entry `0x15eb884`,
+caller `0x1511f76`, effects `metal-workload-replay-exactness` and
+`metal-replay-filtering-precision`). Scratch fixtures are derived from the
+authentic workload's unchanged blobs and shader and are diagnostic only, not
+retained admission or qualification evidence.
+
+**Single-draw isolation (`op0` clear + `op1` program-0 draw into single-sample
+RGB8 target 0):** `.build/diag-op1` (translated by `eu4_translate` into
+`.build/diag-op1-program`) reproduces the full replay's earliest divergence
+exactly: GL vs Metal **32 differing pixels, max 1**, extent `x=0..251,
+y=538..1083` (manifest comparison candidate `35cbef3c…`, reference
+`a3fb0d89…`). Diagnostic variants on the same fixture, each replayed GL and
+Metal and compared exactly:
+
+| Op1 sampler/state variant | Differing pixels | Max error | Extent |
+| --- | ---: | ---: | --- |
+| Captured samplers (linear/mipmap + anisotropy 4) | 32 | 1 | x0..251, y538..1083 |
+| All three anisotropy 1 | 30 | 1 | x0..251, y538..1083 |
+| `texture-0` + `texture-1` nearest (texture-2 untouched) | 26 | 3 | x0..257, y538..1068 |
+| All three nearest + anisotropy 1 | 16 | 3 | x16..257, y569..1068 |
+| Captured samplers, `gl_state.dither=false` | 32 | 1 | x0..251, y538..1083 |
+
+The dither-disabled result is byte-identical to captured-dither, ruling out
+GL dithering. Removing anisotropy/filtering reduces the count from 32 to 16
+but leaves 16 single-sample, nearest-filtered pixels whose colors differ by up
+to 3, consistent with legacy-GL vs Metal vertex interpolation and nearest
+texel-boundary tie precision rather than a format/upload error.
+
+**MSAA separation on the complete workload:** `.build/diag-full-msaa1` clones
+the authentic workload with only `target-1.samples=1` (drawable); GL and Metal
+replay the same 8-op observation schedule (`1:0, 7:1, 14:1, 20:1, 285:1,
+291:1, 325:1, 653:1`). Single-sample Metal vs GL still differs broadly:
+op1 32 px max1; op7 exact; op14 2 px max1; op20 **10,175 px, max 79**
+(MSAA-4 authentic: 11,061 px, max 79); op285 936,946 px, MAE 1.04676, max 101
+(MSAA-4: 938,999, MAE 1.04643, max 74); op325 838,778 px, MAE 0.74468, max 66,
+**0 alpha mismatches** (MSAA-4: 841,875, MAE 0.74411, max 47, 516 alpha
+mismatches); op653 839,531 px, MAE 0.74060, max 74, 0 alpha mismatches
+(MSAA-4: 842,266, MAE 0.73980, max 63, 516 alpha mismatches). Thus the 516
+alpha mismatches and a small edge contribution come from MSAA resolve/edge
+coverage, while the dominant ~840k-pixel ±1 accumulation and sparse high errors
+(max 79 at op20) already occur at single sample. MSAA is therefore not the
+root cause of the map residual.
+
+**Current claim and limit:** complete authentic Metal execution remains
+reachable and development-visible, but exactness is blocked by single-sample
+legacy-GL vs Metal rasterization/vertex-interpolation and sampler tie/filter
+precision, accumulated over 503 overlapping draws; matching it would require a
+general shared compatibility emulation, not a digest-specific shader path. The
+new question `e0235c0c` is deferred with this dossier at the deadline; next
+comparison should feed a synthetic UV/single-triangle tie fixture through both
+backends to separate vertex interpolation from sampler rounding and assess
+whether a maintainable shared fixed-point/predicate path can reproduce GL
+exactly.
+
+### Synthetic UV tie confirmation and vertex-interpolation localization (2026-12-24)
+
+Active question `6e6651c7-0622-41c6-adc2-e940f83fd016` (scope `_GfxDrawIndexed`
+`0x15eaa77`, terrain caller `0x10d4e50`, invocations gl/gl-live 1) used a
+synthetic single non-indexed triangle derived from the diagnostic workload
+(`.build/diag-synth-tie`, GLSL 1.20 vertex/fragment sources, float32
+position + UV in one 60-byte buffer, BC1 `texture-0`, nearest min/mag +
+anisotropy 1, dither off, no uniforms, all three bound samplers declared and
+kept active by an untaken branch). The fullscreen NDC triangle spans UV `0..16`
+so nearest texel boundaries cross the viewport. GL vs Metal manifest comparison
+(`.build/diag-synth-tie-{gl,metal}`, candidates `6a698169…` vs `7b5ec6d2…`)
+differs at **5,732/1,930,176 pixels, max channel error 41**, extent
+`x=0..1714,y=0..688`, MAE `0.0132298` — a single triangle with no depth,
+blending, MSAA, or accumulated draws already produces boundary differences.
+
+The constant-UV control `.build/diag-synth-tie-const` uses the identical shader,
+state, texture and pipeline with all three vertex UVs fixed at the exact
+half-texel coordinate `(0.5/2816, 0.5/1024)`. GL and Metal are **exact,
+0/1,930,176 differing pixels**, identical SHA-256
+`f1de204a33882be91a8a96998af9c1f2984492cde76ee10cb49e73fd24025998`
+(manifest comparison `exact`). This rules out sampler nearest tie-rounding,
+texture upload/format, and blending as the source at an exact `.5` boundary:
+both backends choose the same texel. The varying-UV single-triangle differences
+therefore localize to **legacy-GL vs Metal vertex attribute interpolation and
+rasterization precision** (fixed-point barycentric coordinates vs Metal float
+interpolation), which shifts where projected UV crosses texel boundaries.
+
+This closes the separation requested by the active question: MSAA accounts for
+the 516 alpha mismatches and a small edge delta; sampler tie rounding is
+identical in the controlled constant case; the dominant single-sample residual
+is vertex-interpolation/raster precision accumulated over overlapping draws.
+A general shared compatibility path would have to reproduce legacy GL's
+fixed-point attribute interpolation in the common fragment pipeline for all
+programs/attributes (not a digest-specific shader workaround); that substantial
+emulation is not implemented and remains unclaimed. Question `6e6651c7` is
+deferred with this dossier; retained artifacts remain development diagnostic
+fixtures, not qualification.
+
+Active follow-up question `e0a19301-79c4-48da-8247-ffd931727bf6` (`_GfxDrawIndexed`
+`0x15eaa77`, terrain caller `0x10d4e50`, gl/gl-live inv 1, effect
+`metal-replay-filtering-precision`) asks whether the shared Metal fragment
+path can generically emulate legacy-GL fixed-point vertex-attribute
+interpolation using `.build/diag-synth-tie*` as oracle without digest-specific
+shader paths; next comparison is a generic screen-space interpolation
+reconstruction against the varying-UV triangle and the op1 all-nearest
+residual, then exact-vs-O report. No code change or claim yet.
+
+**Interpolation debug probe (2026-12-24):** `.build/diag-synth-uv` keeps the
+same synthetic varying-UV triangle but omits texture sampling and outputs
+`vec4(fract(vUV.x*2816.0), fract(vUV.y*1024.0), 0, 1)` into RGB8 target 0
+(dither off, clean checkpoint HEAD `e2a1965`, translated `.build/diag-synth-uv-program`).
+GL vs Metal differ at **135,371/1,930,176 pixels** (red channel 37,253; green
+99,435; max channel error 255 at wrap discontinuities, MAE 0.2105). The
+differences form only **125 screen columns** (red/UV.x) and **68 screen rows**
+(green/UV.y), with most differing pixels off by 1 LSB and 5,700 wrap pixels by
+255, showing that legacy GL and Metal interpolate the same float varyings with
+slightly different per-pixel rounding/fixed-point planes near quantization and
+wrap boundaries. Combined with the exact constant-UV control, this confirms the
+residual is a general vertex-interpolation fidelity gap, not sampler tie
+rounding. Matching it generically would require reproducing GL's rasterizer
+barycentric fixed-point rules across all attribute components (or accepting
+sparse nearest-boundary divergence); no digest-specific shader workaround or
+shared-path emulation has been implemented, so question `e0a19301` remains
+active with this additional oracle evidence.
+
+A direct exact-screen-space probe using `gl_FragCoord` (`.build/diag-synth-exact`)
+was refused by `eu4_translate`: "the fragment stage uses gl_FragCoord, whose
+translation semantics are not established". Thus even an explicit generic
+reconstruction via fragment window coordinates is currently gated on new
+translation semantics; no shared-path emulation or op1 reduction is claimed.
+
+A sampled-column/row check on the debug frames shows the interpolator noise is
+itself implementation-specific: the red channel (theoretically constant along a
+column for this axis-aligned plane) varies with row in **155 columns for GL**
+and **76 columns for Metal**, while the green channel varies along a row in
+**10 rows for GL** and **17 rows for Metal**. Exact float reconstruction via
+`gl_FragCoord` therefore cannot by itself reproduce GL's per-pixel fixed-point
+plane rounding; matching it would require emulating the legacy rasterizer's
+interpolation arithmetic, not just evaluating an exact plane equation.

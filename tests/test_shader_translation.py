@@ -221,8 +221,8 @@ class ShaderTranslationTests(unittest.TestCase):
                 refused += len(grouped.get(program["id"], []))
             else:
                 accepted += len(grouped.get(program["id"], []))
-        self.assertEqual((accepted, refused), (310, 7))
-        self.assertEqual(refused_programs, {"prog-262", "prog-346"})
+        self.assertEqual((accepted, refused), (317, 0))
+        self.assertEqual(refused_programs, set())
 
     @requires_compilers
     def test_inactive_sampler_declaration_is_not_admitted(self):
@@ -275,6 +275,30 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertEqual(report["dead_functions"]["fragment"], ["unused_helper"])
         self.assertEqual(report["uniforms"]["members"][0]["captured_elements"], 4)
         self.assertIn("vec4 Values[9];", (output / "fragment.glsl").read_text())
+
+        overload = (
+            b"#version 120\nuniform vec4 Values[9];\nvarying vec2 v_coord;\n"
+            b"vec4 helper(vec4 data) { return Values[0] + data; }\n"
+            b"vec4 helper(vec4 data, vec4 extra) { "
+            b"return Values[8] + data + extra; }\n"
+            b"void main() { gl_FragColor = helper(vec4(v_coord, 0.0, 1.0)) "
+            b"* Values[0]; }\n")
+        report, output = self.translate_sampling(
+            overload, uniforms={"Values": Uniform(4, 4, True)})
+        self.assertEqual(report["dead_functions"]["fragment"], ["helper"])
+        self.assertEqual(report["uniforms"]["members"][0]["captured_elements"], 4)
+        self.assertIn("vec4 Values[9];", (output / "fragment.glsl").read_text())
+
+        same_arity = (
+            b"#version 120\nuniform vec4 Values[9];\nvarying vec2 v_coord;\n"
+            b"vec4 helper(vec4 data) { return Values[0] + data; }\n"
+            b"vec4 helper(vec3 data) { return Values[8] + vec4(data, 1.0); }\n"
+            b"void main() { gl_FragColor = helper(vec4(v_coord, 0.0, 1.0)) "
+            b"* Values[0]; }\n")
+        with self.assertRaisesRegex(
+                TranslationError, "(?i)not proven within that prefix"):
+            self.translate_sampling(
+                same_arity, uniforms={"Values": Uniform(4, 4, True)})
 
         for body in (b"int Index = 0; gl_FragColor = Values[Index]",
                      b"gl_FragColor = Values[8]"):
@@ -479,6 +503,9 @@ class ShaderTranslationTests(unittest.TestCase):
         # helper, so the coordinate expression is evaluated exactly once.
         effective = (first / "program-1/fragment.glsl").read_text()
         self.assertIn("vec2 eu4_target_uv(vec2 uv)", effective)
+        # The flipped coordinate includes the half-open-boundary nudge so a
+        # texel boundary samples the same mirrored row as GL nearest.
+        self.assertIn("1.0 - uv.y - 0.000001", effective)
         self.assertIn("texture(MapSampler, eu4_target_uv(v_uv))", effective)
         def rewrite(source, declared, present=None):
             return shader_translate._rewrite_sampling(

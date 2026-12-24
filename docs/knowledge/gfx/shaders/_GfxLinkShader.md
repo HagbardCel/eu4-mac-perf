@@ -396,3 +396,56 @@ Clean post-fix M capture `evidence:dsh-metal-1lp4u2fl/metal-live` (library
 (button label-region MAE vs authentic O menu frame 8.94/7.80 vs pre-fix
 25.99/23.05; no exact main-menu pixel claim). See `_GfxDraw.md` for the trace
 acquisition blocker at caller `0x15048ba` and related evidence.
+
+### Target-backed nearest boundary nudge (2026-12-24)
+
+Both the live C++ translator (`renderer/metal/shader_translate.mm`) and the
+offline Python translator (`tools/shader_translate.py`) now emit the mirrored
+target-backed coordinate as `vec2(uv.x, 1.0 - uv.y - 0.000001)` (and the
+flipped branch of `eu4_orient_uv` identically). GL nearest sampling partitions
+each texel as `[k/H,(k+1)/H)`, so an exact boundary `v=k/H` selects row `k`;
+the mirrored coordinate lies at `(1-v)H=H-k`, whose un-nudged `floor` selects
+the adjacent row. The 1e-6 downward nudge implements `ceil((1-v)H)-1` within
+float precision for practical target dimensions while remaining negligible for
+linear filtering. `tests/test_shader_translation.py` asserts the nudge is
+present in the generated helper. Exploratory M menu capture
+`dsh-trace-a9ykyxxj` on dirty candidate `21679cb` (library
+`1a8e4551...`) makes the Credits/Options top strip `x=696..1031,
+y=1052..1062` exact vs O (0 / 3,696 BGRA pixels) and improves full-cell
+metrics; residual glyph-band rows are original GL rasterizer tie selection.
+See `_GfxDraw.md#target-backed-consumer-boundary-sampling-fix-2026-12-24`.
+
+### Overload-aware reachability for uniform-prefix admission (2026-12-24)
+
+Translating the complete authentic two-frame workload
+(`evidence:dsh-capture-wmqm7sic/acquisition`, programs 8 and 9 = historical
+programs 262 and 346) previously refused because GLSL declares
+`uniform vec4 UNIFORM0[23]`, the active captured interface has 19/18 elements,
+and a name-only reachability pass retained every overload with the same name.
+The executable calls only the two-argument `ApplyDistanceFog(vColor, vPos)`,
+which reads `[17]` and `[18]`; an uncalled four-argument overload reaches
+`GetFoW`, which reads `[22]`. The subsequent prefix scan therefore saw index
+22 outside the captured 19-element active prefix and rejected a faithful
+translation.
+
+Both `tools/shader_translate.py` and `renderer/metal/shader_translate.mm` now
+resolve the called arity and remove dead individual overloads conservatively:
+the reachability closure is keyed to function header positions, same-arity
+overloads or any call whose arity cannot be resolved conservatively keep all
+same-named definitions, and the uniform-array access scan only includes
+reachable definitions. The Python translator records `parameter_count` per
+definition and returns reachable `header_start` positions; the C++ translator
+mirrors this with `FunctionSpan.parameter_count`, `count_parameters`,
+`call_arity` and header-position filtering. No shader digest or program
+identity is special-cased.
+
+Controls: `tests/test_shader_translation.py` accepts a dead four-argument
+overload beside a called two-argument overload, still refuses an ambiguous
+same-arity case conservatively, and updates the authentic inventory expectation
+from `(310, 7)` refusals for programs 262/346 to `(317, 0)` accepted draws
+(17 programs, all executable draws admitted). The offline authentic translation
+artifact is `.build/translate-auth-2frame-v2/program.json` (SHA-256
+`99f314b58d18dcd013db98fd466e1f16797752895ec583764d3b0572d99fe9e1`);
+`tests.test_shader_translation` and `tests.test_trace` pass (155 tests,
+10 skipped). The shared Metal replay using this translation is recorded in
+`../init/_GfxPresent.md#native-metal-replay-of-the-complete-authentic-two-frame-workload-2026-12-24`.

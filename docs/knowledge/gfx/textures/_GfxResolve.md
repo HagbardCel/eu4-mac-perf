@@ -78,3 +78,137 @@ Indirect call instructions in the body: 0. An indirect site is not a resolved ca
   with no recorded boundary, zero GL traps/prohibited GL and zero invariant
   failures. The earlier M trace `dsh-trace-eggiy7cn` was incomplete at 93 ops
   (0 hits); the Round-16 trace above resolves that pending O/M and G/M check.
+
+## Caps[10] MSAA/blit parity gap (2026-12-24)
+
+Question `bd6aa271-ab41-4c0d-af3f-546bcfa0677b` (scope `_GfxResolve`
+`0x15ece13`, caller `0xed7926`, invocations gl/gl-live 1; effects
+`metal-live-msaa-parity`, `metal-rendering-dependency`) tracks the remaining
+capability gap. O/G `_GfxGetCaps` bytes are `0040000001010101010101`
+(caps[7..10] all 1); `renderer/engine/gfx_init_metal.cpp` sets only caps[4..6],
+so exclusive Metal leaves caps[10]=0 and authentic startup avoids MSAA/blit
+consumers. Existing evidence: Round-16 O/G/M `_GfxResolve` comparisons are
+exact for CPU arguments/header preservation, but explicitly leave destination
+GPU pixel content unobserved; offline Metal replay and Gate F tests now prove
+4x MSAA resolve and target-to-standalone-texture copy functionally, yet no
+authentic live Metal trace has exercised this path with caps[10] enabled and no
+O/G trace has compared the GPU destination pixels. Next step: acquire an
+in-map O/G trace of the caps[10] consumer and a GPU-content observation of the
+resolve/copy destination, then implement/verify M parity before setting
+caps[10]=1. No caps change or build edit was made at this checkpoint.
+
+Static confirmation: `eu4_research search_text "Multisample"` excerpt for
+`_GfxInit` (`0x15e8ea0`) shows `*(byte *)(master + 0x192) =
+(__GLEW_EXT_framebuffer_blit == 1 && __GLEW_EXT_framebuffer_multisample == 1)`;
+with `kGfxInitCapsOffset = 0x188`, offset `0x192` is exactly **caps[10]**.
+So caps[10] is the combined framebuffer-blit + framebuffer-multisample
+capability; setting it in M requires both MSAA target creation/resolve and
+blit/copy support to be O/G-parity verified. This confirms the active question
+scope; no cap byte was changed.
+
+Callers query `eu4_research callers 0x15ed182` returns eight direct
+`_GfxGetCaps` callers (`CMap::AddMapShaderDefines` `0x767d6a`,
+`CSettings::TestPOW2TextureCompatibility` `0x99dd68`,
+`CEU3GraphicalMap::CEU3GraphicalMap` `0xed18a0`,
+`CEU3Graphics::LoadLoadingScreens` `0xedf0ec`,
+`CPdxMapBorderLayer::DoInit` `0x10c9d0e`, `CreateTerrainIDTexture`
+`0x10dbb5c`, `GetMapTextureSizeReduction` `0x10dbe43`, `BuildGLSL`
+`0x15efec7`); none names an MSAA/blit consumer. The caps[10] read is therefore
+likely a direct read of `master + 0x192` or occurs in a framebuffer/target
+creation path outside these getcaps callers, so the next authentic trace should
+target MSAA render-target creation/resolve rather than `_GfxGetCaps` alone.
+
+### Live implementation gap confirmed (2026-12-24)
+
+Inspected `renderer/live/eu4_gl_live.cpp::eu4_gl_live_create_render_target_texture`
+and `renderer/live/eu4_metal_live.mm::eu4_metal_live_create_render_target_texture`.
+When `samples >= 2`, G checks `master[0x192]` (caps[10]); when set it creates
+multisampled color/depth renderbuffers and a multisampled FBO, preserving the
+original header fields. M checks the same `master[0x192]` byte but stops with
+boundary reason **"multisampled render targets are outside the admitted Metal
+path"**. Thus exclusive Metal cannot enable caps[10] today without failing on
+the first nonzero-sample render-target creation. Remaining steps for active
+question `bd6aa271`: (1) locate/observe an authentic O/G call with `samples >= 2`
+once caps[10] is enabled (existing traces saw `samples=0` at `_GfxCreateRenderTargetTexture`),
+(2) implement the multisample target path in M and verify resolve/copy GPU
+content against O/G, (3) only then set caps[10]=1. No code or capability byte
+was changed at this checkpoint.
+
+Adapter-level confirmation: `eu4_live_metal_create_render_target_texture`
+(`renderer/live/metal_live_adapter.mm:455`, declared in
+`metal_live_adapter.h:134`) accepts width/height/internal_format/depth_bits
+but has **no sample-count argument** and hardcodes `target.samples = 1` before
+calling `metal_incremental_create_target(..., sampleable=true)`. The Metal
+backend itself already admits `target.samples = 4` (used by offline replay and
+Gate F 4x MSAA resolve/copy), so the live gap is the missing sample parameter,
+MSAA target/attachment wiring, and separate resolved-texture/target mapping in
+the live adapter and `eu4_metal_live_create_render_target_texture`; the
+boundary refusal is the intentional guard before that implementation. No edit
+was attempted in this checkpoint window.
+
+Backend wiring check: `metal_incremental_create_target` already takes a full
+`Eu4Target` (including `samples`) and creates a sampleable target/texture pair,
+and `metal_incremental_resolve_texture` already copies a target's colour storage
+into a live texture level 0 through the existing command buffer. The live
+adapter therefore only needs to admit `samples >= 2` (passing it into
+`Eu4Target.samples` instead of hardcoding 1), wire the multisample
+texture/FBO identities in the engine header like G, and route the existing
+`_GfxResolve` live path through `metal_incremental_resolve_texture`; O/G/M
+runtime comparison with a real `samples >= 2` caller is still required before
+enabling caps[10].
+
+Live resolve-path constraints confirmed: `eu4_metal_live_resolve` looks up the
+bound target header in the adapter target registry and requires
+`load_u32_at(bound_target, 0x0c) == target_index + 1u`; it then looks up the
+resolve destination texture header in the adapter texture registry and calls
+`eu4_live_metal_resolve_texture`, which already forwards to
+`metal_incremental_resolve_texture` on the live command buffer. For a
+multisample render-target header, G's +0x0c identity is the multisample FBO and
++0x08 is the texture FBO, so the M implementation must preserve both the
+`+0x0c == target_index+1` identity and the texture-header registration while
+using the backend's existing MSAA target + resolve storage. No change made.
+
+Additional backend constraint: `metal_incremental_resolve_texture`
+(`renderer/metal/backend.mm:4367`) rejects `source.sampleCount != 1` and
+`destination.sampleCount != 1` with **"multisampled resolve textures are
+unsupported"**, and requires the destination texture's `owner_target` to be a
+different live target. The backend's 4x MSAA targets are rasterized into
+private multisample storage with a single-sample resolve cache (store-and-
+resolve), while the existing transfer path can copy a resolved MSAA source to a
+standalone texture. Therefore enabling live MSAA render-target creation also
+requires extending `metal_incremental_resolve_texture` (or routing `_GfxResolve`
+through the resolved single-sample cache/transfer path) before the live
+`_GfxResolve` can succeed against a `samples=4` target. No code change made.
+
+Correction/refinement from `encode_target_color_copy`: the shared copy helper
+already detects `src_definition->samples > 1`, calls
+`resolve_multisample_target(..., src_entry.resolve)` and copies the resolved
+single-sample cache, and the standalone-texture transfer path already resolves
+an MSAA source before the flipped fullscreen copy. Thus the backend machinery
+exists; the `metal_incremental_resolve_texture` upfront `source.sampleCount != 1`
+guard is now a narrow policy gate, and the same-owner target/texture alias
+check means a live multisample render-target texture should either expose its
+resolve cache as the destination texture without self-copy, or use distinct
+registered target/texture identities matching G's +0x0c/+0x08 headers. This is
+the concrete implementation plan for the next coding window; no edit started.
+
+### Implementation checklist for next coding window (active bd6aa271)
+
+1. Extend `eu4_live_metal_create_render_target_texture` with an admitted
+   `samples` argument (thread it from
+   `eu4_metal_live_create_render_target_texture`) and set `Eu4Target.samples`
+   to 1 or 4 instead of hardcoding 1; retain refusals outside those counts.
+2. Preserve G's render-target header identities: texture FBO at `+0x08`,
+   multisample FBO at `+0x0c`, depth renderbuffer at `+0x10`, MSAA color
+   renderbuffer at `+0x14`, flags `+0x1b=multisample`; ensure
+   `eu4_metal_live_resolve`'s `+0x0c == target_index+1` and texture registry
+   lookups work with that wiring.
+3. Admit MSAA source in `metal_incremental_resolve_texture` by reusing the
+   existing `resolve_multisample_target`/`encode_target_color_copy` path (or
+   expose the resolve cache for same-owner render-target textures) while
+   keeping destination-owner/alias rules explicit.
+4. Acquire authentic O/G `_GfxCreateRenderTargetTexture` `samples >= 2` evidence
+   with caps[10] enabled and compare destination GPU pixels/content, then
+   rebuild both architectures, run controls, and only then set caps[10]=1 in
+   `renderer/engine/gfx_init_metal.cpp`. No step was implemented at this
+   checkpoint.

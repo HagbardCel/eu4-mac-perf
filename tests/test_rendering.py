@@ -268,12 +268,12 @@ class RenderingTests(unittest.TestCase):
                 {"name": "ExtraSampler", "unit": 0}), "sampler bindings"),
             "incorrect sampler name": (lambda d: d["samplers"][0].__setitem__(
                 "name", "OtherSampler"), "not consumed"),
-            "multisample target": (lambda d: (
-                d["target"].update(samples=4, initialization="clear",
+            "unsupported sample count": (lambda d: (
+                d["target"].update(samples=8, initialization="clear",
                                    clear_color=[0.0, 0.0, 0.0, 1.0]),
                 d["target"].pop("initial_color", None),
                 d["target"].pop("initial_layout", None),
-                d["target"].pop("initial_origin", None)), "single-sample"),
+                d["target"].pop("initial_origin", None)), "sample count"),
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):
@@ -2344,10 +2344,14 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
         self.assertEqual((gl_out / "result.bgra").read_bytes(), expected_quad)
         # Metal origin is top_left, so lower_left [0,0,2,2] flips to top rows 2..3.
         self.assertEqual((metal_out / "result.bgra").read_bytes(), blue * 8 + (red * 2 + blue * 2) * 2)
-        # Gate F: Metal refuses multisampled transfer target cleanly with EU4_UNSUPPORTED.
+        # Gate F: Metal resolves a 4x multisample transfer source before blitting.
         doc["targets"][0]["samples"] = 4
         support.write_workload(directory, doc)
-        support.assert_refusal(self, "metal", directory, None, "unsupported", "single-sample")
+        gl_msaa, _, _ = support.replay_run(self, "gl", directory)
+        metal_msaa, _, _ = support.replay_run(self, "metal", directory)
+        self.assertEqual((gl_msaa / "result.bgra").read_bytes(), expected_quad)
+        self.assertEqual((metal_msaa / "result.bgra").read_bytes(),
+                         blue * 8 + (red * 2 + blue * 2) * 2)
 
     def test_r3_full_transfer_init_ordering_and_r4_observation_admission(self):
         support.hosts(self)
@@ -2436,3 +2440,129 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                                        reference_dir=obs_runs["gl"][0], candidate_dir=obs_runs["metal"][0],
                                        first_operation=0, operation_count=6)
         self.assertEqual(cmp_obs["status"], "exact", cmp_obs)
+
+    def test_w10_msaa_partial_clear_standalone_copy_and_l8_rgb8_uploads(self):
+        support.hosts(self)
+        # C1: 4x MSAA scissored partial clear must match GL (clear pipeline sampleCount=4).
+        d1, doc1 = support.ordered_fixture(support.scratch(self))
+        doc1["programs"] = []
+        doc1["targets"] = [support.ordered_target("ms", clear=[0.0, 0.0, 1.0, 1.0], samples=4)]
+        doc1["output"] = "ms"
+        doc1["operations"] = [{
+            "kind": "clear", "target": "ms", "mask": 0x4000,
+            "color": [1.0, 0.0, 0.0, 1.0], "depth": 1.0, "stencil": 0,
+            "state": support.render_state(scissor=[0, 0, 2, 2]),
+        }]
+        support.write_workload(d1, doc1)
+        g1, _, mg1 = support.replay_run(self, "gl", d1, observations=[(0, 0)])
+        m1, _, mm1 = support.replay_run(self, "metal", d1, observations=[(0, 0)])
+        self.assertEqual(
+            compare_observations(mg1, mm1, reference_dir=g1, candidate_dir=m1,
+                                 first_operation=0, operation_count=1)["status"],
+            "exact")
+
+        # C3: 4x MSAA target -> standalone 2D texture transfer preserves vertical orientation
+        # vs GL when sampled by a downstream draw; standalone R32F transfer refuses cleanly.
+        d2, doc2 = support.ordered_fixture(support.scratch(self))
+        for res, data in (
+                ("vs-s", support.SAMPLE_VERTEX), ("fs-s", support.SAMPLE_FRAGMENT),
+                ("q-full", support.quad_geometry()), ("tex-zero", bytes(4 * 4 * 4))):
+            support.add_resource(d2, doc2, res, data)
+        doc2["programs"] = [{"id": "sample", "vertex": {"source": "vs-s"}, "fragment": {"source": "fs-s"}}]
+        doc2["targets"] = [
+            support.ordered_target("ms", clear=[0.0, 0.0, 1.0, 1.0], samples=4),
+            support.ordered_target("out", clear=[0.0, 0.0, 0.0, 1.0]),
+        ]
+        doc2["textures"] = [{
+            "id": "copy-dst", "target": 0x0DE1, "base_level": 0, "max_level": 0,
+            "levels": [{"level": 0, "width": 4, "height": 4, "internal_format": 0x8058,
+                        "compressed": False, "layout": "RGBA8", "row_stride": 16, "data": "tex-zero"}],
+        }]
+        doc2["operations"] = [
+            {"kind": "clear", "target": "ms", "mask": 0x4000,
+             "color": [1.0, 0.0, 0.0, 1.0], "depth": 1.0, "stencil": 0,
+             "state": support.render_state(scissor=[0, 0, 4, 2])},
+            {"kind": "transfer", "source_target": "ms", "destination_texture": "copy-dst",
+             "destination_level": 0, "src_rect": [0, 0, 4, 4], "dst_rect": [0, 0, 4, 4],
+             "mask": 0x4000, "filter": 9728, "framebuffer_srgb": False,
+             "scissor": {"enabled": False, "box": [0, 0, 0, 0]}},
+            support.draw_operation(
+                "out", "sample", attributes=[support.attribute(buffer="q-full")],
+                samplers=[{"name": "MapSampler", "unit": 0}],
+                texture_bindings=[{"unit": 0, "texture": "copy-dst", "sampler": support.nearest_sampler()}]),
+        ]
+        doc2["output"] = "out"
+        p2 = support.translated(self, d2, doc2)
+        g2, _, mg2 = support.replay_run(self, "gl", d2, observations=[(2, 1)])
+        m2, _, mm2 = support.replay_run(self, "metal", d2, program=p2, observations=[(2, 1)])
+        self.assertEqual(
+            compare_observations(mg2, mm2, reference_dir=g2, candidate_dir=m2,
+                                 first_operation=0, operation_count=3)["status"],
+            "exact")
+
+        # C3 negative: partial standalone texture transfer refuses cleanly with EU4_UNSUPPORTED.
+        d3, doc3 = support.ordered_fixture(support.scratch(self))
+        support.add_resource(d3, doc3, "tex-zero", bytes(4 * 4 * 4))
+        doc3["programs"] = []
+        doc3["targets"] = [support.ordered_target("ms", clear=[1.0, 0.0, 0.0, 1.0], samples=4)]
+        doc3["textures"] = [{
+            "id": "copy-dst", "target": 0x0DE1, "base_level": 0, "max_level": 0,
+            "levels": [{"level": 0, "width": 4, "height": 4, "internal_format": 0x8058,
+                        "compressed": False, "layout": "RGBA8", "row_stride": 16, "data": "tex-zero"}],
+        }]
+        doc3["operations"] = [{
+            "kind": "transfer", "source_target": "ms", "destination_texture": "copy-dst",
+            "destination_level": 0, "src_rect": [0, 0, 2, 2], "dst_rect": [0, 0, 2, 2],
+            "mask": 0x4000, "filter": 9728, "framebuffer_srgb": False,
+            "scissor": {"enabled": False, "box": [0, 0, 0, 0]},
+        }]
+        doc3["output"] = "ms"
+        support.write_workload(d3, doc3)
+        support.assert_refusal(self, "metal", d3, None, "unsupported", "full source and destination extents")
+
+        # C2: GL_LUMINANCE8 initial + texture_update expansion and GL_RGB8 opaque alpha vs GL.
+        d4, doc4 = support.ordered_fixture(support.scratch(self))
+        l8_init = bytes([64] * 16)
+        l8_upd = bytes([200] * 16)
+        rgb8_raw = bytes([10, 20, 30, 0] * 16)  # byte 3 = 0 must sample as alpha=255
+        for res, data in (
+                ("vs-s", support.SAMPLE_VERTEX), ("fs-s", support.SAMPLE_FRAGMENT),
+                ("q-full", support.quad_geometry()), ("l8-0", l8_init),
+                ("l8-1", l8_upd), ("rgb8-0", rgb8_raw)):
+            support.add_resource(d4, doc4, res, data)
+        doc4["programs"] = [{"id": "sample", "vertex": {"source": "vs-s"}, "fragment": {"source": "fs-s"}}]
+        doc4["targets"] = [support.ordered_target("out", clear=[0.0, 0.0, 0.0, 0.0])]
+        doc4["textures"] = [
+            {"id": "l8", "target": 0x0DE1, "base_level": 0, "max_level": 0,
+             "levels": [{"level": 0, "width": 4, "height": 4, "internal_format": 0x8040,
+                         "compressed": False, "layout": "L8", "row_stride": 4, "data": "l8-0"}]},
+            {"id": "rgb8", "target": 0x0DE1, "base_level": 0, "max_level": 0,
+             "levels": [{"level": 0, "width": 4, "height": 4, "internal_format": 0x8051,
+                         "compressed": False, "layout": "RGBA8", "row_stride": 16, "data": "rgb8-0"}]},
+        ]
+        doc4["operations"] = [
+            support.draw_operation(
+                "out", "sample", attributes=[support.attribute(buffer="q-full")],
+                samplers=[{"name": "MapSampler", "unit": 0}],
+                texture_bindings=[{"unit": 0, "texture": "l8", "sampler": support.nearest_sampler()}]),
+            {"kind": "texture_update", "texture": "l8", "level": 0, "data": "l8-1"},
+            support.draw_operation(
+                "out", "sample", attributes=[support.attribute(buffer="q-full")],
+                samplers=[{"name": "MapSampler", "unit": 0}],
+                texture_bindings=[{"unit": 0, "texture": "l8", "sampler": support.nearest_sampler()}]),
+            support.draw_operation(
+                "out", "sample", attributes=[support.attribute(buffer="q-full")],
+                samplers=[{"name": "MapSampler", "unit": 0}],
+                texture_bindings=[{"unit": 0, "texture": "rgb8", "sampler": support.nearest_sampler()}]),
+        ]
+        doc4["output"] = "out"
+        p4 = support.translated(self, d4, doc4)
+        g4, _, mg4 = support.replay_run(self, "gl", d4, observations=[(0, 0), (2, 0), (3, 0)])
+        m4, _, mm4 = support.replay_run(self, "metal", d4, program=p4, observations=[(0, 0), (2, 0), (3, 0)])
+        self.assertEqual(
+            compare_observations(mg4, mm4, reference_dir=g4, candidate_dir=m4,
+                                 first_operation=0, operation_count=4)["status"],
+            "exact")
+        self.assertEqual(observed(m4, mm4, 0, target=0), bytes([64, 64, 64, 255]) * 16)
+        self.assertEqual(observed(m4, mm4, 2, target=0), bytes([200, 200, 200, 255]) * 16)
+        self.assertEqual(observed(m4, mm4, 3, target=0), bytes([10, 20, 30, 255]) * 16)

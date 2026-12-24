@@ -781,3 +781,69 @@ candidate-produced contents when claiming live composition. See
   the current M artifact. Reacquire affected M traces after progression, and
   next isolate the M target-backed consumer sampling/UV path vs G/O using a
   traceable seam or bounded capture differential.
+
+## Target-backed consumer boundary-sampling fix (2026-12-24)
+
+- **Question and contract limit:** active question
+  `5de2ff75-eb6e-4823-99de-dc5825521e08` (entry `0x15ea789`, caller
+  `0x15048ba`, invocations `{gl:1, gl-live:1, metal-live:1}`, effects
+  `draw-cpu-state`, `target-backed-consumer-sampling`) asks whether the
+  exclusive-M target-backed `CTextSprite` consumer matches O/G row sampling at
+  exact texel boundaries. The reviewed trace comparator still cannot expose
+  this GPU sampling effect, and the caller-`0x15048ba` trace remains outside
+  the 120 s tail-jump budget; the question is deferred on that contract limit.
+  The exploratory M check below answers the pixel-semantics question without
+  reviewed progression credit.
+- **Mechanism and fix:** the target-backed shader orientation helper mirrored
+  vertex `v` as `vec2(uv.x, 1.0 - uv.y)` before nearest sampling. GL nearest
+  partitions `[0,1]` into half-open texels `[k/H,(k+1)/H)`, so exact boundary
+  coordinates at `v=k/H` select row `k`. Mirroring produces
+  `(1-v)H in (H-k-1,H-k]`: at exact boundaries `floor((1-v)H)` selects one
+  row beyond the exact mirror `ceil((1-v)H)-1`, while interpolation ties can
+  also duplicate/skip rows. Both translators
+  (`renderer/metal/shader_translate.mm` and `tools/shader_translate.py`) now
+  nudge the flipped coordinate by `1.0e-6` (`1.0 - uv.y - 0.000001`) so finite
+  float sampling implements the half-open mirror of GL nearest: for a 63-row
+  target the 1e-6 offset is 6.3e-5 texel, far below the 0.5-texel linear-filter
+  scale and below one texel for practical target sizes, while robustly
+  selecting `ceil((1-v)H)-1` at exact boundaries. `tests/test_shader_translation.py`
+  asserts the generated helper contains the nudge.
+- **Build and controls:** candidate `21679cb` plus the shared translator edit
+  (worktree dirty, `build_current: true`) built both architectures
+  (`libeu4-metal-live.dylib` SHA-256
+  `1a8e4551b00785b9db59b3ea3fd7dc0dfb41027c3f3e4ca9c7834b4b964f8699` arm64 and
+  x86_64; unchanged G library `733addd7…`). Controls: arm64 `eu4-live-host`
+  341 checks/0 failures, x86_64 345 checks/0 failures, `tests.test_shader_translation`
+  pass.
+- **Exploratory M observation:** `dsh-trace-a9ykyxxj` (`metal-live`, worktree
+  dirty, `_GfxPresent` invocation 302, returned true, artifact
+  `1a8e4551…`) wrote `checkpoint-present-later.bgra`. Upright conversion
+  (`frame-0-pre.bgra` O/G are bottom-up BGRA; flip rows; channel-order-invariant
+  BGR comparison, alpha included where noted) against O `dsh-capture-v2sve592`
+  and G `dsh-gl-7b5q8dv0` shows:
+  - every mapped screen row now selects target raw row `62-r` (the exact
+    monotonic mirror; `M[y]` no longer differs from `O[y-1]`), fixing the
+    systematic one-row shift;
+  - Credits/Options top strip `x=696..1031, y=1052..1062` is **exact,
+    0 / 3,696 differing BGRA pixels, MAE 0** (old M `dsh-trace-_fo33vhl`
+    differed at 3,694 pixels, MAE 46.15);
+  - full 168×63 cells `y=1047..1109` improved Credits from 3,663 differing /
+    MAE 9.5587 to 3,011 / 6.3096 and Options from 3,666 / 9.6014 to 3,005 /
+    6.3643; glyph bands `y=1064..1094` are 2.3522/2.4629 vs 2.1925/2.2776
+    for old M (the glyph band contains more of the remaining tie rows);
+  - residual is localized to original GL rasterizer tie selection: O and G
+    (identical, 0 / 10,584 differing BGRA pixels per full cell) select target
+    raw rows that duplicate the preceding row at screen rows `r16`, `r32` and
+    from `r41` onward (`raw = 63-r`), whereas M selects the mathematically
+    exact `raw = 62-r` on all 63 rows. G/O's isolated duplicates and the
+    persistent one-row lag from `r41` are GL float interpolation-tie behavior
+    at exact texel boundaries, not producer content, blend state or M UV
+    orientation; forcing a constant bias cannot reproduce GL's non-monotonic
+    interpolation error pattern, so pixel-exact equality on those boundary
+    rows remains an open GL-rasterizer-parity limit.
+- **Limits/next:** exploratory trace/frame and dirty build are not reviewed
+  O/G progression evidence; the M consumer sampling needs a comparator or
+  traceable seam beyond the current 120 s/call contract, and exact tie-row
+  parity would require GL rasterizer interpolation semantics. Producer target
+  RGB/alpha remains verified exact after the blend-state fix; next work is
+  the broader cumulative menu-region validation / `caps[7..10]` priorities.

@@ -26,6 +26,53 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Window 10 integration and C1–C4 review fixes (2026-12-24)
+
+Integrated autonomous Window 10 (`session-d3e9729f`, settled candidate
+`21679cb..11f7ab04`, 0 operational errors, clean expiry) onto `redevelopment`
+(`9713d381`) together with integration review fixes C1–C4 (all 100% autonomous
+migration role, **ΔH = 0**):
+
+- **Window 10 candidate (`21679cb..11f7ab04`):** target-backed `1e-6` nearest
+  boundary nudge (`eu4_target_uv`/`eu4_orient_uv`) and arity-aware overload
+  reachability pruning in both `tools/shader_translate.py` and
+  `renderer/metal/shader_translate.mm` (admitting all 317/317 authentic draws
+  and 17/17 programs); 4× MSAA render targets/resolve cache, full-extent
+  resolve-to-standalone 2D texture copy (`kCopyShaderSource`), sub-4×4 BC low
+  mip levels, and `GL_RGB8`/`GL_LUMINANCE8` sampled textures in
+  `renderer/metal/{backend.mm,shaders.metal}`; updated tests and dossiers
+  (extended cumulative G exact menu coverage to 7.307%, full 655-op Metal
+  replay execution & vertex-interpolation divergence localization, and
+  `caps[10]` live MSAA checklist).
+- **Review fixes C1–C4:**
+  - **C1:** Added `sample_count` to `Eu4MetalClearPipelineEntry` and
+    `ensure_clear_pipeline()` (`renderer/metal/backend.mm`), preventing a Metal
+    sample-count mismatch crash on scissored/masked clears of 4× MSAA targets.
+  - **C2:** Consolidated uncompressed 2D, cube-face, and `EU4_OP_TEXTURE_UPDATE`
+    uploads through shared `upload_uncompressed_slice()`, fixing out-of-bounds
+    reads on `GL_LUMINANCE8` texture updates / cube faces and enforcing opaque
+    alpha (`255`) on `GL_RGB8` textures.
+  - **C3:** Restricted `MTLTextureUsageRenderTarget` to renderable 2D textures
+    (`!cube`) and verified `base_level == 0` plus `renderable_texture_format()`
+    in `check_transfer_supported()` for standalone texture transfers.
+  - **C4:** Added shared GL/Metal regression controls in `tests/test_rendering.py`
+    (C1–C3) and C++ arity-overload positive/negative controls in
+    `validation/live_host.mm`.
+
+| Role / Responsibility | Added from `9713d381` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| **Total Harness (ΔH)** | **0** | **0** | **0** |
+| Migration — Metal backend & copy shader (`renderer/metal/{backend.mm,shaders.metal}`) | +438 | −37 | +401 |
+| Migration — GLSL→MSL translators (`renderer/metal/shader_translate.mm`, `tools/shader_translate.py`) | +153 | −42 | +111 |
+| Migration — Live host & replay controls (`validation/live_host.mm`, `tests/test_{rendering,shader_translation}.py`) | +197 | −7 | +190 |
+| **Total Migration (ΔM, informational)** | **+788** | **−86** | **+702** |
+
+Harness **62,999 LOC** (`H_t`; **0** net from `9713d381`, **1 below** the
+approved **63,000 LOC** ceiling; cumulative **+8,609** from B0 `54,390`,
+temporary overlap **0**), migration **13,703 LOC** (`M_t`, informational;
+**+702** from `9713d381`), total **76,702 LOC** (`C_t`). Documentation updates
+(`docs/status.md`, `docs/budget.md`, and 5 dossiers) are outside the census.
+
 ### PR #376 final review pass R5–R6 (`af34bcb6`, 2026-12-24)
 
 Zero-net-LOC corrective pass (`2481bd4b` → `af34bcb6`, **+195 / −195 = 0 net
