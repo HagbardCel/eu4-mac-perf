@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests import support
@@ -215,12 +216,23 @@ class RenderingTests(unittest.TestCase):
             len({tuple(dithered[0][offset:offset + 4])
                  for offset in range(0, len(dithered[0]), 4)}), 1)
 
+    def _require_sprite(self):
+        try:
+            with (root() / "workloads/sprite/input/workload.json").open("rb"):
+                return
+        except OSError:
+            self.skipTest("sprite evidence is absent or unreadable")
+
+    def test_sprite_probe_skips_when_sandbox_denies_read(self):
+        with mock.patch("pathlib.Path.open", side_effect=PermissionError("seatbelt")):
+            with self.assertRaises(unittest.SkipTest):
+                self._require_sprite()
+
     def test_corrupted_sampled_texture_is_detected(self):
         support.host(self, "metal")
         from validation import qualify
 
-        if not (root() / "workloads/sprite/input").is_dir():
-            self.skipTest("sprite evidence is absent")
+        self._require_sprite()
         workload, _directory, reference, _seed, _identity = \
             qualify.verified_case_inputs(qualify.CASES["sprite"])
         width, height = workload["target"]["width"], workload["target"]["height"]
@@ -249,8 +261,7 @@ class RenderingTests(unittest.TestCase):
 
     def test_metal_refuses_unsupported_state(self):
         support.host(self, "metal")
-        if not (root() / "workloads/sprite/input").is_dir():
-            self.skipTest("sprite evidence is absent")
+        self._require_sprite()
         cases = {
             "depth testing": (lambda d: d["state"]["depth"].__setitem__("test", True), "depth"),
             "scissor beyond the target": (lambda d: d["state"].__setitem__("scissor", {"enabled": True, "box": [0, 0, 2000, 100]}), "scissor"),

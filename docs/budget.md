@@ -11,12 +11,9 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
 **Harness limits.** The operator approved a permanent harness ceiling of
-**63,000 LOC** for complete authentic OpenGL capture, shared replay, and the
-PR #376 R1–R6 correctness fixes and regression controls (`c245449a` →
-`af34bcb6`: initial +1,750 to 61,530 LOC, +1,000 to 62,530 LOC for empirically
-discovered authentic EU4 formats, surface geometry witness, and `FBO 0`
-default-drawable replay, and +470 to 63,000 LOC for PR #376 review fixes
-R1–R6 and their regression controls; +3,220 from 59,780 and +8,610 from B0).
+**63,060 LOC** (raised +60 from 63,000 LOC on 2026-12-24 for Window 10 tooling
+fixes T1–T3; prior +3,220 from 59,780 to 63,000 LOC covered PR #376 `c245449a`
+→ `af34bcb6`; +8,670 cumulative from B0).
 The allowance history below records earlier increases. Only measured harness
 savings free capacity for other work.
 Preserve historical records. Report any breach and resolve it before further
@@ -25,6 +22,39 @@ growth. Promotion and merge require compliance with the approved ceiling.
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### Window 10 tooling fixes T1–T3 (2026-12-24)
+
+Operator-approved harness tooling fixes (permanent harness ceiling raised
+**63,000 → 63,060 LOC**, estimate ~+60 net harness LOC; actual **+44 net
+harness LOC**, **17 lines below ceiling**, temporary overlap **0**):
+
+- **T1 (`dsh/plugin/session.js`):** Added a 2-round consecutive idle
+  (no-tool, no-change) closeout guard within `IDLE_RESERVE_MS` (13 minutes
+  before deadline, i.e., within 3 minutes of `ROUND_RESERVE_MS`), preventing
+  empty-turn spin loops near window cutoff without affecting active rounds or
+  earlier turns.
+- **T2 (`dsh/plugin/progress.js`):** Compacted `eu4_progress` `active.results`
+  and `settlement.evidence` responses (omitting stale entries and verbose
+  nested `observations`/`keys` while retaining full provenance in persisted
+  `launch-*.json`), preventing oversized `eu4_progress` tool spills under
+  Seatbelt.
+- **T3 (`tests/test_rendering.py`):** Replaced `.is_dir()` with a readability
+  probe (`_require_sprite`) so Seatbelt-denied `workloads/sprite/input` skips
+  cleanly instead of raising 10 `PermissionError`s, while continuing to run
+  unconditionally outside Seatbelt, with a negative `PermissionError` control.
+
+| Role / Responsibility | Added from `c587f61b` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Session idle guard & compact progress (`dsh/plugin/{session,progress}.js`) | +19 | −5 | +14 |
+| Harness — DSH & rendering Seatbelt controls (`dsh/plugin/tests/integration.test.js`, `tests/test_rendering.py`) | +36 | −6 | +30 |
+| **Total Harness (ΔH)** | **+55** | **−11** | **+44** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **63,043 LOC** (`H_t`; **+44** net from `c587f61b`, **17 below** the
+approved **63,060 LOC** ceiling; cumulative **+8,653** from B0 `54,390`,
+temporary overlap **0**), migration **13,703 LOC** (`M_t`, informational),
+total **76,746 LOC** (`C_t`).
 
 ### Window 10 integration and C1–C4 review fixes (2026-12-24)
 

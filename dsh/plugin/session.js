@@ -31,6 +31,8 @@ const INSTRUCTION_FILES = new Set(['agents.md', 'agents.migration.md', 'claude.m
   'agents.local.md', 'claude.local.md'])
 const REQUIRED_PRESET = 'standard'
 const ROUND_RESERVE_MS = 10 * 60 * 1000
+const IDLE_RESERVE_MS = 13 * 60 * 1000
+const MAX_IDLE_ROUNDS = 2
 const instructionFile = name => typeof name === 'string' &&
   INSTRUCTION_FILES.has(name.toLowerCase())
 const GENERATED_DIRECTORIES = new Set(['node_modules', '.build'])
@@ -253,7 +255,7 @@ export function createSession(ctx, config, scientific = []) {
   })
   let contextKey, compacted
   let owner, claimant, admittedTurn, pending, writing, flushBarrier = Promise.resolve(), stopped = false, shutdown, round
-  let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false, operational
+  let lastSettled = head, trackedGoal, wrapup = false, cancelRequested = false, operational, idleRounds = 0
   const anchor = SHA.test(String(config.anchor ?? '')) ? config.anchor : head
   let failure = !SHA.test(String(head)) || !Number.isFinite(remaining)
     ? new Error('the EU4 session requires a bound initial commit and deadline') : undefined
@@ -381,6 +383,7 @@ export function createSession(ctx, config, scientific = []) {
       stage = 'checkpoint-failed'
       if (ctx.get('terminals')?.list(owner).length) throw new Error('cannot checkpoint while native terminals remain active')
       const settled = await checkpoint(config, `round ${turn}`, lastSettled)
+      idleRounds = settled === lastSettled && !round?.tools ? idleRounds + 1 : 0
       updateLaunch({ settled })
       lastSettled = settled
       await shutdown
@@ -535,7 +538,9 @@ export function createSession(ctx, config, scientific = []) {
     if (!owner) claimant = agent
     try {
       const reserveExpired = () => owner && turn > 1 && admittedTurn !== turn
-        && !wrapupStep(agent, turn, messages) && remainingMs() < ROUND_RESERVE_MS
+        && !wrapupStep(agent, turn, messages)
+        && (remainingMs() < ROUND_RESERVE_MS
+            || (idleRounds >= MAX_IDLE_ROUNDS && remainingMs() < IDLE_RESERVE_MS))
       const expireReserve = async () => {
         try { await stop(true, 'expired') } catch (error) { ctx.logger.error(error) }
         return { kind: 'reject' }
@@ -564,7 +569,7 @@ export function createSession(ctx, config, scientific = []) {
       } else if (!owns(agent)) return { kind: 'reject' }
       if (decision.kind === 'enter' && admittedTurn !== turn) {
         round = { stop: new AbortController(), exited: Promise.resolve(true),
-          live: Promise.resolve(true) }; admittedTurn = turn
+          live: Promise.resolve(true), tools: 0 }; admittedTurn = turn
       }
       if (science && !wrapupStep(agent, turn, messages)) {
         const current = science.current()
@@ -620,6 +625,7 @@ export function createSession(ctx, config, scientific = []) {
     if (readIssue === 'outside') {
       return 'read and search paths must stay inside the candidate workspace (use eu4_inspect for evidence)'
     }
+    if (round) round.tools += 1
     return undefined
   }))
 

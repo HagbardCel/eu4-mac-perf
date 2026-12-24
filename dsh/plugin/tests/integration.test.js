@@ -904,9 +904,14 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   assert.equal(science.progress({ ...settle, id: revisit.active.id }, proof).active.id, id)
   assert.equal(science.records().filter(item => item.question === nested.active.id).length, 3)
   assert.equal(science.progress(advance, proof).ok, true)
-  assert.equal(science.progress(settle, proof).settlement.provenance, 'provisional')
+  const settled = science.progress(settle, proof)
+  assert.equal(settled.settlement.provenance, 'provisional')
+  assert.ok(settled.settlement.evidence.every(item => !('observations' in item) && !('keys' in item)))
+  assert.ok(saved.settlement.results.every(item => Array.isArray(item.observations) && Array.isArray(item.keys)))
   assert.equal(scientificProgress(saved, () => {}).progress(resolveQuestion, proof).ok, true)
-  assert.equal(scientificProgress(saved, () => {}).progress(resolveQuestion).active.id, id)
+  const reopened = scientificProgress(saved, () => {}).progress(resolveQuestion)
+  assert.equal(reopened.active.id, id)
+  assert.ok(reopened.active.results.every(item => !('observations' in item) && !('keys' in item)))
 
   // Deferring records the acquisition limit without crediting correspondence or unlocking Metal.
   const deferSaved = {}
@@ -1803,6 +1808,20 @@ test('the reserve applies to new rounds before and after awaits, never active st
     assert.equal((await admit(2)).kind, 'reject')
     assert.deepEqual(h.launch(), terminal)
   }
+  // T1: two consecutive idle rounds near reserve (<13m) close cleanly; a tool call resets the counter.
+  const { h: idle, flow: idleFlow } = await enteredSession(t, { seconds: 720,
+    goal: { id: 'goal-1', revision: 1, phase: 'active' } })
+  idleFlow.end(1)
+  assert.equal((await idleFlow.admit(2)).kind, 'enter')
+  assert.equal(sessionGuard(idle)({ agent: idleFlow.agent, name: 'bash', arguments: {} }), undefined)
+  idleFlow.end(2)
+  assert.equal((await idleFlow.admit(3)).kind, 'enter')
+  idleFlow.end(3)
+  assert.equal((await idleFlow.admit(4)).kind, 'enter')
+  idleFlow.end(4)
+  assert.equal((await idleFlow.admit(5)).kind, 'reject')
+  assert.deepEqual([idle.launch().disposition, idle.disarmed()], ['expired', 1])
+  idle.finishWriters()
 })
 
 test('expiry with failed settlement still attempts native persistence', async t => {

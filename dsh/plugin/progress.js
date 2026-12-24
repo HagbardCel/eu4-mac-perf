@@ -11,6 +11,14 @@ const matches = (scope, item) => item.entry === scope.entry && item.caller === s
   (scope.invocations[item.mode] === undefined || item.invocation === scope.invocations[item.mode])
 const active = state => state.questions.at(-1)
 const observationKey = item => JSON.stringify([item.acquisition, item.observation_sha256, item.invocation])
+const briefResult = r => ({ id: r.id, question: r.question, pair: r.pair, reviewed: r.reviewed,
+  disposition: r.disposition, effects: r.effects,
+  ...(r.control ? { control: r.control } : {}),
+  ...(r.resolved ? { resolved: r.resolved } : {}),
+  ...(r.findings?.length ? { findings: r.findings } : {}) })
+const brief = q => q ? { id: q.id, question: q.question, scope: q.scope, stage: q.stage,
+  effects: q.effects, ...(q.dependencies?.length ? { dependencies: q.dependencies } : {}),
+  results: q.results.filter(r => !r.stale).map(briefResult) } : null
 
 function covered(question, proof, settled) {
   const valid = question.results.filter(record => !record.stale && !record.control && exact(record) && proof(record))
@@ -47,7 +55,7 @@ export function scientificProgress(saved, persist) {
     progress(args, proof = () => false) {
       const next = structuredClone(state)
       let question = active(next)
-      const answer = (ok, detail, extra) => ({ ok, detail, active: active(state) ?? null, ...extra })
+      const answer = (ok, detail, extra) => ({ ok, detail, active: brief(active(state)), ...extra })
       if (!question && next.settlement && covered(next.settlement, proof, true).missing.length) {
         question = next.settlement
         question.stage = 'og'
@@ -123,7 +131,7 @@ export function scientificProgress(saved, persist) {
         publish(next)
         return answer(true, 'Correspondence for observed binaries', {
           settlement: { id: question.id, provenance: reviewed ? 'reviewed' : 'provisional', dossier: args.dossier,
-            buildAssociation: 'unverified', evidence: question.results.filter(item => !item.stale && exact(item) && proof(item)) },
+            buildAssociation: 'unverified', evidence: question.results.filter(item => !item.stale && exact(item) && proof(item)).map(briefResult) },
         })
       }
       publish(next)
