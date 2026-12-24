@@ -455,3 +455,295 @@ MAE `14.29`, dominated outside UI by map animation/camera phase):
   diagnostic code in `renderer/metal/backend.mm` was excluded from
   `redevelopment` and cleaned from the candidate; root-cause analysis of
   `.build/r17-menu/diag-draws.txt` remains open.
+
+
+### Cumulative G acceptance diagnostic stopped at original splash (2026-12-23)
+
+The short operator-authorized diagnostic used integration revision
+`1248a7893bbafdb3086cdaecd48f573bda50848c` and clean persistent candidate
+`67cd04997f077db3dd11c0238e955d648ace68d6`. The bound G build had SHA-256
+`733addd790bc2b2ec46e9fda31ea04237522c9b8d32d99565bc61ab67693d5a7`.
+The original GL observer had SHA-256
+`1ec1409b5fc81f7afa6426815c88b59a4d0fc065b2bcfca0ad0208952116bc54`.
+
+The first original run (`frames: 1`, after the SDL presentation) retained
+`dsh-capture-eb1syoi0/acquisition`. The observer recorded a 1728×1117 BGRA
+pre-swap image at four samples and an unavailable replay projection. Its
+frame digest `69d41a8870679dcb3158bd3f3fad2f4afff11106e45990ab9a3ffc0f5dcc7670`
+matches the retained historical engine splash `dsh-capture-jl8vap8q`.
+The launch receipt recorded verified background placement and no observed
+foreground activation. After the observation, the owner requested SIGTERM.
+The process did not exit within the existing five-second grace and the owner
+used SIGKILL. Reaping and byte-for-byte settings restoration were confirmed.
+The verifier rejected the acquisition for its exit outcome, so the matching
+artifact digests receive no O/O reproducibility credit.
+
+The diagnostic stopped at that operational failure. The second O run,
+individual-site G, cumulative G and the dispatch traces remain outstanding.
+The earlier splash run also required owner SIGKILL at this boundary. A
+subsequent separately authorized diagnostic can target a reproducible later
+presentation with a verified shutdown, or investigate the early shutdown
+under the existing safeguards.
+
+
+### Later-presentation cumulative G diagnostic (2026-12-23)
+
+The second short operator-authorized window used the same integration revision
+`1248a7893bbafdb3086cdaecd48f573bda50848c`, clean candidate `67cd049`,
+original observer and G artifact as the preceding splash diagnostic. Each
+frame request selected `frames: 1, skip_presentations: 300`. The observer
+reported anchor 301 and retained a 1728×1117, four-sample, lower-left BGRA8
+pre-swap image in each run. All four capture processes exited at zero after
+the owner's termination request. The two traces also settled cleanly.
+Background containment and settings restoration passed. EU4 sometimes
+normalized the unrelated `graceful_exit` entry. The final settings digest
+matched the final restoration receipt.
+
+| Mode | Retained acquisition | Frame SHA-256 prefix | Replay projection |
+| --- | --- | --- | --- |
+| O, first run | `dsh-capture-v9_wt5is/acquisition` | `3497b64e1c90` | Unavailable |
+| O, repeat | `dsh-capture-v5ks3mef/acquisition` | `f62ac953e025` | Prefix |
+| G, `present` only | `dsh-gl-bk9q50cm/gl-live` | `cb958e533934` | Prefix |
+| G, `all` | `dsh-gl-067rwvip/gl-live` | `68436d2952b6` | Prefix |
+
+The observer reported `depth_attachment_present` in all four cases. The
+reviewed comparator still admitted the framebuffer bytes. The first G
+acquisition retained only the `present` patch in its installation record.
+The cumulative acquisition retained all 25 entries. Separate authenticated
+`site: "all"` traces observed invocation 1 of both replacements and their
+returns with an independently decoded jump to each replacement.
+
+| Entry | Trace | Observation SHA-256 |
+| --- | --- | --- |
+| `_GfxPresent` | `dsh-trace-rk5vqfie` | `1ab3bf081e5885496646f29e3d9e2ea8a66fbf4731b5f357d41f163defd9ebd4` |
+| `_GfxDraw` | `dsh-trace-odf_n7e6` | `b856c50fcfd51f4f585fd9b46955ca92556d8a53d1c3918d305b31a3e0b7c685` |
+
+The reviewed comparison found 1,878,183 differing pixels out of 1,930,176 in
+O/O. The first O frame still showed loading logos and a tip. The repeat O and
+both G frames had progressed beyond that overlay. The first O frame differed
+from `present`-only G at 1,863,761 pixels and from cumulative G at 1,867,429.
+Against the repeat O, the counts were 1,710,536 and 1,608,735 respectively.
+The previously documented bottom-bar label regions also differed in O/O, so
+they do not supply a deterministic region at this boundary. These comparisons
+demonstrate the reviewed capture and comparison path and expose variation in
+startup timing. They provide no reconstruction discrepancy or equivalence
+verdict. The next comparison needs two authentic O observations at a common
+rendering state with a reproducible frame or explicitly scoped region, followed
+by G at that same state.
+
+
+### Reproducible main-menu button regions under cumulative G (2026-12-23)
+
+A third bounded diagnostic used the same committed integration, clean candidate
+and admitted G and observer binaries. It selected `frames: 1,
+skip_presentations: 900` and declared the four existing 168×31 menu-button
+label bands before running. Both independent O acquisitions matched the
+historical main-menu reference in all four bands. Their new O/O comparison
+established exact RGBA8 repeatability in those bands. All three acquisitions
+reached anchor 901, recorded 1728×1117 pre-swap BGRA8 at four samples and
+settled with the process reaped at exit zero and original settings restored
+byte for byte. `depth_attachment_present` prevented replay projection.
+
+| Configuration | Retained acquisition | Frame SHA-256 |
+| --- | --- | --- |
+| O | `dsh-capture-i8r7ynne/acquisition` | `b1669b2b9b222a9ac0f7da012fffc93ecb2f0333bd5c353e28ebb985b54c34c8` |
+| O repeat | `dsh-capture-chob_imu/acquisition` | `c1b9d4fa21a50ff22345e78e752889fa597894540596f48acdff07c58867d5b3` |
+| G, `all` | `dsh-gl-nligsrcy/gl-live` | `3038057e84846d2d38bfc55a4137bbe8dc7c3673e0086c83c16cf471f92b33dc` |
+
+The reviewed worker (`tools/compare.py --reviewed-frames
+1248a7893bbafdb3086cdaecd48f573bda50848c`) admitted all three retained
+`frame-0-pre.bgra` files through `tools.capture.verified_frame` and produced
+the full-frame comparison counts below. Because `tools/compare.py` intentionally
+compares complete authenticated framebuffers without region cropping, the
+region counts below were derived offline directly from the same verified bytes:
+verify each `frame-0-pre.bgra` has exact length `7,720,704` bytes
+(`1728 × 1117 × 4`) and matches its admitted SHA-256 above; decode it using the
+same conversion as `tools.compare.canonical_pixels(..., width=1728, height=1117,
+layout="BGRA8", origin="lower_left")` (reshape row-major `uint8` as
+`(1117, 1728, 4)`, permute channels `[2, 1, 0, 3]` from `BGRA8` to `RGBA8`, and
+reverse rows `[::-1]` from OpenGL `lower_left` origin to `top_left` coordinates
+with `y = 0` at the top); extract each region with inclusive top-left bounds
+`pixels[y0:y1+1, x0:x1+1, :]`; and count pixels where any of the four `RGBA8`
+channels differs (`(a != b).any(axis=2)`, zero tolerance including alpha) across
+all three pairs (`O` vs `O repeat`, `O` vs `G`, and `O repeat` vs `G`).
+
+Cumulative G matched both O images in every declared region, **0 mismatches
+across 20,832 pixels including alpha** (`1.08%` of the `1,930,176`-pixel
+framebuffer). Coordinates below are top-left with inclusive endpoints.
+
+| Region | x | y | O/O mismatches | O/G mismatches against either O |
+| --- | --- | --- | ---: | ---: |
+| Tutorial | 528–695 | 1064–1094 | 0 / 5,208 | 0 / 5,208 |
+| Credits | 696–863 | 1064–1094 | 0 / 5,208 | 0 / 5,208 |
+| Options | 864–1031 | 1064–1094 | 0 / 5,208 | 0 / 5,208 |
+| Exit | 1032–1199 | 1064–1094 | 0 / 5,208 | 0 / 5,208 |
+
+Using the same offline extraction and exact four-channel comparison, a
+supplementary check of the previously documented Credits/Options top strip
+(`x` 696–1031, `y` 1052–1062) matched for all three pairs at 0 / 3,696 pixels
+(`24,528 / 1,930,176` pixels, `1.27%`, combined with the four declared bands).
+The G frame retained all 25 installed slots. Its admitted library digest and
+installation list match the earlier authenticated `_GfxPresent` and `_GfxDraw`
+traces. Those traces demonstrate invocation of the two entries in separate
+executions.
+
+Full-frame O/O differed at 1,067,623 / 1,930,176 pixels. The two full-frame
+O/G counts were 1,353,696 and 1,319,516. The exact conclusion applies only to
+the scoped main-menu regions above. Broader reproducible menu regions,
+full-frame rendering, other engine effects and independent qualification require
+their own evidence.
+
+Tooling acceptance boundary at `1248a789`:
+
+- **Authentic EU4 capture, trace and reviewed comparison acceptance:**
+  established by these three diagnostic windows on the pinned EU4 binary —
+  operational rejection on owner-SIGKILL splash exit (`dsh-capture-eb1syoi0`),
+  clean exit-0 anchor-301 single-site (`present`) and cumulative (`all`,
+  25-slot) captures, separate authenticated cumulative `_GfxPresent`
+  (`dsh-trace-rk5vqfie`) and `_GfxDraw` (`dsh-trace-odf_n7e6`) dispatch traces,
+  reviewed full-frame admission despite `depth_attachment_present`, and
+  anchor-901 O/O repeatability and exact O/G RGBA8 agreement in the scoped
+  menu regions above.
+- **Native fixture-based refusal and admission controls:** verified offline (not
+  inside EU4) by native fixture controls on `eu4-trace-host` +
+  `libeu4-trace-fixture.dylib` — paired with `libeu4-gl-capture.dylib` for
+  capture refusal in `tests/test_capture.py`
+  (`CaptureRoleRoutingTests.test_native_g_refusal_before_frame_with_real_process_settlement`)
+  and with the LLDB observer for trace refusal in `tests/test_trace.py`
+  (`NativeObserverTests.test_native_g_refusal_reaches_natural_exit`) — plus
+  retained-artifact and routing unit controls in `tests/test_trace.py`
+  (`ProducerVerifierTests.test_retained_g_refusal_requires_mode_dispatch_exit_and_restoration`),
+  `tests/test_capture.py`
+  (`CaptureRoleRoutingTests.test_reviewed_frames_admit_unsupported_projection_and_detect_difference`)
+  and `dsh/plugin/tests/integration.test.js` (`retained framebuffer comparisons
+  use the bound integration worker`).
+- **Authentic EU4 reconstruction refusal behavior:** not yet observed inside
+  EU4 because the tested anchor-301 and anchor-901 runs did not encounter a
+  `eu4_gl_live_refuse_domain` boundary; record and verify authentic EU4 refusal
+  settlement separately if and when a live EU4 run triggers one.
+
+
+### Complete authentic 2-frame OpenGL capture and replay (`af34bcb6`, 2026-12-24)
+
+PR #376 (`c245449a` → R1–R4 `2481bd4b` → R5–R6 `af34bcb6`) extended the shared
+OpenGL/Metal canonical workload infrastructure (`renderer/workload.{h,mm}`,
+`renderer/draw_semantics.h`, `renderer/adapter.h`, `tools/workload_view.py`,
+`renderer/gl/backend.c`, `renderer/metal/backend.mm`, `renderer/adapter_gl.mm`,
+`tools/capture/*`, `tools/capture.py`) to capture, verify and replay complete
+authentic EU4 main-menu frames without launching EU4 again.
+
+#### Empirical authentic main-menu rendering profile
+
+Observed across two consecutive anchor-901 frames (`frames: 2,
+skip_presentations: 900`, 655 canonical operations = 18 clears, 633 draws, 2
+`glCopyTexSubImage2D` resolves, 2 `EU4_OP_FRAME` boundaries):
+
+- **7 targets** (no shared depth renderbuffers): 4× MSAA `RGBA8` + `D32` + `S8`
+  default drawable (`1728×1117`, `drawable: true`), `RGB8` + `D32` (`1728×1117`),
+  `R32F` + `D32` (`2048×2048`), `RGBA8` + `D32` (`1728×1117`), `RGBA8`
+  (`1728×1117`), and two `RGBA8` bloom targets (`864×558`). All 18 clears carry
+  full-target scissor boxes with masks `0x4000`, `0x4100` and `0x4500`; no
+  target invents synthetic initial contents.
+- **67 textures, 17 programs, 1,614 resources:** `DXT1/3/5`, `RGBA8`, `RGB8`,
+  `LUMINANCE8` (`EU4_LAYOUT_L8`, 1-byte `GL_LUMINANCE` readback/upload to avoid
+  GL 2.1 `R+G+B` channel summation), multi-level mipmap chains, an 11-level
+  `DXT1` cube map, and one standalone `1728×1117 RGBA8` texture resolved from
+  the 4× MSAA drawable each frame via `EU4_OP_TRANSFER` (`glCopyTexSubImage2D`)
+  and sampled by bloom and post-process composite passes.
+- **Independent drawable geometry witness:** `kCGLCPSurfaceBackingSize` reports
+  `0×0` on EU4's default drawable; `tools/capture/gl_interpose.mm` records an
+  independent Cocoa content-view backing witness (`surface`) cross-checked by
+  `tools/capture.py` against `launch-receipt.json` `window_probes`, while still
+  refusing the `GL_VIEWPORT`-based `view_region` fallback for replay admission.
+- **Apple Silicon `FBO 0` vs offscreen-FBO fidelity finding:** replaying the
+  4× MSAA drawable target into an offscreen 4× MSAA FBO diverged on
+  `741,239 / 1,930,176` pixels (`38.40%`), including a 1-row `GL_NEAREST`
+  tie-breaking flip on Credits/Options (`v * 63 = k.0`) and 3D `dFdy`/sample
+  shifts across water, rivers and terrain, because macOS Metal-backed OpenGL
+  renders `FBO 0` top-down whereas offscreen FBOs render bottom-up. Opening an
+  invisible, non-activating `NSOpenGLView` default framebuffer (`FBO 0`,
+  `GL_BACK`, with `kCGLCESurfaceBackingSize`) in `renderer/adapter_gl.mm`
+  strictly when a workload declares `drawable: true` (keeping pure headless CGL
+  for all offscreen workloads) eliminated every mismatch on both `x86_64` and
+  `arm64`.
+- **Review hardening R1–R6 (`2481bd4b` → `af34bcb6`):**
+  - *R1:* Cross-submission color/depth/stencil native attachment identity
+    continuity across draws, clears, transfer sources/destinations, and
+    presentations, renderbuffer storage/delete lifecycle interposition, and
+    Python verifier parity (`drawable`, `color_bits`, depth/stencil RB identity
+    and sharing refusal).
+  - *R2:* Provenance-driven texture reuse refusing unrepresented opaque
+    mutations (nonzero mip levels, cube-map faces, PBO/null uploads, compressed
+    subimages, mipmap generation) and refusing CPU subimage updates after GPU
+    transfers so GPU-produced pixels cannot be smuggled into the workload as
+    `texture_update`.
+  - *R3:* Unconditional `ensure_target_initialized()` on both source and
+    destination before blits via shared `encode_target_color_copy()` in both
+    `execute_transfer()` and `metal_incremental_resolve_texture()`.
+  - *R4:* Shared ordered observation definedness admission integrated into
+    `eu4_workload_check_observations()` / `eu4_observation_schedule_check()`
+    (with `Eu4Observation` / `Eu4ObservationSchedule` consolidated directly
+    into `renderer/workload.h`, eliminating schedule copying/allocation) so
+    both OpenGL and Metal reject observations of undefined color attachments
+    before initialization or across frame boundaries before re-initialization.
+  - *R5:* Routes `glCopyTexImage2D()` through `CAP_UNSUPPORTED`
+    (`copy_tex_image_unrepresented`) while forwarding unchanged so a first-use
+    GPU copy into an unobserved texture can never be retained as initial CPU
+    texture data; refuses `GL_GENERATE_MIPMAP` on `glCopyTexSubImage2D`
+    destinations (`copy_destination_generate_mipmap_unsupported`); rejects
+    unrepresented submission kinds in `tools/capture.py`.
+  - *R6:* Enforces internal attachment-witness invariants in `tools/capture.py`
+    (valid type, positive precision, format, and renderbuffer identity for
+    present offscreen depth/stencil attachments; consistent zero-valued
+    properties for absent attachments; required precision fields on newly
+    admitted configurations while preserving historical no-depth baseline
+    admission).
+
+#### Acceptance Gates A–I on clean final build `af34bcb6`
+
+All live captures used isolated `tools/live_session.py` / `tools/capture.py`
+execution on `EU4 Test` (`1920×1200`, HiDPI off, `1728×1117` windowed, 27 px
+margin, focus guard enabled), settled at process exit with display settings
+restored, and verified `ok: true, status: "complete", current.ok: true,
+worktree_dirty: false, build_current: true`. Replay used `tools.replay`
+(`eu4-gl-host`, trusted `gl_observer.mm` active) and exact
+`tools.compare.compare_observations`. Previously retained `2481bd4b` O and G
+workloads (`dsh-capture-sakoqgqn`, `dsh-gl-c87doqm2`) also passed the hardened
+R6 verifier (`ok: true`) and replayed at **0 / 1,930,176** mismatches on both
+architectures alongside the fresh `af34bcb6` captures below.
+
+| Gate | Retained acquisition | Observation / Workload SHA-256 | Observations compared (SHA-256) | `x86_64` GL | `arm64` GL |
+| --- | --- | --- | --- | ---: | ---: |
+| **A (Baseline)** | `dsh-capture-rp_erqh0/acquisition` (3 ops, offscreen) | `a2310b37...` / `f9a6713accbe8f72601bb8e80e63f7a3db65ea05d20d22e47c24990891e95e21` | op 2 target 1 (`864×558`, `58c1070d7bc868457701af34dcd96c14564da35f86884c42daf5857fa6563616`) | **0 / 482,112** | **0 / 482,112** |
+| **B, C, E (Auth O, 2 frames)** | `dsh-capture-wmqm7sic/acquisition` (655 ops) | `227dbcef...` / `8e4832a6b131aefc89ba56abb200c7311eb16fd0f9ccc1b15f3baad28309cba0` | op 325 (`31c24911fa0c8b56a6537cfd420fa24960e33e42f8e3e65d2b300e627f87e75c`), op 653 (`64003b8824716415b3d7a7aef5a745b7e0ff8c23cdc3d5272e309d08671d26a5`) | **0 / 1,930,176** (F0), **0 / 1,930,176** (F1) | **0 / 1,930,176** (F0), **0 / 1,930,176** (F1) |
+| **D, E (Cumul. G `all`, 2 frames)** | `dsh-gl-b_oyit9c/gl-live` (655 ops, 25/25 slots, lib `733addd7...`) | `54fcabc2...` / `3a288453b450247eaa4f89d0c1a5b77fc5cbb5abd76230deb9462ccd677b4182` | op 325 (`c2bf37c98b52562827360c3b1aa021028062dcbaa0ed1eedde93f7ebb01b929a`), op 653 (`7ea05803db70490ad0750a9ff42bf064d4f705d918d435dab983be448da028b8`) | **0 / 1,930,176** (F0), **0 / 1,930,176** (F1) | **0 / 1,930,176** (F0), **0 / 1,930,176** (F1) |
+
+- **Gate E (Determinism):** two independent `eu4-gl-host` replays of each
+  immutable workload (baseline, prior `2481bd4b` O/G, and fresh `af34bcb6` O/G)
+  on both `x86_64` and `arm64` produced bit-identical observation SHA-256
+  digests (`run 1 == run 2`) on all frames.
+- **Gate F (Metal):** existing exact Metal replay cases, shared R3/R4 GL/Metal
+  fixtures, `eu4-live-host` (`341/341` `arm64`, `345/345` `x86_64`), and
+  `tests/test_qualification.py` (`14/14` unskipped) pass on `af34bcb6`; both
+  new 655-op O and cumulative G shared workloads load and validate cleanly on
+  `eu4-metal-host` (`arm64` and `x86_64`) and return precise `EU4_UNSUPPORTED`
+  (`exit_code: 3`, `"no Metal program matches this shader identity pair"`).
+- **Gate G (Causal integrity):** on scratch copies of authentic O
+  (`dsh-capture-wmqm7sic/acquisition`), omitting frame-0 resolve transfer op
+  `285` diverges on **1,555,383 / 1,930,176** frame-0 pixels (`80.58%`), and
+  omitting the final frame-0 draw diverges on **630 / 1,930,176** frame-0
+  pixels; synthetic GPU-transfer, producer-draw, depth-draw, and buffer-update
+  omission controls also diverge as expected.
+- **Gates H & I:** all R1–R6 corrective regression controls pass (`99/99`
+  Python tests on `arm64`, `55/55` rendering/workload tests on `x86_64`,
+  `31/31` DSH integration tests); source census is `H_t = 62,999 / 63,000 LOC`
+  (`0` net LOC in the R5–R6 pass, temporary overlap `0`), `M_t = 13,001 LOC`
+  (informational), `C_t = 76,000 LOC`.
+- **Scientific scope & qualification status:** Gate C compares replayed O
+  against that same O execution's captured framebuffers; Gate D compares
+  replayed cumulative G against that same G execution's captured framebuffers.
+  This establishes faithful offline capture and bit-exact OpenGL replay of both
+  executions across two consecutive frames, not full-frame O/G engine
+  equivalence between independent launches. These retained captures remain
+  development evidence until independently qualified on a reviewed validator
+  revision.

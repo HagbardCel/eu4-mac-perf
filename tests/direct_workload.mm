@@ -333,7 +333,7 @@ static int run_capture_control(NSString *input, NSString *output, int depth,
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 2, 2, 0, GL_RGBA,
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, 2, 2, 0, GL_RGBA,
                      GL_UNSIGNED_BYTE, texture.bytes);
         glActiveTexture(GL_TEXTURE3);
     }
@@ -548,6 +548,250 @@ static int run_drawable_capture_control(bool startup_msaa = false) {
     glDeleteProgram(program);
     [drawable clearDrawable];
     [window orderOut:nil];
+    return 0;
+}
+
+static int run_transfer_chain_control(void) {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000, -10000, 4, 4)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    const NSOpenGLPixelFormatAttribute attrs[] = {
+        NSOpenGLPFADoubleBuffer, NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8,
+        NSOpenGLPFADepthSize, 32, NSOpenGLPFAStencilSize, 8,
+        NSOpenGLPFAMultisample, NSOpenGLPFASampleBuffers, 1, NSOpenGLPFASamples, 4, 0,
+    };
+    NSOpenGLPixelFormat *fmt = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
+    NSOpenGLContext *ctx = [[NSOpenGLContext alloc] initWithFormat:fmt shareContext:nil];
+    if (!ctx) return 4;
+    [window orderBack:nil];
+    [ctx setView:window.contentView];
+    [ctx makeCurrentContext];
+    [ctx update];
+    GLint extent[] = {4, 4};
+    if (CGLSetParameter(ctx.CGLContextObj, kCGLCPSurfaceBackingSize, extent) ||
+        CGLEnable(ctx.CGLContextObj, kCGLCESurfaceBackingSize)) return 4;
+
+    uint8_t blue_pixels[4 * 4 * 4];
+    for (size_t i = 0; i < 16; i++) {
+        blue_pixels[i * 4 + 0] = 0; blue_pixels[i * 4 + 1] = 0;
+        blue_pixels[i * 4 + 2] = 255; blue_pixels[i * 4 + 3] = 255;
+    }
+    GLuint resolved_tex = 0, blit_tex = 0, blit_fbo = 0, vbo = 0;
+    glGenTextures(1, &resolved_tex);
+    glBindTexture(GL_TEXTURE_2D, resolved_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, blue_pixels);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glGenTextures(1, &blit_tex);
+    glBindTexture(GL_TEXTURE_2D, blit_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, blue_pixels);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glGenFramebuffers(1, &blit_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, blit_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, blit_tex, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    const GLuint color_prog = compile_control_program(
+        "#version 120\nattribute vec3 Position; void main(){gl_Position=vec4(Position,1);}",
+        "#version 120\nuniform vec4 Tint; void main(){gl_FragColor=Tint;}");
+    const GLuint sample_prog = compile_control_program(
+        "#version 120\nattribute vec3 Position; varying vec2 v_uv;\n"
+        "void main(){v_uv=Position.xy*0.5+0.5; gl_Position=vec4(Position,1);}",
+        "#version 120\nuniform sampler2D Input; varying vec2 v_uv;\n"
+        "void main(){gl_FragColor=texture2D(Input, v_uv);}");
+    /* 0..5: fullscreen quad at z=0.6; 6..11: bottom-left quadrant at z=-0.6 */
+    const GLfloat verts[] = {
+        -1,-1, 0.6f,  1,-1, 0.6f, -1, 1, 0.6f, -1, 1, 0.6f,  1,-1, 0.6f,  1, 1, 0.6f,
+        -1,-1,-0.6f,  0,-1,-0.6f, -1, 0,-0.6f, -1, 0,-0.6f,  0,-1,-0.6f,  0, 0,-0.6f,
+    };
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
+    glViewport(0, 0, 4, 4);
+    [ctx flushBuffer];
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, 0, 4, 4);
+    glDepthMask(GL_TRUE);
+    glClearColor(1, 0, 0, 1);
+    glClearDepth(1.0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glUseProgram(color_prog);
+    GLint cpos = glGetAttribLocation(color_prog, "Position");
+    glEnableVertexAttribArray((GLuint)cpos);
+    glVertexAttribPointer((GLuint)cpos, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glUniform4f(glGetUniformLocation(color_prog, "Tint"), 0, 1, 0, 1);
+    glDrawArrays(GL_TRIANGLES, 6, 6); /* near green quad on bottom-left */
+    glUniform4f(glGetUniformLocation(color_prog, "Tint"), 1, 1, 0, 1);
+    glDrawArrays(GL_TRIANGLES, 0, 6); /* farther yellow quad occluded on bottom-left */
+
+    /* Partial resolve copy of bottom-left [0,0,2,2] into blue resolved_tex */
+    glBindTexture(GL_TEXTURE_2D, resolved_tex);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 2, 2);
+    /* Full blit resolve from MSAA drawable into offscreen blit_fbo */
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, blit_fbo);
+    glReadBuffer(GL_BACK);
+    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    glBlitFramebufferEXT(0, 0, 4, 4, 0, 0, 4, 4, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDrawBuffer(GL_BACK);
+    glReadBuffer(GL_BACK);
+    glDisable(GL_DEPTH_TEST);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glUseProgram(sample_prog);
+    GLint spos = glGetAttribLocation(sample_prog, "Position");
+    glEnableVertexAttribArray((GLuint)spos);
+    glVertexAttribPointer((GLuint)spos, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, resolved_tex);
+    glUniform1i(glGetUniformLocation(sample_prog, "Input"), 0);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    [ctx flushBuffer];
+
+    glDeleteBuffers(1, &vbo);
+    glDeleteFramebuffers(1, &blit_fbo);
+    glDeleteTextures(1, &blit_tex);
+    glDeleteTextures(1, &resolved_tex);
+    glDeleteProgram(color_prog);
+    glDeleteProgram(sample_prog);
+    [ctx clearDrawable];
+    [window orderOut:nil];
+    return 0;
+}
+
+static int run_provenance_control(NSString *mode) {
+    void *context = NULL, *pixel_format = NULL;
+    char reason[512] = {0};
+    if (eu4_gl_context_open(&context, &pixel_format, reason, sizeof(reason)) != EU4_OK) return 4;
+    CGLSetCurrentContext((CGLContextObj)context);
+    uint32_t red[16], green[16], blue[16], yellow[16];
+    for (int i = 0; i < 16; i++) {
+        red[i] = 0xFF0000FFu; green[i] = 0xFF00FF00u;
+        blue[i] = 0xFFFF0000u; yellow[i] = 0xFF00FFFFu;
+    }
+    auto make_tex = [&](const void *px, int levels) {
+        GLuint t = 0; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t);
+        for (int l = 0; l < levels; l++)
+            glTexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, 4 >> l, 4 >> l, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, levels - 1);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, levels > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        return t;
+    };
+    auto make_rb = []() {
+        GLuint rb = 0; glGenRenderbuffers(1, &rb); glBindRenderbuffer(GL_RENDERBUFFER, rb);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 4, 4);
+        return rb;
+    };
+    auto make_fbo = [](GLuint color_tex, GLuint depth_rb) {
+        GLuint fbo = 0; glGenFramebuffers(1, &fbo); glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color_tex, 0);
+        if (depth_rb) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth_rb);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0); glReadBuffer(GL_COLOR_ATTACHMENT0);
+        return fbo;
+    };
+    const bool is_cube = [mode isEqualToString:@"cube-mutate"];
+    const bool is_depth = [mode isEqualToString:@"unchanged-depth"] || [mode isEqualToString:@"replace-depth"] ||
+                          [mode isEqualToString:@"mutate-depth-rb"] || [mode isEqualToString:@"share-depth"];
+    const char *frag = is_depth ? "#version 120\nuniform vec4 Tint; void main(){gl_FragColor=Tint;}"
+                     : is_cube  ? "#version 120\nuniform samplerCube Input; void main(){gl_FragColor=textureCube(Input,vec3(1,0,0));}"
+                                : "#version 120\nuniform sampler2D Input; void main(){gl_FragColor=texture2D(Input,vec2(0.5));}";
+    const GLuint prog = compile_control_program(
+        "#version 120\nattribute vec3 Position; void main(){gl_Position=vec4(Position,1);}", frag);
+    const GLfloat verts[] = {
+        -1,-1,-0.5f, 1,-1,-0.5f, -1,1,-0.5f, -1,1,-0.5f, 1,-1,-0.5f, 1,1,-0.5f,
+        -1,-1, 0.5f, 1,-1, 0.5f, -1,1, 0.5f, -1,1, 0.5f, 1,-1, 0.5f, 1,1, 0.5f,
+    };
+    GLuint vbo = 0; glGenBuffers(1, &vbo); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
+    glViewport(0, 0, 4, 4);
+    glUseProgram(prog);
+    GLint pos = glGetAttribLocation(prog, "Position");
+    glEnableVertexAttribArray((GLuint)pos);
+    glVertexAttribPointer((GLuint)pos, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+    GLuint c1 = make_tex(nullptr, 1), c2 = make_tex(nullptr, 1), d1 = make_rb(), d2 = make_rb();
+    GLuint fbo1 = make_fbo(c1, is_depth ? d1 : 0), fbo2 = make_fbo(c2, d2);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo1);
+    if (is_depth) {
+        glClearColor(0, 0, 0, 1); glClearDepth(1.0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        if ([mode isEqualToString:@"share-depth"]) {
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo2);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, d1);
+            glUniform4f(glGetUniformLocation(prog, "Tint"), 0, 1, 0, 1);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+        } else {
+            glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS);
+            glUniform4f(glGetUniformLocation(prog, "Tint"), 0, 1, 0, 1);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+            if ([mode isEqualToString:@"replace-depth"])
+                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, d2);
+            else if ([mode isEqualToString:@"mutate-depth-rb"]) {
+                glBindRenderbuffer(GL_RENDERBUFFER, d1);
+                glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 4, 4);
+            }
+            glUniform4f(glGetUniformLocation(prog, "Tint"), 1, 0, 0, 1);
+            glDrawArrays(GL_TRIANGLES, 6, 6);
+        }
+    } else if (is_cube) {
+        GLuint cube = 0; glGenTextures(1, &cube); glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, cube);
+        for (GLenum f = GL_TEXTURE_CUBE_MAP_POSITIVE_X; f <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z; f++)
+            glTexImage2D(f, 0, GL_RGBA8, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, red);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+        glUniform1i(glGetUniformLocation(prog, "Input"), 0);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X, 0, 0, 0, 2, 2, GL_RGBA, GL_UNSIGNED_BYTE, yellow);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glDeleteTextures(1, &cube);
+    } else {
+        const bool is_gpu = [mode hasPrefix:@"gpu-"] || [mode hasPrefix:@"copy-"];
+        const bool is_mip = [mode hasPrefix:@"mip-"];
+        GLuint tex = make_tex(is_gpu ? (const void *)blue : (const void *)red, is_mip ? 3 : 1);
+        glClearColor(is_gpu ? 1 : 0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex);
+        glUniform1i(glGetUniformLocation(prog, "Input"), 0);
+        if ([mode isEqualToString:@"copy-tex-image"]) {
+            glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, 4, 4, 0);
+        } else if (is_gpu) {
+            if ([mode isEqualToString:@"copy-gen-mipmap"])
+                glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
+            glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 4, 4);
+            if ([mode isEqualToString:@"gpu-then-cpu"])
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2, 2, GL_RGBA, GL_UNSIGNED_BYTE, green);
+        } else {
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+            if ([mode isEqualToString:@"mip-mutate"])
+                glTexSubImage2D(GL_TEXTURE_2D, 1, 0, 0, 2, 2, GL_RGBA, GL_UNSIGNED_BYTE, yellow);
+            else if ([mode isEqualToString:@"pbo-opaque"]) {
+                GLuint pbo = 0; glGenBuffers(1, &pbo); glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+                glBufferData(GL_PIXEL_UNPACK_BUFFER, sizeof(green), green, GL_STATIC_DRAW);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0); glDeleteBuffers(1, &pbo);
+            }
+        }
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glDeleteTextures(1, &tex);
+    }
+    glDeleteFramebuffers(1, &fbo1); glDeleteFramebuffers(1, &fbo2);
+    glDeleteBuffers(1, &vbo); glDeleteRenderbuffers(1, &d1); glDeleteRenderbuffers(1, &d2);
+    glDeleteTextures(1, &c1); glDeleteTextures(1, &c2); glDeleteProgram(prog);
+    eu4_gl_context_close(context, pixel_format);
     return 0;
 }
 
@@ -2188,7 +2432,9 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *input = nil;
         NSString *output = nil;
-        bool capture = false, depth = false, rgb_texture = false, drawable = false, startup_msaa = false;
+        NSString *provenance = nil;
+        bool capture = false, depth = false, rgb_texture = false, drawable = false,
+             startup_msaa = false, transfer_chain = false;
         CaptureControl control = CaptureControl::Single;
         bool incremental = false, engine_draw_unit = false;
         bool cube_observation = false, preexisting_error = false;
@@ -2203,6 +2449,9 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--metadata"]) control = CaptureControl::Metadata;
             else if ([flag isEqualToString:@"--drawable"]) drawable = true;
             else if ([flag isEqualToString:@"--startup-msaa"]) startup_msaa = true;
+            else if ([flag isEqualToString:@"--transfer-chain"]) transfer_chain = true;
+            else if ([flag isEqualToString:@"--provenance"] && i + 1 < argc)
+                provenance = @(argv[++i]);
             else if ([flag isEqualToString:@"--depth"]) depth = true;
             else if ([flag isEqualToString:@"--rgb-texture"]) rgb_texture = true;
             else if ([flag isEqualToString:@"--observe-cube-inconsistent"])
@@ -2236,9 +2485,12 @@ int main(int argc, char **argv) {
             int metal = run_incremental_metal(input, output);
             return gl != 0 ? gl : metal;
         }
-        if (capture)
+        if (capture) {
+            if (provenance) return run_provenance_control(provenance);
+            if (transfer_chain) return run_transfer_chain_control();
             return (drawable || startup_msaa) ? run_drawable_capture_control(startup_msaa) :
                 run_capture_control(input, output, depth, rgb_texture, control);
+        }
         if (cube_observation || preexisting_error)
             return run_cube_observation_control(output, preexisting_error);
         /* The borrowed byte views are only valid while these objects live. */

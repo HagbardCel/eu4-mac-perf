@@ -107,7 +107,8 @@ class CaptureTests(unittest.TestCase):
         return directory
 
     def render(self, *, depth: bool = False, rgb_texture: bool = False,
-               continuous=False, control=None, environment: dict | None = None) -> Path:
+               continuous=False, control=None, provenance=None,
+               environment: dict | None = None) -> Path:
         binary = support.direct(self, "x86_64")
         output = support.scratch(self, prefix="capture-render-")
         command = [str(binary), "--capture", "--input", str(FIXTURE),
@@ -116,6 +117,8 @@ class CaptureTests(unittest.TestCase):
             command.append("--continuous")
         if control:
             command.append(f"--{control}")
+        if provenance:
+            command.extend(["--provenance", provenance])
         if depth:
             command.append("--depth")
         if rgb_texture:
@@ -282,10 +285,10 @@ class CaptureTests(unittest.TestCase):
                       "missing_context", "submission_thread", "submission_context",
                       "unexplained_absence", "readback_failure")
         for variant, reason in (
-                ("draw", "post-swap drawable"), ("scissor", "post-swap drawable"),
-                ("mask", "post-swap drawable"), ("association", "wrong operation or target"),
-                ("offscreen", "presentation witness"), ("ordinal", "starting presentation"),
-                ("drawable_target", "canonical drawable target changed"),
+                ("draw", "undefined colour contents"), ("scissor", "partial colour clear"),
+                ("mask", "partial colour clear"), ("association", "wrong operation or target"),
+                ("offscreen", "undefined colour contents"), ("ordinal", "starting presentation"),
+                ("drawable_target", "at most one drawable target"),
                 ("missing_image", "image attribution"), ("context", "boundary or context"),
                 ("missing_witness", "image attribution"), ("count", "boundary or context"),
                 ("swapped", "image identity"), ("missing_context", "boundary or context"),
@@ -367,24 +370,188 @@ class CaptureTests(unittest.TestCase):
         report = self.report(directory)
         self.assertEqual(report.get("skipped_startup_contexts"), 1)
         self.assertEqual((report["status"], report["projection"], report["frame_count"]),
-                         ("unsupported", "unavailable", 1))
+                         ("complete", "complete", 1))
         present = report["submissions"][-1]
         self.assertEqual((present["kind"], present["image"]),
                          ("NSOpenGLContext.flushBuffer", "frame-0-pre.bgra"))
         self.assertGreater(present["before"]["samples"], 1)
         self.assertEqual((directory / "frame-0-pre.bgra").read_bytes(), b"\x00\xff\x00\xff" * 16)
-        self.assertFalse((directory / "workload.json").exists())
         verdict = capture.verify(directory)
-        self.assertFalse(verdict["ok"])
-        self.assertTrue(verdict["operational"]["ok"], verdict)
-        self.assertEqual(len(verdict["scientific"]["problems"]), 1, verdict)
-        self.assertIn("status is 'unsupported'", verdict["scientific"]["problems"][0])
+        self.assertTrue(verdict["ok"], verdict)
+        manifest = json.loads((directory / "observations.json").read_bytes())
+        schedule = [(i["operation"], i["target"]) for i in manifest["observations"]]
+        output, _, _ = support.replay_run(self, "gl", directory, observations=schedule)
+        actual = json.loads((output / "observations.json").read_bytes())
+        comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
+        self.assertTrue(comparison["exact"], comparison)
 
         switched = self.prepare(frames=2, startup=1, max_operations=8)
         self.render(control="startup-msaa", environment=capture.runtime_environment(switched))
         failed = self.report(switched)
         self.assertEqual((failed["status"], failed["reason"], failed["frame_count"]),
                          ("incomplete", "presentation_continuity_unestablished", 1))
+
+    def test_native_msaa_depth_transfer_capture_and_tamper_refusals(self):
+        directory = self.prepare(frames=1, max_operations=16)
+        self.render(control="transfer-chain", environment=capture.runtime_environment(directory))
+        verdict = capture.verify(directory)
+        self.assertTrue(verdict["ok"], verdict)
+        workload = json.loads((directory / "workload.json").read_bytes())
+        self.assertEqual(
+            [op["kind"] for op in workload["operations"]],
+            ["clear", "draw", "draw", "transfer", "transfer", "clear", "draw", "frame"])
+        drawable = next(t for t in workload["targets"] if t.get("drawable"))
+        self.assertEqual((drawable["samples"], drawable["depth_bits"]), (4, 32))
+        manifest = json.loads((directory / "observations.json").read_bytes())
+        schedule = [(i["operation"], i["target"]) for i in manifest["observations"]]
+        output, _, _ = support.replay_run(self, "gl", directory, observations=schedule)
+        actual = json.loads((output / "observations.json").read_bytes())
+        comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
+        self.assertTrue(comparison["exact"], comparison)
+        green, blue = b"\x00\xff\x00\xff", b"\xff\x00\x00\xff"
+        self.assertEqual((directory / "frame-0-pre.bgra").read_bytes(),
+                         (green * 2 + blue * 2) * 2 + blue * 8)
+
+        # Control 11: tampered transfer witnesses and sample counts must be refused.
+        for variant, fragment in (
+                ("src_rect", "copy transfer witness disagrees"),
+                ("dst_rect", "copy transfer witness disagrees"),
+                ("mask", "transfers depth to a target without depth"),
+                ("filter", "blit transfer witness disagrees"),
+                ("dst_texture", "copy transfer destination texture witness disagrees"),
+                ("drawable_flag", "target format, samples or attachments disagree"),
+                ("samples", "target format, samples or attachments disagree")):
+            with self.subTest(variant=variant):
+                scratch = scratch_copy(self, directory)
+                report = self.report(scratch)
+                doc = json.loads((scratch / "workload.json").read_bytes())
+                copy_op = doc["operations"][3]
+                if variant == "src_rect":
+                    copy_op["src_rect"] = [0, 0, 3, 3]
+                    copy_op["dst_rect"] = [0, 0, 3, 3]
+                elif variant == "dst_rect":
+                    copy_op["dst_rect"] = [1, 1, 3, 3]
+                elif variant == "mask":
+                    doc["operations"][4]["mask"] = 16640
+                elif variant == "filter":
+                    doc["operations"][4]["filter"] = 9729
+                elif variant == "dst_texture":
+                    report["submissions"][3]["native_destination_texture"] = "texture/999/0"
+                elif variant == "drawable_flag":
+                    doc["targets"][0]["drawable"] = False
+                elif variant == "samples":
+                    doc["targets"][0]["samples"] = 1
+                    report["submissions"][0]["before"]["samples"] = 0
+                    report["submissions"][0]["after"]["samples"] = 0
+                support.write_workload(scratch, doc)
+                self._rebind_workload(scratch, report)
+                (scratch / "observation.json").write_text(json.dumps(report))
+                problems = all_problems(capture.verify(scratch))
+                self.assertIn(fragment, " ".join(problems))
+
+    def test_r1_attachment_identity_and_r2_texture_provenance_controls(self):
+        red, green, blue = b"\x00\x00\xff\xff", b"\x00\xff\x00\xff", b"\xff\x00\x00\xff"
+
+        # R1 positive: repeated use of unchanged depth attachment succeeds and replays exact.
+        unchanged = self.prepare(start_clear=1, submissions=3, max_operations=8)
+        self.render(provenance="unchanged-depth", environment=capture.runtime_environment(unchanged))
+        self.assertTrue(capture.verify(unchanged)["ok"], capture.verify(unchanged))
+        out, _, _ = support.replay_run(self, "gl", unchanged, observations=[(2, 0)])
+        self.assertEqual((out / "result.bgra").read_bytes(), green * 16)
+        self.assertEqual((unchanged / "observed-2-post.bgra").read_bytes(), green * 16)
+
+        # R1/R2/R5 native refusals: depth identity/sharing/mutation, opaque texture & first-use GPU copies.
+        for mode, reason in (
+                ("replace-depth", "target_attachment_identity_changed"),
+                ("share-depth", "shared_depth_attachment_unrepresented"),
+                ("mutate-depth-rb", "target_renderbuffer_mutation_unrepresented"),
+                ("mip-mutate", "opaque_texture_mutation_unrepresented"),
+                ("cube-mutate", "opaque_texture_mutation_unrepresented"),
+                ("pbo-opaque", "opaque_texture_mutation_unrepresented"),
+                ("gpu-then-cpu", "cpu_update_after_gpu_transfer_unrepresented"),
+                ("copy-tex-image", "copy_tex_image_unrepresented"),
+                ("copy-gen-mipmap", "copy_destination_generate_mipmap_unsupported")):
+            with self.subTest(refusal=mode):
+                directory = self.prepare(start_clear=1, submissions=3, max_operations=8)
+                self.render(provenance=mode, environment=capture.runtime_environment(directory))
+                report = self.report(directory)
+                self.assertEqual((report["status"], report["reason"]), ("unsupported", reason), report)
+                self.assertFalse(capture.verify(directory)["ok"])
+
+        def assert_receipt_tamper(base, label, mutate, fragment):
+            with self.subTest(tamper=label):
+                scratch = scratch_copy(self, base)
+                report = self.report(scratch)
+                mutate(report)
+                (scratch / "observation.json").write_text(json.dumps(report))
+                self.assertIn(fragment, " ".join(all_problems(capture.verify(scratch))))
+
+        def strip_depth_identity(report, *, zero=False):
+            for sub in report["submissions"]:
+                for phase in (sub["before"], sub["after"]):
+                    phase["depth_type"] = 0
+                    if zero:
+                        phase.update(depth_name=0, depth_format=0)
+                    else:
+                        phase.pop("depth_name", None)
+
+        # R1/R5/R6 retained-receipt tamper controls on valid unchanged-depth acquisition.
+        for label, mutate, fragment in (
+                ("depth_name", lambda r: (
+                    r["submissions"][2]["before"].update(depth_name=r["submissions"][2]["before"]["depth_name"] + 99),
+                    r["submissions"][2]["after"].update(depth_name=r["submissions"][2]["after"]["depth_name"] + 99)),
+                 "attachment identity changed"),
+                ("color_bits", lambda r: (
+                    r["submissions"][0]["before"]["color_bits"].__setitem__(0, 4),
+                    r["submissions"][0]["after"]["color_bits"].__setitem__(0, 4)),
+                 "target format, samples or attachments disagree"),
+                ("r6_depth_none_removed_name", lambda r: strip_depth_identity(r, zero=False),
+                 "depth attachment witness is incomplete"),
+                ("r6_depth_none_zero_name", lambda r: strip_depth_identity(r, zero=True),
+                 "depth attachment witness is inconsistent"),
+                ("r6_absent_stencil_nonzero_name", lambda r: (
+                    r["submissions"][0]["before"].update(stencil_name=7),
+                    r["submissions"][0]["after"].update(stencil_name=7)),
+                 "stencil attachment witness is inconsistent"),
+                ("r5_copy_tex_image_kind", lambda r: r["submissions"][1].update(kind="glCopyTexImage2D"),
+                 "unsupported native submission")):
+            assert_receipt_tamper(unchanged, label, mutate, fragment)
+
+        # R2 positive: repeated sampling of unchanged mipmapped texture + Python opaque-tamper refusal.
+        mip = self.prepare(start_clear=1, submissions=3, max_operations=8)
+        self.render(provenance="mip-unchanged", environment=capture.runtime_environment(mip))
+        self.assertTrue(capture.verify(mip)["ok"], capture.verify(mip))
+        mip_doc = json.loads((mip / "workload.json").read_bytes())
+        sampled = next(t for t in mip_doc["textures"] if t["levels"])
+        self.assertEqual([lv["level"] for lv in sampled["levels"]], [0, 1, 2])
+        self.assertFalse(any(op["kind"] == "texture_update" for op in mip_doc["operations"]))
+        mip_out, _, _ = support.replay_run(self, "gl", mip, observations=[(2, 0)])
+        self.assertEqual((mip_out / "result.bgra").read_bytes(), (mip / "observed-2-post.bgra").read_bytes())
+        assert_receipt_tamper(
+            mip, "mip_opaque", lambda r: r["lifecycle"].append({
+                "before_submission": 2, "kind": "texture",
+                "name": int(r["submissions"][1]["native_textures"][0].split("/")[1]),
+                "generation": 0, "action": "opaque", "resolved": False}),
+            "opaque texture mutation")
+
+        # R2 GPU-transfer causal provenance: replay exact, omission diverges, Python refuses post-transfer CPU write.
+        gpu = self.prepare(start_clear=1, submissions=3, max_operations=8)
+        self.render(provenance="gpu-transfer-only", environment=capture.runtime_environment(gpu))
+        self.assertTrue(capture.verify(gpu)["ok"], capture.verify(gpu))
+        gpu_out, _, _ = support.replay_run(self, "gl", gpu, observations=[(2, 0)])
+        self.assertEqual((gpu_out / "result.bgra").read_bytes(), red * 16)
+        omit = scratch_copy(self, gpu)
+        omit_doc = json.loads((omit / "workload.json").read_bytes())
+        del omit_doc["operations"][1]
+        support.write_workload(omit, omit_doc)
+        omit_out, _, _ = support.replay_run(self, "gl", omit)
+        self.assertEqual((omit_out / "result.bgra").read_bytes(), blue * 16)
+        assert_receipt_tamper(
+            gpu, "gpu_then_cpu", lambda r: r["lifecycle"].append({
+                "before_submission": 2, "kind": "texture",
+                "name": int(r["submissions"][1]["native_destination_texture"].split("/")[1]),
+                "generation": 0, "action": "content", "resolved": False}),
+            "after GPU transfer")
 
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)
@@ -461,7 +628,7 @@ class CaptureTests(unittest.TestCase):
 
     def test_observation_failure_table_still_forwards(self):
         cases = {
-            "depth attachment": ({"depth": True}, "depth_attachment_present"),
+            "depth attachment": ({"depth": True}, "unknown_attachment_initialization"),
             "unsupported sampled texture": ({"rgb_texture": True},
                                             "unsupported_texture_format"),
         }

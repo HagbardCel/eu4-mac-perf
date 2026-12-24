@@ -34,6 +34,12 @@
 #ifndef GL_DEPTH_COMPONENT32
 #define GL_DEPTH_COMPONENT32 0x81A7
 #endif
+#ifndef GL_DEPTH24_STENCIL8
+#define GL_DEPTH24_STENCIL8 0x88F0
+#endif
+#ifndef GL_MAX_SAMPLES
+#define GL_MAX_SAMPLES 0x8D57
+#endif
 #ifndef GL_HALF_FLOAT
 #define GL_HALF_FLOAT 0x140B
 #endif
@@ -44,6 +50,7 @@
 
 #define GL_FORMAT_RGBA8 0x8058u
 #define GL_FORMAT_RGB8 0x8051u
+#define GL_FORMAT_R32F 0x822Eu
 #define GL_FORMAT_SRGB8_ALPHA8 0x8C43u
 #define GL_FORMAT_RGBA16F 0x881Au
 #define GL_FORMAT_BC3 0x83F3u
@@ -71,17 +78,28 @@ typedef struct {
 typedef struct {
     GLint max_attributes;
     GLint max_texture_units;
+    GLint max_samples;
     bool anisotropy;
 } Eu4GlCapabilities;
 
 /* One framebuffer configuration and the storage it owns. A canonical texture
- * resource owns target-backed colour storage, so owned_color stays zero then. */
+ * resource owns single-sample target-backed colour storage, so owned_color
+ * stays zero then. Multisampled targets allocate renderbuffer storage and a
+ * dedicated single-sample resolve FBO for readback and texture transfers. */
 typedef struct {
     GLuint framebuffer;
+    bool default_drawable;
     GLuint owned_color;
+    bool color_renderbuffer;
     GLuint depth;
     GLuint stencil;
+    GLuint resolve_framebuffer;
+    GLuint resolve_color;
 } Eu4GlTarget;
+
+static GLenum target_buffer(const Eu4GlTarget *entry) {
+    return entry->default_drawable ? GL_BACK : GL_COLOR_ATTACHMENT0;
+}
 
 struct Eu4GlResources {
     const Eu4Workload *workload; /* prepared resources belong to this workload */
@@ -150,25 +168,51 @@ static bool texture_storage_only(const Eu4Texture *texture) {
     return texture->level_count == 0;
 }
 
-static Eu4Status check_target(const Eu4Target *target, size_t index, char *reason,
+static Eu4Status check_target(const Eu4Target *target, size_t index,
+                              GLint max_samples, char *reason,
                               size_t reason_size) {
-    if (target->samples != 1) {
+    if (target->samples == 0 ||
+        (target->samples > 1 && target->samples > (uint32_t)max_samples)) {
         return unsupported(reason, reason_size,
-                           "target %zu is not a single-sample target", index);
+                           "target %zu sample count %u exceeds native support (%d)",
+                           index, target->samples, (int)max_samples);
+    }
+    if (target->samples > 1 && target->color_texture >= 0) {
+        return unsupported(reason, reason_size,
+                           "target %zu multisampled colour attachment cannot alias a 2D texture",
+                           index);
     }
     if (target->internal_format != GL_FORMAT_RGBA8 &&
         target->internal_format != GL_FORMAT_RGB8 &&
-        target->internal_format != GL_FORMAT_SRGB8_ALPHA8) {
+        target->internal_format != GL_FORMAT_SRGB8_ALPHA8 &&
+        target->internal_format != GL_FORMAT_R32F) {
         return unsupported(reason, reason_size,
                            "target %zu internal format 0x%x is not reconstructed",
                            index, target->internal_format);
     }
-    if (target->initial_origin != EU4_ORIGIN_LOWER_LEFT) {
+    if (target->samples > 1 && target->internal_format == GL_FORMAT_R32F) {
+        return unsupported(reason, reason_size,
+                           "target %zu multisampled R32F colour attachment is not reconstructed",
+                           index);
+    }
+    if (target->initialization == EU4_ATTACHMENT_SEED &&
+        target->initial_origin != EU4_ORIGIN_LOWER_LEFT) {
         return unsupported(reason, reason_size,
                            "target %zu uploads a non-lower-left seed image", index);
     }
-    /* Only completely seeded or completely cleared targets are admitted. A
-       partially written attachment is not treated as initialized. */
+    if (target->depth_bits != 0 && target->depth_bits != 16 &&
+        target->depth_bits != 24 && target->depth_bits != 32) {
+        return unsupported(reason, reason_size,
+                           "target %zu depth precision %u is not reconstructed",
+                           index, target->depth_bits);
+    }
+    if (target->stencil_bits != 0 && target->stencil_bits != 8) {
+        return unsupported(reason, reason_size,
+                           "target %zu stencil precision %u is not reconstructed",
+                           index, target->stencil_bits);
+    }
+    /* Existing attachments have no reconstructed contents; seeded, cleared and
+       validated undefined attachments are admitted. */
     if (target->initialization == EU4_ATTACHMENT_EXISTING) {
         return unsupported(reason, reason_size,
                            "target %zu is an existing attachment, which is not "
@@ -379,6 +423,7 @@ static Eu4Status check_operation(const Eu4Workload *workload,
     if (operation->kind == EU4_OP_TEXTURE_DESTROY) return EU4_OK;
     if (operation->kind == EU4_OP_TEXTURE_RECREATE) return EU4_OK;
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
+    if (operation->kind == EU4_OP_TRANSFER) return EU4_OK;
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                       "operation %zu has an unknown kind", ordinal);
 }
@@ -386,19 +431,16 @@ static Eu4Status check_operation(const Eu4Workload *workload,
 /* Backend admission: the valid operations this OpenGL implementation can
  * execute faithfully, checked before any workload GPU object is allocated. */
 static Eu4Status check_supported_workload(const Eu4Workload *workload,
-                                          GLint max_attributes,
-                                          GLint max_texture_units, bool anisotropy,
+                                          const Eu4GlCapabilities *caps,
                                           char *reason, size_t reason_size) {
     size_t targets = workload->target_count;
     for (size_t i = 0; i < targets; i++) {
         Eu4Status status = check_target(&workload->targets[(uint32_t)i],
-                                        i, reason, reason_size);
+                                        i, caps->max_samples, reason, reason_size);
         if (status != EU4_OK) return status;
     }
-    const Eu4GlCapabilities caps = {(GLint)max_attributes,
-                                    (GLint)max_texture_units, anisotropy};
     for (size_t i = 0; i < workload->operation_count; i++) {
-        Eu4Status status = check_operation(workload, &caps,
+        Eu4Status status = check_operation(workload, caps,
                                            &workload->operations[i], i, reason,
                                            reason_size);
         if (status != EU4_OK) return status;
@@ -501,6 +543,8 @@ static Eu4Status upload_level(const Eu4TextureLevel *level, GLenum target,
             format = GL_BGRA;
         } else if (level->layout == EU4_LAYOUT_RGBA16F) {
             type = GL_HALF_FLOAT;
+        } else if (level->layout == EU4_LAYOUT_L8) {
+            format = GL_LUMINANCE;
         }
         glTexImage2D(target, (GLint)level->level,
                      (GLint)level->internal_format, (GLsizei)level->width,
@@ -577,99 +621,182 @@ static Eu4Status prepare_buffers(Eu4GlResources *resources, char *reason,
     return EU4_OK;
 }
 
+static void allocate_renderbuffer(GLuint *handle, uint32_t samples,
+                                  GLenum internal, uint32_t width,
+                                  uint32_t height) {
+    glGenRenderbuffers(1, handle);
+    glBindRenderbuffer(GL_RENDERBUFFER, *handle);
+    if (samples > 1) {
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, (GLsizei)samples,
+                                         internal, (GLsizei)width,
+                                         (GLsizei)height);
+    } else {
+        glRenderbufferStorage(GL_RENDERBUFFER, internal, (GLsizei)width,
+                              (GLsizei)height);
+    }
+}
+
 /* Allocation and initialization are distinct: allocation establishes storage,
- * initialization establishes its contents once. */
+ * initialization establishes its contents once. Undefined targets receive no
+ * synthetic clear or seed. */
 static Eu4Status prepare_target(const Eu4Target *target, size_t index,
                                 Eu4GlResources *resources, char *reason,
                                 size_t reason_size) {
-    GLenum color_internal = (GLenum)target->internal_format;
+    const GLenum color_internal = (GLenum)target->internal_format;
     Eu4GlTarget *entry = &resources->targets[index];
     GLuint *color = target->color_texture >= 0
                         ? &resources->textures[target->color_texture]
                         : &entry->owned_color;
-    prepare_file_texture(color, (GLint)color_internal, (GLsizei)target->width,
-                         (GLsizei)target->height, GL_RGBA, GL_UNSIGNED_BYTE, false);
 
-    glGenFramebuffers(1, &entry->framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, entry->framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           *color, 0);
-    if (target->depth_bits > 0) {
-        /* The captured attachment was a renderbuffer; a renderbuffer also
-           reports the requested depth precision on this driver, where a
-           depth texture is promoted to 32 bits. */
-        GLenum internal = GL_DEPTH_COMPONENT24;
-        if (target->depth_bits == 32) internal = GL_DEPTH_COMPONENT32;
-        else if (target->depth_bits == 16) internal = GL_DEPTH_COMPONENT16;
-        glGenRenderbuffers(1, &entry->depth);
-        glBindRenderbuffer(GL_RENDERBUFFER, entry->depth);
-        glRenderbufferStorage(GL_RENDERBUFFER, internal, (GLsizei)target->width,
-                              (GLsizei)target->height);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
-                                  GL_RENDERBUFFER, entry->depth);
-    }
-    if (target->color_texture >= 0) {
-        const Eu4Texture *storage = &resources->workload->textures[target->color_texture];
-        glBindTexture(GL_TEXTURE_2D, *color);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, storage->base_level);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, storage->max_level);
-    }
-    if (target->stencil_bits > 0) {
-        glGenRenderbuffers(1, &entry->stencil);
-        glBindRenderbuffer(GL_RENDERBUFFER, entry->stencil);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_STENCIL_INDEX8,
-                              (GLsizei)target->width, (GLsizei)target->height);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
-                                  GL_RENDERBUFFER, entry->stencil);
-    }
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        return unsupported(reason, reason_size,
-                           "the reconstructed framebuffer is incomplete");
-    }
-    /* The declared precision must be the precision actually obtained. */
-    GLint actual = 0;
-    glGetIntegerv(GL_SAMPLES, &actual);
-    if (actual != 0) {
-        return unsupported(reason, reason_size,
-                           "target sample count is %d, expected a "
-                           "single-sample target", (int)actual);
-    }
-    const struct {
-        GLenum attachment;
-        GLenum parameter;
-        GLint declared;
-        bool present;
-    } precisions[] = {
-        {GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE,
-         (GLint)target->depth_bits, target->depth_bits > 0},
-        {GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE,
-         (GLint)target->stencil_bits, target->stencil_bits > 0},
-        {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE,
-         (GLint)target->color_bits[0], true},
-        {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE,
-         (GLint)target->color_bits[1], true},
-        {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE,
-         (GLint)target->color_bits[2], true},
-        {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE,
-         (GLint)target->color_bits[3], true},
-    };
-    for (size_t i = 0; i < sizeof(precisions) / sizeof(precisions[0]); i++) {
-        if (!precisions[i].present) continue;
-        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER,
-                                              precisions[i].attachment,
-                                              precisions[i].parameter, &actual);
-        if (actual != precisions[i].declared) {
+    if (target->drawable) {
+        if (target->initialization == EU4_ATTACHMENT_SEED) {
             return unsupported(reason, reason_size,
-                               "target attachment precision 0x%x is %d, declared %d",
-                               (unsigned)precisions[i].parameter, (int)actual,
-                               (int)precisions[i].declared);
+                               "drawable target cannot initialize from a seed image");
+        }
+        entry->framebuffer = 0;
+        entry->default_drawable = true;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            return unsupported(reason, reason_size,
+                               "the default drawable framebuffer is incomplete");
+        }
+        GLint actual = 0;
+        glGetIntegerv(GL_SAMPLES, &actual);
+        if ((target->samples == 1 && actual != 0 && actual != 1) ||
+            (target->samples > 1 && actual != (GLint)target->samples)) {
+            return unsupported(reason, reason_size,
+                               "drawable sample count is %d, declared %u",
+                               (int)actual, target->samples);
+        }
+        const struct { GLenum param; GLint declared; bool exact; } checks[] = {
+            {GL_RED_BITS, (GLint)target->color_bits[0], true},
+            {GL_GREEN_BITS, (GLint)target->color_bits[1], true},
+            {GL_BLUE_BITS, (GLint)target->color_bits[2], true},
+            {GL_ALPHA_BITS, (GLint)target->color_bits[3], true},
+            {GL_DEPTH_BITS, (GLint)target->depth_bits, target->depth_bits > 0},
+            {GL_STENCIL_BITS, (GLint)target->stencil_bits, target->stencil_bits > 0},
+        };
+        for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
+            glGetIntegerv(checks[i].param, &actual);
+            if (checks[i].exact && actual != checks[i].declared) {
+                return unsupported(reason, reason_size,
+                                   "drawable precision 0x%x is %d, declared %d",
+                                   (unsigned)checks[i].param, (int)actual,
+                                   (int)checks[i].declared);
+            }
+        }
+    } else {
+        glGenFramebuffers(1, &entry->framebuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, entry->framebuffer);
+        if (target->samples > 1) {
+            allocate_renderbuffer(&entry->owned_color, target->samples,
+                                  color_internal, target->width, target->height);
+            entry->color_renderbuffer = true;
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                      GL_RENDERBUFFER, entry->owned_color);
+        } else {
+            GLenum upload_format = color_internal == GL_FORMAT_R32F ? GL_RED : GL_RGBA;
+            GLenum upload_type = color_internal == GL_FORMAT_R32F ? GL_FLOAT : GL_UNSIGNED_BYTE;
+            prepare_file_texture(color, (GLint)color_internal, (GLsizei)target->width,
+                                 (GLsizei)target->height, upload_format, upload_type, false);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                                   *color, 0);
+            if (target->color_texture >= 0) {
+                const Eu4Texture *storage = &resources->workload->textures[target->color_texture];
+                glBindTexture(GL_TEXTURE_2D, *color);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, storage->base_level);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, storage->max_level);
+            }
+        }
+        if (target->depth_bits == 24 && target->stencil_bits == 8) {
+            allocate_renderbuffer(&entry->depth, target->samples,
+                                  GL_DEPTH24_STENCIL8, target->width, target->height);
+            entry->stencil = entry->depth;
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                      GL_RENDERBUFFER, entry->depth);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
+                                      GL_RENDERBUFFER, entry->stencil);
+        } else {
+            if (target->depth_bits > 0) {
+                GLenum internal = GL_DEPTH_COMPONENT24;
+                if (target->depth_bits == 32) internal = GL_DEPTH_COMPONENT32;
+                else if (target->depth_bits == 16) internal = GL_DEPTH_COMPONENT16;
+                allocate_renderbuffer(&entry->depth, target->samples, internal,
+                                      target->width, target->height);
+                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                          GL_RENDERBUFFER, entry->depth);
+            }
+            if (target->stencil_bits > 0) {
+                allocate_renderbuffer(&entry->stencil, target->samples,
+                                      GL_STENCIL_INDEX8, target->width,
+                                      target->height);
+                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
+                                          GL_RENDERBUFFER, entry->stencil);
+            }
+        }
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            return unsupported(reason, reason_size,
+                               "the reconstructed framebuffer is incomplete");
+        }
+        /* The declared sample count and precision must match what was allocated. */
+        GLint actual = 0;
+        glGetIntegerv(GL_SAMPLES, &actual);
+        if ((target->samples == 1 && actual != 0 && actual != 1) ||
+            (target->samples > 1 && actual != (GLint)target->samples)) {
+            return unsupported(reason, reason_size,
+                               "target sample count is %d, declared %u",
+                               (int)actual, target->samples);
+        }
+        const struct {
+            GLenum attachment;
+            GLenum parameter;
+            GLint declared;
+            bool present;
+        } precisions[] = {
+            {GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE,
+             (GLint)target->depth_bits, target->depth_bits > 0},
+            {GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE,
+             (GLint)target->stencil_bits, target->stencil_bits > 0},
+            {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE,
+             (GLint)target->color_bits[0], true},
+            {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE,
+             (GLint)target->color_bits[1], true},
+            {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE,
+             (GLint)target->color_bits[2], true},
+            {GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE,
+             (GLint)target->color_bits[3], true},
+        };
+        for (size_t i = 0; i < sizeof(precisions) / sizeof(precisions[0]); i++) {
+            if (!precisions[i].present) continue;
+            glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER,
+                                                  precisions[i].attachment,
+                                                  precisions[i].parameter, &actual);
+            if (actual != precisions[i].declared) {
+                return unsupported(reason, reason_size,
+                                   "target attachment precision 0x%x is %d, declared %d",
+                                   (unsigned)precisions[i].parameter, (int)actual,
+                                   (int)precisions[i].declared);
+            }
+        }
+
+        if (target->samples > 1) {
+            glGenFramebuffers(1, &entry->resolve_framebuffer);
+            glBindFramebuffer(GL_FRAMEBUFFER, entry->resolve_framebuffer);
+            allocate_renderbuffer(&entry->resolve_color, 1, color_internal,
+                                  target->width, target->height);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                      GL_RENDERBUFFER, entry->resolve_color);
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                return unsupported(reason, reason_size,
+                                   "the multisample resolve framebuffer is incomplete");
+            }
         }
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, entry->framebuffer);
-    glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
-    {
+    glDrawBuffer(target_buffer(entry));
+    glReadBuffer(target_buffer(entry));
+    if (target->initialization != EU4_ATTACHMENT_UNDEFINED) {
         /* Initialization is not a recorded clear: establish known contents
            independently of any inherited mask, scissor, logic or conversion
            state, then issue one combined clear for the attachments present. */
@@ -692,8 +819,12 @@ static Eu4Status prepare_target(const Eu4Target *target, size_t index,
         } else {
             mask |= EU4_CLEAR_COLOR;
         }
-        if (target->depth_bits > 0) mask |= EU4_CLEAR_DEPTH;
-        if (target->stencil_bits > 0) mask |= EU4_CLEAR_STENCIL;
+        if (target->depth_bits > 0 && target->initial_depth_present) {
+            mask |= EU4_CLEAR_DEPTH;
+        }
+        if (target->stencil_bits > 0 && target->initial_stencil_present) {
+            mask |= EU4_CLEAR_STENCIL;
+        }
         if (mask != 0) {
             const float clear_color[4] = {
                 target->initial_color_clear[0], target->initial_color_clear[1],
@@ -859,8 +990,11 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     *out = NULL;
     GLint max_attributes = 0;
     GLint max_texture_units = 0;
+    GLint max_samples = 1;
     glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &max_attributes);
     glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &max_texture_units);
+    glGetIntegerv(GL_MAX_SAMPLES, &max_samples);
+    if (max_samples < 1) max_samples = 1;
     const char *extensions = (const char *)glGetString(GL_EXTENSIONS);
     if (max_attributes <= 0 || max_texture_units <= 0 || extensions == NULL) {
         return unsupported(reason, reason_size,
@@ -868,9 +1002,10 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     }
     bool anisotropy =
         strstr(extensions, "GL_EXT_texture_filter_anisotropic") != NULL;
-    Eu4Status status = check_supported_workload(workload, max_attributes,
-                                                max_texture_units, anisotropy,
-                                                reason, reason_size);
+    const Eu4GlCapabilities caps = {max_attributes, max_texture_units,
+                                    max_samples, anisotropy};
+    Eu4Status status = check_supported_workload(workload, &caps, reason,
+                                                reason_size);
     if (status != EU4_OK) return status;
     Eu4GlResources *resources = calloc(1, sizeof(Eu4GlResources));
     if (resources == NULL) return fail(reason, reason_size, "out of memory");
@@ -879,13 +1014,13 @@ Eu4Status gl_prepare(const Eu4Workload *workload, Eu4GlResources **out,
     resources->program_count = workload->program_count;
     resources->max_attributes = max_attributes;
     resources->anisotropy_supported = anisotropy;
-    resources->caps = (Eu4GlCapabilities){max_attributes, max_texture_units,
-                                          anisotropy};
+    resources->caps = caps;
     resources->targets = calloc(resources->target_count, sizeof(Eu4GlTarget));
     resources->textures = calloc(workload->texture_count == 0 ? 1 :
                                  workload->texture_count, sizeof(GLuint));
     resources->programs =
-        calloc(resources->program_count, sizeof(Eu4GlProgram));
+        calloc(resources->program_count == 0 ? 1 : resources->program_count,
+               sizeof(Eu4GlProgram));
     resources->attribute_enabled = calloc((size_t)max_attributes, sizeof(bool));
     resources->buffer_capacity = workload->buffer_count;
     resources->texture_capacity = workload->texture_count;
@@ -1270,9 +1405,10 @@ static void bind_attributes(Eu4GlResources *resources, const Eu4DrawOperation *d
 static Eu4Status bind_draw(Eu4GlResources *resources,
                            const Eu4DrawOperation *draw, char *reason,
                            size_t reason_size) {
-    glBindFramebuffer(GL_FRAMEBUFFER, resources->targets[draw->target].framebuffer);
-    glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    const Eu4GlTarget *target_entry = &resources->targets[draw->target];
+    glBindFramebuffer(GL_FRAMEBUFFER, target_entry->framebuffer);
+    glDrawBuffer(target_buffer(target_entry));
+    glReadBuffer(target_buffer(target_entry));
     apply_state(&draw->state);
     GLuint program = resources->programs[draw->program].handle;
     glUseProgram(program);
@@ -1337,9 +1473,10 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
     }
     if (operation->kind == EU4_OP_CLEAR) {
         const Eu4Clear *clear = &operation->value.clear;
-        glBindFramebuffer(GL_FRAMEBUFFER, resources->targets[clear->target].framebuffer);
-        glDrawBuffer(GL_COLOR_ATTACHMENT0);
-        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        const Eu4GlTarget *clear_entry = &resources->targets[clear->target];
+        glBindFramebuffer(GL_FRAMEBUFFER, clear_entry->framebuffer);
+        glDrawBuffer(target_buffer(clear_entry));
+        glReadBuffer(target_buffer(clear_entry));
         apply_clear_state(&clear->state);
         if (glGetError() != GL_NO_ERROR) {
             return fail(reason, reason_size,
@@ -1387,6 +1524,8 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
             format = GL_BGRA;
         } else if (level->layout == EU4_LAYOUT_RGBA16F) {
             type = GL_HALF_FLOAT;
+        } else if (level->layout == EU4_LAYOUT_L8) {
+            format = GL_LUMINANCE;
         }
         glBindTexture(GL_TEXTURE_2D, handle);
         tight_unpack();
@@ -1459,6 +1598,78 @@ static Eu4Status execute_operation(Eu4GlResources *resources,
                                reason_size);
     }
     if (operation->kind == EU4_OP_FRAME) return EU4_OK;
+    if (operation->kind == EU4_OP_TRANSFER) {
+        const Eu4Transfer *transfer = &operation->value.transfer;
+        const Eu4Target *src_def = &resources->workload->targets[transfer->source_target];
+        const Eu4GlTarget *src_gl = &resources->targets[transfer->source_target];
+        if (!transfer->dst_is_texture) {
+            const Eu4GlTarget *dst_gl = &resources->targets[transfer->destination_target];
+            if (transfer->scissor) {
+                glEnable(GL_SCISSOR_TEST);
+                glScissor(transfer->scissor_box[0], transfer->scissor_box[1],
+                          transfer->scissor_box[2], transfer->scissor_box[3]);
+            } else {
+                glDisable(GL_SCISSOR_TEST);
+            }
+            if (transfer->framebuffer_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
+            else glDisable(GL_FRAMEBUFFER_SRGB);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, src_gl->framebuffer);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst_gl->framebuffer);
+            glReadBuffer(target_buffer(src_gl));
+            glDrawBuffer(target_buffer(dst_gl));
+            glBlitFramebuffer(
+                transfer->src_rect[0], transfer->src_rect[1],
+                transfer->src_rect[2], transfer->src_rect[3],
+                transfer->dst_rect[0], transfer->dst_rect[1],
+                transfer->dst_rect[2], transfer->dst_rect[3],
+                (GLbitfield)transfer->mask, (GLenum)transfer->filter);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            GLenum error = glGetError();
+            if (error != GL_NO_ERROR) {
+                return fail(reason, reason_size,
+                            "framebuffer blit transfer produced GL error 0x%x", error);
+            }
+            return EU4_OK;
+        }
+        GLuint dst_tex = resources->textures[transfer->destination_texture];
+        if (dst_tex == 0) {
+            return fail(reason, reason_size,
+                        "texture transfer references an unprepared texture");
+        }
+        const GLint sx = transfer->src_rect[0];
+        const GLint sy = transfer->src_rect[1];
+        const GLsizei width = (GLsizei)(transfer->src_rect[2] - sx);
+        const GLsizei height = (GLsizei)(transfer->src_rect[3] - sy);
+        const GLint dx = transfer->dst_rect[0];
+        const GLint dy = transfer->dst_rect[1];
+        GLuint read_fbo = src_gl->framebuffer;
+        GLenum read_buf = target_buffer(src_gl);
+        if (src_def->samples > 1 && !src_gl->default_drawable) {
+            glDisable(GL_SCISSOR_TEST);
+            glDisable(GL_FRAMEBUFFER_SRGB);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, src_gl->framebuffer);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, src_gl->resolve_framebuffer);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+            glDrawBuffer(GL_COLOR_ATTACHMENT0);
+            glBlitFramebuffer(sx, sy, sx + width, sy + height,
+                              sx, sy, sx + width, sy + height,
+                              GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            read_fbo = src_gl->resolve_framebuffer;
+            read_buf = GL_COLOR_ATTACHMENT0;
+        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo);
+        glReadBuffer(read_buf);
+        glBindTexture(GL_TEXTURE_2D, dst_tex);
+        glCopyTexSubImage2D(GL_TEXTURE_2D, (GLint)transfer->destination_level,
+                            dx, dy, sx, sy, width, height);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        GLenum error = glGetError();
+        if (error != GL_NO_ERROR) {
+            return fail(reason, reason_size,
+                        "texture copy transfer produced GL error 0x%x", error);
+        }
+        return EU4_OK;
+    }
     return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                       "operation kind is not executable");
 }
@@ -1759,11 +1970,34 @@ Eu4Status gl_read_target(Eu4GlResources *resources, uint32_t target,
                           "target %u is not prepared", target);
     }
     const Eu4Target *definition = &resources->workload->targets[target];
-    glBindFramebuffer(GL_FRAMEBUFFER, resources->targets[target].framebuffer);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
-    tight_pack();
-    glReadPixels(0, 0, (GLsizei)definition->width, (GLsizei)definition->height,
-                 GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+    const Eu4GlTarget *entry = &resources->targets[target];
+    if (definition->samples > 1 && !entry->default_drawable) {
+        GLint prev_read = 0, prev_draw = 0;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_FRAMEBUFFER_SRGB);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, entry->framebuffer);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, entry->resolve_framebuffer);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glBlitFramebuffer(0, 0, (GLint)definition->width, (GLint)definition->height,
+                          0, 0, (GLint)definition->width, (GLint)definition->height,
+                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, entry->resolve_framebuffer);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        tight_pack();
+        glReadPixels(0, 0, (GLsizei)definition->width, (GLsizei)definition->height,
+                     GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw);
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, entry->framebuffer);
+        glReadBuffer(target_buffer(entry));
+        tight_pack();
+        glReadPixels(0, 0, (GLsizei)definition->width, (GLsizei)definition->height,
+                     GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+    }
     if (glGetError() != GL_NO_ERROR) {
         return fail(reason, reason_size, "colour readback produced a GL error");
     }
@@ -1812,14 +2046,25 @@ void gl_release(Eu4GlResources *resources) {
     free(resources->texture_alive);
     if (resources->targets != NULL) {
         for (size_t i = 0; i < resources->target_count; i++) {
-            if (resources->targets[i].stencil != 0) {
+            if (resources->targets[i].resolve_color != 0) {
+                glDeleteRenderbuffers(1, &resources->targets[i].resolve_color);
+            }
+            if (resources->targets[i].resolve_framebuffer != 0) {
+                glDeleteFramebuffers(1, &resources->targets[i].resolve_framebuffer);
+            }
+            if (resources->targets[i].stencil != 0 &&
+                resources->targets[i].stencil != resources->targets[i].depth) {
                 glDeleteRenderbuffers(1, &resources->targets[i].stencil);
             }
             if (resources->targets[i].depth != 0) {
                 glDeleteRenderbuffers(1, &resources->targets[i].depth);
             }
             if (resources->targets[i].owned_color != 0) {
-                glDeleteTextures(1, &resources->targets[i].owned_color);
+                if (resources->targets[i].color_renderbuffer) {
+                    glDeleteRenderbuffers(1, &resources->targets[i].owned_color);
+                } else {
+                    glDeleteTextures(1, &resources->targets[i].owned_color);
+                }
             }
             if (resources->targets[i].framebuffer != 0) {
                 glDeleteFramebuffers(1, &resources->targets[i].framebuffer);

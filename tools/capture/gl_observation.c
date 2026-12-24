@@ -51,6 +51,12 @@
 #ifndef GL_DRAW_BUFFER0
 #define GL_DRAW_BUFFER0 0x8825
 #endif
+#ifndef GL_R32F
+#define GL_R32F 0x822E
+#endif
+#ifndef GL_LUMINANCE8
+#define GL_LUMINANCE8 0x8040
+#endif
 
 #define EU4_GL_MAX_EXTENT 8192
 #define EU4_GL_MAX_IMAGE_BYTES (128u * 1024u * 1024u)
@@ -203,24 +209,70 @@ static Eu4Status pending_error(Eu4GlObservation *observation, int phase,
     return execution(reason, reason_size, "draw_gl_error 0x%x", (unsigned)error);
 }
 
-/* Attachment readback. Tight packing is established before the call and
- * restored afterwards on every path; the cleanup is error-checked. */
-static Eu4Status read_attachment(Eu4GlObservation *observation, int phase,
-                                 int width, int height, char *reason,
-                                 size_t reason_size) {
+static Eu4Status read_attachment_buffer(Eu4GlObservation *observation, int phase,
+                                        GLenum fbo_target, GLint fbo_name,
+                                        GLenum read_buf, int width, int height,
+                                        int samples, char *reason,
+                                        size_t reason_size) {
     size_t bytes = (size_t)width * (size_t)height * 4u;
     if (bytes == 0 || bytes > EU4_GL_MAX_IMAGE_BYTES) {
         return unsupported(reason, reason_size, "attachment_extent_unsupported");
     }
     uint8_t *image = take(observation, bytes);
     if (image == NULL) return execution(reason, reason_size, "out_of_memory");
+    GLint prev_read_fbo = query_int(GL_READ_FRAMEBUFFER_BINDING);
+    GLint prev_draw_fbo = query_int(GL_DRAW_FRAMEBUFFER_BINDING);
+    GLint prev_read_buf = query_int(GL_READ_BUFFER);
+    GLint prev_draw_buf = query_int(GL_DRAW_BUFFER0);
+    GLuint resolve_fbo = 0, resolve_rb = 0;
+    bool resolved = false;
+    GLint prev_rb = 0;
+    bool prev_scissor = false, prev_srgb = false;
+    if (fbo_name != 0 && samples > 1) {
+        prev_rb = query_int(GL_RENDERBUFFER_BINDING);
+        prev_scissor = query_enabled(GL_SCISSOR_TEST);
+        prev_srgb = query_enabled(GL_FRAMEBUFFER_SRGB);
+        glGenFramebuffers(1, &resolve_fbo);
+        glGenRenderbuffers(1, &resolve_rb);
+        glBindRenderbuffer(GL_RENDERBUFFER, resolve_rb);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve_fbo);
+        glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                  GL_RENDERBUFFER, resolve_rb);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)fbo_name);
+        glReadBuffer(read_buf);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_FRAMEBUFFER_SRGB);
+        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, resolve_fbo);
+        resolved = true;
+    } else if (fbo_target == GL_DRAW_FRAMEBUFFER && prev_read_fbo != fbo_name) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)fbo_name);
+    }
     PackState pack;
     begin_tight_pack(&pack);
-    glReadBuffer((GLenum)observation->continuity[phase].draw_buffer);
+    glReadBuffer(resolved ? GL_COLOR_ATTACHMENT0 : read_buf);
     glReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, image);
     GLenum readback = glGetError();
-    glReadBuffer((GLenum)observation->continuity[phase].read_buffer);
     end_tight_pack(&pack);
+    if (resolved) {
+        if (prev_scissor) glEnable(GL_SCISSOR_TEST);
+        if (prev_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read_fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw_fbo);
+        glReadBuffer((GLenum)prev_read_buf);
+        glDrawBuffer((GLenum)prev_draw_buf);
+        glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)prev_rb);
+        glDeleteRenderbuffers(1, &resolve_rb);
+        glDeleteFramebuffers(1, &resolve_fbo);
+    } else {
+        glReadBuffer((GLenum)prev_read_buf);
+        if (fbo_target == GL_DRAW_FRAMEBUFFER && prev_read_fbo != fbo_name) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read_fbo);
+        }
+    }
     if (readback != GL_NO_ERROR) {
         return execution(reason, reason_size, "readback_failed");
     }
@@ -229,124 +281,257 @@ static Eu4Status read_attachment(Eu4GlObservation *observation, int phase,
     return EU4_OK;
 }
 
-static GLint attachment_property(GLenum attachment, GLenum property) {
+static GLint fbo_attachment_property(GLenum fbo_target, GLenum attachment,
+                                     GLenum property) {
     GLint value = 0;
-    glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, attachment, property, &value);
+    glGetFramebufferAttachmentParameteriv(fbo_target, attachment, property, &value);
     return value;
+}
+
+static void query_renderbuffer_info(uint32_t name, int32_t *internal_format,
+                                    int32_t *width, int32_t *height) {
+    GLint prev = query_int(GL_RENDERBUFFER_BINDING);
+    glBindRenderbuffer(GL_RENDERBUFFER, name);
+    if (internal_format) {
+        glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_INTERNAL_FORMAT,
+                                     internal_format);
+    }
+    if (width) {
+        glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, width);
+    }
+    if (height) {
+        glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, height);
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)prev);
+}
+
+static bool capture_target_format(int32_t format) {
+    return format == GL_RGBA8 || format == GL_RGB8 ||
+           format == GL_SRGB8_ALPHA8 || format == GL_R32F;
+}
+
+static bool target_allows_seed_readback(const Eu4GlContinuity *witness) {
+    return witness->samples <= 1 && witness->depth_type == GL_NONE &&
+           witness->stencil_type == GL_NONE &&
+           (witness->internal_format == GL_RGBA8 ||
+            witness->internal_format == GL_SRGB8_ALPHA8);
+}
+
+/* Observe one framebuffer attachment configuration (draw or read FBO). When
+ * `allow_read` is true, reads a pre/post image according to initialization and
+ * observation settings; multisampled, depth/stencil and R32F targets never
+ * acquire a single-sample seed image at phase 0 unless `drawable_image` is set. */
+static Eu4Status collect_fbo_witness(Eu4GlObservation *observation, int phase,
+                                     GLenum fbo_target, GLint fbo_name,
+                                     GLint buffer_enum, Eu4GlContinuity *witness,
+                                     bool allow_read, char *reason,
+                                     size_t reason_size) {
+    memset(witness, 0, sizeof(*witness));
+    witness->context = observation->context;
+    witness->draw_framebuffer = fbo_name;
+    witness->read_framebuffer = fbo_name;
+    witness->draw_buffer = buffer_enum;
+    witness->read_buffer = buffer_enum;
+    GLint prev_draw = query_int(GL_DRAW_FRAMEBUFFER_BINDING);
+    bool switched_draw = (fbo_target == GL_READ_FRAMEBUFFER && prev_draw != fbo_name);
+    if (switched_draw) glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)fbo_name);
+
+    Eu4Status status = EU4_OK;
+    if (fbo_name == 0) {
+        GLint extent[2] = {0};
+        CGLError backing = CGLGetParameter((CGLContextObj)observation->context,
+                                           kCGLCPSurfaceBackingSize, extent);
+        witness->samples = query_int(GL_SAMPLES);
+        if (observation->scope == EU4_GL_SCOPE_CAPTURE &&
+            backing == kCGLNoError && extent[0] == 0 && extent[1] == 0) {
+            if (observation->surface.valid) {
+                extent[0] = observation->surface.backing[0];
+                extent[1] = observation->surface.backing[1];
+                observation->surface_witness_used = true;
+            } else if (observation->drawable_image &&
+                       observation->drawable_view_extent[0] > 0) {
+                memcpy(extent, observation->drawable_view_extent, sizeof(extent));
+                observation->drawable_view_extent_used = true;
+            }
+        }
+        if (buffer_enum != GL_BACK || backing != kCGLNoError ||
+            extent[0] <= 0 || extent[1] <= 0 ||
+            extent[0] > EU4_GL_MAX_EXTENT || extent[1] > EU4_GL_MAX_EXTENT) {
+            status = unsupported(reason, reason_size,
+                "drawable_back_buffer_unobserved buffer=0x%x extent=%dx%d samples=%d cgl=%d",
+                buffer_enum, extent[0], extent[1], witness->samples, backing);
+        } else {
+            witness->width = extent[0];
+            witness->height = extent[1];
+            witness->framebuffer_status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+            if (witness->framebuffer_status != GL_FRAMEBUFFER_COMPLETE) {
+                status = unsupported(reason, reason_size, "drawable_incomplete");
+            } else {
+                witness->color_bits[0] = query_int(GL_RED_BITS);
+                witness->color_bits[1] = query_int(GL_GREEN_BITS);
+                witness->color_bits[2] = query_int(GL_BLUE_BITS);
+                witness->color_bits[3] = query_int(GL_ALPHA_BITS);
+                witness->depth_bits = query_int(GL_DEPTH_BITS);
+                witness->stencil_bits = query_int(GL_STENCIL_BITS);
+                witness->depth_type = witness->depth_bits > 0 ? GL_RENDERBUFFER : GL_NONE;
+                witness->stencil_type = witness->stencil_bits > 0 ? GL_RENDERBUFFER : GL_NONE;
+                if (witness->color_bits[0] == 8 && witness->color_bits[1] == 8 &&
+                    witness->color_bits[2] == 8 && witness->color_bits[3] == 8) {
+                    witness->internal_format = GL_RGBA8;
+                }
+                if (observation->scope == EU4_GL_SCOPE_CAPTURE &&
+                    !observation->drawable_image && witness->internal_format != GL_RGBA8) {
+                    status = unsupported(reason, reason_size, "drawable_format_unsupported");
+                }
+            }
+        }
+    } else {
+        if (buffer_enum != GL_COLOR_ATTACHMENT0) {
+            status = unsupported(reason, reason_size, "draw_buffer_unsupported 0x%x",
+                                 (unsigned)buffer_enum);
+        } else {
+            witness->framebuffer_status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+            if (witness->framebuffer_status != GL_FRAMEBUFFER_COMPLETE) {
+                status = unsupported(reason, reason_size, "framebuffer_incomplete 0x%x",
+                                     (unsigned)witness->framebuffer_status);
+            }
+        }
+        if (status == EU4_OK) {
+            const GLenum kType = GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE;
+            const GLenum kName = GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME;
+            witness->attachment_type = fbo_attachment_property(
+                GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, kType);
+            GLint name = fbo_attachment_property(
+                GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, kName);
+            witness->attachment_name = (uint32_t)name;
+            witness->samples = query_int(GL_SAMPLES);
+            if (witness->attachment_type == GL_TEXTURE) {
+                GLint level = fbo_attachment_property(
+                    GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                    GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL);
+                witness->attachment_level = level;
+                if (observation->scope == EU4_GL_SCOPE_CAPTURE && level != 0) {
+                    status = unsupported(reason, reason_size, "attachment_level_unsupported");
+                } else {
+                    GLint previous_texture = query_int(GL_TEXTURE_BINDING_2D);
+                    glBindTexture(GL_TEXTURE_2D, (GLuint)name);
+                    if (query_int(GL_TEXTURE_BINDING_2D) != name) {
+                        glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
+                        status = unsupported(reason, reason_size, "attachment_binding_failed");
+                    } else {
+                        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_INTERNAL_FORMAT,
+                                                 &witness->internal_format);
+                        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH,
+                                                 &witness->width);
+                        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_HEIGHT,
+                                                 &witness->height);
+                        glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
+                    }
+                }
+            } else if (witness->attachment_type == GL_RENDERBUFFER) {
+                query_renderbuffer_info((uint32_t)name, &witness->internal_format,
+                                        &witness->width, &witness->height);
+            } else {
+                status = unsupported(reason, reason_size, "attachment_not_texture 0x%x",
+                                     (unsigned)witness->attachment_type);
+            }
+            if (status == EU4_OK) {
+                const GLenum color_props[4] = {
+                    GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE,
+                    GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE,
+                    GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE,
+                    GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE,
+                };
+                for (size_t i = 0; i < 4; i++) {
+                    witness->color_bits[i] = fbo_attachment_property(
+                        GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, color_props[i]);
+                }
+                witness->depth_type = fbo_attachment_property(
+                    GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, kType);
+                if (witness->depth_type == GL_RENDERBUFFER) {
+                    witness->depth_name = (uint32_t)fbo_attachment_property(
+                        GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, kName);
+                    witness->depth_bits = fbo_attachment_property(
+                        GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                        GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE);
+                    query_renderbuffer_info(witness->depth_name, &witness->depth_format,
+                                            NULL, NULL);
+                } else if (witness->depth_type != GL_NONE) {
+                    status = unsupported(reason, reason_size, "depth_attachment_type_unsupported");
+                }
+                if (status == EU4_OK) {
+                    witness->stencil_type = fbo_attachment_property(
+                        GL_DRAW_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, kType);
+                    if (witness->stencil_type == GL_RENDERBUFFER) {
+                        witness->stencil_name = (uint32_t)fbo_attachment_property(
+                            GL_DRAW_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, kName);
+                        witness->stencil_bits = fbo_attachment_property(
+                            GL_DRAW_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
+                            GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE);
+                        query_renderbuffer_info(witness->stencil_name,
+                                                &witness->stencil_format, NULL, NULL);
+                    } else if (witness->stencil_type != GL_NONE) {
+                        status = unsupported(reason, reason_size,
+                                             "stencil_attachment_type_unsupported");
+                    }
+                }
+            }
+            if (status == EU4_OK &&
+                (witness->width <= 0 || witness->height <= 0 ||
+                 witness->width > EU4_GL_MAX_EXTENT || witness->height > EU4_GL_MAX_EXTENT)) {
+                status = unsupported(reason, reason_size, "attachment_extent_unsupported");
+            }
+            if (status == EU4_OK && observation->scope == EU4_GL_SCOPE_CAPTURE &&
+                !capture_target_format(witness->internal_format)) {
+                status = unsupported(reason, reason_size, "unsupported_target_format");
+            }
+        }
+    }
+    if (switched_draw) glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw);
+    if (status != EU4_OK || !allow_read) return status;
+
+    if (phase == 1 && observation->skip_post_image) return EU4_OK;
+    if (phase == 0 && !observation->drawable_image) {
+        if (observation->skip_pre_image) return EU4_OK;
+        if (observation->known_attachment &&
+            observation->known_attachment(observation->attachment_owner, witness)) {
+            return EU4_OK;
+        }
+        if (observation->scope == EU4_GL_SCOPE_CAPTURE &&
+            !target_allows_seed_readback(witness)) {
+            return EU4_OK;
+        }
+    }
+    return read_attachment_buffer(observation, phase, fbo_target, fbo_name,
+                                  (GLenum)buffer_enum, witness->width,
+                                  witness->height, witness->samples, reason,
+                                  reason_size);
 }
 
 /* One attachment witness, used by both the input-state and continuity scopes. */
 static Eu4Status collect_continuity(Eu4GlObservation *observation, int phase,
                                     char *reason, size_t reason_size) {
-    Eu4GlContinuity *witness = &observation->continuity[phase];
-    memset(witness, 0, sizeof(*witness));
-    witness->context = observation->context;
-    witness->draw_framebuffer = query_int(GL_DRAW_FRAMEBUFFER_BINDING);
-    witness->read_framebuffer = query_int(GL_READ_FRAMEBUFFER_BINDING);
-    witness->read_buffer = query_int(GL_READ_BUFFER);
-    if (witness->draw_framebuffer != witness->read_framebuffer)
+    GLint draw_fbo = query_int(GL_DRAW_FRAMEBUFFER_BINDING);
+    GLint read_fbo = query_int(GL_READ_FRAMEBUFFER_BINDING);
+    GLint read_buf = query_int(GL_READ_BUFFER);
+    if (draw_fbo != read_fbo) {
         return unsupported(reason, reason_size, "read_framebuffer_differs");
+    }
     /* Check every draw slot, since GL_DRAW_BUFFER reports only the first. */
-    witness->draw_buffer = query_int(GL_DRAW_BUFFER0);
+    GLint draw_buf = query_int(GL_DRAW_BUFFER0);
     GLint draw_buffers = query_int(GL_MAX_DRAW_BUFFERS);
     for (GLint i = 1; i < draw_buffers; i++) {
-        if (query_int(GL_DRAW_BUFFER0 + i) != GL_NONE)
+        if (query_int(GL_DRAW_BUFFER0 + i) != GL_NONE) {
             return unsupported(reason, reason_size, "multiple_draw_buffers");
-    }
-    if (observation->scope == EU4_GL_SCOPE_CAPTURE && witness->draw_framebuffer == 0) {
-        GLint extent[2] = {0};
-        CGLError backing = CGLGetParameter((CGLContextObj)observation->context,
-                                            kCGLCPSurfaceBackingSize, extent);
-        witness->samples = query_int(GL_SAMPLES);
-        if (observation->drawable_image && backing == kCGLNoError &&
-            extent[0] == 0 && extent[1] == 0 && observation->drawable_view_extent[0] > 0) {
-            memcpy(extent, observation->drawable_view_extent, sizeof(extent));
-            observation->drawable_view_extent_used = true;
-        }
-        if (witness->draw_buffer != GL_BACK || backing != kCGLNoError ||
-            extent[0] <= 0 || extent[1] <= 0 ||
-            extent[0] > EU4_GL_MAX_EXTENT || extent[1] > EU4_GL_MAX_EXTENT ||
-            (!observation->drawable_image && witness->samples > 1))
-            return unsupported(reason, reason_size,
-                "drawable_back_buffer_unobserved buffer=0x%x extent=%dx%d samples=%d cgl=%d",
-                witness->draw_buffer, extent[0], extent[1], witness->samples, backing);
-        witness->width = extent[0];
-        witness->height = extent[1];
-        witness->framebuffer_status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
-        if (witness->framebuffer_status != GL_FRAMEBUFFER_COMPLETE)
-            return unsupported(reason, reason_size, "drawable_incomplete");
-        witness->depth_type = query_int(GL_DEPTH_BITS) ? GL_RENDERBUFFER : GL_NONE;
-        witness->stencil_type = query_int(GL_STENCIL_BITS) ? GL_RENDERBUFFER : GL_NONE;
-        if (query_int(GL_RED_BITS) == 8 && query_int(GL_GREEN_BITS) == 8 &&
-            query_int(GL_BLUE_BITS) == 8 && query_int(GL_ALPHA_BITS) == 8)
-            witness->internal_format = GL_RGBA8;
-        if (!observation->drawable_image &&
-            (witness->internal_format != GL_RGBA8 || witness->depth_type || witness->stencil_type))
-            return unsupported(reason, reason_size, "drawable_initialization_unrepresented");
-        if ((phase == 1 && observation->skip_post_image) ||
-            (phase == 0 && !observation->drawable_image && observation->known_attachment &&
-             observation->known_attachment(observation->attachment_owner, witness))) return EU4_OK;
-        return read_attachment(observation, phase, extent[0], extent[1], reason, reason_size);
-    }
-    if (witness->draw_buffer != GL_COLOR_ATTACHMENT0) {
-        return unsupported(reason, reason_size, "draw_buffer_unsupported 0x%x",
-                           (unsigned)witness->draw_buffer);
-    }
-    witness->framebuffer_status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
-    if (witness->framebuffer_status != GL_FRAMEBUFFER_COMPLETE) {
-        return unsupported(reason, reason_size, "framebuffer_incomplete 0x%x",
-                           (unsigned)witness->framebuffer_status);
-    }
-    const GLenum type = GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE;
-    witness->attachment_type = attachment_property(GL_COLOR_ATTACHMENT0, type);
-    if (witness->attachment_type != GL_TEXTURE)
-        return unsupported(reason, reason_size, "attachment_not_texture 0x%x",
-                           (unsigned)witness->attachment_type);
-    GLint level = attachment_property(GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL);
-    GLint name = attachment_property(GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-    witness->attachment_level = level;
-    witness->attachment_name = (uint32_t)name;
-    witness->depth_type = attachment_property(GL_DEPTH_ATTACHMENT, type);
-    witness->stencil_type = attachment_property(GL_STENCIL_ATTACHMENT, type);
-    witness->samples = query_int(GL_SAMPLES);
-    if (observation->scope == EU4_GL_SCOPE_CAPTURE) {
-        if (level != 0)
-            return unsupported(reason, reason_size, "attachment_level_unsupported");
-        if (witness->depth_type != GL_NONE)
-            return unsupported(reason, reason_size, "depth_attachment_present");
-        if (witness->stencil_type != GL_NONE)
-            return unsupported(reason, reason_size, "stencil_attachment_present");
-    }
-    GLint previous_texture = query_int(GL_TEXTURE_BINDING_2D);
-    glBindTexture(GL_TEXTURE_2D, (GLuint)name);
-    if (query_int(GL_TEXTURE_BINDING_2D) != name) {
-        glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
-        return unsupported(reason, reason_size, "attachment_binding_failed");
-    }
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_INTERNAL_FORMAT,
-                             &witness->internal_format);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH,
-                             &witness->width);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_HEIGHT,
-                             &witness->height);
-    glBindTexture(GL_TEXTURE_2D, (GLuint)previous_texture);
-    if (witness->width <= 0 || witness->height <= 0 ||
-        witness->width > EU4_GL_MAX_EXTENT || witness->height > EU4_GL_MAX_EXTENT) {
-        return unsupported(reason, reason_size, "attachment_extent_unsupported");
-    }
-    if (observation->scope == EU4_GL_SCOPE_CAPTURE) {
-        if (witness->internal_format != GL_RGBA8) {
-            return unsupported(reason, reason_size, "unsupported_target_format");
-        }
-        if (witness->samples > 1) {
-            return unsupported(reason, reason_size, "multisample_target");
         }
     }
-    if ((phase == 1 && observation->skip_post_image) ||
-        (phase == 0 && observation->known_attachment != NULL &&
-         observation->known_attachment(observation->attachment_owner, witness)))
-        return EU4_OK;
-    return read_attachment(observation, phase, witness->width, witness->height, reason, reason_size);
+    Eu4Status status = collect_fbo_witness(
+        observation, phase, GL_DRAW_FRAMEBUFFER, draw_fbo, draw_buf,
+        &observation->continuity[phase], true, reason, reason_size);
+    if (status == EU4_OK) {
+        observation->continuity[phase].read_buffer = read_buf;
+    }
+    return status;
 }
 
 static Eu4Status collect_program(Eu4GlObservation *observation,
@@ -425,13 +610,17 @@ static bool simple_uniform_name(const char *name) {
 }
 
 static bool capture_texture_format(uint32_t format, uint32_t width, uint32_t height) {
-    return format == GL_RGBA8 && width > 0 && height > 0 &&
-           width <= EU4_GL_MAX_EXTENT && height <= EU4_GL_MAX_EXTENT;
+    uint32_t row = 0;
+    uint64_t payload = 0;
+    return width > 0 && height > 0 &&
+           width <= EU4_GL_MAX_EXTENT && height <= EU4_GL_MAX_EXTENT &&
+           eu4_gfx_texture_extent(format, width, height, &row, &payload) &&
+           payload <= EU4_GL_MAX_IMAGE_BYTES;
 }
 
 static bool capture_texture_levels(uint32_t filter, int32_t base, int32_t max) {
-    return base == 0 &&
-           (max <= 0 || filter < GL_NEAREST_MIPMAP_NEAREST || filter > GL_LINEAR_MIPMAP_LINEAR);
+    (void)filter;
+    return base == 0 && max >= 0;
 }
 
 static Eu4Status capture_draw_domain(const Eu4Workload *workload,
@@ -487,12 +676,19 @@ Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
                                  size_t reason_size) {
     for (size_t i = 0; i < workload->target_count; i++) {
         const Eu4Target *target = &workload->targets[i];
-        if (target->internal_format != GL_RGBA8 || target->samples != 1 ||
-            target->depth_bits || target->stencil_bits)
+        if (!capture_target_format((int32_t)target->internal_format) ||
+            target->samples == 0 ||
+            (target->depth_bits != 0 && target->depth_bits != 16 &&
+             target->depth_bits != 24 && target->depth_bits != 32) ||
+            (target->stencil_bits != 0 && target->stencil_bits != 8))
             return unsupported(reason, reason_size, "unsupported_captured_target");
-        for (size_t c = 0; c < 4; c++)
-            if (target->color_bits[c] != 8)
+        const bool rgb8 = target->internal_format == GL_RGB8;
+        const bool r32f = target->internal_format == GL_R32F;
+        for (size_t c = 0; c < 4; c++) {
+            uint32_t expected = r32f ? (c == 0 ? 32u : 0u) : (rgb8 && c == 3 ? 0u : 8u);
+            if (target->color_bits[c] != expected)
                 return unsupported(reason, reason_size, "unsupported_captured_color_precision");
+        }
     }
     for (size_t i = 0; i < workload->program_count; i++) {
         const Eu4Program *program = &workload->programs[i];
@@ -508,12 +704,23 @@ Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
     for (size_t i = 0; i < workload->texture_count; i++) {
         const Eu4Texture *t = &workload->textures[i];
         if (t->level_count == 0) continue; /* target-backed texture */
-        const Eu4TextureLevel *level = t->levels;
-        if (t->level_count != 1 || level->level != 0 || level->layout != EU4_LAYOUT_RGBA8 ||
-            !capture_texture_format(level->internal_format, level->width, level->height))
-            return unsupported(reason, reason_size, "unsupported_captured_texture");
-        if (level->data.size != (size_t)level->row_stride * level->height)
-            return invalid(reason, reason_size, "captured_texture_payload_extent");
+        for (size_t j = 0; j < t->level_count; j++) {
+            const Eu4TextureLevel *level = &t->levels[j];
+            uint32_t row = 0;
+            uint64_t payload = 0;
+            if (!capture_texture_format(level->internal_format, level->width, level->height) ||
+                !eu4_gfx_texture_extent(level->internal_format, level->width,
+                                        level->height, &row, &payload))
+                return unsupported(reason, reason_size, "unsupported_captured_texture");
+            if (t->target == GL_TEXTURE_CUBE_MAP) {
+                for (uint32_t f = 0; f < EU4_MAX_CUBE_FACES; f++) {
+                    if (level->faces[f].size != (size_t)payload)
+                        return invalid(reason, reason_size, "captured_texture_payload_extent");
+                }
+            } else if (level->data.size != (size_t)payload) {
+                return invalid(reason, reason_size, "captured_texture_payload_extent");
+            }
+        }
     }
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
@@ -522,7 +729,9 @@ Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason,
                                                    reason, reason_size);
             if (status != EU4_OK) return status;
         } else if (operation->kind == EU4_OP_CLEAR &&
-                   (operation->value.clear.mask != GL_COLOR_BUFFER_BIT ||
+                   ((operation->value.clear.mask &
+                     ~(EU4_CLEAR_COLOR | EU4_CLEAR_DEPTH | EU4_CLEAR_STENCIL)) != 0 ||
+                    operation->value.clear.mask == 0 ||
                     !operation->value.clear.state.gl_captured)) {
             return unsupported(reason, reason_size, "unsupported_captured_clear");
         }
@@ -844,7 +1053,7 @@ static Eu4Status query_native_level(GLenum target, GLint level, uint32_t unit,
         return unsupported(reason, reason_size, "unsupported_texture_format %u",
                            unit);
     }
-    if (descriptor->format == 0x83F3u) {
+    if (eu4_gfx_compressed_format((uint32_t)descriptor->format)) {
         GLint compressed_size = 0;
         glGetTexLevelParameteriv(target, level, GL_TEXTURE_COMPRESSED_IMAGE_SIZE,
                                  &compressed_size);
@@ -900,10 +1109,14 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
             return unsupported(reason, reason_size,
                                "unsupported_texture_levels %u", unit);
         }
-        last_level = 0;
-        if (target != GL_TEXTURE_2D) {
+        if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP) {
             return unsupported(reason, reason_size,
                                "unsupported_texture_target %u", unit);
+        }
+        if (!eu4_gfx_mipmapped_filter(min_filter)) {
+            last_level = base_level;
+        } else if (max_level < last_level) {
+            last_level = max_level;
         }
     }
     Eu4TextureLevel *levels = take(
@@ -947,20 +1160,16 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
                                    "cube_face_extent_mismatch %u", unit);
             }
         }
-        if (observation->scope == EU4_GL_SCOPE_CAPTURE &&
-            first.format != GL_RGBA8) {
-            end_tight_pack(&pack);
-            return unsupported(reason, reason_size,
-                               "unsupported_texture_format %u", unit);
-        }
+        const bool compressed = eu4_gfx_compressed_format((uint32_t)first.format);
         Eu4TextureLevel level_record = {
             .level = (int32_t)level,
             .width = (uint32_t)first.width,
             .height = (uint32_t)first.height,
             .internal_format = (uint32_t)first.format,
             .layout = first.format == 0x881Au ? EU4_LAYOUT_RGBA16F
-                                              : EU4_LAYOUT_RGBA8,
-            .compressed = first.format == 0x83F3u,
+                    : first.format == GL_LUMINANCE8 ? EU4_LAYOUT_L8
+                                                    : EU4_LAYOUT_RGBA8,
+            .compressed = compressed,
             .row_stride = first.row_bytes,
         };
         for (uint32_t face = 0; face < face_count; face++) {
@@ -972,8 +1181,11 @@ static Eu4Status texture_content(Eu4GlObservation *observation, uint32_t unit,
                 end_tight_pack(&pack);
                 return execution(reason, reason_size, "out_of_memory");
             }
-            if (faces[face].format == 0x83F3u) {
+            if (compressed) {
                 glGetCompressedTexImage(read_target, level, pixels);
+            } else if (faces[face].format == GL_LUMINANCE8) {
+                glGetTexImage(read_target, level, GL_LUMINANCE,
+                              GL_UNSIGNED_BYTE, pixels);
             } else {
                 glGetTexImage(read_target, level, GL_RGBA,
                               faces[face].format == 0x881Au ? 0x140Bu
@@ -1170,8 +1382,21 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
                             if (base || sampler.min_filter >= GL_NEAREST_MIPMAP_NEAREST)
                                 status = unsupported(reason, reason_size, "unsupported_target_texture_sampling");
                         } else {
-                            status = texture_content(observation, (uint32_t)unit, sampler_target,
-                                                     sampler.min_filter, texture, reason, reason_size);
+                            GLint base = 0, max_l = 0;
+                            glGetTexParameteriv(sampler_target, GL_TEXTURE_BASE_LEVEL, &base);
+                            glGetTexParameteriv(sampler_target, GL_TEXTURE_MAX_LEVEL, &max_l);
+                            if (observation->reuse_texture &&
+                                observation->reuse_texture(observation->attachment_owner,
+                                                           (uint32_t)native, sampler_target,
+                                                           base, max_l, sampler.min_filter)) {
+                                texture->target = sampler_target;
+                                texture->base_level = base;
+                                texture->max_level = max_l;
+                                texture->level_count = 0;
+                            } else {
+                                status = texture_content(observation, (uint32_t)unit, sampler_target,
+                                                         sampler.min_filter, texture, reason, reason_size);
+                            }
                         }
                         if (status == EU4_OK) {
                             texture_names[texture_index] = (GLuint)native;
@@ -1223,52 +1448,40 @@ static Eu4Status collect_uniforms(Eu4GlObservation *observation,
     return EU4_OK;
 }
 
-static Eu4Status fill_target(Eu4GlObservation *observation, Eu4Target *target,
-                             int phase, char *reason, size_t reason_size) {
-    const Eu4GlContinuity *witness = &observation->continuity[phase];
+static Eu4Status fill_target_from_witness(const Eu4GlContinuity *witness,
+                                          Eu4Bytes seed_image, Eu4Target *target) {
+    memset(target, 0, sizeof(*target));
     target->width = (uint32_t)witness->width;
     target->height = (uint32_t)witness->height;
     target->internal_format = (uint32_t)witness->internal_format;
     target->samples = witness->samples > 1 ? (uint32_t)witness->samples : 1u;
     target->srgb = witness->internal_format == GL_SRGB8_ALPHA8;
-    target->initialization = EU4_ATTACHMENT_SEED;
     target->color_texture = -1;
-    target->initial_layout = EU4_LAYOUT_BGRA8;
-    target->initial_origin = EU4_ORIGIN_LOWER_LEFT;
-    target->initial_color =
-        (Eu4Bytes){observation->image[phase], observation->image_bytes[phase]};
-    if (!witness->draw_framebuffer) {
-        for (size_t i = 0; i < 4; i++) target->color_bits[i] = 8;
-        return EU4_OK;
-    }
-    const GLenum attachments[4] = {
-        GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE, GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE,
-        GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE, GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE,
-    };
+    target->drawable = witness->draw_framebuffer == 0;
     for (size_t i = 0; i < 4; i++) {
-        GLint value = 0;
-        glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,
-                                              GL_COLOR_ATTACHMENT0,
-                                              attachments[i], &value);
-        target->color_bits[i] = (uint32_t)value;
+        target->color_bits[i] = (uint32_t)witness->color_bits[i];
     }
-    GLint value = 0;
-    if (witness->depth_type != GL_NONE) {
-        glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,
-                                              GL_DEPTH_ATTACHMENT,
-                                              GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE,
-                                              &value);
-        target->depth_bits = (uint32_t)value;
-    }
-    value = 0;
-    if (witness->stencil_type != GL_NONE) {
-        glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER,
-                                              GL_STENCIL_ATTACHMENT,
-                                              GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE,
-                                              &value);
-        target->stencil_bits = (uint32_t)value;
+    target->depth_bits = (uint32_t)witness->depth_bits;
+    target->stencil_bits = (uint32_t)witness->stencil_bits;
+    if (seed_image.data != NULL && seed_image.size > 0) {
+        target->initialization = EU4_ATTACHMENT_SEED;
+        target->initial_layout = EU4_LAYOUT_BGRA8;
+        target->initial_origin = EU4_ORIGIN_LOWER_LEFT;
+        target->initial_color = seed_image;
+    } else {
+        target->initialization = EU4_ATTACHMENT_UNDEFINED;
     }
     return EU4_OK;
+}
+
+static Eu4Status fill_target(Eu4GlObservation *observation, Eu4Target *target,
+                             int phase, char *reason, size_t reason_size) {
+    (void)reason;
+    (void)reason_size;
+    Eu4Bytes seed = observation->drawable_image
+        ? (Eu4Bytes){NULL, 0}
+        : (Eu4Bytes){observation->image[phase], observation->image_bytes[phase]};
+    return fill_target_from_witness(&observation->continuity[phase], seed, target);
 }
 
 /* Common start for an observation phase: context identity and the pending GL
@@ -1386,15 +1599,34 @@ Eu4Status eu4_gl_observe_present(Eu4GlObservation *observation, char *reason, si
     return finish_phase(status, observation, 0, reason, size);
 }
 
+/* Read an initial colour seed only when the target is unknown, single-sample
+ * seedable, and not fully overwritten by the current clear or blit. */
+static Eu4Status seed_target_if_needed(Eu4GlObservation *observation,
+                                       const Eu4GlContinuity *witness,
+                                       bool full_color, Eu4Target *out,
+                                       char *reason, size_t reason_size) {
+    Eu4Status status = EU4_OK;
+    bool known = observation->known_attachment &&
+        observation->known_attachment(observation->attachment_owner, witness);
+    if (!known && !full_color && target_allows_seed_readback(witness)) {
+        status = read_attachment_buffer(
+            observation, 0, GL_DRAW_FRAMEBUFFER, witness->draw_framebuffer,
+            (GLenum)witness->draw_buffer, witness->width, witness->height,
+            witness->samples, reason, reason_size);
+    }
+    if (status == EU4_OK) {
+        status = fill_target_from_witness(
+            witness, (Eu4Bytes){observation->image[0], observation->image_bytes[0]},
+            out);
+    }
+    return status;
+}
+
 Eu4Status eu4_gl_observe_clear(Eu4GlObservation *observation, uint32_t mask,
                               char *reason, size_t reason_size) {
     Eu4Status status = begin_phase(observation, 0, reason, reason_size);
     if (status != EU4_OK) return status;
     status = admit_readback(observation, reason, reason_size);
-    if (status == EU4_OK)
-        status = collect_continuity(observation, 0, reason, reason_size);
-    if (status == EU4_OK)
-        status = fill_target(observation, &observation->target[0], 0, reason, reason_size);
     if (status == EU4_OK) {
         observation->operation[0].kind = EU4_OP_CLEAR;
         Eu4Clear *clear = &observation->operation[0].value.clear;
@@ -1403,8 +1635,190 @@ Eu4Status eu4_gl_observe_clear(Eu4GlObservation *observation, uint32_t mask,
         glGetDoublev(GL_DEPTH_CLEAR_VALUE, &clear->depth);
         glGetIntegerv(GL_STENCIL_CLEAR_VALUE, &clear->stencil);
         status = collect_raster_state(&clear->state, reason, reason_size);
-        if (status == EU4_OK && mask != GL_COLOR_BUFFER_BIT)
+        if (status == EU4_OK &&
+            (mask == 0 || (mask & ~(EU4_CLEAR_COLOR | EU4_CLEAR_DEPTH |
+                                    EU4_CLEAR_STENCIL)) != 0)) {
             status = unsupported(reason, reason_size, "clear_mask_unsupported");
+        }
+    }
+    /* First inspect attachment geometry without readback so a witnessed full
+       clear never reads a redundant or invalid initial colour seed. */
+    if (status == EU4_OK) {
+        bool saved_skip = observation->skip_pre_image;
+        observation->skip_pre_image = true;
+        status = collect_continuity(observation, 0, reason, reason_size);
+        observation->skip_pre_image = saved_skip;
+        if (status == EU4_OK) {
+            status = fill_target(observation, &observation->target[0], 0, reason, reason_size);
+        }
+        if (status == EU4_OK) {
+            uint32_t established = eu4_gfx_effective_clear_aspects(
+                &observation->target[0], &observation->operation[0].value.clear);
+            status = seed_target_if_needed(
+                observation, &observation->continuity[0],
+                (established & EU4_ASPECT_COLOR) != 0,
+                &observation->target[0], reason, reason_size);
+        }
+    }
+    return finish_phase(status, observation, 0, reason, reason_size);
+}
+
+Eu4Status eu4_gl_observe_copy(Eu4GlObservation *observation, uint32_t target,
+                              int32_t level, int32_t dx, int32_t dy,
+                              int32_t x, int32_t y, int32_t width,
+                              int32_t height, char *reason, size_t reason_size) {
+    Eu4Status status = begin_phase(observation, 0, reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (target != GL_TEXTURE_2D || level < 0 || width <= 0 || height <= 0 ||
+        x < 0 || y < 0 || dx < 0 || dy < 0) {
+        return finish_phase(unsupported(reason, reason_size, "copy_parameters_unsupported"),
+                            observation, 0, reason, reason_size);
+    }
+    GLint read_fbo = query_int(GL_READ_FRAMEBUFFER_BINDING);
+    GLint read_buf = query_int(GL_READ_BUFFER);
+    status = collect_fbo_witness(observation, 0, GL_READ_FRAMEBUFFER, read_fbo,
+                                 read_buf, &observation->continuity[0], false,
+                                 reason, reason_size);
+    if (status == EU4_OK) {
+        status = fill_target_from_witness(&observation->continuity[0],
+                                          (Eu4Bytes){NULL, 0},
+                                          &observation->target[0]);
+    }
+    if (status == EU4_OK &&
+        ((int64_t)x + width > observation->continuity[0].width ||
+         (int64_t)y + height > observation->continuity[0].height)) {
+        status = unsupported(reason, reason_size, "copy_source_region_out_of_bounds");
+    }
+    GLint dst_tex = query_int(GL_TEXTURE_BINDING_2D);
+    if (status == EU4_OK && dst_tex <= 0) {
+        status = unsupported(reason, reason_size, "copy_destination_unbound");
+    }
+    if (status == EU4_OK && read_fbo != 0 &&
+        observation->continuity[0].attachment_type == GL_TEXTURE &&
+        observation->continuity[0].attachment_name == (uint32_t)dst_tex) {
+        status = unsupported(reason, reason_size, "copy_self_feedback");
+    }
+    if (status == EU4_OK) {
+        observation->copy_dest_native_texture = (uint32_t)dst_tex;
+        GLint dst_w = 0, dst_h = 0, dst_fmt = 0;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH, &dst_w);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_HEIGHT, &dst_h);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_INTERNAL_FORMAT, &dst_fmt);
+        if (dst_w <= 0 || dst_h <= 0 || (int64_t)dx + width > dst_w ||
+            (int64_t)dy + height > dst_h ||
+            eu4_gfx_compressed_format((uint32_t)dst_fmt) ||
+            !capture_texture_format((uint32_t)dst_fmt, (uint32_t)dst_w, (uint32_t)dst_h)) {
+            status = unsupported(reason, reason_size, "copy_destination_unsupported");
+        } else {
+            GLint base = 0, max_l = 0, gen_mip = 0;
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, &base);
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, &max_l);
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, &gen_mip);
+            if (gen_mip != 0) {
+                status = unsupported(reason, reason_size,
+                                     "copy_destination_generate_mipmap_unsupported");
+            } else if ((observation->target_texture &&
+                 observation->target_texture(observation->attachment_owner, (uint32_t)dst_tex)) ||
+                (observation->reuse_texture &&
+                 observation->reuse_texture(observation->attachment_owner, (uint32_t)dst_tex,
+                                            GL_TEXTURE_2D, base, max_l, GL_NEAREST))) {
+                observation->copy_dest_reused = true;
+                observation->copy_dest_texture.target = GL_TEXTURE_2D;
+                observation->copy_dest_texture.base_level = base;
+                observation->copy_dest_texture.max_level = max_l;
+                observation->copy_dest_texture.level_count = 0;
+            } else {
+                status = texture_content(observation, 0, GL_TEXTURE_2D, GL_NEAREST,
+                                         &observation->copy_dest_texture, reason,
+                                         reason_size);
+            }
+        }
+    }
+    if (status == EU4_OK) {
+        observation->operation[0].kind = EU4_OP_TRANSFER;
+        Eu4Transfer *transfer = &observation->operation[0].value.transfer;
+        memset(transfer, 0, sizeof(*transfer));
+        transfer->dst_is_texture = true;
+        transfer->destination_target = EU4_NO_TARGET;
+        transfer->destination_texture = EU4_NO_TEXTURE_INDEX;
+        transfer->destination_level = level;
+        transfer->src_rect[0] = x;
+        transfer->src_rect[1] = y;
+        transfer->src_rect[2] = x + width;
+        transfer->src_rect[3] = y + height;
+        transfer->dst_rect[0] = dx;
+        transfer->dst_rect[1] = dy;
+        transfer->dst_rect[2] = dx + width;
+        transfer->dst_rect[3] = dy + height;
+        transfer->mask = EU4_CLEAR_COLOR;
+        transfer->filter = GL_NEAREST;
+    }
+    return finish_phase(status, observation, 0, reason, reason_size);
+}
+
+Eu4Status eu4_gl_observe_blit(Eu4GlObservation *observation,
+                              int32_t sx0, int32_t sy0, int32_t sx1, int32_t sy1,
+                              int32_t dx0, int32_t dy0, int32_t dx1, int32_t dy1,
+                              uint32_t mask, uint32_t filter, char *reason,
+                              size_t reason_size) {
+    Eu4Status status = begin_phase(observation, 0, reason, reason_size);
+    if (status != EU4_OK) return status;
+    GLint read_fbo = query_int(GL_READ_FRAMEBUFFER_BINDING);
+    GLint draw_fbo = query_int(GL_DRAW_FRAMEBUFFER_BINDING);
+    GLint read_buf = query_int(GL_READ_BUFFER);
+    GLint draw_buf = query_int(GL_DRAW_BUFFER0);
+    if (read_fbo == draw_fbo) {
+        return finish_phase(unsupported(reason, reason_size, "blit_self_feedback"),
+                            observation, 0, reason, reason_size);
+    }
+    status = collect_fbo_witness(observation, 0, GL_READ_FRAMEBUFFER, read_fbo,
+                                 read_buf, &observation->continuity[0], false,
+                                 reason, reason_size);
+    if (status == EU4_OK) {
+        status = fill_target_from_witness(&observation->continuity[0],
+                                          (Eu4Bytes){NULL, 0},
+                                          &observation->target[0]);
+    }
+    bool scissor = query_enabled(GL_SCISSOR_TEST);
+    int32_t scissor_box[4] = {0};
+    glGetIntegerv(GL_SCISSOR_BOX, scissor_box);
+    bool srgb = query_enabled(GL_FRAMEBUFFER_SRGB);
+    if (status == EU4_OK) {
+        bool saved_skip = observation->skip_pre_image;
+        observation->skip_pre_image = true;
+        status = collect_fbo_witness(observation, 0, GL_DRAW_FRAMEBUFFER, draw_fbo,
+                                     draw_buf, &observation->dst_continuity[0], false,
+                                     reason, reason_size);
+        observation->skip_pre_image = saved_skip;
+        if (status == EU4_OK) {
+            observation->dst_continuity_present[0] = true;
+            const int32_t dst_rect[4] = {dx0, dy0, dx1, dy1};
+            bool full = (mask & EU4_CLEAR_COLOR) != 0 &&
+                eu4_gfx_transfer_covers_extent(
+                    dst_rect, scissor, scissor_box,
+                    (uint32_t)observation->dst_continuity[0].width,
+                    (uint32_t)observation->dst_continuity[0].height);
+            status = seed_target_if_needed(
+                observation, &observation->dst_continuity[0], full,
+                &observation->dst_target[0], reason, reason_size);
+        }
+    }
+    if (status == EU4_OK) {
+        observation->operation[0].kind = EU4_OP_TRANSFER;
+        Eu4Transfer *transfer = &observation->operation[0].value.transfer;
+        memset(transfer, 0, sizeof(*transfer));
+        transfer->dst_is_texture = false;
+        transfer->destination_target = EU4_NO_TARGET;
+        transfer->destination_texture = EU4_NO_TEXTURE_INDEX;
+        transfer->src_rect[0] = sx0; transfer->src_rect[1] = sy0;
+        transfer->src_rect[2] = sx1; transfer->src_rect[3] = sy1;
+        transfer->dst_rect[0] = dx0; transfer->dst_rect[1] = dy0;
+        transfer->dst_rect[2] = dx1; transfer->dst_rect[3] = dy1;
+        transfer->mask = mask;
+        transfer->filter = filter;
+        transfer->scissor = scissor;
+        memcpy(transfer->scissor_box, scissor_box, sizeof(scissor_box));
+        transfer->framebuffer_srgb = srgb;
     }
     return finish_phase(status, observation, 0, reason, reason_size);
 }
@@ -1424,7 +1838,24 @@ Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
     }
     Eu4Status status = begin_phase(observation, 1, reason, reason_size);
     if (status != EU4_OK) return status;
-    status = collect_continuity(observation, 1, reason, reason_size);
+    if (observation->operation[0].kind == EU4_OP_TRANSFER) {
+        GLint read_fbo = query_int(GL_READ_FRAMEBUFFER_BINDING);
+        GLint read_buf = query_int(GL_READ_BUFFER);
+        status = collect_fbo_witness(observation, 1, GL_READ_FRAMEBUFFER, read_fbo,
+                                     read_buf, &observation->continuity[1], false,
+                                     reason, reason_size);
+        if (status == EU4_OK && observation->dst_continuity_present[0]) {
+            GLint draw_fbo = query_int(GL_DRAW_FRAMEBUFFER_BINDING);
+            GLint draw_buf = query_int(GL_DRAW_BUFFER0);
+            status = collect_fbo_witness(observation, 1, GL_DRAW_FRAMEBUFFER, draw_fbo,
+                                         draw_buf, &observation->dst_continuity[1],
+                                         !observation->skip_post_image, reason,
+                                         reason_size);
+            if (status == EU4_OK) observation->dst_continuity_present[1] = true;
+        }
+    } else {
+        status = collect_continuity(observation, 1, reason, reason_size);
+    }
     Eu4Status final = drain_errors(status, reason, reason_size);
     if (final == EU4_OK) observation->continuity_present[1] = true;
     return final;

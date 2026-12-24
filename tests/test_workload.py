@@ -307,9 +307,60 @@ class OrderedWorkloadContractTests(unittest.TestCase):
             "contradictory mixed forms": (lambda _, d: d.update(draw={}), INVALID, "cannot also carry"),
             "malformed present collection": (
                 lambda _, d: d["operations"][0].update(uniforms="invalid"), INVALID, "malformed collection"),
-            "unevidenced texture copy": (
-                lambda _, d: d["operations"].append({"kind": "copy"}), UNSUPPORTED,
-                "no admitted execution semantics"),
+            "unknown operation kind": (
+                lambda _, d: d["operations"].append({"kind": "copy"}), INVALID,
+                "unknown kind"),
+            "multisample seed target": (
+                lambda _, d: d["targets"][0].__setitem__("samples", 4), INVALID,
+                "single-sample seed image"),
+            "depth-only clear leaves colour undefined": (
+                lambda _, d: (
+                    d["targets"][0].update(initialization="undefined", depth_bits=32),
+                    d["targets"][0].pop("initial_color", None),
+                    d["targets"][0].pop("initial_layout", None),
+                    d["targets"][0].pop("initial_origin", None),
+                    d["operations"].__setitem__(0, {
+                        "kind": "clear", "target": "t", "mask": 256,
+                        "color": [0.0, 0.0, 0.0, 1.0], "depth": 1.0, "stencil": 0,
+                        "state": support.render_state(depth_write=True)})),
+                INVALID, "undefined colour contents"),
+            "unknown initialization blended draw": (
+                lambda _, d: (
+                    d["targets"][0].update(initialization="undefined"),
+                    d["targets"][0].pop("initial_color", None),
+                    d["targets"][0].pop("initial_layout", None),
+                    d["targets"][0].pop("initial_origin", None),
+                    d["operations"][0]["state"]["blend"].update(enabled=True, src_rgb=770, dst_rgb=771)),
+                INVALID, "undefined colour attachment"),
+            "multiple drawable targets": (
+                lambda _, d: (
+                    d["targets"][0].update(drawable=True),
+                    d["targets"].append(dict(d["targets"][0], id="t2"))),
+                INVALID, "at most one drawable target"),
+            "transfer from undefined target": (
+                lambda _, d: (
+                    d["targets"].append(dict(d["targets"][0], id="src", initialization="undefined")),
+                    d["targets"][1].pop("initial_color", None),
+                    d["targets"][1].pop("initial_layout", None),
+                    d["targets"][1].pop("initial_origin", None),
+                    d["operations"].insert(0, {
+                        "kind": "transfer", "source_target": "src", "destination_target": "t",
+                        "src_rect": [0, 0, 4, 4], "dst_rect": [0, 0, 4, 4],
+                        "mask": 16384, "filter": 9728, "framebuffer_srgb": False,
+                        "scissor": {"enabled": False, "box": [0, 0, 0, 0]}})),
+                INVALID, "undefined attachment aspect"),
+            "partial transfer into undefined target": (
+                lambda _, d: (
+                    d["targets"].append(dict(d["targets"][0], id="dst", initialization="undefined")),
+                    d["targets"][1].pop("initial_color", None),
+                    d["targets"][1].pop("initial_layout", None),
+                    d["targets"][1].pop("initial_origin", None),
+                    d["operations"].append({
+                        "kind": "transfer", "source_target": "t", "destination_target": "dst",
+                        "src_rect": [0, 0, 2, 2], "dst_rect": [0, 0, 2, 2],
+                        "mask": 16384, "filter": 9728, "framebuffer_srgb": False,
+                        "scissor": {"enabled": False, "box": [0, 0, 0, 0]}})),
+                INVALID, "partial transfer requires defined"),
         }
         for name, (mutate, status, fragment) in cases.items():
             with self.subTest(case=name):
@@ -740,3 +791,23 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(vertex["mutation_count"], 300)
         self.assertNotIn("mutations", vertex)
         self.assertLessEqual(len(selected["preceding_resource_writes"]["entries"]), 64)
+
+        # Transfer operations participate in target and texture dependency tracking.
+        support.add_resource(directory, document, "tex-seed", bytes([0, 0, 255, 255]) * 16)
+        document["textures"] = [{
+            "id": "resolved", "target": 3553, "base_level": 0, "max_level": 0,
+            "levels": [{"level": 0, "width": 4, "height": 4, "internal_format": 32856,
+                        "layout": "RGBA8", "compressed": False, "row_stride": 16,
+                        "data": "tex-seed"}]}]
+        document["operations"] = [
+            draw,
+            {"kind": "transfer", "source_target": "output",
+             "destination_texture": "resolved", "destination_level": 0,
+             "src_rect": [0, 0, 4, 4], "dst_rect": [0, 0, 4, 4],
+             "mask": 16384, "filter": 9728, "framebuffer_srgb": False,
+             "scissor": {"enabled": False, "box": [0, 0, 0, 0]}}]
+        support.write_workload(directory, document)
+        op0 = inspect(directory, operation=0)["selected"]
+        self.assertEqual(op0["later_consumers_of_output"]["entries"], [1])
+        tr = inspect(directory, operation=1)["selected"]
+        self.assertEqual(tr["operation"]["kind"], "transfer")

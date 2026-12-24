@@ -120,12 +120,27 @@ static inline Eu4IndexRangeStatus eu4_gfx_indexed_range(
     return EU4_INDEX_RANGE_OK;
 }
 
+/* Whether an internal format is one of the represented S3TC/BC formats. */
+static inline bool eu4_gfx_compressed_format(uint32_t internal_format) {
+    switch (internal_format) {
+        case 0x83F1u: /* GL_COMPRESSED_RGBA_S3TC_DXT1_EXT */
+        case 0x8C4Du: /* GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT */
+        case 0x83F2u: /* GL_COMPRESSED_RGBA_S3TC_DXT3_EXT */
+        case 0x8C4Eu: /* GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT */
+        case 0x83F3u: /* GL_COMPRESSED_RGBA_S3TC_DXT5_EXT */
+        case 0x8C4Fu: /* GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT */
+            return true;
+        default:
+            return false;
+    }
+}
+
 /* Tight row bytes and payload of one represented texture level. The internal
- * format alone determines the encoding: RGBA8/sRGB8 are four bytes per pixel,
- * RGBA16F eight, BC1 eight bytes per 4x4 block and BC2/BC3 sixteen bytes per
- * 4x4 block. Compression is a property of the format, so callers do not pass
- * it independently. Returns false for an unrepresented format or an extent
- * that overflows the byte domain. */
+ * format alone determines the encoding: LUMINANCE8 is one byte per pixel,
+ * RGBA8/sRGB8/RGB8 are four bytes per pixel, RGBA16F eight, BC1 eight bytes per
+ * 4x4 block and BC2/BC3 sixteen bytes per 4x4 block. Compression is a property
+ * of the format, so callers do not pass it independently. Returns false for an
+ * unrepresented format or an extent that overflows the byte domain. */
 static inline bool eu4_gfx_texture_extent(uint32_t internal_format, uint32_t width,
                                           uint32_t height, uint32_t *row_bytes,
                                           uint64_t *payload) {
@@ -133,6 +148,9 @@ static inline bool eu4_gfx_texture_extent(uint32_t internal_format, uint32_t wid
     uint64_t rows = height;
     uint64_t unit = 0;
     switch (internal_format) {
+        case 0x8040u: /* GL_LUMINANCE8 */
+            unit = 1u;
+            break;
         case 0x8058u: /* GL_RGBA8 */
         case 0x8C43u: /* GL_SRGB8_ALPHA8 */
         case 0x8051u: /* GL_RGB8; the captured payload is stored as RGBA8 rows */
@@ -271,6 +289,161 @@ static inline bool eu4_gfx_attribute_end(int64_t amax, int32_t stride, int32_t o
 static inline uint32_t eu4_gfx_color_write_mask(const uint8_t bytes[4]) {
     return (bytes[0] ? 8u : 0u) | (bytes[1] ? 4u : 0u) |
            (bytes[2] ? 2u : 0u) | (bytes[3] ? 1u : 0u);
+}
+
+/* Shared conservative attachment-aspect definedness semantics. Used by
+ * workload validation, capture admission, OpenGL and Metal so every layer
+ * agrees on when colour, depth and stencil contents are established. */
+enum {
+    EU4_ASPECT_COLOR   = 1u,
+    EU4_ASPECT_DEPTH   = 2u,
+    EU4_ASPECT_STENCIL = 4u
+};
+
+static inline uint32_t eu4_gfx_target_aspects(const Eu4Target *target) {
+    uint32_t aspects = EU4_ASPECT_COLOR;
+    if (target->depth_bits > 0) aspects |= EU4_ASPECT_DEPTH;
+    if (target->stencil_bits > 0) aspects |= EU4_ASPECT_STENCIL;
+    return aspects;
+}
+
+static inline uint32_t eu4_gfx_target_initial_aspects(const Eu4Target *target) {
+    if (target->initialization == EU4_ATTACHMENT_UNDEFINED) return 0u;
+    if (target->initialization == EU4_ATTACHMENT_EXISTING) {
+        return eu4_gfx_target_aspects(target);
+    }
+    uint32_t aspects = EU4_ASPECT_COLOR;
+    if (target->depth_bits > 0 && target->initial_depth_present) {
+        aspects |= EU4_ASPECT_DEPTH;
+    }
+    if (target->stencil_bits > 0 && target->initial_stencil_present) {
+        aspects |= EU4_ASPECT_STENCIL;
+    }
+    return aspects;
+}
+
+static inline uint32_t eu4_gfx_clear_mask_to_aspects(uint32_t mask) {
+    uint32_t aspects = 0u;
+    if (mask & EU4_CLEAR_COLOR) aspects |= EU4_ASPECT_COLOR;
+    if (mask & EU4_CLEAR_DEPTH) aspects |= EU4_ASPECT_DEPTH;
+    if (mask & EU4_CLEAR_STENCIL) aspects |= EU4_ASPECT_STENCIL;
+    return aspects;
+}
+
+static inline bool eu4_gfx_scissor_covers_target(const int32_t box[4],
+                                                 uint32_t width,
+                                                 uint32_t height) {
+    return box[0] <= 0 && box[1] <= 0 &&
+           (int64_t)box[0] + (int64_t)box[2] >= (int64_t)width &&
+           (int64_t)box[1] + (int64_t)box[3] >= (int64_t)height;
+}
+
+/* Which target aspects a clear fully overwrites across every pixel/sample. */
+static inline uint32_t eu4_gfx_effective_clear_aspects(const Eu4Target *target,
+                                                       const Eu4Clear *clear) {
+    if (clear->state.scissor &&
+        !eu4_gfx_scissor_covers_target(clear->state.scissor_box,
+                                       target->width, target->height)) {
+        return 0u;
+    }
+    uint32_t established = 0u;
+    if ((clear->mask & EU4_CLEAR_COLOR) != 0) {
+        bool full_color = true;
+        for (size_t i = 0; i < 4; i++) {
+            if (target->color_bits[i] > 0 && !clear->state.color_mask[i]) {
+                full_color = false;
+            }
+        }
+        if (full_color) established |= EU4_ASPECT_COLOR;
+    }
+    if ((clear->mask & EU4_CLEAR_DEPTH) != 0 &&
+        target->depth_bits > 0 && clear->state.depth_write) {
+        established |= EU4_ASPECT_DEPTH;
+    }
+    if ((clear->mask & EU4_CLEAR_STENCIL) != 0 &&
+        target->stencil_bits > 0 &&
+        (clear->state.stencil_write_mask & 0xFFu) == 0xFFu) {
+        established |= EU4_ASPECT_STENCIL;
+    }
+    return established;
+}
+
+/* Aspects partially written by a clear while still undefined (0 when valid).
+ * Also returns the aspects fully established by the clear when requested. */
+static inline uint32_t eu4_gfx_clear_undefined_write(const Eu4Target *target,
+                                                     const Eu4Clear *clear,
+                                                     uint32_t defined,
+                                                     uint32_t *established_out) {
+    const uint32_t established = eu4_gfx_effective_clear_aspects(target, clear);
+    if (established_out != NULL) *established_out = established;
+    if (clear->state.scissor &&
+        (clear->state.scissor_box[2] <= 0 || clear->state.scissor_box[3] <= 0)) {
+        return 0u;
+    }
+    uint32_t written = 0u;
+    if ((clear->mask & EU4_CLEAR_COLOR) != 0 &&
+        ((target->color_bits[0] && clear->state.color_mask[0]) ||
+         (target->color_bits[1] && clear->state.color_mask[1]) ||
+         (target->color_bits[2] && clear->state.color_mask[2]) ||
+         (target->color_bits[3] && clear->state.color_mask[3]))) {
+        written |= EU4_ASPECT_COLOR;
+    }
+    if ((clear->mask & EU4_CLEAR_DEPTH) != 0 && target->depth_bits > 0 &&
+        clear->state.depth_write) written |= EU4_ASPECT_DEPTH;
+    if ((clear->mask & EU4_CLEAR_STENCIL) != 0 && target->stencil_bits > 0 &&
+        (clear->state.stencil_write_mask & 0xFFu) != 0u) written |= EU4_ASPECT_STENCIL;
+    return written & ~established & ~defined;
+}
+
+/* Undefined target aspects read by a draw's blend/depth/stencil state. */
+static inline uint32_t eu4_gfx_draw_undefined_reads(const Eu4Target *target,
+                                                    const Eu4State *state,
+                                                    uint32_t defined) {
+    uint32_t bad = 0u;
+    if (state->blend && !(defined & EU4_ASPECT_COLOR)) bad |= EU4_ASPECT_COLOR;
+    if (state->depth_test && target->depth_bits > 0 &&
+        !(defined & EU4_ASPECT_DEPTH)) {
+        bad |= EU4_ASPECT_DEPTH;
+    }
+    if (state->stencil_test && target->stencil_bits > 0 &&
+        !(defined & EU4_ASPECT_STENCIL)) {
+        bad |= EU4_ASPECT_STENCIL;
+    }
+    return bad;
+}
+
+static inline bool eu4_gfx_transfer_covers_extent(const int32_t rect[4],
+                                                  bool scissor,
+                                                  const int32_t scissor_box[4],
+                                                  uint32_t width,
+                                                  uint32_t height) {
+    if (scissor &&
+        !eu4_gfx_scissor_covers_target(scissor_box, width, height)) {
+        return false;
+    }
+    int32_t lo_x = rect[0] < rect[2] ? rect[0] : rect[2];
+    int32_t hi_x = rect[0] < rect[2] ? rect[2] : rect[0];
+    int32_t lo_y = rect[1] < rect[3] ? rect[1] : rect[3];
+    int32_t hi_y = rect[1] < rect[3] ? rect[3] : rect[1];
+    return lo_x <= 0 && lo_y <= 0 &&
+           (int64_t)hi_x >= (int64_t)width &&
+           (int64_t)hi_y >= (int64_t)height;
+}
+
+/* Update destination definedness for a transfer; returns false if a partial
+ * transfer writes into an aspect whose prior contents are undefined. */
+static inline bool eu4_gfx_transfer_apply_defined(const int32_t rect[4],
+                                                  bool scissor,
+                                                  const int32_t scissor_box[4],
+                                                  uint32_t width,
+                                                  uint32_t height,
+                                                  uint32_t required,
+                                                  uint32_t *defined) {
+    if (eu4_gfx_transfer_covers_extent(rect, scissor, scissor_box, width, height)) {
+        *defined |= required;
+        return true;
+    }
+    return (*defined & required) == required;
 }
 
 #endif

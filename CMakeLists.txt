@@ -64,7 +64,7 @@ foreach(target eu4-gl-host eu4-metal-host)
     -Wno-deprecated-declarations -Wall)
   target_link_libraries(${target} PRIVATE "-framework Foundation")
 endforeach()
-target_link_libraries(eu4-gl-host PRIVATE "-framework OpenGL")
+target_link_libraries(eu4-gl-host PRIVATE "-framework AppKit" "-framework OpenGL")
 target_link_libraries(eu4-metal-host PRIVATE "-framework Metal")
 
 # Native control that builds the typed workload without the serialized loader.

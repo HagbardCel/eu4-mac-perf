@@ -25,19 +25,6 @@ typedef struct {
     char version[256];
 } Eu4GlIdentity;
 
-/* One requested execution observation: after the operation at `operation`
- * completes, the adapter reads `target` through the existing readback path.
- * The schedule is optional data, not a second execution model. */
-typedef struct {
-    uint32_t operation;
-    uint32_t target;
-} Eu4Observation;
-
-typedef struct {
-    const Eu4Observation *items;
-    size_t count;
-} Eu4ObservationSchedule;
-
 /* The one admission rule for an optional observation schedule. The schedule is
  * strictly increasing so a caller cannot observe an operation twice or request
  * an operation/target outside the workload. */
@@ -78,7 +65,8 @@ static inline Eu4Status eu4_observation_schedule_check(
             }
         }
     }
-    return EU4_OK;
+    return eu4_workload_check_observations(workload, schedule, reason,
+                                           reason_size);
 }
 
 /* Create the legacy CGL context both development replay and the native test

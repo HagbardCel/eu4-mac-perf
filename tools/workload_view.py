@@ -268,11 +268,8 @@ def _relations(document: dict) -> dict:
                 f"expected exactly one texture {identity!r}, found 2")
         textures[identity] = record
     owners: dict[str, str] = {}
-    colors: dict[str, str] = {}
     for record in targets:
         identity, color = record.get("id"), record.get("color_texture")
-        if isinstance(identity, str) and isinstance(color, str):
-            colors[identity] = color
         if isinstance(color, str):
             if color in owners:
                 raise ValueError(
@@ -285,6 +282,7 @@ def _relations(document: dict) -> dict:
     buffers: list[set] = []
     samples: list[list[dict]] = []
     sample_consumers: dict[str, list[int]] = {}
+    target_readers: dict[str, list[int]] = {}
     writes: dict[str, list[dict]] = {}
     for index, operation in enumerate(operations):
         kind, target = operation.get("kind"), operation.get("target")
@@ -335,6 +333,35 @@ def _relations(document: dict) -> dict:
                     if isinstance(level, dict):
                         add(level.get("data"), "texture-level",
                             {"texture": identity, "level": level.get("level")})
+                        for face in level.get("faces") or []:
+                            if isinstance(face, dict):
+                                add(face.get("data"), "texture-level",
+                                    {"texture": identity, "level": level.get("level"),
+                                     "face": face.get("face")})
+        elif kind == "transfer":
+            source = operation.get("source_target")
+            if isinstance(source, str):
+                target_readers.setdefault(source, []).append(index)
+            dst_target = operation.get("destination_target")
+            dst_texture = operation.get("destination_texture")
+            if isinstance(dst_target, str):
+                target = dst_target
+            elif isinstance(dst_texture, str):
+                texture = textures.get(dst_texture)
+                if texture is None:
+                    raise ValueError(
+                        f"expected exactly one texture {dst_texture!r}, found 0")
+                for level in texture.get("levels") or []:
+                    if isinstance(level, dict):
+                        add(level.get("data"), "texture-level",
+                            {"texture": dst_texture, "level": level.get("level")})
+                writes.setdefault(dst_texture, []).append(
+                    {"operation": index, "kind": "texture_transfer",
+                     "replaces": False, "source_target": source,
+                     "level": operation.get("destination_level")})
+                owner = owners.get(dst_texture)
+                if isinstance(owner, str):
+                    target = owner
         elif kind == "buffer_update":
             add(operation.get("data"), "buffer-update",
                 {"buffer": operation.get("buffer")})
@@ -382,7 +409,8 @@ def _relations(document: dict) -> dict:
             "textures": textures, "owners": owners, "by_target": by_target,
             "by_program": by_program, "consumers": consumers,
             "references": references, "buffers": buffers, "samples": samples,
-            "sample_consumers": sample_consumers, "writes": writes}
+            "sample_consumers": sample_consumers, "target_readers": target_readers,
+            "writes": writes}
 
 
 def _bounded(entries: list, limit: int = MAX_REFERENCES,
@@ -416,13 +444,13 @@ def _resource_state(writes: list[dict], kind: str, name: str,
                     "latest_mutation": None, "mutation_count": 0,
                     "declared_contents_apply": False}
     mutations = [write for write in relevant
-                 if write["kind"] == f"{kind}_update" and
+                 if write["kind"] in (f"{kind}_update", f"{kind}_transfer") and
                  write["operation"] > start]
     latest = mutations[-1] if mutations else None
     mutation = None
     if latest is not None:
         mutation = {"kind": latest["kind"], "operation": latest["operation"]}
-        for key in ("offset", "level", "data"):
+        for key in ("offset", "level", "data", "source_target"):
             if key in latest:
                 mutation[key] = latest[key]
     return {"resource": name, "kind": kind, "allocation": allocation,
@@ -441,7 +469,11 @@ def _operation(document: dict, relations: dict, index: int,
         raise ValueError(
             f"operation {index} is outside the {len(operations)}-operation workload")
     operation = operations[index]
-    target = operation.get("target")
+    target = (operation.get("destination_target")
+              or (relations["owners"].get(operation.get("destination_texture"))
+                  if isinstance(operation.get("destination_texture"), str) else None)
+              if operation.get("kind") == "transfer"
+              else operation.get("target"))
     program = operation.get("program")
     positions = relations["by_target"].get(target, []) \
         if isinstance(target, str) else []
@@ -452,8 +484,11 @@ def _operation(document: dict, relations: dict, index: int,
                            if record.get("id") == target), None)
                      if isinstance(target, str) else None)
     color = target_record.get("color_texture") if target_record else None
-    outputs = ([other for other in relations["sample_consumers"].get(color, [])
-                if other > index] if isinstance(color, str) else [])
+    outputs = sorted(
+        ([other for other in relations["sample_consumers"].get(color, [])
+          if other > index] if isinstance(color, str) else []) +
+        ([other for other in relations["target_readers"].get(target, [])
+          if other > index] if isinstance(target, str) else []))
     buffers = relations["buffers"][index]
     samples = [dict(sample) for sample in relations["samples"][index]]
     for sample in samples:

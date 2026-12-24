@@ -40,13 +40,47 @@
     W8/W9 null-RSI `0x146eaaa` inv 6), `_GfxClear` (inv 2 + `0x146e986`),
     `_GfxSetRasterizerState` (inv 2 O/G, 4↔2 + CCW `0x146ea48`), `_GfxClearTexture`,
     `_GfxUpdateTexture`, `_GfxCreateRenderTargetTexture` (1 + `fmt=9` 37), `_GfxSetRenderTarget`.
+- **Cumulative G main-menu observation:** `dsh-gl-nligsrcy` retained a
+  verified frame and all 25 installed slots. Two authentic O runs established
+  repeatability in the Tutorial, Credits, Options and Exit label bands.
+  Cumulative G matched both at **0 / 20,832 RGBA8 pixels** (~1.08% of the
+  1,930,176-pixel framebuffer; 0 / 3,696 in a supplementary Credits/Options
+  top-strip check, ~1.27% combined). The earlier `dsh-trace-rk5vqfie` and
+  `dsh-trace-odf_n7e6` observations authenticated present and draw dispatch on
+  the same G artifact. Full-frame O/O differed.
+  [Presentation dossier](knowledge/gfx/init/_GfxPresent.md#reproducible-main-menu-button-regions-under-cumulative-g-2026-12-23)
+- **Complete authentic OpenGL main-menu capture & replay (PR #376 candidate `af34bcb6`):**
+  Shared OpenGL/Metal workload infrastructure captures, verifies and replays
+  complete 2-frame authentic EU4 main-menu workloads (7 targets incl. 4× MSAA
+  `RGBA8+D32+S8` drawable, `RGB8+D32`, `R32F+D32`, 67 textures incl.
+  `DXT1/3/5`, `LUMINANCE8`, 11-level `DXT1` cube map, 17 programs,
+  `glCopyTexSubImage2D` MSAA resolve, 655 ops across 2 consecutive frames) at
+  **0 / 1,930,176 differing RGBA8 pixels per frame** on both `x86_64` and
+  `arm64` via `eu4-gl-host` (`FBO 0` default drawable), deterministic across
+  repeat replays: authentic O (`dsh-capture-wmqm7sic/acquisition`) and
+  cumulative G `site="all"` (`dsh-gl-b_oyit9c/gl-live`, all 25 slots), plus
+  baseline Gate A (`dsh-capture-rp_erqh0/acquisition`, 0 / 482,112) and prior
+  retained `2481bd4b` O/G captures (`dsh-capture-sakoqgqn`, `dsh-gl-c87doqm2`).
+  Includes R1–R6 fixes (attachment continuity & witness consistency,
+  provenance-driven texture reuse, `glCopyTexImage2D`/`GL_GENERATE_MIPMAP`
+  copy refusal, Metal full-transfer init ordering, shared observation
+  definedness admission) and Gate G causal omission controls. Development
+  evidence, not independent qualification.
+  [Replay acceptance section](knowledge/gfx/init/_GfxPresent.md#complete-authentic-2-frame-opengl-capture-and-replay-af34bcb6-2026-12-24)
 - **Open priorities (T1 callsite-gated `eu4_trace` `caller_rva`):**
-  1. Reacquire clean M traces on the rebuilt blend-fix artifact, exercise cumulative G
-     (`mode: "gl-live", site: "all"`) with reviewed `eu4_compare` on retained O/G frames,
-     and isolate M-only consumer sampling (`p150`/target-backed `CTextSprite`) causing
-     the Credits/Options shift and row duplication.
-  2. Advance `caps[7..10]` parity (`_GfxInit.md`): `CPdxMapBorderLayer::DoInit` (`caps[8]`),
-     MSAA `samples=4` + resolve/blit (`caps[10]`), `_GfxDrawIndexedInstanced` (`caps[7]`/`caps[9]`).
+  1. Extend cumulative O/G validation beyond the initial ~1.08% label bands to
+     broader reproducible menu regions (starting offline on the three retained
+     anchor-901 frames, e.g. both complete 168×63 Credits/Options cells and
+     other static UI) and additional rendering effects.
+  2. Use established G evidence—and reacquired clean M traces on the rebuilt
+     blend-fix artifact—to isolate and fix the remaining M-only Credits/Options
+     consumer sampling discrepancy (`p150`/target-backed `CTextSprite` shift and
+     row duplication).
+  3. Continue autonomously toward the next consequential rendering dependency
+     or discrepancy, including `caps[7..10]` parity
+     ([`_GfxInit.md`](knowledge/gfx/init/_GfxInit.md):
+     `CPdxMapBorderLayer::DoInit` `caps[8]`, MSAA `samples=4` + resolve/blit
+     `caps[10]`, `_GfxDrawIndexedInstanced` `caps[7]`/`caps[9]`).
 - **Harness tooling (V1/T1/T3 + continuation + H1–H3 + W6-H1/H2 + W8-H1 + Cumulative G):**
   callsite-gated `E8` traces, compact `window_probes`, deadline guard, lossless JSON
   `eu4_progress` (`defer`)/`eu4_live_compare`, direct `eu4_capture` (`gl`/`gl-live`

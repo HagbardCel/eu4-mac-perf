@@ -475,12 +475,6 @@ static MTLScissorRect metal_scissor(const int32_t box[4], uint32_t height) {
     return rect;
 }
 
-static bool scissor_full(const int32_t box[4], uint32_t width, uint32_t height) {
-    return box[0] <= 0 && box[1] <= 0 &&
-           (int64_t)box[0] + box[2] >= (int64_t)width &&
-           (int64_t)box[1] + box[3] >= (int64_t)height;
-}
-
 /* Upload seed rows into Metal's top-left origin, exchanging RGBA channels. */
 static BOOL upload_target_image(id<MTLTexture> target, const Eu4Target *definition) {
     NSUInteger width = definition->width;
@@ -2532,7 +2526,8 @@ static Eu4Status prepare_draws(Eu4MetalResources *resources, char *reason,
 }
 
 static Eu4Status prepare_clear_op(Eu4MetalResources *resources,
-                                   const Eu4Clear *clear, Eu4MetalClearRecord &record,
+                                   const Eu4Clear *clear, bool color_defined,
+                                   Eu4MetalClearRecord &record,
                                    char *reason, size_t reason_size) {
     const Eu4Target *target = &current_targets(resources)[clear->target];
     const auto &entry = resources->targets[clear->target];
@@ -2542,15 +2537,13 @@ static Eu4Status prepare_clear_op(Eu4MetalResources *resources,
         eu4_gfx_color_write_mask(clear->state.color_mask) & channels);
     const bool zero_area = clear->state.scissor &&
         (clear->state.scissor_box[2] <= 0 || clear->state.scissor_box[3] <= 0);
+    const uint32_t established = eu4_gfx_effective_clear_aspects(target, clear);
     if ((clear->mask & EU4_CLEAR_COLOR) != 0 && mask != MTLColorWriteMaskNone && !zero_area) {
-        const bool full = !clear->state.scissor ||
-                          scissor_full(clear->state.scissor_box,
-                                       target->width, target->height);
-        record.color = (mask == channels && full)
+        record.color = (established & EU4_ASPECT_COLOR) != 0
                            ? EU4_METAL_CLEAR_FAST
                            : EU4_METAL_CLEAR_DRAW;
         if (record.color == EU4_METAL_CLEAR_DRAW) {
-            if (!entry.color_defined) {
+            if (!color_defined) {
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "partial clear requires defined colour contents");
             }
@@ -2573,13 +2566,42 @@ static Eu4Status prepare_clears(Eu4MetalResources *resources, char *reason,
                                 size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
     resources->clear_records.resize(workload->operation_count);
+    std::vector<uint8_t> defined(workload->target_count, 0);
+    for (size_t t = 0; t < workload->target_count; t++) {
+        defined[t] = (uint8_t)eu4_gfx_target_initial_aspects(&workload->targets[t]);
+    }
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
-        if (operation->kind != EU4_OP_CLEAR) continue;
-        Eu4Status status = prepare_clear_op(resources, &operation->value.clear,
-                                            resources->clear_records[i], reason,
-                                            reason_size);
-        if (status != EU4_OK) return status;
+        if (operation->kind == EU4_OP_CLEAR) {
+            const Eu4Clear *clear = &operation->value.clear;
+            Eu4Status status = prepare_clear_op(
+                resources, clear, (defined[clear->target] & EU4_ASPECT_COLOR) != 0,
+                resources->clear_records[i], reason, reason_size);
+            if (status != EU4_OK) return status;
+            defined[clear->target] |=
+                (uint8_t)eu4_gfx_effective_clear_aspects(
+                    &workload->targets[clear->target], clear);
+        } else if (operation->kind == EU4_OP_TRANSFER) {
+            const Eu4Transfer *transfer = &operation->value.transfer;
+            const int32_t dst_target = transfer->dst_is_texture
+                ? resources->textures[transfer->destination_texture].owner_target
+                : (int32_t)transfer->destination_target;
+            if (dst_target >= 0) {
+                const Eu4Target *dst = &workload->targets[dst_target];
+                if (eu4_gfx_transfer_covers_extent(
+                        transfer->dst_rect,
+                        transfer->dst_is_texture ? false : transfer->scissor,
+                        transfer->scissor_box, dst->width, dst->height)) {
+                    defined[dst_target] |=
+                        (uint8_t)eu4_gfx_clear_mask_to_aspects(transfer->mask);
+                }
+            }
+        } else if (operation->kind == EU4_OP_FRAME &&
+                   i + 1 < workload->operation_count) {
+            for (size_t t = 0; t < workload->target_count; t++) {
+                if (workload->targets[t].drawable) defined[t] = 0u;
+            }
+        }
     }
     return EU4_OK;
 }
@@ -2775,6 +2797,13 @@ Eu4Status metal_frame_transition(Eu4MetalResources *resources, size_t index,
     }
     resources->command = command;
     resources->next_operation++;
+    for (size_t t = 0; t < resources->targets.size(); t++) {
+        if (current_targets(resources)[t].drawable) {
+            resources->targets[t].color_defined = false;
+            resources->targets[t].depth_defined = false;
+            resources->targets[t].stencil_defined = false;
+        }
+    }
     return EU4_OK;
 }
 
@@ -3179,8 +3208,9 @@ static Eu4Status check_clear_supported(const Eu4Target *target,
         if (status != EU4_OK) return status;
     }
     const bool full = !clear->state.scissor ||
-                      scissor_full(clear->state.scissor_box, target->width,
-                                   target->height);
+                      eu4_gfx_scissor_covers_target(clear->state.scissor_box,
+                                                    target->width,
+                                                    target->height);
     if ((clear->mask & EU4_CLEAR_DEPTH) && !full) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "a scissored depth clear is not reconstructable");
@@ -3220,6 +3250,137 @@ static Eu4Status check_sampler_descriptors(Eu4MetalResources *resources,
         }
     }
     return EU4_OK;
+}
+
+/* One shared single-sample colour texture copy core used by both
+ * EU4_OP_TRANSFER and metal_incremental_resolve_texture. */
+static Eu4Status encode_color_texture_copy(
+    id<MTLCommandBuffer> command, id<MTLTexture> source, uint32_t sx,
+    uint32_t sy, uint32_t width, uint32_t height, id<MTLTexture> destination,
+    uint32_t dst_level, uint32_t dx, uint32_t dy, char *reason,
+    size_t reason_size) {
+    id<MTLBlitCommandEncoder> encoder = [command blitCommandEncoder];
+    if (encoder == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the Metal blit encoder could not be created");
+    }
+    [encoder copyFromTexture:source
+                 sourceSlice:0
+                 sourceLevel:0
+                sourceOrigin:MTLOriginMake(sx, sy, 0)
+                  sourceSize:MTLSizeMake(width, height, 1)
+                   toTexture:destination
+            destinationSlice:0
+            destinationLevel:dst_level
+           destinationOrigin:MTLOriginMake(dx, dy, 0)];
+    [encoder endEncoding];
+    return EU4_OK;
+}
+
+static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
+                                          const Eu4Transfer *transfer, size_t i,
+                                          char *reason, size_t reason_size) {
+    if (transfer->source_target >= resources->targets.size()) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "operation %zu transfers from a missing target", i);
+    }
+    const Eu4Target *src = &current_targets(resources)[transfer->source_target];
+    if (src->samples != 1) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "operation %zu multisample resolve is not implemented on Metal", i);
+    }
+    if (transfer->mask != EU4_CLEAR_COLOR || transfer->scissor ||
+        transfer->framebuffer_srgb) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "operation %zu depth, stencil, scissored or sRGB transfer is not implemented on Metal", i);
+    }
+    const int32_t sw = transfer->src_rect[2] - transfer->src_rect[0];
+    const int32_t sh = transfer->src_rect[3] - transfer->src_rect[1];
+    const int32_t dw = transfer->dst_rect[2] - transfer->dst_rect[0];
+    const int32_t dh = transfer->dst_rect[3] - transfer->dst_rect[1];
+    if (sw <= 0 || sh <= 0 || sw != dw || sh != dh) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "operation %zu scaled or flipped transfer is not implemented on Metal", i);
+    }
+    int32_t dst_target_index = -1;
+    if (transfer->dst_is_texture) {
+        if (transfer->destination_texture >= resources->textures.size()) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "operation %zu transfers to a missing texture", i);
+        }
+        if (transfer->destination_level != 0) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "operation %zu nonzero destination mip transfer is not implemented on Metal", i);
+        }
+        dst_target_index = resources->textures[transfer->destination_texture].owner_target;
+        if (dst_target_index < 0) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "operation %zu transfer into a non-target texture is not implemented on Metal", i);
+        }
+    } else {
+        if (transfer->destination_target >= resources->targets.size()) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "operation %zu transfers to a missing target", i);
+        }
+        dst_target_index = (int32_t)transfer->destination_target;
+    }
+    const Eu4Target *dst = &current_targets(resources)[dst_target_index];
+    if (dst->samples != 1 || dst->internal_format != src->internal_format) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "operation %zu transfer target formats or sample counts are incompatible on Metal", i);
+    }
+    return EU4_OK;
+}
+
+/* Shared target-to-target colour copy for ordered EU4_OP_TRANSFER and
+ * metal_incremental_resolve_texture. Initializes any pending source and
+ * destination attachment state before encoding the blit so deferred clears
+ * (including depth/stencil-backed targets) never overwrite transferred pixels. */
+static Eu4Status encode_target_color_copy(
+    Eu4MetalResources *resources, uint32_t src_index, uint32_t dst_index,
+    uint32_t sx, uint32_t sy, uint32_t width, uint32_t height, uint32_t dx,
+    uint32_t dy, bool full, id<MTLCommandBuffer> command, char *reason,
+    size_t reason_size) {
+    Eu4Status status = ensure_target_initialized(resources, src_index, command,
+                                                 reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = ensure_target_initialized(resources, dst_index, command, reason,
+                                       reason_size);
+    if (status != EU4_OK) return status;
+    Eu4MetalTargetEntry &src_entry = resources->targets[src_index];
+    Eu4MetalTargetEntry &dst_entry = resources->targets[dst_index];
+    if (!src_entry.color_defined || (!full && !dst_entry.color_defined)) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "transfer requires defined source and partial destination contents");
+    }
+    status = encode_color_texture_copy(command, src_entry.color, sx, sy, width,
+                                       height, dst_entry.color, 0, dx, dy,
+                                       reason, reason_size);
+    if (status != EU4_OK) return status;
+    if (full) dst_entry.color_defined = true;
+    return EU4_OK;
+}
+
+static Eu4Status execute_transfer(Eu4MetalResources *resources,
+                                  const Eu4Transfer *transfer,
+                                  id<MTLCommandBuffer> command, char *reason,
+                                  size_t reason_size) {
+    const uint32_t dst_index = transfer->dst_is_texture
+        ? (uint32_t)resources->textures[transfer->destination_texture].owner_target
+        : transfer->destination_target;
+    const Eu4Target *src = &current_targets(resources)[transfer->source_target];
+    const Eu4Target *dst = &current_targets(resources)[dst_index];
+    const bool full = eu4_gfx_transfer_covers_extent(
+        transfer->dst_rect, false, NULL, dst->width, dst->height);
+    const uint32_t width = (uint32_t)(transfer->src_rect[2] - transfer->src_rect[0]);
+    const uint32_t height = (uint32_t)(transfer->src_rect[3] - transfer->src_rect[1]);
+    const uint32_t sx = (uint32_t)transfer->src_rect[0];
+    const uint32_t sy = src->height - (uint32_t)transfer->src_rect[3];
+    const uint32_t dx = (uint32_t)transfer->dst_rect[0];
+    const uint32_t dy = dst->height - (uint32_t)transfer->dst_rect[3];
+    return encode_target_color_copy(resources, transfer->source_target,
+                                    dst_index, sx, sy, width, height, dx, dy,
+                                    full, command, reason, reason_size);
 }
 
 static Eu4Status check_operation(Eu4MetalResources *resources,
@@ -3311,6 +3472,10 @@ static Eu4Status check_operation(Eu4MetalResources *resources,
         } else if (operation->kind == EU4_OP_FRAME) {
             /* A frame boundary is submitted by the adapter; it carries no
                state of its own. */
+        } else if (operation->kind == EU4_OP_TRANSFER) {
+            Eu4Status status = check_transfer_supported(
+                resources, &operation->value.transfer, i, reason, reason_size);
+            if (status != EU4_OK) return status;
         } else if (operation->kind == EU4_OP_BUFFER_DESTROY ||
                    operation->kind == EU4_OP_BUFFER_RECREATE) {
             uint32_t buffer = operation->kind == EU4_OP_BUFFER_DESTROY
@@ -3606,6 +3771,9 @@ Eu4Status metal_execute_operation(Eu4MetalResources *resources, size_t index,
                                    sizeof(detail));
     } else if (operation->kind == EU4_OP_FRAME) {
         status = EU4_OK;
+    } else if (operation->kind == EU4_OP_TRANSFER) {
+        status = execute_transfer(resources, &operation->value.transfer,
+                                  command, detail, sizeof(detail));
     } else {
         status = set_reason(detail, sizeof(detail), EU4_INVALID_INPUT,
                             "operation kind is not executable");
@@ -3949,27 +4117,10 @@ Eu4Status metal_incremental_resolve_texture(
     if (status != EU4_OK) return status;
     status = bind_command_buffer(resources, command, reason, reason_size);
     if (status != EU4_OK) return status;
-    id<MTLBlitCommandEncoder> encoder = [command blitCommandEncoder];
-    if (encoder == nil) {
-        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                          "the Metal blit encoder could not be created");
-    }
-    [encoder copyFromTexture:source
-                  sourceSlice:0
-                  sourceLevel:0
-                 sourceOrigin:MTLOriginMake(0, 0, 0)
-                   sourceSize:MTLSizeMake(width, height, 1)
-                    toTexture:destination
-             destinationSlice:0
-             destinationLevel:0
-            destinationOrigin:MTLOriginMake(0, 0, 0)];
-    [encoder endEncoding];
-    Eu4MetalTargetEntry &owner_target = resources->targets[owner];
-    owner_target.color_defined = true;
-    if (!owner_target.depth_present && !owner_target.stencil_present) {
-        owner_target.initialized = true;
-    }
-    return EU4_OK;
+    const bool full = (width == destination.width && height == destination.height);
+    return encode_target_color_copy(resources, target_index, (uint32_t)owner,
+                                    0, 0, width, height, 0, 0, full, command,
+                                    reason, reason_size);
 }
 
 Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
@@ -4063,8 +4214,10 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
     if (status != EU4_OK) return status;
     Eu4MetalClearRecord clear_record;
     if (operation->kind == EU4_OP_CLEAR) {
-        status = prepare_clear_op(resources, &operation->value.clear, clear_record,
-                                  reason, reason_size);
+        const Eu4Clear *clear = &operation->value.clear;
+        status = prepare_clear_op(
+            resources, clear, resources->targets[clear->target].color_defined,
+            clear_record, reason, reason_size);
         if (status != EU4_OK) return status;
     }
     if (draw_operation) {
@@ -4105,6 +4258,9 @@ Eu4Status metal_incremental_execute(Eu4MetalResources *resources,
         }
     } else if (operation->kind == EU4_OP_CLEAR) {
         status = execute_clear_op(resources, &operation->value.clear, clear_record,
+                                  command, detail, sizeof(detail));
+    } else if (operation->kind == EU4_OP_TRANSFER) {
+        status = execute_transfer(resources, &operation->value.transfer,
                                   command, detail, sizeof(detail));
     } else {
         status = execute_lifecycle(resources, operation,

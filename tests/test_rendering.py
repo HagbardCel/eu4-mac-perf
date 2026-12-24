@@ -268,8 +268,12 @@ class RenderingTests(unittest.TestCase):
                 {"name": "ExtraSampler", "unit": 0}), "sampler bindings"),
             "incorrect sampler name": (lambda d: d["samplers"][0].__setitem__(
                 "name", "OtherSampler"), "not consumed"),
-            "multisample target": (lambda d: d["target"].__setitem__(
-                "samples", 4), "single-sample"),
+            "multisample target": (lambda d: (
+                d["target"].update(samples=4, initialization="clear",
+                                   clear_color=[0.0, 0.0, 0.0, 1.0]),
+                d["target"].pop("initial_color", None),
+                d["target"].pop("initial_layout", None),
+                d["target"].pop("initial_origin", None)), "single-sample"),
         }
         for name, (mutate, fragment) in cases.items():
             with self.subTest(case=name):
@@ -2166,3 +2170,269 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
              "--out", str(support.scratch(self))],
             capture_output=True, text=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_depth_stencil_msaa_transfers_and_omission_controls(self):
+        support.hosts(self)
+        red = bytes([0, 0, 255, 255])
+        green = bytes([0, 255, 0, 255])
+        blue = bytes([255, 0, 0, 255])
+        black = bytes([0, 0, 0, 255])
+
+        def clear_op(target, mask, color=(0.0, 0.0, 0.0, 1.0), depth=1.0, stencil=0):
+            return {"kind": "clear", "target": target, "mask": mask,
+                    "color": list(color), "depth": depth, "stencil": stencil,
+                    "state": support.render_state(depth_write=True)}
+
+        def undef_target(name, **overrides):
+            t = support.ordered_target(name, initialization="undefined", **overrides)
+            t.pop("clear_color", None)
+            return t
+
+        def make_z_fixture(depth_bits=32, stencil_bits=0, samples=1):
+            directory, doc = support.ordered_fixture(support.scratch(self))
+            support.add_resource(
+                directory, doc, "vs-z",
+                b"#version 120\nattribute vec3 in_POSITION;\n"
+                b"void main() { gl_Position = vec4(in_POSITION, 1.0); }\n")
+            support.add_resource(directory, doc, "fs-z", support.FILL_FRAGMENT)
+            support.add_resource(directory, doc, "vs-sample", support.SAMPLE_VERTEX)
+            support.add_resource(directory, doc, "fs-sample", support.SAMPLE_FRAGMENT)
+            doc["programs"] = [
+                {"id": "fill", "vertex": {"source": "vs-z"}, "fragment": {"source": "fs-z"}},
+                {"id": "sample", "vertex": {"source": "vs-sample"}, "fragment": {"source": "fs-sample"}},
+            ]
+            for name, vals in (("u-red", (1, 0, 0, 1)), ("u-green", (0, 1, 0, 1)), ("u-blue", (0, 0, 1, 1))):
+                support.add_resource(directory, doc, name, struct.pack("<4f", *vals))
+            def quad_z(x0, y0, x1, y1, z):
+                return struct.pack("<18f", x0, y0, z, x1, y0, z, x0, y1, z,
+                                   x0, y1, z, x1, y0, z, x1, y1, z)
+            support.add_resource(directory, doc, "q-far", quad_z(-1, -1, 1, 1, 0.6))
+            support.add_resource(directory, doc, "q-near", quad_z(-1, -1, 1, 1, -0.5))
+            support.add_resource(directory, doc, "q-behind", quad_z(-1, -1, 1, 1, 0.8))
+            support.add_resource(directory, doc, "q-left", quad_z(-1, -1, 0, 1, 0.0))
+            support.add_resource(directory, doc, "q-diag",
+                                 struct.pack("<9f", -1, -1, 0, 1, -1, 0, -1, 1, 0))
+            support.add_resource(directory, doc, "q-2d", support.quad_geometry())
+            doc["targets"] = [undef_target("out", depth_bits=depth_bits,
+                                           stencil_bits=stencil_bits, samples=samples)]
+            doc["output"] = "out"
+            return directory, doc
+
+        def z_draw(target, buf, uniform, state, count=6):
+            return support.draw_operation(
+                target, "fill", state=state,
+                draw={"mode": 4, "first": 0, "count": count, "indexed": False,
+                      "base_vertex": 0, "instance_count": 1},
+                attributes=[support.attribute(buffer=buf, components=3, stride=12)],
+                uniforms=[{"name": "u_Color", "type": "float", "components": 4,
+                           "elements": 1, "buffer": uniform}])
+
+        # Controls 1 & 3: combined COLOR|DEPTH clear + depth-dependent rendering (+ omission control).
+        directory, doc = make_z_fixture(depth_bits=32)
+        dstate = support.render_state(depth_test=True, depth_func=513, depth_write=True)
+        doc["operations"] = [
+            clear_op("out", 0x4100),
+            z_draw("out", "q-far", "u-red", dstate),
+            z_draw("out", "q-near", "u-green", dstate),
+            z_draw("out", "q-behind", "u-blue", dstate),
+        ]
+        support.write_workload(directory, doc)
+        out, _, _ = support.replay_run(self, "gl", directory)
+        self.assertEqual((out / "result.bgra").read_bytes(), green * 16)
+        doc["operations"].pop(2)  # omit near green draw -> far red must show
+        support.write_workload(directory, doc)
+        out_omit, _, _ = support.replay_run(self, "gl", directory)
+        self.assertEqual((out_omit / "result.bgra").read_bytes(), red * 16)
+
+        # Control 4: stencil-dependent rendering (left half writes stencil=1, green passes GL_EQUAL).
+        directory, doc = make_z_fixture(depth_bits=24, stencil_bits=8)
+        s_write = support.render_state(
+            color_mask=[0, 0, 0, 0], stencil_test=True, stencil_func=519,
+            stencil_ref=1, stencil_zpass=7681)
+        s_test = support.render_state(
+            stencil_test=True, stencil_func=514, stencil_ref=1, stencil_write_mask=0)
+        doc["operations"] = [
+            clear_op("out", 0x4500),
+            z_draw("out", "q-left", "u-red", s_write),
+            z_draw("out", "q-near", "u-green", s_test),
+        ]
+        support.write_workload(directory, doc)
+        out, _, _ = support.replay_run(self, "gl", directory)
+        self.assertEqual((out / "result.bgra").read_bytes(), (green * 2 + black * 2) * 4)
+
+        # Control 5: 4x MSAA diagonal triangle produces anti-aliased edge distinct from 1x.
+        msaa_bytes = {}
+        for samples in (1, 4):
+            directory, doc = make_z_fixture(depth_bits=32, stencil_bits=8, samples=samples)
+            doc["operations"] = [
+                clear_op("out", 0x4500),
+                z_draw("out", "q-diag", "u-green", support.render_state(), count=3),
+            ]
+            support.write_workload(directory, doc)
+            out, _, _ = support.replay_run(self, "gl", directory)
+            msaa_bytes[samples] = (out / "result.bgra").read_bytes()
+        self.assertNotEqual(msaa_bytes[4], msaa_bytes[1])
+        self.assertTrue(any(0 < msaa_bytes[4][i + 1] < 255 for i in range(0, 64, 4)))
+
+        # Controls 6, 7, 8: 4x MSAA draw -> partial transfer [0,0,2,2] into blue texture
+        # preserving unaffected 12 pixels -> downstream texture sampling (+ producer & transfer omission).
+        directory, doc = make_z_fixture(depth_bits=32, stencil_bits=8, samples=4)
+        doc["targets"][0]["id"] = "msaa"
+        doc["targets"].append(undef_target("out"))
+        support.add_resource(directory, doc, "blue-tex", bytes([0, 0, 255, 255]) * 16)
+        doc["textures"] = [{
+            "id": "resolved", "target": 3553, "base_level": 0, "max_level": 0,
+            "levels": [{"level": 0, "width": 4, "height": 4, "internal_format": 32856,
+                        "layout": "RGBA8", "compressed": False, "row_stride": 16,
+                        "data": "blue-tex"}]}]
+        sample_draw = support.draw_operation(
+            "out", "sample", attributes=[support.attribute(buffer="q-2d")],
+            samplers=[{"name": "MapSampler", "unit": 0}],
+            texture_bindings=[{"unit": 0, "texture": "resolved",
+                               "sampler": support.nearest_sampler()}])
+        transfer = {
+            "kind": "transfer", "source_target": "msaa",
+            "destination_texture": "resolved", "destination_level": 0,
+            "src_rect": [0, 0, 2, 2], "dst_rect": [0, 0, 2, 2],
+            "mask": 16384, "filter": 9728, "framebuffer_srgb": False,
+            "scissor": {"enabled": False, "box": [0, 0, 0, 0]}}
+        doc["operations"] = [
+            clear_op("msaa", 0x4500, color=(0.0, 0.0, 0.0, 1.0)),
+            z_draw("msaa", "q-near", "u-red", support.render_state()),
+            transfer,
+            clear_op("out", 0x4000),
+            sample_draw,
+        ]
+        support.write_workload(directory, doc)
+        expected_quad = (red * 2 + blue * 2) * 2 + blue * 8
+        out, _, _ = support.replay_run(self, "gl", directory)
+        self.assertEqual((out / "result.bgra").read_bytes(), expected_quad)
+        # Gate F: Metal loads/validates shared workload and refuses unimplemented shaders cleanly.
+        support.assert_refusal(self, "metal", directory, None, "unsupported", "no metal program matches")
+        # Control 8a: omitting producing draw changes resolved downstream pixels.
+        omit_draw_doc = json.loads(json.dumps(doc))
+        omit_draw_doc["operations"].pop(1)
+        omit_draw_dir = support.scratch(self)
+        shutil.copytree(directory, omit_draw_dir / "in")
+        support.write_workload(omit_draw_dir / "in", omit_draw_doc)
+        out_nd, _, _ = support.replay_run(self, "gl", omit_draw_dir / "in")
+        self.assertEqual((out_nd / "result.bgra").read_bytes(), (black * 2 + blue * 2) * 2 + blue * 8)
+        # Control 8b: omitting transfer leaves untouched blue texture downstream.
+        omit_tr_doc = json.loads(json.dumps(doc))
+        omit_tr_doc["operations"].pop(2)
+        omit_tr_dir = support.scratch(self)
+        shutil.copytree(directory, omit_tr_dir / "in")
+        support.write_workload(omit_tr_dir / "in", omit_tr_doc)
+        out_nt, _, _ = support.replay_run(self, "gl", omit_tr_dir / "in")
+        self.assertEqual((out_nt / "result.bgra").read_bytes(), blue * 16)
+
+        # Control 6 (target->target partial blit on BOTH GL and Metal):
+        # 1x red source blitted into [0,0,2,2] of 1x blue destination preserves 12 blue pixels.
+        directory, doc = support.ordered_fixture(support.scratch(self))
+        doc["programs"] = []
+        doc["targets"] = [support.ordered_target("src", clear=[1.0, 0.0, 0.0, 1.0]),
+                          support.ordered_target("dst", clear=[0.0, 0.0, 1.0, 1.0])]
+        doc["output"] = "dst"
+        doc["operations"] = [{
+            "kind": "transfer", "source_target": "src", "destination_target": "dst",
+            "src_rect": [0, 0, 2, 2], "dst_rect": [0, 0, 2, 2],
+            "mask": 16384, "filter": 9728, "framebuffer_srgb": False,
+            "scissor": {"enabled": False, "box": [0, 0, 0, 0]}}]
+        support.write_workload(directory, doc)
+        gl_out, _, _ = support.replay_run(self, "gl", directory)
+        metal_out, _, _ = support.replay_run(self, "metal", directory)
+        self.assertEqual((gl_out / "result.bgra").read_bytes(), expected_quad)
+        # Metal origin is top_left, so lower_left [0,0,2,2] flips to top rows 2..3.
+        self.assertEqual((metal_out / "result.bgra").read_bytes(), blue * 8 + (red * 2 + blue * 2) * 2)
+        # Gate F: Metal refuses multisampled transfer target cleanly with EU4_UNSUPPORTED.
+        doc["targets"][0]["samples"] = 4
+        support.write_workload(directory, doc)
+        support.assert_refusal(self, "metal", directory, None, "unsupported", "single-sample")
+
+    def test_r3_full_transfer_init_ordering_and_r4_observation_admission(self):
+        support.hosts(self)
+        red = bytes([255, 0, 0, 255])
+        green = bytes([0, 255, 0, 255])
+        blue = bytes([0, 0, 255, 255])
+        yellow = bytes([255, 255, 0, 255])
+
+        # R3 shared GL/Metal fixture: red source, blue clear-initialized destination with depth=0.5,
+        # full color transfer, intermediate observation, then far occluded green draw and near yellow draw.
+        directory, doc = support.ordered_fixture(support.scratch(self))
+        for res, data in (
+                ("vs-d", support.DEPTH_VERTEX), ("fs-d", support.FILL_COLOUR_FRAGMENT),
+                ("q-full", support.quad_geometry()), ("q-left", support.quad_geometry(-1.0, -1.0, 0.0, 1.0)),
+                ("off-0", struct.pack("<2f", 0.0, 0.0)), ("z-far", struct.pack("<f", 0.5)),
+                ("z-near", struct.pack("<f", -0.5)), ("u-green", struct.pack("<4f", 0, 1, 0, 1)),
+                ("u-yellow", struct.pack("<4f", 1, 1, 0, 1))):
+            support.add_resource(directory, doc, res, data)
+        doc["programs"] = [{"id": "depth", "vertex": {"source": "vs-d"}, "fragment": {"source": "fs-d"}}]
+        doc["targets"] = [
+            support.ordered_target("src", clear=[1.0, 0.0, 0.0, 1.0]),
+            support.ordered_target("dst", clear=[0.0, 0.0, 1.0, 1.0], depth_bits=32, initial_depth=0.5),
+        ]
+        dstate = support.render_state(depth_test=True, depth_func=513, depth_write=True)
+        def ddraw(buf, col, z):
+            return support.draw_operation(
+                "dst", "depth", state=dstate, attributes=[support.attribute(buffer=buf)],
+                uniforms=[support.colour_uniform("u_Color", col),
+                          {"name": "u_Offset", "type": "float", "components": 2, "elements": 1, "buffer": "off-0"},
+                          {"name": "u_Z", "type": "float", "components": 1, "elements": 1, "buffer": z}])
+        doc["operations"] = [
+            {"kind": "transfer", "source_target": "src", "destination_target": "dst",
+             "src_rect": [0, 0, 4, 4], "dst_rect": [0, 0, 4, 4],
+             "mask": 0x4000, "filter": 9728, "framebuffer_srgb": False,
+             "scissor": {"enabled": False, "box": [0, 0, 0, 0]}},
+            ddraw("q-full", "u-green", "z-far"),
+            ddraw("q-left", "u-yellow", "z-near"),
+        ]
+        doc["output"] = "dst"
+        program = support.translated(self, directory, doc)
+        expected_final = (yellow * 2 + red * 2) * 4
+        runs = {}
+        for backend in ("gl", "metal"):
+            out, _, manifest = support.replay_run(
+                self, backend, directory, program=program if backend == "metal" else None,
+                observations=[(0, 1), (1, 1), (2, 1)])
+            self.assertEqual(observed(out, manifest, 0, target=1), red * 16, backend)
+            self.assertEqual(observed(out, manifest, 1, target=1), red * 16, backend)
+            self.assertEqual(observed(out, manifest, 2, target=1), expected_final, backend)
+            runs[backend] = (out, manifest)
+        cmp = compare_observations(runs["gl"][1], runs["metal"][1],
+                                   reference_dir=runs["gl"][0], candidate_dir=runs["metal"][0],
+                                   first_operation=0, operation_count=3)
+        self.assertEqual(cmp["status"], "exact", cmp)
+
+        # R4 shared observation admission: before init, after init, and across a frame boundary.
+        obs_dir, obs_doc = support.ordered_fixture(support.scratch(self))
+        def undef(name, **extra):
+            t = support.ordered_target(name, initialization="undefined", **extra)
+            t.pop("clear_color", None)
+            return t
+        def clr(target, rgba):
+            return {"kind": "clear", "target": target, "mask": 0x4000,
+                    "color": list(rgba), "depth": 1.0, "stencil": 0, "state": support.render_state()}
+        obs_doc["programs"] = []
+        obs_doc["targets"] = [undef("draw", drawable=True), undef("off")]
+        obs_doc["operations"] = [
+            clr("draw", (1, 0, 0, 1)), clr("off", (0, 1, 0, 1)), {"kind": "frame"},
+            clr("off", (0, 0, 1, 1)), clr("draw", (1, 1, 0, 1)), {"kind": "frame"},
+        ]
+        obs_doc["output"] = "draw"
+        support.write_workload(obs_dir, obs_doc)
+        obs_runs = {}
+        for backend in ("gl", "metal"):
+            for bad_sched in ([(0, 1)], [(0, 0), (3, 0)]):
+                refused = replay(backend, obs_dir, support.scratch(self), observations=bad_sched)
+                self.assertEqual((refused.get("execution"), refused["exit_code"]), ("invalid_input", 2),
+                                 (backend, bad_sched, refused))
+                self.assertIn("undefined colour contents", refused["reason"])
+            out, _, manifest = support.replay_run(self, backend, obs_dir,
+                                                  observations=[(0, 0), (1, 1), (3, 1), (4, 0)])
+            for op_idx, tgt_idx, expect in ((0, 0, red), (1, 1, green), (3, 1, blue), (4, 0, yellow)):
+                self.assertEqual(observed(out, manifest, op_idx, target=tgt_idx), expect * 16, (backend, op_idx))
+            obs_runs[backend] = (out, manifest)
+        cmp_obs = compare_observations(obs_runs["gl"][1], obs_runs["metal"][1],
+                                       reference_dir=obs_runs["gl"][0], candidate_dir=obs_runs["metal"][0],
+                                       first_operation=0, operation_count=6)
+        self.assertEqual(cmp_obs["status"], "exact", cmp_obs)
