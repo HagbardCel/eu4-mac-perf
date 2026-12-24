@@ -192,7 +192,7 @@ resolve cache as the destination texture without self-copy, or use distinct
 registered target/texture identities matching G's +0x0c/+0x08 headers. This is
 the concrete implementation plan for the next coding window; no edit started.
 
-### Implementation checklist for next coding window (active bd6aa271)
+### Original implementation checklist for bd6aa271
 
 1. Extend `eu4_live_metal_create_render_target_texture` with an admitted
    `samples` argument (thread it from
@@ -252,3 +252,49 @@ in `renderer/metal/backend.mm` (without altering `backend.h` ABI or enabling
   `EU4_OP_TRANSFER` (positive + partial refusal), and 11 live C++ translator
   wrapped/mirrored UV boundary checks. `caps[10]` remains `0` pending authentic
   live O/G `samples >= 2` validation (checklist items 1, 2, 4 above).
+
+### Window 11 default-drawable MSAA experiment
+
+The window expired cleanly on candidate checkpoint `04c77db`. Native session
+`session-25701214-f059-47df-8723-48eddb1ff29c` preserves 11 reviewed and two
+provisional settlements, all scoped to their observed effects. No independent
+qualification was run for this checkpoint. The experimental Metal binary was
+`abf209a1c60c36a0aa8dbd26194c7f14aef16e08955c0962bee7d65bc4a0ece8`, built with
+uncommitted source changes later checkpointed in `12a5001`.
+
+At `_GfxResolve` caller `0xed7926`, all six retained traces have
+`master[0x192] = 1` and `master+0x78 = 0` at entry. Each preserves its own
+master region and 48-byte destination header through the call. The null
+target selects the default drawable. The destination is framebuffer-backed
+and single-sample. The retained O/G main-menu workloads
+`dsh-capture-wmqm7sic` and `dsh-gl-b_oyit9c` show the 4× default drawable
+and the copy into texture 37 at operations 285 and 613.
+
+| Invocation | O trace | G trace | Experimental M trace | M execution reach |
+| --- | --- | --- | --- | --- |
+| 1 | `dsh-trace-_49ab0kj` | `dsh-trace-6a_yepp7` | `dsh-trace-e93yn89i` | 13,558 operations, 70 presentations |
+| 2 | `dsh-trace-m8ia3r7j` | `dsh-trace-ektxec33` | `dsh-trace-e5kpb_m9` | 13,588 operations, 71 presentations |
+
+The master capability/source comparisons (`a2c4bcac`, `8ccfd877`) used the
+candidate comparator and are provisional. Its new mandatory master region
+would make older header-only observations incomplete. It also labels all
+three effects failed when a control changes only master or header
+preservation. A reviewed extension needs an explicit scope for the master
+effect and controls that detect each credited mismatch. The integrated
+comparator at `bd0224c3` returned exact arguments and header preservation in
+all six O/G, G/M and O/M pairs for these two invocations.
+
+The production capability byte stays at zero. The experiment advertises the
+combined blit/multisample feature while the live create wrapper stops on
+`samples >= 2` when the bit is set and the initialize/resolve-texture entries
+are still guarded. The fresh creation trace (`dsh-trace-fws_qw00`) used
+`samples=0`. The prototype also reconstructs a settings owner address from a
+borrowed record-array pointer, then dereferences it during lazy target
+creation. Its lifetime and ownership need to be established across that
+interval. The GPU contents of the resolve destination remain unobserved in
+authentic O/G. The existing backend GPU controls cover synthetic workloads.
+
+The original-mode invocation-302 trace `dsh-trace-19hynmpx` captured no
+breakpoint hit within its 120-second window and restored display state.
+This attempt leaves later-frame resolve correspondence open. For output that
+was actually compared, see [the first presentation experiment](../init/_GfxPresent.md#window-11-first-presentation-on-the-msaa-candidate).

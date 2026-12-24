@@ -990,6 +990,12 @@ test('scientific tooling routes reviewed comparisons and refuses normal Metal be
   const resumed = await enteredSession(t, { repo: h.repo, integrationCommit: COMMIT, science: h.launch().science,
     stopPath: path.join(h.root, 'stopped-next'), worker })
   assert.equal((await resumed.h.mounted.get('eu4_progress').execute(advance, { agent: resumed.agent })).ok, true)
+  const invalidated = await invoke('eu4_progress', { ...advance, changed: 'gl', reason: 'G changed' })
+  assert.equal(invalidated.ok, false)
+  assert.deepEqual(invalidated.active.results, [])
+  assert.match(invalidated.detail, /Record fresh comparisons, then retry without changed/)
+  await invoke('eu4_live_compare', { ...comparison, out: '.build/fresh-comparison' })
+  assert.equal((await invoke('eu4_progress', advance)).ok, true)
   applicable = false
   await assert.rejects(invoke('eu4_trace', { mode: 'metal-live' }), /O\/G/)
   assert.equal(h.launch().science.questions[0].stage, 'og')

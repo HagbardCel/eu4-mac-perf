@@ -696,15 +696,18 @@ Use `eu4_progress open` for one material scientific gap. Supply `question`,
 `gl`, `gl-live` and `metal-live`. For example:
 
 ```json
-{"action":"open","question":"Which resolve effects correspond at this call?","effects":["resolve-header-preservation","resolve-copy"],"scope":{"entry":"0x15ece13","caller":"0xed7926","invocations":{"gl":1,"gl-live":1,"metal-live":1}}}
+{"action":"open","question":"Do the resolve arguments and destination header correspond at this call?","effects":["resolve-arguments","resolve-header-preservation"],"scope":{"entry":"0x15ece13","caller":"0xed7926","invocations":{"gl":1,"gl-live":1,"metal-live":1}}}
 ```
 
 Use the returned `id` for `depend`, `advance` and `settle`. A dependency
 also takes a question, scope, effects and a causal `reason` with a research
 or evidence reference. `advance` checks relevant O/G results. `settle` checks
 O/G, G/M and O/M results and takes the `dossier` reference. Add new effect
-obligations through `effects`. For consequential edits, use `changed`
-(`gl`, `metal` or `contract`) and `reason` to reopen the affected evidence.
+obligations through `effects`. Confirm that the comparator can evaluate the
+named effects from the available observations. For consequential edits, send
+`changed` (`gl`, `metal` or `contract`) with `reason` before recording fresh
+comparisons. Retrying `advance` with `changed` marks the fresh comparisons
+stale again. After recording them, send `advance` with the investigation ID.
 The Metal invocation may be omitted at opening. Supply `scope` and `reason`
 with `advance` or `settle` to refine correspondence. Completed dependencies
 contribute their effect evidence to the parent. Each effect uses corresponding
@@ -1141,6 +1144,14 @@ the December 19 session made 28 calls and received 207,886 tool-result text
 characters before the first dedicated scientific call, 104 seconds after the
 goal. Count tool-result text once per call, excluding the first scientific
 call itself. This measures reading volume, not model tokens.
+
+Window 11 made 26 calls and received 178,996 tool-result characters before
+its first scientific call at 48.6 seconds. It made 651 calls over six turns.
+During the resolve investigation, four `advance` requests with
+`changed: "gl"` invalidated the comparisons that had just been recorded.
+There were 35 intervening calls and 442 seconds between the first such
+request and the successful advance. The successful request followed a fresh
+comparison and omitted `changed`.
 
 For subsequent comparable launches, look for fewer than 80,000 characters
 and under 60 seconds to the first relevant scientific request, intact project

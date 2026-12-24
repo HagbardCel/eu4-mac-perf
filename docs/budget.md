@@ -98,6 +98,25 @@ The census is **63,043 harness LOC** (+8,653 since B0, 17 below the
 63,060 ceiling), **14,356 migration LOC**, and **77,399 LOC total**
 (+23,009 since B0).
 
+### Window 11 review and progress diagnostics (2026-12-24)
+
+The progress tool reports when a consequential-change request has just marked
+prior comparisons stale. The message explains the collect-and-advance order
+that recovered the Window 11 resolve investigation. The existing integration
+control now detects the unhelpful response, verifies that the stale records
+stay excluded and verifies that a fresh comparison permits advance.
+
+| Role / Responsibility | Added from `bd0224c3` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — DSH progress diagnostics | 11 | 4 | +7 |
+| Harness — DSH integration control | 6 | 0 | +6 |
+| **Harness total** | **17** | **4** | **+13** |
+| **Migration total** | **0** | **0** | **0** |
+
+Harness **63,056 LOC** (+8,666 from B0, 4 below the **63,060** ceiling),
+migration **14,356 LOC**, total **77,412 LOC** (+23,022 from B0). Temporary
+overlap remains zero.
+
 ### Window 10 tooling fixes T1–T3 (2026-12-24)
 
 Operator-approved harness tooling fixes (permanent harness ceiling raised

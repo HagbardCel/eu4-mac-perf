@@ -108,9 +108,13 @@ export function scientificProgress(saved, persist) {
       }
       question.effects = [...new Set([...question.effects, ...(args.effects ?? [])])]
       if (args.changed && !label(args.reason)) return answer(false, 'Explain the consequential change.')
+      let invalidated = false
       for (const record of question.results) {
         if ((record.question === question.id && args.scope && !record.observations.every(item => matches(question.scope, item))) ||
-            (args.changed && (args.changed === 'metal' ? record.pair !== OG : true))) record.stale = true
+            (args.changed && (args.changed === 'metal' ? record.pair !== OG : true))) {
+          invalidated ||= !record.stale
+          record.stale = true
+        }
       }
       const closing = args.action === 'settle'
       const { missing, reviewed } = covered(question, proof, closing)
@@ -135,8 +139,11 @@ export function scientificProgress(saved, persist) {
         })
       }
       publish(next)
+      const detail = args.changed && invalidated
+        ? 'This call marked prior comparisons stale. Record fresh comparisons, then retry without changed.'
+        : 'Investigate the outstanding evidence.'
       return answer(['open', 'depend'].includes(args.action) || args.action === 'advance' && !missing.length,
-        missing.length ? 'Investigate the outstanding evidence.' : undefined, { missing })
+        missing.length ? detail : undefined, { missing })
     },
     observe(id, args, result, reviewed) {
       const question = active(state)

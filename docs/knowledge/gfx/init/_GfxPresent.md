@@ -1103,3 +1103,17 @@ linear minification and magnification on every target-backed binding.
 These non-exact frames establish offline execution continuity against the
 retained references. The sampler-specific comparisons are in
 [`_GfxDraw.md`](../draw/_GfxDraw.md#large-wrapped-target-coordinates).
+
+### Window 11 first presentation on the MSAA candidate
+
+The reviewed `present-cpu-transition` comparison was exact at invocations
+1 and 2, caller `0x149db0e`, on the experimental Window 11 build. The
+corresponding O/G/M trace suffixes are `36h6a1z3` / `b9fereff` /
+`361w6nvg` and `dxznled_` / `op68pf3g` / `6x1ajc30`. Both Metal
+receipts retained the first presented image, `checkpoint-present.bgra`
+(`c668b054e87e…`). Comparing both files with the authentic original
+`dsh-capture-jl8vap8q/acquisition/frame-0-pre.bgra` yielded **0 / 1,930,176**
+differing pixels after normalizing row origin. The second receipt counts two
+presentations, but its image still comes from the first presentation.
+Second-frame pixels and offscreen resolve content remain unobserved.
+See [the capability review](../textures/_GfxResolve.md#window-11-default-drawable-msaa-experiment).

@@ -2,10 +2,10 @@
 
 ## Migration orientation
 
-- **Continuation.** Resume the persistent candidate at its own HEAD; inspect the
-  active dossier before using the integrated baseline below ([Between windows](../dsh/README.md#between-windows)).
-  Active question `bd6aa271` tracks `caps[10]` (`master+0x192`) live MSAA
-  render-target/resolve parity ([`_GfxResolve.md`](knowledge/gfx/textures/_GfxResolve.md#caps10-msaablit-parity-gap-2026-12-24)).
+- **Continuation.** Window 11 expired at candidate `04c77db`. It settled 11
+  reviewed and two provisional CPU scopes and retained an exact first-splash
+  comparison. Production `caps[10]` stays disabled pending live offscreen MSAA
+  and GPU destination evidence (deferred `bd6aa271`). [Window 11 dossier](knowledge/gfx/textures/_GfxResolve.md#window-11-default-drawable-msaa-experiment)
 - **Integrated renderer (`redevelopment`, Windows 1–10 + C1–C5 + V1/T1/T3 + PR #376):**
   Exclusive Metal covers `_GfxInit`, dynamic GLSL 1.20→MSL (`flip_v` incl. Allman
   `\)\s*([;{])`, `sampler2D` params, arity-aware overload pruning), 6-slot/64-vec4 uniforms, 4 vertex
@@ -17,7 +17,7 @@
   `_GfxPresent`, and ordinal-302 readback. G `_GfxSetVertexBuffers` preserves
   attribute-disable; cumulative G supports `site: "all"`; `function_compare.py`
   admits shader-present vertex bindings, cached-sig rebinds, and null-RSI blend.
-- **PR #377 candidate and offline validation:**
+- **Integrated PR #377 and offline validation:**
   - *Incremental MSAA and transfers:* Shared resolve admission checks logical
     format compatibility. The controls verify pre-resolve isolation and
     transfers to standalone textures.
@@ -56,9 +56,8 @@
     `_GfxDestroyShader`, `_GfxSetBlendState` (non-null + null-RSI `0x146eaaa` inv 6),
     `_GfxClear`/`_GfxClearTexture`, `_GfxSetRasterizerState`, `_GfxUpdateTexture`,
     `_GfxCreateRenderTargetTexture` (1 + `fmt=9` 37), `_GfxSetRenderTarget`.
-- **Open priorities:** (1) complete live MSAA (`bd6aa271`: acquire authentic O/G
-  `samples>=2` + resolve destination evidence, wire live MSAA adapter/headers,
-  enable `caps[10]` only after validation); (2) strengthen cumulative O/G using
+- **Open priorities:** (1) establish authentic offscreen MSAA reach and
+  resolve content before promoting the capability; (2) strengthen cumulative O/G using
   O-only stable-pixel masks and investigate material divergences; (3) connect
   offline Metal replay to exclusive live Metal observations; (4) expand beyond
   the main-menu situation toward in-game rendering (precision diagnostics on

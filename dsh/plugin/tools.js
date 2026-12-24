@@ -334,7 +334,7 @@ export const DEFINITIONS = [
       reference: { type: 'string', required: true },
       candidate: { type: 'string', required: true },
       out: { type: 'string', description: 'Fresh candidate output directory. Required for candidate comparison.' },
-      reviewed: { type: 'boolean', description: 'Use only the read-only integration comparator.' },
+      reviewed: { type: 'boolean', description: 'Use only the read-only integration comparator. Omit out.' },
       controls: { type: 'string', description: 'Recorded negative control ID for this comparator. The exact comparison is the positive control.' },
       control: { type: 'boolean', description: 'Run a candidate comparison with known incorrect observations and retain its divergent result as a negative control.' },
       supersedes: { type: 'array', items: { type: 'string' } },
@@ -574,7 +574,7 @@ function parameterSchema(spec) {
 
 const progressTool = {
   name: 'eu4_progress',
-  description: 'Open, expand, defer or settle the active scientific investigation. Advance to Metal after O/G. Pass changed and reason to reopen affected evidence; pass id, reason and dossier to defer an unachievable scope without credit.',
+  description: 'Open, expand, defer or settle the active scientific investigation. Advance to Metal after O/G. Report changed and reason before collecting fresh comparisons, then advance without changed. Pass id, reason and dossier to defer without credit.',
   parameters: {
     action: { type: 'string', enum: ['open', 'depend', 'advance', 'settle', 'defer'], required: true },
     id: { type: 'string' }, question: { type: 'string' }, reason: { type: 'string' },
