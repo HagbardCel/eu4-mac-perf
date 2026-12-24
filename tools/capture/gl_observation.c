@@ -1599,6 +1599,29 @@ Eu4Status eu4_gl_observe_present(Eu4GlObservation *observation, char *reason, si
     return finish_phase(status, observation, 0, reason, size);
 }
 
+/* Read an initial colour seed only when the target is unknown, single-sample
+ * seedable, and not fully overwritten by the current clear or blit. */
+static Eu4Status seed_target_if_needed(Eu4GlObservation *observation,
+                                       const Eu4GlContinuity *witness,
+                                       bool full_color, Eu4Target *out,
+                                       char *reason, size_t reason_size) {
+    Eu4Status status = EU4_OK;
+    bool known = observation->known_attachment &&
+        observation->known_attachment(observation->attachment_owner, witness);
+    if (!known && !full_color && target_allows_seed_readback(witness)) {
+        status = read_attachment_buffer(
+            observation, 0, GL_DRAW_FRAMEBUFFER, witness->draw_framebuffer,
+            (GLenum)witness->draw_buffer, witness->width, witness->height,
+            witness->samples, reason, reason_size);
+    }
+    if (status == EU4_OK) {
+        status = fill_target_from_witness(
+            witness, (Eu4Bytes){observation->image[0], observation->image_bytes[0]},
+            out);
+    }
+    return status;
+}
+
 Eu4Status eu4_gl_observe_clear(Eu4GlObservation *observation, uint32_t mask,
                               char *reason, size_t reason_size) {
     Eu4Status status = begin_phase(observation, 0, reason, reason_size);
@@ -1629,26 +1652,12 @@ Eu4Status eu4_gl_observe_clear(Eu4GlObservation *observation, uint32_t mask,
             status = fill_target(observation, &observation->target[0], 0, reason, reason_size);
         }
         if (status == EU4_OK) {
-            const Eu4Target *t = &observation->target[0];
-            const Eu4Clear *clear = &observation->operation[0].value.clear;
-            const uint32_t established = eu4_gfx_effective_clear_aspects(t, clear);
-            bool already_known = observation->known_attachment &&
-                observation->known_attachment(observation->attachment_owner,
-                                              &observation->continuity[0]);
-            if (!already_known && !(established & EU4_ASPECT_COLOR) &&
-                target_allows_seed_readback(&observation->continuity[0])) {
-                status = read_attachment_buffer(
-                    observation, 0, GL_DRAW_FRAMEBUFFER,
-                    observation->continuity[0].draw_framebuffer,
-                    (GLenum)observation->continuity[0].draw_buffer,
-                    observation->continuity[0].width,
-                    observation->continuity[0].height,
-                    observation->continuity[0].samples, reason, reason_size);
-                if (status == EU4_OK) {
-                    status = fill_target(observation, &observation->target[0], 0,
-                                         reason, reason_size);
-                }
-            }
+            uint32_t established = eu4_gfx_effective_clear_aspects(
+                &observation->target[0], &observation->operation[0].value.clear);
+            status = seed_target_if_needed(
+                observation, &observation->continuity[0],
+                (established & EU4_ASPECT_COLOR) != 0,
+                &observation->target[0], reason, reason_size);
         }
     }
     return finish_phase(status, observation, 0, reason, reason_size);
@@ -1701,10 +1710,14 @@ Eu4Status eu4_gl_observe_copy(Eu4GlObservation *observation, uint32_t target,
             !capture_texture_format((uint32_t)dst_fmt, (uint32_t)dst_w, (uint32_t)dst_h)) {
             status = unsupported(reason, reason_size, "copy_destination_unsupported");
         } else {
-            GLint base = 0, max_l = 0;
+            GLint base = 0, max_l = 0, gen_mip = 0;
             glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, &base);
             glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, &max_l);
-            if ((observation->target_texture &&
+            glGetTexParameteriv(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, &gen_mip);
+            if (gen_mip != 0) {
+                status = unsupported(reason, reason_size,
+                                     "copy_destination_generate_mipmap_unsupported");
+            } else if ((observation->target_texture &&
                  observation->target_texture(observation->attachment_owner, (uint32_t)dst_tex)) ||
                 (observation->reuse_texture &&
                  observation->reuse_texture(observation->attachment_owner, (uint32_t)dst_tex,
@@ -1780,27 +1793,14 @@ Eu4Status eu4_gl_observe_blit(Eu4GlObservation *observation,
         if (status == EU4_OK) {
             observation->dst_continuity_present[0] = true;
             const int32_t dst_rect[4] = {dx0, dy0, dx1, dy1};
-            bool full = eu4_gfx_transfer_covers_extent(
-                dst_rect, scissor, scissor_box,
-                (uint32_t)observation->dst_continuity[0].width,
-                (uint32_t)observation->dst_continuity[0].height);
-            bool dst_known = observation->known_attachment &&
-                observation->known_attachment(observation->attachment_owner,
-                                              &observation->dst_continuity[0]);
-            if (!dst_known && !full &&
-                target_allows_seed_readback(&observation->dst_continuity[0])) {
-                status = read_attachment_buffer(
-                    observation, 0, GL_DRAW_FRAMEBUFFER, draw_fbo,
-                    (GLenum)draw_buf, observation->dst_continuity[0].width,
-                    observation->dst_continuity[0].height,
-                    observation->dst_continuity[0].samples, reason, reason_size);
-            }
-            if (status == EU4_OK) {
-                status = fill_target_from_witness(
-                    &observation->dst_continuity[0],
-                    (Eu4Bytes){observation->image[0], observation->image_bytes[0]},
-                    &observation->dst_target[0]);
-            }
+            bool full = (mask & EU4_CLEAR_COLOR) != 0 &&
+                eu4_gfx_transfer_covers_extent(
+                    dst_rect, scissor, scissor_box,
+                    (uint32_t)observation->dst_continuity[0].width,
+                    (uint32_t)observation->dst_continuity[0].height);
+            status = seed_target_if_needed(
+                observation, &observation->dst_continuity[0], full,
+                &observation->dst_target[0], reason, reason_size);
         }
     }
     if (status == EU4_OK) {

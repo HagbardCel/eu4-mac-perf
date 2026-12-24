@@ -2375,9 +2375,8 @@ static Eu4Status validate_initial(const Eu4Workload *workload, bool seed,
 }
 
 static Eu4Status validate_ordered_with_observations(
-    const Eu4Workload *workload, const uint32_t *obs_ops,
-    const uint32_t *obs_targets, size_t obs_count, char *reason,
-    size_t reason_size) {
+    const Eu4Workload *workload, const Eu4ObservationSchedule *schedule,
+    char *reason, size_t reason_size) {
     Eu4Status status = validate_initial(workload, false, reason, reason_size);
     if (status != EU4_OK) return status;
     if (workload->operation_count == 0 || workload->operations == NULL) {
@@ -2385,33 +2384,22 @@ static Eu4Status validate_ordered_with_observations(
     }
     /* Byte-level temporal inspection is required only for buffers whose
        effective indices a later draw decodes. */
-    bool *indexed = (bool *)calloc(workload->buffer_count == 0 ? 1 :
-                                   workload->buffer_count, sizeof(bool));
-    Eu4Liveness *alive = (Eu4Liveness *)calloc(
-        workload->buffer_count == 0 ? 1 : workload->buffer_count,
-        sizeof(Eu4Liveness));
-    Eu4Liveness *texture_alive = (Eu4Liveness *)calloc(
-        workload->texture_count == 0 ? 1 : workload->texture_count,
-        sizeof(Eu4Liveness));
-    Eu4Buffer *current = (Eu4Buffer *)calloc(
-        workload->buffer_count == 0 ? 1 : workload->buffer_count,
-        sizeof(Eu4Bytes));
-    uint8_t **effective = (uint8_t **)calloc(workload->buffer_count == 0 ? 1 :
-                                             workload->buffer_count, sizeof(uint8_t *));
+    const size_t nbuf = workload->buffer_count == 0 ? 1 : workload->buffer_count;
+    const size_t ntex = workload->texture_count == 0 ? 1 : workload->texture_count;
+    bool *indexed = (bool *)calloc(nbuf, sizeof(bool));
+    Eu4Liveness *alive = (Eu4Liveness *)calloc(nbuf, sizeof(Eu4Liveness));
+    Eu4Liveness *texture_alive = (Eu4Liveness *)calloc(ntex, sizeof(Eu4Liveness));
+    Eu4Buffer *current = (Eu4Buffer *)calloc(nbuf, sizeof(Eu4Buffer));
+    uint8_t **effective = (uint8_t **)calloc(nbuf, sizeof(uint8_t *));
     uint8_t *target_defined = (uint8_t *)calloc(workload->target_count, sizeof(uint8_t));
-    int32_t *texture_owner = (int32_t *)malloc(
-        (workload->texture_count == 0 ? 1 : workload->texture_count) * sizeof(int32_t));
+    int32_t *texture_owner = (int32_t *)malloc(ntex * sizeof(int32_t));
+    Eu4Status result = EU4_OK;
+    size_t drawable_count = 0;
     if (indexed == NULL || effective == NULL || alive == NULL ||
         texture_alive == NULL || current == NULL || target_defined == NULL ||
         texture_owner == NULL) {
-        free(indexed);
-        free(effective);
-        free(alive);
-        free(texture_alive);
-        free(current);
-        free(target_defined);
-        free(texture_owner);
-        return fail(reason, reason_size, @"out of memory");
+        result = fail(reason, reason_size, @"out of memory");
+        goto cleanup;
     }
     for (size_t i = 0; i < workload->buffer_count; i++) {
         alive[i] = 1;
@@ -2421,7 +2409,6 @@ static Eu4Status validate_ordered_with_observations(
         texture_alive[i] = 1;
         texture_owner[i] = -1;
     }
-    size_t drawable_count = 0;
     for (size_t i = 0; i < workload->target_count; i++) {
         target_defined[i] = (uint8_t)eu4_gfx_target_initial_aspects(&workload->targets[i]);
         if (workload->targets[i].drawable) drawable_count++;
@@ -2430,11 +2417,9 @@ static Eu4Status validate_ordered_with_observations(
         }
     }
     if (drawable_count > 1) {
-        for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);
-        free(effective); free(indexed); free(alive); free(texture_alive);
-        free(current); free(target_defined); free(texture_owner);
-        return fail(reason, reason_size,
-                    @"an ordered workload may declare at most one drawable target");
+        result = fail(reason, reason_size,
+                      @"an ordered workload may declare at most one drawable target");
+        goto cleanup;
     }
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
@@ -2444,11 +2429,12 @@ static Eu4Status validate_ordered_with_observations(
             indexed[operation->value.draw.draw.index_buffer] = true;
         }
     }
-    Eu4Status result = EU4_OK;
+    {
     Eu4AdmissionState state = {
         current, alive, workload->textures, texture_alive,
         workload->buffer_count, workload->texture_count, true, true, nullptr, nullptr};
     size_t next_obs = 0;
+    const size_t obs_count = schedule != NULL ? schedule->count : 0;
     for (size_t i = 0; i < workload->operation_count; i++) {
         const Eu4Operation *operation = &workload->operations[i];
         const uint8_t *index_bytes = NULL;
@@ -2471,22 +2457,12 @@ static Eu4Status validate_ordered_with_observations(
             uint32_t established = 0u;
             const uint32_t bad = eu4_gfx_clear_undefined_write(
                 target, clear, target_defined[clear->target], &established);
-            if (bad & EU4_ASPECT_COLOR) {
+            if (bad != 0u) {
+                const char *aspect = (bad & EU4_ASPECT_COLOR) ? "colour"
+                    : (bad & EU4_ASPECT_DEPTH) ? "depth" : "stencil";
                 result = fail(reason, reason_size,
-                              @"operation %zu partial colour clear requires defined colour contents",
-                              i);
-                break;
-            }
-            if (bad & EU4_ASPECT_DEPTH) {
-                result = fail(reason, reason_size,
-                              @"operation %zu partial depth clear requires defined depth contents",
-                              i);
-                break;
-            }
-            if (bad & EU4_ASPECT_STENCIL) {
-                result = fail(reason, reason_size,
-                              @"operation %zu partial stencil clear requires defined stencil contents",
-                              i);
+                              @"operation %zu partial %s clear requires defined %s contents",
+                              i, aspect, aspect);
                 break;
             }
             target_defined[clear->target] |= (uint8_t)established;
@@ -2495,19 +2471,13 @@ static Eu4Status validate_ordered_with_observations(
             const Eu4Target *target = &workload->targets[draw->target];
             const uint32_t bad = eu4_gfx_draw_undefined_reads(
                 target, &draw->state, target_defined[draw->target]);
-            if (bad & EU4_ASPECT_COLOR) {
-                result = fail(reason, reason_size,
-                              @"operation %zu blends onto an undefined colour attachment", i);
-                break;
-            }
-            if (bad & EU4_ASPECT_DEPTH) {
-                result = fail(reason, reason_size,
-                              @"operation %zu depth-tests an undefined depth attachment", i);
-                break;
-            }
-            if (bad & EU4_ASPECT_STENCIL) {
-                result = fail(reason, reason_size,
-                              @"operation %zu stencil-tests an undefined stencil attachment", i);
+            if (bad != 0u) {
+                const char *msg = (bad & EU4_ASPECT_COLOR)
+                    ? "blends onto an undefined colour attachment"
+                    : (bad & EU4_ASPECT_DEPTH)
+                    ? "depth-tests an undefined depth attachment"
+                    : "stencil-tests an undefined stencil attachment";
+                result = fail(reason, reason_size, @"operation %zu %s", i, msg);
                 break;
             }
             for (size_t b = 0; b < draw->texture_binding_count; b++) {
@@ -2604,8 +2574,8 @@ static Eu4Status validate_ordered_with_observations(
         } else if (operation->kind == EU4_OP_TEXTURE_RECREATE) {
             texture_alive[operation->value.texture_recreate.texture] = 1;
         }
-        while (next_obs < obs_count && obs_ops[next_obs] == i) {
-            const uint32_t observed_target = obs_targets[next_obs];
+        while (next_obs < obs_count && schedule->items[next_obs].operation == i) {
+            const uint32_t observed_target = schedule->items[next_obs].target;
             if (observed_target >= workload->target_count ||
                 !(target_defined[observed_target] & EU4_ASPECT_COLOR)) {
                 result = fail(reason, reason_size,
@@ -2622,34 +2592,31 @@ static Eu4Status validate_ordered_with_observations(
         result = fail(reason, reason_size,
                       @"ordered workload output target has undefined colour contents");
     }
-    for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);
-    free(effective);
-    free(indexed);
-    free(alive);
-    free(texture_alive);
-    free(current);
-    free(target_defined);
-    free(texture_owner);
+    }
+cleanup:
+    if (effective != NULL) {
+        for (size_t i = 0; i < workload->buffer_count; i++) free(effective[i]);
+    }
+    free(effective); free(indexed); free(alive); free(texture_alive);
+    free(current); free(target_defined); free(texture_owner);
     return result;
 }
 
 static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
                                   size_t reason_size) {
-    return validate_ordered_with_observations(workload, NULL, NULL, 0, reason,
+    return validate_ordered_with_observations(workload, NULL, reason,
                                               reason_size);
 }
 
-Eu4Status eu4_workload_check_observations(const Eu4Workload *workload,
-                                          const uint32_t *operations,
-                                          const uint32_t *targets,
-                                          size_t count, char *reason,
-                                          size_t reason_size) {
-    if (count == 0) return EU4_OK;
-    if (workload == NULL || operations == NULL || targets == NULL) {
+Eu4Status eu4_workload_check_observations(
+    const Eu4Workload *workload, const Eu4ObservationSchedule *schedule,
+    char *reason, size_t reason_size) {
+    if (schedule == NULL || schedule->count == 0) return EU4_OK;
+    if (workload == NULL || schedule->items == NULL) {
         return fail(reason, reason_size, @"observation schedule is missing");
     }
-    return validate_ordered_with_observations(workload, operations, targets,
-                                              count, reason, reason_size);
+    return validate_ordered_with_observations(workload, schedule, reason,
+                                              reason_size);
 }
 
 Eu4Status eu4_workload_admit_seed(const Eu4Workload *workload, char *reason,

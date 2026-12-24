@@ -460,7 +460,7 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual((out / "result.bgra").read_bytes(), green * 16)
         self.assertEqual((unchanged / "observed-2-post.bgra").read_bytes(), green * 16)
 
-        # R1 native refusals: depth RB replacement, shared depth RB after registration, RB storage mutation.
+        # R1/R2/R5 native refusals: depth identity/sharing/mutation, opaque texture & first-use GPU copies.
         for mode, reason in (
                 ("replace-depth", "target_attachment_identity_changed"),
                 ("share-depth", "shared_depth_attachment_unrepresented"),
@@ -468,7 +468,9 @@ class CaptureTests(unittest.TestCase):
                 ("mip-mutate", "opaque_texture_mutation_unrepresented"),
                 ("cube-mutate", "opaque_texture_mutation_unrepresented"),
                 ("pbo-opaque", "opaque_texture_mutation_unrepresented"),
-                ("gpu-then-cpu", "cpu_update_after_gpu_transfer_unrepresented")):
+                ("gpu-then-cpu", "cpu_update_after_gpu_transfer_unrepresented"),
+                ("copy-tex-image", "copy_tex_image_unrepresented"),
+                ("copy-gen-mipmap", "copy_destination_generate_mipmap_unsupported")):
             with self.subTest(refusal=mode):
                 directory = self.prepare(start_clear=1, submissions=3, max_operations=8)
                 self.render(provenance=mode, environment=capture.runtime_environment(directory))
@@ -476,7 +478,24 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual((report["status"], report["reason"]), ("unsupported", reason), report)
                 self.assertFalse(capture.verify(directory)["ok"])
 
-        # R1 retained-receipt tamper controls on valid unchanged-depth acquisition.
+        def assert_receipt_tamper(base, label, mutate, fragment):
+            with self.subTest(tamper=label):
+                scratch = scratch_copy(self, base)
+                report = self.report(scratch)
+                mutate(report)
+                (scratch / "observation.json").write_text(json.dumps(report))
+                self.assertIn(fragment, " ".join(all_problems(capture.verify(scratch))))
+
+        def strip_depth_identity(report, *, zero=False):
+            for sub in report["submissions"]:
+                for phase in (sub["before"], sub["after"]):
+                    phase["depth_type"] = 0
+                    if zero:
+                        phase.update(depth_name=0, depth_format=0)
+                    else:
+                        phase.pop("depth_name", None)
+
+        # R1/R5/R6 retained-receipt tamper controls on valid unchanged-depth acquisition.
         for label, mutate, fragment in (
                 ("depth_name", lambda r: (
                     r["submissions"][2]["before"].update(depth_name=r["submissions"][2]["before"]["depth_name"] + 99),
@@ -485,13 +504,18 @@ class CaptureTests(unittest.TestCase):
                 ("color_bits", lambda r: (
                     r["submissions"][0]["before"]["color_bits"].__setitem__(0, 4),
                     r["submissions"][0]["after"]["color_bits"].__setitem__(0, 4)),
-                 "target format, samples or attachments disagree")):
-            with self.subTest(tamper=label):
-                scratch = scratch_copy(self, unchanged)
-                report = self.report(scratch)
-                mutate(report)
-                (scratch / "observation.json").write_text(json.dumps(report))
-                self.assertIn(fragment, " ".join(all_problems(capture.verify(scratch))))
+                 "target format, samples or attachments disagree"),
+                ("r6_depth_none_removed_name", lambda r: strip_depth_identity(r, zero=False),
+                 "depth attachment witness is incomplete"),
+                ("r6_depth_none_zero_name", lambda r: strip_depth_identity(r, zero=True),
+                 "depth attachment witness is inconsistent"),
+                ("r6_absent_stencil_nonzero_name", lambda r: (
+                    r["submissions"][0]["before"].update(stencil_name=7),
+                    r["submissions"][0]["after"].update(stencil_name=7)),
+                 "stencil attachment witness is inconsistent"),
+                ("r5_copy_tex_image_kind", lambda r: r["submissions"][1].update(kind="glCopyTexImage2D"),
+                 "unsupported native submission")):
+            assert_receipt_tamper(unchanged, label, mutate, fragment)
 
         # R2 positive: repeated sampling of unchanged mipmapped texture + Python opaque-tamper refusal.
         mip = self.prepare(start_clear=1, submissions=3, max_operations=8)
@@ -503,13 +527,12 @@ class CaptureTests(unittest.TestCase):
         self.assertFalse(any(op["kind"] == "texture_update" for op in mip_doc["operations"]))
         mip_out, _, _ = support.replay_run(self, "gl", mip, observations=[(2, 0)])
         self.assertEqual((mip_out / "result.bgra").read_bytes(), (mip / "observed-2-post.bgra").read_bytes())
-        mip_tamper = scratch_copy(self, mip)
-        mip_rep = self.report(mip_tamper)
-        tex_name = int(mip_rep["submissions"][1]["native_textures"][0].split("/")[1])
-        mip_rep["lifecycle"].append({"before_submission": 2, "kind": "texture",
-                                     "name": tex_name, "generation": 0, "action": "opaque", "resolved": False})
-        (mip_tamper / "observation.json").write_text(json.dumps(mip_rep))
-        self.assertIn("opaque texture mutation", " ".join(all_problems(capture.verify(mip_tamper))))
+        assert_receipt_tamper(
+            mip, "mip_opaque", lambda r: r["lifecycle"].append({
+                "before_submission": 2, "kind": "texture",
+                "name": int(r["submissions"][1]["native_textures"][0].split("/")[1]),
+                "generation": 0, "action": "opaque", "resolved": False}),
+            "opaque texture mutation")
 
         # R2 GPU-transfer causal provenance: replay exact, omission diverges, Python refuses post-transfer CPU write.
         gpu = self.prepare(start_clear=1, submissions=3, max_operations=8)
@@ -523,13 +546,12 @@ class CaptureTests(unittest.TestCase):
         support.write_workload(omit, omit_doc)
         omit_out, _, _ = support.replay_run(self, "gl", omit)
         self.assertEqual((omit_out / "result.bgra").read_bytes(), blue * 16)
-        gpu_tamper = scratch_copy(self, gpu)
-        gpu_rep = self.report(gpu_tamper)
-        dst_name = int(gpu_rep["submissions"][1]["native_destination_texture"].split("/")[1])
-        gpu_rep["lifecycle"].append({"before_submission": 2, "kind": "texture",
-                                     "name": dst_name, "generation": 0, "action": "content", "resolved": False})
-        (gpu_tamper / "observation.json").write_text(json.dumps(gpu_rep))
-        self.assertIn("after GPU transfer", " ".join(all_problems(capture.verify(gpu_tamper))))
+        assert_receipt_tamper(
+            gpu, "gpu_then_cpu", lambda r: r["lifecycle"].append({
+                "before_submission": 2, "kind": "texture",
+                "name": int(r["submissions"][1]["native_destination_texture"].split("/")[1]),
+                "generation": 0, "action": "content", "resolved": False}),
+            "after GPU transfer")
 
     def _assert_positive(self, directory: Path, plain: Path, injected: Path):
         summary = capture.verify(directory)

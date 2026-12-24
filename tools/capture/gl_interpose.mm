@@ -1203,9 +1203,10 @@ static void capture_tex_sub_image(GLenum target, GLint level, GLint x, GLint y,
 static void capture_copy_image(GLenum target, GLint level, GLenum internal,
                                GLint x, GLint y, GLsizei width, GLsizei height,
                                GLint border) {
-    GLuint name = texture_binding(target);
-    glCopyTexImage2D(target, level, internal, x, y, width, height, border);
-    if (name) lifecycle(@"texture", name, @"opaque", false);
+    capture_submission(CAP_UNSUPPORTED, nullptr, 0, nullptr, __builtin_return_address(0),
+        @"glCopyTexImage2D",
+        [&] { glCopyTexImage2D(target, level, internal, x, y, width, height, border); },
+        @"copy_tex_image_unrepresented");
 }
 
 static void capture_delete_textures(GLsizei count, const GLuint *names) {

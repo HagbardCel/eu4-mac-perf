@@ -12,7 +12,6 @@
 
 #include <stddef.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 #include "workload.h"
 
@@ -25,19 +24,6 @@ typedef struct {
     char renderer[256];
     char version[256];
 } Eu4GlIdentity;
-
-/* One requested execution observation: after the operation at `operation`
- * completes, the adapter reads `target` through the existing readback path.
- * The schedule is optional data, not a second execution model. */
-typedef struct {
-    uint32_t operation;
-    uint32_t target;
-} Eu4Observation;
-
-typedef struct {
-    const Eu4Observation *items;
-    size_t count;
-} Eu4ObservationSchedule;
 
 /* The one admission rule for an optional observation schedule. The schedule is
  * strictly increasing so a caller cannot observe an operation twice or request
@@ -79,23 +65,8 @@ static inline Eu4Status eu4_observation_schedule_check(
             }
         }
     }
-    uint32_t *obs_ops = (uint32_t *)malloc(schedule->count * sizeof(uint32_t));
-    uint32_t *obs_targets = (uint32_t *)malloc(schedule->count * sizeof(uint32_t));
-    if (obs_ops == NULL || obs_targets == NULL) {
-        free(obs_ops);
-        free(obs_targets);
-        snprintf(reason, reason_size, "out of memory for observation admission");
-        return EU4_EXECUTION_ERROR;
-    }
-    for (size_t i = 0; i < schedule->count; i++) {
-        obs_ops[i] = schedule->items[i].operation;
-        obs_targets[i] = schedule->items[i].target;
-    }
-    Eu4Status defined = eu4_workload_check_observations(
-        workload, obs_ops, obs_targets, schedule->count, reason, reason_size);
-    free(obs_ops);
-    free(obs_targets);
-    return defined;
+    return eu4_workload_check_observations(workload, schedule, reason,
+                                           reason_size);
 }
 
 /* Create the legacy CGL context both development replay and the native test

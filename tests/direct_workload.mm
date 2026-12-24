@@ -760,13 +760,17 @@ static int run_provenance_control(NSString *mode) {
         glDrawArrays(GL_TRIANGLES, 0, 6);
         glDeleteTextures(1, &cube);
     } else {
-        const bool is_gpu = [mode hasPrefix:@"gpu-"];
+        const bool is_gpu = [mode hasPrefix:@"gpu-"] || [mode hasPrefix:@"copy-"];
         const bool is_mip = [mode hasPrefix:@"mip-"];
         GLuint tex = make_tex(is_gpu ? (const void *)blue : (const void *)red, is_mip ? 3 : 1);
         glClearColor(is_gpu ? 1 : 0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex);
         glUniform1i(glGetUniformLocation(prog, "Input"), 0);
-        if (is_gpu) {
+        if ([mode isEqualToString:@"copy-tex-image"]) {
+            glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, 4, 4, 0);
+        } else if (is_gpu) {
+            if ([mode isEqualToString:@"copy-gen-mipmap"])
+                glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
             glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 4, 4);
             if ([mode isEqualToString:@"gpu-then-cpu"])
                 glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2, 2, GL_RGBA, GL_UNSIGNED_BYTE, green);

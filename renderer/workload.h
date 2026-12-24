@@ -476,14 +476,24 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size);
 
+/* One requested execution observation: after `operation` completes, the
+ * adapter reads `target` through the existing readback path. */
+typedef struct {
+    uint32_t operation;
+    uint32_t target;
+} Eu4Observation;
+
+typedef struct {
+    const Eu4Observation *items;
+    size_t count;
+} Eu4ObservationSchedule;
+
 /* Verify that every scheduled intermediate observation (in strictly increasing
  * (operation, target) order) reads a target whose colour contents are defined
  * at that point in the ordered workload. */
-Eu4Status eu4_workload_check_observations(const Eu4Workload *workload,
-                                          const uint32_t *operations,
-                                          const uint32_t *targets,
-                                          size_t count, char *reason,
-                                          size_t reason_size);
+Eu4Status eu4_workload_check_observations(
+    const Eu4Workload *workload, const Eu4ObservationSchedule *schedule,
+    char *reason, size_t reason_size);
 
 /* Admit an incremental seed: valid admitted programs, targets and target-owned
  * storage only, with no future operations and no borrowed initial buffer or

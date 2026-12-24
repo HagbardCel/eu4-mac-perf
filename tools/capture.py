@@ -1051,11 +1051,28 @@ def _verify_continuity_pair(before_continuity: dict, after: dict,
             before_continuity.get("draw_framebuffer") != before_continuity.get("read_framebuffer") or \
             not (0 if drawable else 1) <= before_continuity.get("attachment_name", -1) <= 0xFFFFFFFF:
         problems.append("the framebuffer or attachment witness is invalid")
-    for aspect in ("depth", "stencil"):
-        if before_continuity.get(f"{aspect}_type") == 0x8D41 and not drawable:
-            name = before_continuity.get(f"{aspect}_name")
-            if not _integer(name) or not 1 <= name <= 0xFFFFFFFF:
-                problems.append(f"the {aspect} attachment witness is invalid")
+    extended = (
+        drawable or before_continuity.get("format") != 0x8058 or
+        before_continuity.get("samples", 0) > 1 or att_type == 0x8D41 or
+        before_continuity.get("depth_type", 0) != 0 or before_continuity.get("stencil_type", 0) != 0 or
+        any(k in before_continuity for k in (
+            "color_bits", "depth_bits", "depth_name", "depth_format",
+            "stencil_bits", "stencil_name", "stencil_format")))
+    if extended:
+        cbits = before_continuity.get("color_bits")
+        if not (isinstance(cbits, list) and len(cbits) == 4 and
+                all(_integer(v) and 0 <= v <= 32 for v in cbits)):
+            problems.append("the color precision witness is invalid")
+        for aspect in ("depth", "stencil"):
+            atype = before_continuity.get(f"{aspect}_type")
+            bits, name, fmt = (before_continuity.get(f"{aspect}_{k}") for k in ("bits", "name", "format"))
+            if not all(_integer(v) and v >= 0 for v in (bits, name, fmt)):
+                problems.append(f"the {aspect} attachment witness is incomplete")
+            elif (atype == 0x8D41 or bits > 0 or name > 0 or fmt > 0) and (
+                    atype != 0x8D41 or not 1 <= bits <= 32 or
+                    (drawable and (name != 0 or fmt != 0)) or
+                    (not drawable and (not 1 <= name <= 0xFFFFFFFF or fmt <= 0))):
+                problems.append(f"the {aspect} attachment witness is inconsistent")
     if not _integer(before_continuity.get("samples")) or not 0 <= before_continuity["samples"] <= 64:
         problems.append("the observed sample count is invalid")
     for field in ("width", "height"):
@@ -1125,12 +1142,17 @@ def _verify_target_continuity(target: dict, before: dict, problems: list[str]) -
     expected_depth = before.get("depth_bits", 0)
     expected_stencil = before.get("stencil_bits", 0)
     expected_drawable = before.get("draw_framebuffer") == 0
+    needs_precision = (expected_drawable or target.get("drawable", False) or
+                       target["internal_format"] != 0x8058 or target["samples"] > 1 or
+                       target["depth_bits"] > 0 or target["stencil_bits"] > 0 or "color_bits" in before)
     if (target["internal_format"] != before["format"] or
             target["samples"] != expected_samples or
             target["depth_bits"] != expected_depth or
             target["stencil_bits"] != expected_stencil or
+            (target["depth_bits"] > 0 and before.get("depth_type") != 0x8D41) or
+            (target["stencil_bits"] > 0 and before.get("stencil_type") != 0x8D41) or
             bool(target.get("drawable", False)) != expected_drawable or
-            ("color_bits" in before and target.get("color_bits") != before["color_bits"])):
+            (needs_precision and target.get("color_bits") != before.get("color_bits"))):
         problems.append("the target format, samples or attachments disagree with continuity")
 
 
@@ -1399,6 +1421,9 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                                      clear_establishes_color=full_blit)
             offset = end
             continue
+        if modern and event_kind not in ("glClear", "glDrawArrays", "glDrawElements",
+                                         "glDrawElementsBaseVertex"):
+            raise EvidenceError(f"unsupported native submission {event_kind!r}")
         target_index, target = targets[op["target"]]
         kind = "clear" if event_kind == "glClear" else "draw"
         clear_full_color = (kind == "clear" and (_effective_clear_aspects(target, op) & 1) != 0)
