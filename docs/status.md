@@ -60,10 +60,10 @@
   destination evidence before enabling `caps[10]`; (2) broader cumulative O/G
   beyond 7.307% (`680fd074`) and traceable M/O/G consumer parity (`5de2ff75`);
   (3) `caps[7..9]` (`0dd9142a`) and rasterizer interpolation precision (`4fad7ba3`..`e0a19301`).
-- **Independent qualification:** Window 7 `886e6085` passed 14/14 mandatory `exact`
-  cases on clean validator `eu4-validator-173b0e75`. Post-PR #376 revisions extend
-  `TRUSTED_ABI` (`tools/workload_view.py`), so `173b0e75` refuses them until the
-  operator approves a validator refresh; current `redevelopment` is not yet qualified.
+- **Independent qualification:** Candidate `6590d58` passed **14/14 mandatory
+  `exact`** cases (`pass`, independent, unfocused) on clean validator
+  `eu4-validator-f049bf6a` (`f049bf6a`, `qualification/val-6590d58-f049bf6a/qualification.json`).
+  Harness T1–T3 integrated at `f049bf6a` (idle closeout near reserve, compact `eu4_progress`, Seatbelt sprite probe).
 
 ## Phase 7 activation (2026-12-17)
 
