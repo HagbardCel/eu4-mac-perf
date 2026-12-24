@@ -801,7 +801,7 @@ candidate-produced contents when claiming live composition. See
   `(1-v)H in (H-k-1,H-k]`: at exact boundaries `floor((1-v)H)` selects one
   row beyond the exact mirror `ceil((1-v)H)-1`, while interpolation ties can
   also duplicate/skip rows. Both translators
-  (`renderer/metal/shader_translate.mm` and `tools/shader_translate.py`) now
+  (`renderer/metal/shader_translate.mm` and `tools/shader_translate.py`) then
   nudge the flipped coordinate by `1.0e-6` (`1.0 - uv.y - 0.000001`) so finite
   float sampling implements the half-open mirror of GL nearest: for a 63-row
   target the 1e-6 offset is 6.3e-5 texel, far below the 0.5-texel linear-filter
@@ -863,7 +863,7 @@ candidate-produced contents when claiming live composition. See
   an IEEE-754 1-ULP step toward `−∞` (`intBitsToFloat(floatBitsToInt(y) + (y > 0.0 ? -1 : 1))`,
   mapping `y == 0.0` to `-5.9604645e-8` = `-2^-24` so `GL_REPEAT` `fract` yields
   `1 - 2^-24`), with `eu4_orient_uv` delegating directly to `eu4_target_uv`.
-  - *Permanent committed GPU regressions (`tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`,
+  - *GPU regressions at the TwoDiff checkpoint (`tests/test_rendering.py::test_target_orientation_and_standalone_nearest_boundaries`,
     offline translator on `arm64`/`x86_64`; `validation/live_host.mm::control_incremental_msaa_and_standalone_transfer`,
     live C++ translator on `arm64`/`x86_64`):* exact across 24 `GL_REPEAT` cases
     (`v ∈ {-2..3}` exact/`±1 ULP` nearest + `-2..3` linear, `H=63`), 24
@@ -878,3 +878,36 @@ candidate-produced contents when claiming live composition. See
     two-frame Metal replays improve vs `1e-6` (−77/−85 px O, −117/−83 px G).
     Claims stay scoped to these tested coordinate, texture and filtering
     domains; live Credits/Options re-verification awaits the next live capture.
+
+### Large wrapped target coordinates
+
+PR #377 R06 was reproduced on the native GPU at the reviewed revision
+`7cfe0e40`. With a 4096-row alternating texture and `GL_REPEAT`, linear
+samples at `v = 65` and `v = 1025` and a nearest sample at `v = 4097` each
+differed from GL in all 16,384 output pixels. Maximum channel differences
+were 8, 128 and 255 respectively. The size of the old downward step grew
+with the unreduced coordinate.
+
+Both translators now receive the texture height, V address mode and filter
+from the shared draw preparation. With matching nearest filters they select
+the GL row using the original coordinate, reducing repeat and mirror
+coordinates to a signed period before scaling by the texture height. They
+pass the reflected row center to the native sampler. The target has one
+sampleable level and nearest minification is isotropic. With matching linear
+filters, repeat uses `-v` because repeat is invariant under integer
+translation. Clamp and mirrored repeat use the affine reflection `1-v`.
+Linear coordinates keep the sampling footprint and implicit derivative path
+of the hardware sampler. Exact agreement applies to the tested coordinates.
+
+Mixed minification and magnification filters on target-backed textures are
+refused before submission. Supporting them would require knowing which
+filter the GPU would select at each sample. Standalone textures still use
+the native sampler with the captured filters. Previously generated
+target-backed artifacts require retranslation for the draw parameter binding.
+
+All 98 GL/Metal cases matched exactly on arm64 and x86_64, including the
+three failing baseline probes and a linear draw crossing the repeat seam
+at `v = 1025`. The C++ translator's incremental control also checks nearest
+and linear repeat at `v = 2^23+1` and detects the mixed-filter refusal. These
+are development controls. The retained authentic replay results are recorded
+under [`_GfxPresent`](../init/_GfxPresent.md#retained-replay-after-the-wrapped-coordinate-correction).

@@ -407,15 +407,17 @@ showed `1e-6` perturbed `H = 2048/4096` `GL_LINEAR` filtering and degraded
 authentic replays, while `3e-8` disappeared below half-ULP at wrapped
 coordinates (`|1 - v| >= 1.5`) and regressed `GL_REPEAT` integers
 `v ∈ {-2, -1, 2, 3}` and `GL_MIRRORED_REPEAT` `v ∈ {-0.5, -1/64}`. Both
-translators now emit Knuth `TwoDiff` (`precise`) plus an IEEE-754 1-ULP step
+translators then emitted Knuth `TwoDiff` (`precise`) plus an IEEE-754 1-ULP step
 toward `−∞` (`intBitsToFloat(floatBitsToInt(y) + (y > 0.0 ? -1 : 1))`, with
 `0.0 -> -5.9604645e-8` = `-2^-24` for `GL_REPEAT` `fract`), with `eu4_orient_uv`
 calling `eu4_target_uv`. Permanent GPU regressions verify both translators
 across wrapped `GL_REPEAT` (`-2..3 ± 1 ULP`), `GL_MIRRORED_REPEAT`,
 `GL_CLAMP_TO_EDGE`, and `H = 2048/4096` `GL_LINEAR`
 (`tests/test_shader_translation.py`,
-`tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`,
+`tests/test_rendering.py::test_target_orientation_and_standalone_nearest_boundaries`,
 `validation/live_host.mm::control_incremental_msaa_and_standalone_transfer`).
+The mixed-filter admission and shared live/offline replacement are described
+under [large wrapped target coordinates](../draw/_GfxDraw.md#large-wrapped-target-coordinates).
 The earlier exploratory M menu capture `dsh-trace-a9ykyxxj` (dirty candidate
 `21679cb`, library `1a8e4551...`) established the boundary-shift diagnosis
 under `1e-6`; live Credits/Options re-verification awaits the next live

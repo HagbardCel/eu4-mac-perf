@@ -2620,7 +2620,8 @@ void control_incremental_msaa_and_standalone_transfer() {
         "#version 120\n"
         "uniform sampler2D tex0;\n"
         "varying vec2 v_uv;\n"
-        "void main() { gl_FragColor = texture2D(tex0, v_uv); }\n";
+        "vec4 fetch(sampler2D tex, vec2 uv) { return texture2D(tex, uv); }\n"
+        "void main() { gl_FragColor = fetch(tex0, v_uv); }\n";
     Eu4ShaderAttributeInput attr_in = {};
     std::snprintf(attr_in.name, sizeof attr_in.name, "in_POSITION");
     attr_in.components = 2;
@@ -2701,9 +2702,11 @@ void control_incremental_msaa_and_standalone_transfer() {
     smp_bind.unit = 0;
     auto run_sample_draw = [&](id<MTLCommandBuffer> cmd, uint32_t program,
                                uint32_t tex_idx, uint32_t wrap = 0x812fu,
-                               float uv_v = 0.0f, bool const_uv = false) {
+                               float uv_v = 0.0f, bool const_uv = false,
+                               uint32_t min_filter = 0x2600u, uint32_t mag_filter = 0x2600u) {
         Eu4SamplerState smp = {};
-        smp.min_filter = smp.mag_filter = 0x2600u;
+        smp.min_filter = min_filter;
+        smp.mag_filter = mag_filter;
         smp.wrap_s = smp.wrap_t = smp.wrap_r = wrap;
         smp.min_lod = -1000.0f;
         smp.max_lod = 1000.0f;
@@ -2864,7 +2867,14 @@ void control_incremental_msaa_and_standalone_transfer() {
 
         // Pass 4 (R01/R04): live C++ translator wrapped/mirrored boundary GPU
         // check on target-backed resolve_tex (GL row 0 = red, GL row 1 = green).
-        struct UvCase { uint32_t wrap; float v; const uint8_t *expect; const char *name; };
+        struct UvCase {
+            uint32_t wrap;
+            float v;
+            const uint8_t *expect;
+            const char *name;
+            uint32_t filter = 0x2600u;
+        };
+        const uint8_t half_red_green[4] = {0, 128, 128, 255};
         const float vm1_m1ulp = std::nextafterf(-1.0f, -2.0f);
         const float v05_m1ulp = std::nextafterf(0.5f, 0.0f);
         const float vm05_m1ulp = std::nextafterf(-0.5f, -1.0f);
@@ -2876,6 +2886,9 @@ void control_incremental_msaa_and_standalone_transfer() {
             {0x2901u,  1.0f,      kRed,   "live C++ translator GL_REPEAT v=1"},
             {0x2901u,  2.0f,      kRed,   "live C++ translator GL_REPEAT v=2"},
             {0x2901u,  3.0f,      kRed,   "live C++ translator GL_REPEAT v=3"},
+            {0x2901u,  8388609.0f, kRed,   "live C++ translator nearest repeat v=2^23+1"},
+            {0x2901u,  8388609.0f, half_red_green,
+             "live C++ translator linear repeat v=2^23+1", 0x2601u},
             {0x8370u,  0.5f,      kGreen, "live C++ translator GL_MIRRORED_REPEAT v=0.5"},
             {0x8370u, v05_m1ulp,  kRed,   "live C++ translator GL_MIRRORED_REPEAT v=0.5-1ulp"},
             // GL 2.1 mirror(floor(-0.5 * 2)) = mirror(-1) = 0 (red); -0.5-1ulp -> -2 -> 1 (green).
@@ -2886,13 +2899,19 @@ void control_incremental_msaa_and_standalone_transfer() {
             id<MTLCommandBuffer> cmd_uv = [queue commandBuffer];
             check(cmd_uv != nil &&
                       run_sample_draw(cmd_uv, prog_flip, static_cast<uint32_t>(resolve_tex),
-                                      uc.wrap, uc.v, true) == EU4_OK,
+                                      uc.wrap, uc.v, true, uc.filter, uc.filter) == EU4_OK,
                   c, uc.name);
             if (cmd_uv != nil) {
                 commit_done(cmd_uv, "live translator UV boundary completion failed");
                 check_rows(metal_target_texture(res, out_target), uc.expect, uc.expect, uc.name);
             }
         }
+        id<MTLCommandBuffer> cmd_mixed = [queue commandBuffer];
+        check(cmd_mixed != nil &&
+                  run_sample_draw(cmd_mixed, prog_flip, static_cast<uint32_t>(resolve_tex),
+                                  0x2901u, 0.0f, true, 0x2600u, 0x2601u) == EU4_UNSUPPORTED &&
+                  std::strstr(reason, "minification and magnification") != nullptr,
+              c, "mixed minification and magnification on a target texture must be refused");
         gpu_checks_ran = true;
     }
     check(gpu_checks_ran, c, "incremental MSAA/transfer GPU checks did not execute");

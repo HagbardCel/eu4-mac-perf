@@ -74,6 +74,30 @@ temporary overlap **0**), migration **14,285 LOC** (`M_t`, informational;
 **+582** from `5b2709cf`), total **77,328 LOC** (`C_t`). Documentation updates
 (`docs/status.md`, `docs/budget.md`, and 4 dossiers) are outside the census.
 
+#### R06 wrapped-coordinate correction
+
+R06 replaces the unconditional TwoDiff step with the existing sampler
+descriptor's filter and wrap policy in the shared Metal draw path. The
+translators reuse the sampler-provenance rewrite and the GPU controls reuse
+the existing fixture and native sampling pass. The four added differential
+cases cover the three reported failures and vary V across the repeat seam.
+The native pass exercises the two filter paths and the mixed-filter refusal.
+The shader and its checks are migration work. Harness allowance and
+temporary overlap are unchanged.
+
+| Role / Responsibility | Added from `7cfe0e40` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Migration — Metal draw parameters and sampler admission | 65 | 7 | +58 |
+| Migration — Live and offline shader translation | 86 | 95 | −9 |
+| Migration — GPU and translation regression controls | 50 | 28 | +22 |
+| **Migration total (informational)** | **201** | **130** | **+71** |
+| **Harness total** | **0** | **0** | **0** |
+
+The full PR migration diff is +772/−119, net +653 from `5b2709cf`.
+The census is **63,043 harness LOC** (+8,653 since B0, 17 below the
+63,060 ceiling), **14,356 migration LOC**, and **77,399 LOC total**
+(+23,009 since B0).
+
 ### Window 10 tooling fixes T1–T3 (2026-12-24)
 
 Operator-approved harness tooling fixes (permanent harness ceiling raised

@@ -1068,7 +1068,7 @@ interpolation arithmetic, not just evaluating an exact plane equation.
 The constant-UV control above (`(0.5/2816, 0.5/1024)`) sampled the **center**
 of texel `(0, 0)`, not a texel boundary, and therefore did not by itself rule
 out nearest-sampling tie-breaking differences at actual texel boundaries.
-Follow-up permanent GPU controls (`tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`,
+Follow-up permanent GPU controls (`tests/test_rendering.py::test_target_orientation_and_standalone_nearest_boundaries`,
 verified on both `arm64` and `x86_64`) now test standalone (non-flipped)
 `GL_NEAREST` directly at exact boundaries `k/dim` and neighboring float32
 coordinates (`-1 ULP`, `+1 ULP`) across `v = k/1024` (`k ∈ {1, 16, 32, 512, 1023}`)
@@ -1083,3 +1083,23 @@ Generalized OpenGL rasterizer emulation is **not recommended at this stage**:
 keep these precision diagnostics available when investigating concrete
 discrepancies rather than introducing complex, performance-costly GL rasterizer
 emulation into the native Metal renderer.
+
+### Retained replay after the wrapped-coordinate correction
+
+The PR #377 R06 build translated all 17 programs and executed all 655
+operations in two Metal submissions for each retained capture. The arm64
+host was `0ac03734b3db…` and both translation indexes were
+`f94ee6ca03bb…`. These outputs were produced by a development worktree
+based on `7cfe0e40` with the R06 source changes.
+
+| Retained reference | Op 325 differing pixels / Metal digest prefix | Op 653 differing pixels / Metal digest prefix | Change vs TwoDiff |
+| --- | ---: | ---: | ---: |
+| Authentic O `dsh-capture-wmqm7sic/acquisition` | 841,802 / `c29d26fd4d91` | 842,183 / `3da63993b06f` | +4 / +2 |
+| Cumulative G `dsh-gl-b_oyit9c/gl-live` | 842,311 / `c9561b814702` | 844,608 / `901bafec376f` | +1 / +3 |
+
+Respectively, the four comparisons had MAE 0.744099, 0.739782, 0.739381
+and 0.743138, with 516 alpha mismatches each. The two captures used matching
+linear minification and magnification on every target-backed binding.
+These non-exact frames establish offline execution continuity against the
+retained references. The sampler-specific comparisons are in
+[`_GfxDraw.md`](../draw/_GfxDraw.md#large-wrapped-target-coordinates).

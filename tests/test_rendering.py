@@ -2578,7 +2578,7 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
         self.assertEqual(observed(m4, mm4, 2, target=0), bytes([200, 200, 200, 255]) * 16)
         self.assertEqual(observed(m4, mm4, 3, target=0), bytes([10, 20, 30, 255]) * 16)
 
-    def test_target_uv_nudge_and_standalone_nearest_boundaries(self):
+    def test_target_orientation_and_standalone_nearest_boundaries(self):
         support.hosts(self)
 
         def f32(val: float) -> float:
@@ -2725,6 +2725,11 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                 ("lin_4096_v1_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 1.0)] * 4),
                 ("lin_4096_v2_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 2.0)] * 4),
                 ("lin_4096_v3_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 3.0)] * 4),
+                ("lin_4096_v65_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 65.0)] * 4),
+                ("lin_4096_v1025_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 1025.0)] * 4),
+                ("lin_4096_repeat_across_v1025", 4, 4096, s4096, 9729, 10497,
+                 [(0, 1024), (1, 1024), (1, 1026), (0, 1026)]),
+                ("nr_4096_v4097_repeat", 4, 4096, s4096, 9728, 10497, [(0.5, 4097.0)] * 4),
         ):
             with self.subTest(case=label):
                 run_uv(w, h, img, filt, wrap, uvs, True, label)
