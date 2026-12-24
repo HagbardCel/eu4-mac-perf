@@ -151,10 +151,10 @@ class ShaderTranslationTests(unittest.TestCase):
         self.assertEqual(report["samplers"], [
             {"name": "MapSampler", "unit": 0, "stages": 2, "flip_v": True}])
         effective = (output / "fragment.glsl").read_text()
-        self.assertIn("vec4 fetch(sampler2D map, bool map_flip, vec2 uv)",
+        self.assertIn("vec4 fetch(sampler2D map, vec3 map_sampling, vec2 uv)",
                       effective)
-        self.assertIn("fetch(MapSampler, true, v_coord)", effective)
-        self.assertIn("texture(map, eu4_orient_uv(uv, map_flip))", effective)
+        self.assertIn("fetch(MapSampler, eu4_target_sampling[0].xyz, v_coord)", effective)
+        self.assertIn("texture(map, eu4_target_uv(uv, map_sampling))", effective)
         self.assertTrue((output / "fragment.metal").read_text())
 
     def test_sampler_parameter_overload_positions(self):
@@ -170,11 +170,11 @@ class ShaderTranslationTests(unittest.TestCase):
         _report, output = self.translate_sampling(
             fragment, samplers={"MapSampler": 0}, flipped={"MapSampler"})
         effective = (output / "fragment.glsl").read_text()
-        self.assertIn("vec4 fetch(float scale, sampler2D map, bool map_flip)",
+        self.assertIn("vec4 fetch(float scale, sampler2D map, vec3 map_sampling)",
                       effective)
-        self.assertIn("vec4 fetch(sampler2D map, bool map_flip, vec2 uv)",
+        self.assertIn("vec4 fetch(sampler2D map, vec3 map_sampling, vec2 uv)",
                       effective)
-        self.assertIn("fetch(MapSampler, true, v_coord)", effective)
+        self.assertIn("fetch(MapSampler, eu4_target_sampling[0].xyz, v_coord)", effective)
 
     @requires_compilers
     def test_derivative_orientation_rewrite(self):
@@ -502,15 +502,14 @@ class ShaderTranslationTests(unittest.TestCase):
         # The target-backed sampler is transformed through one generated
         # helper, so the coordinate expression is evaluated exactly once.
         effective = (first / "program-1/fragment.glsl").read_text()
-        self.assertIn("vec2 eu4_target_uv(vec2 uv)", effective)
-        # The flipped coordinate includes the half-open-boundary nudge so a
-        # texel boundary samples the same mirrored row as GL nearest.
-        self.assertIn("1.0 - uv.y - 0.000001", effective)
-        self.assertIn("texture(MapSampler, eu4_target_uv(v_uv))", effective)
+        self.assertIn("vec2 eu4_target_uv(vec2 uv, vec3 state)", effective)
+        self.assertIn("texture(MapSampler, eu4_target_uv(v_uv, eu4_target_sampling[0].xyz))",
+                      effective)
         def rewrite(source, declared, present=None):
+            units = {name: 0 for name in declared}
             return shader_translate._rewrite_sampling(
                 source, declared, declared if present is None else present,
-                "eu4_target_uv", "eu4_orient_uv")
+                "eu4_target_uv", "eu4_target_sampling", units)
 
         with self.assertRaises(TranslationError):
             rewrite("void main() { gl_FragColor = texture2D(indirect, uv); }",
@@ -519,28 +518,29 @@ class ShaderTranslationTests(unittest.TestCase):
             rewrite("void main() { gl_FragColor = texture2D(MapSampler, uv, 1.0); }",
                     {"MapSampler"}),
             "void main() { gl_FragColor = "
-            "texture2D(MapSampler, eu4_target_uv(uv), 1.0); }")
+            "texture2D(MapSampler, eu4_target_uv(uv, eu4_target_sampling[0].xyz), 1.0); }")
         self.assertEqual(
             rewrite("void main() { gl_FragColor = "
                     "texture2D(Uploaded, texture2D(Surface, uv).rg); }",
                     {"Surface"}, {"Uploaded", "Surface"}),
             "void main() { gl_FragColor = "
-            "texture2D(Uploaded, texture2D(Surface, eu4_target_uv(uv)).rg); }")
+            "texture2D(Uploaded, texture2D(Surface, "
+            "eu4_target_uv(uv, eu4_target_sampling[0].xyz)).rg); }")
         self.assertEqual(
             rewrite("vec4 f(sampler2D Surface) { return texture2D(MapSampler, uv); }",
                     {"Surface"}, {"MapSampler"}),
-            "vec4 f(sampler2D Surface, bool Surface_flip) { "
+            "vec4 f(sampler2D Surface, vec3 Surface_sampling) { "
             "return texture2D(MapSampler, uv); }")
         nested = rewrite(
             "vec4 inner(sampler2D s, vec2 uv) { return texture2D(s, uv); }\n"
             "vec4 outer(sampler2D s, vec2 uv) { return inner(s, uv); }\n"
             "void main() { gl_FragColor = outer(MapSampler, v_uv); }",
             {"MapSampler"})
-        self.assertIn("vec4 inner(sampler2D s, bool s_flip, vec2 uv)", nested)
-        self.assertIn("vec4 outer(sampler2D s, bool s_flip, vec2 uv)", nested)
-        self.assertIn("return inner(s, s_flip, uv)", nested)
-        self.assertIn("outer(MapSampler, true, v_uv)", nested)
-        self.assertIn("texture2D(s, eu4_orient_uv(uv, s_flip))", nested)
+        self.assertIn("vec4 inner(sampler2D s, vec3 s_sampling, vec2 uv)", nested)
+        self.assertIn("vec4 outer(sampler2D s, vec3 s_sampling, vec2 uv)", nested)
+        self.assertIn("return inner(s, s_sampling, uv)", nested)
+        self.assertIn("outer(MapSampler, eu4_target_sampling[0].xyz, v_uv)", nested)
+        self.assertIn("texture2D(s, eu4_target_uv(uv, s_sampling))", nested)
         with self.assertRaises(TranslationError):
             rewrite(
                 "vec4 f(sampler2D s) { return texture2D(s, uv); }\n"

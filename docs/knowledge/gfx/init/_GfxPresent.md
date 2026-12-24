@@ -655,6 +655,40 @@ a reviewed trace comparator for frame-region exactness. Frame hashes,
 full-frame counts and the reviewed framebuffer admission remain those of the
 prior section.
 
+### O-only stable-pixel mask evaluation across retained runs (2026-12-24)
+
+Rather than incrementally selecting rectangular UI crops, cumulative O/G
+validation now derives the repeatable comparison domain strictly from repeated
+authentic O runs without inspecting G, then evaluates cumulative G (and an
+independent leave-one-out O control) across that entire mask. Evaluated offline
+over the verified anchor-901 `1728×1117` framebuffers of four retained O runs
+(`O1=dsh-capture-i8r7ynne`, `O2=dsh-capture-chob_imu`, `O3=dsh-capture-sakoqgqn`,
+`O4=dsh-capture-wmqm7sic`) and three cumulative G `site="all"` runs
+(`G1=dsh-gl-nligsrcy`, `G2=dsh-gl-c87doqm2`, `G3=dsh-gl-b_oyit9c`):
+
+| O-only stable mask | Mask pixels (% of frame) | Candidate evaluated | Exact pixels | Mismatches | Exact share |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `O1 == O2` (2 O runs) | 862,553 (44.69%) | `G1` | 468,546 | 394,007 | 54.32% |
+| `O1 == O2 == O3` (3 O runs) | 344,832 (17.87%) | **`O4` (leave-one-out control)** | 318,119 | 26,713 | **92.25%** |
+| `O1 == O2 == O3` (3 O runs) | 344,832 (17.87%) | `G1` | 319,767 | 25,065 | **92.73%** |
+| `O1 == O2 == O3` (3 O runs) | 344,832 (17.87%) | `G2` | 310,318 | 34,514 | 89.99% |
+| `O1 == O2 == O3` (3 O runs) | 344,832 (17.87%) | `G3` | 326,375 | 18,457 | **94.65%** |
+| `O1 == O2 == O3 == O4` (4 O runs) | 318,119 (16.48%) | `G1` | 313,014 | 5,105 | **98.40%** |
+| `O1 == O2 == O3 == O4` (4 O runs) | 318,119 (16.48%) | `G3` | 309,467 | 8,652 | **97.28%** |
+
+Two O runs still include ~518k animated-map coincidences; three O runs narrow
+the O-only mask to `344,832` pixels (`17.87%`), where cumulative G (`89.99%`–
+`94.65%`) tracks the O-only domain as closely as the unseen fourth O run
+(`92.25%`). On the 4-run O-only mask (`318,119` px, `16.48%`), bottom-UI rows
+`y=898..1116` reach `170,134 / 170,400` exact (`99.84%`). Intersecting the 4-run O-stable and 3-run G-stable sets yields `286,494`
+pixels (`14.84%`), of which **286,310 pixels (`14.83%` of the frame)** match
+identically across all seven runs (the remaining 184 are isolated ±1–2 RGB
+animated map/cloud pixels with 0 alpha mismatches); because that 7-run
+intersection depends on G repeatability, it is descriptive evidence only and
+does not replace the independently determined O-only acceptance domain. These
+are offline diagnostics over retained development captures, not independent
+qualification and not a full-frame O/G equality claim.
+
 ### Complete authentic 2-frame OpenGL capture and replay (`af34bcb6`, 2026-12-24)
 
 PR #376 (`c245449a` → R1–R4 `2481bd4b` → R5–R6 `af34bcb6`) extended the shared
@@ -855,6 +889,25 @@ overlapping program-4 terrain draws, plus sparse MSAA sample-pattern/raster
 edge differences on high-contrast geometry. It is not a missing-resource or
 translation failure.
 
+**Cumulative G replay on Metal and TwoDiff UV-mirror refinement (2026-12-24):**
+Replaying the independently captured two-frame cumulative G workload
+`evidence:dsh-gl-b_oyit9c/gl-live` through the shared Metal translator and
+rebuilt `arm64/eu4-metal-host` (`9a03ec6d…`, `program.json` `89775ed7…`, using
+the Knuth `TwoDiff` + IEEE-754 1-ULP target-backed mirror; see
+`../draw/_GfxDraw.md`) likewise translates all 17/17 programs and executes all
+655/655 operations in 2 submissions (`exit_code: 0`), improving over the prior
+`1e-6` constant on both captures:
+
+| Shared 655-op capture | Frame 0 (op 325) differing px | Frame 0 MAE / max / alpha | Frame 1 (op 653) differing px | Frame 1 MAE / max / alpha | Δ px vs `1e-6` (F0 / F1) |
+| --- | ---: | --- | ---: | --- | ---: |
+| Authentic O (`dsh-capture-wmqm7sic/acquisition`) | 841,798 (cand `474a2786…`) | 0.744096 / 47 / 516 | 842,181 (cand `16c38ec7…`) | 0.739781 / 63 / 516 | −77 / −85 |
+| Cumulative G (`dsh-gl-b_oyit9c/gl-live`) | 842,310 (cand `dce8d827…`) | 0.739382 / 51 / 516 | 844,605 (cand `f116963e…`) | 0.743138 / 59 / 516 | −117 / −83 |
+
+Metal replay of cumulative G matches the error profile of authentic O closely
+within this main-menu situation (still non-exact; development evidence, not
+qualification, and does not by itself prove all remaining differences are
+unavoidable GPU precision differences).
+
 **Claim boundary and next comparison:** the complete authentic two-frame
 workload is now translated and executes exclusively on Metal with all 655
 operations, but the Metal images are **not exact** against O/G. No full-frame
@@ -1010,3 +1063,43 @@ and **76 columns for Metal**, while the green channel varies along a row in
 `gl_FragCoord` therefore cannot by itself reproduce GL's per-pixel fixed-point
 plane rounding; matching it would require emulating the legacy rasterizer's
 interpolation arithmetic, not just evaluating an exact plane equation.
+
+**Methodological correction and rasterizer-emulation boundary (2026-12-24):**
+The constant-UV control above (`(0.5/2816, 0.5/1024)`) sampled the **center**
+of texel `(0, 0)`, not a texel boundary, and therefore did not by itself rule
+out nearest-sampling tie-breaking differences at actual texel boundaries.
+Follow-up permanent GPU controls (`tests/test_rendering.py::test_target_orientation_and_standalone_nearest_boundaries`,
+verified on both `arm64` and `x86_64`) now test standalone (non-flipped)
+`GL_NEAREST` directly at exact boundaries `k/dim` and neighboring float32
+coordinates (`-1 ULP`, `+1 ULP`) across `v = k/1024` (`k ∈ {1, 16, 32, 512, 1023}`)
+and `u = k/2816` (`k ∈ {1, 17, 1408, 2815}`): all **27 / 27 committed cases are
+exact (0 differing pixels)** between GL and Metal, establishing exact agreement
+at those tested standalone nearest boundaries and texture dimensions (not a
+universal claim over untested coordinates or formats). Furthermore, the
+interpolation probe does not isolate legacy GL's fixed-point barycentric
+coordinates specifically — differences in rasterization, attribute
+interpolation, and shader arithmetic precision remain possible contributors.
+Generalized OpenGL rasterizer emulation is **not recommended at this stage**:
+keep these precision diagnostics available when investigating concrete
+discrepancies rather than introducing complex, performance-costly GL rasterizer
+emulation into the native Metal renderer.
+
+### Retained replay after the wrapped-coordinate correction
+
+The PR #377 R06 build translated all 17 programs and executed all 655
+operations in two Metal submissions for each retained capture. The arm64
+host was `0ac03734b3db…` and both translation indexes were
+`f94ee6ca03bb…`. These outputs were produced by a development worktree
+based on `7cfe0e40` with the R06 source changes.
+
+| Retained reference | Op 325 differing pixels / Metal digest prefix | Op 653 differing pixels / Metal digest prefix | Change vs TwoDiff |
+| --- | ---: | ---: | ---: |
+| Authentic O `dsh-capture-wmqm7sic/acquisition` | 841,802 / `c29d26fd4d91` | 842,183 / `3da63993b06f` | +4 / +2 |
+| Cumulative G `dsh-gl-b_oyit9c/gl-live` | 842,311 / `c9561b814702` | 844,608 / `901bafec376f` | +1 / +3 |
+
+Respectively, the four comparisons had MAE 0.744099, 0.739782, 0.739381
+and 0.743138, with 516 alpha mismatches each. The two captures used matching
+linear minification and magnification on every target-backed binding.
+These non-exact frames establish offline execution continuity against the
+retained references. The sampler-specific comparisons are in
+[`_GfxDraw.md`](../draw/_GfxDraw.md#large-wrapped-target-coordinates).

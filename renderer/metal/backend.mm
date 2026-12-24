@@ -200,6 +200,8 @@ struct Eu4MetalDrawRecord {
     const Eu4DrawOperation *draw = nullptr;
     std::vector<Eu4MetalVertexBinding> vertex_bindings;
     std::array<Eu4MetalSamplerSlot, EU4_METAL_MAX_SAMPLER_INDEX + 1> sampled;
+    float target_sampling[EU4_METAL_MAX_SAMPLER_INDEX + 1][4] = {};
+    uint32_t target_sampling_stages = 0;
     __strong NSData *uniform_data = nil;
     __strong id<MTLBuffer> uniform_buffer = nil;
     size_t uniform_size = 0;
@@ -1333,7 +1335,21 @@ static Eu4Status admit_uniform_argument(id<MTLBinding> binding,
 static Eu4Status admit_buffer_argument(id<MTLBinding> binding,
                                        const Eu4MetalProgramState *program,
                                        uint32_t stage, bool *seen,
+                                       uint32_t *target_sampling_stages,
                                        char *reason, size_t reason_size) {
+    if (!program->reconstructed && binding.index == EU4_METAL_TARGET_SAMPLING_BINDING) {
+        id<MTLBufferBinding> buffer = (id<MTLBufferBinding>)binding;
+        NSArray<MTLStructMember *> *members = buffer.bufferStructType.members;
+        MTLArrayType *array = members.firstObject.arrayType;
+        if (binding.access != MTLBindingAccessReadOnly || members.count != 1 ||
+            members.firstObject.offset != 0 || array.elementType != MTLDataTypeFloat4 ||
+            array.arrayLength != EU4_METAL_MAX_SAMPLER_INDEX + 1 || array.stride != 16) {
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                              "the compiled target sampling buffer layout is unsupported");
+        }
+        *target_sampling_stages |= stage;
+        return EU4_OK;
+    }
     *seen = false;
     if (program->reconstructed) {
         id<MTLBufferBinding> buffer = (id<MTLBufferBinding>)binding;
@@ -1413,6 +1429,7 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
     }
     const Eu4MetalProgram *description = program->description;
     bool uniform_seen[2] = {false, false};
+    uint32_t target_sampling_stages = 0;
     uint32_t texture_stages[EU4_METAL_MAX_SAMPLER_INDEX + 1] = {0};
     uint32_t sampler_stages[EU4_METAL_MAX_SAMPLER_INDEX + 1] = {0};
     for (id<MTLBinding> binding in reflection.vertexBindings) {
@@ -1428,8 +1445,8 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
                               "the compiled vertex function uses an unsupported resource");
         } else if (binding.isArgument) {
             Eu4Status status = admit_buffer_argument(
-                binding, program, EU4_STAGE_VERTEX, &uniform_seen[0], reason,
-                reason_size);
+                binding, program, EU4_STAGE_VERTEX, &uniform_seen[0],
+                &target_sampling_stages, reason, reason_size);
             if (status != EU4_OK) return status;
         } else if (!layout_key_prepared(key, binding.index)) {
             return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -1448,7 +1465,7 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
                 }
                 Eu4Status status = admit_buffer_argument(
                     binding, program, EU4_STAGE_FRAGMENT, &uniform_seen[1],
-                    reason, reason_size);
+                    &target_sampling_stages, reason, reason_size);
                 if (status != EU4_OK) return status;
                 break;
             }
@@ -1474,6 +1491,7 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "missing required fragment uniform block");
     }
+    uint32_t required_target_sampling_stages = 0;
     for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
         if (description->samplers[unit].name[0] == 0) continue;
         if (texture_stages[unit] == 0 || sampler_stages[unit] == 0) {
@@ -1482,6 +1500,13 @@ static Eu4Status check_reflection(MTLRenderPipelineReflection *reflection,
                               "sampler %s on unit %u",
                               description->samplers[unit].name, unit);
         }
+        if (description->samplers[unit].flip_v) {
+            required_target_sampling_stages |= texture_stages[unit];
+        }
+    }
+    if (target_sampling_stages != required_target_sampling_stages) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the compiled target sampling interface requires retranslation");
     }
     return EU4_OK;
 }
@@ -2171,6 +2196,12 @@ static Eu4Status validate_sampler_descriptor(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the captured sampling filter has no Metal equivalent");
     }
+    if (resources->textures[binding->texture_index].owner_target >= 0 &&
+        config->min_filter != config->mag_filter) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "target-backed sampling requires matching minification "
+                          "and magnification filters");
+    }
     if (!address_mode(state->wrap_s, &config->wrap_s) ||
         !address_mode(state->wrap_t, &config->wrap_t)) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -2203,7 +2234,8 @@ static Eu4Status validate_sampler_descriptor(
 static Eu4Status prepare_sampler_slot(Eu4MetalResources *resources,
                                       const Eu4TextureBinding *binding,
                                       bool require_captured,
-                                      Eu4MetalSamplerSlot *slot, char *reason,
+                                      Eu4MetalSamplerSlot *slot, float *target_sampling,
+                                      char *reason,
                                       size_t reason_size) {
     Eu4MetalSamplerConfig config;
     Eu4Status status = validate_sampler_descriptor(
@@ -2213,6 +2245,13 @@ static Eu4Status prepare_sampler_slot(Eu4MetalResources *resources,
     if (resources->textures[binding->texture_index].texture == nil) {
         return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                           "a sampled texture was not prepared");
+    }
+    if (target_sampling != nullptr) {
+        // Shader parameters: texture height, V wrap period (zero for clamp), nearest.
+        target_sampling[0] = resources->textures[binding->texture_index].texture.height;
+        target_sampling[1] = config.wrap_t == MTLSamplerAddressModeRepeat ? 1.0f :
+                             config.wrap_t == MTLSamplerAddressModeMirrorRepeat ? 2.0f : 0.0f;
+        target_sampling[2] = config.min_filter == MTLSamplerMinMagFilterNearest ? 1.0f : 0.0f;
     }
     MTLSamplerDescriptor *descriptor = [[MTLSamplerDescriptor alloc] init];
     descriptor.minFilter = config.min_filter;
@@ -2375,6 +2414,11 @@ static Eu4Status assign_vertex_bindings(const Eu4MetalProgram *program,
         reserved[program->constants_binding] = true;
     }
     if (program->uniform_count > 0) reserved[kUniformBinding] = true;
+    for (const Eu4MetalSampler &sampler : program->samplers) {
+        if (sampler.flip_v && (sampler.stages & EU4_STAGE_VERTEX)) {
+            reserved[EU4_METAL_TARGET_SAMPLING_BINDING] = true;
+        }
+    }
     /* The inactive-uniform block is external and never bound, but it must not
        be reused by a vertex fetch. */
     reserved[29] = true;
@@ -2705,9 +2749,13 @@ static Eu4Status prepare_draw(Eu4MetalResources *resources,
     if (status != EU4_OK) return status;
     for (size_t j = 0; j < draw->texture_binding_count; j++) {
         const Eu4TextureBinding *binding = &draw->texture_bindings[j];
+        const Eu4MetalSampler &sampler = description->samplers[binding->unit];
+        if (sampler.flip_v) record.target_sampling_stages |= sampler.stages;
         status = prepare_sampler_slot(
             resources, binding, !resources->programs[draw->program].reconstructed,
-            &record.sampled[binding->unit], reason, reason_size);
+            &record.sampled[binding->unit],
+            sampler.flip_v ? record.target_sampling[binding->unit] : nullptr,
+            reason, reason_size);
         if (status != EU4_OK) return status;
     }
     if (draw->draw.indexed) {
@@ -3263,6 +3311,14 @@ static Eu4Status execute_draw(Eu4MetalResources *resources,
             }
         }
     }
+    if (record.target_sampling_stages & EU4_STAGE_VERTEX) {
+        [encoder setVertexBytes:record.target_sampling length:sizeof(record.target_sampling)
+                        atIndex:EU4_METAL_TARGET_SAMPLING_BINDING];
+    }
+    if (record.target_sampling_stages & EU4_STAGE_FRAGMENT) {
+        [encoder setFragmentBytes:record.target_sampling length:sizeof(record.target_sampling)
+                          atIndex:EU4_METAL_TARGET_SAMPLING_BINDING];
+    }
     for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
         const Eu4MetalSamplerSlot &slot = record.sampled[unit];
         if (slot.texture_index == kNoTextureSlot) continue;
@@ -3542,7 +3598,15 @@ static Eu4Status encode_color_texture_copy(
     return EU4_OK;
 }
 
+static bool target_color_copy_compatible(const Eu4Target *src,
+                                         const Eu4Target *dst) {
+    return (src->samples == 1 || src->samples == 4) &&
+           dst->samples == 1 &&
+           dst->internal_format == src->internal_format;
+}
+
 static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
+                                          const Eu4Workload *workload,
                                           const Eu4Transfer *transfer, size_t i,
                                           char *reason, size_t reason_size) {
     if (transfer->source_target >= resources->targets.size()) {
@@ -3579,8 +3643,12 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
         }
         dst_target_index = resources->textures[transfer->destination_texture].owner_target;
         if (dst_target_index < 0) {
+            if (transfer->destination_texture >= workload->texture_count) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "operation %zu transfers to a missing texture", i);
+            }
             const Eu4Texture *destination =
-                &resources->workload->textures[transfer->destination_texture];
+                &workload->textures[transfer->destination_texture];
             const Eu4TextureLevel *level =
                 eu4_gfx_texture_level(destination, 0);
             MTLPixelFormat dst_format = MTLPixelFormatInvalid;
@@ -3615,7 +3683,7 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
         dst_target_index = (int32_t)transfer->destination_target;
     }
     const Eu4Target *dst = &current_targets(resources)[dst_target_index];
-    if (dst->samples != 1 || dst->internal_format != src->internal_format) {
+    if (!target_color_copy_compatible(src, dst)) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "operation %zu transfer target formats or sample counts are incompatible on Metal", i);
     }
@@ -3831,7 +3899,8 @@ static Eu4Status check_operation(Eu4MetalResources *resources,
                state of its own. */
         } else if (operation->kind == EU4_OP_TRANSFER) {
             Eu4Status status = check_transfer_supported(
-                resources, &operation->value.transfer, i, reason, reason_size);
+                resources, workload, &operation->value.transfer, i, reason,
+                reason_size);
             if (status != EU4_OK) return status;
         } else if (operation->kind == EU4_OP_BUFFER_DESTROY ||
                    operation->kind == EU4_OP_BUFFER_RECREATE) {
@@ -4358,7 +4427,9 @@ Eu4Status metal_incremental_create_target(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the target or colour texture table is full");
     }
-    status = check_target_supported(target, next, reason, reason_size);
+    Eu4Target descriptor = *target;
+    if (sampleable) descriptor.color_texture = (int32_t)texture;
+    status = check_target_supported(&descriptor, next, reason, reason_size);
     if (status != EU4_OK) return status;
     if (!reserve_incremental_slots(resources->targets, resources->target_descriptors,
                                    resources->target_alive) ||
@@ -4368,13 +4439,11 @@ Eu4Status metal_incremental_create_target(
         return incremental_allocation_failed(reason, reason_size);
     }
     Eu4MetalTargetEntry entry;
-    status = allocate_target(resources, target, next, entry, reason, reason_size);
+    status = allocate_target(resources, &descriptor, next, entry, reason, reason_size);
     if (status != EU4_OK) return status;
 
-    Eu4Target descriptor = *target;
     descriptor.initial_color = {};  /* a seed image was uploaded synchronously */
     if (sampleable) {
-        descriptor.color_texture = (int32_t)texture;
         resources->textures.push_back({entry.color, entry.color_format, (int32_t)next});
         resources->texture_depths.push_back(0);
         resources->texture_descriptors.push_back({.target = GL_TEXTURE_2D});
@@ -4456,9 +4525,13 @@ Eu4Status metal_incremental_resolve_texture(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the resolve destination is not a live render target");
     }
-    if (source.sampleCount != 1 || destination.sampleCount != 1) {
+    const Eu4Target *src_def = &current_targets(resources)[target_index];
+    const Eu4Target *dst_def = &current_targets(resources)[owner];
+    if (!target_color_copy_compatible(src_def, dst_def) ||
+        source.sampleCount != src_def->samples ||
+        destination.sampleCount != 1) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "multisampled resolve textures are unsupported");
+                          "resolve target formats or sample counts are incompatible on Metal");
     }
     if (width == 0 || height == 0 ||
         width > source.width || width > destination.width ||

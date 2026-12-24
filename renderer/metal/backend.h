@@ -37,6 +37,8 @@ extern "C" {
 /* The one deterministic buffer index of a translated program's derived
  * ordinary-uniform block. */
 #define EU4_METAL_UNIFORM_BINDING 30u
+/* Per-draw orientation parameters for target-backed translated samplers. */
+#define EU4_METAL_TARGET_SAMPLING_BINDING 27u
 
 /* One required vertex input at its captured location. `components == 0` means
  * the location is absent. The manually reconstructed Sprite program uses
@@ -50,8 +52,8 @@ typedef struct {
 /* One shader-visible sampler at its Metal texture and sampler index. An empty
  * name denotes an unused unit. `flip_v` records that the translated program
  * samples a render-target-backed texture whose native row origin is the top
- * while the original GLSL coordinate origin is the bottom, so the derived
- * fragment stage applies `v = 1 - v` at every sampling site for this sampler. */
+ * while the original GLSL coordinate origin is the bottom. The derived stage
+ * uses the corresponding draw parameters to reflect V. */
 typedef struct {
     char name[EU4_NAME_CAP];
     uint32_t stages;

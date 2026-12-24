@@ -732,8 +732,7 @@ struct OrientationSignature {
 
 struct OrientationScope {
     enum Kind { Constant, Parameter, Cube } kind = Constant;
-    bool constant_value = false;
-    std::string bool_name;
+    std::string parameters = "vec3(0.0)";
 };
 
 std::vector<std::pair<size_t, size_t>> top_level_spans(const std::string &text) {
@@ -822,11 +821,8 @@ bool sampler_orientation(const std::string &argument,
 std::string rewrite_sampler_orientation(
     const std::string &code, const std::set<std::string> &flipped,
     const std::set<std::string> &declared, const std::string &helper,
-    const std::string &orient_helper) {
+    const std::string &sampling_state, const std::map<std::string, uint32_t> &samplers) {
     if (flipped.empty()) return code;
-    if (helper.empty() || orient_helper.empty()) {
-        fail("target-backed orientation requires generated helpers");
-    }
     static const std::regex header(
         R"(^[ \t]*(?!(?:if|for|while|switch|return|else|do|discard|break|continue)\b)([A-Za-z_]\w*)[ \t]+([A-Za-z_]\w*)[ \t]*\(([^()]*)\)\s*([;{]))",
         std::regex_constants::ECMAScript | std::regex_constants::multiline);
@@ -898,7 +894,9 @@ std::string rewrite_sampler_orientation(
         for (const std::string &name : declared) {
             OrientationScope entry;
             entry.kind = OrientationScope::Constant;
-            entry.constant_value = flipped.count(name) != 0;
+            if (flipped.count(name) != 0) {
+                entry.parameters = sampling_state + "[" + std::to_string(samplers.at(name)) + "].xyz";
+            }
             scope[name] = entry;
         }
         for (const std::string &name : function.cube_parameters) {
@@ -906,17 +904,17 @@ std::string rewrite_sampler_orientation(
             entry.kind = OrientationScope::Cube;
             scope[name] = entry;
         }
-        std::map<std::string, std::string> bool_names;
-        std::set<std::string> used_bools;
+        std::map<std::string, std::string> parameter_names;
+        std::set<std::string> used_names;
         for (const std::string &name : function.sampler_parameters) {
-            if (name.empty() || bool_names.count(name) != 0) continue;
-            const std::string bool_name =
-                unique_identifier(code, name + "_flip", &used_bools);
-            used_bools.insert(bool_name);
-            bool_names[name] = bool_name;
+            if (name.empty() || parameter_names.count(name) != 0) continue;
+            const std::string parameter_name =
+                unique_identifier(code, name + "_sampling", &used_names);
+            used_names.insert(parameter_name);
+            parameter_names[name] = parameter_name;
             OrientationScope entry;
             entry.kind = OrientationScope::Parameter;
-            entry.bool_name = bool_name;
+            entry.parameters = parameter_name;
             scope[name] = entry;
         }
         if (function.has_body) {
@@ -973,13 +971,9 @@ std::string rewrite_sampler_orientation(
                     const Match &match = matches[0];
                     for (size_t i = 0; i < match.signature.sampler_positions.size(); i++) {
                         const OrientationScope &flip = match.flips[i];
-                        const std::string value =
-                            flip.kind == OrientationScope::Constant
-                                ? (flip.constant_value ? "true" : "false")
-                                : flip.bool_name;
                         const size_t position =
                             spans[match.signature.sampler_positions[i]].second;
-                        body_edits.emplace_back(position, ", " + value);
+                        body_edits.emplace_back(position, ", " + flip.parameters);
                     }
                     continue;
                 }
@@ -991,7 +985,7 @@ std::string rewrite_sampler_orientation(
                 }
                 if (orientation.kind == OrientationScope::Cube) continue;
                 if (orientation.kind == OrientationScope::Constant &&
-                    !orientation.constant_value) {
+                    orientation.parameters == "vec3(0.0)") {
                     continue;
                 }
                 const bool first_form = name == "texture2D" &&
@@ -1010,14 +1004,8 @@ std::string rewrite_sampler_orientation(
                        std::isspace(static_cast<unsigned char>(body[coordinate_end - 1]))) {
                     coordinate_end--;
                 }
-                if (orientation.kind == OrientationScope::Constant) {
-                    body_edits.emplace_back(coordinate_start, helper + "(");
-                    body_edits.emplace_back(coordinate_end, ")");
-                } else {
-                    body_edits.emplace_back(coordinate_start, orient_helper + "(");
-                    body_edits.emplace_back(
-                        coordinate_end, ", " + orientation.bool_name + ")");
-                }
+                body_edits.emplace_back(coordinate_start, helper + "(");
+                body_edits.emplace_back(coordinate_end, ", " + orientation.parameters + ")");
             }
             for (const auto &edit : body_edits) {
                 edits.emplace_back(function.body_start + edit.first, edit.second);
@@ -1030,10 +1018,10 @@ std::string rewrite_sampler_orientation(
                            i < function.sampler_parameters.size(); i++) {
             const std::string &parameter = function.sampler_parameters[i];
             if (parameter.empty()) continue;
-            auto bool_found = bool_names.find(parameter);
-            if (bool_found == bool_names.end()) continue;
+            auto found = parameter_names.find(parameter);
+            if (found == parameter_names.end()) continue;
             edits.emplace_back(function.params_start + parameter_spans[i].second,
-                               ", bool " + bool_found->second);
+                               ", vec3 " + found->second);
         }
     }
     std::sort(edits.begin(), edits.end(),
@@ -1080,19 +1068,32 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
     std::string sampling_helpers;
     const bool any_flipped = options.flipped != nullptr && !options.flipped->empty();
     std::string target_uv = "eu4_target_uv";
-    std::string orient_uv = "eu4_orient_uv";
+    std::string sampling_state;
     if (any_flipped) {
         std::string combined = code + "\n#version 450";
         target_uv = unique_identifier(combined, "eu4_target_uv");
-        orient_uv = unique_identifier(combined + "\n" + target_uv, "eu4_orient_uv");
-        /* Mirroring v maps an exact GL texel boundary v = k/H to the
-           half-open interval (1 - (k + 1)/H, 1 - k/H]; nudge the flipped
-           coordinate downward by one part in a million so nearest sampling
-           selects the same row as GL's floor(v * H) at those boundaries. */
+        sampling_state = unique_identifier(combined, "eu4_target_sampling");
+        const std::string block = unique_identifier(combined, "EU4TargetSamplingBlock");
+        // Repeat is invariant under integer translation, so -v preserves the
+        // linear footprint without rounding 1-v. Nearest selects the original
+        // row first, then samples its physical center after reflection.
         sampling_helpers =
-            "vec2 " + target_uv +
-            "(vec2 uv) { return vec2(uv.x, 1.0 - uv.y - 0.000001); }\nvec2 " + orient_uv +
-            "(vec2 uv, bool flip) { return flip ? vec2(uv.x, 1.0 - uv.y - 0.000001) : uv; }\n";
+            "layout(std140, binding = " + std::to_string(EU4_METAL_TARGET_SAMPLING_BINDING) +
+            ") uniform " + block + " { vec4 " + sampling_state + "[16]; };\n"
+            "vec2 " + target_uv + "(vec2 uv, vec3 state) {\n"
+            "  float height = state.x, period = state.y;\n"
+            "  if (height == 0.0) return uv;\n"
+            "  if (state.z == 0.0) return vec2(uv.x, period == 1.0 ? -uv.y : 1.0 - uv.y);\n"
+            "  precise float v = period == 0.0 ? clamp(uv.y, 0.0, 1.0)\n"
+            "                                  : uv.y - trunc(uv.y / period) * period;\n"
+            "  precise float row = floor(v * height);\n"
+            "  if (period == 1.0 && row < 0.0) row += height;\n"
+            "  if (period == 2.0) {\n"
+            "    if (row < 0.0) row = -row - 1.0;\n"
+            "    if (row >= height) row = 2.0 * height - 1.0 - row;\n"
+            "  }\n"
+            "  return vec2(uv.x, (height - 0.5 - clamp(row, 0.0, height - 1.0)) / height);\n"
+            "}\n";
     }
     std::vector<std::string> members;
     std::vector<std::tuple<std::string, std::string, uint32_t, bool>> inactive_uniforms;
@@ -1277,7 +1278,7 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
                             options.inactive_samplers->end());
         }
         text = rewrite_sampler_orientation(text, *options.flipped, declared,
-                                           target_uv, orient_uv);
+                                           target_uv, sampling_state, *options.samplers);
     }
     static const std::vector<std::pair<std::string, std::string>> legacy = {
         {"texture2DProjLod", "textureProjLod"},

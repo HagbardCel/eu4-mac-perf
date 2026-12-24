@@ -23,6 +23,81 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
+### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
+
+Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,
+and PR #377 review findings R01–R05 (all Metal migration backend/translator
+changes and their GPU regression controls; **ΔH = 0**, `H_t` unchanged at
+**63,043 / 63,060 LOC**, 17 LOC below ceiling, temporary overlap **0**):
+
+- **Finding 1 + R02 (`renderer/metal/backend.mm`):**
+  `metal_incremental_create_target()` validates the effective descriptor (with
+  `color_texture` assigned when `sampleable` is true) through
+  `check_target_supported()`, refusing direct sampling of multisampled storage
+  consistently with ordered workloads; `metal_incremental_resolve_texture()`
+  shares `target_color_copy_compatible()` with ordered
+  `check_transfer_supported()`, validating logical `internal_format` and sample
+  counts via `current_targets(resources)` (refusing incompatible `RGBA8` →
+  `RGB8` resolves despite shared `MTLPixelFormatBGRA8Unorm`) and admitting 4×
+  MSAA sources via shared `encode_target_color_copy()`. `caps[10]` remains `0`.
+- **Finding 2 (`renderer/metal/backend.mm`):** `check_transfer_supported()`
+  takes the current `const Eu4Workload *` from `check_operation()` instead of
+  indexing stale `resources->workload->textures`, preventing out-of-bounds
+  access on incrementally created standalone textures.
+- **Finding 3 + R01 (`renderer/metal/shader_translate.mm`, `tools/shader_translate.py`):**
+  Replaced fixed-constant flipped-V nudges (`1e-6`, `3e-8`) with Knuth
+  `TwoDiff` (`precise`) plus an IEEE-754 1-ULP downward step (`intBitsToFloat`,
+  mapping `0.0 -> -2^-24` for `GL_REPEAT` `fract`), with `eu4_orient_uv`
+  calling `eu4_target_uv` — fixing wrapped `GL_REPEAT` (`-2..3 ± 1 ULP`) and
+  `GL_MIRRORED_REPEAT` regressions while keeping `H = 2048/4096` `GL_LINEAR`
+  exact.
+- **R03 + R04 GPU regression controls (`validation/live_host.mm`, `tests/test_{rendering,shader_translation}.py`):**
+  Added non-bypassable native GPU controls for incremental 4× MSAA admission,
+  `RGBA8` → `RGB8` refusal, pre-resolve isolation, subsequent resolves,
+  incremental standalone-texture transfers, and 11 live C++ translator
+  wrapped/mirrored checks, plus 94 committed GL/Metal GPU cases covering
+  `GL_REPEAT` (`-2..3 ± 1 ULP`), `GL_MIRRORED_REPEAT`, `GL_CLAMP_TO_EDGE`,
+  `H = 2048/4096` `GL_LINEAR`, and all 27 standalone `k/dim ± 1 ULP` nearest
+  boundary checks.
+
+| Role / Responsibility | Added from `5b2709cf` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| **Total Harness (ΔH)** | **0** | **0** | **0** |
+| Migration — Metal backend (`renderer/metal/backend.mm`) | +26 | −9 | +17 |
+| Migration — GLSL→MSL translators (`renderer/metal/shader_translate.mm`, `tools/shader_translate.py`) | +23 | −11 | +12 |
+| Migration — Native & replay GPU controls (`validation/live_host.mm`, `tests/test_{rendering,shader_translation}.py`) | +556 | −3 | +553 |
+| **Total Migration (ΔM, informational)** | **+605** | **−23** | **+582** |
+
+Harness **63,043 LOC** (`H_t`; **0** net from `5b2709cf`, **17 below** the
+approved **63,060 LOC** ceiling; cumulative **+8,653** from B0 `54,390`,
+temporary overlap **0**), migration **14,285 LOC** (`M_t`, informational;
+**+582** from `5b2709cf`), total **77,328 LOC** (`C_t`). Documentation updates
+(`docs/status.md`, `docs/budget.md`, and 4 dossiers) are outside the census.
+
+#### R06 wrapped-coordinate correction
+
+R06 replaces the unconditional TwoDiff step with the existing sampler
+descriptor's filter and wrap policy in the shared Metal draw path. The
+translators reuse the sampler-provenance rewrite and the GPU controls reuse
+the existing fixture and native sampling pass. The four added differential
+cases cover the three reported failures and vary V across the repeat seam.
+The native pass exercises the two filter paths and the mixed-filter refusal.
+The shader and its checks are migration work. Harness allowance and
+temporary overlap are unchanged.
+
+| Role / Responsibility | Added from `7cfe0e40` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Migration — Metal draw parameters and sampler admission | 65 | 7 | +58 |
+| Migration — Live and offline shader translation | 86 | 95 | −9 |
+| Migration — GPU and translation regression controls | 50 | 28 | +22 |
+| **Migration total (informational)** | **201** | **130** | **+71** |
+| **Harness total** | **0** | **0** | **0** |
+
+The full PR migration diff is +772/−119, net +653 from `5b2709cf`.
+The census is **63,043 harness LOC** (+8,653 since B0, 17 below the
+63,060 ceiling), **14,356 migration LOC**, and **77,399 LOC total**
+(+23,009 since B0).
+
 ### Window 10 tooling fixes T1–T3 (2026-12-24)
 
 Operator-approved harness tooling fixes (permanent harness ceiling raised

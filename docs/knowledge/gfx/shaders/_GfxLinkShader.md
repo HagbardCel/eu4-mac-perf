@@ -400,20 +400,28 @@ acquisition blocker at caller `0x15048ba` and related evidence.
 ### Target-backed nearest boundary nudge (2026-12-24)
 
 Both the live C++ translator (`renderer/metal/shader_translate.mm`) and the
-offline Python translator (`tools/shader_translate.py`) now emit the mirrored
-target-backed coordinate as `vec2(uv.x, 1.0 - uv.y - 0.000001)` (and the
-flipped branch of `eu4_orient_uv` identically). GL nearest sampling partitions
-each texel as `[k/H,(k+1)/H)`, so an exact boundary `v=k/H` selects row `k`;
-the mirrored coordinate lies at `(1-v)H=H-k`, whose un-nudged `floor` selects
-the adjacent row. The 1e-6 downward nudge implements `ceil((1-v)H)-1` within
-float precision for practical target dimensions while remaining negligible for
-linear filtering. `tests/test_shader_translation.py` asserts the nudge is
-present in the generated helper. Exploratory M menu capture
-`dsh-trace-a9ykyxxj` on dirty candidate `21679cb` (library
-`1a8e4551...`) makes the Credits/Options top strip `x=696..1031,
-y=1052..1062` exact vs O (0 / 3,696 BGRA pixels) and improves full-cell
-metrics; residual glyph-band rows are original GL rasterizer tie selection.
-See `_GfxDraw.md#target-backed-consumer-boundary-sampling-fix-2026-12-24`.
+offline Python translator (`tools/shader_translate.py`) initially emitted
+fixed-constant nudges (`- 0.000001`, then `- 0.00000003`). GPU characterization
+(2026-12-24; see [`_GfxDraw.md`](../draw/_GfxDraw.md#target-backed-consumer-boundary-sampling-fix-2026-12-24))
+showed `1e-6` perturbed `H = 2048/4096` `GL_LINEAR` filtering and degraded
+authentic replays, while `3e-8` disappeared below half-ULP at wrapped
+coordinates (`|1 - v| >= 1.5`) and regressed `GL_REPEAT` integers
+`v ∈ {-2, -1, 2, 3}` and `GL_MIRRORED_REPEAT` `v ∈ {-0.5, -1/64}`. Both
+translators then emitted Knuth `TwoDiff` (`precise`) plus an IEEE-754 1-ULP step
+toward `−∞` (`intBitsToFloat(floatBitsToInt(y) + (y > 0.0 ? -1 : 1))`, with
+`0.0 -> -5.9604645e-8` = `-2^-24` for `GL_REPEAT` `fract`), with `eu4_orient_uv`
+calling `eu4_target_uv`. Permanent GPU regressions verify both translators
+across wrapped `GL_REPEAT` (`-2..3 ± 1 ULP`), `GL_MIRRORED_REPEAT`,
+`GL_CLAMP_TO_EDGE`, and `H = 2048/4096` `GL_LINEAR`
+(`tests/test_shader_translation.py`,
+`tests/test_rendering.py::test_target_orientation_and_standalone_nearest_boundaries`,
+`validation/live_host.mm::control_incremental_msaa_and_standalone_transfer`).
+The mixed-filter admission and shared live/offline replacement are described
+under [large wrapped target coordinates](../draw/_GfxDraw.md#large-wrapped-target-coordinates).
+The earlier exploratory M menu capture `dsh-trace-a9ykyxxj` (dirty candidate
+`21679cb`, library `1a8e4551...`) established the boundary-shift diagnosis
+under `1e-6`; live Credits/Options re-verification awaits the next live
+capture.
 
 ### Overload-aware reachability for uniform-prefix admission (2026-12-24)
 

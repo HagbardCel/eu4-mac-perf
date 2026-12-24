@@ -74,6 +74,10 @@ workload through the derived program index, 16/32-bit indexed draws, GPU-ordered
 buffer updates, render-target sampling with explicit orientation, recorded
 full/partial clears, and bounded depth/stencil.
 
+Metal target-backed textures require matching minification and magnification
+filters. Regenerate target-backed artifacts produced by an older translator
+if Metal reports that the target sampling interface requires retranslation.
+
 ## Capture original OpenGL submissions
 
 Capture preparation, verification and staging are operator-side operations.

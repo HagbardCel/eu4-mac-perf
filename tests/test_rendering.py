@@ -2577,3 +2577,173 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
         self.assertEqual(observed(m4, mm4, 0, target=0), bytes([64, 64, 64, 255]) * 16)
         self.assertEqual(observed(m4, mm4, 2, target=0), bytes([200, 200, 200, 255]) * 16)
         self.assertEqual(observed(m4, mm4, 3, target=0), bytes([10, 20, 30, 255]) * 16)
+
+    def test_target_orientation_and_standalone_nearest_boundaries(self):
+        support.hosts(self)
+
+        def f32(val: float) -> float:
+            return struct.unpack("<f", struct.pack("<f", val))[0]
+
+        def step_f32(val: float, steps: int) -> float:
+            v = f32(val)
+            bits = struct.unpack("<I", struct.pack("<f", v))[0]
+            if v == 0.0:
+                bits = steps if steps > 0 else (0x80000000 | (-steps))
+            elif (bits & 0x80000000) == 0:
+                bits = (bits + steps) & 0xFFFFFFFF
+            else:
+                bits = 0x80000000 | (((bits & 0x7FFFFFFF) - steps) & 0x7FFFFFFF)
+            return struct.unpack("<f", struct.pack("<I", bits))[0]
+
+        vs = (b"#version 120\nattribute vec2 in_POSITION;\nattribute vec2 in_TEXCOORD0;\n"
+              b"varying vec2 v_uv;\nvoid main() { v_uv = in_TEXCOORD0;\n"
+              b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        fs = (b"#version 120\nuniform sampler2D MapSampler;\nvarying vec2 v_uv;\n"
+              b"void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n")
+        programs: dict[bool, Path] = {}
+
+        def run_uv(width: int, height: int, pixels: bytes, filt: int, wrap: int,
+                   uvs: list[tuple[float, float]], target_backed: bool, label: str):
+            d, doc = support.ordered_fixture(support.scratch(self))
+            bl, br, tr, tl = uvs
+            verts = struct.pack(
+                "<24f",
+                -1.0, -1.0, bl[0], bl[1],  1.0, -1.0, br[0], br[1],  1.0,  1.0, tr[0], tr[1],
+                -1.0, -1.0, bl[0], bl[1],  1.0,  1.0, tr[0], tr[1], -1.0,  1.0, tl[0], tl[1],
+            )
+            for res, body in (("vs", vs), ("fs", fs), ("verts", verts), ("img", pixels)):
+                support.add_resource(d, doc, res, body)
+            doc["programs"] = [{"id": "p", "vertex": {"source": "vs"}, "fragment": {"source": "fs"}}]
+            sampler = dict(support.nearest_sampler(), min_filter=filt, mag_filter=filt,
+                           wrap_s=wrap, wrap_t=wrap)
+            attrs = [
+                support.attribute("in_POSITION", location=0, buffer="verts", components=2, stride=16, offset=0),
+                support.attribute("in_TEXCOORD0", location=1, buffer="verts", components=2, stride=16, offset=8),
+            ]
+            out_t = support.ordered_target("out", width=width, height=height, clear=[0, 0, 0, 1])
+            if target_backed:
+                src_t = support.ordered_target(
+                    "src", width=width, height=height, initialization="seed",
+                    initial_color={"blob": "img", "layout": "RGBA8", "origin": "lower_left"},
+                    color_texture="src-tex")
+                src_t.pop("clear_color", None)
+                doc["targets"] = [src_t, out_t]
+                doc["textures"] = [{"id": "src-tex", "target": 0x0DE1, "base_level": 0,
+                                    "max_level": 0, "levels": []}]
+                tex_id = "src-tex"
+            else:
+                doc["targets"] = [out_t]
+                doc["textures"] = [{
+                    "id": "tex0", "target": 0x0DE1, "base_level": 0, "max_level": 0,
+                    "levels": [{"level": 0, "width": width, "height": height,
+                                "internal_format": 0x8058, "compressed": False,
+                                "layout": "RGBA8", "row_stride": width * 4, "data": "img"}],
+                }]
+                tex_id = "tex0"
+            op = support.draw_operation(
+                "out", "p", attributes=attrs, state=support.render_state(),
+                samplers=[{"name": "MapSampler", "unit": 0}],
+                texture_bindings=[{"unit": 0, "texture": tex_id, "sampler": sampler}])
+            op["state"]["viewport"] = [0, 0, width, height]
+            doc["operations"] = [op]
+            doc["output"] = "out"
+            support.write_workload(d, doc)
+            if target_backed not in programs:
+                programs[target_backed] = support.translate(self, d)
+            gl_out, _, _ = support.replay_run(self, "gl", d)
+            metal_out, _, _ = support.replay_run(self, "metal", d, program=programs[target_backed])
+            st = compare_pixels(
+                (gl_out / "result.bgra").read_bytes(),
+                (metal_out / "result.bgra").read_bytes(),
+                width=width, height=height,
+                reference_layout="BGRA8", reference_origin="lower_left",
+                actual_layout="BGRA8", actual_origin="top_left")
+            self.assertTrue(st["exact"], (label, st))
+
+        def stripes(w: int, h: int) -> bytes:
+            return b"".join((bytes((255, 0, 255, 255)) if y % 2 else bytes((0, 255, 0, 255))) * w
+                            for y in range(h))
+
+        def distinct_rows(w: int, h: int) -> bytes:
+            return b"".join(bytes(((y * 3 + 11) % 256, (y * 13 + 37) % 256, (y * 41 + 73) % 256, 255)) * w
+                            for y in range(h))
+
+        def distinct_cols(w: int, h: int) -> bytes:
+            row = b"".join(bytes(((x * 5 + 17) % 256, (x * 19 + 41) % 256, (x * 53 + 7) % 256, 255))
+                           for x in range(w))
+            return row * h
+
+        r63 = distinct_rows(4, 63)
+        r64 = distinct_rows(4, 64)
+        r1024 = distinct_rows(4, 1024)
+        s2048 = stripes(4, 2048)
+        s4096 = stripes(4, 4096)
+
+        # R01/R04: Target-backed GL_REPEAT at integer boundaries -2..3 (+/-1 ULP)
+        # under GL_NEAREST and GL_LINEAR (H=63).
+        for n in (-2, -1, 0, 1, 2, 3):
+            for tag, v in (("exact", float(n)), ("m1ulp", step_f32(float(n), -1)),
+                           ("p1ulp", step_f32(float(n), 1))):
+                with self.subTest(case=f"target_rep_nr_{n}_{tag}"):
+                    run_uv(4, 63, r63, 9728, 10497, [(0.5, v)] * 4, True, f"rep_nr_{n}_{tag}")
+            with self.subTest(case=f"target_rep_ln_{n}"):
+                run_uv(4, 63, r63, 9729, 10497, [(0.5, float(n))] * 4, True, f"rep_ln_{n}")
+
+        # R01/R04: Target-backed GL_MIRRORED_REPEAT (0x8370, H=64) across integer,
+        # half-tile, texel-boundary and +/-1 ULP coordinates under NEAREST & LINEAR.
+        for label, v in (
+                ("m2", -2.0), ("m1", -1.0), ("0", 0.0), ("1", 1.0), ("2", 2.0), ("3", 3.0),
+                ("0.25", 0.25), ("0.5", 0.5), ("1.25", 1.25), ("1.5", 1.5), ("m0.5", -0.5),
+                ("1_64", f32(1.0 / 64)), ("1p1_64", f32(1.0 + 1.0 / 64)), ("m1_64", f32(-1.0 / 64)),
+                ("0.5_m1ulp", step_f32(0.5, -1)), ("0.5_p1ulp", step_f32(0.5, 1)),
+                ("1.5_m1ulp", step_f32(1.5, -1)), ("1.5_p1ulp", step_f32(1.5, 1))):
+            with self.subTest(case=f"target_mir_nr_{label}"):
+                run_uv(4, 64, r64, 9728, 0x8370, [(0.5, v)] * 4, True, f"mir_nr_{label}")
+        for label, v in (("m1", -1.0), ("0", 0.0), ("0.5", 0.5), ("1", 1.0), ("1.5", 1.5), ("2", 2.0)):
+            with self.subTest(case=f"target_mir_ln_{label}"):
+                run_uv(4, 64, r64, 9729, 0x8370, [(0.5, v)] * 4, True, f"mir_ln_{label}")
+
+        # R01/R04: Target-backed CLAMP_TO_EDGE nearest boundaries/neighbors and
+        # high-contrast GL_LINEAR at H=2048 and H=4096 (1:1 clamp/repeat and -2..3).
+        for label, w, h, img, filt, wrap, uvs in (
+                ("clamp_nr_63_k1", 4, 63, r63, 9728, 33071, [(0.5, f32(1.0 / 63))] * 4),
+                ("clamp_nr_64_k1", 4, 64, r64, 9728, 33071, [(0.5, f32(1.0 / 64))] * 4),
+                ("clamp_nr_64_k1_m2ulp", 4, 64, r64, 9728, 33071, [(0.5, step_f32(1.0 / 64, -2))] * 4),
+                ("clamp_nr_1024_k1023", 4, 1024, r1024, 9728, 33071, [(0.5, f32(1023.0 / 1024))] * 4),
+                ("clamp_nr_1024_k1023_m1ulp", 4, 1024, r1024, 9728, 33071, [(0.5, step_f32(1023.0 / 1024, -1))] * 4),
+                ("clamp_nr_1024_mid_m1ulp", 4, 1024, r1024, 9728, 33071, [(0.5, step_f32(0.5, -1))] * 4),
+                ("clamp_nr_1024_mid_p1ulp", 4, 1024, r1024, 9728, 33071, [(0.5, step_f32(0.5, 1))] * 4),
+                ("lin_2048_1to1_clamp", 4, 2048, s2048, 9729, 33071, [(0, 0), (1, 0), (1, 1), (0, 1)]),
+                ("lin_2048_1to1_repeat", 4, 2048, s2048, 9729, 10497, [(0, 0), (1, 0), (1, 1), (0, 1)]),
+                ("lin_2048_v0_repeat", 4, 2048, s2048, 9729, 10497, [(0.5, 0.0)] * 4),
+                ("lin_2048_v1_repeat", 4, 2048, s2048, 9729, 10497, [(0.5, 1.0)] * 4),
+                ("lin_4096_1to1_clamp", 4, 4096, s4096, 9729, 33071, [(0, 0), (1, 0), (1, 1), (0, 1)]),
+                ("lin_4096_1to1_repeat", 4, 4096, s4096, 9729, 10497, [(0, 0), (1, 0), (1, 1), (0, 1)]),
+                ("lin_4096_vm2_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, -2.0)] * 4),
+                ("lin_4096_vm1_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, -1.0)] * 4),
+                ("lin_4096_v0_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 0.0)] * 4),
+                ("lin_4096_v1_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 1.0)] * 4),
+                ("lin_4096_v2_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 2.0)] * 4),
+                ("lin_4096_v3_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 3.0)] * 4),
+                ("lin_4096_v65_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 65.0)] * 4),
+                ("lin_4096_v1025_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 1025.0)] * 4),
+                ("lin_4096_repeat_across_v1025", 4, 4096, s4096, 9729, 10497,
+                 [(0, 1024), (1, 1024), (1, 1026), (0, 1026)]),
+                ("nr_4096_v4097_repeat", 4, 4096, s4096, 9728, 10497, [(0.5, 4097.0)] * 4),
+        ):
+            with self.subTest(case=label):
+                run_uv(w, h, img, filt, wrap, uvs, True, label)
+
+        # R04/Section 5: all 27 standalone non-flipped nearest tie-breaking cases
+        # at exact texel boundaries k/dim and +/-1 ULP (not texel centers).
+        c2816 = distinct_cols(2816, 4)
+        for k in (1, 16, 32, 512, 1023):
+            v = f32(k / 1024.0)
+            for tag, coord in (("exact", v), ("m1ulp", step_f32(v, -1)), ("p1ulp", step_f32(v, 1))):
+                with self.subTest(case=f"standalone_v_{k}_{tag}"):
+                    run_uv(4, 1024, r1024, 9728, 33071, [(0.5, coord)] * 4, False, f"v_{k}_{tag}")
+        for k in (1, 17, 1408, 2815):
+            u = f32(k / 2816.0)
+            for tag, coord in (("exact", u), ("m1ulp", step_f32(u, -1)), ("p1ulp", step_f32(u, 1))):
+                with self.subTest(case=f"standalone_u_{k}_{tag}"):
+                    run_uv(2816, 4, c2816, 9728, 33071, [(coord, 0.5)] * 4, False, f"u_{k}_{tag}")

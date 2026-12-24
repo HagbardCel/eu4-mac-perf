@@ -56,6 +56,7 @@ UNIFORM_BINDING = 30
 # refused. The Metal backend independently refuses the unexpected argument.
 INACTIVE_UNIFORM_BINDING = 29
 INACTIVE_SAMPLER_BINDING = 28
+TARGET_SAMPLING_BINDING = 27
 UNIFORM_SLOT = 16
 MAX_ARRAY_ELEMENTS = 512
 TIMEOUT_SECONDS = 60.0
@@ -627,7 +628,7 @@ def _stripped_span(text: str, span: tuple[int, int]) -> tuple[int, int]:
     return start, end
 
 
-def _sampler_flip(argument: str, scope: dict[str, tuple[str, object]]) -> tuple[str, str]:
+def _sampler_orientation(argument: str, scope: dict[str, tuple[str, str]]) -> tuple[str, str]:
     """The proven orientation of one sampler argument and its expression."""
     name = argument.strip()
     if not re.fullmatch(r"[A-Za-z_]\w*", name):
@@ -638,28 +639,21 @@ def _sampler_flip(argument: str, scope: dict[str, tuple[str, object]]) -> tuple[
         raise TranslationError(
             "a target-backed program samples through a sampler that is not "
             "declared in the fragment interface")
-    kind, value = scope[name]
-    if kind == "constant":
-        return "constant", "true" if value else "false"
-    if kind == "cube":
-        return "cube", ""
-    return "parameter", str(value)
+    return scope[name]
 
 
 def _rewrite_sampling(code: str, flipped: set[str],
                       declared: set[str], helper: str | None,
-                      orient_helper: str | None = None) -> str:
+                      sampling_state: str | None, samplers: dict[str, int]) -> str:
     """Rewrite texture calls and sampler-typed parameters for orientation.
 
     A coordinate expression is wrapped exactly once. A target-backed global is
-    flipped unconditionally; a sampler-typed parameter receives an extra bool
-    argument whose value is established at every call site, so nested use keeps
-    the same provenance. Refuse a sampler whose provenance cannot be
-    established rather than guessing its orientation.
+    flipped using the corresponding draw parameters. Sampler-typed parameters
+    pass these parameters onward at every call site.
     """
     if not flipped:
         return code
-    if helper is None or orient_helper is None:
+    if helper is None or sampling_state is None:
         raise TranslationError(
             "target-backed orientation requires generated helpers")
     signatures, functions = _functions(code)
@@ -667,14 +661,15 @@ def _rewrite_sampling(code: str, flipped: set[str],
     for function in functions:
         sampler_names = [name for name in function["parameters"]
                          if name is not None]
-        scope: dict[str, tuple[str, object]] = {
-            name: ("constant", name in flipped) for name in declared}
-        scope.update({name: ("cube", None) for name in function["cube"]})
-        bool_names: dict[str, str] = {}
+        scope = {
+            name: ("constant", f"{sampling_state}[{samplers[name]}].xyz"
+                   if name in flipped else "vec3(0.0)") for name in declared}
+        scope.update({name: ("cube", "") for name in function["cube"]})
+        parameter_names: dict[str, str] = {}
         for name in sampler_names:
-            if name not in bool_names:
-                bool_names[name] = _unique_identifier(code, f"{name}_flip")
-                scope[name] = ("parameter", bool_names[name])
+            if name not in parameter_names:
+                parameter_names[name] = _unique_identifier(code, f"{name}_sampling")
+                scope[name] = ("parameter", parameter_names[name])
         if function["body_start"] is not None:
             body = code[function["body_start"]:function["body_end"]]
             body_edits: list[tuple[int, str]] = []
@@ -690,7 +685,7 @@ def _rewrite_sampling(code: str, flipped: set[str],
                     matches: list[tuple[list, list]] = []
                     for parameters in candidates:
                         try:
-                            flips = [_sampler_flip(arguments[index], scope)
+                            flips = [_sampler_orientation(arguments[index], scope)
                                      for index, parameter in enumerate(parameters)
                                      if parameter is not None]
                         except TranslationError:
@@ -708,10 +703,10 @@ def _rewrite_sampling(code: str, flipped: set[str],
                     continue
                 if name not in _LEGACY_TEXTURE or not arguments:
                     continue
-                orientation, expression = _sampler_flip(arguments[0], scope)
+                orientation, expression = _sampler_orientation(arguments[0], scope)
                 if orientation == "cube":
                     continue
-                if orientation == "constant" and expression == "false":
+                if orientation == "constant" and expression == "vec3(0.0)":
                     continue
                 if ((name == "texture2D" and len(arguments) in (2, 3))
                         or (name == "texture2DLod" and len(arguments) == 3)):
@@ -719,12 +714,8 @@ def _rewrite_sampling(code: str, flipped: set[str],
                 else:
                     raise TranslationError(
                         f"{name} is outside the supported target-backed sampling forms")
-                if orientation == "constant":
-                    body_edits.append((coordinate[0], f"{helper}("))
-                    body_edits.append((coordinate[1], ")"))
-                else:
-                    body_edits.append((coordinate[0], f"{orient_helper}("))
-                    body_edits.append((coordinate[1], f", {expression})"))
+                body_edits.append((coordinate[0], f"{helper}("))
+                body_edits.append((coordinate[1], f", {expression})"))
             edits.extend((function["body_start"] + position, insertion)
                          for position, insertion in body_edits)
         parameter_spans = _list_spans(
@@ -733,7 +724,7 @@ def _rewrite_sampling(code: str, flipped: set[str],
                                            function["parameters"]):
             if parameter is not None:
                 edits.append((function["params_start"] + end,
-                              f", bool {bool_names[parameter]}"))
+                              f", vec3 {parameter_names[parameter]}"))
     for position, insertion in sorted(edits, reverse=True):
         code = code[:position] + insertion + code[position:]
     return code
@@ -754,18 +745,30 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
     stage_samplers = {name for kind, _type, name, _array
                       in records.values() if kind == "sampler"}
     stage_flipped = flipped_samplers & stage_samplers
-    helper = orient_helper = None
+    helper = sampling_state = None
     if stage_flipped:
         helper = _unique_identifier(code + "\n" + "\n".join(output),
                                     "eu4_target_uv")
-        orient_helper = _unique_identifier(
-            code + "\n" + "\n".join(output) + helper, "eu4_orient_uv")
-        # At an exact texel boundary the flipped half-open interval must
-        # select the same GL-nearest row, so nudge the coordinate downward.
-        output.insert(1, f"vec2 {helper}(vec2 uv) {{ "
-                         "return vec2(uv.x, 1.0 - uv.y - 0.000001); }")
-        output.insert(1, f"vec2 {orient_helper}(vec2 uv, bool flip) {{ "
-                         "return flip ? vec2(uv.x, 1.0 - uv.y - 0.000001) : uv; }")
+        sampling_state = _unique_identifier(code, "eu4_target_sampling")
+        block = _unique_identifier(code, "EU4TargetSamplingBlock")
+        output[1:1] = [
+            f"layout(std140, binding = {TARGET_SAMPLING_BINDING}) uniform {block} "
+            f"{{ vec4 {sampling_state}[16]; }};",
+            f"vec2 {helper}(vec2 uv, vec3 state) {{",
+            "  float height = state.x, period = state.y;",
+            "  if (height == 0.0) return uv;",
+            "  if (state.z == 0.0) return vec2(uv.x, period == 1.0 ? -uv.y : 1.0 - uv.y);",
+            "  precise float v = period == 0.0 ? clamp(uv.y, 0.0, 1.0)",
+            "                                  : uv.y - trunc(uv.y / period) * period;",
+            "  precise float row = floor(v * height);",
+            "  if (period == 1.0 && row < 0.0) row += height;",
+            "  if (period == 2.0) {",
+            "    if (row < 0.0) row = -row - 1.0;",
+            "    if (row >= height) row = 2.0 * height - 1.0 - row;",
+            "  }",
+            "  return vec2(uv.x, (height - 0.5 - clamp(row, 0.0, height - 1.0)) / height);",
+            "}",
+        ]
     members = []
     inactive = set()
     for number, line in enumerate(code.splitlines()):
@@ -834,8 +837,7 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
         text = text.replace("#version 450\n", "#version 450\n" + helpers, 1)
     if stage_flipped:
         text = _rewrite_sampling(text, stage_flipped,
-                                 set(samplers) & stage_samplers,
-                                 helper, orient_helper)
+                                 stage_samplers, helper, sampling_state, samplers)
     text = _LEGACY_TEXTURE_CALL.sub(
         lambda match: _LEGACY_TEXTURE[match.group(0)], text)
     if stage == "fragment":
