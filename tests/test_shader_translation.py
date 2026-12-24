@@ -503,9 +503,10 @@ class ShaderTranslationTests(unittest.TestCase):
         # helper, so the coordinate expression is evaluated exactly once.
         effective = (first / "program-1/fragment.glsl").read_text()
         self.assertIn("vec2 eu4_target_uv(vec2 uv)", effective)
-        # The flipped coordinate includes the half-open-boundary nudge so a
-        # texel boundary samples the same mirrored row as GL nearest.
-        self.assertIn("1.0 - uv.y - 0.000001", effective)
+        # The flipped coordinate includes the minimal 1-ULP half-open-boundary
+        # nudge so [0, 1] texel boundaries sample the same mirrored row as GL
+        # nearest without perturbing GL_LINEAR filtering up to H = 4096.
+        self.assertIn("1.0 - uv.y - 0.00000003", effective)
         self.assertIn("texture(MapSampler, eu4_target_uv(v_uv))", effective)
         def rewrite(source, declared, present=None):
             return shader_translate._rewrite_sampling(

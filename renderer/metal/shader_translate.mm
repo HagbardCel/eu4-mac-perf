@@ -1086,13 +1086,15 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
         target_uv = unique_identifier(combined, "eu4_target_uv");
         orient_uv = unique_identifier(combined + "\n" + target_uv, "eu4_orient_uv");
         /* Mirroring v maps an exact GL texel boundary v = k/H to the
-           half-open interval (1 - (k + 1)/H, 1 - k/H]; nudge the flipped
-           coordinate downward by one part in a million so nearest sampling
-           selects the same row as GL's floor(v * H) at those boundaries. */
+           half-open interval (1 - (k + 1)/H, 1 - k/H]; nudge downward by
+           3e-8 (> float32 half-ULP 2^-25 at 1.0, i.e., 1 ULP across
+           [0.25, 1.0]) so nearest sampling selects the same row as GL's
+           floor(v * H) at [0, 1] boundaries without perturbing GL_LINEAR
+           filtering up to H = 4096. */
         sampling_helpers =
             "vec2 " + target_uv +
-            "(vec2 uv) { return vec2(uv.x, 1.0 - uv.y - 0.000001); }\nvec2 " + orient_uv +
-            "(vec2 uv, bool flip) { return flip ? vec2(uv.x, 1.0 - uv.y - 0.000001) : uv; }\n";
+            "(vec2 uv) { return vec2(uv.x, 1.0 - uv.y - 0.00000003); }\nvec2 " + orient_uv +
+            "(vec2 uv, bool flip) { return flip ? vec2(uv.x, 1.0 - uv.y - 0.00000003) : uv; }\n";
     }
     std::vector<std::string> members;
     std::vector<std::tuple<std::string, std::string, uint32_t, bool>> inactive_uniforms;

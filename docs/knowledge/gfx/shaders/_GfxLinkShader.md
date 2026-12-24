@@ -400,20 +400,22 @@ acquisition blocker at caller `0x15048ba` and related evidence.
 ### Target-backed nearest boundary nudge (2026-12-24)
 
 Both the live C++ translator (`renderer/metal/shader_translate.mm`) and the
-offline Python translator (`tools/shader_translate.py`) now emit the mirrored
-target-backed coordinate as `vec2(uv.x, 1.0 - uv.y - 0.000001)` (and the
-flipped branch of `eu4_orient_uv` identically). GL nearest sampling partitions
-each texel as `[k/H,(k+1)/H)`, so an exact boundary `v=k/H` selects row `k`;
-the mirrored coordinate lies at `(1-v)H=H-k`, whose un-nudged `floor` selects
-the adjacent row. The 1e-6 downward nudge implements `ceil((1-v)H)-1` within
-float precision for practical target dimensions while remaining negligible for
-linear filtering. `tests/test_shader_translation.py` asserts the nudge is
-present in the generated helper. Exploratory M menu capture
-`dsh-trace-a9ykyxxj` on dirty candidate `21679cb` (library
-`1a8e4551...`) makes the Credits/Options top strip `x=696..1031,
-y=1052..1062` exact vs O (0 / 3,696 BGRA pixels) and improves full-cell
-metrics; residual glyph-band rows are original GL rasterizer tie selection.
-See `_GfxDraw.md#target-backed-consumer-boundary-sampling-fix-2026-12-24`.
+offline Python translator (`tools/shader_translate.py`) initially emitted
+`vec2(uv.x, 1.0 - uv.y - 0.000001)` (`1e-6`). Follow-up GPU characterization
+(2026-12-24; see [`_GfxDraw.md`](../draw/_GfxDraw.md#target-backed-consumer-boundary-sampling-fix-2026-12-24))
+demonstrated that `1e-6` perturbed high-contrast `GL_LINEAR` filtering at
+`H = 2048` and `H = 4096` (`8,188..16,384` px off by 1 LSB) and degraded
+authentic two-frame Metal replays (+84/+91 px O, +129/+83 px G). Both
+translators now emit the minimal 1-ULP downward nudge
+`vec2(uv.x, 1.0 - uv.y - 0.00000003)` (`3e-8`, strictly above float32 half-ULP
+`2^-25` at `1.0`), preserving exact `[0, 1]` `GL_NEAREST` boundaries (`k/H`
+and `v = 0, 1` `GL_REPEAT`) while keeping `GL_LINEAR` exact up to `H = 4096`
+and restoring pre-boundary `-1/-2 ULP` nearest accuracy (`tests/test_shader_translation.py`,
+`tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`).
+The earlier exploratory M menu capture `dsh-trace-a9ykyxxj` (dirty candidate
+`21679cb`, library `1a8e4551...`) established the boundary-shift diagnosis
+under `1e-6`; live Credits/Options re-verification under `3e-8` awaits the
+next live capture.
 
 ### Overload-aware reachability for uniform-prefix admission (2026-12-24)
 

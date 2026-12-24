@@ -760,12 +760,14 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                                     "eu4_target_uv")
         orient_helper = _unique_identifier(
             code + "\n" + "\n".join(output) + helper, "eu4_orient_uv")
-        # At an exact texel boundary the flipped half-open interval must
-        # select the same GL-nearest row, so nudge the coordinate downward.
+        # At exact [0, 1] texel boundaries the flipped half-open interval must
+        # select the same GL-nearest row; 3e-8 (> float32 half-ULP 2^-25 at 1.0)
+        # gives a 1-ULP downward step across [0.25, 1.0] without perturbing
+        # GL_LINEAR filtering up to H = 4096.
         output.insert(1, f"vec2 {helper}(vec2 uv) {{ "
-                         "return vec2(uv.x, 1.0 - uv.y - 0.000001); }")
+                         "return vec2(uv.x, 1.0 - uv.y - 0.00000003); }")
         output.insert(1, f"vec2 {orient_helper}(vec2 uv, bool flip) {{ "
-                         "return flip ? vec2(uv.x, 1.0 - uv.y - 0.000001) : uv; }")
+                         "return flip ? vec2(uv.x, 1.0 - uv.y - 0.00000003) : uv; }")
     members = []
     inactive = set()
     for number, line in enumerate(code.splitlines()):

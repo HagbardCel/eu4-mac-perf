@@ -3543,6 +3543,7 @@ static Eu4Status encode_color_texture_copy(
 }
 
 static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
+                                          const Eu4Workload *workload,
                                           const Eu4Transfer *transfer, size_t i,
                                           char *reason, size_t reason_size) {
     if (transfer->source_target >= resources->targets.size()) {
@@ -3579,8 +3580,12 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
         }
         dst_target_index = resources->textures[transfer->destination_texture].owner_target;
         if (dst_target_index < 0) {
+            if (transfer->destination_texture >= workload->texture_count) {
+                return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                                  "operation %zu transfers to a missing texture", i);
+            }
             const Eu4Texture *destination =
-                &resources->workload->textures[transfer->destination_texture];
+                &workload->textures[transfer->destination_texture];
             const Eu4TextureLevel *level =
                 eu4_gfx_texture_level(destination, 0);
             MTLPixelFormat dst_format = MTLPixelFormatInvalid;
@@ -3831,7 +3836,8 @@ static Eu4Status check_operation(Eu4MetalResources *resources,
                state of its own. */
         } else if (operation->kind == EU4_OP_TRANSFER) {
             Eu4Status status = check_transfer_supported(
-                resources, &operation->value.transfer, i, reason, reason_size);
+                resources, workload, &operation->value.transfer, i, reason,
+                reason_size);
             if (status != EU4_OK) return status;
         } else if (operation->kind == EU4_OP_BUFFER_DESTROY ||
                    operation->kind == EU4_OP_BUFFER_RECREATE) {
@@ -4358,7 +4364,9 @@ Eu4Status metal_incremental_create_target(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the target or colour texture table is full");
     }
-    status = check_target_supported(target, next, reason, reason_size);
+    Eu4Target descriptor = *target;
+    if (sampleable) descriptor.color_texture = (int32_t)texture;
+    status = check_target_supported(&descriptor, next, reason, reason_size);
     if (status != EU4_OK) return status;
     if (!reserve_incremental_slots(resources->targets, resources->target_descriptors,
                                    resources->target_alive) ||
@@ -4368,13 +4376,11 @@ Eu4Status metal_incremental_create_target(
         return incremental_allocation_failed(reason, reason_size);
     }
     Eu4MetalTargetEntry entry;
-    status = allocate_target(resources, target, next, entry, reason, reason_size);
+    status = allocate_target(resources, &descriptor, next, entry, reason, reason_size);
     if (status != EU4_OK) return status;
 
-    Eu4Target descriptor = *target;
     descriptor.initial_color = {};  /* a seed image was uploaded synchronously */
     if (sampleable) {
-        descriptor.color_texture = (int32_t)texture;
         resources->textures.push_back({entry.color, entry.color_format, (int32_t)next});
         resources->texture_depths.push_back(0);
         resources->texture_descriptors.push_back({.target = GL_TEXTURE_2D});
@@ -4456,9 +4462,10 @@ Eu4Status metal_incremental_resolve_texture(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the resolve destination is not a live render target");
     }
-    if (source.sampleCount != 1 || destination.sampleCount != 1) {
+    if ((source.sampleCount != 1 && source.sampleCount != 4) ||
+        destination.sampleCount != 1) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "multisampled resolve textures are unsupported");
+                          "multisampled resolve destinations or unsupported source sample counts are unsupported");
     }
     if (width == 0 || height == 0 ||
         width > source.width || width > destination.width ||

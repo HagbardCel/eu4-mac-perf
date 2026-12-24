@@ -212,3 +212,35 @@ the concrete implementation plan for the next coding window; no edit started.
    rebuild both architectures, run controls, and only then set caps[10]=1 in
    `renderer/engine/gfx_init_metal.cpp`. No step was implemented at this
    checkpoint.
+
+### Incremental MSAA admission & standalone transfer hardening (2026-12-24)
+
+Two incremental Metal backend defects affecting the live MSAA path were fixed
+in `renderer/metal/backend.mm` (without altering `backend.h` ABI or enabling
+`caps[10]`):
+
+- **Consistent MSAA admission (`metal_incremental_create_target`):** now
+  evaluates `check_target_supported()` on the effective descriptor (with
+  `color_texture` assigned when `sampleable` is true), refusing direct sampling
+  of multisampled storage (`sampleable && samples > 1`) identically to ordered
+  workload admission, while continuing to admit non-sampleable `samples=4`
+  render targets.
+- **Shared incremental MSAA resolve (`metal_incremental_resolve_texture`):**
+  now admits `source.sampleCount == 4` into a separate live single-sample
+  sampleable destination target by reusing `encode_target_color_copy()` →
+  `resolve_multisample_target()` (`MTLStoreActionStoreAndMultisampleResolve`),
+  preserving source MSAA contents across repeated renders and resolves.
+- **Current workload descriptors for standalone transfers
+  (`check_transfer_supported`):** now takes the current `const Eu4Workload *`
+  passed by `check_operation()` (the synthetic descriptor table in
+  `metal_incremental_execute()`) instead of indexing stale
+  `resources->workload->textures`, preventing out-of-bounds reads on
+  incrementally created standalone textures.
+- **Native GPU controls (`validation/live_host.mm::control_incremental_msaa_and_standalone_transfer`):**
+  verified on both `arm64` (364/0) and `x86_64` (368/0) covering negative
+  `sampleable=true` 4×/8× MSAA refusals, 4× MSAA creation + partial clear +
+  resolve into a single-sample target + downstream flipped sampling + repeated
+  render preserving prior MSAA contents + second resolve, plus incremental
+  standalone-texture `EU4_OP_TRANSFER` (positive full copy + unflipped sampling
+  and negative partial refusal). `caps[10]` remains `0` pending authentic live
+  O/G `samples >= 2` validation (checklist items 1, 2, 4 above).

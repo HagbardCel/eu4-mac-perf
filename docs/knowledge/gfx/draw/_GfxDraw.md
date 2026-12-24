@@ -847,3 +847,27 @@ candidate-produced contents when claiming live composition. See
   parity would require GL rasterizer interpolation semantics. Producer target
   RGB/alpha remains verified exact after the blend-state fix; next work is
   the broader cumulative menu-region validation / `caps[7..10]` priorities.
+- **GPU UV-nudge characterization and `3e-8` refinement (2026-12-24):** GPU
+  controls comparing GL vs Metal across `H ∈ {63, 64, 558, 1024, 2048, 4096}`
+  showed that the initial `- 0.000001` (`1e-6`, ~17–34 ULPs in `[0.5, 1.0]`)
+  was overbroad: at `H = 2048` (EU4's shadow-map height) and `H = 4096` it
+  perturbed high-contrast `GL_LINEAR` filtering (`8,188..8,192 / 8,192` and
+  `16,380..16,384 / 16,384` px off by 1 LSB across clamp, repeat, half-shift,
+  `v=0/1`, and 2× zoom), widened the `GL_NEAREST` pre-boundary error band to
+  ~16 ULPs below `k/H`, and increased authentic two-frame Metal replay diffs by
+  +84/+91 px (O) and +129/+83 px (G). Both translators
+  (`renderer/metal/shader_translate.mm` and `tools/shader_translate.py`) now
+  use `- 0.00000003` (`3e-8`, strictly above float32 half-ULP `2^-25 ≈ 2.98e-8`
+  at `1.0`, giving a minimal 1-ULP downward step across `[0.25, 1.0]`): all
+  31/31 ordinary `GL_LINEAR` controls stay exact up to `H = 4096`, all exact
+  `[0, 1]` `GL_NEAREST` boundaries (`12/12` sampled `k/63`, `H = 64, 1024, 2048`,
+  and `GL_REPEAT` `v = 0, 1`) remain exact, pre-boundary `-1/-2 ULP` controls
+  (`1023/1024 - 1 ULP`, `0.5 - 2 ULP`) recover exactness, and authentic O/G
+  two-frame Metal replays improve (`841,791`/`842,175` O; `842,298`/`844,605` G).
+  Documented limits: a fixed `3e-8` nudge does not shift wrapped `GL_REPEAT`
+  exact integers outside `[0, 1]` (`|v| >= 2` where half-ULP exceeds `3e-8`),
+  cannot separate `0.5 - 2^-25` from `0.5` after float32 `1.0 - v` rounding,
+  and does not alter non-power-of-two interpolated-quad rounding; live
+  Credits/Options re-verification awaits the next live capture. Automated GPU
+  regression controls live in
+  `tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`.
