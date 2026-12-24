@@ -847,27 +847,34 @@ candidate-produced contents when claiming live composition. See
   parity would require GL rasterizer interpolation semantics. Producer target
   RGB/alpha remains verified exact after the blend-state fix; next work is
   the broader cumulative menu-region validation / `caps[7..10]` priorities.
-- **GPU UV-nudge characterization and `3e-8` refinement (2026-12-24):** GPU
-  controls comparing GL vs Metal across `H ∈ {63, 64, 558, 1024, 2048, 4096}`
-  showed that the initial `- 0.000001` (`1e-6`, ~17–34 ULPs in `[0.5, 1.0]`)
-  was overbroad: at `H = 2048` (EU4's shadow-map height) and `H = 4096` it
-  perturbed high-contrast `GL_LINEAR` filtering (`8,188..8,192 / 8,192` and
-  `16,380..16,384 / 16,384` px off by 1 LSB across clamp, repeat, half-shift,
-  `v=0/1`, and 2× zoom), widened the `GL_NEAREST` pre-boundary error band to
-  ~16 ULPs below `k/H`, and increased authentic two-frame Metal replay diffs by
-  +84/+91 px (O) and +129/+83 px (G). Both translators
+- **GPU UV characterization & floating-point-aware mirror fix (2026-12-24):**
+  GPU controls comparing GL vs Metal across `H ∈ {63, 64, 558, 1024, 2048, 4096}`
+  showed that both fixed-constant nudges had regressions: `- 0.000001` (`1e-6`)
+  perturbed high-contrast `GL_LINEAR` filtering at `H = 2048` (`8,188..8,192 / 8,192`)
+  and `H = 4096` (`16,380..16,384 / 16,384`), widened the `GL_NEAREST`
+  pre-boundary wrong-row band to ~16 ULPs below `k/H`, and worsened authentic
+  two-frame Metal replays; a smaller constant `- 0.00000003` (`3e-8`) fell below
+  half-ULP at `|1 - v| >= 1.5` (and fast-math reassociation folded
+  `(1.0 - uv.y) - c`), regressing wrapped `GL_REPEAT` integers `v ∈ {-2, -1, 2, 3}`
+  and `GL_MIRRORED_REPEAT` `v ∈ {-0.5, -1/64}`. Both translators
   (`renderer/metal/shader_translate.mm` and `tools/shader_translate.py`) now
-  use `- 0.00000003` (`3e-8`, strictly above float32 half-ULP `2^-25 ≈ 2.98e-8`
-  at `1.0`, giving a minimal 1-ULP downward step across `[0.25, 1.0]`): all
-  31/31 ordinary `GL_LINEAR` controls stay exact up to `H = 4096`, all exact
-  `[0, 1]` `GL_NEAREST` boundaries (`12/12` sampled `k/63`, `H = 64, 1024, 2048`,
-  and `GL_REPEAT` `v = 0, 1`) remain exact, pre-boundary `-1/-2 ULP` controls
-  (`1023/1024 - 1 ULP`, `0.5 - 2 ULP`) recover exactness, and authentic O/G
-  two-frame Metal replays improve (`841,791`/`842,175` O; `842,298`/`844,605` G).
-  Documented limits: a fixed `3e-8` nudge does not shift wrapped `GL_REPEAT`
-  exact integers outside `[0, 1]` (`|v| >= 2` where half-ULP exceeds `3e-8`),
-  cannot separate `0.5 - 2^-25` from `0.5` after float32 `1.0 - v` rounding,
-  and does not alter non-power-of-two interpolated-quad rounding; live
-  Credits/Options re-verification awaits the next live capture. Automated GPU
-  regression controls live in
-  `tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`.
+  compute the exact largest float32 strictly below real `1 - uv.y` via Knuth
+  `TwoDiff` (`precise`, emitting `#pragma clang fp contract(off)` in MSL) plus
+  an IEEE-754 1-ULP step toward `−∞` (`intBitsToFloat(floatBitsToInt(y) + (y > 0.0 ? -1 : 1))`,
+  mapping `y == 0.0` to `-5.9604645e-8` = `-2^-24` so `GL_REPEAT` `fract` yields
+  `1 - 2^-24`), with `eu4_orient_uv` delegating directly to `eu4_target_uv`.
+  - *Permanent committed GPU regressions (`tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`,
+    offline translator on `arm64`/`x86_64`; `validation/live_host.mm::control_incremental_msaa_and_standalone_transfer`,
+    live C++ translator on `arm64`/`x86_64`):* exact across 24 `GL_REPEAT` cases
+    (`v ∈ {-2..3}` exact/`±1 ULP` nearest + `-2..3` linear, `H=63`), 24
+    `GL_MIRRORED_REPEAT` cases (18 nearest + 6 linear, `H=64`), 7 `GL_CLAMP_TO_EDGE`
+    nearest boundary/pre-boundary cases (`H=63/64/1024`), 12 high-contrast
+    `GL_LINEAR` cases (`H=2048/4096`, `1:1` clamp/repeat and `v ∈ {-2..3}`), and
+    11 live C++ translator wrapped/mirrored GPU checks (`GL_REPEAT -2..3`, `-1-1ulp`;
+    `GL_MIRRORED_REPEAT 0.5`, `0.5-1ulp`, `-0.5`, `-0.5-1ulp`).
+  - *Exploratory diagnostics (not in the permanent regression suite):* wider
+    `H=63/558/1024` stripe/sub-texel sweeps, `|v| = 10/100` repeat probes (exact
+    under `GL_NEAREST`), and `H=63` 0.5-px shifted quad diagnostics; authentic
+    two-frame Metal replays improve vs `1e-6` (−77/−85 px O, −117/−83 px G).
+    Claims stay scoped to these tested coordinate, texture and filtering
+    domains; live Credits/Options re-verification awaits the next live capture.

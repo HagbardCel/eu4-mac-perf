@@ -3542,6 +3542,13 @@ static Eu4Status encode_color_texture_copy(
     return EU4_OK;
 }
 
+static bool target_color_copy_compatible(const Eu4Target *src,
+                                         const Eu4Target *dst) {
+    return (src->samples == 1 || src->samples == 4) &&
+           dst->samples == 1 &&
+           dst->internal_format == src->internal_format;
+}
+
 static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
                                           const Eu4Workload *workload,
                                           const Eu4Transfer *transfer, size_t i,
@@ -3620,7 +3627,7 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
         dst_target_index = (int32_t)transfer->destination_target;
     }
     const Eu4Target *dst = &current_targets(resources)[dst_target_index];
-    if (dst->samples != 1 || dst->internal_format != src->internal_format) {
+    if (!target_color_copy_compatible(src, dst)) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "operation %zu transfer target formats or sample counts are incompatible on Metal", i);
     }
@@ -4462,10 +4469,13 @@ Eu4Status metal_incremental_resolve_texture(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the resolve destination is not a live render target");
     }
-    if ((source.sampleCount != 1 && source.sampleCount != 4) ||
+    const Eu4Target *src_def = &current_targets(resources)[target_index];
+    const Eu4Target *dst_def = &current_targets(resources)[owner];
+    if (!target_color_copy_compatible(src_def, dst_def) ||
+        source.sampleCount != src_def->samples ||
         destination.sampleCount != 1) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "multisampled resolve destinations or unsupported source sample counts are unsupported");
+                          "resolve target formats or sample counts are incompatible on Metal");
     }
     if (width == 0 || height == 0 ||
         width > source.width || width > destination.width ||

@@ -225,11 +225,16 @@ in `renderer/metal/backend.mm` (without altering `backend.h` ABI or enabling
   of multisampled storage (`sampleable && samples > 1`) identically to ordered
   workload admission, while continuing to admit non-sampleable `samples=4`
   render targets.
-- **Shared incremental MSAA resolve (`metal_incremental_resolve_texture`):**
-  now admits `source.sampleCount == 4` into a separate live single-sample
-  sampleable destination target by reusing `encode_target_color_copy()` →
-  `resolve_multisample_target()` (`MTLStoreActionStoreAndMultisampleResolve`),
-  preserving source MSAA contents across repeated renders and resolves.
+- **Shared incremental MSAA resolve & logical format admission (`metal_incremental_resolve_texture`):**
+  shares `target_color_copy_compatible()` with ordered
+  `check_transfer_supported()`, validating logical `internal_format` and sample
+  counts through `current_targets(resources)` (refusing logically incompatible
+  `RGBA8` → `RGB8` resolves that share `MTLPixelFormatBGRA8Unorm` and would
+  violate `RGB8` opaque-alpha invariants), and admits `source.sampleCount == 4`
+  into a separate live single-sample matching-format target via
+  `encode_target_color_copy()` → `resolve_multisample_target()`
+  (`MTLStoreActionStoreAndMultisampleResolve`), preserving source MSAA contents
+  across repeated renders and resolves.
 - **Current workload descriptors for standalone transfers
   (`check_transfer_supported`):** now takes the current `const Eu4Workload *`
   passed by `check_operation()` (the synthetic descriptor table in
@@ -237,10 +242,13 @@ in `renderer/metal/backend.mm` (without altering `backend.h` ABI or enabling
   `resources->workload->textures`, preventing out-of-bounds reads on
   incrementally created standalone textures.
 - **Native GPU controls (`validation/live_host.mm::control_incremental_msaa_and_standalone_transfer`):**
-  verified on both `arm64` (364/0) and `x86_64` (368/0) covering negative
-  `sampleable=true` 4×/8× MSAA refusals, 4× MSAA creation + partial clear +
-  resolve into a single-sample target + downstream flipped sampling + repeated
-  render preserving prior MSAA contents + second resolve, plus incremental
-  standalone-texture `EU4_OP_TRANSFER` (positive full copy + unflipped sampling
-  and negative partial refusal). `caps[10]` remains `0` pending authentic live
-  O/G `samples >= 2` validation (checklist items 1, 2, 4 above).
+  verified on both `arm64` (408/0) and `x86_64` (412/0) with explicit command-
+  queue/command-buffer failure checks and a non-bypassable `gpu_checks_ran`
+  guard, covering negative `sampleable=true` 4×/8× MSAA and incompatible
+  `RGBA8` → `RGB8` resolve refusals, 4× MSAA render + resolve + downstream
+  flipped sampling, pre-resolve isolation (modifying the MSAA source does not
+  change the previously resolved texture before re-resolving), subsequent
+  resolve preserving unmodified MSAA rows, incremental standalone-texture
+  `EU4_OP_TRANSFER` (positive + partial refusal), and 11 live C++ translator
+  wrapped/mirrored UV boundary checks. `caps[10]` remains `0` pending authentic
+  live O/G `samples >= 2` validation (checklist items 1, 2, 4 above).

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <csetjmp>
 #include <cstdio>
 #include <cstdlib>
@@ -2516,10 +2517,6 @@ void control_blend_alpha_normalization() {
     if (g_failures == base) pass(c);
 }
 
-// The reconstructed-OpenGL entry takes the verified original ABI: rdi is not
-// read, rsi is the 0x28-byte descriptor, rax is the 0x4c-byte header. The
-// installer refuses a process whose executable digest is not the pinned one
-// instead of leaving the original entry running.
 void control_incremental_msaa_and_standalone_transfer() {
     const char *c = "incremental_msaa_and_standalone_transfer";
     const int base = g_failures;
@@ -2537,14 +2534,14 @@ void control_incremental_msaa_and_standalone_transfer() {
         return;
     }
 
-    auto make_target_desc = [](uint32_t samples, Eu4AttachmentInit init) {
+    auto make_target_desc = [](uint32_t samples, uint32_t fmt, Eu4AttachmentInit init) {
         Eu4Target t = {};
         t.color_texture = -1;
         t.width = 4;
         t.height = 2;
-        t.internal_format = 0x8058u;
+        t.internal_format = fmt;
         t.samples = samples;
-        for (int i = 0; i < 4; ++i) t.color_bits[i] = 8u;
+        for (int i = 0; i < 4; ++i) t.color_bits[i] = (fmt == 0x8051u && i == 3) ? 0u : 8u;
         t.initialization = init;
         return t;
     };
@@ -2553,31 +2550,35 @@ void control_incremental_msaa_and_standalone_transfer() {
     // multisample direct-sampling refusal as ordered workload preparation.
     uint32_t bad_target = EU4_NO_TARGET;
     int32_t bad_tex = -1;
-    const Eu4Target msaa_desc = make_target_desc(4u, EU4_ATTACHMENT_UNDEFINED);
+    const Eu4Target msaa_desc = make_target_desc(4u, 0x8058u, EU4_ATTACHMENT_UNDEFINED);
     check(metal_incremental_create_target(res, &msaa_desc, true, &bad_target,
                                           &bad_tex, reason, sizeof reason) ==
                   EU4_UNSUPPORTED &&
               std::strstr(reason, "multisample") != nullptr &&
               bad_target == EU4_NO_TARGET && bad_tex == -1,
           c, "sampleable 4x MSAA incremental target must be refused");
-    const Eu4Target msaa8_desc = make_target_desc(8u, EU4_ATTACHMENT_UNDEFINED);
+    const Eu4Target msaa8_desc = make_target_desc(8u, 0x8058u, EU4_ATTACHMENT_UNDEFINED);
     check(metal_incremental_create_target(res, &msaa8_desc, false, &bad_target,
                                           &bad_tex, reason, sizeof reason) ==
               EU4_UNSUPPORTED,
           c, "unsupported 8x MSAA incremental target must be refused");
 
-    // Finding 1 positive: distinct 4x MSAA render target (sampleable=false)
-    // and single-sample resolve target (sampleable=true) plus output target.
+    // Finding 1 + R02 setup: distinct 4x MSAA RGBA8 render target (sampleable=false),
+    // single-sample RGBA8 resolve target, incompatible RGB8 target, and output target.
     uint32_t msaa_target = EU4_NO_TARGET, resolve_target = EU4_NO_TARGET,
-             out_target = EU4_NO_TARGET;
-    int32_t msaa_tex = 99, resolve_tex = -1, out_tex = -1;
-    const Eu4Target single_desc = make_target_desc(1u, EU4_ATTACHMENT_UNDEFINED);
+             rgb8_target = EU4_NO_TARGET, out_target = EU4_NO_TARGET;
+    int32_t msaa_tex = 99, resolve_tex = -1, rgb8_tex = -1, out_tex = -1;
+    const Eu4Target single_desc = make_target_desc(1u, 0x8058u, EU4_ATTACHMENT_UNDEFINED);
+    const Eu4Target rgb8_desc = make_target_desc(1u, 0x8051u, EU4_ATTACHMENT_UNDEFINED);
     check(metal_incremental_create_target(res, &msaa_desc, false, &msaa_target,
                                           &msaa_tex, reason, sizeof reason) == EU4_OK &&
               msaa_tex == -1 &&
               metal_incremental_create_target(res, &single_desc, true, &resolve_target,
                                               &resolve_tex, reason, sizeof reason) == EU4_OK &&
               resolve_tex >= 0 &&
+              metal_incremental_create_target(res, &rgb8_desc, true, &rgb8_target,
+                                              &rgb8_tex, reason, sizeof reason) == EU4_OK &&
+              rgb8_tex >= 0 &&
               metal_incremental_create_target(res, &single_desc, true, &out_target,
                                               &out_tex, reason, sizeof reason) == EU4_OK &&
               out_tex >= 0,
@@ -2603,14 +2604,18 @@ void control_incremental_msaa_and_standalone_transfer() {
               standalone_tex != EU4_NO_TEXTURE_INDEX,
           c, "incremental standalone texture creation failed");
 
-    // Fullscreen sampling shader: canonical (flip_v=false) for standalone
-    // texture and oriented (flip_v=true) for target-backed resolve texture.
+    // Sampling shader with optional UV override (UNIFORM0[0].z > 0 selects
+    // constant UNIFORM0[0].xy) to exercise the live C++ translator on both
+    // fullscreen quads and wrapped/mirrored boundary coordinates (R01/R04).
     const char *sample_vs =
         "#version 120\n"
         "attribute vec2 in_POSITION;\n"
+        "uniform vec4 UNIFORM0[1];\n"
         "varying vec2 v_uv;\n"
-        "void main() { v_uv = in_POSITION * 0.5 + 0.5;\n"
-        "  gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
+        "void main() {\n"
+        "  v_uv = UNIFORM0[0].z > 0.5 ? UNIFORM0[0].xy : (in_POSITION * 0.5 + 0.5);\n"
+        "  gl_Position = vec4(in_POSITION, 0.0, 1.0);\n"
+        "}\n";
     const char *sample_fs =
         "#version 120\n"
         "uniform sampler2D tex0;\n"
@@ -2651,16 +2656,13 @@ void control_incremental_msaa_and_standalone_transfer() {
         Eu4State st = {};
         for (int i = 0; i < 4; ++i) st.color_mask[i] = 1;
         st.depth_func = 0x201u;
-        st.depth_range[0] = 0.0f;
         st.depth_range[1] = 1.0f;
-        st.stencil_func = 0x207u;
-        st.stencil_value_mask = 0xffffffffu;
-        st.stencil_write_mask = 0xffffffffu;
+        st.stencil_func = st.alpha_func = 0x207u;
+        st.stencil_value_mask = st.stencil_write_mask = 0xffffffffu;
         st.stencil_fail = st.stencil_zfail = st.stencil_zpass = 0x1e00u;
         st.cull_mode = 0x405u;
         st.front_face = 0x901u;
         st.polygon_mode_front = st.polygon_mode_back = 0x1b02u;
-        st.alpha_func = 0x207u;
         st.alpha_ref = 1.0f;
         st.multisample = true;
         st.scissor = scissor;
@@ -2697,21 +2699,26 @@ void control_incremental_msaa_and_standalone_transfer() {
     Eu4SamplerBinding smp_bind = {};
     std::snprintf(smp_bind.name, sizeof smp_bind.name, "tex0");
     smp_bind.unit = 0;
-    Eu4SamplerState nearest = {};
-    nearest.min_filter = nearest.mag_filter = 0x2600u;
-    nearest.wrap_s = nearest.wrap_t = nearest.wrap_r = 0x812fu;
-    nearest.min_lod = -1000.0f;
-    nearest.max_lod = 1000.0f;
-    nearest.anisotropy = 1.0f;
-    nearest.compare_func = 0x203u;
-    nearest.gl_sampler_captured = true;
-
     auto run_sample_draw = [&](id<MTLCommandBuffer> cmd, uint32_t program,
-                               uint32_t tex_idx) {
-        Eu4TextureBinding tex_bind = {};
-        tex_bind.unit = 0;
-        tex_bind.texture_index = tex_idx;
-        tex_bind.sampler = nearest;
+                               uint32_t tex_idx, uint32_t wrap = 0x812fu,
+                               float uv_v = 0.0f, bool const_uv = false) {
+        Eu4SamplerState smp = {};
+        smp.min_filter = smp.mag_filter = 0x2600u;
+        smp.wrap_s = smp.wrap_t = smp.wrap_r = wrap;
+        smp.min_lod = -1000.0f;
+        smp.max_lod = 1000.0f;
+        smp.anisotropy = 1.0f;
+        smp.compare_func = 0x203u;
+        smp.gl_sampler_captured = true;
+        Eu4TextureBinding tex_bind = {0u, tex_idx, smp};
+        const float uval[4] = {0.5f, uv_v, const_uv ? 1.0f : 0.0f, 0.0f};
+        Eu4Uniform uni = {};
+        std::snprintf(uni.name, sizeof uni.name, "UNIFORM0");
+        uni.scalar = EU4_UNIFORM_FLOAT;
+        uni.rows = 4;
+        uni.columns = 1;
+        uni.elements = 1;
+        uni.data = {reinterpret_cast<const uint8_t *>(uval), sizeof uval};
         Eu4Operation draw = {};
         draw.kind = EU4_OP_DRAW;
         draw.value.draw.target = out_target;
@@ -2723,6 +2730,8 @@ void control_incremental_msaa_and_standalone_transfer() {
         draw.value.draw.state = make_state(false, 0, 0, 4, 2);
         draw.value.draw.attributes = &pos_attr;
         draw.value.draw.attribute_count = 1;
+        draw.value.draw.uniforms = &uni;
+        draw.value.draw.uniform_count = 1;
         draw.value.draw.samplers = &smp_bind;
         draw.value.draw.sampler_count = 1;
         draw.value.draw.texture_bindings = &tex_bind;
@@ -2747,88 +2756,155 @@ void control_incremental_msaa_and_standalone_transfer() {
     const uint8_t kGreen[4] = {0, 255, 0, 255};
     const uint8_t kBlue[4] = {255, 0, 0, 255};
 
+    // R03: queue creation failure must record a failure; control cannot report
+    // PASS unless the central GPU checks actually execute.
     id<MTLCommandQueue> queue = [layer.device newCommandQueue];
+    check(queue != nil, c, "Metal command queue creation failed");
+    bool gpu_checks_ran = false;
     if (g_failures == base && queue != nil) {
-        // Pass 1: render blue + bottom-row red into 4x MSAA target, resolve into
-        // single-sample resolve_tex, sample downstream into out_target, and read back MSAA.
-        id<MTLCommandBuffer> cmd1 = [queue commandBuffer];
+        auto commit_done = [&](id<MTLCommandBuffer> cmd, const char *what) {
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            check(metal_incremental_complete(res, cmd, reason, sizeof reason) == EU4_OK,
+                  c, what);
+        };
         Eu4Operation clear_blue = make_clear(msaa_target, 0.0f, 0.0f, 1.0f, false, 0);
         Eu4Operation clear_red_bot = make_clear(msaa_target, 1.0f, 0.0f, 0.0f, true, 0);
         Eu4Operation clear_out = make_clear(out_target, 0.0f, 0.0f, 0.0f, false, 0);
+
+        // Pass 1: render blue + bottom-row red into 4x MSAA RGBA8 target; reject
+        // incompatible RGBA8 -> RGB8 resolve (R02); accept RGBA8 -> RGBA8 resolve.
+        id<MTLCommandBuffer> cmd1 = [queue commandBuffer];
+        check(cmd1 != nil, c, "pass 1 command buffer creation failed");
         id<MTLTexture> msaa_rb = nil;
-        check(metal_incremental_execute(res, &clear_blue, cmd1, reason, sizeof reason) == EU4_OK &&
-                  metal_incremental_execute(res, &clear_red_bot, cmd1, reason, sizeof reason) == EU4_OK &&
-                  metal_incremental_resolve_texture(res, msaa_target,
+        if (cmd1 != nil) {
+            check(metal_incremental_execute(res, &clear_blue, cmd1, reason, sizeof reason) == EU4_OK &&
+                      metal_incremental_execute(res, &clear_red_bot, cmd1, reason, sizeof reason) == EU4_OK,
+                  c, "pass 1 incremental 4x MSAA clear setup failed");
+            check(metal_incremental_resolve_texture(res, msaa_target,
+                                                    static_cast<uint32_t>(rgb8_tex),
+                                                    4, 2, cmd1, reason, sizeof reason) ==
+                          EU4_UNSUPPORTED &&
+                      std::strstr(reason, "format") != nullptr,
+                  c, "RGBA8 4x MSAA resolve into incompatible RGB8 target must be refused");
+            check(metal_incremental_resolve_texture(res, msaa_target,
                                                     static_cast<uint32_t>(resolve_tex),
                                                     4, 2, cmd1, reason, sizeof reason) == EU4_OK &&
-                  metal_incremental_execute(res, &clear_out, cmd1, reason, sizeof reason) == EU4_OK &&
-                  run_sample_draw(cmd1, prog_flip, static_cast<uint32_t>(resolve_tex)) == EU4_OK &&
-                  metal_prepare_readback(res, msaa_target, cmd1, &msaa_rb, reason, sizeof reason) == EU4_OK,
-              c, "pass 1 incremental 4x MSAA render, resolve and downstream sample failed");
-        [cmd1 commit];
-        [cmd1 waitUntilCompleted];
-        check(metal_incremental_complete(res, cmd1, reason, sizeof reason) == EU4_OK,
-              c, "pass 1 incremental completion failed");
-        check_rows(msaa_rb, kBlue, kRed, "pass 1 direct MSAA readback pixels mismatch");
-        check_rows(metal_target_texture(res, resolve_target), kBlue, kRed,
-                   "pass 1 resolved single-sample target pixels mismatch");
-        check_rows(metal_target_texture(res, out_target), kBlue, kRed,
-                   "pass 1 downstream sampled output pixels mismatch");
+                      metal_incremental_execute(res, &clear_out, cmd1, reason, sizeof reason) == EU4_OK &&
+                      run_sample_draw(cmd1, prog_flip, static_cast<uint32_t>(resolve_tex)) == EU4_OK &&
+                      metal_prepare_readback(res, msaa_target, cmd1, &msaa_rb, reason, sizeof reason) == EU4_OK,
+                  c, "pass 1 incremental 4x MSAA resolve and downstream sample failed");
+            commit_done(cmd1, "pass 1 incremental completion failed");
+            check_rows(msaa_rb, kBlue, kRed, "pass 1 direct MSAA readback pixels mismatch");
+            check_rows(metal_target_texture(res, resolve_target), kBlue, kRed,
+                       "pass 1 resolved single-sample target pixels mismatch");
+            check_rows(metal_target_texture(res, out_target), kBlue, kRed,
+                       "pass 1 downstream sampled output pixels mismatch");
+        }
 
-        // Pass 2: update only top row of the same 4x MSAA target to green (verifying
-        // previous bottom red survived the first resolve), resolve again and resample.
-        id<MTLCommandBuffer> cmd2 = [queue commandBuffer];
+        // Pass 2a (R03): update top row of MSAA source to green WITHOUT resolving
+        // yet, and verify previously resolved texture still samples blue/red.
+        id<MTLCommandBuffer> cmd2a = [queue commandBuffer];
+        check(cmd2a != nil, c, "pass 2a command buffer creation failed");
         Eu4Operation clear_green_top = make_clear(msaa_target, 0.0f, 1.0f, 0.0f, true, 1);
-        check(metal_incremental_execute(res, &clear_green_top, cmd2, reason, sizeof reason) == EU4_OK &&
-                  metal_incremental_resolve_texture(res, msaa_target,
-                                                    static_cast<uint32_t>(resolve_tex),
-                                                    4, 2, cmd2, reason, sizeof reason) == EU4_OK &&
-                  run_sample_draw(cmd2, prog_flip, static_cast<uint32_t>(resolve_tex)) == EU4_OK,
-              c, "pass 2 repeated MSAA render, subsequent resolve and resample failed");
-        [cmd2 commit];
-        [cmd2 waitUntilCompleted];
-        check(metal_incremental_complete(res, cmd2, reason, sizeof reason) == EU4_OK,
-              c, "pass 2 incremental completion failed");
-        check_rows(metal_target_texture(res, out_target), kGreen, kRed,
-                   "pass 2 subsequent resolve did not preserve bottom red or update top green");
+        if (cmd2a != nil) {
+            check(metal_incremental_execute(res, &clear_green_top, cmd2a, reason, sizeof reason) == EU4_OK &&
+                      metal_incremental_execute(res, &clear_out, cmd2a, reason, sizeof reason) == EU4_OK &&
+                      run_sample_draw(cmd2a, prog_flip, static_cast<uint32_t>(resolve_tex)) == EU4_OK,
+                  c, "pass 2a pre-resolve MSAA write and prior-resolve sample failed");
+            commit_done(cmd2a, "pass 2a incremental completion failed");
+            check_rows(metal_target_texture(res, out_target), kBlue, kRed,
+                       "modifying MSAA source must not alter previously resolved texture before re-resolve");
+        }
 
-        // Finding 2 positive & negative: EU4_OP_TRANSFER into incrementally created
-        // standalone texture (must use current synthetic workload descriptors, not seed).
+        // Pass 2b: now resolve the updated MSAA target and verify green/red
+        // (confirming bottom red survived the first resolve and top updated).
+        id<MTLCommandBuffer> cmd2b = [queue commandBuffer];
+        check(cmd2b != nil, c, "pass 2b command buffer creation failed");
+        if (cmd2b != nil) {
+            check(metal_incremental_resolve_texture(res, msaa_target,
+                                                    static_cast<uint32_t>(resolve_tex),
+                                                    4, 2, cmd2b, reason, sizeof reason) == EU4_OK &&
+                      run_sample_draw(cmd2b, prog_flip, static_cast<uint32_t>(resolve_tex)) == EU4_OK,
+                  c, "pass 2b subsequent MSAA resolve and resample failed");
+            commit_done(cmd2b, "pass 2b incremental completion failed");
+            check_rows(metal_target_texture(res, out_target), kGreen, kRed,
+                       "pass 2b subsequent resolve did not preserve bottom red or update top green");
+        }
+
+        // Pass 3 (Finding 2): EU4_OP_TRANSFER into incrementally created
+        // standalone texture (must read current synthetic descriptors, not seed).
         id<MTLCommandBuffer> cmd3 = [queue commandBuffer];
-        Eu4Operation bad_xfer = {};
-        bad_xfer.kind = EU4_OP_TRANSFER;
-        bad_xfer.value.transfer.source_target = msaa_target;
-        bad_xfer.value.transfer.dst_is_texture = true;
-        bad_xfer.value.transfer.destination_target = EU4_NO_TARGET;
-        bad_xfer.value.transfer.destination_texture = standalone_tex;
-        bad_xfer.value.transfer.src_rect[2] = 2;
-        bad_xfer.value.transfer.src_rect[3] = 1;
-        bad_xfer.value.transfer.dst_rect[2] = 2;
-        bad_xfer.value.transfer.dst_rect[3] = 1;
-        bad_xfer.value.transfer.mask = EU4_CLEAR_COLOR;
-        bad_xfer.value.transfer.filter = 0x2600u;
-        check(metal_incremental_execute(res, &bad_xfer, cmd3, reason, sizeof reason) ==
-                  EU4_UNSUPPORTED,
-              c, "partial standalone incremental texture transfer must be refused");
-        Eu4Operation xfer = bad_xfer;
-        xfer.value.transfer.src_rect[2] = xfer.value.transfer.dst_rect[2] = 4;
-        xfer.value.transfer.src_rect[3] = xfer.value.transfer.dst_rect[3] = 2;
-        check(metal_incremental_execute(res, &xfer, cmd3, reason, sizeof reason) == EU4_OK &&
-                  metal_incremental_execute(res, &clear_out, cmd3, reason, sizeof reason) == EU4_OK &&
-                  run_sample_draw(cmd3, prog_plain, standalone_tex) == EU4_OK,
-              c, "incremental 4x MSAA transfer to standalone texture and sampling failed");
-        [cmd3 commit];
-        [cmd3 waitUntilCompleted];
-        check(metal_incremental_complete(res, cmd3, reason, sizeof reason) == EU4_OK,
-              c, "pass 3 standalone transfer completion failed");
-        check_rows(metal_target_texture(res, out_target), kGreen, kRed,
-                   "incremental standalone texture transfer pixels or orientation mismatch");
+        check(cmd3 != nil, c, "pass 3 command buffer creation failed");
+        if (cmd3 != nil) {
+            Eu4Operation bad_xfer = {};
+            bad_xfer.kind = EU4_OP_TRANSFER;
+            bad_xfer.value.transfer.source_target = msaa_target;
+            bad_xfer.value.transfer.dst_is_texture = true;
+            bad_xfer.value.transfer.destination_target = EU4_NO_TARGET;
+            bad_xfer.value.transfer.destination_texture = standalone_tex;
+            bad_xfer.value.transfer.src_rect[2] = bad_xfer.value.transfer.dst_rect[2] = 2;
+            bad_xfer.value.transfer.src_rect[3] = bad_xfer.value.transfer.dst_rect[3] = 1;
+            bad_xfer.value.transfer.mask = EU4_CLEAR_COLOR;
+            bad_xfer.value.transfer.filter = 0x2600u;
+            check(metal_incremental_execute(res, &bad_xfer, cmd3, reason, sizeof reason) ==
+                      EU4_UNSUPPORTED,
+                  c, "partial standalone incremental texture transfer must be refused");
+            Eu4Operation xfer = bad_xfer;
+            xfer.value.transfer.src_rect[2] = xfer.value.transfer.dst_rect[2] = 4;
+            xfer.value.transfer.src_rect[3] = xfer.value.transfer.dst_rect[3] = 2;
+            check(metal_incremental_execute(res, &xfer, cmd3, reason, sizeof reason) == EU4_OK &&
+                      metal_incremental_execute(res, &clear_out, cmd3, reason, sizeof reason) == EU4_OK &&
+                      run_sample_draw(cmd3, prog_plain, standalone_tex) == EU4_OK,
+                  c, "incremental 4x MSAA transfer to standalone texture and sampling failed");
+            commit_done(cmd3, "pass 3 standalone transfer completion failed");
+            check_rows(metal_target_texture(res, out_target), kGreen, kRed,
+                       "incremental standalone texture transfer pixels or orientation mismatch");
+        }
+
+        // Pass 4 (R01/R04): live C++ translator wrapped/mirrored boundary GPU
+        // check on target-backed resolve_tex (GL row 0 = red, GL row 1 = green).
+        struct UvCase { uint32_t wrap; float v; const uint8_t *expect; const char *name; };
+        const float vm1_m1ulp = std::nextafterf(-1.0f, -2.0f);
+        const float v05_m1ulp = std::nextafterf(0.5f, 0.0f);
+        const float vm05_m1ulp = std::nextafterf(-0.5f, -1.0f);
+        const UvCase uv_cases[] = {
+            {0x2901u, -2.0f,      kRed,   "live C++ translator GL_REPEAT v=-2"},
+            {0x2901u, -1.0f,      kRed,   "live C++ translator GL_REPEAT v=-1"},
+            {0x2901u, vm1_m1ulp,  kGreen, "live C++ translator GL_REPEAT v=-1-1ulp"},
+            {0x2901u,  0.0f,      kRed,   "live C++ translator GL_REPEAT v=0"},
+            {0x2901u,  1.0f,      kRed,   "live C++ translator GL_REPEAT v=1"},
+            {0x2901u,  2.0f,      kRed,   "live C++ translator GL_REPEAT v=2"},
+            {0x2901u,  3.0f,      kRed,   "live C++ translator GL_REPEAT v=3"},
+            {0x8370u,  0.5f,      kGreen, "live C++ translator GL_MIRRORED_REPEAT v=0.5"},
+            {0x8370u, v05_m1ulp,  kRed,   "live C++ translator GL_MIRRORED_REPEAT v=0.5-1ulp"},
+            // GL 2.1 mirror(floor(-0.5 * 2)) = mirror(-1) = 0 (red); -0.5-1ulp -> -2 -> 1 (green).
+            {0x8370u, -0.5f,      kRed,   "live C++ translator GL_MIRRORED_REPEAT v=-0.5"},
+            {0x8370u, vm05_m1ulp, kGreen, "live C++ translator GL_MIRRORED_REPEAT v=-0.5-1ulp"},
+        };
+        for (const UvCase &uc : uv_cases) {
+            id<MTLCommandBuffer> cmd_uv = [queue commandBuffer];
+            check(cmd_uv != nil &&
+                      run_sample_draw(cmd_uv, prog_flip, static_cast<uint32_t>(resolve_tex),
+                                      uc.wrap, uc.v, true) == EU4_OK,
+                  c, uc.name);
+            if (cmd_uv != nil) {
+                commit_done(cmd_uv, "live translator UV boundary completion failed");
+                check_rows(metal_target_texture(res, out_target), uc.expect, uc.expect, uc.name);
+            }
+        }
+        gpu_checks_ran = true;
     }
+    check(gpu_checks_ran, c, "incremental MSAA/transfer GPU checks did not execute");
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr, c, "incremental MSAA/transfer adapter did not shut down");
     if (g_failures == base) pass(c);
 }
 
+// The reconstructed-OpenGL entry takes the verified original ABI: rdi is not
+// read, rsi is the 0x28-byte descriptor, rax is the 0x4c-byte header. The
+// installer refuses a process whose executable digest is not the pinned one
+// instead of leaving the original entry running.
 void control_reconstructed_gl_entry() {
     const char *c = "reconstructed_gl_entry";
     const int base = g_failures;

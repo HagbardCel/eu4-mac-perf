@@ -401,21 +401,25 @@ acquisition blocker at caller `0x15048ba` and related evidence.
 
 Both the live C++ translator (`renderer/metal/shader_translate.mm`) and the
 offline Python translator (`tools/shader_translate.py`) initially emitted
-`vec2(uv.x, 1.0 - uv.y - 0.000001)` (`1e-6`). Follow-up GPU characterization
+fixed-constant nudges (`- 0.000001`, then `- 0.00000003`). GPU characterization
 (2026-12-24; see [`_GfxDraw.md`](../draw/_GfxDraw.md#target-backed-consumer-boundary-sampling-fix-2026-12-24))
-demonstrated that `1e-6` perturbed high-contrast `GL_LINEAR` filtering at
-`H = 2048` and `H = 4096` (`8,188..16,384` px off by 1 LSB) and degraded
-authentic two-frame Metal replays (+84/+91 px O, +129/+83 px G). Both
-translators now emit the minimal 1-ULP downward nudge
-`vec2(uv.x, 1.0 - uv.y - 0.00000003)` (`3e-8`, strictly above float32 half-ULP
-`2^-25` at `1.0`), preserving exact `[0, 1]` `GL_NEAREST` boundaries (`k/H`
-and `v = 0, 1` `GL_REPEAT`) while keeping `GL_LINEAR` exact up to `H = 4096`
-and restoring pre-boundary `-1/-2 ULP` nearest accuracy (`tests/test_shader_translation.py`,
-`tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`).
+showed `1e-6` perturbed `H = 2048/4096` `GL_LINEAR` filtering and degraded
+authentic replays, while `3e-8` disappeared below half-ULP at wrapped
+coordinates (`|1 - v| >= 1.5`) and regressed `GL_REPEAT` integers
+`v ∈ {-2, -1, 2, 3}` and `GL_MIRRORED_REPEAT` `v ∈ {-0.5, -1/64}`. Both
+translators now emit Knuth `TwoDiff` (`precise`) plus an IEEE-754 1-ULP step
+toward `−∞` (`intBitsToFloat(floatBitsToInt(y) + (y > 0.0 ? -1 : 1))`, with
+`0.0 -> -5.9604645e-8` = `-2^-24` for `GL_REPEAT` `fract`), with `eu4_orient_uv`
+calling `eu4_target_uv`. Permanent GPU regressions verify both translators
+across wrapped `GL_REPEAT` (`-2..3 ± 1 ULP`), `GL_MIRRORED_REPEAT`,
+`GL_CLAMP_TO_EDGE`, and `H = 2048/4096` `GL_LINEAR`
+(`tests/test_shader_translation.py`,
+`tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`,
+`validation/live_host.mm::control_incremental_msaa_and_standalone_transfer`).
 The earlier exploratory M menu capture `dsh-trace-a9ykyxxj` (dirty candidate
 `21679cb`, library `1a8e4551...`) established the boundary-shift diagnosis
-under `1e-6`; live Credits/Options re-verification under `3e-8` awaits the
-next live capture.
+under `1e-6`; live Credits/Options re-verification awaits the next live
+capture.
 
 ### Overload-aware reachability for uniform-prefix admission (2026-12-24)
 

@@ -1085,16 +1085,20 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
         std::string combined = code + "\n#version 450";
         target_uv = unique_identifier(combined, "eu4_target_uv");
         orient_uv = unique_identifier(combined + "\n" + target_uv, "eu4_orient_uv");
-        /* Mirroring v maps an exact GL texel boundary v = k/H to the
-           half-open interval (1 - (k + 1)/H, 1 - k/H]; nudge downward by
-           3e-8 (> float32 half-ULP 2^-25 at 1.0, i.e., 1 ULP across
-           [0.25, 1.0]) so nearest sampling selects the same row as GL's
-           floor(v * H) at [0, 1] boundaries without perturbing GL_LINEAR
-           filtering up to H = 4096. */
+        /* Mirroring v maps each GL half-open texel interval [k/H, (k+1)/H)
+           to (1 - (k+1)/H, 1 - k/H]. Use Knuth TwoDiff (`precise`) plus an
+           IEEE-754 1-ULP step toward -inf (with 0.0 -> -2^-24 so GL_REPEAT
+           fract yields 1 - 2^-24) to produce the largest float32 strictly
+           below exact (1 - uv.y), matching GL_NEAREST across wrapped/mirrored
+           boundaries while staying <= 1 ULP for GL_LINEAR. */
         sampling_helpers =
             "vec2 " + target_uv +
-            "(vec2 uv) { return vec2(uv.x, 1.0 - uv.y - 0.00000003); }\nvec2 " + orient_uv +
-            "(vec2 uv, bool flip) { return flip ? vec2(uv.x, 1.0 - uv.y - 0.00000003) : uv; }\n";
+            "(vec2 uv) { precise float y = 1.0 - uv.y; precise float ve = 1.0 - y; "
+            "precise float err = (1.0 - (y + ve)) + (ve - uv.y); "
+            "float yn = (err > 0.0) ? y : ((y == 0.0) ? -5.9604645e-8 : "
+            "intBitsToFloat(floatBitsToInt(y) + (y > 0.0 ? -1 : 1))); "
+            "return vec2(uv.x, yn); }\nvec2 " + orient_uv +
+            "(vec2 uv, bool flip) { return flip ? " + target_uv + "(uv) : uv; }\n";
     }
     std::vector<std::string> members;
     std::vector<std::tuple<std::string, std::string, uint32_t, bool>> inactive_uniforms;

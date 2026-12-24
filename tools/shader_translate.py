@@ -760,14 +760,18 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                                     "eu4_target_uv")
         orient_helper = _unique_identifier(
             code + "\n" + "\n".join(output) + helper, "eu4_orient_uv")
-        # At exact [0, 1] texel boundaries the flipped half-open interval must
-        # select the same GL-nearest row; 3e-8 (> float32 half-ULP 2^-25 at 1.0)
-        # gives a 1-ULP downward step across [0.25, 1.0] without perturbing
-        # GL_LINEAR filtering up to H = 4096.
-        output.insert(1, f"vec2 {helper}(vec2 uv) {{ "
-                         "return vec2(uv.x, 1.0 - uv.y - 0.00000003); }")
+        # Mirror GL half-open intervals [k/H, (k+1)/H) via Knuth TwoDiff
+        # (`precise`) + IEEE-754 1-ULP step toward -inf (0.0 -> -2^-24 for
+        # GL_REPEAT fract), producing the largest float32 < exact (1 - uv.y).
         output.insert(1, f"vec2 {orient_helper}(vec2 uv, bool flip) {{ "
-                         "return flip ? vec2(uv.x, 1.0 - uv.y - 0.00000003) : uv; }")
+                         f"return flip ? {helper}(uv) : uv; }}")
+        output.insert(1, f"vec2 {helper}(vec2 uv) {{ "
+                         "precise float y = 1.0 - uv.y; "
+                         "precise float ve = 1.0 - y; "
+                         "precise float err = (1.0 - (y + ve)) + (ve - uv.y); "
+                         "float yn = (err > 0.0) ? y : ((y == 0.0) ? -5.9604645e-8 : "
+                         "intBitsToFloat(floatBitsToInt(y) + (y > 0.0 ? -1 : 1))); "
+                         "return vec2(uv.x, yn); }")
     members = []
     inactive = set()
     for number, line in enumerate(code.splitlines()):

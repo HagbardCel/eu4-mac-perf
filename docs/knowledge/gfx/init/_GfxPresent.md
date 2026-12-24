@@ -680,13 +680,14 @@ Two O runs still include ~518k animated-map coincidences; three O runs narrow
 the O-only mask to `344,832` pixels (`17.87%`), where cumulative G (`89.99%`–
 `94.65%`) tracks the O-only domain as closely as the unseen fourth O run
 (`92.25%`). On the 4-run O-only mask (`318,119` px, `16.48%`), bottom-UI rows
-`y=898..1116` reach `170,134 / 170,400` exact (`99.84%`). Intersecting the
-4-run O-stable and 3-run G-stable sets yields `286,494` pixels (`14.84%`), of
-which **286,310 pixels (`14.83%` of the frame)** match identically across all
-seven runs (the remaining 184 are isolated ±1–2 RGB animated map/cloud pixels
-with 0 alpha mismatches). These are offline diagnostics over retained
-development captures, not independent qualification and not a full-frame O/G
-equality claim.
+`y=898..1116` reach `170,134 / 170,400` exact (`99.84%`). Intersecting the 4-run O-stable and 3-run G-stable sets yields `286,494`
+pixels (`14.84%`), of which **286,310 pixels (`14.83%` of the frame)** match
+identically across all seven runs (the remaining 184 are isolated ±1–2 RGB
+animated map/cloud pixels with 0 alpha mismatches); because that 7-run
+intersection depends on G repeatability, it is descriptive evidence only and
+does not replace the independently determined O-only acceptance domain. These
+are offline diagnostics over retained development captures, not independent
+qualification and not a full-frame O/G equality claim.
 
 ### Complete authentic 2-frame OpenGL capture and replay (`af34bcb6`, 2026-12-24)
 
@@ -888,22 +889,24 @@ overlapping program-4 terrain draws, plus sparse MSAA sample-pattern/raster
 edge differences on high-contrast geometry. It is not a missing-resource or
 translation failure.
 
-**Cumulative G replay on Metal and `3e-8` UV-nudge refinement (2026-12-24):**
+**Cumulative G replay on Metal and TwoDiff UV-mirror refinement (2026-12-24):**
 Replaying the independently captured two-frame cumulative G workload
 `evidence:dsh-gl-b_oyit9c/gl-live` through the shared Metal translator and
-rebuilt `arm64/eu4-metal-host` (`fc67874b…`, `program.json` `c599cf22…`, after
-refining the target-backed UV nudge from `1e-6` to `3e-8`; see
+rebuilt `arm64/eu4-metal-host` (`9a03ec6d…`, `program.json` `89775ed7…`, using
+the Knuth `TwoDiff` + IEEE-754 1-ULP target-backed mirror; see
 `../draw/_GfxDraw.md`) likewise translates all 17/17 programs and executes all
-655/655 operations in 2 submissions (`exit_code: 0`). Refining `1e-6` → `3e-8`
-reduces Metal divergence on both authentic two-frame captures:
+655/655 operations in 2 submissions (`exit_code: 0`), improving over the prior
+`1e-6` constant on both captures:
 
 | Shared 655-op capture | Frame 0 (op 325) differing px | Frame 0 MAE / max / alpha | Frame 1 (op 653) differing px | Frame 1 MAE / max / alpha | Δ px vs `1e-6` (F0 / F1) |
 | --- | ---: | --- | ---: | --- | ---: |
-| Authentic O (`dsh-capture-wmqm7sic/acquisition`) | 841,791 (cand `756ba846…`) | 0.744096 / 47 / 516 | 842,175 (cand `2ba8fb86…`) | 0.739781 / 63 / 516 | −84 / −91 |
-| Cumulative G (`dsh-gl-b_oyit9c/gl-live`) | 842,298 (cand `84fce38a…`) | 0.739381 / 51 / 516 | 844,605 (cand `0f07f633…`) | 0.743141 / 59 / 516 | −129 / −83 |
+| Authentic O (`dsh-capture-wmqm7sic/acquisition`) | 841,798 (cand `474a2786…`) | 0.744096 / 47 / 516 | 842,181 (cand `16c38ec7…`) | 0.739781 / 63 / 516 | −77 / −85 |
+| Cumulative G (`dsh-gl-b_oyit9c/gl-live`) | 842,310 (cand `dce8d827…`) | 0.739382 / 51 / 516 | 844,605 (cand `f116963e…`) | 0.743138 / 59 / 516 | −117 / −83 |
 
 Metal replay of cumulative G matches the error profile of authentic O closely
-(still non-exact; development evidence, not qualification).
+within this main-menu situation (still non-exact; development evidence, not
+qualification, and does not by itself prove all remaining differences are
+unavoidable GPU precision differences).
 
 **Claim boundary and next comparison:** the complete authentic two-frame
 workload is now translated and executes exclusively on Metal with all 655
@@ -1065,17 +1068,18 @@ interpolation arithmetic, not just evaluating an exact plane equation.
 The constant-UV control above (`(0.5/2816, 0.5/1024)`) sampled the **center**
 of texel `(0, 0)`, not a texel boundary, and therefore did not by itself rule
 out nearest-sampling tie-breaking differences at actual texel boundaries.
-Follow-up GPU controls (`tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`,
+Follow-up permanent GPU controls (`tests/test_rendering.py::test_target_uv_nudge_and_standalone_nearest_boundaries`,
 verified on both `arm64` and `x86_64`) now test standalone (non-flipped)
 `GL_NEAREST` directly at exact boundaries `k/dim` and neighboring float32
 coordinates (`-1 ULP`, `+1 ULP`) across `v = k/1024` (`k ∈ {1, 16, 32, 512, 1023}`)
-and `u = k/2816` (`k ∈ {1, 17, 1408, 2815}`): all **27 / 27 controls are exact
-(0 differing pixels)** between GL and Metal, genuinely establishing identical
-standalone nearest boundary tie-breaking. Furthermore, the interpolation probe
-does not isolate legacy GL's fixed-point barycentric coordinates specifically —
-differences in rasterization, attribute interpolation, and shader arithmetic
-precision remain possible contributors. Generalized OpenGL rasterizer
-emulation is **not recommended at this stage**: keep these precision diagnostics
-available when investigating concrete discrepancies rather than introducing
-complex, performance-costly GL rasterizer emulation into the native Metal
-renderer.
+and `u = k/2816` (`k ∈ {1, 17, 1408, 2815}`): all **27 / 27 committed cases are
+exact (0 differing pixels)** between GL and Metal, establishing exact agreement
+at those tested standalone nearest boundaries and texture dimensions (not a
+universal claim over untested coordinates or formats). Furthermore, the
+interpolation probe does not isolate legacy GL's fixed-point barycentric
+coordinates specifically — differences in rasterization, attribute
+interpolation, and shader arithmetic precision remain possible contributors.
+Generalized OpenGL rasterizer emulation is **not recommended at this stage**:
+keep these precision diagnostics available when investigating concrete
+discrepancies rather than introducing complex, performance-costly GL rasterizer
+emulation into the native Metal renderer.

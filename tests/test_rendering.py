@@ -2585,14 +2585,22 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
             return struct.unpack("<f", struct.pack("<f", val))[0]
 
         def step_f32(val: float, steps: int) -> float:
-            bits = struct.unpack("<I", struct.pack("<f", f32(val)))[0]
-            return struct.unpack("<f", struct.pack("<I", (bits + steps) & 0xFFFFFFFF))[0]
+            v = f32(val)
+            bits = struct.unpack("<I", struct.pack("<f", v))[0]
+            if v == 0.0:
+                bits = steps if steps > 0 else (0x80000000 | (-steps))
+            elif (bits & 0x80000000) == 0:
+                bits = (bits + steps) & 0xFFFFFFFF
+            else:
+                bits = 0x80000000 | (((bits & 0x7FFFFFFF) - steps) & 0x7FFFFFFF)
+            return struct.unpack("<f", struct.pack("<I", bits))[0]
 
         vs = (b"#version 120\nattribute vec2 in_POSITION;\nattribute vec2 in_TEXCOORD0;\n"
               b"varying vec2 v_uv;\nvoid main() { v_uv = in_TEXCOORD0;\n"
               b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
         fs = (b"#version 120\nuniform sampler2D MapSampler;\nvarying vec2 v_uv;\n"
               b"void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n")
+        programs: dict[bool, Path] = {}
 
         def run_uv(width: int, height: int, pixels: bytes, filt: int, wrap: int,
                    uvs: list[tuple[float, float]], target_backed: bool, label: str):
@@ -2639,9 +2647,11 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
             op["state"]["viewport"] = [0, 0, width, height]
             doc["operations"] = [op]
             doc["output"] = "out"
-            prog = support.translated(self, d, doc)
+            support.write_workload(d, doc)
+            if target_backed not in programs:
+                programs[target_backed] = support.translate(self, d)
             gl_out, _, _ = support.replay_run(self, "gl", d)
-            metal_out, _, _ = support.replay_run(self, "metal", d, program=prog)
+            metal_out, _, _ = support.replay_run(self, "metal", d, program=programs[target_backed])
             st = compare_pixels(
                 (gl_out / "result.bgra").read_bytes(),
                 (metal_out / "result.bgra").read_bytes(),
@@ -2663,34 +2673,71 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                            for x in range(w))
             return row * h
 
-        # Finding 3: 3e-8 1-ULP nudge keeps H=2048 high-contrast GL_LINEAR exact
-        # (1e-6 fails 8188..8192/8192 px), fixes [0,1] GL_NEAREST exact boundaries
-        # and GL_REPEAT v=0/1 (no-nudge fails), and preserves pre-boundary -1/-2 ULP.
-        s2048 = stripes(4, 2048)
         r63 = distinct_rows(4, 63)
+        r64 = distinct_rows(4, 64)
         r1024 = distinct_rows(4, 1024)
+        s2048 = stripes(4, 2048)
+        s4096 = stripes(4, 4096)
+
+        # R01/R04: Target-backed GL_REPEAT at integer boundaries -2..3 (+/-1 ULP)
+        # under GL_NEAREST and GL_LINEAR (H=63).
+        for n in (-2, -1, 0, 1, 2, 3):
+            for tag, v in (("exact", float(n)), ("m1ulp", step_f32(float(n), -1)),
+                           ("p1ulp", step_f32(float(n), 1))):
+                with self.subTest(case=f"target_rep_nr_{n}_{tag}"):
+                    run_uv(4, 63, r63, 9728, 10497, [(0.5, v)] * 4, True, f"rep_nr_{n}_{tag}")
+            with self.subTest(case=f"target_rep_ln_{n}"):
+                run_uv(4, 63, r63, 9729, 10497, [(0.5, float(n))] * 4, True, f"rep_ln_{n}")
+
+        # R01/R04: Target-backed GL_MIRRORED_REPEAT (0x8370, H=64) across integer,
+        # half-tile, texel-boundary and +/-1 ULP coordinates under NEAREST & LINEAR.
+        for label, v in (
+                ("m2", -2.0), ("m1", -1.0), ("0", 0.0), ("1", 1.0), ("2", 2.0), ("3", 3.0),
+                ("0.25", 0.25), ("0.5", 0.5), ("1.25", 1.25), ("1.5", 1.5), ("m0.5", -0.5),
+                ("1_64", f32(1.0 / 64)), ("1p1_64", f32(1.0 + 1.0 / 64)), ("m1_64", f32(-1.0 / 64)),
+                ("0.5_m1ulp", step_f32(0.5, -1)), ("0.5_p1ulp", step_f32(0.5, 1)),
+                ("1.5_m1ulp", step_f32(1.5, -1)), ("1.5_p1ulp", step_f32(1.5, 1))):
+            with self.subTest(case=f"target_mir_nr_{label}"):
+                run_uv(4, 64, r64, 9728, 0x8370, [(0.5, v)] * 4, True, f"mir_nr_{label}")
+        for label, v in (("m1", -1.0), ("0", 0.0), ("0.5", 0.5), ("1", 1.0), ("1.5", 1.5), ("2", 2.0)):
+            with self.subTest(case=f"target_mir_ln_{label}"):
+                run_uv(4, 64, r64, 9729, 0x8370, [(0.5, v)] * 4, True, f"mir_ln_{label}")
+
+        # R01/R04: Target-backed CLAMP_TO_EDGE nearest boundaries/neighbors and
+        # high-contrast GL_LINEAR at H=2048 and H=4096 (1:1 clamp/repeat and -2..3).
         for label, w, h, img, filt, wrap, uvs in (
-                ("target_linear_2048_1to1_clamp", 4, 2048, s2048, 9729, 33071, [(0, 0), (1, 0), (1, 1), (0, 1)]),
-                ("target_linear_2048_v0_repeat", 4, 2048, s2048, 9729, 10497, [(0.5, 0.0)] * 4),
-                ("target_nearest_63_k1", 4, 63, r63, 9728, 33071, [(0.5, f32(1.0 / 63))] * 4),
-                ("target_nearest_63_v0_repeat", 4, 63, r63, 9728, 10497, [(0.5, 0.0)] * 4),
-                ("target_nearest_63_v1_repeat", 4, 63, r63, 9728, 10497, [(0.5, 1.0)] * 4),
-                ("target_nearest_1024_k1023", 4, 1024, r1024, 9728, 33071, [(0.5, f32(1023.0 / 1024))] * 4),
-                ("target_nearest_1024_k1023_m1ulp", 4, 1024, r1024, 9728, 33071, [(0.5, step_f32(1023.0 / 1024, -1))] * 4),
-                ("target_nearest_1024_mid_m2ulp", 4, 1024, r1024, 9728, 33071, [(0.5, step_f32(0.5, -2))] * 4),
+                ("clamp_nr_63_k1", 4, 63, r63, 9728, 33071, [(0.5, f32(1.0 / 63))] * 4),
+                ("clamp_nr_64_k1", 4, 64, r64, 9728, 33071, [(0.5, f32(1.0 / 64))] * 4),
+                ("clamp_nr_64_k1_m2ulp", 4, 64, r64, 9728, 33071, [(0.5, step_f32(1.0 / 64, -2))] * 4),
+                ("clamp_nr_1024_k1023", 4, 1024, r1024, 9728, 33071, [(0.5, f32(1023.0 / 1024))] * 4),
+                ("clamp_nr_1024_k1023_m1ulp", 4, 1024, r1024, 9728, 33071, [(0.5, step_f32(1023.0 / 1024, -1))] * 4),
+                ("clamp_nr_1024_mid_m1ulp", 4, 1024, r1024, 9728, 33071, [(0.5, step_f32(0.5, -1))] * 4),
+                ("clamp_nr_1024_mid_p1ulp", 4, 1024, r1024, 9728, 33071, [(0.5, step_f32(0.5, 1))] * 4),
+                ("lin_2048_1to1_clamp", 4, 2048, s2048, 9729, 33071, [(0, 0), (1, 0), (1, 1), (0, 1)]),
+                ("lin_2048_1to1_repeat", 4, 2048, s2048, 9729, 10497, [(0, 0), (1, 0), (1, 1), (0, 1)]),
+                ("lin_2048_v0_repeat", 4, 2048, s2048, 9729, 10497, [(0.5, 0.0)] * 4),
+                ("lin_2048_v1_repeat", 4, 2048, s2048, 9729, 10497, [(0.5, 1.0)] * 4),
+                ("lin_4096_1to1_clamp", 4, 4096, s4096, 9729, 33071, [(0, 0), (1, 0), (1, 1), (0, 1)]),
+                ("lin_4096_1to1_repeat", 4, 4096, s4096, 9729, 10497, [(0, 0), (1, 0), (1, 1), (0, 1)]),
+                ("lin_4096_vm2_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, -2.0)] * 4),
+                ("lin_4096_vm1_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, -1.0)] * 4),
+                ("lin_4096_v0_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 0.0)] * 4),
+                ("lin_4096_v1_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 1.0)] * 4),
+                ("lin_4096_v2_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 2.0)] * 4),
+                ("lin_4096_v3_repeat", 4, 4096, s4096, 9729, 10497, [(0.5, 3.0)] * 4),
         ):
             with self.subTest(case=label):
                 run_uv(w, h, img, filt, wrap, uvs, True, label)
 
-        # Section 5: standalone non-flipped nearest tie-breaking at exact texel
-        # boundaries k/dim and +/-1 ULP (not texel centers) matches GL identically.
+        # R04/Section 5: all 27 standalone non-flipped nearest tie-breaking cases
+        # at exact texel boundaries k/dim and +/-1 ULP (not texel centers).
         c2816 = distinct_cols(2816, 4)
-        for k in (1, 512, 1023):
+        for k in (1, 16, 32, 512, 1023):
             v = f32(k / 1024.0)
             for tag, coord in (("exact", v), ("m1ulp", step_f32(v, -1)), ("p1ulp", step_f32(v, 1))):
                 with self.subTest(case=f"standalone_v_{k}_{tag}"):
                     run_uv(4, 1024, r1024, 9728, 33071, [(0.5, coord)] * 4, False, f"v_{k}_{tag}")
-        for k in (1, 1408, 2815):
+        for k in (1, 17, 1408, 2815):
             u = f32(k / 2816.0)
             for tag, coord in (("exact", u), ("m1ulp", step_f32(u, -1)), ("p1ulp", step_f32(u, 1))):
                 with self.subTest(case=f"standalone_u_{k}_{tag}"):
