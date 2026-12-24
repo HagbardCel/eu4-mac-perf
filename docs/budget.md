@@ -12,11 +12,11 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 
 **Harness limits.** The operator approved a permanent harness ceiling of
 **63,000 LOC** for complete authentic OpenGL capture, shared replay, and the
-PR #376 R1–R4 correctness fixes and regression controls (`c245449a` →
-`2481bd4b`: initial +1,750 to 61,530 LOC, +1,000 to 62,530 LOC for empirically
+PR #376 R1–R6 correctness fixes and regression controls (`c245449a` →
+`af34bcb6`: initial +1,750 to 61,530 LOC, +1,000 to 62,530 LOC for empirically
 discovered authentic EU4 formats, surface geometry witness, and `FBO 0`
 default-drawable replay, and +470 to 63,000 LOC for PR #376 review fixes
-R1–R4 and their 13 regression controls; +3,220 from 59,780 and +8,610 from B0).
+R1–R6 and their regression controls; +3,220 from 59,780 and +8,610 from B0).
 The allowance history below records earlier increases. Only measured harness
 savings free capacity for other work.
 Preserve historical records. Report any breach and resolve it before further
@@ -25,6 +25,42 @@ growth. Promotion and merge require compliance with the approved ceiling.
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### PR #376 final review pass R5–R6 (`af34bcb6`, 2026-12-24)
+
+Zero-net-LOC corrective pass (`2481bd4b` → `af34bcb6`, **+195 / −195 = 0 net
+harness LOC**, keeping `H_t = 62,999 / 63,000 LOC` with **0** temporary overlap
+and **0** ceiling increase). Resolves R5 and R6 while consolidating
+`Eu4Observation` / `Eu4ObservationSchedule` directly into `renderer/workload.h`
+(eliminating dynamic schedule copying/allocation in `renderer/adapter.h`),
+sharing target seed readback (`seed_target_if_needed`) across clear and blit in
+`tools/capture/gl_observation.c`, and simplifying clear/draw undefined-aspect
+error paths in `renderer/workload.mm`:
+
+- **R5:** Routes `glCopyTexImage2D()` through `CAP_UNSUPPORTED`
+  (`copy_tex_image_unrepresented`) while forwarding the original GL call,
+  rejects `GL_GENERATE_MIPMAP` on `glCopyTexSubImage2D` destinations
+  (`copy_destination_generate_mipmap_unsupported`), and rejects unrepresented
+  native submission kinds in `tools/capture.py`.
+- **R6:** Enforces internal consistency of depth/stencil/color attachment
+  witnesses in `tools/capture.py` (requiring valid type, positive precision,
+  format, and renderbuffer identity for present offscreen attachments and
+  consistent zero-valued properties for absent attachments while preserving
+  admission of the historical no-depth baseline `dsh-capture-rp_erqh0`).
+
+| Role / Responsibility | Added from `2481bd4b` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Shared workload & observation schedule (`workload.{h,mm}`) | +63 | −86 | −23 |
+| Harness — Adapter, capture provenance & verifier (`adapter.h`, `tools/capture/*`, `tools/capture.py`) | +80 | −83 | −3 |
+| Harness — R5–R6 regression controls (`direct_workload.mm`, `test_capture.py`) | +52 | −26 | +26 |
+| **Final pass ΔH (`2481bd4b` → `af34bcb6`)** | **+195** | **−195** | **0** |
+| **Combined PR #376 ΔH (`795ac2fe` → `af34bcb6`)** | **+4,060** | **−821** | **+3,239** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **62,999 LOC** (`H_t`; **0** net from `2481bd4b`, **+3,239** across
+PR #376, **1 below** the approved **63,000 LOC** ceiling; cumulative
+**+8,609** from B0 `54,390`, temporary overlap **0**), migration **13,001 LOC**
+(`M_t`, informational), total **76,000 LOC** (`C_t`).
 
 ### PR #376 review corrections R1–R4 (`2481bd4b`, 2026-12-23)
 

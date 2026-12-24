@@ -49,7 +49,7 @@
   `dsh-trace-odf_n7e6` observations authenticated present and draw dispatch on
   the same G artifact. Full-frame O/O differed.
   [Presentation dossier](knowledge/gfx/init/_GfxPresent.md#reproducible-main-menu-button-regions-under-cumulative-g-2026-12-23)
-- **Complete authentic OpenGL main-menu capture & replay (PR #376 candidate `2481bd4b`):**
+- **Complete authentic OpenGL main-menu capture & replay (PR #376 candidate `af34bcb6`):**
   Shared OpenGL/Metal workload infrastructure captures, verifies and replays
   complete 2-frame authentic EU4 main-menu workloads (7 targets incl. 4× MSAA
   `RGBA8+D32+S8` drawable, `RGB8+D32`, `R32F+D32`, 67 textures incl.
@@ -57,14 +57,16 @@
   `glCopyTexSubImage2D` MSAA resolve, 655 ops across 2 consecutive frames) at
   **0 / 1,930,176 differing RGBA8 pixels per frame** on both `x86_64` and
   `arm64` via `eu4-gl-host` (`FBO 0` default drawable), deterministic across
-  repeat replays: authentic O (`dsh-capture-sakoqgqn/acquisition`) and
-  cumulative G `site="all"` (`dsh-gl-c87doqm2/gl-live`, all 25 slots), plus
-  baseline Gate A (`dsh-capture-rp_erqh0/acquisition`, 0 / 482,112). Includes
-  R1–R4 fixes (cross-submission attachment identity & renderbuffer lifecycle,
-  provenance-driven texture reuse, Metal full-transfer init ordering, shared
-  observation definedness admission) and Gate G causal omission controls.
-  Development evidence, not independent qualification.
-  [Replay acceptance section](knowledge/gfx/init/_GfxPresent.md#complete-authentic-2-frame-opengl-capture-and-replay-2481bd4b-2026-12-23)
+  repeat replays: authentic O (`dsh-capture-wmqm7sic/acquisition`) and
+  cumulative G `site="all"` (`dsh-gl-b_oyit9c/gl-live`, all 25 slots), plus
+  baseline Gate A (`dsh-capture-rp_erqh0/acquisition`, 0 / 482,112) and prior
+  retained `2481bd4b` O/G captures (`dsh-capture-sakoqgqn`, `dsh-gl-c87doqm2`).
+  Includes R1–R6 fixes (attachment continuity & witness consistency,
+  provenance-driven texture reuse, `glCopyTexImage2D`/`GL_GENERATE_MIPMAP`
+  copy refusal, Metal full-transfer init ordering, shared observation
+  definedness admission) and Gate G causal omission controls. Development
+  evidence, not independent qualification.
+  [Replay acceptance section](knowledge/gfx/init/_GfxPresent.md#complete-authentic-2-frame-opengl-capture-and-replay-af34bcb6-2026-12-24)
 - **Open priorities (T1 callsite-gated `eu4_trace` `caller_rva`):**
   1. Extend cumulative O/G validation beyond the initial ~1.08% label bands to
      broader reproducible menu regions (starting offline on the three retained
