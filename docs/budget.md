@@ -11,11 +11,13 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
 **Harness limits.** The operator approved a permanent harness ceiling of
-**62,530 LOC** for complete authentic OpenGL capture and shared replay
-(PR #376, `c245449a`: initial +1,750 to 61,530 LOC plus +1,000 adjustment for
-empirically discovered authentic EU4 formats, surface geometry witness, and
-`FBO 0` default-drawable replay; +2,750 from 59,780 and +8,140 from B0). The
-allowance history below records earlier increases. Only measured harness
+**63,000 LOC** for complete authentic OpenGL capture, shared replay, and the
+PR #376 R1–R4 correctness fixes and regression controls (`c245449a` →
+`2481bd4b`: initial +1,750 to 61,530 LOC, +1,000 to 62,530 LOC for empirically
+discovered authentic EU4 formats, surface geometry witness, and `FBO 0`
+default-drawable replay, and +470 to 63,000 LOC for PR #376 review fixes
+R1–R4 and their 13 regression controls; +3,220 from 59,780 and +8,610 from B0).
+The allowance history below records earlier increases. Only measured harness
 savings free capacity for other work.
 Preserve historical records. Report any breach and resolve it before further
 growth. Promotion and merge require compliance with the approved ceiling.
@@ -23,6 +25,48 @@ growth. Promotion and merge require compliance with the approved ceiling.
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### PR #376 review corrections R1–R4 (`2481bd4b`, 2026-12-23)
+
+Operator-approved review-closure pass on PR #376 (`2e53fdcc` → `2481bd4b`,
+permanent harness ceiling raised **62,530 → 63,000 LOC**, temporary overlap
+**0**; protected `renderer/adapter.h` boundary edit approved). Fixes four
+correctness issues while consolidating shared transitions (`draw_semantics.h`),
+Metal transfer initialization/copy (`encode_target_color_copy`), and shared
+observation definedness admission (`eu4_workload_check_observations` via
+`eu4_observation_schedule_check`):
+
+- **R1:** Cross-submission color/depth/stencil native attachment identity
+  validation across draws, clears, transfer sources/destinations, and
+  presentations; renderbuffer storage/delete lifecycle interposition; Python
+  verifier parity for attachment identity, shared renderbuffers, `drawable`,
+  and `color_bits`.
+- **R2:** Provenance-driven texture reuse refusing opaque mutations (nonzero
+  mip levels, cube-map faces, PBO/null uploads, compressed subimages, mipmap
+  generation, `glCopyTexImage2D`) and refusing CPU updates on GPU-transfer
+  textures so GPU-produced pixels cannot be uploaded as `texture_update`.
+- **R3:** Unconditional `ensure_target_initialized()` on source and destination
+  before blits via shared `encode_target_color_copy()` in both ordered
+  `execute_transfer()` and `metal_incremental_resolve_texture()`.
+- **R4:** Shared ordered observation definedness check integrated into
+  `eu4_workload_check_observations()` / `eu4_observation_schedule_check()` for
+  both OpenGL and Metal.
+
+| Role / Responsibility | Added from `2e53fdcc` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — Shared transition & workload semantics (`draw_semantics.h`, `workload.{h,mm}`) | +161 | −87 | +74 |
+| Harness — Metal transfer init consolidation (`renderer/metal/backend.mm`) | +36 | −35 | +1 |
+| Harness — Adapter, capture provenance & verifier (`adapter.h`, `tools/capture/*`, `tools/capture.py`) | +383 | −102 | +281 |
+| Harness — R1–R4 regression controls (`direct_workload.mm`, `test_capture.py`, `test_rendering.py`) | +312 | −17 | +295 |
+| **Review pass ΔH (`2e53fdcc` → `2481bd4b`)** | **+892** | **−241** | **+651** |
+| **Combined PR #376 ΔH (`795ac2fe` → `2481bd4b`)** | **+3,962** | **−723** | **+3,239** |
+| **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
+
+Harness **62,999 LOC** (`H_t`; **+651** from `2e53fdcc`, **+3,239** across
+PR #376, **1 below** the approved **63,000 LOC** ceiling; cumulative
+**+8,609** from B0 `54,390`, temporary overlap **0**), migration **13,001 LOC**
+(`M_t`, informational), total **76,000 LOC** (`C_t`). Documentation updates
+(`docs/budget.md`, `docs/status.md`, `_GfxPresent.md`) are outside the census.
 
 ### Complete authentic OpenGL capture and shared replay (PR #376, `c245449a`, 2026-12-23)
 
