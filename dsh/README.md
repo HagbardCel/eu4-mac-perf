@@ -377,7 +377,9 @@ hosts normally run on arm64.
 | `eu4_live_compare` | `{"reference":"evidence:dsh-trace-jzgioqvu","candidate":"evidence:dsh-trace-fl2bn5r7","out":".build/experiments/live-diff"}` |
 | `eu4_trace` original | `{"function":"_GfxSetPrimitiveType","rva":"0x15ea76f","mode":"gl","registers":["rdi","rsi","rax"],"memory":["handle=rdi:0:8","state=rdi:8:12:indirect"],"invocation":1,"count":1}` (the tested primitive-setter observation; it is a boundary trace, not a complete function-comparison experiment) |
 | `eu4_trace` reconstructed | exact O/G pair used for the vertex-binding comparison: `{"function":"_GfxSetVertexBuffers","rva":"0x15ebf41","mode":"gl","registers":["rdi","rsi","rdx","rcx","r8","r9","rax","rbp","rsp","rip"],"memory":["handle=rdi:0:8","master=rdi:100:269:indirect","buffer_element=rdx:0:8","buffer_header=rdx:0:12:indirect"],"invocation":1,"count":1}` for O (`evidence:dsh-trace-jzgioqvu`); change `mode` to `"gl-live"` and add `"replacement":"eu4_gl_live_set_vertex_buffers","site":"vertex_buffers"` for G (`evidence:dsh-trace-fl2bn5r7`) |
-| Direct original GL capture | `{"mode":"gl","selection":{"frames":1,"skip_presentations":300}}` (uses the operator-bound executable and fixed `libeu4-gl-capture.dylib` directly without `tools.capture prepare`; supports bounded `SELECTORS` including `frames`, `skip_presentations`, `startup`, `caller_rva`, `submissions`, `duration_ms`). Offline scripts may still use `python3.14 -m tools.capture prepare --out .build/experiments/capture ...` + `{"request":".build/experiments/capture"}` with the exact operator-bound observer path. |
+| Selected live presentations | `{"mode":"gl","selection":{"present_indices":[1,302,613]}}`. Use the same selection with `gl-live` or `metal-live`. |
+| Replayable live workload | `{"mode":"metal-live","selection":{"present_indices":[1,2],"intent":"workload"}}`. Use the same bounded startup request with either GL mode. |
+| Bounded replay and transfer observation | `{"backend":"metal","input":".build/experiments/workload","out":".build/experiments/replay","observations":["5:destination"],"stop_after":5}`. |
 | Qualify settled checkpoint | `{}` or `{"case":"synthetic-gl"}` |
 
 ### Continue authentic exclusive-Metal execution
@@ -390,21 +392,13 @@ association (no separate `tools.capture prepare` step required):
 {"mode": "metal-live", "prepared_association": "evidence:e3b-consolidated-association"}
 ```
 
-The standalone `tools.capture prepare --metal --out <dir>` and
-`{"request":"<dir>"}` flow also remains available. To retain a selected
-engine presentation, use `{"mode":"metal-live","selection":{"present_index":613}}`
-with the association if required. The report lists the image, extent, layout,
-caller and presentation index. Metal also retains the first presentation.
-
-For the same engine presentation in O or G, use
-`{"mode":"gl","selection":{"frames":1,"present_index":613}}` or
-`{"mode":"gl-live","site":"all","selection":{"frames":1,"present_index":613}}`.
-The GL observer counts `_GfxPresent` calls that reach the Cocoa flush. Metal
-counts completed `_GfxPresent` submissions. The comparator pairs matching
-engine callers and invocation indices, so earlier splash swaps do not shift
-the comparison. This identifies the observed execution boundary. For
-time-dependent scenes, establish the applicable scene and inputs in the
-dossier before drawing conclusions.
+The prepared request flow remains available. Use
+`{"mode":"metal-live","selection":{"present_indices":[1,613]}}`
+to retain both selected presentations, adding the association where applicable.
+Use the same selection with `gl` or `gl-live`. The report lists each retained
+image, extent, layout, caller and engine presentation index. An ordinal and
+caller identify the observed execution boundary. Establish the scene and
+inputs independently before claiming a rendering result.
 
 The pinned executable and fixed observer/display libraries come from the
 current `live.capture.files` binding; `mode: "metal-live"` resolves the authorized
@@ -712,31 +706,25 @@ are evaluated against pixels that agree exactly across the mask-building O
 runs. The default `minimum_stable_percent` is 10 for the coverage diagnostic.
 The top-level `exact` applies to the reference–candidate full-image pair.
 `stability.candidate.exact` measures equality inside the mask.
-`ensemble_exact` applies to full images across the set. The result reports
+`ensemble_exact` applies to full images across the original reference set and held-out control. The result reports
 whether capture evidence is verified and the execution boundary matches.
 Scene and input correspondence remain a separate evidence requirement.
 
 ### Post-transfer destination contents
 
-Select `transfer: 1` for `glCopyTexSubImage2D`, `2` for a color framebuffer
-blit including an MSAA resolve, or `3` for `glCopyTexImage2D`. The
-`submissions` selector picks the ordinal of that operation among matches
-(default 1). Specify the shared original engine return `caller_rva` so
-the reviewed comparator can pair O and G. For example, at the Window 11
-resolve caller:
+Select the logical destination of a resolve effect on O, G or M. For the
+Window 11 caller:
 
 ```json
-{"mode":"gl","selection":{"transfer":1,"caller_rva":"0xed7926","submissions":1}}
+{"mode":"gl","selection":{"function":"_GfxResolve","caller_rva":"0xed7926","occurrence":1,"resource":"destination","phase":"after"}}
 ```
 
-Acquire G with `mode: "gl-live"` and the applicable `site`. Compare the
-two retained `destination-post.bgra` files. The witness records the copy
-or blit parameters and the process-local destination attachment or texture
-level. The observer reads the destination synchronously after forwarding
-the selected operation. Admission covers single-sample RGB8, RGBA8 and
-sRGB8-alpha8 color destinations, including the result of resolving a
-multisampled source. This test answers a GPU resource question for that
-operation and destination.
+Change mode to `gl-live` with the applicable site, or to `metal-live`.
+Compare the retained `destination-post.bgra` files through `eu4_compare`.
+The witness records the native operation and destination identity. The
+readback is ordered after the selected effect and before subsequent
+writes. Native GL `transfer` and `submissions` selectors remain available
+for API-level diagnosis.
 
 ### Scientific progress
 

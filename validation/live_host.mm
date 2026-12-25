@@ -750,7 +750,7 @@ void control_native_presentation_refusals() {
     check(scratch_template(out_dir, sizeof out_dir, "eu4-live-present-") &&
               mkdtemp(out_dir) != nullptr,
           c, "cannot create presentation readback directory");
-    const Eu4LiveMetalConfig cfg = {out_dir, 3};
+    const Eu4LiveMetalConfig cfg = {out_dir, {1, 3, 4}, 3};
     Eu4LiveMetalAdapter *adapter = nullptr;
     check(eu4_live_metal_adopt(layer, &cfg, &adapter, reason, sizeof reason) == EU4_OK &&
               adapter != nullptr,
@@ -805,9 +805,9 @@ void control_native_presentation_refusals() {
         }
     }
     char first_sha[65] = "";
-    std::memcpy(first_sha, rep.presented_image_sha256, sizeof first_sha);
-    check(rep.presented_reached &&
-              std::strcmp(rep.presented_image, "checkpoint-present.bgra") == 0 &&
+    std::memcpy(first_sha, rep.frames[0].sha256, sizeof first_sha);
+    check(rep.frame_count == 1 &&
+              std::strcmp(rep.frames[0].file, "checkpoint-present.bgra") == 0 &&
               green && present_data != nil &&
               eu4_sha256_bytes(present_data.bytes, present_data.length, reason) &&
               std::strcmp(first_sha, reason) == 0,
@@ -822,11 +822,9 @@ void control_native_presentation_refusals() {
           c, "second presentation overwrote the retained first-present image");
     Eu4LiveMetalReport present_report = {};
     eu4_live_metal_get_report(adapter, &present_report);
-    check(present_report.present_count == 2 && present_report.presented_reached &&
-              !present_report.later_present_reached &&
-              present_report.later_present_index == 3 &&
-              present_report.first_frame.width == 8 && present_report.first_frame.height == 4 &&
-              present_report.first_frame.caller_rva == 0x1234,
+    check(present_report.present_count == 2 && present_report.frame_count == 1 &&
+              present_report.frames[0].width == 8 && present_report.frames[0].height == 4 &&
+              present_report.frames[0].caller_rva == 0x1234,
           c, "later presentation readback occurred before its bounded index");
     clear_op.value.clear.color[0] = 0.0f;
     clear_op.value.clear.color[1] = 0.0f;
@@ -835,7 +833,7 @@ void control_native_presentation_refusals() {
               eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_OK,
           c, "third native presentation failed");
     const std::filesystem::path later_path =
-        std::filesystem::path(out_dir) / "checkpoint-present-later.bgra";
+        std::filesystem::path(out_dir) / "frame-3-present.bgra";
     NSData *later_data = [NSData dataWithContentsOfFile:@(later_path.c_str())];
     bool blue = later_data.length == 8u * 4u * 4u;
     if (blue) {
@@ -848,22 +846,22 @@ void control_native_presentation_refusals() {
     eu4_live_metal_get_report(adapter, &present_report);
     check(present_report.present_count == 3,
           c, "later presentation count mismatch");
-    check(present_report.later_present_reached &&
-              present_report.later_present_index == 3 &&
-              present_report.later_frame.width == 8 && present_report.later_frame.height == 4 &&
-              present_report.later_frame.caller_rva == 0x1234 &&
-              std::strcmp(present_report.later_present_image,
-                          "checkpoint-present-later.bgra") == 0,
+    check(present_report.frame_count == 2 &&
+              present_report.frames[1].index == 3 &&
+              present_report.frames[1].width == 8 && present_report.frames[1].height == 4 &&
+              present_report.frames[1].caller_rva == 0x1234 &&
+              std::strcmp(present_report.frames[1].file,
+                          "frame-3-present.bgra") == 0,
           c, "bounded later presentation identity mismatch");
     check(blue && later_data != nil,
           c, "bounded later presentation image missing or wrong colour");
     check(later_data != nil &&
               eu4_sha256_bytes(later_data.bytes, later_data.length, reason) &&
-              std::strcmp(present_report.later_present_image_sha256, reason) == 0,
+              std::strcmp(present_report.frames[1].sha256, reason) == 0,
           c, "bounded later presentation digest mismatch");
-    check(std::strcmp(present_report.presented_image,
+    check(std::strcmp(present_report.frames[0].file,
                       "checkpoint-present.bgra") == 0 &&
-              std::strcmp(present_report.presented_image_sha256, first_sha) == 0,
+              std::strcmp(present_report.frames[0].sha256, first_sha) == 0,
           c, "later presentation changed the retained first-present record");
     clear_op.value.clear.color[0] = 1.0f;
     clear_op.value.clear.color[1] = 1.0f;
@@ -875,14 +873,41 @@ void control_native_presentation_refusals() {
     NSData *first_after = [NSData dataWithContentsOfFile:@(present_path.c_str())];
     eu4_live_metal_get_report(adapter, &present_report);
     check(present_report.present_count == 4 &&
-              present_report.later_present_reached &&
+              present_report.frame_count == 3 && present_report.frames[2].index == 4 &&
               later_data != nil && later_after != nil && first_after != nil &&
               [later_after isEqualToData:later_data] &&
               [first_after isEqualToData:present_data],
           c, "a later presentation overwrote a retained presented image");
-    std::filesystem::remove_all(out_dir);
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr, c, "the presentation refusal adapter did not shut down");
+    const char *retained_workload = std::getenv("EU4_TEST_LIVE_WORKLOAD_DIR");
+    const auto workload_dir = retained_workload ? std::filesystem::path(retained_workload) :
+                                                std::filesystem::path(out_dir) / "workload";
+    std::filesystem::create_directory(workload_dir);
+    Eu4LiveMetalConfig workload_config = {workload_dir.c_str(), {1, 2}, 2};
+    workload_config.workload_operations = 4;
+    check(eu4_live_metal_adopt(layer, &workload_config, &adapter, reason, sizeof reason) == EU4_OK,
+          c, reason);
+    if (adapter) {
+        eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
+        check(eu4_live_metal_default_target(adapter, &clear_op.value.clear.target, reason, sizeof reason)
+                  == EU4_OK, c, reason);
+        for (int i = 0; i < 2; ++i) {
+            clear_op.value.clear.color[0] = (float)i;
+            check(eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason) == EU4_OK &&
+                      eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_OK,
+                  c, reason);
+        }
+        Eu4Workload acquired = {};
+        eu4_live_metal_get_report(adapter, &present_report);
+        check(present_report.workload_operations == 4 && present_report.workload_sha256[0] &&
+                  eu4_workload_load(workload_dir.c_str(), &acquired, reason, sizeof reason) == EU4_OK &&
+                  acquired.operation_count == 4 && acquired.operations[3].kind == EU4_OP_FRAME,
+              c, present_report.workload_problem[0] ? present_report.workload_problem : reason);
+        eu4_workload_release(&acquired);
+        eu4_live_metal_shutdown(&adapter);
+    }
+    std::filesystem::remove_all(out_dir);
     if (g_failures == base) pass(c);
 }
 
@@ -2022,6 +2047,8 @@ void control_first_engine_clear_checkpoint() {
     }
     Eu4LiveMetalConfig config = {};
     config.checkpoint_out_dir = out_dir;
+    config.resolve_caller = 0x1234;
+    config.resolve_occurrence = 1;
     CAMetalLayer *layer = make_layer();
     Eu4LiveMetalAdapter *adapter = nullptr;
     char reason[256] = "";
@@ -2231,6 +2258,22 @@ void control_first_engine_clear_checkpoint() {
                   std::abs(static_cast<int>(resolved_pixel[1]) - 128) <= 1 &&
                   std::abs(static_cast<int>(resolved_pixel[2]) - 64) <= 1,
               c, "positive _GfxResolve did not copy the bound offscreen target colour");
+        check(eu4_live_metal_resolve_texture(
+                  adapter, offscreen_target, resolve_dest_header, 4, 2, reason,
+                  sizeof reason, 0x1234) == EU4_OK, c, reason);
+        Eu4LiveMetalReport destination_report = {};
+        eu4_live_metal_get_report(adapter, &destination_report);
+        const auto &destination = destination_report.destination;
+        const auto path = std::filesystem::path(out_dir) / "destination-post.bgra";
+        NSData *retained = [NSData dataWithContentsOfFile:@(path.c_str())];
+        check(destination.occurrence == 1 && destination.caller == 0x1234 &&
+                  destination.width == 4 && destination.height == 2 &&
+                  retained.length == 32 && !std::memcmp(retained.bytes, resolved_pixel, 4),
+              c, "the selected resolve did not retain the actual destination");
+        [resolve_dest_mtl replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
+                            withBytes:white bytesPerRow:4];
+        check([retained isEqualToData:[NSData dataWithContentsOfFile:@(path.c_str())]],
+              c, "a later texture mutation contaminated the retained destination");
         uint8_t plain_header[0x44] = {};
         uint8_t plain_rgba[4 * 2 * 4] = {};
         Eu4TextureLevel plain_level = {};
@@ -2278,7 +2321,7 @@ void control_first_engine_clear_checkpoint() {
     });
     check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
               [report[@"checkpoint_reached"] boolValue] &&
-              [report[@"ops_executed"] longLongValue] == 4 &&
+              [report[@"ops_executed"] longLongValue] == 5 &&
               [report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
               [report[@"boundary"] isEqual:@"_GfxDrawIndexedInstanced"],
           c, "the clear did not continue to the next guarded boundary with ordered ops");

@@ -101,6 +101,8 @@ static GLenum target_buffer(const Eu4GlTarget *entry) {
     return entry->default_drawable ? GL_BACK : GL_COLOR_ATTACHMENT0;
 }
 
+#include "gl/readback.h"
+
 struct Eu4GlResources {
     const Eu4Workload *workload; /* prepared resources belong to this workload */
     size_t target_count;
@@ -504,15 +506,6 @@ static void tight_unpack(void) {
     glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
     glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
     glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
-}
-
-static void tight_pack(void) {
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-    glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
 }
 
 /* Upload one declared level into the currently bound texture. */
@@ -1971,6 +1964,7 @@ Eu4Status gl_read_target(Eu4GlResources *resources, uint32_t target,
     }
     const Eu4Target *definition = &resources->workload->targets[target];
     const Eu4GlTarget *entry = &resources->targets[target];
+    GLenum readback;
     if (definition->samples > 1 && !entry->default_drawable) {
         GLint prev_read = 0, prev_draw = 0;
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
@@ -1986,22 +1980,31 @@ Eu4Status gl_read_target(Eu4GlResources *resources, uint32_t target,
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, entry->resolve_framebuffer);
         glReadBuffer(GL_COLOR_ATTACHMENT0);
-        tight_pack();
-        glReadPixels(0, 0, (GLsizei)definition->width, (GLsizei)definition->height,
-                     GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+        readback = read_bound_color((GLsizei)definition->width, (GLsizei)definition->height, pixels);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw);
     } else {
         glBindFramebuffer(GL_FRAMEBUFFER, entry->framebuffer);
         glReadBuffer(target_buffer(entry));
-        tight_pack();
-        glReadPixels(0, 0, (GLsizei)definition->width, (GLsizei)definition->height,
-                     GL_BGRA, GL_UNSIGNED_BYTE, pixels);
+        readback = read_bound_color((GLsizei)definition->width, (GLsizei)definition->height, pixels);
     }
-    if (glGetError() != GL_NO_ERROR) {
+    if (readback != GL_NO_ERROR) {
         return fail(reason, reason_size, "colour readback produced a GL error");
     }
     return EU4_OK;
+}
+
+Eu4Status gl_read_texture(Eu4GlResources *resources, uint32_t index, int32_t level,
+                         uint8_t *pixels, char *reason, size_t reason_size) {
+    if (index >= resources->texture_capacity || !resources->texture_alive[index] ||
+        !resources->textures[index])
+        return unsupported(reason, reason_size, "the texture level is not available");
+    GLint previous;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+    glBindTexture(GL_TEXTURE_2D, resources->textures[index]);
+    GLenum readback = read_bound_texture(GL_TEXTURE_2D, level, pixels);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)previous);
+    return readback == GL_NO_ERROR ? EU4_OK : fail(reason, reason_size, "texture readback failed");
 }
 
 void gl_release(Eu4GlResources *resources) {

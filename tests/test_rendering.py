@@ -2489,13 +2489,56 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                 texture_bindings=[{"unit": 0, "texture": "copy-dst", "sampler": support.nearest_sampler()}]),
         ]
         doc2["output"] = "out"
+        doc2["targets"][1]["initialization"] = "undefined"
+        doc2["targets"][1].pop("clear_color")
+        doc2["operations"].insert(2, {
+            "kind": "clear", "target": "out", "mask": 0x4000,
+            "color": [0.0, 0.0, 0.0, 1.0], "depth": 1.0, "stencil": 0,
+            "state": support.render_state(),
+        })
+        mutation = bytes((0, 255, 0, 255)) * 16
+        support.add_resource(d2, doc2, "tex-green", mutation)
+        mip = bytes((34, 34, 34, 255)) * 4
+        support.add_resource(d2, doc2, "tex-mip", mip)
+        doc2["textures"][0]["max_level"] = 1
+        doc2["textures"][0]["levels"].append(
+            {"level": 1, "width": 2, "height": 2, "internal_format": 0x8058,
+             "compressed": False, "layout": "RGBA8", "row_stride": 8, "data": "tex-mip"})
+        doc2["operations"].append(
+            {"kind": "texture_update", "texture": "copy-dst", "level": 0, "data": "tex-green"})
         p2 = support.translated(self, d2, doc2)
-        g2, _, mg2 = support.replay_run(self, "gl", d2, observations=[(2, 1)])
-        m2, _, mm2 = support.replay_run(self, "metal", d2, program=p2, observations=[(2, 1)])
-        self.assertEqual(
-            compare_observations(mg2, mm2, reference_dir=g2, candidate_dir=m2,
-                                 first_operation=0, operation_count=3)["status"],
-            "exact")
+        runs, prefixes = {}, {}
+        for backend in ("gl", "metal"):
+            with self.subTest(backend=backend):
+                program = p2 if backend == "metal" else None
+                schedule = [(1, "destination"), (3, 1), (4, "texture", 0, 0), (4, "texture", 0, 1)]
+                out, _, manifest = support.replay_run(
+                    self, backend, d2, program, observations=schedule)
+                runs[backend] = (out, manifest)
+                rows = manifest["observations"]
+                self.assertEqual([(r["operation"], r.get("texture"), r.get("level")) for r in rows],
+                                 [(1, 0, 0), (3, None, None), (4, 0, 0), (4, 0, 1)])
+                copied = (out / rows[0]["file"]).read_bytes()
+                self.assertEqual(len(copied), 64)
+                self.assertNotEqual(copied, mutation)
+                self.assertEqual((out / rows[2]["file"]).read_bytes(), mutation)
+                self.assertEqual((out / rows[3]["file"]).read_bytes(), mip)
+                prefix, _, partial = support.replay_run(
+                    self, backend, d2, program, observations=schedule[:1], stop_after=1)
+                prefixes[backend] = (prefix, partial)
+                self.assertEqual(partial["stop_after"], 1)
+                self.assertFalse((prefix / "result.bgra").exists())
+                self.assertEqual((prefix / partial["observations"][0]["file"]).read_bytes(), copied)
+                refusal = replay(backend, d2, support.scratch(self), program=program,
+                                 observations=[(3, "texture", 0, 0), (3, "texture", 0, 1)], stop_after=1)
+                self.assertEqual(refusal["execution"], "invalid_input")
+        for results, count in ((runs, 5), (prefixes, 2)):
+            gl_out, gl_manifest = results["gl"]
+            metal_out, metal_manifest = results["metal"]
+            result = compare_observations(gl_manifest, metal_manifest,
+                                          reference_dir=gl_out, candidate_dir=metal_out,
+                                          first_operation=0, operation_count=count)
+            self.assertEqual(result["status"], "exact", result)
 
         # C3 negative: partial standalone texture transfer refuses cleanly with EU4_UNSUPPORTED.
         d3, doc3 = support.ordered_fixture(support.scratch(self))

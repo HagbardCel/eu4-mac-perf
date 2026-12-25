@@ -46,6 +46,29 @@ static inline bool eu4_io_decode(id value, uint32_t *out) {
     return eu4_io_integral(value, out);
 }
 
+// Common native presentation selection, bounded before either adapter observes.
+static inline bool eu4_io_present_indices(id value, uint32_t *indices, uint32_t *count) {
+    if (![value isKindOfClass:NSArray.class]) return false;
+    NSArray *rows = value;
+    if (!rows.count || rows.count > 16) return false;
+    uint32_t previous = 0;
+    for (NSUInteger i = 0; i < rows.count; ++i) {
+        if (!eu4_io_decode(rows[i], &indices[i]) || indices[i] <= previous || indices[i] > 100000)
+            return false;
+        previous = indices[i];
+    }
+    *count = (uint32_t)rows.count;
+    return true;
+}
+
+static inline bool eu4_io_resolve_selection(NSDictionary *selection, uint32_t *caller,
+                                            uint32_t *occurrence) {
+    return [selection[@"function"] isEqual:@"_GfxResolve"] &&
+           [selection[@"resource"] isEqual:@"destination"] && [selection[@"phase"] isEqual:@"after"] &&
+           eu4_io_decode(selection[@"caller_rva"], caller) && *caller &&
+           eu4_io_decode(selection[@"occurrence"], occurrence) && *occurrence && *occurrence <= 100000;
+}
+
 static inline bool eu4_io_decode(id value, int32_t *out) {
     return eu4_io_integral(value, out);
 }

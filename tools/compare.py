@@ -113,6 +113,12 @@ def compare_files(reference: Path, actual: Path, *, width: int, height: int,
                           actual_origin=actual_origin)
 
 
+def _observation_identity(key: tuple) -> dict:
+    operation, kind, index, level = key
+    return ({"operation": operation, "texture": index, "level": level} if kind else
+            {"operation": operation, "target": index})
+
+
 def _manifest_records(manifest: dict, *,
                       require_completed: bool) -> tuple[dict, list[str]]:
     """Validate one observation manifest's metadata without reading payloads.
@@ -132,14 +138,16 @@ def _manifest_records(manifest: dict, *,
     observations = manifest.get("observations")
     if not isinstance(observations, list):
         return {}, ["observation manifest has no observations array"]
-    records: dict[tuple[int, int], dict] = {}
-    previous: tuple[int, int] | None = None
+    records: dict[tuple, dict] = {}
+    previous = None
     for index, record in enumerate(observations):
         if not isinstance(record, dict):
             problems.append(f"observation {index} is not an object")
             continue
         operation = record.get("operation")
-        target = record.get("target")
+        is_texture = "texture" in record
+        target = record.get("texture" if is_texture else "target")
+        level = record.get("level", None if is_texture else 0)
         width = record.get("width")
         height = record.get("height")
         layout = record.get("layout")
@@ -147,7 +155,8 @@ def _manifest_records(manifest: dict, *,
         digest = record.get("sha256")
         relative = record.get("file")
         if (type(operation) is not int or type(target) is not int
-                or operation < 0 or target < 0):
+                or operation < 0 or target < 0 or type(level) is not int or level < 0
+                or (is_texture and "target" in record) or (not is_texture and "level" in record)):
             problems.append(f"observation {index} has no integer identity")
             continue
         if (type(width) is not int or type(height) is not int
@@ -166,7 +175,7 @@ def _manifest_records(manifest: dict, *,
         if not isinstance(relative, str) or not relative:
             problems.append(f"observation {operation}:{target} has no payload path")
             continue
-        key = (operation, target)
+        key = (operation, is_texture, target, level)
         if previous is not None and key <= previous:
             problems.append(
                 f"observation {operation}:{target} is duplicated or out of order")
@@ -183,7 +192,7 @@ def compare_observations(reference: dict, candidate: dict, *,
                          established: bool = False) -> dict:
     """Compare ordered observation manifests exactly and fail closed.
 
-    The identity is (operation, target). A match requires an admitted reference
+    The identity is the operation and resolved resource level. A match requires an admitted reference
     and candidate payload, a completed candidate execution, matching metadata
     and an exact image. Missing, invalid, duplicate, unexpected and incompatible
     evidence is reported separately from pixel divergence. The verified prefix
@@ -225,12 +234,15 @@ def compare_observations(reference: dict, candidate: dict, *,
             type(operation_count) is not int or operation_count <= first_operation):
         problems.append("the declared operation count is invalid")
         operation_count = None
+    if isinstance(reference, dict) and isinstance(candidate, dict) and \
+            reference.get("stop_after") != candidate.get("stop_after"):
+        problems.append("the observation manifests describe different replay bounds")
     def in_domain(key: tuple[int, int]) -> bool:
         return (key[0] >= first_operation and
                 (operation_count is None or key[0] < operation_count))
     for label, records in (("reference", expected), ("candidate", actual)):
         problems.extend(
-            f"{label} observation {key[0]}:{key[1]} is outside the "
+            f"{label} observation {_observation_identity(key)} is outside the "
             "declared reconstruction domain"
             for key in records if not in_domain(key))
     if not expected:
@@ -242,20 +254,19 @@ def compare_observations(reference: dict, candidate: dict, *,
     invalid: list[dict] = []
     incompatible: list[dict] = []
     comparisons: list[dict] = []
-    matched: list[tuple[int, int]] = []
+    matched: list[tuple] = []
     first_divergence: dict | None = None
     first_gap: dict | None = None
 
-    def note_gap(kind: str, operation: int, target: int, **fields) -> None:
+    def note_gap(kind: str, resource: dict, **fields) -> None:
         nonlocal first_gap
         if first_gap is None:
-            first_gap = {"kind": kind, "operation": operation,
-                         "target": target, **fields}
+            first_gap = {"kind": kind, **resource, **fields}
 
     for key in keys:
-        operation, target = key
+        resource = _observation_identity(key)
         if key in missing:
-            note_gap("missing", operation, target)
+            note_gap("missing", resource)
             continue
         observed = expected[key]
         candidate_record = actual[key]
@@ -263,9 +274,8 @@ def compare_observations(reference: dict, candidate: dict, *,
         mismatch = [field for field in fields
                     if observed.get(field) != candidate_record.get(field)]
         if mismatch:
-            incompatible.append({"operation": operation, "target": target,
-                                 "fields": mismatch})
-            note_gap("incompatible", operation, target, fields=mismatch)
+            incompatible.append({**resource, "fields": mismatch})
+            note_gap("incompatible", resource, fields=mismatch)
             continue
         try:
             expected_bytes = verified_file(
@@ -276,9 +286,8 @@ def compare_observations(reference: dict, candidate: dict, *,
                 observed["width"] * observed["height"] * 4,
                 candidate_record["sha256"])
         except EvidenceError as error:
-            invalid.append({"operation": operation, "target": target,
-                            "reason": str(error)})
-            note_gap("invalid", operation, target, reason=str(error))
+            invalid.append({**resource, "reason": str(error)})
+            note_gap("invalid", resource, reason=str(error))
             continue
         try:
             statistics = compare_pixels(
@@ -289,19 +298,17 @@ def compare_observations(reference: dict, candidate: dict, *,
                 actual_layout=candidate_record["layout"],
                 actual_origin=candidate_record["origin"])
         except ValueError as error:
-            incompatible.append({"operation": operation, "target": target,
-                                 "fields": [str(error)]})
-            note_gap("incompatible", operation, target, fields=[str(error)])
+            incompatible.append({**resource, "fields": [str(error)]})
+            note_gap("incompatible", resource, fields=[str(error)])
             continue
-        comparisons.append({"operation": operation, "target": target,
-                            "statistics": statistics,
+        comparisons.append({**resource, "statistics": statistics,
                             "reference_sha256": observed["sha256"],
                             "candidate_sha256": candidate_record["sha256"]})
         if statistics["exact"]:
             matched.append(key)
         elif first_divergence is None:
             first_divergence = {
-                "kind": "divergent", "operation": operation, "target": target,
+                "kind": "divergent", **resource,
                 "differing_pixels": statistics["mismatched_pixels"],
                 "max_channel_error": statistics["max_channel_error"],
                 "extent": statistics["extent"],
@@ -311,7 +318,7 @@ def compare_observations(reference: dict, candidate: dict, *,
     # A verified prefix requires coverage from the reconstruction boundary:
     # every operation in the range must have at least one expected observation
     # and every expected observation there must have matched exactly.
-    by_operation: dict[int, list[tuple[int, int]]] = {}
+    by_operation: dict[int, list[tuple]] = {}
     for key in keys:
         by_operation.setdefault(key[0], []).append(key)
     matched_set = set(matched)
@@ -324,7 +331,7 @@ def compare_observations(reference: dict, candidate: dict, *,
     last_operation = (operation_count - 1 if operation_count is not None
                       else (max(by_operation) if by_operation else first_operation))
     problems.extend(
-        f"observation {entry['operation']}:{entry['target']} is not admitted: "
+        f"observation at operation {entry['operation']} is not admitted: "
         f"{entry['reason']}" for entry in invalid)
     unobserved: list[dict] = []
     cursor = first_operation
@@ -352,7 +359,7 @@ def compare_observations(reference: dict, candidate: dict, *,
                            else "unestablished")},
         "observations": len(keys),
         "matched_observations": [
-            {"operation": key[0], "target": key[1]} for key in matched],
+            _observation_identity(key) for key in matched],
         "verified_prefix": ({
             "first_operation": first_operation,
             "last_operation": verified[-1],
@@ -360,10 +367,9 @@ def compare_observations(reference: dict, candidate: dict, *,
               and established) else None),
         "first_observed_divergence": first_divergence,
         "first_evidence_gap": first_gap,
-        "missing": [{"operation": key[0], "target": key[1]} for key in missing],
+        "missing": [_observation_identity(key) for key in missing],
         "invalid": invalid,
-        "unexpected": [{"operation": key[0], "target": key[1]}
-                       for key in unexpected],
+        "unexpected": [_observation_identity(key) for key in unexpected],
         "incompatible": incompatible,
         "duplicate_or_malformed": problems,
         "unobserved_intervals": unobserved,
@@ -458,7 +464,7 @@ def _reviewed_frames(args) -> dict:
                        for item in (*originals, held)]
         result["unmasked"] = {"reference_runs": full_images[:-1], "held_out": full_images[-1]}
         result["stability"] = _stable_frames(reference, originals, held, actual, minimum)
-        result["ensemble_exact"] = result["exact"] and all(item["exact"] for item in full_images)
+        result["ensemble_exact"] = all(item["exact"] for item in full_images)
     return result
 
 

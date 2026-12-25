@@ -12,7 +12,7 @@ Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer whil
 
 - Batch 3–6 native reads (≤ 400 lines, 24 KiB each). Use native search and edits. Reserve shell use for builds, tests, read-only Git, capture preparation, hashes, table decoding and binary inspection.
 - [Build both Release architectures](README.md#build). Run both `eu4-live-host` controls and focused tests, including `tests.test_trace` for contract changes. Retry x86-64 once after a Rosetta/CA SIGSEGV if arm64 passes.
-- Use `eu4_inspect` for retained evidence. Pair O/G/M at engine `present_index` and use independent O runs for stability. See [capture, comparison and trace examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability).
+- Use `eu4_inspect` for retained evidence. Pair O/G/M with the shared `present_indices` selector and use independent O runs for stability. See [capture, comparison and trace examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability).
 - Resolve interior callsites before decompiling. Omit `out` for routine research and reviewed live comparisons. Record verified tables and offsets in the dossier.
 
 ## Investigate, choose the boundary, continue

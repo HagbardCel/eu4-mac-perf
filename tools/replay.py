@@ -27,24 +27,24 @@ HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
 
 class ReplayUnavailable(EvidenceError): pass
 
-_OBSERVATION = re.compile(r"([0-9]+):([0-9]+)")
+_OBSERVATION = re.compile(r"([0-9]+):(?:([0-9]+)|texture:([0-9]+):([0-9]+)|(destination))")
 _UINT32_MAX = 2**32 - 1
 
 
-def parse_observation(value: str) -> tuple[int, int]:
-    """The native host's exact <operation>:<target> domain.
-
-    The native parser accepts only decimal digits separated by one colon and
-    rejects values above UINT32_MAX. Python agrees instead of normalizing signs,
-    whitespace, underscores or oversized values into a valid request.
-    """
+def parse_observation(value: str) -> tuple:
     match = _OBSERVATION.fullmatch(value)
     if match is None:
-        raise ValueError(f"invalid --observe {value!r}: expected <operation>:<target>")
-    operation, target = (int(group) for group in match.groups())
-    if operation > _UINT32_MAX or target > _UINT32_MAX:
+        raise ValueError(f"invalid --observe {value!r}: expected operation:target, "
+                         "operation:texture:index:level or operation:destination")
+    operation, target, texture, level, destination = match.groups()
+    if any(int(n) > _UINT32_MAX for n in (operation, target, texture) if n is not None) or (
+            level is not None and int(level) > 2**31 - 1):
         raise ValueError(f"invalid --observe {value!r}: value exceeds the native domain")
-    return operation, target
+    if target is not None:
+        return int(operation), int(target)
+    if destination:
+        return int(operation), destination
+    return int(operation), "texture", int(texture), int(level)
 
 
 def executable(backend: str) -> Path:
@@ -55,8 +55,10 @@ def executable(backend: str) -> Path:
 def replay(backend: str, input_dir: Path, out_dir: Path,
            binary: Path | None = None, program: Path | None = None,
            *, timeout: float = 120, capture_admission: bool = False,
+           workload_admission: bool = False,
            omit: bool = False,
-           observations: list[tuple[int, int]] | None = None) -> dict:
+           observations: list[tuple] | None = None,
+           stop_after: int | None = None) -> dict:
     """Run one fresh bounded execution and return its report with the status."""
     out_dir = admit_output(out_dir)
     binary = (binary or executable(backend)).resolve()
@@ -68,13 +70,14 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     }
     if program is not None and backend != "metal":
         raise EvidenceError("a derived program artifact applies to the Metal backend only")
-    if capture_admission and backend != "gl":
+    if (capture_admission or workload_admission) and backend != "gl":
         raise EvidenceError("capture admission applies to the OpenGL backend only")
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
     except OSError as error:
         raise ReplayUnavailable(f"the output directory is unavailable: {error}") from error
-    mode = "validate-capture" if capture_admission else "omit" if omit else "draw"
+    mode = ("validate-capture" if capture_admission else "validate-workload"
+            if workload_admission else "omit" if omit else "draw")
     with tempfile.TemporaryDirectory(prefix="eu4-replay-") as scratch:
         try:
             prepared = prepare_workload(input_dir, Path(scratch) / "input")
@@ -90,8 +93,12 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
                    "--out", str(out_dir), "--mode", mode]
         if program is not None:
             command += ["--program", str(program)]
-        for operation, target in observations or ():
-            command += ["--observe", f"{operation}:{target}"]
+        if stop_after is not None:
+            if type(stop_after) is not int or not 0 <= stop_after <= _UINT32_MAX:
+                raise ValueError("stop_after must be an unsigned 32-bit operation index")
+            command += ["--stop-after", str(stop_after)]
+        for item in observations or ():
+            command += ["--observe", ":".join(map(str, item))]
         try:
             completed = process.run(command, timeout=timeout)
         except OSError as error:
@@ -101,6 +108,8 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             try:
                 manifest = json.loads(manifest_path.read_text())
                 attributed = attribute_manifest(manifest, input_dir, prepared)
+                if attributed.get("stop_after") != stop_after:
+                    raise EvidenceError("the native observation has a different replay stop operation")
                 manifest_path.write_text(
                     json.dumps(attributed, indent=2, sort_keys=True))
             except (EvidenceError, OSError, ValueError, KeyError, TypeError) as error:
@@ -122,6 +131,8 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
     report["stderr"] = completed.stderr.strip()
     report["ok"] = completed.returncode == 0 and report.get("execution") == "completed"
     report.update(provenance)
+    if stop_after is not None:
+        report["stop_after"] = stop_after
     report_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
 
@@ -134,9 +145,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--program", type=Path,
                         help="derived program artifact for the Metal backend")
     parser.add_argument("--timeout", type=float, default=120)
-    parser.add_argument("--observe", action="append", default=[],
-                        metavar="OPERATION:TARGET",
-                        help="retain one observed target after the operation")
+    parser.add_argument("--stop-after", type=int, help="execute through this zero-based operation")
+    parser.add_argument("--observe", action="append", default=[], metavar="OPERATION:RESOURCE",
+                        help="select a target index, texture:index:level or destination")
     arguments = parser.parse_args(argv)
     try:
         observations = [parse_observation(value) for value in arguments.observe]
@@ -145,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         report = replay(arguments.backend, arguments.input, arguments.out,
                         program=arguments.program, timeout=arguments.timeout,
-                        observations=observations)
+                        observations=observations, stop_after=arguments.stop_after)
     except ReplayUnavailable as refused:
         return unavailable(refused)
     except EvidenceError as refused:

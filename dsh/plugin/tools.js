@@ -241,7 +241,8 @@ export const DEFINITIONS = [
       input: { type: 'string', required: true }, out: { type: 'string', required: true },
       program: { type: 'string', description: 'Derived Metal program artifact.' },
       observations: { type: 'array', items: { type: 'string' },
-        description: 'Ordered <operation>:<target> observations.' },
+        description: 'Ordered operation:target, operation:texture:index:level or operation:destination observations.' },
+      stop_after: { type: 'integer', description: 'Execute through this zero-based operation.' },
       timeout: { type: 'number' },
     },
     module: 'tools.replay',
@@ -254,7 +255,7 @@ export const DEFINITIONS = [
       ]
       for (const observation of args.observations ?? [])
         argv.push('--observe', required(observation, 'observations'))
-      return optional(argv, '--timeout', args.timeout)
+      return optional(optional(argv, '--stop-after', args.stop_after), '--timeout', args.timeout)
     },
   },
   {
@@ -380,11 +381,11 @@ export const DEFINITIONS = [
   {
     name: 'eu4_capture',
     live: true,
-    description: 'Acquire one rendering or exclusive-Metal capture in the operator-bound background display. '
-      + 'Pass {"mode":"metal-live","prepared_association":"evidence:e3b-consolidated-association"} for direct Metal '
-      + 'continuation, {"mode":"gl","selection":{"frames":1,"skip_presentations":300}} for direct operator-bound '
-      + 'original GL capture (no tools.capture prepare needed), or {"request":".build/<dir>"} for a prepared request. '
-      + 'Reports operational {ok, problems, settled} and scientific status; operational failure terminates the goal.',
+    description: 'Acquire verified observations in the operator-bound display. With mode gl, gl-live or metal-live, '
+      + 'pass {"selection":{"present_indices":[1,302,613]}} for selected engine presentations, or '
+      + '{"selection":{"present_indices":[1,2],"intent":"workload"}} for the bounded replayable startup stream. '
+      + 'Select a resolve using function "_GfxResolve", caller_rva, occurrence, resource "destination" and phase "after". '
+      + 'Reports operational settlement and scientific outcome separately.',
     parameters: {
       request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is supplied).' },
       explore: { type: 'string', description: 'Concrete exploratory question for experimental Metal execution.' },
@@ -392,7 +393,7 @@ export const DEFINITIONS = [
       prepared_association: { type: 'string', description: 'Admitted prepared association (evidence:<path> or candidate-relative) for direct metal-live.' },
       site: { type: 'string', description: 'Reconstructed GL installation selector, including all.' },
       selection: { type: 'object', additionalProperties: true,
-        description: 'GL selectors include frames, skip_presentations, transfer and submissions. Metal accepts present_index.' },
+        description: 'Shared presentation or logical resource selection, optionally bounded by duration_ms and max_bytes.' },
     },
     module: 'tools.capture',
     root: config => config.roots.integration,

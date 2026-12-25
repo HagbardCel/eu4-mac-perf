@@ -780,26 +780,31 @@ static int run_engine_draw_mode(NSString *program_path, NSString *output) {
 }
 #endif
 
-static bool parse_observation_identity(const char *text, uint32_t *operation,
-                                      uint32_t *target) {
-    if (text == NULL || text[0] < '0' || text[0] > '9') return false;
-    char *end = NULL;
+static bool parse_unsigned_index(const char *&cursor, uint32_t &value) {
+    if (!cursor || *cursor < '0' || *cursor > '9') return false;
+    char *end = nullptr;
     errno = 0;
-    unsigned long long operation_value = strtoull(text, &end, 10);
-    if (errno != 0 || end == text || *end != ':' ||
-        operation_value > UINT32_MAX) {
-        return false;
+    unsigned long long parsed = strtoull(cursor, &end, 10);
+    if (errno || parsed > UINT32_MAX) return false;
+    value = (uint32_t)parsed;
+    cursor = end;
+    return true;
+}
+
+static bool parse_observation_identity(const char *text, Eu4Observation &request) {
+    if (!parse_unsigned_index(text, request.operation) || *text++ != ':') return false;
+    if (strcmp(text, "destination") == 0) {
+        request.kind = EU4_OBSERVE_DESTINATION;
+        return true;
     }
-    const char *second = end + 1;
-    if (second[0] < '0' || second[0] > '9') return false;
-    errno = 0;
-    unsigned long long target_value = strtoull(second, &end, 10);
-    if (errno != 0 || end == second || *end != '\0' ||
-        target_value > UINT32_MAX) {
-        return false;
-    }
-    *operation = (uint32_t)operation_value;
-    *target = (uint32_t)target_value;
+    if (strncmp(text, "texture:", 8) != 0)
+        return parse_unsigned_index(text, request.target) && *text == '\0';
+    request.kind = EU4_OBSERVE_TEXTURE;
+    text += 8;
+    uint32_t level;
+    if (!parse_unsigned_index(text, request.target) || *text++ != ':' ||
+        !parse_unsigned_index(text, level) || *text || level > INT32_MAX) return false;
+    request.level = (int32_t)level;
     return true;
 }
 
@@ -809,6 +814,7 @@ int main(int argc, char **argv) {
         NSString *output = nil;
         NSString *program = nil;
         NSString *mode = @"draw";
+        NSString *stop_after = nil;
         NSMutableArray<NSString *> *observe_arguments = [NSMutableArray array];
         for (int i = 1; i < argc; i += 2) {
             if (i + 1 >= argc) {
@@ -821,6 +827,7 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--out"]) output = value;
             else if ([flag isEqualToString:@"--program"]) program = value;
             else if ([flag isEqualToString:@"--mode"]) mode = value;
+            else if ([flag isEqualToString:@"--stop-after"]) stop_after = value;
             else if ([flag isEqualToString:@"--observe"]) {
                 [observe_arguments addObject:value];
             } else {
@@ -828,9 +835,13 @@ int main(int argc, char **argv) {
                 return 2;
             }
         }
+        if (stop_after && ![mode isEqualToString:@"draw"]) {
+            fprintf(stderr, "--stop-after requires draw mode\n");
+            return 2;
+        }
 #ifdef EU4_HOST_GL
         if (input == nil || output == nil) {
-            fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit|validate-capture "
+            fprintf(stderr, "usage: %s --input <dir> --out <dir> --mode draw|omit|validate-capture|validate-workload "
                     "[--observe <operation>:<target> ...]\n", argv[0]);
             return 2;
         }
@@ -840,7 +851,8 @@ int main(int argc, char **argv) {
         }
         int omit = [mode isEqualToString:@"omit"] ? 1 : 0;
         bool capture_admission = [mode isEqualToString:@"validate-capture"];
-        if (!capture_admission && omit == 0 && [mode isEqualToString:@"draw"] == NO) {
+        bool workload_admission = [mode isEqualToString:@"validate-workload"];
+        if (!capture_admission && !workload_admission && omit == 0 && [mode isEqualToString:@"draw"] == NO) {
             fprintf(stderr, "unknown mode\n");
             return 2;
         }
@@ -891,42 +903,49 @@ int main(int argc, char **argv) {
         }
 #endif
         char reason[512] = {0};
-        Eu4Workload workload;
-        Eu4Status status = eu4_workload_load(input.UTF8String, &workload, reason,
+        Eu4Workload loaded;
+        Eu4Status status = eu4_workload_load(input.UTF8String, &loaded, reason,
                                              sizeof(reason));
         if (status != EU4_OK) {
-            eu4_workload_release(&workload);
+            eu4_workload_release(&loaded);
             return finish(output, status, nil,
                           [NSString stringWithUTF8String:reason]);
+        }
+        Eu4Workload workload = loaded;
+        uint32_t boundary = 0;
+        if (stop_after) {
+            const char *cursor = stop_after.UTF8String;
+            if (![mode isEqualToString:@"draw"] || !parse_unsigned_index(cursor, boundary) ||
+                *cursor || boundary >= workload.operation_count) {
+                eu4_workload_release(&loaded);
+                return finish(output, EU4_INVALID_INPUT, nil, @"invalid bounded replay stop operation");
+            }
+            workload.operation_count = (size_t)boundary + 1;
         }
         size_t observation_count = observe_arguments.count;
         Eu4Observation *observations = observation_count > 0
             ? (Eu4Observation *)calloc(observation_count, sizeof(Eu4Observation))
             : NULL;
         if (observation_count > 0 && observations == NULL) {
-            eu4_workload_release(&workload);
+            eu4_workload_release(&loaded);
             return finish(output, EU4_EXECUTION_ERROR, nil,
                           @"out of memory for the observation schedule");
         }
         for (size_t i = 0; i < observation_count; i++) {
-            uint32_t operation = 0, target = 0;
-            if (!parse_observation_identity(observe_arguments[i].UTF8String,
-                                            &operation, &target)) {
+            if (!parse_observation_identity(observe_arguments[i].UTF8String, observations[i])) {
                 free(observations);
-                eu4_workload_release(&workload);
+                eu4_workload_release(&loaded);
                 return finish(output, EU4_INVALID_INPUT, nil,
-                              @"an observation argument is not <operation>:<target>");
+                              @"an observation argument is not <operation>:<target>, <operation>:texture:<index>:<level>, or <operation>:destination");
             }
-            observations[i].operation = operation;
-            observations[i].target = target;
         }
-        Eu4ObservationSchedule schedule = {observations, observation_count};
+        Eu4ObservationSchedule schedule = {observations, observation_count, stop_after != nil};
         NSDictionary *detail = nil;
 #ifdef EU4_HOST_GL
-        if (capture_admission) {
-            status = eu4_gl_capture_domain(&workload, reason, sizeof(reason));
+        if (capture_admission || workload_admission) {
+            if (capture_admission) status = eu4_gl_capture_domain(&workload, reason, sizeof(reason));
             free(observations);
-            eu4_workload_release(&workload);
+            eu4_workload_release(&loaded);
             return finish(output, status, nil, @(reason));
         }
         eu4_observer_configure(output.UTF8String, omit, observations,
@@ -979,13 +998,14 @@ int main(int argc, char **argv) {
             if ([manifest isKindOfClass:NSMutableDictionary.class]) {
                 manifest[@"input"] = input;
                 manifest[@"input_sha256"] = @(digest);
+                if (stop_after) manifest[@"stop_after"] = @(boundary);
                 NSData *updated = [NSJSONSerialization dataWithJSONObject:manifest
                                                                   options:0 error:NULL];
                 if (updated != nil) [updated writeToFile:manifest_path atomically:NO];
             }
         }
         free(observations);
-        eu4_workload_release(&workload);
+        eu4_workload_release(&loaded);
         return finish(output, status, detail,
                       [NSString stringWithUTF8String:reason]);
     }

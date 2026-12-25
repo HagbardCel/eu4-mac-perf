@@ -129,10 +129,10 @@ def replace_resource(directory: Path, document: dict, identity: str,
 
 
 def replay_run(test, backend: str, directory: Path, program: Path | None = None,
-               observations=None):
+               observations=None, *, stop_after=None):
     out = scratch(test)
     report = replay(backend, directory, out, program=program,
-                 observations=observations)
+                 observations=observations, stop_after=stop_after)
     test.assertTrue(report["ok"], (backend, report))
     manifest = (json.loads((out / "observations.json").read_text())
                 if observations else None)

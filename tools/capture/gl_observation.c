@@ -58,6 +58,8 @@
 #define GL_LUMINANCE8 0x8040
 #endif
 
+#include "gl/readback.h"
+
 #define EU4_GL_MAX_EXTENT 8192
 #define EU4_GL_MAX_IMAGE_BYTES (128u * 1024u * 1024u)
 #define EU4_GL_MAX_SOURCE_BYTES (4u * 1024u * 1024u)
@@ -136,29 +138,6 @@ static GLint query_int(GLenum name) {
 
 static bool query_enabled(GLenum name) {
     return glIsEnabled(name) == GL_TRUE;
-}
-
-typedef struct {
-    GLint values[5];
-    GLint buffer;
-} PackState;
-
-static void begin_tight_pack(PackState *state) {
-    const GLenum keys[5] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
-                            GL_PACK_SKIP_PIXELS, GL_PACK_SKIP_ROWS,
-                            GL_PACK_SWAP_BYTES};
-    for (size_t i = 0; i < 5; i++) state->values[i] = query_int(keys[i]);
-    state->buffer = query_int(GL_PIXEL_PACK_BUFFER_BINDING);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    for (size_t i = 0; i < 5; i++) glPixelStorei(keys[i], i == 0 ? 1 : 0);
-}
-
-static void end_tight_pack(const PackState *state) {
-    const GLenum keys[5] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH,
-                            GL_PACK_SKIP_PIXELS, GL_PACK_SKIP_ROWS,
-                            GL_PACK_SWAP_BYTES};
-    for (size_t i = 0; i < 5; i++) glPixelStorei(keys[i], state->values[i]);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)state->buffer);
 }
 
 /* Context identity is established once and verified before every later
@@ -252,12 +231,8 @@ static Eu4Status read_attachment_buffer(Eu4GlObservation *observation, int phase
         glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)fbo_name);
     }
     GLint selected_read_buf = query_int(GL_READ_BUFFER);
-    PackState pack;
-    begin_tight_pack(&pack);
     glReadBuffer(resolved ? GL_COLOR_ATTACHMENT0 : read_buf);
-    glReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_BYTE, image);
-    GLenum readback = glGetError();
-    end_tight_pack(&pack);
+    GLenum readback = read_bound_color(width, height, image);
     if (resolved) {
         if (prev_scissor) glEnable(GL_SCISSOR_TEST);
         if (prev_srgb) glEnable(GL_FRAMEBUFFER_SRGB);
@@ -1863,11 +1838,9 @@ Eu4Status eu4_gl_observe_destination(Eu4GlObservation *observation, int phase,
             size_t bytes = (size_t)dst->width * (size_t)dst->height * 4u;
             uint8_t *image = take(observation, bytes);
             if (!image) status = execution(reason, size, "out_of_memory");
+            else if (read_bound_texture(target, level, image) != GL_NO_ERROR)
+                status = execution(reason, size, "texture_readback_failed");
             else {
-                PackState pack;
-                begin_tight_pack(&pack);
-                glGetTexImage(target, level, GL_BGRA, GL_UNSIGNED_BYTE, image);
-                end_tight_pack(&pack);
                 observation->image[phase] = image;
                 observation->image_bytes[phase] = bytes;
             }

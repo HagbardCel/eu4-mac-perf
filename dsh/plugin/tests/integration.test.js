@@ -297,10 +297,10 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
     'acquire', path.join(captureRouting.workspace, 'prepared'),
     JSON.stringify({ ...capture, candidateGl })])
   await captureRouting.execute('eu4_capture', { mode: 'metal-live',
-    selection: { present_index: 613 }, prepared_association: 'evidence:e3b-consolidated-association' })
+    selection: { present_indices: [1, 613] }, prepared_association: 'evidence:e3b-consolidated-association' })
   assert.deepEqual(captureRouting.spawned[1].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
     'acquire-metal', JSON.stringify({ ...capture, candidateGl }),
-    '--selection', JSON.stringify({ present_index: 613 }), '--prepared-association', 'evidence:e3b-consolidated-association'])
+    '--selection', JSON.stringify({ present_indices: [1, 613] }), '--prepared-association', 'evidence:e3b-consolidated-association'])
   await captureRouting.execute('eu4_capture', { mode: 'gl',
     selection: { frames: 1, skip_presentations: 300 } })
   assert.deepEqual(captureRouting.spawned[2].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',

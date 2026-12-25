@@ -1200,7 +1200,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                                                  context="0x1", before=before, engine_present_index=ordinal,
                                                  engine_caller_rva="0x1234")],
                                artifacts=[dict(path=frame_name, bytes=8, sha256=sha256_bytes(payload))])
-            if "present_index" in effective["selection"]:
+            if "present_indices" in effective["selection"]:
                 observation.update(start="engine_present", status="complete", reason="",
                     context=dict(profile=0x1000, vendor="test", renderer="test", version="test"))
             loaded = [str(fixture.observer)]
@@ -1233,7 +1233,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             self.assertFalse(capture.verify(paths[1].parent)["ok"])
             def original_frame():
                 row = capture._acquire_direct(fixture.operator, "gl",
-                                              selection={"frames": 1, "present_index": ordinal})
+                                              selection={"present_indices": [ordinal]})
                 self.assertTrue(row["ok"], row)
                 return Path(row["frame"])
 
@@ -1337,6 +1337,30 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             with self.assertRaisesRegex(EvidenceError, "rendering situation"):
                 _reviewed_frames(args)
 
+    def test_live_selection_contract_is_shared(self):
+        requests = [
+            ({"present_indices": [1, 302, 613]}, True),
+            ({"present_indices": [1, 2], "intent": "workload", "max_operations": 4}, True),
+            ({"present_indices": [1, 3], "intent": "workload"}, False),
+            ({"present_indices": [2, 1]}, False),
+            ({"present_indices": [True]}, False),
+            ({"present_indices": [1], "max_operations": 4}, False),
+            ({"present_indices": [1], "duration_ms": 999}, False),
+            ({"function": "_GfxResolve", "caller_rva": "0xed7926", "occurrence": 2,
+              "resource": "destination", "phase": "after"}, True),
+            ({"function": "_GfxResolve", "caller_rva": "0xed7926", "occurrence": 2,
+              "resource": "destination", "phase": "before"}, False),
+        ]
+        for selection, admitted in requests:
+            with self.subTest(selection=selection):
+                if admitted:
+                    self.assertEqual(capture._direct_selection(selection, metal=False),
+                                     capture._direct_selection(selection, metal=True))
+                else:
+                    for metal in (False, True):
+                        with self.assertRaises(capture.CaptureRequestError):
+                            capture._direct_selection(selection, metal=metal)
+
     def test_selected_metal_image_is_receipt_bound(self):
         fixture = self.fixture(gl_live=True)
         library = fixture.candidate.with_name("libeu4-metal-live.dylib")
@@ -1350,12 +1374,13 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             report_path = raw / "milestone-report.json"
             config_path = raw / "metal-live-config.json"
             config = original_process._metal_live_config(report_path, effective)
-            self.assertEqual(config["present_index"], selected)
+            self.assertEqual(config["present_indices"], [1, selected])
             config_path.write_text(json.dumps(config))
             frames = [
                 dict(index=index, file=name, width=2, height=1, layout="BGRA8", origin="top_left",
                      caller_rva="0x1234", sha256=sha256_bytes(pixels))
-                for index, name in zip((1, selected) if reached else (1,), capture.METAL_IMAGES)
+                for index, name in zip((1, selected) if reached else (1,),
+                                       (capture.METAL_IMAGES[0], f"frame-{selected}-present.bgra"))
             ]
             for frame in frames:
                 (raw / frame["file"]).write_bytes(pixels)
@@ -1363,11 +1388,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 status="initialized", boundary=None, boundary_kind=None, boundary_disposition=None,
                 boundary_rva=None, request_sha256=sha256_file(config_path),
                 executable_sha256=config["executable_sha256"], library_sha256=config["library_sha256"],
-                present_count=selected if reached else 1, later_present_index=selected,
-                presented_reached=True, later_present_reached=reached, presented_frames=frames,
-                presented_image=frames[0]["file"], presented_image_sha256=frames[0]["sha256"],
-                later_present_image=frames[1]["file"] if reached else None,
-                later_present_image_sha256=frames[1]["sha256"] if reached else None)
+                present_count=selected if reached else 1, presented_frames=frames)
             report_path.write_text(json.dumps(report))
             receipt = acquisition_receipt(effective, launch["display"],
                 request_sha256=sha256_file(raw / "request.json"),
@@ -1377,12 +1398,12 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             return receipt
 
         with self.patched(fixture), mock.patch.object(original_process, "run_metal_live", side_effect=run):
-            refused = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_index": True})
+            refused = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_indices": [True]})
             self.assertTrue(refused["request_error"], refused)
-            result = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_index": selected})
+            result = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_indices": [1, selected]})
             self.assertTrue(result["ok"], result)
             raw = Path(result["acquisition"])
-            image = raw / capture.METAL_IMAGES[1]
+            image = raw / f"frame-{selected}-present.bgra"
             data, record = capture.verified_frame(image, role="actual")
             self.assertEqual(data, pixels)
             self.assertEqual(record["anchor"], dict(entry="_GfxPresent", caller="0x1234", invocation=613))
@@ -1393,9 +1414,9 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             (raw / "milestone-report.json").write_text("{}")
             self.assertFalse(capture.verify(raw)["operational"]["ok"])
             reached = False
-            missed = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_index": selected})
+            missed = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_indices": [1, selected]})
             self.assertEqual(missed["scientific"]["status"], "incomplete")
-            self.assertIn("was not retained", " ".join(all_problems(missed)))
+            self.assertIn("were not retained", " ".join(all_problems(missed)))
 
     def test_native_g_refusal_before_frame_with_real_process_settlement(self):
         fixture = self.fixture(gl_live=True)

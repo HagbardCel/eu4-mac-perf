@@ -251,30 +251,35 @@ bool write_report_locked() {
         payload[@"checkpoint_image"] = ns_str_or_null(live.checkpoint_image);
         payload[@"checkpoint_image_sha256"] =
             ns_str_or_null(live.checkpoint_image_sha256);
-        payload[@"presented_reached"] = @(live.presented_reached);
-        payload[@"presented_image"] = ns_str_or_null(live.presented_image);
-        payload[@"presented_image_sha256"] =
-            ns_str_or_null(live.presented_image_sha256);
         payload[@"present_count"] = @(live.present_count);
-        payload[@"later_present_reached"] = @(live.later_present_reached);
-        payload[@"later_present_index"] = @(live.later_present_index);
-        payload[@"later_present_image"] = ns_str_or_null(live.later_present_image);
-        payload[@"later_present_image_sha256"] =
-            ns_str_or_null(live.later_present_image_sha256);
-        NSMutableArray *frames = [NSMutableArray arrayWithCapacity:2];
-        auto retain_frame = [&](const Eu4LiveMetalFrame &frame, uint32_t ordinal,
-                                const char *file, const char *digest) {
-            [frames addObject:@{@"index": @(ordinal), @"width": @(frame.width),
+        NSMutableArray *frames = [NSMutableArray arrayWithCapacity:live.frame_count];
+        for (uint32_t i = 0; i < live.frame_count; ++i) {
+            const Eu4LiveMetalFrame &frame = live.frames[i];
+            [frames addObject:@{@"index": @(frame.index), @"width": @(frame.width),
                 @"height": @(frame.height), @"layout": @"BGRA8", @"origin": @"top_left",
                 @"caller_rva": rva_hex_or_null(frame.caller_rva != 0, frame.caller_rva),
-                @"file": @(file), @"sha256": @(digest)}];
-        };
-        if (live.presented_reached)
-            retain_frame(live.first_frame, 1, live.presented_image, live.presented_image_sha256);
-        if (live.later_present_reached)
-            retain_frame(live.later_frame, live.later_present_index,
-                         live.later_present_image, live.later_present_image_sha256);
+                @"file": @(frame.file), @"sha256": @(frame.sha256)}];
+        }
         payload[@"presented_frames"] = frames;
+        if (live.frame_count && live.frames[0].index == 1) {
+            payload[@"presented_reached"] = @YES;
+            payload[@"presented_image"] = @(live.frames[0].file);
+            payload[@"presented_image_sha256"] = @(live.frames[0].sha256);
+        }
+        const auto &dst = live.destination;
+        if (dst.occurrence) {
+            payload[@"destination"] = @{@"caller_rva": @(dst.caller), @"occurrence": @(dst.occurrence),
+                @"function": @"_GfxResolve", @"resource": @"destination", @"phase": @"after",
+                @"texture": @(dst.texture), @"level": @0, @"native": @"metal_incremental_resolve_texture",
+                @"width": @(dst.width), @"height": @(dst.height), @"samples": @(dst.samples),
+                @"format": @(dst.format), @"layout": dst.bgra ? @"BGRA8" : @"RGBA8", @"origin": @"top_left",
+                @"file": @"destination-post.bgra", @"sha256": @(dst.sha256)};
+        }
+        if (live.workload_sha256[0]) {
+            payload[@"workload_sha256"] = @(live.workload_sha256);
+            payload[@"workload_operations"] = @(live.workload_operations);
+        }
+        if (live.workload_problem[0]) payload[@"workload_problem"] = @(live.workload_problem);
         if (g_rt.init_witness != nil) payload[@"init_witness"] = g_rt.init_witness;
         NSData *json = [NSJSONSerialization dataWithJSONObject:payload
                                                        options:NSJSONWritingSortedKeys
@@ -2005,14 +2010,18 @@ void eu4_metal_live_resolve(void *handle, void *header) {
                     "the bound render target identity does not match the adapter", ra);
         }
     }
+    uint64_t caller_rva = 0;
+    eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
+    bool observed = false;
     const Eu4Status status = eu4_live_metal_resolve_texture(
-        adapter, target_index, header, width, height, reason, sizeof reason);
+        adapter, target_index, header, width, height, reason, sizeof reason, caller_rva, &observed);
     if (status != EU4_OK) {
         stop_ex(status == EU4_EXECUTION_ERROR ? StopKind::ExecutionFailed
                                               : StopKind::Boundary,
                 rva, "_GfxResolve",
                 reason[0] ? reason : "resolve was rejected by Metal", ra);
     }
+    if (observed) record_event("destination_observed", rva, "_GfxResolve", "post_transfer_readback");
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -3379,11 +3388,26 @@ bool load_request(const char *path) {
         std::memcpy(g_request.checkpoint_out_dir, g_request.report_path, directory_extent);
         g_request.checkpoint_out_dir[directory_extent] = '\0';
         g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
-        const bool selected = dict[@"present_index"] != nil;
-        if (selected && (!eu4_io_field(dict, @"present_index", &g_request.config.present_index) ||
-                         !g_request.config.present_index || g_request.config.present_index > 100000))
+        const bool modern = dict[@"present_indices"] != nil;
+        const bool legacy = dict[@"present_index"] != nil;
+        if (modern && legacy) return false;
+        const bool selected = modern || legacy;
+        uint32_t max_bytes = 0;
+        if (selected && !eu4_io_present_indices(
+                modern ? dict[@"present_indices"] : @[dict[@"present_index"]],
+                g_request.config.present_indices, &g_request.config.present_count)) return false;
+        NSDictionary *resolve = [dict[@"effect"] isKindOfClass:NSDictionary.class] ? dict[@"effect"] : nil;
+        if (dict[@"effect"] && (!resolve || selected || !eu4_io_resolve_selection(resolve,
+                &g_request.config.resolve_caller, &g_request.config.resolve_occurrence))) return false;
+        if (dict[@"max_bytes"] && ((!selected && !resolve) || !eu4_io_field(dict, @"max_bytes", &max_bytes) ||
+                                 !max_bytes || max_bytes > (1u << 31))) return false;
+        g_request.config.max_bytes = max_bytes;
+        if (dict[@"workload_operations"] && (!selected ||
+            !eu4_io_field(dict, @"workload_operations", &g_request.config.workload_operations) ||
+            !g_request.config.workload_operations || g_request.config.workload_operations > 100000))
             return false;
-        const size_t expected = 4 + selected +
+        const size_t expected = 4 + selected + (resolve != nil) + (dict[@"max_bytes"] != nil) +
+                                (dict[@"workload_operations"] != nil) +
                                 (dict[@"prepared_programs_dir"] != nil ? 2 : 0);
         if (dict.count != expected) return false;
         g_request.valid = true;

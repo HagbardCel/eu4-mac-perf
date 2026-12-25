@@ -16,7 +16,10 @@
 #include "engine/gfx_draw.hpp"
 #include "process_identity.h"
 #include "sha256.h"
+#include <memory>
 #include "workload_io.h"
+#include "workload_write.h"
+#include "adapter_io.h"
 
 namespace {
 
@@ -114,6 +117,11 @@ void set_reason(char *reason, size_t size, const char *text) {
 
 }  // namespace
 
+struct MetalWorkloadCapture : Eu4CanonicalCapture {
+    NSMutableArray *buffer_ids = [NSMutableArray array];
+    NSMutableArray *texture_ids = [NSMutableArray array];
+};
+
 struct Eu4LiveMetalAdapter;
 void eu4_live_metal_clear_prepared(Eu4LiveMetalAdapter *adapter);
 
@@ -145,7 +153,11 @@ struct Eu4LiveMetalAdapter {
     uint32_t backbuffer_width = 0;
     uint32_t backbuffer_height = 0;
     char checkpoint_dir[1024] = "";
+    Eu4LiveMetalConfig capture = {};
+    uint64_t captured_bytes = 0;
+    uint32_t resolve_count = 0;
     Eu4LiveMetalReport report = {};
+    std::unique_ptr<MetalWorkloadCapture> journal;
 };
 
 namespace {
@@ -164,6 +176,175 @@ bool reserve_record(std::vector<Record> &records) noexcept {
     } catch (...) {
         return false;
     }
+}
+
+void capture_problem(Eu4LiveMetalAdapter *a, NSString *problem) {
+    if (!a->journal) return;
+    std::snprintf(a->report.workload_problem, sizeof a->report.workload_problem, "%s",
+                  problem.UTF8String);
+    a->journal.reset();
+}
+
+NSString *capture_payload(MetalWorkloadCapture &journal, NSString *id_, Eu4Bytes bytes) {
+    return retain_resource(journal.resources, journal.payloads, id_, resource_path(id_), bytes,
+                           nil, &journal) ? id_ : nil;
+}
+
+void capture_target(Eu4LiveMetalAdapter *a, uint32_t index, Eu4Target target, int32_t texture) {
+    if (!a->journal) return;
+    auto &j = *a->journal;
+    if (index != j.targets.count || (texture >= 0 && (NSUInteger)texture != j.texture_ids.count)) {
+        capture_problem(a, @"target allocation identity is not contiguous");
+        return;
+    }
+    NSMutableDictionary *definition = target_description(&target);
+    definition[@"id"] = numbered(@"target", index);
+    definition[@"initialization"] = @"undefined";
+    if (texture >= 0) {
+        NSString *name = numbered(@"texture", texture);
+        definition[@"color_texture"] = name;
+        [j.texture_ids addObject:name];
+        [j.textures addObject:@{@"id": name, @"target": @0x0de1, @"base_level": @0,
+                               @"max_level": @0, @"levels": @[]}];
+    }
+    [j.targets addObject:definition];
+}
+
+void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &texture) {
+    if (!a->journal) return;
+    auto &j = *a->journal;
+    if (index != j.texture_ids.count || texture.target != 0x0de1u) {
+        capture_problem(a, @"texture allocation is outside the canonical capture domain");
+        return;
+    }
+    NSString *name = numbered(@"texture", index);
+    NSMutableArray *levels = [NSMutableArray array];
+    for (size_t i = 0; i < texture.level_count; ++i) {
+        const auto &level = texture.levels[i];
+        NSString *data = capture_payload(j, numbered(name, i), level.data);
+        NSString *layout = layout_name(level.layout);
+        if (!data || !layout || level.compressed) {
+            capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
+            return;
+        }
+        [levels addObject:@{@"level": @(level.level), @"width": @(level.width),
+            @"height": @(level.height), @"internal_format": @(level.internal_format),
+            @"layout": layout, @"compressed": @NO, @"row_stride": @(level.row_stride),
+            @"data": data}];
+    }
+    [j.texture_ids addObject:name];
+    [j.textures addObject:@{@"id": name, @"target": @(texture.target),
+        @"base_level": @(texture.base_level), @"max_level": @(texture.max_level), @"levels": levels}];
+}
+
+void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &source) {
+    if (!a->journal) return;
+    auto &j = *a->journal;
+    NSString *vertex = capture_payload(j, numbered(@"vertex", index), source.vertex);
+    NSString *fragment = capture_payload(j, numbered(@"fragment", index), source.fragment);
+    if (!vertex || !fragment || index != j.programs.count) {
+        capture_problem(a, j.projection_error ?: @"program identity is outside the capture");
+        return;
+    }
+    [j.programs addObject:@{@"id": numbered(@"program", index),
+        @"vertex": @{@"source": vertex}, @"fragment": @{@"source": fragment}}];
+}
+
+void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op) {
+    if (!a->journal) return;
+    auto &j = *a->journal;
+    if (j.operations.count == a->capture.workload_operations) {
+        capture_problem(a, @"operation limit");
+        return;
+    }
+    NSDictionary *record = nil;
+    switch (op.kind) {
+    case EU4_OP_DRAW: {
+        const auto &d = op.value.draw;
+        // The native admission already checked the live descriptors and their indices.
+        NSMutableDictionary *draw = [canonical_draw(&d, j.buffer_ids, j.texture_ids,
+                                                     j.resources, j.payloads, &j) mutableCopy];
+        [draw addEntriesFromDictionary:@{@"kind": @"draw", @"target": numbered(@"target", d.target),
+                                         @"program": numbered(@"program", d.program)}];
+        record = draw;
+        break;
+    }
+    case EU4_OP_CLEAR:
+        record = canonical_clear(op.value.clear, numbered(@"target", op.value.clear.target));
+        break;
+    case EU4_OP_TRANSFER: {
+        const auto &t = op.value.transfer;
+        NSMutableDictionary *transfer = canonical_transfer(t, numbered(@"target", t.source_target));
+        if (t.dst_is_texture) {
+            transfer[@"destination_texture"] = numbered(@"texture", t.destination_texture);
+            transfer[@"destination_level"] = @(t.destination_level);
+        } else transfer[@"destination_target"] = numbered(@"target", t.destination_target);
+        record = transfer;
+        break;
+    }
+    case EU4_OP_BUFFER_UPDATE: {
+        const auto &u = op.value.buffer_update;
+        NSString *data = capture_payload(j, numbered(@"cpu-write", j.operations.count), u.data);
+        if (data) record = @{@"kind": @"buffer_update", @"buffer": numbered(@"buffer", u.buffer),
+                             @"offset": @(u.offset), @"data": data};
+        break;
+    }
+    case EU4_OP_TEXTURE_UPDATE: {
+        const auto &u = op.value.texture_update;
+        NSString *data = capture_payload(j, numbered(@"cpu-write", j.operations.count), u.data);
+        if (data) record = @{@"kind": @"texture_update", @"texture": numbered(@"texture", u.texture),
+                             @"level": @(u.level), @"data": data};
+        break;
+    }
+    case EU4_OP_BUFFER_DESTROY:
+        record = @{@"kind": @"buffer_destroy", @"buffer": numbered(@"buffer", op.value.buffer_destroy.buffer)};
+        break;
+    case EU4_OP_TEXTURE_DESTROY:
+        record = @{@"kind": @"texture_destroy", @"texture": numbered(@"texture", op.value.texture_destroy.texture)};
+        break;
+    case EU4_OP_FRAME:
+        record = @{@"kind": @"frame"};
+        break;
+    default: break;
+    }
+    if (!record) capture_problem(a, j.projection_error ?: @"unrepresented native operation");
+    else [j.operations addObject:record];
+}
+
+void publish_workload(Eu4LiveMetalAdapter *a, uint32_t target) {
+    if (!a->journal) return;
+    auto &j = *a->journal;
+    j.output = numbered(@"target", target);
+    NSData *manifest = [NSJSONSerialization dataWithJSONObject:canonical_workload(j)
+                                    options:NSJSONWritingSortedKeys error:NULL];
+    if (!manifest || manifest.length > j.byte_limit - j.bytes) {
+        capture_problem(a, @"workload serialization or byte limit");
+        return;
+    }
+    NSString *out = @(a->checkpoint_dir);
+    NSString *blobs = [out stringByAppendingPathComponent:@"blobs"];
+    char reason[128] = {};
+    if (![[NSFileManager defaultManager] createDirectoryAtPath:blobs withIntermediateDirectories:NO
+                                                    attributes:nil error:NULL]) {
+        capture_problem(a, @"cannot create the workload payload directory");
+        return;
+    }
+    for (NSString *path in j.payloads) {
+        NSData *bytes = j.payloads[path];
+        if (write_named(a->checkpoint_dir, path.UTF8String, bytes.bytes, bytes.length,
+                        reason, sizeof reason) != EU4_OK) {
+            capture_problem(a, @(reason));
+            return;
+        }
+    }
+    if (write_named(a->checkpoint_dir, "workload.json", manifest.bytes, manifest.length,
+                    reason, sizeof reason) != EU4_OK ||
+        !eu4_sha256_bytes(manifest.bytes, manifest.length, a->report.workload_sha256)) {
+        capture_problem(a, @"cannot retain the canonical workload");
+        return;
+    }
+    a->report.workload_operations = (uint32_t)j.operations.count;
+    a->journal.reset();
 }
 
 Eu4Status create_default_target_locked(Eu4LiveMetalAdapter *adapter,
@@ -189,6 +370,7 @@ Eu4Status create_default_target_locked(Eu4LiveMetalAdapter *adapter,
         adapter->resources, &target, false, &index, &alias, reason, reason_size);
     if (status != EU4_OK) return status;
     adapter->default_target = index;
+    capture_target(adapter, index, target, -1);
     return EU4_OK;
 }
 
@@ -234,8 +416,21 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
         std::snprintf(adapter->checkpoint_dir, sizeof adapter->checkpoint_dir,
                       "%s", config->checkpoint_out_dir);
     }
-    adapter->report.later_present_index = config && config->present_index
-        ? config->present_index : EU4_LIVE_METAL_LATER_PRESENT_INDEX;
+    if (config) adapter->capture = *config;
+    if (!adapter->capture.present_count && !adapter->capture.resolve_occurrence) {
+        adapter->capture.present_indices[0] = 1;
+        adapter->capture.present_count = 1;
+    }
+    if (!adapter->capture.max_bytes) adapter->capture.max_bytes = 256u << 20;
+    if (adapter->capture.workload_operations) {
+        adapter->journal.reset(new (std::nothrow) MetalWorkloadCapture);
+        if (!adapter->journal) {
+            delete adapter;
+            return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                                   "cannot allocate the workload capture");
+        }
+        adapter->journal->byte_limit = adapter->capture.max_bytes;
+    }
     adapter->seed.output_target = EU4_NO_TARGET;
     Eu4Status status = metal_prepare_incremental(device, &adapter->seed, nullptr, 0,
                                                  &adapter->resources, reason, reason_size);
@@ -358,6 +553,7 @@ Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
     adapter->textures.back().engine_ptr = engine_ptr;
     adapter->textures.back().texture_index = index;
     adapter->textures.back().projected = projected;
+    capture_texture(adapter, index, *texture);
     *out_index = index;
     return EU4_OK;
 }
@@ -419,6 +615,7 @@ Eu4Status eu4_live_metal_destroy_texture(Eu4LiveMetalAdapter *adapter,
             const Eu4Status target_status = metal_incremental_destroy_target(
                 adapter->resources, target_index, reason, reason_size);
             if (target_status != EU4_OK) return target_status;
+            capture_problem(adapter, @"target retirement has no canonical ordered operation");
             adapter->targets.erase(adapter->targets.begin() + (long)t);
             target_backed = true;
             break;
@@ -505,6 +702,7 @@ Eu4Status eu4_live_metal_create_render_target_texture(
     adapter->targets.back().texture_index = static_cast<uint32_t>(created_texture);
     *texture_index = static_cast<uint32_t>(created_texture);
     *target_index = created_target;
+    capture_target(adapter, created_target, target, created_texture);
     return EU4_OK;
 }
 
@@ -703,23 +901,19 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_r
     [blit endEncoding];
     [adapter->command presentDrawable:drawable];
     const uint32_t ordinal = adapter->report.present_count + 1;
-    const bool has_checkpoint = adapter->checkpoint_dir[0] != '\0';
-    const bool capture_present = has_checkpoint && !adapter->report.presented_reached;
-    const bool capture_later =
-        has_checkpoint && !adapter->report.later_present_reached &&
-        ordinal > 1 && ordinal == adapter->report.later_present_index;
-    const bool capture = capture_present || capture_later;
-    char digest[65] = {0};
-    char image_name[64] = "";
+    const uint32_t next = adapter->report.frame_count;
+    const bool capture = adapter->checkpoint_dir[0] &&
+        next < adapter->capture.present_count && ordinal == adapter->capture.present_indices[next];
+    Eu4LiveMetalFrame frame = {ordinal, adapter->backbuffer_width, adapter->backbuffer_height, caller_rva};
+    const uint64_t bytes = uint64_t(frame.width) * frame.height * 4;
     if (capture) {
-        std::snprintf(image_name, sizeof image_name, "%s",
-                      capture_present ? "checkpoint-present.bgra"
-                                      : "checkpoint-present-later.bgra");
+        if (bytes > adapter->capture.max_bytes - adapter->captured_bytes)
+            return remember_reason(EU4_UNSUPPORTED, reason, reason_size, "presentation byte limit");
+        if (ordinal == 1) std::strcpy(frame.file, "checkpoint-present.bgra");
+        else std::snprintf(frame.file, sizeof frame.file, "frame-%u-present.bgra", ordinal);
         status = eu4_metal_submit_and_read_digest(
-            adapter->resources, adapter->command, target,
-            adapter->backbuffer_width, adapter->backbuffer_height,
-            adapter->checkpoint_dir, image_name, digest, nullptr,
-            reason, reason_size);
+            adapter->resources, adapter->command, target, frame.width, frame.height,
+            adapter->checkpoint_dir, frame.file, frame.sha256, nullptr, reason, reason_size);
     } else {
         status = eu4_metal_submit_command(adapter->command, reason, reason_size);
         if (status == EU4_OK) {
@@ -733,22 +927,22 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_r
         return status;
     }
     adapter->report.present_count = ordinal;
-    Eu4LiveMetalFrame frame = {adapter->backbuffer_width, adapter->backbuffer_height, caller_rva};
-    if (capture_present) {
-        adapter->report.first_frame = frame;
-        adapter->report.presented_reached = true;
-        std::snprintf(adapter->report.presented_image,
-                      sizeof adapter->report.presented_image, "%s", image_name);
-        std::snprintf(adapter->report.presented_image_sha256,
-                      sizeof adapter->report.presented_image_sha256, "%s", digest);
-    }
-    if (capture_later) {
-        adapter->report.later_present_reached = true;
-        adapter->report.later_frame = frame;
-        std::snprintf(adapter->report.later_present_image,
-                      sizeof adapter->report.later_present_image, "%s", image_name);
-        std::snprintf(adapter->report.later_present_image_sha256,
-                      sizeof adapter->report.later_present_image_sha256, "%s", digest);
+    Eu4Operation frame_boundary = {};
+    frame_boundary.kind = EU4_OP_FRAME;
+    capture_operation(adapter, frame_boundary);
+    if (capture) {
+        adapter->captured_bytes += bytes;
+        adapter->report.frames[adapter->report.frame_count++] = frame;
+        if (adapter->journal) {
+            auto &j = *adapter->journal;
+            if (adapter->captured_bytes > adapter->capture.max_bytes - j.bytes)
+                capture_problem(adapter, @"the workload and frames exceeded the retained byte limit");
+            else {
+                j.byte_limit = adapter->capture.max_bytes - adapter->captured_bytes;
+                if (adapter->report.frame_count == adapter->capture.present_count)
+                    publish_workload(adapter, target);
+            }
+        }
     }
     return EU4_OK;
 }
@@ -790,6 +984,13 @@ Eu4Status eu4_live_metal_create_buffer(Eu4LiveMetalAdapter *adapter,
     adapter->buffers.back().engine_ptr = engine_ptr;
     adapter->buffers.back().buffer_index = index;
     adapter->buffers.back().index_buffer = index_buffer;
+    if (adapter->journal) {
+        auto &j = *adapter->journal;
+        NSString *id_ = numbered(@"buffer", index);
+        if (index != j.buffer_ids.count || !capture_payload(j, id_, payload))
+            capture_problem(adapter, j.projection_error ?: @"buffer allocation is outside the capture");
+        else [j.buffer_ids addObject:id_];
+    }
     *out_index = index;
     return EU4_OK;
 }
@@ -1192,6 +1393,7 @@ Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
     Eu4Status status = metal_incremental_create_program(
         adapter->resources, &source, program, &index, reason, reason_size);
     if (status != EU4_OK) return status;
+    capture_program(adapter, index, source);
     record->linked = true;
     record->program_index = index;
     record->program = program;
@@ -1359,6 +1561,7 @@ Eu4Status eu4_live_metal_shader_oriented_program(
         eu4_translated_program_free(translated);
         return status;
     }
+    capture_program(adapter, index, source);
     try {
         ShaderProgramVariant variant;
         variant.flip_v_mask = flip_v_mask;
@@ -1422,6 +1625,7 @@ Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
         if (status == EU4_EXECUTION_ERROR) adapter->report.terminal_failure = true;
         return status;
     }
+    capture_operation(adapter, *op);
     adapter->report.ops_executed++;
     return EU4_OK;
 }
@@ -1429,7 +1633,8 @@ Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_resolve_texture(
     Eu4LiveMetalAdapter *adapter, uint32_t target_index,
     const void *engine_texture_ptr, uint32_t width, uint32_t height,
-    char *reason, size_t reason_size) {
+    char *reason, size_t reason_size, uint64_t caller_rva, bool *observed) {
+    if (observed) *observed = false;
     if (adapter == nullptr || engine_texture_ptr == nullptr) {
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
                                "the resolve inputs are incomplete");
@@ -1448,15 +1653,59 @@ Eu4Status eu4_live_metal_resolve_texture(
                                    "no Metal command buffer is available");
         }
     }
-    const Eu4Status status = metal_incremental_resolve_texture(
+    Eu4Status status = metal_incremental_resolve_texture(
         adapter->resources, target_index, texture_index, width, height,
         adapter->command, reason, reason_size);
     if (status != EU4_OK) {
         if (status == EU4_EXECUTION_ERROR) adapter->report.terminal_failure = true;
         return status;
     }
+    if (adapter->journal) {
+        Eu4Operation operation = {};
+        operation.kind = EU4_OP_TRANSFER;
+        auto &t = operation.value.transfer;
+        t.source_target = target_index;
+        t.dst_is_texture = true;
+        t.destination_target = EU4_NO_TARGET;
+        t.destination_texture = texture_index;
+        t.mask = EU4_CLEAR_COLOR;
+        t.filter = 0x2600;
+        t.src_rect[2] = t.dst_rect[2] = (int32_t)width;
+        t.src_rect[3] = t.dst_rect[3] = (int32_t)height;
+        capture_operation(adapter, operation);
+    }
     adapter->report.ops_executed++;
-    return EU4_OK;
+    if (!adapter->capture.resolve_occurrence || caller_rva != adapter->capture.resolve_caller ||
+        ++adapter->resolve_count != adapter->capture.resolve_occurrence) return EU4_OK;
+
+    id<MTLTexture> texture = metal_texture(adapter->resources, texture_index);
+    const Eu4Target *owner = metal_texture_owner(adapter->resources, texture_index);
+    uint64_t size = texture.width * texture.height * 4u;
+    if (!owner || !size || size > adapter->capture.max_bytes - adapter->captured_bytes)
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size, "resolve observation extent is unsupported");
+    id<MTLBuffer> image = nil;
+    NSString *layout = nil;
+    status = eu4_metal_encode_readback(adapter->command, texture, 0,
+        (uint32_t)texture.width, (uint32_t)texture.height, &image, &layout, reason, reason_size);
+    if (status == EU4_OK) status = eu4_metal_submit_command(adapter->command, reason, reason_size);
+    if (status == EU4_OK) {
+        status = metal_incremental_complete(adapter->resources, adapter->command, reason, reason_size);
+        adapter->command = nil;
+    }
+    if (status != EU4_OK) return status;
+    Eu4LiveMetalDestination destination = {(uint32_t)caller_rva, adapter->resolve_count, texture_index,
+        (uint32_t)texture.width, (uint32_t)texture.height, owner->internal_format,
+        (uint32_t)texture.sampleCount, [layout isEqual:@"BGRA8"] != NO};
+    if (!eu4_sha256_bytes(image.contents, size, destination.sha256))
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size, "cannot hash the resolve destination");
+    status = write_named(adapter->checkpoint_dir, "destination-post.bgra",
+                         image.contents, size, reason, reason_size);
+    if (status == EU4_OK) {
+        adapter->captured_bytes += size;
+        adapter->report.destination = destination;
+        if (observed) *observed = true;
+    }
+    return status;
 }
 
 Eu4Status eu4_live_metal_destroy_buffer(Eu4LiveMetalAdapter *adapter,

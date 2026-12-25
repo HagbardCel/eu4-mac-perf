@@ -768,8 +768,15 @@ def _metal_live_config(report_path: Path, prepared: dict) -> dict:
         "executable_sha256": prepared["executable"]["sha256"],
         "library_sha256": prepared["library"]["sha256"],
     }
-    if "selection" in prepared:
-        config["present_index"] = prepared["selection"]["present_index"]
+    selection = prepared.get("selection", {})
+    for key in ("present_indices", "present_index", "max_bytes"):
+        if key in selection:
+            config[key] = selection[key]
+    if selection.get("intent") == "workload":
+        config["workload_operations"] = selection.get("max_operations", 4096)
+    if "function" in selection:
+        config["effect"] = {key: selection[key] for key in
+                            ("function", "caller_rva", "occurrence", "resource", "phase")}
     binding = prepared.get("prepared_programs")
     if isinstance(binding, dict):
         config["prepared_programs_dir"] = binding["directory"]
@@ -1015,7 +1022,10 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
     except Exception as error:
         raise PrelaunchRefusal(str(error)) from error
 
-    selection = prepared.get("selection", {}).get("present_index")
+    selection = prepared.get("selection", {})
+    indices = selection.get("present_indices")
+    if indices is None and "present_index" in selection:
+        indices = [selection["present_index"]]
 
     def complete(receipt: dict, placed: bool) -> bool:
         native = read_metal_report(report_path, receipt.get("pid"), prepared, config_sha)
@@ -1024,9 +1034,15 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
         if native.get("status") in ("stopped", "shutdown") or \
                 native.get("boundary_kind") in ("shim_failed", "patch_failed"):
             return True
-        reached = "presented_reached" if selection == 1 else "later_present_reached"
-        return (selection is not None and placed and receipt["loaded"] and
-                native.get("later_present_index") == selection and native.get(reached) is True)
+        if not (placed and receipt["loaded"]):
+            return False
+        if "effect" in config:
+            destination = native.get("destination")
+            return isinstance(destination, dict) and all(destination.get(k) == v
+                                                         for k, v in config["effect"].items())
+        frames = native.get("presented_frames")
+        return bool(indices and isinstance(frames, list) and
+                    [frame.get("index") for frame in frames if isinstance(frame, dict)] == indices)
 
     def settle_metal(receipt: dict) -> None:
         native, report_sha = None, None

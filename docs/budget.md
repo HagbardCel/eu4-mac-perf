@@ -1218,6 +1218,30 @@ The [migration rules](../AGENTS.md#7-source-budget) apply independently of the h
 
 ### Historical allowance records (harness-development budget; not migration gates)
 
+### PR #378 parity revision measurement
+
+The operator asked to continue after reviewing the proposed 65,600 LOC
+working ceiling. The measured proposal requires a **64,526 LOC** ceiling
+for promotion. The durable ceiling and validator binding remain subject to
+operator review. There is no temporary overlap or migration growth.
+
+| Role | Added from `695df550` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness enabling | 1,896 | 735 | +1,161 |
+| Harness tests and native controls | 396 | 87 | +309 |
+| **Harness total** | **2,292** | **822** | **+1,470** |
+| Migration | 0 | 0 | 0 |
+
+The measured total is **78,882 LOC** including **14,356 migration LOC**.
+Harness growth is **+767** against reviewed head `8d5653a0` and **+10,136**
+against B0. The draft uses 1,074 LOC less than the proposed working ceiling.
+The addition covers live Metal resource and operation retention, receipt
+admission, shared prefix and texture observations, and controls for order
+and payload integrity. Shared resource serialization replaces its GL-only
+implementation. OpenGL and Metal readback each share the native pixel
+transfer primitive between live and replay use. The common selector retires
+the fixed Metal later-frame policy.
+
 ## Approved source allowance and reconciliation
 
 **Historical ceilings.** The reviewed baseline `e251536e` was **51,490 maintained LOC including tests**. The December 16 and 17 increases to 51,740 and 54,448 LOC are recorded below. The [current role-separated ceiling](#current-policy-role-separated-cumulative-source-budget-2026-12-18) governs new work. The architectural target remains **29,500 LOC**.
@@ -1511,7 +1535,7 @@ groups = {
     "engine": lambda p: p.startswith("renderer/engine/")
         or p == "renderer/__init__.py",
     "workload": lambda p: p in ("renderer/workload.h", "renderer/workload.mm",
-                                "renderer/workload_io.h",
+                                "renderer/workload_io.h", "renderer/workload_write.h",
                                 "tools/workload_view.py"),
     "gl": lambda p: p.startswith("renderer/gl/"),
     "metal": lambda p: p.startswith("renderer/metal/"),

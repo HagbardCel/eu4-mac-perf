@@ -29,6 +29,7 @@
 #include "capture/gl_serialize.h"
 #include "draw_semantics.h"
 #include "process_identity.h"
+#include "workload_io.h"
 
 #if defined(__x86_64__)
 #define EU4_PROCESS_ARCHITECTURE "x86_64"
@@ -42,11 +43,11 @@ typedef struct {
     int enabled;
     uint32_t submissions;
     bool start_clear;
-    bool startup;
+    bool startup, workload;
     uint32_t frames;
     uint32_t max_operations;
     uint64_t max_bytes;
-    uint32_t duration_ms, skip_presentations, present_index, transfer;
+    uint32_t duration_ms, skip_presentations, present_indices[16], present_count, transfer;
     int32_t uniform_probe;
     char directory[EU4_PATH_CAP];
     char request_sha256[65];
@@ -54,7 +55,7 @@ typedef struct {
     char library_sha256[65];
     char observer_sha256[65];
     char candidate_path[EU4_PATH_CAP];
-    bool gl_live;
+    bool gl_live, resolve_effect;
     uint64_t caller_base;
     NSDictionary<NSString *, NSNumber *> *selectors;
 } CaptureConfig;
@@ -63,10 +64,6 @@ static CaptureConfig g_config;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static pthread_mutex_t g_transaction_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Thread_local int g_recursing;
-
-static NSString *text(const char *value) {
-    return [NSString stringWithUTF8String:value != NULL ? value : ""];
-}
 
 /* One strict signed-64-bit integral decoder for the format and selectors. */
 static int read_integer(id item, long long low, long long high,
@@ -168,7 +165,26 @@ static void initialise(void) {
         @"frames": @[@1, @16], @"startup": @[@1, @1], @"skip_presentations": @[@1, @100000],
         @"present_index": @[@1, @100000], @"transfer": @[@1, @3],
     };
+    uint32_t effect_caller = 0, occurrence = 0;
+    g_config.resolve_effect = selection[@"function"] != nil;
+    if (g_config.resolve_effect && !eu4_io_resolve_selection(selection, &effect_caller, &occurrence))
+        return;
+    NSString *intent = selection[@"intent"];
+    g_config.workload = [intent isEqual:@"workload"];
+    if (intent && (!selection[@"present_indices"] ||
+                   (!g_config.workload && ![intent isEqual:@"observation"]))) return;
     for (NSString *key in selection) {
+        if ([key isEqual:@"intent"]) continue;
+        if (g_config.resolve_effect && [@[@"function", @"resource", @"phase", @"occurrence"] containsObject:key])
+            continue;
+        if ([key isEqual:@"present_indices"]) {
+            if (!eu4_io_present_indices(selection[key], g_config.present_indices, &g_config.present_count))
+                return;
+            if (g_config.workload)
+                for (uint32_t i = 0; i < g_config.present_count; ++i)
+                    if (g_config.present_indices[i] != i + 1) return;
+            continue;
+        }
         NSArray *range = bounds[key];
         if (!range || !read_integer(selection[key], [range[0] longLongValue],
                                     [range[1] longLongValue], &version)) return;
@@ -178,14 +194,20 @@ static void initialise(void) {
     if (!eu4_sha256_bytes(request.bytes, request.length, g_config.request_sha256)) return;
     g_config.selectors = selection;
     g_config.frames = [selection[@"frames"] unsignedIntValue];
-    g_config.present_index = [selection[@"present_index"] unsignedIntValue];
-    g_config.transfer = [selection[@"transfer"] unsignedIntValue];
-    g_config.submissions = [selection[@"submissions"] unsignedIntValue] ?: 1;
+    if (selection[@"present_index"]) {
+        if (g_config.present_count || g_config.frames != 1) return;
+        g_config.present_indices[0] = [selection[@"present_index"] unsignedIntValue];
+        g_config.present_count = 1;
+    }
+    if (g_config.present_count) g_config.frames = g_config.present_count;
+    g_config.transfer = g_config.resolve_effect ? 1 : [selection[@"transfer"] unsignedIntValue];
+    g_config.submissions = g_config.resolve_effect ? occurrence :
+                           ([selection[@"submissions"] unsignedIntValue] ?: 1);
     g_config.max_operations = [selection[@"max_operations"] unsignedIntValue] ?:
         (g_config.frames ? 4096 : g_config.submissions);
     g_config.max_bytes = [selection[@"max_bytes"] unsignedLongLongValue] ?: 256u << 20;
     g_config.duration_ms = [selection[@"duration_ms"] unsignedIntValue] ?: 30000;
-    g_config.startup = selection[@"startup"] != nil;
+    g_config.startup = g_config.workload || selection[@"startup"] != nil;
     g_config.start_clear = selection[@"start_clear"] != nil;
     g_config.uniform_probe = selection[@"uniform_probe"] ? [selection[@"uniform_probe"] intValue] + 1 : 0;
     if ((g_config.start_clear || g_config.frames) &&
@@ -196,8 +218,7 @@ static void initialise(void) {
     if (g_config.frames && (selection[@"submissions"] || selection[@"caller_rva"] ||
                             g_config.start_clear || selection[@"expected_width"] ||
                             selection[@"expected_height"])) return;
-    if (g_config.present_index && (g_config.frames != 1 || g_config.startup ||
-                                   g_config.skip_presentations)) return;
+    if (g_config.present_count && ((!g_config.workload && g_config.startup) || g_config.skip_presentations)) return;
     if (g_config.transfer && (g_config.frames || g_config.start_clear || selection[@"mode"] ||
                               selection[@"first"] || selection[@"count"] ||
                               selection[@"uniform_probe"])) return;
@@ -272,6 +293,15 @@ static const void *engine_present_caller() {
         }
     }
     return nullptr;
+}
+
+static bool resolve_copy_boundary(const void *caller) {
+    uint64_t rva;
+    if (eu4_caller_identity(caller, g_config.caller_base, &rva))
+        return rva == 0x15ece4c; // Return from the pinned _GfxResolve copy.
+    Dl_info info;
+    const void *replacement = dlsym(RTLD_DEFAULT, "eu4_gl_live_resolve");
+    return g_config.gl_live && replacement && dladdr(caller, &info) && info.dli_saddr == replacement;
 }
 
 static const void *transfer_caller(void *caller) {
@@ -714,23 +744,27 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
         pthread_threadid_np(NULL, &thread);
         bool current = context.CGLContextObj && context.CGLContextObj == CGLGetCurrentContext();
         uint64_t caller_rva = 0;
+        bool requested = false;
         if (current && g_config.enabled && g_config.frames && !g_finished) {
             const void *caller = engine_present_caller();
             if (eu4_caller_identity(caller, g_config.caller_base, &caller_rva)) {
                 ++g_engine_presentations;
-                if (g_config.present_index == g_engine_presentations)
-                    begin_transaction(nullptr, @"engine_present");
+                Transaction *active = g_acquisition.load();
+                NSUInteger emitted = active ? active->frames : 0;
+                requested = emitted < g_config.present_count &&
+                            g_config.present_indices[emitted] == g_engine_presentations;
+                if (requested && !active) begin_transaction(nullptr, @"engine_present");
             }
         }
         Transaction *tx = g_acquisition.load();
         bool selected = tx && !tx->failure && g_config.frames && current &&
             tx->context == context.CGLContextObj && tx->thread == thread;
-        if (tx && !tx->failure && !selected) {
+        if (tx && !tx->failure && !selected && (!g_config.present_count || requested || g_config.workload)) {
             tx->failure = @"presentation_continuity_unestablished";
             tx->status = @"incomplete";
             if (!tx->forwarding) close_transaction();
         }
-        if (selected) {
+        if (selected && (!g_config.present_count || requested || g_config.workload)) {
             Eu4GlObservation observation = {};
             observation.scope = EU4_GL_SCOPE_CAPTURE;
             observation.drawable_image = true;
@@ -802,9 +836,9 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             tx->frames++;
             tx->drawable_needs_clear = true;
             if (drawable) tx->acquisition.target_defined[drawable[@"id"]] = @0;
-            if (!replayable && !g_config.present_index)
+            if (!replayable && (!g_config.present_count || g_config.workload))
                 tx->unrepresented = tx->unrepresented ?: @"drawable_continuity_unrepresented";
-            if (g_config.present_index && !event[@"image"] && !tx->failure) {
+            if (g_config.present_count && !event[@"image"] && !tx->failure) {
                 tx->failure = event[@"image_failure"];
                 tx->status = status == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
             }
@@ -814,7 +848,7 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             g_flush(context, selector);
             pthread_mutex_lock(&g_transaction_lock);
             if (!g_finished && !g_acquisition && g_config.enabled && g_config.frames &&
-                !g_config.startup && !g_config.present_index && current && CGLGetCurrentContext() == context.CGLContextObj &&
+                !g_config.startup && !g_config.present_count && current && CGLGetCurrentContext() == context.CGLContextObj &&
                 ++g_presentations == g_config.skip_presentations + 1) {
                 begin_transaction(nullptr, @"after_present");
                 g_acquisition.load()->report[@"start_presentation"] = @(g_presentations);
@@ -907,13 +941,18 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         return;
     }
     pthread_once(&g_once, initialise);
+    if (g_config.present_count && !g_config.workload) {
+        forward();
+        return;
+    }
     pthread_mutex_lock(&g_transaction_lock);
     if (!g_finished && !g_acquisition && !g_config.frames) {
         @autoreleasepool {
             if (g_config.transfer) {
                 unsigned selector = cap_kind == CAP_COPY ? 1 : cap_kind == CAP_BLIT ? 2 :
                                     cap_kind == CAP_COPY_IMAGE ? 3 : 0;
-                if (selector == g_config.transfer) {
+                if (selector == g_config.transfer &&
+                    (!g_config.resolve_effect || resolve_copy_boundary(caller))) {
                     const void *matched = transfer_caller(caller);
                     if (matched && ++g_matching_transfers == g_config.submissions)
                         begin_transaction(const_cast<void *>(matched), @"selected_transfer");
@@ -1188,6 +1227,7 @@ static void capture_copy(GLenum target, GLint level, GLint dx, GLint dy, GLint x
 static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_storage,
                       bool resolved = false) {
     if (g_recursing || !name) return;
+    if (g_config.present_count && !g_config.workload) return;
     pthread_mutex_lock(&g_transaction_lock);
     @autoreleasepool {
         if (g_acquisition && !g_acquisition.load()->failure) {

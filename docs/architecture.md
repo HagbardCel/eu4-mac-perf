@@ -364,34 +364,42 @@ operations, synchronization and submission strategy.
 | Executable live workload | Replayable projection from admitted native state | Incremental typed execution with no retained workload | Explicit workload intent. Retain the initial resources and ordered operations needed by replay |
 | Evidence and comparison | Authentic O and candidate G | Candidate M | One verifier-facing observation identity. Separate verified acquisition, boundary pairing, scene/input correspondence and pixel results |
 
-The replay schedule now admits frame boundaries on both backends.
-Independently owned texture levels remain a harness gap. A missing Metal engine replacement,
-unsupported native format or unrepresented state transition is a rendering
-domain limit. Record that limit at the reached boundary.
+For live observation, the same selection works with mode `gl`, `gl-live`,
+or `metal-live`:
 
-Use the existing workload representation and observation manifest for both
-acquisition intents. Image-only capture retains a verified observation at
-the selected boundary. Replayable acquisition additionally retains the
-dependency closure, initial resource contents and operations in order.
-Capture-time observations never initialize replay after the first operation.
-For Metal, the typed resource and operation boundary is the authority for
-projection. The original shader stages and derived executable artifacts
-carry separate identities. Candidate workloads remain candidate evidence.
+- `{"present_indices":[1,302,613]}` retains only those engine presentations.
+- `{"present_indices":[1,2],"intent":"workload"}` retains a consecutive
+  startup stream and the selected images. `max_operations` bounds that stream.
+- `{"function":"_GfxResolve","caller_rva":"0xed7926","occurrence":2,"resource":"destination","phase":"after"}`
+  retains the destination at the second completed resolve effect at that
+  caller. An entry that produces no transfer consumes no occurrence.
+
+An engine caller and ordinal establish a logical boundary. A verified shared
+scene and input still require independent evidence. Missing selected boundaries
+are reported as incomplete. `duration_ms` and `max_bytes` bound acquisition.
+
+Replayable acquisition retains the dependency closure, initial resource
+contents and ordered operations. OpenGL projects observed state; Metal records
+admitted typed descriptors and operations. Original shader stages carry their
+own identities alongside derived artifacts. Metal workloads are candidate
+evidence. The Metal engine's live resolve currently admits target-backed
+destinations. Ordinary textures are observable in replay. Capture refuses
+unrepresented resource transitions, including live Metal target retirement
+during the requested workload.
 
 ## Ordered observation selection
 
-The native adapter accepts an optional `(operation, target)` schedule.
-An ordinary operation observes the target after execution. At a frame
-boundary it observes the contents before swap or drawable reuse. Both
-backends retain the target image with a SHA-256 identity in
-`observations.json`. This is selection data, not a second
-execution model: one prepared resource set, no restored intermediate. The
-trusted OpenGL observer is limited to the selected operation indices; the Metal
-adapter encodes each selected observation as an ordered texture-to-buffer blit
-on the same prepared command buffer and retains it after the single completion.
-The exact ordered comparator
-(`tools/compare.compare_observations`) owns observation comparison and the
-earliest-divergence report; it is not part of either backend.
+`eu4_replay` accepts `stop_after` with an inclusive, zero-based operation
+index. Both backends execute every predecessor with the same initial input.
+Use the selected observations as prefix evidence. An implicit final image is
+only retained for full replay.
+Use `operation:target` for render targets, `operation:texture:index:level`
+for standalone texture levels, or `operation:destination` for the logical
+destination of a transfer. At frame boundaries, the drawable is observed
+before swap or reuse. Both backends retain images with their logical resource
+identity, layout, origin and SHA-256 digest in `observations.json`.
+OpenGL reads at the selected boundary and Metal orders readback in the native
+command stream. The shared comparator verifies and normalizes the results.
 
 The typed contract additionally represents a generic constant vertex-attribute
 value and cube textures with six faces per level. Both are required by the

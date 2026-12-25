@@ -1824,7 +1824,7 @@ static bool renderable_texture_format(MTLPixelFormat format) {
 /* Descriptor capabilities are admitted before any native resource or pipeline
  * is created. The depths are retained for texture allocation. */
 static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
-                                            char *reason,
+                                            const Eu4ObservationSchedule *schedule, char *reason,
                                             size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
     resources->texture_depths.assign(workload->texture_count, 0);
@@ -1844,6 +1844,16 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
             if (depth > resources->texture_depths[binding->texture_index]) {
                 resources->texture_depths[binding->texture_index] = depth;
             }
+        }
+    }
+    for (size_t i = 0; schedule && i < schedule->count; ++i) {
+        Eu4Observation item = schedule->items[i];
+        Eu4ObservationExtent extent;
+        if (!eu4_observation_resource(workload, &item, &extent))
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED, "observation resource is unsupported");
+        if (extent.target_backing < 0) {
+            int32_t depth = item.level - workload->textures[item.target].base_level;
+            resources->texture_depths[item.target] = std::max(resources->texture_depths[item.target], depth);
         }
     }
     for (size_t i = 0; i < workload->texture_count; i++) {
@@ -3962,10 +3972,10 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
     return EU4_OK;
 }
 
-Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
-                        const Eu4MetalProgram *const *programs,
-                        size_t program_count, Eu4MetalResources **out,
-                        char *reason, size_t reason_size) {
+Eu4Status metal_prepare_observed(id<MTLDevice> device, const Eu4Workload *workload,
+                                const Eu4MetalProgram *const *programs, size_t program_count,
+                                const Eu4ObservationSchedule *schedule, Eu4MetalResources **out,
+                                char *reason, size_t reason_size) {
     if (device == nil || workload == NULL || out == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no workload or Metal device was supplied");
@@ -4026,7 +4036,7 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
             &current_targets(resources)[i], i, reason, reason_size);
     }
     if (status == EU4_OK) status = check_operations(resources, reason, reason_size);
-    if (status == EU4_OK) status = check_texture_capabilities(resources, reason, reason_size);
+    if (status == EU4_OK) status = check_texture_capabilities(resources, schedule, reason, reason_size);
     if (status == EU4_OK) status = check_sampler_descriptors(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_buffers(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_targets(resources, reason, reason_size);
@@ -4057,6 +4067,13 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     resources->texture_alive.assign(workload->texture_count, 1);
     *out = resources;
     return EU4_OK;
+}
+
+Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
+                        const Eu4MetalProgram *const *programs, size_t program_count,
+                        Eu4MetalResources **out, char *reason, size_t reason_size) {
+    return metal_prepare_observed(device, workload, programs, program_count, nullptr,
+                                  out, reason, reason_size);
 }
 
 static Eu4Status execute_lifecycle(Eu4MetalResources *resources,
@@ -4762,6 +4779,13 @@ id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
         return nil;
     }
     return target.color;
+}
+
+extern "C" const Eu4Target *metal_texture_owner(Eu4MetalResources *resources, uint32_t texture_index) {
+    if (!resources || texture_index >= resources->textures.size()) return nullptr;
+    const int32_t owner = resources->textures[texture_index].owner_target;
+    return owner >= 0 && target_available(resources, (uint32_t)owner)
+        ? &current_targets(resources)[owner] : nullptr;
 }
 
 extern "C" id<MTLTexture> metal_texture(Eu4MetalResources *resources,

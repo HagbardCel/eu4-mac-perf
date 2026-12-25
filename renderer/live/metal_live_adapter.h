@@ -34,33 +34,35 @@ namespace eu4::re::gfx { struct GfxRetainedUniforms; }
 
 typedef struct {
     const char *checkpoint_out_dir;  /* retained diagnostics directory */
-    uint32_t present_index;         /* zero retains the legacy selection */
+    uint32_t present_indices[16];
+    uint32_t present_count;
+    uint64_t max_bytes;
+    uint32_t resolve_caller, resolve_occurrence;
+    uint32_t workload_operations;  /* zero selects image-only acquisition */
 } Eu4LiveMetalConfig;
 
-enum { EU4_LIVE_METAL_LATER_PRESENT_INDEX = 302 };
-
 typedef struct {
-    uint32_t width, height;
+    uint32_t index, width, height;
     uint64_t caller_rva;
+    char file[64], sha256[65];
 } Eu4LiveMetalFrame;
 
 typedef struct {
+    uint32_t caller, occurrence, texture, width, height, format, samples;
+    bool bgra;
+    char sha256[65];
+} Eu4LiveMetalDestination;
+
+typedef struct {
     uint64_t ops_executed;
-    Eu4LiveMetalFrame first_frame, later_frame;
-    bool checkpoint_reached;
-    bool presented_reached;
-    bool later_present_reached;
-    bool terminal_failure;
-    uint32_t present_count;
-    uint32_t later_present_index;
-    uint32_t checkpoint_width;
-    uint32_t checkpoint_height;
-    char checkpoint_image[64];
-    char checkpoint_image_sha256[65];
-    char presented_image[64];
-    char presented_image_sha256[65];
-    char later_present_image[64];
-    char later_present_image_sha256[65];
+    bool checkpoint_reached, terminal_failure;
+    uint32_t present_count, frame_count;
+    uint32_t checkpoint_width, checkpoint_height;
+    char checkpoint_image[64], checkpoint_image_sha256[65];
+    Eu4LiveMetalFrame frames[16];
+    Eu4LiveMetalDestination destination;
+    uint32_t workload_operations;
+    char workload_sha256[65], workload_problem[128];
 } Eu4LiveMetalReport;
 
 #ifdef __OBJC__
@@ -224,7 +226,7 @@ Eu4Status eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_resolve_texture(
     Eu4LiveMetalAdapter *adapter, uint32_t target_index,
     const void *engine_texture_ptr, uint32_t width, uint32_t height,
-    char *reason, size_t reason_size);
+    char *reason, size_t reason_size, uint64_t caller_rva = 0, bool *observed = nullptr);
 Eu4Status eu4_live_metal_match_prepared(
     const Eu4LiveMetalAdapter *adapter, const void *header,
     const char *engine_attributes_sha256, const Eu4MetalProgram **program,

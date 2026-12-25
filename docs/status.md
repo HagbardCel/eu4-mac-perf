@@ -10,7 +10,7 @@
 - **Latest comparison** Window 11 matched resolve arguments and header
   preservation at invocations 1 and 2. GPU destination contents remain open.
 - **Dossier and evidence** Read the [Window 11 resolve section](knowledge/gfx/textures/_GfxResolve.md#window-11-default-drawable-msaa-experiment).
-  Pair fresh O/G post-copy readbacks at the observed caller. Retain the cumulative framebuffer check.
+  Pair fresh O/G destination observations with the shared logical resolve selector. Retain the cumulative framebuffer check.
 
 - **Integrated renderer (`redevelopment`, Windows 1–10 + C1–C5 + V1/T1/T3 + PR #376):**
   Exclusive Metal covers `_GfxInit`, dynamic GLSL 1.20→MSL (`flip_v` incl. Allman

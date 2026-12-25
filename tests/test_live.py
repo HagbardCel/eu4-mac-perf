@@ -21,6 +21,7 @@ from tests.test_capture import (acquisition_patches, acquisition_receipt,
                                 assert_refused as _refused, build_scratch, scratch_copy,
                                 verify_problems)
 from tools import candidate as artifacts, capture, live_session, original_process
+from tools.compare import compare_observations
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file
 
 HOST_CONTROLS = ("adapter_and_fallback_lifecycle", "init_abi_witness_and_state_refusals",
@@ -67,8 +68,8 @@ def _acquire_context(scratch, evidence, target, mocks, runner=_fake_metal_runner
 
 
 class LiveMetalTests(unittest.TestCase):
-    def _assert_host_passes(self, cmd: list[str], architecture: str) -> None:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    def _assert_host_passes(self, cmd: list[str], architecture: str, *, env=None) -> None:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
         code = result.returncode
         status = f"signal {-code}" if code < 0 else str(code)
         message = f"{architecture} host {cmd[0]} exited {status}\n{result.stdout}{result.stderr}"
@@ -81,7 +82,16 @@ class LiveMetalTests(unittest.TestCase):
         host = support.build(architecture) / "eu4-live-host"
         if not host.is_file():
             self.skipTest(f"{architecture} live host is not built: {host}")
-        self._assert_host_passes([str(host)], architecture)
+        directory = support.scratch(self) / "acquired"
+        self._assert_host_passes([str(host)], architecture,
+                                 env={**os.environ, "EU4_TEST_LIVE_WORKLOAD_DIR": str(directory)})
+        if architecture == "arm64":
+            support.hosts(self)
+            schedule = [(1, 0), (3, 0)]
+            g_dir, _, gl = support.replay_run(self, "gl", directory, observations=schedule)
+            m_dir, _, metal = support.replay_run(self, "metal", directory, observations=schedule)
+            result = compare_observations(gl, metal, reference_dir=g_dir, candidate_dir=m_dir)
+            self.assertEqual(result["status"], "exact", result)
 
     def test_host_controls_arm64(self):
         self._host_controls("arm64")
