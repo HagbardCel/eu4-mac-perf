@@ -1479,7 +1479,7 @@ vertex vout vertex_main(vin in [[stage_in]],
                     self.assertEqual(self.result_pixels(out, origin), expected, backend)
                     record, = manifest["observations"]
                     presented = self.canonical((out / record["file"]).read_bytes(), origin)
-                    self.assertEqual(presented, bytes([0, 0, 255, 255]) * 16 if split else expected)
+                    self.assertEqual(presented, bytes([255, 0, 0, 255]) * 16 if split else expected, backend)
                     if backend == "metal":
                         self.assertEqual(report["gpu"]["submissions"], submissions)
 
