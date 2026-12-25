@@ -679,7 +679,7 @@ def _verify_original_process(process: dict, problems: list[str]) -> None:
 
 def _metal_selection(selection: object) -> None:
     if not isinstance(selection, dict) or selection.keys() != {"present_index"}:
-        raise CaptureRequestError("Metal selection takes only present_index")
+        raise CaptureRequestError("Metal selection takes present_index with no GL selectors")
     try:
         _bounded("present_index", selection["present_index"], *SELECTORS["present_index"])
     except CaptureError as error:
