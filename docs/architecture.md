@@ -345,12 +345,46 @@ The renderer exposes the shared bind-before-submit operation (`gl_bind`) and the
 legacy context helper, so the native capture fixture reuses ordinary prepared
 resources instead of implementing a second renderer.
 
+## Capture and replay capability parity
+
+OpenGL and Metal must provide equivalent observation and execution capabilities
+throughout the supported rendering domain. Shared selection, workload and
+evidence semantics have one implementation. Each backend owns its API
+operations, synchronization and submission strategy.
+
+| Experiment | OpenGL at `8d5653a` | Metal at `8d5653a` | Shared contract |
+| --- | --- | --- | --- |
+| Full replay | Canonical ordered workload | Same workload, with a derived program artifact when needed | One validated workload and input identity |
+| Bounded replay | Retained prefix can be replayed as a workload | Same, plus a narrow incremental draw/omit control | A prefix of the original stream, with predecessor state, for either backend |
+| Intermediate observation | Scheduled render targets | Scheduled render targets, copied in command order | One schedule and manifest |
+| Frame observations | Live consecutive windows and individual engine-index selection | First frame and one additional selected frame | One bounded list of engine presentations. Frame boundaries also belong in the replay schedule |
+| Texture observations | Live copy into a standalone texture level | Existing GPU resolve path | Select a readable texture level or the logical destination of an admitted transfer |
+| Transfer observations | Live copy and blit color destinations | Resolve executes but lacks the equivalent live readback | Compare the effect at the matched engine invocation. Record API operations as witnesses |
+| Live images | Receipt-bound frame and transfer payloads | Receipt-bound presentation payloads | Verify native witnesses, extent, format, layout and digest before common comparison |
+| Executable live workload | Replayable projection from admitted native state | Incremental typed execution with no retained workload | Explicit workload intent. Retain the initial resources and ordered operations needed by replay |
+| Evidence and comparison | Authentic O and candidate G | Candidate M | One verifier-facing observation identity. Separate verified acquisition, boundary pairing, scene/input correspondence and pixel results |
+
+The replay schedule now admits frame boundaries on both backends.
+Independently owned texture levels remain a harness gap. A missing Metal engine replacement,
+unsupported native format or unrepresented state transition is a rendering
+domain limit. Record that limit at the reached boundary.
+
+Use the existing workload representation and observation manifest for both
+acquisition intents. Image-only capture retains a verified observation at
+the selected boundary. Replayable acquisition additionally retains the
+dependency closure, initial resource contents and operations in order.
+Capture-time observations never initialize replay after the first operation.
+For Metal, the typed resource and operation boundary is the authority for
+projection. The original shader stages and derived executable artifacts
+carry separate identities. Candidate workloads remain candidate evidence.
+
 ## Ordered observation selection
 
-The native adapter accepts an optional `(operation, target)` schedule. After the
-requested operation completes against the same persistent resources, the adapter
-reads the target through the existing readback path and retains it with a
-SHA-256 identity in `observations.json`. This is selection data, not a second
+The native adapter accepts an optional `(operation, target)` schedule.
+An ordinary operation observes the target after execution. At a frame
+boundary it observes the contents before swap or drawable reuse. Both
+backends retain the target image with a SHA-256 identity in
+`observations.json`. This is selection data, not a second
 execution model: one prepared resource set, no restored intermediate. The
 trusted OpenGL observer is limited to the selected operation indices; the Metal
 adapter encodes each selected observation as an ordered texture-to-buffer blit

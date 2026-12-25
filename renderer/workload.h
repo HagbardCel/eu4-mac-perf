@@ -476,8 +476,8 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size);
 
-/* One requested execution observation: after `operation` completes, the
- * adapter reads `target` through the existing readback path. */
+/* Read `target` after `operation`, or at presentation before drawable reuse
+ * when `operation` is a frame boundary. */
 typedef struct {
     uint32_t operation;
     uint32_t target;

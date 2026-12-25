@@ -1474,29 +1474,14 @@ vertex vout vertex_main(vin in [[stage_in]],
                     else [clear, draw, {"kind": "frame"}])
                 document["output"] = "t"
                 program = support.translated(self, directory, document)
-                for backend, origin, out, report, _ in self.backend_runs(
-                        directory, program):
-                    self.assertEqual(self.result_pixels(out, origin), expected,
-                                     backend)
+                for backend, origin, out, report, manifest in self.backend_runs(
+                        directory, program, [(1 if split else 2, 0)]):
+                    self.assertEqual(self.result_pixels(out, origin), expected, backend)
+                    record, = manifest["observations"]
+                    presented = self.canonical((out / record["file"]).read_bytes(), origin)
+                    self.assertEqual(presented, bytes([0, 0, 255, 255]) * 16 if split else expected)
                     if backend == "metal":
-                        self.assertEqual(report["gpu"]["submissions"],
-                                         submissions)
-        # Observation before and after an interior frame boundary is ordered;
-        # an observation scheduled at the boundary itself is refused consistently.
-        document["operations"] = [clear, {"kind": "frame"}, draw]
-        program = support.translated(self, directory, document)
-        for backend, artifact in (("gl", None), ("metal", program)):
-            with self.subTest(observations=backend):
-                _, _, manifest = support.replay_run(
-                    self, backend, directory, program=artifact,
-                    observations=[(0, 0), (2, 0)])
-                self.assertEqual(len(manifest["observations"]), 2)
-                refused = replay(
-                    backend, directory, support.scratch(self),
-                    program=artifact, observations=[(0, 0), (1, 0), (2, 0)])
-                self.assertFalse(refused["ok"], refused)
-                self.assertEqual(refused["execution"], "unsupported", refused)
-                self.assertIn("frame boundary", refused["reason"].lower())
+                        self.assertEqual(report["gpu"]["submissions"], submissions)
 
     def test_ordered_vertex_bindings_are_draw_local(self):
         support.host(self, "metal")
@@ -2443,8 +2428,9 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                                  (backend, bad_sched, refused))
                 self.assertIn("undefined colour contents", refused["reason"])
             out, _, manifest = support.replay_run(self, backend, obs_dir,
-                                                  observations=[(0, 0), (1, 1), (3, 1), (4, 0)])
-            for op_idx, tgt_idx, expect in ((0, 0, red), (1, 1, green), (3, 1, blue), (4, 0, yellow)):
+                                                  observations=[(0, 0), (1, 1), (2, 0), (3, 1), (4, 0), (5, 0)])
+            for op_idx, tgt_idx, expect in ((0, 0, red), (1, 1, green), (2, 0, red),
+                                            (3, 1, blue), (4, 0, yellow), (5, 0, yellow)):
                 self.assertEqual(observed(out, manifest, op_idx, target=tgt_idx), expect * 16, (backend, op_idx))
             obs_runs[backend] = (out, manifest)
         cmp_obs = compare_observations(obs_runs["gl"][1], obs_runs["metal"][1],

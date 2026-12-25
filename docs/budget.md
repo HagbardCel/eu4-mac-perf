@@ -10,13 +10,10 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The current harness ceiling is **63,759 LOC**. The
-GPU evidence request permits a scoped increase from 63,060 LOC. The net
-increase to the ceiling is 699 LOC, using the four available lines first.
-The previous 60 LOC increase from 63,000 LOC covered Window 10 tooling
-fixes T1–T3. The 3,220 LOC increase from 59,780 LOC covered PR #376
-(`c245449a` → `af34bcb6`). Only measured harness savings free capacity
-for other work.
+**Harness limits.** The active ceiling is **63,060 LOC**. The increase
+from 63,000 LOC covered Window 10 tooling fixes T1–T3. The 3,220 LOC
+increase from 59,780 LOC covered PR #376 (`c245449a` → `af34bcb6`).
+Only measured harness savings free capacity for other work.
 Preserve historical records. Report any breach and resolve it before further
 growth. Promotion and merge require compliance with the approved ceiling.
 
@@ -24,7 +21,7 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
-### GPU observations for the next migration window
+### PR #378 initial GPU observations proposal
 
 The comparison and capture extensions share the existing verified evidence
 paths. The GL observer reuses attachment inspection and readback to observe
@@ -47,8 +44,60 @@ copy and resolve outputs.
 | **Harness total** | **863** | **160** | **+703** |
 | **Migration total** | **0** | **0** | **0** |
 
-The census is **63,759 harness LOC** (+9,369 from B0), **14,356 migration LOC**
-and **78,115 LOC total**. Temporary overlap is zero.
+At `8d5653a0`, the proposal measured **63,759 harness LOC** (+9,369 from
+B0), **14,356 migration LOC** and **78,115 LOC total**. Temporary overlap
+was zero. The review requires a parity revision before deciding on a new
+baseline.
+
+### PR #378 parity revision budget estimate
+
+The interim audit and consolidation reduce the proposal by 42 LOC
+(88 added and 130 removed), including 39 enabling LOC and three test LOC.
+The interim census is **63,717 harness LOC** (+661 from `695df550`),
+**14,356 migration LOC** and **78,073 LOC total**. The draft remains above
+the approved ceiling by 657 LOC. Temporary overlap is zero.
+
+The immediate need is to run the same GPU experiment on O, G and M through
+one selection and comparison contract. Continue using the existing launch
+owner and artifact admission. In replay, extend the shared schedule and
+native host. Consolidate Metal's ordered and live readback primitives.
+Move backend-independent workload serialization out of the GL projection
+and record Metal's existing typed lifecycle and operations. Native GL
+state reconstruction and Metal execution remain with their current owners.
+
+The estimate is incremental from `8d5653a0`. It includes replacing the
+single-index Metal selector, retiring GL-specific transfer identities as
+comparison keys, and consolidating replay admission and image retention.
+
+| Responsibility | Estimated added | Estimated removed | Estimated net |
+| --- | ---: | ---: | ---: |
+| Shared selection and live boundary witnesses | 380 | 260 | +120 |
+| Native live destination readback | 470 | 190 | +280 |
+| Shared replay scheduling and readback | 540 | 240 | +300 |
+| Canonical workload and lifecycle retention | 1,000 | 350 | +650 |
+| Comparison, admission and provenance | 220 | 120 | +100 |
+| Shared native and evidence controls | 480 | 200 | +280 |
+| **Total** | **3,090** | **1,360** | **+1,730** |
+
+This projects **65,489 harness LOC** (+2,433 from `695df550`) and zero
+migration LOC. The proposed provisional ceiling is **65,600 LOC** pending
+explicit approval and reconciliation against the measured diff. The most
+uncertain item is replayable Metal capture. Incremental submission
+descriptors borrow data and the backend owns runtime resource state.
+Capture must retain payloads before those lifetimes end and prove the
+dependency closure before publishing a workload.
+
+Metal and OpenGL native readback APIs, the existing loader and the shared
+replay host cover the required observation primitives. An external
+API-specific frame debugger can inspect a trace but cannot provide the
+common canonical workload or join the application's admission and
+settlement path. The revision is scoped to the existing rendering domain
+and the existing experiment lifecycle.
+
+Verification uses parameterized native GL/Metal replay and capture controls,
+negative payload and identity checks, launch isolation and restoration
+regressions, and one admitted authentic O/G/M comparison at an existing
+engine boundary.
 
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 

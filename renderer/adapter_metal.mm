@@ -231,7 +231,7 @@ static Eu4Status replay(const Eu4Workload *workload,
                         const Eu4ObservationSchedule *observations,
                         Eu4MetalIdentity *identity, char *reason,
                         size_t reason_size) {
-    Eu4Status status = eu4_observation_schedule_check(workload, observations,
+    Eu4Status status = eu4_workload_check_observations(workload, observations,
                                                       reason, reason_size);
     if (status != EU4_OK) return status;
     if (omit && observations != NULL && observations->count > 0) {
@@ -269,28 +269,10 @@ static Eu4Status replay(const Eu4Workload *workload,
         for (size_t i = 0;
              status == EU4_OK && i < workload->operation_count;
              i++) {
-            if (workload->operations[i].kind == EU4_OP_FRAME &&
-                i + 1 < workload->operation_count) {
-                status = eu4_metal_submit_command(command, reason, reason_size);
-                if (status == EU4_OK) {
-                    status = metal_complete_submission(resources, command,
-                                                       reason, reason_size);
-                }
-                if (status != EU4_OK) break;
-                submissions++;
-                command = [queue commandBuffer];
-                if (command == nil) {
-                    snprintf(reason, reason_size,
-                             "no Metal command buffer is available for the next frame");
-                    status = EU4_EXECUTION_ERROR;
-                    break;
-                }
-                status = metal_frame_transition(resources, i, command, reason,
-                                                reason_size);
-            } else {
-                status = metal_execute_operation(resources, i, command, reason,
-                                                 reason_size);
-            }
+            const bool changes_frame = workload->operations[i].kind == EU4_OP_FRAME &&
+                                       i + 1 < workload->operation_count;
+            if (!changes_frame)
+                status = metal_execute_operation(resources, i, command, reason, reason_size);
             while (status == EU4_OK && observations != NULL &&
                    next_observation < observations->count &&
                    observations->items[next_observation].operation == i) {
@@ -298,12 +280,6 @@ static Eu4Status replay(const Eu4Workload *workload,
                     &observations->items[next_observation];
                 const Eu4Target *target =
                     &workload->targets[request->target];
-                if (target == NULL) {
-                    snprintf(reason, reason_size,
-                             "observed target is outside the workload");
-                    status = EU4_INVALID_INPUT;
-                    break;
-                }
                 id<MTLTexture> texture = nil;
                 status = metal_prepare_readback(resources, request->target,
                                                 command, &texture, reason,
@@ -320,6 +296,24 @@ static Eu4Status replay(const Eu4Workload *workload,
                                       @"width": @(target->width),
                                       @"height": @(target->height)}];
                 next_observation++;
+            }
+            if (status == EU4_OK && changes_frame) {
+                status = eu4_metal_submit_command(command, reason, reason_size);
+                if (status == EU4_OK) {
+                    status = metal_complete_submission(resources, command,
+                                                       reason, reason_size);
+                }
+                if (status != EU4_OK) break;
+                submissions++;
+                command = [queue commandBuffer];
+                if (command == nil) {
+                    snprintf(reason, reason_size,
+                             "no Metal command buffer is available for the next frame");
+                    status = EU4_EXECUTION_ERROR;
+                    break;
+                }
+                status = metal_frame_transition(resources, i, command, reason,
+                                                reason_size);
             }
         }
         if (status == EU4_OK) {

@@ -618,6 +618,8 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
                 restoration_path, directory)
             operational.extend(restoration_problems)
     if isinstance(launch, dict):
+        if frame is not None:
+            frame["launch_sha256"] = sha256_bytes(live_session.json_bytes(launch))
         state = original_process.direct_launch_state(launch)
         if state == "terminated":
             settled = restoration_seen and restoration_ok
@@ -894,7 +896,8 @@ def _verify_metal(directory: Path, request: dict, retained: str,
             frames = _verify_metal_frames(directory, report, selected, frame)
             if frame is not None:
                 frame.update(run_pid=launch["pid"], request_sha256=retained,
-                             observation_sha256=report_sha, status=report.get("status"))
+                             observation_sha256=report_sha, status=report.get("status"),
+                             launch_sha256=sha256_bytes(live_session.json_bytes(launch)))
         except CAPTURE_RECORD_ERRORS as error:
             scientific.append(f"Metal presentation evidence: {error}")
     scientific_status = evaluation["scientific"]["status"] if evaluation else "missing_receipt"

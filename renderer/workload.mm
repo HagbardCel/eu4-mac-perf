@@ -2537,11 +2537,6 @@ static Eu4Status validate_ordered_with_observations(
                               @"operation %zu presents a target with undefined colour contents", i);
                 break;
             }
-            if (i + 1 < workload->operation_count) {
-                for (size_t t = 0; t < workload->target_count; t++) {
-                    if (workload->targets[t].drawable) target_defined[t] = 0u;
-                }
-            }
         } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
             const Eu4BufferUpdate *update = &operation->value.buffer_update;
             if (update->data.size > 0 && indexed[update->buffer]) {
@@ -2576,8 +2571,7 @@ static Eu4Status validate_ordered_with_observations(
         }
         while (next_obs < obs_count && schedule->items[next_obs].operation == i) {
             const uint32_t observed_target = schedule->items[next_obs].target;
-            if (observed_target >= workload->target_count ||
-                !(target_defined[observed_target] & EU4_ASPECT_COLOR)) {
+            if (!(target_defined[observed_target] & EU4_ASPECT_COLOR)) {
                 result = fail(reason, reason_size,
                               @"observation %zu reads target %u with undefined colour contents",
                               next_obs, observed_target);
@@ -2586,6 +2580,11 @@ static Eu4Status validate_ordered_with_observations(
             next_obs++;
         }
         if (result != EU4_OK) break;
+        // A frame observation sees the presented contents before drawable reuse.
+        if (operation->kind == EU4_OP_FRAME && i + 1 < workload->operation_count) {
+            for (size_t t = 0; t < workload->target_count; t++)
+                if (workload->targets[t].drawable) target_defined[t] = 0u;
+        }
     }
     if (result == EU4_OK &&
         !(target_defined[workload->output_target] & EU4_ASPECT_COLOR)) {
@@ -2612,8 +2611,21 @@ Eu4Status eu4_workload_check_observations(
     const Eu4Workload *workload, const Eu4ObservationSchedule *schedule,
     char *reason, size_t reason_size) {
     if (schedule == NULL || schedule->count == 0) return EU4_OK;
-    if (workload == NULL || schedule->items == NULL) {
+    if (workload == NULL || workload->operations == NULL || schedule->items == NULL) {
         return fail(reason, reason_size, @"observation schedule is missing");
+    }
+    for (size_t i = 0; i < schedule->count; i++) {
+        const Eu4Observation &item = schedule->items[i];
+        if (item.operation >= workload->operation_count || item.target >= workload->target_count)
+            return fail(reason, reason_size,
+                        @"observation %zu names an operation or target outside the workload", i);
+        if (i > 0) {
+            const Eu4Observation &prev = schedule->items[i - 1];
+            if (item.operation < prev.operation ||
+                (item.operation == prev.operation && item.target <= prev.target))
+                return fail(reason, reason_size,
+                            @"observation %zu is not in strictly increasing (operation, target) order", i);
+        }
     }
     return validate_ordered_with_observations(workload, schedule, reason,
                                               reason_size);

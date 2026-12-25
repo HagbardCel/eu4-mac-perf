@@ -1177,13 +1177,13 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         fixture = self.fixture(gl_live=True)
         frame_name = "frame-0-pre.bgra"
         pixels = bytes((0, 0, 0, 255)) * 2
-        pid = 50
+        pid, window_id = 50, 90
         ordinal = 613
 
         def run(launch, raw, *, candidate=None, **_kwargs):
-            nonlocal pid
+            nonlocal window_id
             effective = capture.load_request(raw)
-            pid += 1
+            window_id += 1
             payload = pixels
             (raw / frame_name).write_bytes(payload)
             process = dict(architecture="x86_64", macos_build="test", main_image_matched=True,
@@ -1212,7 +1212,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             report.write_text(json.dumps(observation))
             receipt = acquisition_receipt(effective, launch["display"], request_sha256=digest, pid=pid,
                                           observation_sha256=sha256_file(report), loaded_paths=loaded)
-            receipt["window_probes"][0].update(pid=pid, game_window={"window_id": 91})
+            receipt["window_probes"][0].update(pid=pid, game_window={"window_id": window_id})
             (raw / "launch-receipt.json").write_text(json.dumps(receipt))
             return receipt
 
@@ -1222,7 +1222,10 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             paths = [Path(row["acquisition"]) / frame_name for row in (original, candidate)]
             args = SimpleNamespace(reference=paths[0], actual=paths[1], width=2, height=1,
                                    reference_layout=None, reference_origin=None, actual_layout=None, actual_origin=None)
-            self.assertEqual(_reviewed_frames(args)["mismatched_pixels"], 0)
+            self.assertEqual(_reviewed_frames(args)["correspondence"], {
+                "acquisition": "verified", "execution_boundary": "matched",
+                "boundary": {"entry": "_GfxPresent", "caller": "0x1234", "invocation": 613},
+                "scene_inputs": "unestablished"})
             pixels = bytes((1, 0, 0, 255, 0, 0, 0, 255))
             changed = capture._acquire_direct(fixture.operator, "gl-live", site="all", selection={"frames": 1})
             args.actual = Path(changed["acquisition"]) / frame_name
@@ -1240,10 +1243,16 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             self.assertFalse(result["exact"])
             self.assertEqual(result["stability"]["stable_percent"], 50)
             self.assertEqual(result["stability"]["status"], "exact_within_stable_region")
-            self.assertEqual(result["unmasked"]["candidate"]["mismatched_pixels"], 1)
+            self.assertEqual(result["mismatched_pixels"], 1)
+            args.actual = paths[1]
+            result = _reviewed_frames(args)
+            self.assertTrue(result["exact"])
+            self.assertFalse(result["ensemble_exact"])
+            self.assertTrue(result["stability"]["candidate"]["exact"])
             args.minimum_stable_percent = 75
             self.assertEqual(_reviewed_frames(args)["stability"]["status"], "insufficient_reference")
             args.minimum_stable_percent = 10
+            args.actual = Path(changed["acquisition"]) / frame_name
             pixels = bytes((0, 0, 0, 255, 1, 0, 0, 255))
             args.held_out = original_frame()
             self.assertEqual(_reviewed_frames(args)["stability"]["status"], "unstable_held_out")
@@ -1253,7 +1262,9 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             args.stability_reference = [args.actual]
             with self.assertRaisesRegex(EvidenceError, "selected role"):
                 _reviewed_frames(args)
-            args.stability_reference = [args.reference]
+            copied = fixture.evidence / "research/dsh-capture-copy/acquisition"
+            shutil.copytree(args.reference.parent, copied)
+            args.stability_reference = [copied / frame_name]
             with self.assertRaisesRegex(EvidenceError, "independent"):
                 _reviewed_frames(args)
             ordinal += 1

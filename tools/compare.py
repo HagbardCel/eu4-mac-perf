@@ -399,6 +399,7 @@ def _stable_frames(reference, originals, held_out, actual, minimum_percent):
     def agreement(item):
         mismatches = int(np.count_nonzero(stable & np.any(baseline != pixels(item), axis=2)))
         return {"mismatching_pixels": mismatches, "matching_pixels": count - mismatches,
+                "exact": mismatches == 0 if count else None,
                 "agreement_percent": 100 * (count - mismatches) / count if count else None}
 
     candidate = agreement(actual)
@@ -432,8 +433,9 @@ def _reviewed_frames(args) -> dict:
         raise EvidenceError(str(error)) from error
     expected, observed = reference[1], actual[1]
     inputs = [reference, actual, *originals, *([held] if held else [])]
-    if len({item[1]["run_pid"] for item in inputs}) != len(inputs):
-        raise EvidenceError("live comparison requires independent acquisition processes")
+    if any(len({item[1][key] for item in inputs}) != len(inputs)
+           for key in ("acquisition", "launch_sha256")):
+        raise EvidenceError("live comparison requires independent acquisitions and launch receipts")
     anchor = expected.get("anchor")
     paired = bool(anchor and all(item[1].get("anchor") == anchor for item in inputs))
     if (stability or any(item[1].get("anchor") or item[1]["mode"] == "metal-live"
@@ -447,22 +449,16 @@ def _reviewed_frames(args) -> dict:
             if given is not None and given != frame[field]:
                 raise EvidenceError(f"the supplied {role} {field} disagrees with its witness")
     result = dict(_live_pixels(reference, actual), reference=expected, actual=observed,
-                  correspondence=anchor if paired else "unestablished")
-    if not paired and expected["samples"] != observed["samples"]:
-        raise EvidenceError("the framebuffer observations disagree on samples")
+                  correspondence={"acquisition": "verified",
+                                  "execution_boundary": "matched" if paired else "unestablished",
+                                  "boundary": anchor if paired else None,
+                                  "scene_inputs": "unestablished"})
     if stability:
-        result["unmasked"] = {
-            "candidate": {key: value for key, value in result.items()
-                          if key not in ("reference", "actual", "correspondence")},
-            "reference_runs": [dict(_live_pixels(reference, item), observation=item[1])
-                               for item in originals],
-            "held_out": dict(_live_pixels(reference, held), observation=held[1]),
-        }
+        full_images = [dict(_live_pixels(reference, item), observation=item[1])
+                       for item in (*originals, held)]
+        result["unmasked"] = {"reference_runs": full_images[:-1], "held_out": full_images[-1]}
         result["stability"] = _stable_frames(reference, originals, held, actual, minimum)
-        result["exact"] = (result["exact"] and
-                           result["stability"]["status"] == "exact_within_stable_region" and
-                           result["unmasked"]["held_out"]["exact"] and
-                           all(item["exact"] for item in result["unmasked"]["reference_runs"]))
+        result["ensemble_exact"] = result["exact"] and all(item["exact"] for item in full_images)
     return result
 
 

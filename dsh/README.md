@@ -709,11 +709,12 @@ alongside the original `reference` and the G or M `actual`. Pass another O
 frame as `held_out`. Each image must come from a separate launch and
 correspond to the same engine presentation. The held-out run and candidate
 are evaluated against pixels that agree exactly across the mask-building O
-runs. The default `minimum_stable_percent` is 10. The result includes stable
-coverage, exact pixel counts for candidate and held-out comparisons, and
-unmasked statistics. `exact_within_stable_region` requires sufficient coverage
-and exact agreement by both evaluated images within the mask. Read `exact`
-for full-frame equality across the set.
+runs. The default `minimum_stable_percent` is 10 for the coverage diagnostic.
+The top-level `exact` applies to the reference–candidate full-image pair.
+`stability.candidate.exact` measures equality inside the mask.
+`ensemble_exact` applies to full images across the set. The result reports
+whether capture evidence is verified and the execution boundary matches.
+Scene and input correspondence remain a separate evidence requirement.
 
 ### Post-transfer destination contents
 

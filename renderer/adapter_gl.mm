@@ -200,7 +200,7 @@ Eu4Status eu4_replay_gl(const Eu4Workload *workload, const char *out_dir,
                         const Eu4ObservationSchedule *observations,
                         Eu4GlIdentity *identity, char *reason,
                         size_t reason_size) {
-    Eu4Status status = eu4_observation_schedule_check(workload, observations,
+    Eu4Status status = eu4_workload_check_observations(workload, observations,
                                                       reason, reason_size);
     if (status != EU4_OK) return status;
     const Eu4Target *drawable_target = NULL;
