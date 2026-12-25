@@ -33,17 +33,20 @@ namespace eu4::re::gfx { struct GfxRetainedUniforms; }
 #endif
 
 typedef struct {
-    const char *checkpoint_out_dir;  /* retained clear diagnostics directory */
+    const char *checkpoint_out_dir;  /* retained diagnostics directory */
+    uint32_t present_index;         /* zero retains the legacy selection */
 } Eu4LiveMetalConfig;
 
-/* Fixed bounded ordinal of the later presented-frame diagnostic readback. The
- * first presentation retains checkpoint-present.bgra; presentation 302 retains
- * the same default colour content as checkpoint-present-later.bgra for
- * comparison with an original GL frame request that skips 300 presentations. */
 enum { EU4_LIVE_METAL_LATER_PRESENT_INDEX = 302 };
 
 typedef struct {
+    uint32_t width, height;
+    uint64_t caller_rva;
+} Eu4LiveMetalFrame;
+
+typedef struct {
     uint64_t ops_executed;
+    Eu4LiveMetalFrame first_frame, later_frame;
     bool checkpoint_reached;
     bool presented_reached;
     bool later_present_reached;
@@ -103,7 +106,7 @@ Eu4Status eu4_live_metal_default_target(Eu4LiveMetalAdapter *adapter,
 
 /* Copy the defined default colour texture into the current drawable and
  * present it through the retained layer. */
-Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
+Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_rva, char *reason,
                                 size_t reason_size);
 
 /* Reserve-before-publish ordinary buffer/texture identity. */
@@ -253,8 +256,6 @@ void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
 #ifdef EU4_LIVE_TESTING
 size_t eu4_live_test_active_adapters(void);
 void eu4_live_test_set_fault(int stage);
-void eu4_live_test_set_later_present_index(Eu4LiveMetalAdapter *adapter,
-                                           uint32_t index);
 #endif
 
 #ifdef __cplusplus

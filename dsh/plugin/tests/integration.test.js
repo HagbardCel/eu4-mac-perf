@@ -285,7 +285,6 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
   for (const [args, pattern] of [
     [{ request: '/outside' }, /candidate-relative/],
     [{ mode: 'metal-live', request: 'prepared' }, /cannot be combined/],
-    [{ mode: 'metal-live', selection: { frames: 1 } }, /requires mode gl/],
     [{ mode: 'gl', request: 'prepared' }, /cannot be combined/],
     [{ mode: 'gl', prepared_association: 'evidence:e3b' }, /requires mode metal-live/],
     [{ mode: 'gl', selection: ['frames'] }, /JSON object/],
@@ -298,10 +297,10 @@ test('eu4_live_compare and eu4_capture enforce their input boundaries', async t 
     'acquire', path.join(captureRouting.workspace, 'prepared'),
     JSON.stringify({ ...capture, candidateGl })])
   await captureRouting.execute('eu4_capture', { mode: 'metal-live',
-    prepared_association: 'evidence:e3b-consolidated-association' })
+    selection: { present_index: 613 }, prepared_association: 'evidence:e3b-consolidated-association' })
   assert.deepEqual(captureRouting.spawned[1].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
     'acquire-metal', JSON.stringify({ ...capture, candidateGl }),
-    '--prepared-association', 'evidence:e3b-consolidated-association'])
+    '--selection', JSON.stringify({ present_index: 613 }), '--prepared-association', 'evidence:e3b-consolidated-association'])
   await captureRouting.execute('eu4_capture', { mode: 'gl',
     selection: { frames: 1, skip_presentations: 300 } })
   assert.deepEqual(captureRouting.spawned[2].argv, [PYTHON, '-E', '-s', '-B', '-m', 'tools.capture',
@@ -313,14 +312,23 @@ test('retained framebuffer comparisons use the bound integration worker', async 
   const h = toolHarness(t, { integrationCommit: COMMIT, stdout: JSON.stringify({
     exact: false, pixels: 1, mismatched_pixels: 1, comparator_revision: COMMIT,
   }) })
-  const inputs = ['dsh-capture-original/acquisition/frame-0-pre.bgra', 'dsh-gl-candidate/gl-live/frame-0-pre.bgra']
+  const inputs = ['dsh-capture-original/acquisition/frame-0-pre.bgra',
+    'dsh-metal-candidate/metal-live/checkpoint-present-later.bgra',
+    'dsh-capture-stability/acquisition/frame-0-pre.bgra', 'dsh-capture-held-out/acquisition/frame-0-pre.bgra']
   for (const input of inputs) {
     const file = path.join(h.evidence, 'research', input)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, 'image')
   }
-  const [reference, actual] = inputs.map(value => 'evidence:' + value)
-  assert.equal((await h.execute('eu4_compare', { reference, actual })).mismatched_pixels, 1)
+  const [reference, actual, extra, held_out] = inputs.map(value => 'evidence:' + value)
+  assert.equal((await h.execute('eu4_compare', { reference, actual, stability_references: [extra],
+    held_out, minimum_stable_percent: 15 })).mismatched_pixels, 1)
+  assert.deepEqual(h.spawned[0].argv.slice(-6), [
+    '--stability-reference', path.join(h.evidence, 'research', inputs[2]),
+    '--held-out', path.join(h.evidence, 'research', inputs[3]), '--minimum-stable-percent', '15'])
+  await assert.rejects(h.execute('eu4_compare', { reference, actual, stability_references: ['local.bgra'] }),
+    /requires a retained original frame/)
+
   assert.equal(h.spawned[0].cwd, INFRA)
   assert.ok(h.spawned[0].argv.includes('--reviewed-frames'))
   assert.equal(h.confined.length, 0)
@@ -871,7 +879,10 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   assert.match(science.progress(advance, item => item.id !== resolver).missing.join(' '), new RegExp(discrepancy))
   const shifted = { ...resolveScope, invocations: { ...resolveScope.invocations, 'metal-live': 2 } }
   assert.equal(science.progress({ ...advance, scope: shifted, reason: 'M starts one invocation earlier' }, proof).ok, true)
-  assert.equal(science.progress({ ...settle, effects: ['resolve-copy'] }, proof).ok, false)
+  const extended = science.progress({ ...settle, effects: ['resolve-copy'] }, proof)
+  assert.equal(extended.ok, false)
+  assert.ok(extended.missing.includes('O/G needs resolve-copy'))
+  assert.ok(!extended.missing.some(item => item === 'O/G needs resolve-header-preservation'))
   const negative = { ...mismatch, artifact: '.build/negative.json', failed_effects: ['resolve-copy'] }
   const unrelated = structuredClone(negative)
   for (const item of [unrelated.identity.reference, unrelated.identity.candidate]) item.entry = '0x123'

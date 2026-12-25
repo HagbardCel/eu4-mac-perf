@@ -768,6 +768,8 @@ def _metal_live_config(report_path: Path, prepared: dict) -> dict:
         "executable_sha256": prepared["executable"]["sha256"],
         "library_sha256": prepared["library"]["sha256"],
     }
+    if "selection" in prepared:
+        config["present_index"] = prepared["selection"]["present_index"]
     binding = prepared.get("prepared_programs")
     if isinstance(binding, dict):
         config["prepared_programs_dir"] = binding["directory"]
@@ -1013,10 +1015,18 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
     except Exception as error:
         raise PrelaunchRefusal(str(error)) from error
 
-    def complete(receipt: dict, _placed: bool) -> bool:
+    selection = prepared.get("selection", {}).get("present_index")
+
+    def complete(receipt: dict, placed: bool) -> bool:
         native = read_metal_report(report_path, receipt.get("pid"), prepared, config_sha)
-        return native is not None and (native.get("status") in ("stopped", "shutdown") or
-                                       native.get("boundary_kind") in ("shim_failed", "patch_failed"))
+        if native is None:
+            return False
+        if native.get("status") in ("stopped", "shutdown") or \
+                native.get("boundary_kind") in ("shim_failed", "patch_failed"):
+            return True
+        reached = "presented_reached" if selection == 1 else "later_present_reached"
+        return (selection is not None and placed and receipt["loaded"] and
+                native.get("later_present_index") == selection and native.get(reached) is True)
 
     def settle_metal(receipt: dict) -> None:
         native, report_sha = None, None

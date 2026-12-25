@@ -10,18 +10,45 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of
-**63,060 LOC** (raised +60 from 63,000 LOC on 2026-12-24 for Window 10 tooling
-fixes T1–T3; prior +3,220 from 59,780 to 63,000 LOC covered PR #376 `c245449a`
-→ `af34bcb6`; +8,670 cumulative from B0).
-The allowance history below records earlier increases. Only measured harness
-savings free capacity for other work.
+**Harness limits.** The current harness ceiling is **63,759 LOC**. The
+GPU evidence request permits a scoped increase from 63,060 LOC. The net
+increase to the ceiling is 699 LOC, using the four available lines first.
+The previous 60 LOC increase from 63,000 LOC covered Window 10 tooling
+fixes T1–T3. The 3,220 LOC increase from 59,780 LOC covered PR #376
+(`c245449a` → `af34bcb6`). Only measured harness savings free capacity
+for other work.
 Preserve historical records. Report any breach and resolve it before further
 growth. Promotion and merge require compliance with the approved ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### GPU observations for the next migration window
+
+The comparison and capture extensions share the existing verified evidence
+paths. The GL observer reuses attachment inspection and readback to observe
+the transfer destination before the next submission. The Metal adapter
+uses its existing presentation readback with a request-bound index and
+replaces the test-only index setter. The Python comparator uses its existing
+canonical pixel decoder for full-frame comparison and O-only masks. Native
+graphics APIs supply synchronous readback. The existing receipt and report
+verify placement, process, payload and presentation identities. The controls
+exercise independent O runs, missing or tampered frame evidence, and known
+copy and resolve outputs.
+
+| Role / Responsibility | Added from `695df550` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — GL observation and capture admission | 465 | 81 | +384 |
+| Harness — Comparison and process capture | 102 | 12 | +90 |
+| Harness — Live Metal presentation | 42 | 22 | +20 |
+| Harness — DSH tool routing | 25 | 11 | +14 |
+| Harness — Native host, Python and DSH controls | 229 | 34 | +195 |
+| **Harness total** | **863** | **160** | **+703** |
+| **Migration total** | **0** | **0** | **0** |
+
+The census is **63,759 harness LOC** (+9,369 from B0), **14,356 migration LOC**
+and **78,115 LOC total**. Temporary overlap is zero.
 
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 

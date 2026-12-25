@@ -371,26 +371,99 @@ def compare_observations(reference: dict, candidate: dict, *,
     }
 
 
+def _live_pixels(reference, actual):
+    expected_bytes, expected = reference
+    actual_bytes, observed = actual
+    for field in ("width", "height", "format", "kind"):
+        if expected[field] != observed[field]:
+            raise EvidenceError(f"the live observations disagree on {field}")
+    return compare_pixels(
+        expected_bytes, actual_bytes, width=expected["width"], height=expected["height"],
+        reference_layout=expected["layout"], reference_origin=expected["origin"],
+        actual_layout=observed["layout"], actual_origin=observed["origin"])
+
+
+def _stable_frames(reference, originals, held_out, actual, minimum_percent):
+    def pixels(item):
+        data, info = item
+        return canonical_pixels(data, **{key: info[key] for key in
+                                        ("width", "height", "layout", "origin")})
+
+    baseline = pixels(reference)
+    stable = np.ones(baseline.shape[:2], dtype=bool)
+    for original in originals:
+        stable &= np.all(baseline == pixels(original), axis=2)
+    count = int(stable.sum())
+    percent = 100 * count / stable.size
+
+    def agreement(item):
+        mismatches = int(np.count_nonzero(stable & np.any(baseline != pixels(item), axis=2)))
+        return {"mismatching_pixels": mismatches, "matching_pixels": count - mismatches,
+                "agreement_percent": 100 * (count - mismatches) / count if count else None}
+
+    candidate = agreement(actual)
+    independent = agreement(held_out)
+    status = ("insufficient_reference" if not count or percent < minimum_percent
+              else "unstable_held_out" if independent["mismatching_pixels"]
+              else "divergent" if candidate["mismatching_pixels"]
+              else "exact_within_stable_region")
+    return {"pixels": stable.size, "stable_pixels": count, "stable_percent": percent,
+            "minimum_stable_percent": minimum_percent, "status": status,
+            "candidate": candidate, "held_out": independent}
+
+
 def _reviewed_frames(args) -> dict:
     from tools.capture import CaptureError, verified_frame
 
+    extra = getattr(args, "stability_reference", None) or []
+    held_path = getattr(args, "held_out", None)
+    threshold = getattr(args, "minimum_stable_percent", None)
+    stability = bool(extra or held_path is not None or threshold is not None)
+    minimum = 10.0 if threshold is None else threshold
+    if stability and (not 1 <= len(extra) <= 7 or held_path is None or not 0 < minimum <= 100):
+        raise EvidenceError("stability comparison needs 2–8 original references, one held-out original, "
+                            "and a minimum stable percentage greater than zero and at most 100")
     try:
-        reference, expected = verified_frame(args.reference, role="reference")
-        actual, observed = verified_frame(args.actual, role="actual")
+        reference = verified_frame(args.reference, role="original" if stability else "reference")
+        actual = verified_frame(args.actual, role="actual")
+        originals = [verified_frame(path, role="original") for path in extra]
+        held = verified_frame(held_path, role="original") if stability else None
     except CaptureError as error:
         raise EvidenceError(str(error)) from error
-    for field in ("width", "height", "samples"):
-        if expected[field] != observed[field]:
-            raise EvidenceError(f"the framebuffer observations disagree on {field}")
+    expected, observed = reference[1], actual[1]
+    inputs = [reference, actual, *originals, *([held] if held else [])]
+    if len({item[1]["run_pid"] for item in inputs}) != len(inputs):
+        raise EvidenceError("live comparison requires independent acquisition processes")
+    anchor = expected.get("anchor")
+    paired = bool(anchor and all(item[1].get("anchor") == anchor for item in inputs))
+    if (stability or any(item[1].get("anchor") or item[1]["mode"] == "metal-live"
+                         or item[1]["kind"] == "destination" for item in inputs)) and not paired:
+        raise EvidenceError("the acquisitions do not witness the same rendering situation")
+    if stability and (expected["kind"] != "frame" or observed["mode"] not in ("gl-live", "metal-live")):
+        raise EvidenceError("stability comparison needs a reconstructed GL or Metal frame")
     for role, frame in (("reference", expected), ("actual", observed)):
         for field in ("width", "height", "layout", "origin"):
             given = getattr(args, field if field in ("width", "height") else f"{role}_{field}")
             if given is not None and given != frame[field]:
                 raise EvidenceError(f"the supplied {role} {field} disagrees with its witness")
-    result = compare_pixels(reference, actual, width=expected["width"], height=expected["height"],
-                            reference_layout=expected["layout"], reference_origin=expected["origin"],
-                            actual_layout=observed["layout"], actual_origin=observed["origin"])
-    return dict(result, reference=expected, actual=observed)
+    result = dict(_live_pixels(reference, actual), reference=expected, actual=observed,
+                  correspondence=anchor if paired else "unestablished")
+    if not paired and expected["samples"] != observed["samples"]:
+        raise EvidenceError("the framebuffer observations disagree on samples")
+    if stability:
+        result["unmasked"] = {
+            "candidate": {key: value for key, value in result.items()
+                          if key not in ("reference", "actual", "correspondence")},
+            "reference_runs": [dict(_live_pixels(reference, item), observation=item[1])
+                               for item in originals],
+            "held_out": dict(_live_pixels(reference, held), observation=held[1]),
+        }
+        result["stability"] = _stable_frames(reference, originals, held, actual, minimum)
+        result["exact"] = (result["exact"] and
+                           result["stability"]["status"] == "exact_within_stable_region" and
+                           result["unmasked"]["held_out"]["exact"] and
+                           all(item["exact"] for item in result["unmasked"]["reference_runs"]))
+    return result
 
 
 def _reviewed_revision(revision: str) -> None:
@@ -414,6 +487,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--actual-manifest", type=Path,
                         help="candidate observations.json; payloads are relative to it")
     parser.add_argument("--reviewed-frames", metavar="REVISION")
+    parser.add_argument("--stability-reference", type=Path, action="append")
+    parser.add_argument("--held-out", type=Path)
+    parser.add_argument("--minimum-stable-percent", type=float)
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
     parser.add_argument("--reference-layout")
@@ -430,6 +506,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("the selected comparison mode does not accept "
                          + ", ".join(mixed))
 
+    if arguments.reviewed_frames is None:
+        reject_mixed(("--stability-reference", arguments.stability_reference),
+                     ("--held-out", arguments.held_out),
+                     ("--minimum-stable-percent", arguments.minimum_stable_percent))
     try:
         if arguments.reference_manifest is not None:
             if arguments.actual_manifest is None:

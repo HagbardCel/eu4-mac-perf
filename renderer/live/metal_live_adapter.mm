@@ -148,13 +148,6 @@ struct Eu4LiveMetalAdapter {
     Eu4LiveMetalReport report = {};
 };
 
-#ifdef EU4_LIVE_TESTING
-void eu4_live_test_set_later_present_index(Eu4LiveMetalAdapter *adapter,
-                                           uint32_t index) {
-    if (adapter != nullptr && index > 1) adapter->report.later_present_index = index;
-}
-#endif
-
 namespace {
 
 Eu4Status remember_reason(Eu4Status status, char *reason, size_t reason_size,
@@ -241,7 +234,8 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
         std::snprintf(adapter->checkpoint_dir, sizeof adapter->checkpoint_dir,
                       "%s", config->checkpoint_out_dir);
     }
-    adapter->report.later_present_index = EU4_LIVE_METAL_LATER_PRESENT_INDEX;
+    adapter->report.later_present_index = config && config->present_index
+        ? config->present_index : EU4_LIVE_METAL_LATER_PRESENT_INDEX;
     adapter->seed.output_target = EU4_NO_TARGET;
     Eu4Status status = metal_prepare_incremental(device, &adapter->seed, nullptr, 0,
                                                  &adapter->resources, reason, reason_size);
@@ -630,7 +624,7 @@ Eu4Status eu4_live_metal_default_target(Eu4LiveMetalAdapter *adapter,
     return EU4_OK;
 }
 
-Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
+Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_rva, char *reason,
                                 size_t reason_size) {
     if (adapter == nullptr || adapter->device == nil || adapter->queue == nil ||
         adapter->layer == nil || adapter->resources == nullptr) {
@@ -739,7 +733,9 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
         return status;
     }
     adapter->report.present_count = ordinal;
+    Eu4LiveMetalFrame frame = {adapter->backbuffer_width, adapter->backbuffer_height, caller_rva};
     if (capture_present) {
+        adapter->report.first_frame = frame;
         adapter->report.presented_reached = true;
         std::snprintf(adapter->report.presented_image,
                       sizeof adapter->report.presented_image, "%s", image_name);
@@ -748,7 +744,7 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
     }
     if (capture_later) {
         adapter->report.later_present_reached = true;
-        adapter->report.later_present_index = ordinal;
+        adapter->report.later_frame = frame;
         std::snprintf(adapter->report.later_present_image,
                       sizeof adapter->report.later_present_image, "%s", image_name);
         std::snprintf(adapter->report.later_present_image_sha256,

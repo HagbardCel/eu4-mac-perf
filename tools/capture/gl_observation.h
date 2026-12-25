@@ -162,6 +162,12 @@ Eu4Status eu4_gl_observe_before(Eu4GlObservation *observation,
                                 const Eu4Draw *draw, char *reason,
                                 size_t reason_size);
 
+/* A destination witness before a transfer and immediate readback after it.
+ * A zero texture target selects the draw framebuffer's color attachment. */
+Eu4Status eu4_gl_observe_destination(Eu4GlObservation *observation, int phase,
+                                    uint32_t texture_target, int level,
+                                    char *reason, size_t size);
+
 Eu4Status eu4_gl_observe_present(Eu4GlObservation *observation, char *reason, size_t size);
 
 Eu4Status eu4_gl_observe_clear(Eu4GlObservation *observation, uint32_t mask,

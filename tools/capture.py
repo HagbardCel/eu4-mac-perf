@@ -39,7 +39,11 @@ SELECTORS = {"caller_rva": (0, 2**63 - 1), "mode": (0, 0xFFFF),
              "submissions": (1, 100000), "max_operations": (1, 100000),
              "max_bytes": (1, 2**31), "duration_ms": (1, 120000), "start_clear": (1, 1),
              "uniform_probe": (0, 511), "frames": (1, 16), "startup": (1, 1),
-             "skip_presentations": (1, 100000)}
+             "skip_presentations": (1, 100000), "present_index": (1, 100000),
+             "transfer": (1, 3)}
+BLIT_KINDS = ("glBlitFramebufferEXT", "glBlitFramebuffer")
+TRANSFER_KINDS = (("glCopyTexSubImage2D",), BLIT_KINDS, ("glCopyTexImage2D",))
+DESTINATION_IMAGE = "destination-post.bgra"
 CONTINUITY_FIELDS = (
     "draw_framebuffer", "read_framebuffer", "draw_buffer", "read_buffer",
     "attachment_type", "attachment_level", "attachment_name", "format", "width",
@@ -99,9 +103,11 @@ def prepare(out: Path | str, *, executable: Path | str | None = None,
         "library": {"path": str(interposer), "sha256": sha256_file(interposer)},
     }
     if metal:
-        if any(value is not None for value in selectors.values()):
-            raise CaptureError("metal-live preparation takes no GL selectors")
+        selection = {key: value for key, value in selectors.items() if value is not None}
         request["mode"] = "metal-live"
+        if selection:
+            _metal_selection(selection)
+            request["selection"] = selection
         if prepared_programs is not None:
             root, research = authorized_prepared_root(
                 str(prepared_programs), Path.cwd(), artifacts.evidence_root())
@@ -452,7 +458,9 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
         operational.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     references = acquisition_references(directory, request, admission=admission)
     if mode == "metal-live":
-        result = _verify_metal(directory, request, retained, operational)
+        if frame is not None and (admission is None or request["executable"]["sha256"] != target()["sha256"]):
+            operational.append("the Metal frame has no authentic acquisition binding")
+        result = _verify_metal(directory, request, retained, operational, frame=frame)
         result["current"] = {"checked": current, "ok": not current_problems,
                              "problems": current_problems}
         if current_problems:
@@ -494,35 +502,51 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
                    for field in ("submissions", "lifecycle")
                    for row in observation.get(field, [])) > 16 * 2**20:
                 raise EvidenceError("the retained submission and lifecycle metadata exceeds its limit")
-            if frame is not None:
-                if ("frames" not in request["selection"] or
-                        (status, projection) not in {("complete", "complete"),
-                            ("unsupported", "prefix"), ("unsupported", "unavailable")}):
+            selection = request["selection"]
+            if "transfer" in selection:
+                if status == "complete":
+                    _verify_transfer(directory, request, observation, frame)
+                elif frame is not None:
+                    raise EvidenceError("the acquisition has no complete destination observation")
+            elif frame is not None or ("present_index" in selection and status == "complete"):
+                supported = (("complete", "unavailable") if "present_index" in selection
+                             else ("complete", "complete"))
+                if ("frames" not in selection or (status, projection) not in {
+                        supported, ("unsupported", "prefix"), ("unsupported", "unavailable")}):
                     raise EvidenceError("the acquisition has no supported framebuffer observation")
-                expected_start = "context_activation" if request["selection"].get("startup") else "after_present"
+                expected_start = _frame_start(selection)
                 if observation.get("start") != expected_start:
                     raise EvidenceError("the framebuffer lacks its requested presentation anchor")
-                records = observation["artifacts"]
-                _verify_diagnostic(directory, observation, [
-                    row for row in records if FRAME_IMAGE.fullmatch(row["path"])
-                ], request["selection"].get("max_bytes", 256 * 2**20), frame=frame)
-                controls = {row["path"] for row in records} | {
-                    "request.json", "observation.json", "launch-receipt.json", "display-restoration.json"}
-                if len(controls) != len(records) + 4 or len(_identities(directory, controls)) != len(controls):
-                    raise EvidenceError("frame artifacts alias acquisition records")
+                records = [row for row in observation["artifacts"] if FRAME_IMAGE.fullmatch(row["path"])]
+                if "present_index" in selection and (len(records) != 1 or len(observation["artifacts"]) != 1):
+                    raise EvidenceError("engine presentation must retain one framebuffer")
+                _verify_diagnostic(directory, observation, records,
+                                   selection.get("max_bytes", 256 * 2**20), frame=frame)
+            image_only = selection.keys() & {"transfer", "present_index"}
+            if frame is not None or (image_only and status == "complete"):
+                images = {row["path"] for row in observation["artifacts"]}
+                controls = {"request.json", "observation.json"}
+                if frame is not None or candidate_mode or request["executable"]["sha256"] == target()["sha256"] or \
+                        (directory / "launch-receipt.json").exists():
+                    controls.update(("launch-receipt.json", "display-restoration.json"))
+                if (len(images) != len(observation["artifacts"]) or images & controls or
+                        len(_identities(directory, images | controls)) != len(images) + len(controls)):
+                    raise EvidenceError("image artifacts alias acquisition records")
+            if frame is not None:
                 if frame.get("bytes") is None:
-                    raise EvidenceError("the selected framebuffer is missing")
+                    raise EvidenceError("the selected live image is missing")
                 frame.update(request_sha256=retained, observation_sha256=observation_digest,
-                             projection=projection, status=status,
+                             projection=projection, status=status, run_pid=observation.get("pid"),
                              start=observation.get("start"), start_presentation=observation.get("start_presentation"))
-            elif status == "complete" or prefix:
+            elif not image_only and (status == "complete" or prefix):
                 if "submissions" in observation and projection != (
                         "prefix" if prefix else "complete"):
                     raise EvidenceError("the acquisition has no canonical projection witness")
                 _verify_workload(directory, request, observation, scientific, prefix=prefix)
-            elif not refusal and ("frames" in request["selection"] or observation.get("artifacts")):
+            elif not image_only and not refusal and (
+                    "frames" in selection or observation.get("artifacts")):
                 _verify_diagnostic(directory, observation, observation.get("artifacts", []),
-                                   request["selection"].get("max_bytes", 256 * 2**20))
+                                   selection.get("max_bytes", 256 * 2**20))
         except CAPTURE_RECORD_ERRORS as error:
             scientific.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     process = observation.get("process") if isinstance(observation, dict) and \
@@ -628,6 +652,10 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
         if isinstance(observation, dict) and
         isinstance(observation.get("artifacts"), list) else 0,
     }
+    if summary["ok"] and "transfer" in request.get("selection", {}):
+        summary["destination"] = str(directory / DESTINATION_IMAGE)
+    if summary["ok"] and "present_index" in request.get("selection", {}):
+        summary["frame"] = str(directory / "frame-0-pre.bgra")
     if observation is not None and observation.get("gl_installation") is not None:
         summary["gl_installation"] = observation["gl_installation"]
     if refusal:
@@ -649,7 +677,28 @@ def _verify_original_process(process: dict, problems: list[str]) -> None:
         problems.append("the original acquisition records a malformed caller identity")
 
 
+def _metal_selection(selection: object) -> None:
+    if not isinstance(selection, dict) or selection.keys() != {"present_index"}:
+        raise CaptureRequestError("Metal selection takes only present_index")
+    try:
+        _bounded("present_index", selection["present_index"], *SELECTORS["present_index"])
+    except CaptureError as error:
+        raise CaptureRequestError(str(error)) from error
+
+
+def _frame_start(selection: dict) -> str:
+    if "present_index" in selection:
+        return "engine_present"
+    return "context_activation" if selection.get("startup") else "after_present"
+
+
 def _selection_problem(selection: dict) -> str | None:
+    if "present_index" in selection and (selection.get("frames") != 1 or
+                                         selection.keys() & {"startup", "skip_presentations"}):
+        return "engine present_index requires frames: 1 and no startup or skip selector"
+    if "transfer" in selection and selection.keys() & {
+            "frames", "start_clear", "mode", "first", "count", "uniform_probe"}:
+        return "transfer acquisition cannot use draw, clear, frame or uniform selectors"
     if "startup" in selection and "frames" not in selection:
         return "startup needs a frame boundary"
     if "skip_presentations" in selection and ("frames" not in selection or "startup" in selection):
@@ -773,7 +822,7 @@ def _capture_failure(acquisition: Path | None, mode: str | None,
 
 
 def _verify_metal(directory: Path, request: dict, retained: str,
-                  operational: list[str]) -> dict:
+                  operational: list[str], *, frame: dict | None = None) -> dict:
     """Offline inspection for one metal-live launch directory."""
     prepared = request.get("prepared_programs")
     if isinstance(prepared, dict):
@@ -836,6 +885,18 @@ def _verify_metal(directory: Path, request: dict, retained: str,
         operational.extend(evaluation["operational"]["problems"])
         scientific.extend(evaluation["scientific"]["problems"])
         diagnostics.extend(evaluation["scientific"].get("diagnostics", []))
+    frames = []
+    selected = request.get("selection", {}).get("present_index") if not operational else None
+    if not operational and not scientific and (frame is not None or selected is not None):
+        try:
+            if not isinstance(report, dict) or report.get("handoff_verified") is not True:
+                raise EvidenceError("Metal presentation has no verified layer handoff")
+            frames = _verify_metal_frames(directory, report, selected, frame)
+            if frame is not None:
+                frame.update(run_pid=launch["pid"], request_sha256=retained,
+                             observation_sha256=report_sha, status=report.get("status"))
+        except CAPTURE_RECORD_ERRORS as error:
+            scientific.append(f"Metal presentation evidence: {error}")
     scientific_status = evaluation["scientific"]["status"] if evaluation else "missing_receipt"
     process_outcome = evaluation["operational"].get("process_outcome") if evaluation else None
     observed = evaluation["observed"] if evaluation else {}
@@ -843,15 +904,20 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                     if isinstance(launch, dict) else "uncertain")
     settled = (launch_state in ("terminated", "not_started")
                and restoration_ok)
-    ok = bool(evaluation and evaluation["ok"] and not operational and not scientific)
+    selected_frame = selected is not None and bool(frames) and settled
+    ok = bool(evaluation and (evaluation["ok"] or selected_frame) and not operational and not scientific)
+    if selected_frame:
+        scientific_status = "frame_observed"
+    elif selected is not None and scientific:
+        scientific_status = "incomplete"
     return {
         "ok": ok, "status": (report or {}).get("status", "missing"),
-        "mode": "metal-live", "prefix_admitted": False,
+        "frames": frames, "mode": "metal-live", "prefix_admitted": False,
         "operational": {"ok": not operational, "problems": operational,
                         "process_outcome": process_outcome, "settled": settled},
         "scientific": {"status": scientific_status, "problems": scientific,
                        "diagnostics": diagnostics, "observed_boundary": observed},
-        "artifacts": 0, "evidence_tier": "candidate", "evidence_class": "candidate",
+        "artifacts": len(frames), "evidence_tier": "candidate", "evidence_class": "candidate",
     }
 
 
@@ -892,8 +958,13 @@ def _verify_request(request: dict, problems: list[str], *,
             problems.append(f"the request {role} identity is malformed")
     if mode is not None:
         if mode == "metal-live":
-            if "selection" in request or "site" in request or "observer" in request:
-                problems.append("a metal-live request carries no GL capture selector or observer")
+            if "site" in request or "observer" in request:
+                problems.append("a metal-live request carries no GL site or observer")
+            if "selection" in request:
+                try:
+                    _metal_selection(request["selection"])
+                except CaptureError as error:
+                    problems.append(str(error))
             if "prepared_programs" in request:
                 prepared = request.get("prepared_programs")
                 if not isinstance(prepared, dict) or set(prepared) != {
@@ -1002,7 +1073,12 @@ def _verify_observation(request: dict, observation: dict,
                not isinstance(e.get("image_failure"), str) or not e["image_failure"]
                for frame, (_, e) in enumerate(present)):
             scientific.append("the presentation image attribution or observation failure is missing")
-        if not selection.get("startup"):
+        if "present_index" in selection:
+            if not present or observation.get("start") != "engine_present" or any(
+                    e.get("engine_present_index") != selection["present_index"] or
+                    not _address(e.get("engine_caller_rva")) for _, e in present):
+                scientific.append("the engine presentation witness disagrees with the request")
+        elif not selection.get("startup"):
             skipped = selection.get("skip_presentations", 0)
             ordinal = observation.get("start_presentation", None if skipped else 1)
             if not _integer(ordinal) or ordinal != skipped + 1:
@@ -1086,7 +1162,7 @@ def _verify_continuity(event: dict, selection: dict, problems: list[str]) -> Non
     before_continuity = _mapping(event.get("before"), "before continuity", problems)
     after = _mapping(event.get("after"), "after observation", problems)
     _verify_continuity_pair(before_continuity, after, selection, problems)
-    if event.get("kind") == "glBlitFramebufferEXT":
+    if event.get("kind") in BLIT_KINDS:
         dst_before = _mapping(event.get("dst_before"), "destination before continuity", problems)
         dst_after = _mapping(event.get("dst_after"), "destination after observation", problems)
         _verify_continuity_pair(dst_before, dst_after, selection, problems, check_selection=False)
@@ -1357,7 +1433,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         if before["context"] != context:
             problems.append("submission context disagrees with the transaction")
         event_kind = event.get("kind")
-        if event_kind in ("glCopyTexSubImage2D", "glBlitFramebufferEXT"):
+        if event_kind in ("glCopyTexSubImage2D", *BLIT_KINDS):
             if op["kind"] != "transfer" or end != offset + 1:
                 raise EvidenceError("canonical transfer disagrees with the native submission")
             if not isinstance(event.get("native"), dict):
@@ -1508,7 +1584,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     if offset != len(ops):
         problems.append("the workload has operations outside the witnessed sequence")
     if not prefix and frame_request:
-        start = "context_activation" if selection.get("startup") else "after_present"
+        start = _frame_start(selection)
         if len(expected_images) != frame_request or ops[-1]["kind"] != "frame" or \
                 observation.get("start") != start:
             problems.append("the presentation boundaries disagree with the request")
@@ -1520,29 +1596,138 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
 
 
 FRAME_IMAGE = re.compile(r"frame-[0-9]+-pre\.bgra")
+METAL_IMAGES = ("checkpoint-present.bgra", "checkpoint-present-later.bgra")
+
+
+def _verify_metal_frames(directory: Path, report: dict, selected: int | None,
+                         frame: dict | None) -> list:
+    present_count = _bounded("Metal present count", report["present_count"], 1, 2**32 - 1)
+    later = _bounded("Metal later selection", report["later_present_index"], 1, 100000)
+    if (selected is not None and later != selected) or report.get("presented_reached") is not True:
+        raise EvidenceError("Metal report does not bind the requested presentation")
+    expected = [(1, METAL_IMAGES[0], "presented_image")]
+    if report.get("later_present_reached") is True:
+        expected.append((later, METAL_IMAGES[1], "later_present_image"))
+    if report.get("later_present_reached") is not (later > 1 and present_count >= later):
+        raise EvidenceError("Metal later presentation status contradicts the present count")
+    records = report["presented_frames"]
+    if not isinstance(records, list) or len(records) != len(expected):
+        raise EvidenceError("Metal presentation records are missing or duplicated")
+    controls = {"request.json", "metal-live-config.json", "milestone-report.json",
+                "launch-receipt.json", "display-restoration.json", *(item[1] for item in expected)}
+    if len(_identities(directory, controls)) != len(controls):
+        raise EvidenceError("Metal presentation artifacts alias acquisition records")
+    for record, (ordinal, name, key) in zip(records, expected):
+        if (type(record["index"]) is not int or record["index"] != ordinal or record["file"] != name or
+                report.get(key) != name or not _digest(record["sha256"]) or
+                record["sha256"] != report.get(key + "_sha256") or
+                record["layout"] != "BGRA8" or record["origin"] != "top_left" or
+                not _address(record["caller_rva"])):
+            raise EvidenceError("Metal frame has an invalid presentation witness")
+        width = _bounded("Metal frame width", record["width"], 1, 8192)
+        height = _bounded("Metal frame height", record["height"], 1, 8192)
+        payload = verified_file(directory, name, width * height * 4, record["sha256"])
+        if frame is not None and name == frame["file"]:
+            frame.update(record, bytes=payload, format=0x8058, samples=1, kind="frame",
+                         anchor={"entry": "_GfxPresent", "caller": record["caller_rva"],
+                                 "invocation": ordinal})
+    if selected is not None and all(record["index"] != selected for record in records):
+        raise EvidenceError("the requested Metal presentation was not retained")
+    if frame is not None and "bytes" not in frame:
+        raise EvidenceError("the selected Metal image is missing")
+    return records
 
 
 def verified_frame(path: Path, *, role: str) -> tuple[bytes, dict]:
-    """Admit one retained framebuffer independently of replay projection."""
+    """Admit one retained live image independently of replay projection."""
     research = artifacts.evidence_root().resolve() / "research"
     parts = path.relative_to(research).parts
-    if len(parts) != 3 or not FRAME_IMAGE.fullmatch(path.name) or path.resolve() != path:
-        raise EvidenceError("expected a retained GL framebuffer path")
+    if len(parts) != 3 or path.resolve() != path:
+        raise EvidenceError("expected a retained live image path")
     acquisition, raw, _ = parts
-    original = raw == "acquisition" and re.fullmatch(r"dsh-capture-[\w-]+", acquisition)
-    candidate = raw == "gl-live" and re.fullmatch(r"dsh-gl-[\w-]+", acquisition)
-    if not (original or (role == "actual" and candidate)):
-        raise EvidenceError("expected an admitted original or reconstructed GL framebuffer")
+    if raw == "acquisition" and re.fullmatch(r"dsh-capture-[\w-]+", acquisition):
+        mode = "gl"
+    elif raw == "gl-live" and re.fullmatch(r"dsh-gl-[\w-]+", acquisition) and role != "original":
+        mode = raw
+    elif raw == "metal-live" and re.fullmatch(r"dsh-metal-[\w-]+", acquisition) and role == "actual":
+        mode = raw
+    else:
+        raise EvidenceError("expected an admitted live image for the selected role")
+    if (mode == "metal-live" and path.name not in METAL_IMAGES or
+            mode != "metal-live" and path.name != DESTINATION_IMAGE and not FRAME_IMAGE.fullmatch(path.name)):
+        raise EvidenceError("unrecognized live image filename")
     frame = {"file": path.name}
     result, request, _ = _verify(path.parent, frame=frame)
     operational = result["operational"]
-    if (result["mode"] != ("gl-live" if candidate else None) or
-            not (operational["ok"] and operational["settled"]) or
+    if ((result["mode"] or "gl") != mode or not (operational["ok"] and operational["settled"]) or
             result["scientific"]["problems"] or "bytes" not in frame):
-        raise EvidenceError("frame admission failed: " + "; ".join(
+        raise EvidenceError("image admission failed: " + "; ".join(
             operational["problems"] + result["scientific"]["problems"]))
-    return frame.pop("bytes"), dict(frame, acquisition=acquisition, mode=result["mode"] or "gl",
+    return frame.pop("bytes"), dict(frame, acquisition=acquisition, mode=mode,
                                     site=request.get("site"))
+
+
+def _verify_transfer(directory: Path, request: dict, observation: dict, frame: dict | None) -> None:
+    event, = observation["submissions"]
+    record, = observation["artifacts"]
+    selection = request["selection"]
+    index = selection.get("submissions", 1)
+    kind = event["kind"]
+    expected_kinds = TRANSFER_KINDS[selection["transfer"] - 1]
+    if (observation["projection"] != "unavailable" or observation["start"] != "selected_transfer" or
+            observation["requested_boundary_reached"] is not True or observation["stop"] != "transfer_index" or
+            observation["submission_count"] != 1 or observation["operation_count"] != 0 or
+            observation["frame_count"] != 0 or event["sequence"] != 0 or kind not in expected_kinds or
+            event["transfer_index"] != index or event["thread"] != observation["thread"] or
+            event["side"] != "after_transfer" or event["forwarded"] is not True or
+            event["image"] != DESTINATION_IMAGE or record["path"] != DESTINATION_IMAGE):
+        raise EvidenceError("the destination lacks its immediate post-transfer witness")
+    before, after = event["dst_before"], event["dst_after"]
+    native = event["native"]
+    allocation = kind == "glCopyTexImage2D"
+    fields = ("context", "attachment_name", "attachment_type", "attachment_level",
+              "draw_framebuffer", "draw_buffer")
+    if not allocation:
+        fields += ("width", "height", "format", "samples")
+    if (before["phase"] != "before" or after["phase"] != "after" or
+            not _address(after["context"]) or any(before[key] != after[key] for key in fields)):
+        raise EvidenceError("the transfer destination changed before readback")
+    if kind in BLIT_KINDS:
+        if (after["draw_framebuffer"] != native["draw_framebuffer"] or
+                after["draw_buffer"] != native["draw_buffer"] or
+                after["framebuffer_status"] != 0x8CD5 or not native["mask"] & 0x4000 or
+                (after["attachment_type"], bool(after["attachment_name"])) not in
+                ({(0x1702, True), (0x8D41, True)} if after["draw_framebuffer"] else {(0, False)})):
+            raise EvidenceError("the readback does not identify the blit's color destination")
+        role = "color_attachment" if after["draw_framebuffer"] else "back_buffer"
+        arguments = ("source_region", "destination_region", "read_buffer", "draw_buffer", "mask", "filter")
+    else:
+        if (native["texture_target"] != 0x0DE1 or after["attachment_type"] != 0x1702 or
+                after["attachment_name"] != native["destination_texture"] or not after["attachment_name"] or
+                after["attachment_level"] != native["level"] or after["samples"] != 0):
+            raise EvidenceError("the readback does not identify the copy's destination texture level")
+        role = "texture_level"
+        arguments = ("source_region", "destination_offset", "level", "read_buffer")
+    width = _bounded("destination width", after["width"], 1, 8192)
+    height = _bounded("destination height", after["height"], 1, 8192)
+    samples = max(1, _bounded("destination samples", after["samples"], 0, 1))
+    if any(selection.get(f"expected_{key}", after[key]) != after[key] for key in ("width", "height")):
+        raise EvidenceError("the destination extent does not satisfy the request")
+    size = width * height * 4
+    if (after["format"] not in (0x8051, 0x8058, 0x8C43) or size != record["bytes"] or
+            size != observation["retained_bytes"] or size > selection.get("max_bytes", 256 * 2**20)):
+        raise EvidenceError("the destination format or byte extent disagrees with the readback")
+    payload = verified_file(directory, DESTINATION_IMAGE, size, record["sha256"])
+    if frame is not None and frame["file"] == DESTINATION_IMAGE:
+        caller = observation["process"].get("caller_rva")
+        anchor = (dict(operation=expected_kinds[0], caller=caller, invocation=index, role=role,
+                       source_drawable=native["read_framebuffer"] == 0,
+                       arguments={key: native[key] for key in arguments})
+                  if "caller_rva" in selection and _address(caller) else None)
+        frame.update(bytes=payload, sha256=record["sha256"], width=width, height=height,
+                     samples=samples, format=after["format"], layout="BGRA8", origin="lower_left",
+                     kind="destination", anchor=anchor, destination=after, operation=kind,
+                     transfer_index=index, side=event["side"])
 
 
 def _verify_diagnostic(directory: Path, observation: dict, records: list, limit: int,
@@ -1579,9 +1764,16 @@ def _verify_diagnostic(directory: Path, observation: dict, records: list, limit:
                 raise EvidenceError("the framebuffer has no verified back-buffer witness")
         payload = verified_file(directory, name, record["bytes"], record["sha256"])
         if frame is not None and name == frame["file"]:
-            frame.update(bytes=payload, sha256=record["sha256"], index=event["frame"],
+            ordinal, caller = event.get("engine_present_index"), event.get("engine_caller_rva")
+            anchor = None
+            if ordinal is not None or caller is not None:
+                _bounded("engine present index", ordinal, 1, 100000)
+                if not _address(caller):
+                    raise EvidenceError("the framebuffer has no engine presentation caller")
+                anchor = {"entry": "_GfxPresent", "caller": caller, "invocation": ordinal}
+            frame.update(bytes=payload, sha256=record["sha256"], index=event["frame"], anchor=anchor,
                          sequence=event["sequence"], side=event["side"], layout="BGRA8", origin="lower_left",
-                         **{key: before[key] for key in ("width", "height", "samples")})
+                         kind="frame", **{key: before[key] for key in ("width", "height", "samples", "format")})
     controls = files.keys() | {"request.json", "observation.json"}
     if len(_identities(directory, controls)) != len(controls):
         raise EvidenceError("diagnostic evidence aliases a control artifact")
@@ -1692,6 +1884,8 @@ def stage_evidence(directory: Path | str, out: Path | str, *, name: str,
         raise CaptureError("the acquisition is not admissible: " + "; ".join(problems))
     if summary["evidence_tier"] != "original-eu4":
         raise CaptureError("only an original-EU4 acquisition can become protected evidence")
+    if request["selection"].keys() & {"transfer", "present_index"}:
+        raise CaptureError("an image-only acquisition has no replay workload to stage")
     if not request["selection"].keys() & {"caller_rva", "frames"}:
         raise CaptureError("the acquisition request does not select an explicit caller")
     return _stage(source, destination, name=name,
@@ -2016,6 +2210,9 @@ def _acquire_direct(operator: dict, mode: str, *,
             if not lib.is_file():
                 raise CaptureRequestError(f"metal candidate library is absent: {lib}")
             request["mode"] = "metal-live"
+            if selection is not None:
+                _metal_selection(selection)
+                request["selection"] = selection
             request["library"] = {"path": str(lib), "sha256": sha256_file(lib)}
             if prepared_association is not None:
                 root, research = authorized_prepared_root(
@@ -2106,6 +2303,7 @@ def main(argv: list[str] | None = None) -> int:
     acquire_parser.add_argument("operator", type=json.loads)
     metal_parser = commands.add_parser("acquire-metal", help="run exclusive-Metal capture directly with operator bindings")
     metal_parser.add_argument("operator", type=json.loads)
+    metal_parser.add_argument("--selection", type=json.loads)
     metal_parser.add_argument("--prepared-association",
                               help="admitted prepared program association (evidence:<path> or candidate-relative)")
     gl_parser = commands.add_parser("acquire-gl", help="run original GL capture directly with operator bindings")
@@ -2138,7 +2336,8 @@ def main(argv: list[str] | None = None) -> int:
             accepted = result["ok"]
         elif arguments.command == "acquire-metal":
             result = _acquire_direct(arguments.operator, "metal-live",
-                                     prepared_association=arguments.prepared_association)
+                                     prepared_association=arguments.prepared_association,
+                                     selection=arguments.selection)
             accepted = result["ok"]
         elif arguments.command == "acquire-gl":
             result = _acquire_direct(arguments.operator, arguments.mode,

@@ -740,7 +740,7 @@ void control_native_presentation_refusals() {
     const char *c = "native_presentation_refusals";
     const int base = g_failures;
     char reason[256] = "";
-    check(eu4_live_metal_present(nullptr, reason, sizeof reason) == EU4_INVALID_INPUT &&
+    check(eu4_live_metal_present(nullptr, 0x1234, reason, sizeof reason) == EU4_INVALID_INPUT &&
               reason[0] != '\0',
           c, "missing adapters must be refused");
     CAMetalLayer *layer = make_layer();
@@ -750,14 +750,14 @@ void control_native_presentation_refusals() {
     check(scratch_template(out_dir, sizeof out_dir, "eu4-live-present-") &&
               mkdtemp(out_dir) != nullptr,
           c, "cannot create presentation readback directory");
-    const Eu4LiveMetalConfig cfg = {out_dir};
+    const Eu4LiveMetalConfig cfg = {out_dir, 3};
     Eu4LiveMetalAdapter *adapter = nullptr;
     check(eu4_live_metal_adopt(layer, &cfg, &adapter, reason, sizeof reason) == EU4_OK &&
               adapter != nullptr,
           c, "adapter setup for presentation refusals failed");
     if (adapter == nullptr) return;
     eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
-    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED &&
+    check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_UNSUPPORTED &&
               std::strstr(reason, "undefined") != nullptr,
           c, "lazy undefined default target must be refused");
     uint32_t target = EU4_NO_TARGET;
@@ -765,15 +765,15 @@ void control_native_presentation_refusals() {
               target != EU4_NO_TARGET,
           c, "a presentation refusal must materialize the default target once");
     layer.framebufferOnly = YES;
-    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED,
+    check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_UNSUPPORTED,
           c, "framebuffer-only layers must be refused");
     layer.framebufferOnly = NO;
     layer.pixelFormat = MTLPixelFormatRGBA8Unorm;
-    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED,
+    check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_UNSUPPORTED,
           c, "non-BGRA8Unorm layers must be refused");
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     eu4_live_metal_set_backbuffer_size(adapter, 0, 0);
-    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_INVALID_INPUT,
+    check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_INVALID_INPUT,
           c, "a missing backbuffer extent must be refused");
     eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
     Eu4Operation clear_op = {};
@@ -790,7 +790,7 @@ void control_native_presentation_refusals() {
     clear_op.value.clear.state.viewport[3] = 4;
     const Eu4Status submit1 = eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason);
     const Eu4Status pres1 = submit1 == EU4_OK
-        ? eu4_live_metal_present(adapter, reason, sizeof reason) : submit1;
+        ? eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) : submit1;
     check(pres1 == EU4_OK, c, pres1 == EU4_OK ? "ok" : reason);
     Eu4LiveMetalReport rep = {};
     eu4_live_metal_get_report(adapter, &rep);
@@ -815,7 +815,7 @@ void control_native_presentation_refusals() {
     clear_op.value.clear.color[0] = 1.0f;
     clear_op.value.clear.color[1] = 0.0f;
     check(eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason) == EU4_OK &&
-              eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_OK,
+              eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_OK,
           c, "second native presentation failed");
     NSData *after_data = [NSData dataWithContentsOfFile:@(present_path.c_str())];
     check(after_data != nil && [after_data isEqualToData:present_data],
@@ -824,20 +824,15 @@ void control_native_presentation_refusals() {
     eu4_live_metal_get_report(adapter, &present_report);
     check(present_report.present_count == 2 && present_report.presented_reached &&
               !present_report.later_present_reached &&
-              present_report.later_present_index ==
-                  EU4_LIVE_METAL_LATER_PRESENT_INDEX,
+              present_report.later_present_index == 3 &&
+              present_report.first_frame.width == 8 && present_report.first_frame.height == 4 &&
+              present_report.first_frame.caller_rva == 0x1234,
           c, "later presentation readback occurred before its bounded index");
-    eu4_live_test_set_later_present_index(adapter, 1);
-    eu4_live_metal_get_report(adapter, &present_report);
-    check(present_report.later_present_index ==
-              EU4_LIVE_METAL_LATER_PRESENT_INDEX,
-          c, "later presentation index accepted ordinal 1");
-    eu4_live_test_set_later_present_index(adapter, 3);
     clear_op.value.clear.color[0] = 0.0f;
     clear_op.value.clear.color[1] = 0.0f;
     clear_op.value.clear.color[2] = 1.0f;
     check(eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason) == EU4_OK &&
-              eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_OK,
+              eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_OK,
           c, "third native presentation failed");
     const std::filesystem::path later_path =
         std::filesystem::path(out_dir) / "checkpoint-present-later.bgra";
@@ -855,6 +850,8 @@ void control_native_presentation_refusals() {
           c, "later presentation count mismatch");
     check(present_report.later_present_reached &&
               present_report.later_present_index == 3 &&
+              present_report.later_frame.width == 8 && present_report.later_frame.height == 4 &&
+              present_report.later_frame.caller_rva == 0x1234 &&
               std::strcmp(present_report.later_present_image,
                           "checkpoint-present-later.bgra") == 0,
           c, "bounded later presentation identity mismatch");
@@ -872,7 +869,7 @@ void control_native_presentation_refusals() {
     clear_op.value.clear.color[1] = 1.0f;
     clear_op.value.clear.color[2] = 1.0f;
     check(eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason) == EU4_OK &&
-              eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_OK,
+              eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_OK,
           c, "fourth native presentation failed");
     NSData *later_after = [NSData dataWithContentsOfFile:@(later_path.c_str())];
     NSData *first_after = [NSData dataWithContentsOfFile:@(present_path.c_str())];

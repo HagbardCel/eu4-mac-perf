@@ -412,6 +412,32 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual((directory / "frame-0-pre.bgra").read_bytes(),
                          (green * 2 + blue * 2) * 2 + blue * 8)
 
+        yellow, red = b"\x00\xff\xff\xff", b"\x00\x00\xff\xff"
+        for selector, provenance, expected in (
+                (1, None, (green * 2 + blue * 2) * 2 + blue * 8),
+                (2, None, (green * 2 + yellow * 2) * 2 + yellow * 8),
+                (3, "copy-tex-image", red * 16),
+                (1, "gpu-then-cpu", red * 16)):
+            with self.subTest(destination=selector, provenance=provenance):
+                post = self.prepare(transfer=selector)
+                self.render(control=None if provenance else "transfer-chain", provenance=provenance,
+                            environment=capture.runtime_environment(post))
+                result = capture.verify(post)
+                self.assertTrue(result["ok"], result)
+                image = Path(result["destination"])
+                self.assertEqual(image.read_bytes(), expected)
+                report = self.report(post)
+                after = report["submissions"][0]["dst_after"]
+                self.assertEqual((after["format"], after["width"], after["height"], after["samples"]),
+                                 (0x8058, 4, 4, 0))
+                self.assertEqual(report["operation_count"], 0)
+                image.write_bytes(blue * 16)
+                self.assertIn("sha256", " ".join(all_problems(capture.verify(post))))
+                image.write_bytes(expected)
+                report["submissions"][0]["side"] = "before_transfer"
+                (post / "observation.json").write_text(json.dumps(report))
+                self.assertIn("post-transfer witness", " ".join(all_problems(capture.verify(post))))
+
         # Control 11: tampered transfer witnesses and sample counts must be refused.
         for variant, fragment in (
                 ("src_rect", "copy transfer witness disagrees"),
@@ -1150,17 +1176,20 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         from tools.compare import _reviewed_frames
         fixture = self.fixture(gl_live=True)
         frame_name = "frame-0-pre.bgra"
-        diverge = False
+        pixels = bytes((0, 0, 0, 255)) * 2
+        pid = 50
+        ordinal = 613
 
         def run(launch, raw, *, candidate=None, **_kwargs):
+            nonlocal pid
             effective = capture.load_request(raw)
-            pid = 51 if candidate else 52
-            payload = bytes((0, 0, int(bool(candidate) and diverge), 255))
+            pid += 1
+            payload = pixels
             (raw / frame_name).write_bytes(payload)
             process = dict(architecture="x86_64", macos_build="test", main_image_matched=True,
                            image_base="0x100000000", sha256=sha256_file(fixture.exe),
                            library_sha256=sha256_file(fixture.observer))
-            before = dict(width=1, height=1, samples=4, context="0x1", draw_framebuffer=0,
+            before = dict(width=2, height=1, samples=4, context="0x1", draw_framebuffer=0,
                           read_framebuffer=0, draw_buffer=0x405, format=0x8058, framebuffer_status=0x8cd5)
             digest = sha256_file(raw / "request.json")
             observation = dict(status="unsupported", projection="unavailable", reason="depth_attachment_present",
@@ -1168,8 +1197,12 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                                requested_boundary_reached=True, start="after_present", start_presentation=1, thread=1,
                                submissions=[dict(kind="NSOpenGLContext.flushBuffer", image=frame_name, frame=0,
                                                  side="before_swap", forwarded=True, sequence=0, thread=1,
-                                                 context="0x1", before=before)],
-                               artifacts=[dict(path=frame_name, bytes=4, sha256=sha256_bytes(payload))])
+                                                 context="0x1", before=before, engine_present_index=ordinal,
+                                                 engine_caller_rva="0x1234")],
+                               artifacts=[dict(path=frame_name, bytes=8, sha256=sha256_bytes(payload))])
+            if "present_index" in effective["selection"]:
+                observation.update(start="engine_present", status="complete", reason="",
+                    context=dict(profile=0x1000, vendor="test", renderer="test", version="test"))
             loaded = [str(fixture.observer)]
             if candidate:
                 observation["gl_installation"] = "present 015ea6cb _GfxPresent\n"
@@ -1187,17 +1220,171 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             original = capture._acquire_direct(fixture.operator, "gl", selection={"frames": 1})
             candidate = capture._acquire_direct(fixture.operator, "gl-live", site="all", selection={"frames": 1})
             paths = [Path(row["acquisition"]) / frame_name for row in (original, candidate)]
-            args = SimpleNamespace(reference=paths[0], actual=paths[1], width=1, height=1,
+            args = SimpleNamespace(reference=paths[0], actual=paths[1], width=2, height=1,
                                    reference_layout=None, reference_origin=None, actual_layout=None, actual_origin=None)
             self.assertEqual(_reviewed_frames(args)["mismatched_pixels"], 0)
-            diverge = True
+            pixels = bytes((1, 0, 0, 255, 0, 0, 0, 255))
             changed = capture._acquire_direct(fixture.operator, "gl-live", site="all", selection={"frames": 1})
             args.actual = Path(changed["acquisition"]) / frame_name
             self.assertEqual(_reviewed_frames(args)["mismatched_pixels"], 1)
             self.assertFalse(capture.verify(paths[1].parent)["ok"])
-            args.actual.write_bytes(b"bad!")
+            def original_frame():
+                row = capture._acquire_direct(fixture.operator, "gl",
+                                              selection={"frames": 1, "present_index": ordinal})
+                self.assertTrue(row["ok"], row)
+                return Path(row["frame"])
+
+            args.stability_reference = [original_frame()]
+            args.held_out = original_frame()
+            result = _reviewed_frames(args)
+            self.assertFalse(result["exact"])
+            self.assertEqual(result["stability"]["stable_percent"], 50)
+            self.assertEqual(result["stability"]["status"], "exact_within_stable_region")
+            self.assertEqual(result["unmasked"]["candidate"]["mismatched_pixels"], 1)
+            args.minimum_stable_percent = 75
+            self.assertEqual(_reviewed_frames(args)["stability"]["status"], "insufficient_reference")
+            args.minimum_stable_percent = 10
+            pixels = bytes((0, 0, 0, 255, 1, 0, 0, 255))
+            args.held_out = original_frame()
+            self.assertEqual(_reviewed_frames(args)["stability"]["status"], "unstable_held_out")
+            pixels = bytes((1, 0, 0, 255)) * 2
+            args.stability_reference = [original_frame()]
+            self.assertEqual(_reviewed_frames(args)["stability"]["stable_pixels"], 0)
+            args.stability_reference = [args.actual]
+            with self.assertRaisesRegex(EvidenceError, "selected role"):
+                _reviewed_frames(args)
+            args.stability_reference = [args.reference]
+            with self.assertRaisesRegex(EvidenceError, "independent"):
+                _reviewed_frames(args)
+            ordinal += 1
+            args.stability_reference = [original_frame()]
+            with self.assertRaisesRegex(EvidenceError, "rendering situation"):
+                _reviewed_frames(args)
+            args.actual.write_bytes(b"bad-data")
             with self.assertRaisesRegex(EvidenceError, "sha256"):
                 _reviewed_frames(args)
+
+    def test_reviewed_destination_uses_selected_transfer_and_caller(self):
+        from tools.compare import _reviewed_frames
+        fixture = self.fixture(gl_live=True)
+        dst_name = capture.DESTINATION_IMAGE
+        region = [0, 0, 2, 1]
+
+        def run(launch, raw, *, candidate=None, **_kwargs):
+            effective = capture.load_request(raw)
+            pid = 61 if candidate else 62
+            pixels = bytes((0, 0, int(bool(candidate)), 255)) * 2
+            (raw / dst_name).write_bytes(pixels)
+            process = dict(architecture="x86_64", macos_build="test", main_image_matched=True,
+                           image_base="0x100000000", sha256=sha256_file(fixture.exe),
+                           caller_rva="0xed7926", library_sha256=sha256_file(fixture.observer))
+            witness = dict(context="0x1", width=2, height=1, samples=0, format=0x8058,
+                           draw_framebuffer=0, draw_buffer=0, attachment_type=0x1702,
+                           attachment_level=0, attachment_name=3 if candidate else 2)
+            event = dict(kind="glCopyTexSubImage2D", transfer_index=1, sequence=0, thread=1,
+                         side="after_transfer", forwarded=True, image=dst_name,
+                         dst_before=dict(witness, phase="before"), dst_after=dict(witness, phase="after"),
+                         native=dict(read_framebuffer=0, read_buffer=0x405, texture_target=0x0DE1,
+                                     level=0, source_region=region, destination_offset=[0, 0],
+                                     destination_texture=witness["attachment_name"]))
+            digest = sha256_file(raw / "request.json")
+            observation = dict(status="complete", projection="unavailable", start="selected_transfer",
+                               stop="transfer_index", requested_boundary_reached=True,
+                               submission_count=1, frame_count=0, operation_count=0, thread=1, pid=pid,
+                               request_sha256=digest, process=process, retained_bytes=8, submissions=[event],
+                               context=dict(profile=0x1000, vendor="test", renderer="test", version="test"),
+                               artifacts=[dict(path=dst_name, bytes=8, sha256=sha256_bytes(pixels))])
+            loaded = [str(fixture.observer)]
+            if candidate:
+                observation["gl_installation"] = "resolve 015ece13 _GfxResolve\n"
+                process.update(candidate_loaded=True, candidate_library_sha256=sha256_file(candidate))
+                loaded.append(str(candidate))
+            report = raw / "observation.json"
+            report.write_text(json.dumps(observation))
+            receipt = acquisition_receipt(effective, launch["display"], request_sha256=digest, pid=pid,
+                                          observation_sha256=sha256_file(report), loaded_paths=loaded)
+            receipt["window_probes"][0].update(pid=pid, game_window={"window_id": 91})
+            (raw / "launch-receipt.json").write_text(json.dumps(receipt))
+            return receipt
+
+        with self.patched(fixture, runner=run):
+            selection = {"transfer": 1, "caller_rva": "0xed7926"}
+            original = capture._acquire_direct(fixture.operator, "gl", selection=selection)
+            candidate = capture._acquire_direct(fixture.operator, "gl-live", site="resolve", selection=selection)
+            self.assertTrue(original["ok"], original)
+            self.assertTrue(candidate["ok"], candidate)
+            args = SimpleNamespace(reference=Path(original["destination"]), actual=Path(candidate["destination"]),
+                                   width=None, height=None, reference_layout=None, reference_origin=None,
+                                   actual_layout=None, actual_origin=None)
+            compared = _reviewed_frames(args)
+            self.assertEqual(compared["mismatched_pixels"], 2)
+            self.assertEqual(compared["reference"]["destination"]["attachment_name"], 2)
+            self.assertEqual(compared["actual"]["destination"]["attachment_name"], 3)
+            region[0] = 1
+            candidate = capture._acquire_direct(fixture.operator, "gl-live", site="resolve", selection=selection)
+            args.actual = Path(candidate["destination"])
+            with self.assertRaisesRegex(EvidenceError, "rendering situation"):
+                _reviewed_frames(args)
+
+    def test_selected_metal_image_is_receipt_bound(self):
+        fixture = self.fixture(gl_live=True)
+        library = fixture.candidate.with_name("libeu4-metal-live.dylib")
+        library.write_bytes(b"metal-candidate")
+        fixture.operator["candidate"] = {**fixture.operator["candidateGl"], "path": str(library)}
+        selected = 613
+        pixels = bytes((0, 0, 255, 255)) * 2
+        reached = True
+
+        def run(effective, launch, raw, **_kwargs):
+            report_path = raw / "milestone-report.json"
+            config_path = raw / "metal-live-config.json"
+            config = original_process._metal_live_config(report_path, effective)
+            self.assertEqual(config["present_index"], selected)
+            config_path.write_text(json.dumps(config))
+            frames = [
+                dict(index=index, file=name, width=2, height=1, layout="BGRA8", origin="top_left",
+                     caller_rva="0x1234", sha256=sha256_bytes(pixels))
+                for index, name in zip((1, selected) if reached else (1,), capture.METAL_IMAGES)
+            ]
+            for frame in frames:
+                (raw / frame["file"]).write_bytes(pixels)
+            report = support.clean_metal_report(
+                status="initialized", boundary=None, boundary_kind=None, boundary_disposition=None,
+                boundary_rva=None, request_sha256=sha256_file(config_path),
+                executable_sha256=config["executable_sha256"], library_sha256=config["library_sha256"],
+                present_count=selected if reached else 1, later_present_index=selected,
+                presented_reached=True, later_present_reached=reached, presented_frames=frames,
+                presented_image=frames[0]["file"], presented_image_sha256=frames[0]["sha256"],
+                later_present_image=frames[1]["file"] if reached else None,
+                later_present_image_sha256=frames[1]["sha256"] if reached else None)
+            report_path.write_text(json.dumps(report))
+            receipt = acquisition_receipt(effective, launch["display"],
+                request_sha256=sha256_file(raw / "request.json"),
+                config_sha256=sha256_file(config_path), metal_report_sha256=sha256_file(report_path),
+                stopping_reason="complete")
+            (raw / "launch-receipt.json").write_text(json.dumps(receipt))
+            return receipt
+
+        with self.patched(fixture), mock.patch.object(original_process, "run_metal_live", side_effect=run):
+            refused = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_index": True})
+            self.assertTrue(refused["request_error"], refused)
+            result = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_index": selected})
+            self.assertTrue(result["ok"], result)
+            raw = Path(result["acquisition"])
+            image = raw / capture.METAL_IMAGES[1]
+            data, record = capture.verified_frame(image, role="actual")
+            self.assertEqual(data, pixels)
+            self.assertEqual(record["anchor"], dict(entry="_GfxPresent", caller="0x1234", invocation=613))
+            self.assertEqual(record["origin"], "top_left")
+            image.write_bytes(b"bad-data")
+            self.assertIn("sha256", " ".join(all_problems(capture.verify(raw))))
+            image.write_bytes(pixels)
+            (raw / "milestone-report.json").write_text("{}")
+            self.assertFalse(capture.verify(raw)["operational"]["ok"])
+            reached = False
+            missed = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_index": selected})
+            self.assertEqual(missed["scientific"]["status"], "incomplete")
+            self.assertIn("was not retained", " ".join(all_problems(missed)))
 
     def test_native_g_refusal_before_frame_with_real_process_settlement(self):
         fixture = self.fixture(gl_live=True)

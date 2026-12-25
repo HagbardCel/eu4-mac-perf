@@ -390,14 +390,22 @@ association (no separate `tools.capture prepare` step required):
 {"mode": "metal-live", "prepared_association": "evidence:e3b-consolidated-association"}
 ```
 
-The standalone `tools.capture prepare --metal --out <dir>` + `{"request": "<dir>"}`
-flow remains supported for offline scripts and GL/gl-live captures. Direct
-G takes `{"mode":"gl-live","site":"all","selection":{"frames":1}}`.
-`site` also accepts an individual registration. The separately admitted
-candidate and trusted GL observer share the same process. Use retained
-`dsh-capture-*/acquisition/frame-N-pre.bgra` and
-`dsh-gl-*/gl-live/frame-N-pre.bgra` evidence paths as both sides of
-`eu4_compare` for reviewed framebuffer comparison.
+The standalone `tools.capture prepare --metal --out <dir>` and
+`{"request":"<dir>"}` flow also remains available. To retain a selected
+engine presentation, use `{"mode":"metal-live","selection":{"present_index":613}}`
+with the association if required. The report lists the image, extent, layout,
+caller and presentation index. Metal also retains the first presentation.
+
+For the same engine presentation in O or G, use
+`{"mode":"gl","selection":{"frames":1,"present_index":613}}` or
+`{"mode":"gl-live","site":"all","selection":{"frames":1,"present_index":613}}`.
+The GL observer counts `_GfxPresent` calls that reach the Cocoa flush. Metal
+counts completed `_GfxPresent` submissions. The comparator pairs matching
+engine callers and invocation indices, so earlier splash swaps do not shift
+the comparison. This identifies the observed execution boundary. For
+time-dependent scenes, establish the applicable scene and inputs in the
+dossier before drawing conclusions.
+
 The pinned executable and fixed observer/display libraries come from the
 current `live.capture.files` binding; `mode: "metal-live"` resolves the authorized
 `.build/x86_64/libeu4-metal-live.dylib` candidate output. A settled expected
@@ -667,9 +675,12 @@ protected references and operates from the trusted checkout. If additional
 diagnostic data is needed, curate an extract with its evidence identity.
 
 `eu4_replay` accepts an ordered `<operation>:<target>` observation schedule.
-`eu4_compare` forwards the supplied arguments to the one exact comparator, which
-decides whether they select image or manifest comparison. `eu4_translate`
-translates the used programs of a retained workload into derived Metal artifacts.
+`eu4_compare` uses the reviewed worker for retained live images. Use
+`evidence:<acquisition>/<raw-dir>/<image>` for both paths. GL frame files use
+`frame-N-pre.bgra`. Metal uses `checkpoint-present.bgra` and
+`checkpoint-present-later.bgra`.
+
+`eu4_translate` translates the used programs of a retained workload into derived Metal artifacts.
 `eu4_replay` executes the candidate checkout and its development hosts.
 `eu4_function_compare` compares one candidate function with an admitted authentic
 original-function trace acquisition under `evidence:<id>` in `gl` mode,
@@ -690,6 +701,43 @@ the launcher; the result includes the retained `qualification.json` location.
 Its fixed module root and bound environment are not a general privileged
 command interface; if the deployment cannot establish that separation, run
 qualification manually instead.
+
+### Original-run stability
+
+Pass `stability_references` with one to seven additional verified O frames
+alongside the original `reference` and the G or M `actual`. Pass another O
+frame as `held_out`. Each image must come from a separate launch and
+correspond to the same engine presentation. The held-out run and candidate
+are evaluated against pixels that agree exactly across the mask-building O
+runs. The default `minimum_stable_percent` is 10. The result includes stable
+coverage, exact pixel counts for candidate and held-out comparisons, and
+unmasked statistics. `exact_within_stable_region` requires sufficient coverage
+and exact agreement by both evaluated images within the mask. Read `exact`
+for full-frame equality across the set.
+
+### Post-transfer destination contents
+
+Select `transfer: 1` for `glCopyTexSubImage2D`, `2` for a color framebuffer
+blit including an MSAA resolve, or `3` for `glCopyTexImage2D`. The
+`submissions` selector picks the ordinal of that operation among matches
+(default 1). Specify the shared original engine return `caller_rva` so
+the reviewed comparator can pair O and G. For example, at the Window 11
+resolve caller:
+
+```json
+{"mode":"gl","selection":{"transfer":1,"caller_rva":"0xed7926","submissions":1}}
+```
+
+Acquire G with `mode: "gl-live"` and the applicable `site`. Compare the
+two retained `destination-post.bgra` files. The witness records the copy
+or blit parameters and the process-local destination attachment or texture
+level. The observer reads the destination synchronously after forwarding
+the selected operation. Admission covers single-sample RGB8, RGBA8 and
+sRGB8-alpha8 color destinations, including the result of resolving a
+multisampled source. This test answers a GPU resource question for that
+operation and destination.
+
+### Scientific progress
 
 Use `eu4_progress open` for one material scientific gap. Supply `question`,
 `effects`, and `scope` with `entry`, `caller` and `invocations` keyed by

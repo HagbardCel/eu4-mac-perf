@@ -251,6 +251,7 @@ static Eu4Status read_attachment_buffer(Eu4GlObservation *observation, int phase
     } else if (fbo_target == GL_DRAW_FRAMEBUFFER && prev_read_fbo != fbo_name) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)fbo_name);
     }
+    GLint selected_read_buf = query_int(GL_READ_BUFFER);
     PackState pack;
     begin_tight_pack(&pack);
     glReadBuffer(resolved ? GL_COLOR_ATTACHMENT0 : read_buf);
@@ -268,7 +269,7 @@ static Eu4Status read_attachment_buffer(Eu4GlObservation *observation, int phase
         glDeleteRenderbuffers(1, &resolve_rb);
         glDeleteFramebuffers(1, &resolve_fbo);
     } else {
-        glReadBuffer((GLenum)prev_read_buf);
+        glReadBuffer((GLenum)selected_read_buf);
         if (fbo_target == GL_DRAW_FRAMEBUFFER && prev_read_fbo != fbo_name) {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read_fbo);
         }
@@ -1821,6 +1822,58 @@ Eu4Status eu4_gl_observe_blit(Eu4GlObservation *observation,
         transfer->framebuffer_srgb = srgb;
     }
     return finish_phase(status, observation, 0, reason, reason_size);
+}
+
+Eu4Status eu4_gl_observe_destination(Eu4GlObservation *observation, int phase,
+                                          uint32_t target, int level,
+                                          char *reason, size_t size) {
+    Eu4Status status = begin_phase(observation, phase, reason, size);
+    if (status != EU4_OK) return status;
+    Eu4GlContinuity *dst = &observation->continuity[phase];
+    if (target == 0) {
+        status = collect_fbo_witness(observation, phase, GL_DRAW_FRAMEBUFFER,
+                                      query_int(GL_DRAW_FRAMEBUFFER_BINDING),
+                                      query_int(GL_DRAW_BUFFER0), dst, false, reason, size);
+    } else if (target != GL_TEXTURE_2D || level < 0 ||
+               !(dst->attachment_name = query_int(GL_TEXTURE_BINDING_2D))) {
+        status = unsupported(reason, size, "copy_destination_not_bound_2d");
+    } else {
+        dst->context = observation->context;
+        dst->attachment_type = GL_TEXTURE;
+        dst->attachment_level = level;
+        glGetTexLevelParameteriv(target, level, GL_TEXTURE_WIDTH, &dst->width);
+        glGetTexLevelParameteriv(target, level, GL_TEXTURE_HEIGHT, &dst->height);
+        glGetTexLevelParameteriv(target, level, GL_TEXTURE_INTERNAL_FORMAT, &dst->internal_format);
+    }
+    if (status == EU4_OK && phase == 1) {
+        // Normalized 8-bit color only. Resolving a multisample destination
+        // would hide its actual sample contents.
+        if (dst->samples > 1 || (dst->internal_format != GL_RGBA8 &&
+            dst->internal_format != GL_RGB8 && dst->internal_format != GL_SRGB8_ALPHA8) ||
+            dst->width <= 0 || dst->height <= 0 ||
+            dst->width > EU4_GL_MAX_EXTENT || dst->height > EU4_GL_MAX_EXTENT ||
+            (size_t)dst->width * (size_t)dst->height * 4u > EU4_GL_MAX_IMAGE_BYTES)
+            status = unsupported(reason, size, "destination_not_single_sample_8_bit_color");
+        if (status == EU4_OK) status = admit_readback(observation, reason, size);
+        if (status == EU4_OK && target == 0) {
+            status = read_attachment_buffer(observation, phase, GL_DRAW_FRAMEBUFFER,
+                dst->draw_framebuffer, dst->draw_buffer, dst->width, dst->height,
+                dst->samples, reason, size);
+        } else if (status == EU4_OK) {
+            size_t bytes = (size_t)dst->width * (size_t)dst->height * 4u;
+            uint8_t *image = take(observation, bytes);
+            if (!image) status = execution(reason, size, "out_of_memory");
+            else {
+                PackState pack;
+                begin_tight_pack(&pack);
+                glGetTexImage(target, level, GL_BGRA, GL_UNSIGNED_BYTE, image);
+                end_tight_pack(&pack);
+                observation->image[phase] = image;
+                observation->image_bytes[phase] = bytes;
+            }
+        }
+    }
+    return finish_phase(status, observation, phase, reason, size);
 }
 
 Eu4Status eu4_gl_observe_after(Eu4GlObservation *observation, char *reason,
