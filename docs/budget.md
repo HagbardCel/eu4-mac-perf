@@ -10,7 +10,8 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The active ceiling is **63,060 LOC**. The increase
+**Harness limits.** The active ceiling is **64,566 LOC**. The operator approved
+the measured PR #378 allowance, an increase of 1,506 LOC from 63,060. The increase
 from 63,000 LOC covered Window 10 tooling fixes T1–T3. The 3,220 LOC
 increase from 59,780 LOC covered PR #376 (`c245449a` → `af34bcb6`).
 Only measured harness savings free capacity for other work.
@@ -101,10 +102,10 @@ engine boundary.
 
 ### PR #378 parity revision measurement
 
-The operator asked to continue after reviewing the proposed 65,600 LOC
-working ceiling. The measured proposal requires a **64,566 LOC** ceiling
-for promotion. The durable ceiling and validator binding remain subject to
-operator review. There is no temporary overlap or migration growth.
+The operator approved the measured **64,566 LOC** ceiling and the updated
+synthetic fixture host hash after development under the proposed 65,600 LOC
+working ceiling. There is no temporary overlap or migration growth.
+PR review is required before merge.
 
 | Role | Added from `695df550` | Removed | Net |
 | --- | ---: | ---: | ---: |
