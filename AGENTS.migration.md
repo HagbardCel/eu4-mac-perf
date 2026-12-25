@@ -8,17 +8,12 @@ Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer whil
 2. Read the first 14 lines of [`docs/status.md`](docs/status.md#migration-orientation) for the accepted checkpoint, open question, latest comparison, dossier and evidence needed. Read the linked dossier section and the code at the immediate seam. Check the latest commit if it leads the status page. Expand context when a missing fact blocks the next experiment.
 3. Resume the active investigation or open `eu4_progress` on the earliest material evidence gap. Use `depend` for an evidenced prerequisite or `defer` with `id`, `reason` and `dossier` when you reach a documented limit. Use later-frame discrepancies to guide investigation.
 
-### Tool discipline and quick reference
+### Immediate tools
 
-- Use native `grep`, `read` (≤ 400 lines, 24 KiB), `glob`, `edit` and `write`. Batch 3–6 reads. Reserve shell use for builds, tests, read-only Git, capture preparation, hashes, table decoding and binary inspection. Use `eu4_inspect` for retained evidence metadata.
-- **Build & controls:** [Build both Release architectures](README.md#build). Run both `eu4-live-host` binaries and focused `unittest` controls. Run `tests.test_trace` after contract changes. Rerun x86-64 once on Rosetta/CA SIGSEGV if arm64 passes.
-- **Capture:** Use `mode: "gl"` for O, `mode: "gl-live", site: "all"` for cumulative G, and `mode: "metal-live"` after advancement or with an exploratory question. Use `eu4_compare` on retained frame or destination images. Pair engine presentations with `present_index` and measure variability with independent O captures. See [capture and comparison examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability).
-- **`eu4_inspect`:** Use `evidence:dsh-{trace,metal,gl,capture}-<id>` or `evidence:e3b-consolidated-association` (never `evidence:research/...`); negative `offset` for Metal tail events; omit `input` for newest-first list.
-- **`eu4_trace`:** G takes `replacement` and `site`, M takes `replacement` and `prepared_association`. Optional `caller_rva` filters by return RVA. Use `count > 1` for sequential calls. Reuse matching O traces and check dossier limits before tracing.
-- **`eu4_live_compare`:** `reference_invocation`+`candidate_invocation` pair shifted post-init calls with matching `caller_rva`; omit `out` when `reviewed: true`.
-- **`eu4_research`:** `resolve` interior callsites before `decompile` (`limit: 4000`). Quote FTS5 phrases with punctuation. **Omit `out` on routine lookups**; record verified tables/offsets in the dossier before checkpointing so the next round does not re-decompile them.
-- **`eu4_translate`:** Supply an admitted retained workload from `eu4_inspect` (not a historical dir or Metal receipt).
-- **Draw control:** `./.build/arm64/eu4-direct-workload --engine-draw-unit --out .build/draw-unit-arm64` (separate out dir for `x86_64`).
+- Batch 3–6 native reads (≤ 400 lines, 24 KiB each). Use native search and edits. Reserve shell use for builds, tests, read-only Git, capture preparation, hashes, table decoding and binary inspection.
+- [Build both Release architectures](README.md#build). Run both `eu4-live-host` controls and focused tests, including `tests.test_trace` for contract changes. Retry x86-64 once after a Rosetta/CA SIGSEGV if arm64 passes.
+- Use `eu4_inspect` for retained evidence. Pair O/G/M at engine `present_index` and use independent O runs for stability. See [capture, comparison and trace examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability).
+- Resolve interior callsites before decompiling. Omit `out` for routine research and reviewed live comparisons. Record verified tables and offsets in the dossier.
 
 ## Investigate, choose the boundary, continue
 

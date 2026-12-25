@@ -1444,7 +1444,7 @@ static void capture_blit(GLint sx, GLint sy, GLint ex, GLint ey, GLint dx, GLint
     capture_submission(CAP_BLIT, nullptr, 0, &args, __builtin_return_address(0),
         Core ? @"glBlitFramebuffer" : @"glBlitFramebufferEXT",
         [&] {
-            if constexpr (Direct) Direct(sx, sy, ex, ey, dx, dy, fx, fy, mask, filter);
+            if constexpr (Direct != nullptr) Direct(sx, sy, ex, ey, dx, dy, fx, fy, mask, filter);
             else Runtime->load()(sx, sy, ex, ey, dx, dy, fx, fy, mask, filter);
         },
         nil, ^NSDictionary *{
