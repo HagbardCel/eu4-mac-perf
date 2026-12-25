@@ -49,7 +49,7 @@ typedef struct {
 
 typedef struct {
     uint32_t caller, occurrence, texture, width, height, format, samples;
-    bool bgra;
+    bool bgra, target_backed;
     char sha256[65];
 } Eu4LiveMetalDestination;
 

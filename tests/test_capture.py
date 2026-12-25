@@ -1374,9 +1374,11 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             report_path = raw / "milestone-report.json"
             config_path = raw / "metal-live-config.json"
             config = original_process._metal_live_config(report_path, effective)
-            self.assertEqual(config["present_indices"], [1, selected])
+            effect = config.get("effect")
+            if effect is None:
+                self.assertEqual(config["present_indices"], [1, selected])
             config_path.write_text(json.dumps(config))
-            frames = [
+            frames = [] if effect else [
                 dict(index=index, file=name, width=2, height=1, layout="BGRA8", origin="top_left",
                      caller_rva="0x1234", sha256=sha256_bytes(pixels))
                 for index, name in zip((1, selected) if reached else (1,),
@@ -1389,6 +1391,12 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 boundary_rva=None, request_sha256=sha256_file(config_path),
                 executable_sha256=config["executable_sha256"], library_sha256=config["library_sha256"],
                 present_count=selected if reached else 1, presented_frames=frames)
+            if effect:
+                (raw / capture.DESTINATION_IMAGE).write_bytes(pixels)
+                report["destination"] = dict(effect, file=capture.DESTINATION_IMAGE, width=2, height=1,
+                                             format=0x8058, samples=1, texture=0, level=0, layout="BGRA8",
+                                             native="metal_incremental_resolve_texture", target_backed=False,
+                                             origin="lower_left", sha256=sha256_bytes(pixels))
             report_path.write_text(json.dumps(report))
             receipt = acquisition_receipt(effective, launch["display"],
                 request_sha256=sha256_file(raw / "request.json"),
@@ -1413,6 +1421,18 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             image.write_bytes(pixels)
             (raw / "milestone-report.json").write_text("{}")
             self.assertFalse(capture.verify(raw)["operational"]["ok"])
+            effect = {"function": "_GfxResolve", "caller_rva": "0xed7926", "occurrence": 1,
+                      "resource": "destination", "phase": "after"}
+            result = capture._acquire_direct(fixture.operator, "metal-live", selection=effect)
+            self.assertTrue(result["ok"], result)
+            destination = Path(result["destination"])
+            data, record = capture.verified_frame(destination, role="actual")
+            self.assertEqual(data, pixels)
+            self.assertEqual(record["anchor"], dict(entry="_GfxResolve", caller="0xed7926",
+                                                    occurrence=1, resource="destination", phase="after"))
+            self.assertEqual(record["origin"], "lower_left")
+            destination.unlink()
+            self.assertFalse(capture.verify(destination.parent)["ok"])
             reached = False
             missed = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_indices": [1, selected]})
             self.assertEqual(missed["scientific"]["status"], "incomplete")

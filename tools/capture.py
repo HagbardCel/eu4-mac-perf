@@ -1769,7 +1769,9 @@ def _verify_metal_destination(directory: Path, report: dict, selection: dict,
             record.get("samples") != 1 or record.get("level") != 0 or
             record.get("native") != "metal_incremental_resolve_texture" or
             record.get("format") not in (0x8051, 0x8058, 0x8C43) or
-            record.get("layout") not in ("RGBA8", "BGRA8") or record.get("origin") != "top_left" or
+            record.get("layout") not in ("RGBA8", "BGRA8") or
+            type(record.get("target_backed")) is not bool or
+            record.get("origin") != ("top_left" if record["target_backed"] else "lower_left") or
             not _integer(record.get("texture")) or record["texture"] < 0):
         raise EvidenceError("the requested Metal destination has no matching resource witness")
     size = 4 * _bounded("destination width", record["width"], 1, 8192) * \

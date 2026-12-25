@@ -272,7 +272,8 @@ bool write_report_locked() {
                 @"function": @"_GfxResolve", @"resource": @"destination", @"phase": @"after",
                 @"texture": @(dst.texture), @"level": @0, @"native": @"metal_incremental_resolve_texture",
                 @"width": @(dst.width), @"height": @(dst.height), @"samples": @(dst.samples),
-                @"format": @(dst.format), @"layout": dst.bgra ? @"BGRA8" : @"RGBA8", @"origin": @"top_left",
+                @"format": @(dst.format), @"layout": dst.bgra ? @"BGRA8" : @"RGBA8",
+                @"target_backed": @(dst.target_backed), @"origin": dst.target_backed ? @"top_left" : @"lower_left",
                 @"file": @"destination-post.bgra", @"sha256": @(dst.sha256)};
         }
         if (live.workload_sha256[0]) {

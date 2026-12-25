@@ -4534,8 +4534,18 @@ Eu4Status metal_incremental_resolve_texture(
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "the resolve source and destination alias or are undefined");
     }
+    if (width == 0 || height == 0 ||
+        width > source.width || width > destination.width ||
+        height != source.height || height != destination.height) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve copy extent is unsupported");
+    }
     const int32_t owner = resources->textures[texture_index].owner_target;
-    if (owner < 0 || owner >= (int32_t)resources->targets.size() ||
+    if (owner < 0) {
+        const Eu4Operation op = metal_resolve_operation(target_index, texture_index, width, height);
+        return metal_incremental_execute(resources, &op, command, reason, reason_size);
+    }
+    if (owner >= (int32_t)resources->targets.size() ||
         (resources->incremental &&
          ((size_t)owner >= resources->target_alive.size() ||
           !resources->target_alive[owner]))) {
@@ -4549,12 +4559,6 @@ Eu4Status metal_incremental_resolve_texture(
         destination.sampleCount != 1) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "resolve target formats or sample counts are incompatible on Metal");
-    }
-    if (width == 0 || height == 0 ||
-        width > source.width || width > destination.width ||
-        height != source.height || height != destination.height) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the resolve copy extent is unsupported");
     }
     if (source.pixelFormat != destination.pixelFormat) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -4781,11 +4785,16 @@ id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
     return target.color;
 }
 
-extern "C" const Eu4Target *metal_texture_owner(Eu4MetalResources *resources, uint32_t texture_index) {
-    if (!resources || texture_index >= resources->textures.size()) return nullptr;
+extern "C" uint32_t metal_texture_format(Eu4MetalResources *resources,
+                                          uint32_t texture_index, bool *target_backed) {
+    if (!resources || texture_index >= resources->texture_descriptors.size()) return 0;
     const int32_t owner = resources->textures[texture_index].owner_target;
-    return owner >= 0 && target_available(resources, (uint32_t)owner)
-        ? &current_targets(resources)[owner] : nullptr;
+    *target_backed = owner >= 0;
+    if (*target_backed)
+        return target_available(resources, (uint32_t)owner)
+            ? current_targets(resources)[owner].internal_format : 0;
+    const Eu4TextureLevel *level = eu4_gfx_texture_level(&resources->texture_descriptors[texture_index], 0);
+    return level ? level->internal_format : 0;
 }
 
 extern "C" id<MTLTexture> metal_texture(Eu4MetalResources *resources,

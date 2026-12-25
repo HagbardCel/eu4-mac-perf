@@ -99,6 +99,30 @@ negative payload and identity checks, launch isolation and restoration
 regressions, and one admitted authentic O/G/M comparison at an existing
 engine boundary.
 
+### PR #378 parity revision measurement
+
+The operator asked to continue after reviewing the proposed 65,600 LOC
+working ceiling. The measured proposal requires a **64,566 LOC** ceiling
+for promotion. The durable ceiling and validator binding remain subject to
+operator review. There is no temporary overlap or migration growth.
+
+| Role | Added from `695df550` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness enabling | 1,922 | 742 | +1,180 |
+| Harness tests and native controls | 419 | 89 | +330 |
+| **Harness total** | **2,341** | **831** | **+1,510** |
+| Migration | 0 | 0 | 0 |
+
+The measured total is **78,922 LOC** including **14,356 migration LOC**.
+Harness growth is **+807** against reviewed head `8d5653a0` and **+10,176**
+against B0. The draft uses 1,034 LOC less than the proposed working ceiling.
+The addition covers live Metal resource and operation retention, receipt
+admission, shared prefix and texture observations, and controls for order
+and payload integrity. Shared resource serialization replaces its GL-only
+implementation. OpenGL and Metal readback each share the native pixel
+transfer primitive between live and replay use. The common selector retires
+the fixed Metal later-frame policy.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,
@@ -1218,29 +1242,6 @@ The [migration rules](../AGENTS.md#7-source-budget) apply independently of the h
 
 ### Historical allowance records (harness-development budget; not migration gates)
 
-### PR #378 parity revision measurement
-
-The operator asked to continue after reviewing the proposed 65,600 LOC
-working ceiling. The measured proposal requires a **64,526 LOC** ceiling
-for promotion. The durable ceiling and validator binding remain subject to
-operator review. There is no temporary overlap or migration growth.
-
-| Role | Added from `695df550` | Removed | Net |
-| --- | ---: | ---: | ---: |
-| Harness enabling | 1,896 | 735 | +1,161 |
-| Harness tests and native controls | 396 | 87 | +309 |
-| **Harness total** | **2,292** | **822** | **+1,470** |
-| Migration | 0 | 0 | 0 |
-
-The measured total is **78,882 LOC** including **14,356 migration LOC**.
-Harness growth is **+767** against reviewed head `8d5653a0` and **+10,136**
-against B0. The draft uses 1,074 LOC less than the proposed working ceiling.
-The addition covers live Metal resource and operation retention, receipt
-admission, shared prefix and texture observations, and controls for order
-and payload integrity. Shared resource serialization replaces its GL-only
-implementation. OpenGL and Metal readback each share the native pixel
-transfer primitive between live and replay use. The common selector retires
-the fixed Metal later-frame policy.
 
 ## Approved source allowance and reconciliation
 

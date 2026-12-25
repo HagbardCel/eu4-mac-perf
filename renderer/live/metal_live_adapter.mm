@@ -1660,28 +1660,17 @@ Eu4Status eu4_live_metal_resolve_texture(
         if (status == EU4_EXECUTION_ERROR) adapter->report.terminal_failure = true;
         return status;
     }
-    if (adapter->journal) {
-        Eu4Operation operation = {};
-        operation.kind = EU4_OP_TRANSFER;
-        auto &t = operation.value.transfer;
-        t.source_target = target_index;
-        t.dst_is_texture = true;
-        t.destination_target = EU4_NO_TARGET;
-        t.destination_texture = texture_index;
-        t.mask = EU4_CLEAR_COLOR;
-        t.filter = 0x2600;
-        t.src_rect[2] = t.dst_rect[2] = (int32_t)width;
-        t.src_rect[3] = t.dst_rect[3] = (int32_t)height;
-        capture_operation(adapter, operation);
-    }
+    if (adapter->journal)
+        capture_operation(adapter, metal_resolve_operation(target_index, texture_index, width, height));
     adapter->report.ops_executed++;
     if (!adapter->capture.resolve_occurrence || caller_rva != adapter->capture.resolve_caller ||
         ++adapter->resolve_count != adapter->capture.resolve_occurrence) return EU4_OK;
 
     id<MTLTexture> texture = metal_texture(adapter->resources, texture_index);
-    const Eu4Target *owner = metal_texture_owner(adapter->resources, texture_index);
+    bool target_backed = false;
+    uint32_t format = metal_texture_format(adapter->resources, texture_index, &target_backed);
     uint64_t size = texture.width * texture.height * 4u;
-    if (!owner || !size || size > adapter->capture.max_bytes - adapter->captured_bytes)
+    if (!format || !size || size > adapter->capture.max_bytes - adapter->captured_bytes)
         return remember_reason(EU4_UNSUPPORTED, reason, reason_size, "resolve observation extent is unsupported");
     id<MTLBuffer> image = nil;
     NSString *layout = nil;
@@ -1694,8 +1683,8 @@ Eu4Status eu4_live_metal_resolve_texture(
     }
     if (status != EU4_OK) return status;
     Eu4LiveMetalDestination destination = {(uint32_t)caller_rva, adapter->resolve_count, texture_index,
-        (uint32_t)texture.width, (uint32_t)texture.height, owner->internal_format,
-        (uint32_t)texture.sampleCount, [layout isEqual:@"BGRA8"] != NO};
+        (uint32_t)texture.width, (uint32_t)texture.height, format,
+        (uint32_t)texture.sampleCount, [layout isEqual:@"BGRA8"] != NO, target_backed};
     if (!eu4_sha256_bytes(image.contents, size, destination.sha256))
         return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size, "cannot hash the resolve destination");
     status = write_named(adapter->checkpoint_dir, "destination-post.bgra",

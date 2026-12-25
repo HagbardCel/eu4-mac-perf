@@ -382,8 +382,8 @@ Replayable acquisition retains the dependency closure, initial resource
 contents and ordered operations. OpenGL projects observed state; Metal records
 admitted typed descriptors and operations. Original shader stages carry their
 own identities alongside derived artifacts. Metal workloads are candidate
-evidence. The Metal engine's live resolve currently admits target-backed
-destinations. Ordinary textures are observable in replay. Capture refuses
+evidence. Metal uses its existing ordered copy path for full-size resolves
+into a standalone 2D color texture. Capture refuses
 unrepresented resource transitions, including live Metal target retirement
 during the requested workload.
 

@@ -2258,22 +2258,6 @@ void control_first_engine_clear_checkpoint() {
                   std::abs(static_cast<int>(resolved_pixel[1]) - 128) <= 1 &&
                   std::abs(static_cast<int>(resolved_pixel[2]) - 64) <= 1,
               c, "positive _GfxResolve did not copy the bound offscreen target colour");
-        check(eu4_live_metal_resolve_texture(
-                  adapter, offscreen_target, resolve_dest_header, 4, 2, reason,
-                  sizeof reason, 0x1234) == EU4_OK, c, reason);
-        Eu4LiveMetalReport destination_report = {};
-        eu4_live_metal_get_report(adapter, &destination_report);
-        const auto &destination = destination_report.destination;
-        const auto path = std::filesystem::path(out_dir) / "destination-post.bgra";
-        NSData *retained = [NSData dataWithContentsOfFile:@(path.c_str())];
-        check(destination.occurrence == 1 && destination.caller == 0x1234 &&
-                  destination.width == 4 && destination.height == 2 &&
-                  retained.length == 32 && !std::memcmp(retained.bytes, resolved_pixel, 4),
-              c, "the selected resolve did not retain the actual destination");
-        [resolve_dest_mtl replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
-                            withBytes:white bytesPerRow:4];
-        check([retained isEqualToData:[NSData dataWithContentsOfFile:@(path.c_str())]],
-              c, "a later texture mutation contaminated the retained destination");
         uint8_t plain_header[0x44] = {};
         uint8_t plain_rgba[4 * 2 * 4] = {};
         Eu4TextureLevel plain_level = {};
@@ -2299,10 +2283,27 @@ void control_first_engine_clear_checkpoint() {
                       &r32f_target, reason, sizeof reason) == EU4_OK,
               c, "negative resolve control textures could not be created");
         check(eu4_live_metal_resolve_texture(
+                  adapter, offscreen_target, plain_header, 4, 2, reason,
+                  sizeof reason, 0x1234) == EU4_OK, c, reason);
+        Eu4LiveMetalReport destination_report = {};
+        eu4_live_metal_get_report(adapter, &destination_report);
+        const auto &destination = destination_report.destination;
+        const auto path = std::filesystem::path(out_dir) / "destination-post.bgra";
+        NSData *retained = [NSData dataWithContentsOfFile:@(path.c_str())];
+        check(destination.occurrence == 1 && destination.caller == 0x1234 &&
+                  destination.width == 4 && destination.height == 2 && !destination.target_backed &&
+                  retained.length == 32 && !std::memcmp(retained.bytes, resolved_pixel, 4),
+              c, "the selected resolve did not retain the actual destination");
+        id<MTLTexture> actual = metal_texture(eu4_live_metal_resources(adapter), plain_tex_idx);
+        [actual replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
+                            withBytes:white bytesPerRow:4];
+        check([retained isEqualToData:[NSData dataWithContentsOfFile:@(path.c_str())]],
+              c, "a later texture mutation contaminated the retained destination");
+        check(eu4_live_metal_resolve_texture(
                   adapter, offscreen_target, offscreen_header, 4, 2, reason,
                   sizeof reason) == EU4_UNSUPPORTED &&
                   eu4_live_metal_resolve_texture(
-                      adapter, offscreen_target, plain_header, 4, 2, reason,
+                      adapter, offscreen_target, plain_header, 4, 1, reason,
                       sizeof reason) == EU4_UNSUPPORTED &&
                   eu4_live_metal_resolve_texture(
                       adapter, offscreen_target, resolve_dest_header, 4, 1,
@@ -2316,7 +2317,7 @@ void control_first_engine_clear_checkpoint() {
                   eu4_live_metal_resolve_texture(
                       adapter, offscreen_target, plain_rgba, 4, 2, reason,
                       sizeof reason) == EU4_UNSUPPORTED,
-              c, "negative resolve controls (alias, non-target, partial height, format mismatch, undefined source, unregistered) must fail closed");
+              c, "negative resolve controls (alias, partial standalone and target height, format mismatch, undefined source, unregistered) must fail closed");
         reinterpret_cast<void (*)(void)>(next_guard->wrapper)();
     });
     check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
