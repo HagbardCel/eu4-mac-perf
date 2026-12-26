@@ -205,7 +205,8 @@ and `scientificProgress`. The working tree measures **67,844 harness LOC**
 | Build (`CMakeLists.txt`) | 4 | 0 | +4 |
 | Live Metal adapter (`renderer/live/`) | 16 | 3 | +13 |
 | Metal backend (`renderer/metal/`) | 108 | 55 | +53 |
-| Qualification and native acceptance (`validation/function_compare.py`) | 414 | 5 | +409 |
+| Native host fixtures and controls (`validation/live_host.mm`) | 404 | 3 | +401 |
+| Shared comparator (`validation/function_compare.py`) | 10 | 2 | +8 |
 | Shared comparison and evidence (`tools/compare.py`, `tools/evidence.py`) | 8 | 4 | +4 |
 | Tests and fixtures (`tests/`) | 416 | 163 | +253 |
 | **Total** | **1,135** | **248** | **+887** |
@@ -215,6 +216,36 @@ and the reviewed `d3c717f2` head by **887 LOC**. The existing 64,566 LOC
 ceiling remains binding; no increase is claimed or approved here. Authentic
 live-EU4 Metal workload capture with GL/Metal replay and native Metal live
 draw/clear selectors remain outstanding.
+
+### PR #378 fourth review corrections: mutable buffers, Metal transfer symmetry and MSAA witness
+
+The reviewed head `28ec1e62` measured **67,844 harness LOC** (82,200 total
+including 14,356 migration LOC). The working-tree corrections preserve mutable
+buffer allocation identity separately from content-addressed immutable
+payloads, unify live and replay Metal standalone-transfer validation, use the
+orientation-aware shader copy for every target-to-standalone transfer, add
+multisample target readback to the live resolve witness, extend the native
+O/G/M acceptance path to partial standalone and multisampled resolves, and
+update evidence/budget attribution. The working tree measures **68,241 harness
+LOC** (82,597 total), a net **+397** against the reviewed head: gross
+**+564 / −167**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture*`, `tools/compare.py`) | 34 | 1 | +33 |
+| Live Metal adapter and native fixtures (`renderer/live/`, `validation/live_host.mm`) | 154 | 16 | +138 |
+| Metal backend and shader copy (`renderer/metal/`) | 136 | 58 | +78 |
+| Shared evidence (`tools/evidence.py`) | 0 | 0 | 0 |
+| Tests and fixtures (`tests/`) | 240 | 92 | +148 |
+| **Total** | **564** | **167** | **+397** |
+
+The combined prior-row attribution is corrected by splitting `validation/live_host.mm`
+(+401) from `validation/function_compare.py` (+8) in the preceding section.
+The working tree exceeds the approved 64,566 LOC ceiling by **3,675 LOC** and
+the reviewed `28ec1e62` head by **397 LOC**. The existing 64,566 LOC ceiling
+remains binding; no increase is claimed or approved here. Native Metal live
+draw/clear selectors and authentic live-EU4 Metal workload capture with
+GL/Metal replay remain outstanding.
 
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 

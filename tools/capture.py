@@ -1304,6 +1304,37 @@ def _verify_target_continuity(target: dict, before: dict, problems: list[str]) -
         problems.append("the target format, samples or attachments disagree with continuity")
 
 
+def _semantic_mutable_buffers(workload: dict) -> set[str]:
+    """Resource identities that name mutable buffer allocations.
+
+    The canonical schema has no separate buffer table: a buffer allocation is
+    the resource identity used by typed buffer references (draw attributes and
+    index buffers, updates, destruction and recreation). Other resource
+    references carry immutable payloads (shader sources, uniforms, texture
+    levels, seeds and update data) and may merge by content.
+    """
+    buffers: set[str] = set()
+
+    def add(value: object) -> None:
+        if isinstance(value, str) and value:
+            buffers.add(value)
+
+    for operation in workload.get("operations") or []:
+        if not isinstance(operation, dict):
+            continue
+        kind = operation.get("kind")
+        if kind == "draw":
+            draw = operation.get("draw")
+            if isinstance(draw, dict):
+                add(draw.get("index_buffer"))
+            for attribute in operation.get("attributes") or []:
+                if isinstance(attribute, dict):
+                    add(attribute.get("buffer"))
+        elif kind in ("buffer_update", "buffer_destroy", "buffer_recreate"):
+            add(operation.get("buffer"))
+    return buffers
+
+
 def _semantic_raster_state(kind: str, state: object, mask: object) -> object:
     """Effective raster inputs for one operation.
 
@@ -1400,6 +1431,7 @@ def _semantic_prefix_sha256(workload: dict, through_operation: int) -> str | Non
     }
     id_kind = {identifier: kind for kind, rows in tables.items()
                for identifier in rows}
+    mutable_buffers = _semantic_mutable_buffers(workload)
     depth_used = stencil_used = False
     for operation in operations[:through_operation + 1]:
         mask = operation.get("mask", 0)
@@ -1462,7 +1494,8 @@ def _semantic_prefix_sha256(workload: dict, through_operation: int) -> str | Non
         definition = normalize(tables[kind].get(identifier), kind)
         key = kind + ":" + sha256_bytes(
             json.dumps(definition, sort_keys=True, separators=(",", ":")).encode())
-        if kind in ("program", "resource"):
+        mutable = kind == "resource" and identifier in mutable_buffers
+        if kind in ("program", "resource") and not mutable:
             handle = key
         else:
             occurrence = occurrences.get(key, 0)

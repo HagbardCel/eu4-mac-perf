@@ -548,6 +548,8 @@ class CaptureTests(unittest.TestCase):
                     self.assertRegex(witness["destination"]["previous_sha256"], r"^[0-9a-f]{64}$")
                 self.assertEqual(len(witness["source_region"]), 4)
                 self.assertEqual(len(witness["destination_region"]), 4)
+                if selector == 2:
+                    self.assertEqual(witness["source"]["samples"], 4)
                 after = report["submissions"][0]["dst_after"]
                 self.assertEqual((after["format"], after["width"], after["height"], after["samples"]),
                                  (0x8058, 4, 4, 0))
@@ -1050,6 +1052,112 @@ class CaptureTests(unittest.TestCase):
             seed.update(bytes=len(post), sha256=sha256_bytes(post))
 
         refusal(seed_alias, "aliases a control artifact")
+
+    def test_semantic_prefix_preserves_mutable_buffer_allocations(self):
+        import copy
+        payload = sha256_bytes(b"initial")
+        update = sha256_bytes(b"updated")
+        recreate = sha256_bytes(b"recreated")
+
+        def resource(identity, data, digest):
+            return {"id": identity, "blob": f"blobs/{identity}.bin",
+                    "bytes": len(data), "sha256": digest}
+
+        def document(*operations):
+            return {
+                "format_version": 1,
+                "resources": [
+                    resource("shader-v", b"v", sha256_bytes(b"v")),
+                    resource("shader-f", b"f", sha256_bytes(b"f")),
+                    resource("buffer-a", b"initial", payload),
+                    resource("buffer-b", b"initial", payload),
+                    resource("write-y", b"updated", update),
+                    resource("write-z", b"recreated", recreate),
+                ],
+                "programs": [{"id": "program-0",
+                              "vertex": {"source": "shader-v"},
+                              "fragment": {"source": "shader-f"}}],
+                "targets": [{"id": "target-0", "width": 4, "height": 4,
+                             "internal_format": 0x8058, "samples": 1,
+                             "depth_bits": 0, "stencil_bits": 0,
+                             "color_bits": [8, 8, 8, 8], "drawable": True}],
+                "textures": [],
+                "output": "target-0",
+                "operations": [*operations, {"kind": "frame"}],
+            }
+
+        def update_buffer(buffer, data="write-y"):
+            return {"kind": "buffer_update", "buffer": buffer,
+                    "offset": 0, "data": data}
+
+        def draw(buffer):
+            return {"kind": "draw", "target": "target-0",
+                    "program": "program-0",
+                    "draw": {"indexed": False, "mode": 4, "count": 6,
+                             "first": 0, "base_vertex": 0, "instance_count": 1},
+                    "attributes": [{"buffer": buffer, "components": 2,
+                                    "location": 0, "enabled": True}],
+                    "uniforms": [], "texture_bindings": [], "samplers": [],
+                    "state": {"blend": {"enabled": False},
+                              "color_mask": [1, 1, 1, 1],
+                              "depth": {"test": False, "write": False},
+                              "stencil": {"test": False},
+                              "cull": {"enabled": False},
+                              "scissor": {"enabled": False},
+                              "viewport": [0, 0, 4, 4]}}
+
+        def prefix(operations):
+            value = document(*operations)
+            return capture._semantic_prefix_sha256(value, len(value["operations"]) - 1)
+
+        # Two allocations with identical initial contents are not the same
+        # buffer: updating A then drawing A differs from drawing untouched B.
+        updated_a = [update_buffer("buffer-a"), draw("buffer-a")]
+        updated_other = [update_buffer("buffer-a"), draw("buffer-b")]
+        self.assertNotEqual(prefix(updated_a), prefix(updated_other))
+        # Backend-local allocation names/order are not semantic identities.
+        renamed = document(*[
+            {**operation, "buffer": "buffer-b"} if operation.get("buffer") == "buffer-a"
+            else {**operation, "attributes": [
+                {**item, "buffer": "buffer-b"} for item in operation.get("attributes", [])],
+                **({"buffer": "buffer-a"} if operation.get("buffer") == "buffer-b" else {})}
+            for operation in copy.deepcopy(updated_a)])
+        self.assertEqual(prefix(updated_a),
+                         capture._semantic_prefix_sha256(
+                             renamed, len(renamed["operations"]) - 1))
+
+        # Retirement and recreation keep the same allocation identity while
+        # preserving which allocation was retired and its initial contents.
+        retire_b = [update_buffer("buffer-a"), draw("buffer-a"),
+                    {"kind": "buffer_destroy", "buffer": "buffer-b"},
+                    {"kind": "buffer_recreate", "buffer": "buffer-b",
+                     "data": "write-z"},
+                    draw("buffer-b")]
+        retire_a = [update_buffer("buffer-a"), draw("buffer-a"),
+                    {"kind": "buffer_destroy", "buffer": "buffer-a"},
+                    {"kind": "buffer_recreate", "buffer": "buffer-a",
+                     "data": "write-z"},
+                    draw("buffer-a")]
+        self.assertNotEqual(prefix(retire_b), prefix(retire_a))
+        same = document(*retire_b)
+        for resource_row in same["resources"]:
+            if resource_row["id"] == "buffer-a":
+                resource_row["id"] = "buffer-b"
+            elif resource_row["id"] == "buffer-b":
+                resource_row["id"] = "buffer-a"
+        def swap(value):
+            if isinstance(value, dict):
+                return {key: swap(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [swap(item) for item in value]
+            if value == "buffer-a":
+                return "buffer-b"
+            if value == "buffer-b":
+                return "buffer-a"
+            return value
+        self.assertEqual(prefix(retire_b),
+                         capture._semantic_prefix_sha256(
+                             swap(same), len(same["operations"]) - 1))
 
     def test_native_producer_semantic_normalization(self):
         import copy
@@ -1654,40 +1762,44 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertEqual(probe.returncode, 0, probe.stderr)
         resolve_caller = int(probe.stdout.strip(), 0)
 
-        def run_gl(launch, raw, *, executable, library, candidate=None, **_kwargs):
-            raw = Path(raw)
-            effective = json.loads((raw / "request.json").read_text())
-            gl_live = effective.get("mode") == "gl-live"
-            if gl_live:
-                observer_path = effective["observer"]["path"]
-                candidate_path = effective["library"]["path"]
-            else:
-                observer_path = effective["library"]["path"]
-                candidate_path = str(fixture.candidate)
-            fixture_mode = ("resolve" if "function" in effective.get("selection", {})
-                            else "present")
-            env = dict(os.environ,
-                       EU4_GL_CAPTURE_REQUEST=str((raw / "request.json").resolve()),
-                       EU4_TEST_GL_FIXTURE=fixture_mode,
-                       DYLD_INSERT_LIBRARIES=":".join([observer_path, candidate_path]))
-            completed = subprocess.run([str(executable)], env=env, capture_output=True,
-                                       text=True, timeout=60)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            observation = json.loads((raw / "observation.json").read_text())
-            pid = observation["pid"]
-            loaded = [observer_path] + ([candidate_path] if gl_live else [])
-            receipt = acquisition_receipt(
-                effective, launch["display"], request_sha256=sha256_file(raw / "request.json"),
-                pid=pid, observation_sha256=sha256_file(raw / "observation.json"),
-                loaded_paths=loaded)
-            receipt["window_probes"][0].update(pid=pid, game_window={"window_id": 90})
-            (raw / "launch-receipt.json").write_text(json.dumps(receipt))
-            return receipt
+        def run_gl(msaa=False):
+            def runner(launch, raw, *, executable, library, candidate=None, **_kwargs):
+                raw = Path(raw)
+                effective = json.loads((raw / "request.json").read_text())
+                gl_live = effective.get("mode") == "gl-live"
+                if gl_live:
+                    observer_path = effective["observer"]["path"]
+                    candidate_path = effective["library"]["path"]
+                else:
+                    observer_path = effective["library"]["path"]
+                    candidate_path = str(fixture.candidate)
+                resolve = "function" in effective.get("selection", {})
+                fixture_mode = ("resolve-msaa" if msaa and resolve else
+                                "resolve" if resolve else "present")
+                env = dict(os.environ,
+                           EU4_GL_CAPTURE_REQUEST=str((raw / "request.json").resolve()),
+                           EU4_TEST_GL_FIXTURE=fixture_mode,
+                           DYLD_INSERT_LIBRARIES=":".join([observer_path, candidate_path]))
+                completed = subprocess.run([str(executable)], env=env, capture_output=True,
+                                           text=True, timeout=60)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                observation = json.loads((raw / "observation.json").read_text())
+                pid = observation["pid"]
+                loaded = [observer_path] + ([candidate_path] if gl_live else [])
+                receipt = acquisition_receipt(
+                    effective, launch["display"],
+                    request_sha256=sha256_file(raw / "request.json"),
+                    pid=pid, observation_sha256=sha256_file(raw / "observation.json"),
+                    loaded_paths=loaded)
+                receipt["window_probes"][0].update(pid=pid, game_window={"window_id": 90})
+                (raw / "launch-receipt.json").write_text(json.dumps(receipt))
+                return receipt
+            return runner
 
         selection_present = {"present_indices": [1, 2], "intent": "workload"}
         selection_resolve = {"function": "_GfxResolve", "caller_rva": resolve_caller,
                              "occurrence": 1, "resource": "destination", "phase": "after"}
-        with self.patched(fixture, runner=run_gl):
+        with self.patched(fixture, runner=run_gl()):
             original_present = capture._acquire_direct(
                 fixture.operator, "gl", selection=selection_present)
             generated_present = capture._acquire_direct(
@@ -1699,6 +1811,13 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         for result in (original_present, generated_present,
                        original_resolve, generated_resolve):
             self.assertTrue(result["ok"], result)
+        with self.patched(fixture, runner=run_gl(True)):
+            original_resolve_msaa = capture._acquire_direct(
+                fixture.operator, "gl", selection=selection_resolve)
+            generated_resolve_msaa = capture._acquire_direct(
+                fixture.operator, "gl-live", site="present", selection=selection_resolve)
+        for result in (original_resolve_msaa, generated_resolve_msaa):
+            self.assertTrue(result["ok"], result)
 
         original_observation = json.loads(
             (Path(original_present["acquisition"]) / "observation.json").read_text())
@@ -1706,64 +1825,68 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             int(event["engine_caller_rva"], 16)
             for event in original_observation["submissions"] if "image" in event)
 
-        def run_metal(effective, launch, raw, **_kwargs):
-            raw = Path(raw)
-            env = dict(os.environ, DYLD_INSERT_LIBRARIES=effective["library"]["path"])
-            selection = effective.get("selection", {})
-            if "function" in selection:
-                env.update(EU4_TEST_SIMPLE_RESOLVE_DIR=str(raw),
-                           EU4_TEST_SIMPLE_RESOLVE_CALLER=hex(int(selection["caller_rva"])),
-                           EU4_TEST_SIMPLE_RESOLVE_OCCURRENCE=str(selection["occurrence"]))
-            else:
-                env.update(EU4_TEST_SIMPLE_PRESENTATION_DIR=str(raw),
-                           EU4_TEST_SIMPLE_FRAME_CALLER=hex(presentation_caller))
-            completed = subprocess.run([str(fixture.exe)], env=env, capture_output=True,
-                                       text=True, timeout=60)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            report_path = raw / "milestone-report.json"
-            config_path = raw / "metal-live-config.json"
-            config = original_process._metal_live_config(report_path, effective)
-            config_path.write_text(json.dumps(config))
-            if "function" in selection:
-                destination = json.loads((raw / "native-destination.json").read_text())
-                (raw / "native-destination.json").unlink()
-                report = support.clean_metal_report(
-                    status="initialized", boundary=None, boundary_kind=None,
-                    boundary_disposition=None, boundary_rva=None,
-                    request_sha256=sha256_file(config_path),
-                    executable_sha256=config["executable_sha256"],
-                    library_sha256=config["library_sha256"])
-                report["destination"] = destination
-            else:
-                manifest = json.loads((raw / "observations.json").read_text())
-                frames = [dict(index=index, file=record["file"],
-                               width=record["width"], height=record["height"],
-                               layout="BGRA8", origin="top_left",
-                               caller_rva=hex(presentation_caller),
-                               sha256=record["sha256"])
-                          for index, record in enumerate(manifest["observations"], 1)]
-                report = support.clean_metal_report(
-                    status="initialized", boundary=None, boundary_kind=None,
-                    boundary_disposition=None, boundary_rva=None,
-                    request_sha256=sha256_file(config_path),
-                    executable_sha256=config["executable_sha256"],
-                    library_sha256=config["library_sha256"],
-                    present_count=len(frames), presented_frames=frames,
-                    workload_operations=len(json.loads(
-                        (raw / "workload.json").read_text())["operations"]),
-                    workload_sha256=sha256_file(raw / "workload.json"))
-            report_path.write_text(json.dumps(report))
-            receipt = acquisition_receipt(
-                effective, launch["display"],
-                request_sha256=sha256_file(raw / "request.json"),
-                config_sha256=sha256_file(config_path),
-                metal_report_sha256=sha256_file(report_path),
-                stopping_reason="complete")
-            (raw / "launch-receipt.json").write_text(json.dumps(receipt))
-            return receipt
+        def run_metal(msaa=False):
+            def runner(effective, launch, raw, **_kwargs):
+                raw = Path(raw)
+                env = dict(os.environ, DYLD_INSERT_LIBRARIES=effective["library"]["path"])
+                selection = effective.get("selection", {})
+                if "function" in selection:
+                    env.update(EU4_TEST_SIMPLE_RESOLVE_DIR=str(raw),
+                               EU4_TEST_SIMPLE_RESOLVE_CALLER=hex(int(selection["caller_rva"])),
+                               EU4_TEST_SIMPLE_RESOLVE_OCCURRENCE=str(selection["occurrence"]))
+                    if msaa:
+                        env["EU4_TEST_SIMPLE_RESOLVE_MSAA"] = "1"
+                else:
+                    env.update(EU4_TEST_SIMPLE_PRESENTATION_DIR=str(raw),
+                               EU4_TEST_SIMPLE_FRAME_CALLER=hex(presentation_caller))
+                completed = subprocess.run([str(fixture.exe)], env=env, capture_output=True,
+                                           text=True, timeout=60)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                report_path = raw / "milestone-report.json"
+                config_path = raw / "metal-live-config.json"
+                config = original_process._metal_live_config(report_path, effective)
+                config_path.write_text(json.dumps(config))
+                if "function" in selection:
+                    destination = json.loads((raw / "native-destination.json").read_text())
+                    (raw / "native-destination.json").unlink()
+                    report = support.clean_metal_report(
+                        status="initialized", boundary=None, boundary_kind=None,
+                        boundary_disposition=None, boundary_rva=None,
+                        request_sha256=sha256_file(config_path),
+                        executable_sha256=config["executable_sha256"],
+                        library_sha256=config["library_sha256"])
+                    report["destination"] = destination
+                else:
+                    manifest = json.loads((raw / "observations.json").read_text())
+                    frames = [dict(index=index, file=record["file"],
+                                   width=record["width"], height=record["height"],
+                                   layout="BGRA8", origin="top_left",
+                                   caller_rva=hex(presentation_caller),
+                                   sha256=record["sha256"])
+                              for index, record in enumerate(manifest["observations"], 1)]
+                    report = support.clean_metal_report(
+                        status="initialized", boundary=None, boundary_kind=None,
+                        boundary_disposition=None, boundary_rva=None,
+                        request_sha256=sha256_file(config_path),
+                        executable_sha256=config["executable_sha256"],
+                        library_sha256=config["library_sha256"],
+                        present_count=len(frames), presented_frames=frames,
+                        workload_operations=len(json.loads(
+                            (raw / "workload.json").read_text())["operations"]),
+                        workload_sha256=sha256_file(raw / "workload.json"))
+                report_path.write_text(json.dumps(report))
+                receipt = acquisition_receipt(
+                    effective, launch["display"],
+                    request_sha256=sha256_file(raw / "request.json"),
+                    config_sha256=sha256_file(config_path),
+                    metal_report_sha256=sha256_file(report_path),
+                    stopping_reason="complete")
+                (raw / "launch-receipt.json").write_text(json.dumps(receipt))
+                return receipt
+            return runner
 
         with self.patched(fixture), mock.patch.object(
-                original_process, "run_metal_live", side_effect=run_metal):
+                original_process, "run_metal_live", side_effect=run_metal()):
             metal_present = capture._acquire_direct(
                 fixture.operator, "metal-live",
                 selection={**selection_present, "max_operations": 16})
@@ -1771,6 +1894,11 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 fixture.operator, "metal-live", selection=selection_resolve)
         self.assertTrue(metal_present["ok"], metal_present)
         self.assertTrue(metal_resolve["ok"], metal_resolve)
+        with self.patched(fixture), mock.patch.object(
+                original_process, "run_metal_live", side_effect=run_metal(True)):
+            metal_resolve_msaa = capture._acquire_direct(
+                fixture.operator, "metal-live", selection=selection_resolve)
+        self.assertTrue(metal_resolve_msaa["ok"], metal_resolve_msaa)
 
         for result in (original_present, metal_present):
             document = json.loads(
@@ -1804,6 +1932,11 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             ("gl-live", Path(generated_resolve["acquisition"]) / "destination-post.bgra", "reference"),
             ("metal-live", Path(metal_resolve["acquisition"]) / "destination-post.bgra", "actual"),
         ]
+        destinations_msaa = [
+            ("gl", Path(original_resolve_msaa["acquisition"]) / "destination-post.bgra", "original"),
+            ("gl-live", Path(generated_resolve_msaa["acquisition"]) / "destination-post.bgra", "reference"),
+            ("metal-live", Path(metal_resolve_msaa["acquisition"]) / "destination-post.bgra", "actual"),
+        ]
         with acquisition_patches(fixture.target, fixture.evidence, fixture.primary,
                                  fixture.mocks):
             admitted_frames = {
@@ -1812,6 +1945,9 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             admitted_destinations = {
                 mode: (path, ) + capture.verified_frame(path, role=role)
                 for mode, path, role in destinations}
+            admitted_destinations_msaa = {
+                mode: (path, ) + capture.verified_frame(path, role=role)
+                for mode, path, role in destinations_msaa}
             self.assertEqual(
                 admitted_frames["gl"][2]["prefix_sha256"],
                 admitted_frames["gl-live"][2]["prefix_sha256"])
@@ -1841,6 +1977,16 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                             200 - x * 30, 220 if y else 30, 20 + x * 60, 255)))
                         offset = (y * 4 + x) * 4
                         self.assertEqual(post[offset:offset + 4], expected, (mode, x, y))
+            self.assertEqual(admitted_destinations_msaa["gl"][2]["resolve_witness"],
+                             admitted_destinations_msaa["gl-live"][2]["resolve_witness"])
+            self.assertEqual(admitted_destinations_msaa["gl"][2]["resolve_witness"],
+                             admitted_destinations_msaa["metal-live"][2]["resolve_witness"])
+            for mode in ("gl", "gl-live", "metal-live"):
+                witness = admitted_destinations_msaa[mode][2]["resolve_witness"]
+                self.assertEqual(witness["source"]["samples"], 4, mode)
+                self.assertTrue(witness["source"]["content_sha256"], mode)
+                self.assertRegex(witness["destination"]["previous_sha256"],
+                                 r"^[0-9a-f]{64}$", mode)
 
             def effect(pair, admitted, effect_name):
                 left_path, left_bytes, left = admitted[pair[0]]
@@ -1864,13 +2010,15 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                               "metal-live": str(fixture.candidate)},
             }
             questions = []
-            for label, effect_name, admitted in (
-                    ("presentation", "presented-frame-pixels", admitted_frames),
-                    ("resolve", "resolve-destination-pixels", admitted_destinations)):
+            for label, effect_name, admitted_sets in (
+                    ("presentation", "presented-frame-pixels", [admitted_frames]),
+                    ("resolve", "resolve-destination-pixels",
+                     [admitted_destinations, admitted_destinations_msaa])):
                 items = [
-                    effect(("gl", "gl-live"), admitted, effect_name),
-                    effect(("gl", "metal-live"), admitted, effect_name),
-                    effect(("gl-live", "metal-live"), admitted, effect_name),
+                    effect(pair, admitted, effect_name)
+                    for admitted in admitted_sets
+                    for pair in (("gl", "gl-live"), ("gl", "metal-live"),
+                                 ("gl-live", "metal-live"))
                 ]
                 identity = items[0]["result"]["identity"]
                 reference = identity["reference"]

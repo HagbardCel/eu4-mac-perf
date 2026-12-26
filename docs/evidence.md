@@ -586,9 +586,24 @@ correspond, preserves allocation identities for mutable targets, textures and
 buffers, and canonicalizes effective clear and draw state: inactive raster
 parameters are dropped while enabled capability parameters remain, clear
 payloads outside the clear mask are ignored, and unused target depth/stencil
-aspects are omitted. Native producer controls exercise the Metal shader-variant
-serialization, inactive/active blend and clear-state cases, and actual GL/Metal
-clear workloads.
+aspects are omitted. Mutable buffer allocations are derived from the typed
+draw/buffer references and never merged by identical initial contents; tests
+cover identical-content allocations, updates, subsequent draws and
+retirement/recreation. Native producer controls exercise the Metal
+shader-variant serialization, inactive/active blend and clear-state cases, and
+actual GL/Metal clear workloads.
+
+Metal live and replay standalone transfers share one validation and execution
+domain: partial-width, full-height left-edge copies into renderable standalone
+2D colour levels are admitted on both paths, while partial-height, scaled and
+format-incompatible transfers remain refused. The one orientation-aware
+shader-copy path is used for target-to-standalone copies independently of
+pixel-format equality; same-format and different-format full/partial overwrites
+are covered, and the live partial workload fixture consumes its destination in
+a later draw that GL and Metal replay both reproduce exactly. Multisampled
+resolve witnesses resolve through the existing single-sample target cache
+without changing target contents; O/G/M acceptance covers a 4× MSAA source on
+both backends.
 
 The native acceptance control executes O (original GL), G (reconstructed GL)
 and M (native Metal adapter) independently through the shared test host and
@@ -599,13 +614,15 @@ all O/G, G/M and O/M pairs with semantic frame prefixes and effect-bound resolve
 witnesses, and driven through `scientificProgress` (open, observe O/G, advance
 to Metal, observe G/M and O/M, settle) with the real Python progression proof.
 The partially overwritten asymmetric standalone destination is verified on both
-backends, including preserved contents and orientation normalization; full
+backends, including preserved contents and orientation normalization; a 4×
+multisampled partial standalone resolve is included in O/G/M acceptance. Full
 overwrites skip the previous-content readback, allocating transfers remain
 diagnostic-observable without previous contents, and a failed optional witness
 does not discard an otherwise useful observation. Metal checks expiry again
-before recording a frame or resolve destination. Authentic live-EU4 Metal
-workload capture with GL/Metal replay remains outstanding; the retained O/G
-workload replays below remain diagnostic only.
+before recording a frame or resolve destination. Native Metal live draw and
+clear selectors and an authentic live-EU4 Metal workload capture with GL/Metal
+replay remain outstanding; the retained O/G workload replays below remain
+diagnostic only.
 
 Retained authentic OpenGL and reconstructed-OpenGL workload captures under
 `research/dsh-capture-ea2z3s2q` and `research/dsh-gl-c87doqm2` (633 draws, 18

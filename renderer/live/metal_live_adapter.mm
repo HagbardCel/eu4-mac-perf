@@ -1768,10 +1768,15 @@ Eu4Status eu4_live_metal_resolve_texture(
     if (selected && !expired) {
         source_texture = metal_target_texture(adapter->resources, target_index);
         destination_texture = metal_texture(adapter->resources, texture_index);
-        if (source_texture != nil && source_texture.sampleCount == 1)
+        if (source_texture != nil && source_texture.sampleCount == 1) {
             (void)eu4_metal_encode_readback(adapter->command, source_texture, 0,
                 (uint32_t)source_texture.width, (uint32_t)source_texture.height,
                 &source_before, &source_layout, reason, reason_size);
+        } else if (source_texture != nil) {
+            (void)metal_incremental_encode_target_readback(
+                adapter->resources, target_index, adapter->command,
+                &source_before, &source_layout, reason, reason_size);
+        }
         // Fully overwritten destinations have no consequential previous
         // contents, so avoid a second full readback and GPU synchronization.
         const bool overwritten = destination_texture != nil &&
@@ -1825,7 +1830,8 @@ Eu4Status eu4_live_metal_resolve_texture(
         destination.source_height = (uint32_t)source_texture.height;
         destination.source_format = canonical_texture_format(source_texture);
         destination.source_samples = (uint32_t)source_texture.sampleCount;
-        destination.source_drawable = adapter->default_target == target_index;
+        destination.source_drawable = adapter->default_target == target_index ||
+            metal_target_drawable(adapter->resources, target_index);
     }
     if (source_before != nil && destination.source_format != 0)
         destination.source_before_valid = image_digest(

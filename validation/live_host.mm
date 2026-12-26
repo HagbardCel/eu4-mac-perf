@@ -1116,7 +1116,7 @@ void control_native_presentation_refusals() {
         destination_level.width = 8;
         destination_level.height = 4;
         destination_level.internal_format = 0x8058u;
-        destination_level.layout = EU4_LAYOUT_RGBA8;
+        destination_level.layout = EU4_LAYOUT_BGRA8;
         destination_level.row_stride = 32;
         destination_level.data = {destination_pixels, sizeof destination_pixels};
         Eu4Texture destination_texture = {};
@@ -1135,8 +1135,11 @@ void control_native_presentation_refusals() {
         submit_draw(work_target, 8, 4, vertex_buffer, oriented_program,
                     offscreen_texture, 1.0f, 1.0f, 1.0f, "workload oriented draw failed");
         bool resolved = false;
+        // Partial-width, full-height resolve into a same-format standalone
+        // destination: exercise the orientation conversion on both live and
+        // replay paths, then consume the destination in the next draw.
         check(eu4_live_metal_resolve_texture(
-                  work_adapter, offscreen_target, destination_header, 8, 4,
+                  work_adapter, offscreen_target, destination_header, 4, 4,
                   reason, sizeof reason, 0, &resolved) == EU4_OK,
               c, "workload resolve failed");
         submit_draw(work_target, 8, 4, destination_buffer, shader_program,
@@ -3292,7 +3295,7 @@ void control_incremental_msaa_and_standalone_transfer() {
             bad_xfer.value.transfer.filter = 0x2600u;
             check(metal_incremental_execute(res, &bad_xfer, cmd3, reason, sizeof reason) ==
                       EU4_UNSUPPORTED,
-                  c, "partial standalone incremental texture transfer must be refused");
+                  c, "partial-height standalone incremental texture transfer must be refused");
             Eu4Operation xfer = bad_xfer;
             xfer.value.transfer.src_rect[2] = xfer.value.transfer.dst_rect[2] = 4;
             xfer.value.transfer.src_rect[3] = xfer.value.transfer.dst_rect[3] = 2;
@@ -3589,7 +3592,7 @@ void control_native_resolve_witness_partial() {
         level.width = 8;
         level.height = 2;
         level.internal_format = 0x8058u;
-        level.layout = EU4_LAYOUT_BGRA8;
+        level.layout = EU4_LAYOUT_RGBA8;
         level.row_stride = 32;
         level.data = {initial, sizeof initial};
         Eu4Texture texture = {};
@@ -3614,8 +3617,8 @@ void control_native_resolve_witness_partial() {
         check(destination.source_before_valid && destination.destination_before_valid &&
                   destination.destination_before_sha256[0] != 0 &&
                   !destination.target_backed &&
-                  eu4_sha256_image(initial, sizeof initial, 8, 2, true, true, flipped) &&
-                  eu4_sha256_image(initial, sizeof initial, 8, 2, true, false, unflipped) &&
+                  eu4_sha256_image(initial, sizeof initial, 8, 2, false, true, flipped) &&
+                  eu4_sha256_image(initial, sizeof initial, 8, 2, false, false, unflipped) &&
                   std::strcmp(flipped, unflipped) != 0 &&
                   std::strcmp(destination.destination_before_sha256, flipped) == 0,
               c, "partial previous destination digest did not follow standalone orientation");
@@ -3654,7 +3657,7 @@ static void write_fixture_json(NSString *path, id object) {
     if (data != nil) [data writeToFile:path atomically:NO];
 }
 
-static bool fixture_make_gl(int width, int height, NSWindow **out_window,
+static bool fixture_make_gl(int width, int height, bool msaa, NSWindow **out_window,
                             NSOpenGLContext **out_context) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -3663,7 +3666,12 @@ static bool fixture_make_gl(int width, int height, NSWindow **out_window,
     const NSOpenGLPixelFormatAttribute attrs[] = {
         NSOpenGLPFADoubleBuffer, NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8, 0,
     };
-    NSOpenGLPixelFormat *format = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
+    const NSOpenGLPixelFormatAttribute msaa_attrs[] = {
+        NSOpenGLPFADoubleBuffer, NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8,
+        NSOpenGLPFAMultisample, NSOpenGLPFASampleBuffers, 1, NSOpenGLPFASamples, 4, 0,
+    };
+    NSOpenGLPixelFormat *format = [[NSOpenGLPixelFormat alloc]
+        initWithAttributes:(msaa ? msaa_attrs : attrs)];
     NSOpenGLContext *context = [[NSOpenGLContext alloc] initWithFormat:format shareContext:nil];
     if (!window || !context) return false;
     [window orderBack:nil];
@@ -3694,7 +3702,8 @@ __attribute__((noinline)) static int fixture_call_resolve(int (*callback)(void))
     return status;
 }
 
-__attribute__((noinline)) static int run_gl_fixture(bool resolve, bool probe) {
+__attribute__((noinline)) static int run_gl_fixture(bool resolve, bool probe,
+                                                 bool msaa = false) {
     if (probe) {
         fixture_call_resolve(fixture_probe_callback);
         std::printf("0x%llx\n", (unsigned long long)g_fixture_probe_rva);
@@ -3703,7 +3712,7 @@ __attribute__((noinline)) static int run_gl_fixture(bool resolve, bool probe) {
     const int width = 4, height = resolve ? 2 : 4;
     NSWindow *window = nil;
     NSOpenGLContext *context = nil;
-    if (!fixture_make_gl(width, height, &window, &context)) return 4;
+    if (!fixture_make_gl(width, height, msaa, &window, &context)) return 4;
     int result = 0;
     if (resolve) {
         using Resolve = int (*)(void);
@@ -3730,6 +3739,7 @@ __attribute__((noinline)) static int run_gl_fixture(bool resolve, bool probe) {
             glViewport(0, 0, 4, 2);
             glClearColor(1, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT);
+            glBindTexture(GL_TEXTURE_2D, texture);
             fixture_call_resolve(resolve_copy);
             glFinish();
             glDeleteTextures(1, &texture);
@@ -3830,7 +3840,24 @@ static int run_simple_resolve_fixture(const char *out_dir) {
         adapter == nullptr) return 1;
     eu4_live_metal_set_backbuffer_size(adapter, 4, 2);
     uint32_t target = EU4_NO_TARGET;
-    if (eu4_live_metal_default_target(adapter, &target, reason, sizeof reason) != EU4_OK) {
+    if (fixture_env_hex("EU4_TEST_SIMPLE_RESOLVE_MSAA", 0)) {
+        Eu4Target source = {};
+        source.color_texture = -1;
+        source.width = 4;
+        source.height = 2;
+        source.internal_format = 0x8058u;
+        source.samples = 4;
+        source.drawable = true;
+        for (int i = 0; i < 4; ++i) source.color_bits[i] = 8;
+        source.initialization = EU4_ATTACHMENT_UNDEFINED;
+        int32_t source_texture = -1;
+        if (metal_incremental_create_target(
+                eu4_live_metal_resources(adapter), &source, false, &target,
+                &source_texture, reason, sizeof reason) != EU4_OK) {
+            eu4_live_metal_shutdown(&adapter);
+            return 1;
+        }
+    } else if (eu4_live_metal_default_target(adapter, &target, reason, sizeof reason) != EU4_OK) {
         eu4_live_metal_shutdown(&adapter);
         return 1;
     }
@@ -3912,15 +3939,119 @@ static int run_simple_resolve_fixture(const char *out_dir) {
     return 0;
 }
 
+void control_native_multisample_resolve_witness() {
+    const char *c = "native_multisample_resolve_witness";
+    const int base = g_failures;
+    char out_dir[PATH_MAX];
+    check(scratch_template(out_dir, sizeof out_dir, "eu4-live-msaa-witness-") &&
+              mkdtemp(out_dir) != nullptr,
+          c, "cannot create multisample witness directory");
+    CAMetalLayer *layer = make_layer();
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.framebufferOnly = NO;
+    Eu4LiveMetalConfig config = {};
+    config.checkpoint_out_dir = out_dir;
+    config.resolve_caller = 0x5555;
+    config.resolve_occurrence = 1;
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = {};
+    check(eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr,
+          c, "multisample witness adapter setup failed");
+    if (adapter) {
+        Eu4MetalResources *resources = eu4_live_metal_resources(adapter);
+        Eu4Target source_desc = {};
+        source_desc.color_texture = -1;
+        source_desc.width = 4;
+        source_desc.height = 2;
+        source_desc.internal_format = 0x8058u;
+        source_desc.samples = 4;
+        for (int i = 0; i < 4; ++i) source_desc.color_bits[i] = 8;
+        source_desc.initialization = EU4_ATTACHMENT_UNDEFINED;
+        uint32_t source_target = EU4_NO_TARGET;
+        int32_t source_texture = -1;
+        check(metal_incremental_create_target(
+                  resources, &source_desc, false, &source_target, &source_texture,
+                  reason, sizeof reason) == EU4_OK,
+              c, "multisample witness source target creation failed");
+        Eu4State clear_state = {};
+        for (int i = 0; i < 4; ++i) clear_state.color_mask[i] = 1;
+        clear_state.viewport[2] = 4;
+        clear_state.viewport[3] = 2;
+        clear_state.gl_captured = true;
+        Eu4Operation clear = {};
+        clear.kind = EU4_OP_CLEAR;
+        clear.value.clear.target = source_target;
+        clear.value.clear.mask = EU4_CLEAR_COLOR;
+        clear.value.clear.color[0] = 1.0f;
+        clear.value.clear.color[3] = 1.0f;
+        clear.value.clear.state = clear_state;
+        check(eu4_live_metal_submit_op(adapter, &clear, reason, sizeof reason) == EU4_OK,
+              c, "multisample witness source clear failed");
+        uint8_t destination_data[4 * 2 * 4];
+        for (uint32_t y = 0; y < 2; ++y)
+            for (uint32_t x = 0; x < 4; ++x) {
+                uint8_t *pixel = destination_data + (y * 4 + x) * 4;
+                pixel[0] = (uint8_t)(180 - x * 20);
+                pixel[1] = (uint8_t)(y ? 200 : 40);
+                pixel[2] = (uint8_t)(30 + x * 30);
+                pixel[3] = 255;
+            }
+        uint8_t destination_header[0x44] = {};
+        Eu4TextureLevel level = {};
+        level.width = 4;
+        level.height = 2;
+        level.internal_format = 0x8058u;
+        level.layout = EU4_LAYOUT_BGRA8;
+        level.row_stride = 16;
+        level.data = {destination_data, sizeof destination_data};
+        Eu4Texture texture = {};
+        texture.target = 0x0de1u;
+        texture.levels = &level;
+        texture.level_count = 1;
+        uint32_t destination_index = EU4_NO_TEXTURE_INDEX;
+        check(eu4_live_metal_create_texture(
+                  adapter, destination_header, &texture, false, &destination_index,
+                  reason, sizeof reason) == EU4_OK,
+              c, "multisample witness destination texture creation failed");
+        bool observed = false;
+        check(eu4_live_metal_resolve_texture(
+                  adapter, source_target, destination_header, 2, 2, reason,
+                  sizeof reason, 0x5555, &observed) == EU4_OK && observed,
+              c, "multisample selected resolve failed");
+        Eu4LiveMetalReport report = {};
+        eu4_live_metal_get_report(adapter, &report);
+        const auto &destination = report.destination;
+        uint8_t red[4 * 2 * 4];
+        for (size_t i = 0; i < 8; ++i) {
+            red[i * 4 + 0] = 0; red[i * 4 + 1] = 0;
+            red[i * 4 + 2] = 255; red[i * 4 + 3] = 255;
+        }
+        char expected_source[65] = "";
+        check(eu4_sha256_image(red, sizeof red, 4, 2, true, false, expected_source) &&
+                  destination.source_samples == 4 &&
+                  destination.source_before_valid &&
+                  std::strcmp(destination.source_before_sha256, expected_source) == 0 &&
+                  destination.destination_before_valid &&
+                  destination.width == 4 && destination.height == 2 &&
+                  destination.resolve_width == 2 && destination.resolve_height == 2,
+              c, "multisample resolve witness did not retain the resolved source content");
+        eu4_live_metal_shutdown(&adapter);
+    }
+    std::filesystem::remove_all(out_dir);
+    if (g_failures == base) pass(c);
+}
+
 }  // namespace
 
 int main() {
     eu4_live_test_set_stop_terminate(unexpected_stop);
     if (const char *fixture = std::getenv("EU4_TEST_GL_FIXTURE");
         fixture && fixture[0]) {
-        const int mode = std::strcmp(fixture, "resolve") == 0 ? 1 :
-                         std::strcmp(fixture, "resolve-probe") == 0 ? 2 : 0;
-        return run_gl_fixture(mode == 1, mode == 2);
+        const bool msaa = std::strcmp(fixture, "resolve-msaa") == 0;
+        const bool probe = std::strcmp(fixture, "resolve-probe") == 0;
+        const bool resolve = msaa || probe || std::strcmp(fixture, "resolve") == 0;
+        return run_gl_fixture(resolve, probe, msaa);
     }
     if (const char *out_dir = std::getenv("EU4_TEST_SIMPLE_PRESENTATION_DIR");
         out_dir && out_dir[0])
@@ -3944,6 +4075,7 @@ int main() {
         control_patch_transaction();
         control_reconstructed_gl_entry();
         control_native_resolve_witness_partial();
+        control_native_multisample_resolve_witness();
     }
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
