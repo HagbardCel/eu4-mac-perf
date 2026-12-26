@@ -473,11 +473,11 @@ projection disposition separately. A verified `prefix` is diagnostic and
 cannot pass complete-workload admission or staging. It carries only reference
 images actually associated with that prefix. An unsupported submission can
 therefore leave a usable canonical prefix with a missing final image.
-Reviewed `eu4_compare` admits individual retained O and G pre-swap images
-using the capture verifier and compares the same authenticated bytes. It
-binds frame geometry, association, digests and operational settlement even
-when replay is unsupported. Report the scope of corresponding observations
-and any consequential effects that still require measurement.
+Reviewed `eu4_compare` admits retained OpenGL pre-swap and Metal
+presentation images through the capture verifier. It checks geometry,
+association, payload digests and operational settlement even when a replay
+workload is unavailable. It reports logical execution correspondence,
+scene and input correspondence, and pixel equality separately.
 Pre-presentation images use the preceding replay operation as their ordered
 comparison position. The launch receipt binds the prepared request and
 records the actual window probe samples and cleanup disposition. While
@@ -499,6 +499,31 @@ protected evidence and independently qualified as
 `offscreen-isolated-capture`. The raw direct-launch acquisition remains at
 `$EU4_EVIDENCE_ROOT/acquisitions/offscreen-20261203T180847Z`; its staged package
 is outside the protected trees and is not admitted.
+
+### OpenGL and Metal live frame acceptance
+
+At `505595fe`, the shared `present_indices: [1, 613]` selector retained
+two 1728 × 1117 images from each of three independent authentic EU4 launches.
+All images had an admitted `_GfxPresent` witness at caller `0x149db0e`.
+The reconstructed OpenGL launch selected the `present` site.
+Every launch passed window isolation, exited with status 0, and had
+verified reaping and settings restoration.
+
+| Presentation | O/G mismatching pixels | O/M mismatching pixels | G/M mismatching pixels |
+| --- | ---: | ---: | ---: |
+| 1 | 0 | 0 | 0 |
+| 613 | 1,677,426 | 1,719,977 | 1,720,212 |
+
+Each pair compared 1,930,176 pixels. The exact startup pairings and the
+later mismatches exercise the verified comparison path. Scene and input
+correspondence remain unestablished, so the later differences cannot be
+attributed to a rendering change. Live transfer readback and replay
+causality were exercised by native controls.
+
+The raw acquisitions are retained under `$EU4_EVIDENCE_ROOT/research/`.
+Reopen `dsh-capture-mafxosc6/acquisition`, `dsh-gl-plurzun1/gl-live`, and
+`dsh-metal-7g04wdkv/metal-live` with `tools.capture verify`. These captures
+serve as diagnostic acceptance evidence for the harness.
 
 ### Evidence staging and admission
 
