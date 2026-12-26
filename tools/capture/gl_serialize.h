@@ -28,13 +28,9 @@ NSDictionary *eu4_gl_surface_record(const Eu4GlSurfaceWitness *surface);
 #endif
 
 #ifdef __cplusplus
-struct Eu4GlAcquisition {
-    NSMutableArray *resources = [NSMutableArray array];
-    NSMutableArray *targets = [NSMutableArray array];
-    NSMutableArray *programs = [NSMutableArray array];
-    NSMutableArray *textures = [NSMutableArray array];
-    NSMutableArray *operations = [NSMutableArray array];
-    NSMutableDictionary *payloads = [NSMutableDictionary dictionary];
+#include "workload_write.h"
+
+struct Eu4GlAcquisition : Eu4CanonicalCapture {
     NSMutableDictionary *buffers = [NSMutableDictionary dictionary];
     NSMutableDictionary *program_ids = [NSMutableDictionary dictionary];
     NSMutableDictionary *texture_ids = [NSMutableDictionary dictionary];
@@ -47,10 +43,7 @@ struct Eu4GlAcquisition {
     NSMutableSet *cpu_texture_writes = [NSMutableSet set];
     NSMutableSet *opaque_texture_writes = [NSMutableSet set];
     NSMutableSet *gpu_written_textures = [NSMutableSet set];
-    NSUInteger bytes = 0, byte_limit = 0;
-    NSString *projection_error;
     NSMutableDictionary *effective = [NSMutableDictionary dictionary];
-    NSString *output;
 };
 
 bool eu4_gl_target_texture(void *owner, uint32_t name);

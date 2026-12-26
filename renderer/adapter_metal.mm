@@ -13,6 +13,7 @@
 #include "draw_semantics.h"
 #include "metal/backend.h"
 #include "adapter.h"
+#include "metal/internal.h"
 #include "adapter_io.h"
 #include "adapter_metal_common.h"
 #include "sha256.h"
@@ -166,47 +167,6 @@ Eu4Status eu4_metal_open_queue(Eu4MetalIdentity *identity,
     return EU4_OK;
 }
 
-static Eu4Status encode_target_blit(id<MTLDevice> device,
-                                    id<MTLCommandBuffer> command,
-                                    id<MTLTexture> texture, uint32_t width,
-                                    uint32_t height, id<MTLBuffer> *buffer_out,
-                                    char *reason, size_t reason_size) {
-    if (texture == nil || texture.textureType != MTLTextureType2D ||
-        texture.pixelFormat != MTLPixelFormatBGRA8Unorm ||
-        texture.sampleCount != 1 || texture.width != width ||
-        texture.height != height) {
-        snprintf(reason, reason_size,
-                 "the selected observation target is not a readable "
-                 "single-sample BGRA8 2D attachment");
-        return EU4_UNSUPPORTED;
-    }
-    NSUInteger row_bytes = (NSUInteger)width * 4u;
-    NSUInteger length = row_bytes * height;
-    id<MTLBuffer> buffer = [device newBufferWithLength:length
-                                               options:MTLResourceStorageModeShared];
-    if (buffer == nil) {
-        snprintf(reason, reason_size, "out of memory for an observation buffer");
-        return EU4_EXECUTION_ERROR;
-    }
-    id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
-    if (blit == nil) {
-        snprintf(reason, reason_size, "cannot encode an observation blit");
-        return EU4_EXECUTION_ERROR;
-    }
-    [blit copyFromTexture:texture
-               sourceSlice:0
-               sourceLevel:0
-              sourceOrigin:MTLOriginMake(0, 0, 0)
-                sourceSize:MTLSizeMake(width, height, 1)
-                  toBuffer:buffer
-         destinationOffset:0
-    destinationBytesPerRow:row_bytes
-   destinationBytesPerImage:length];
-    [blit endEncoding];
-    *buffer_out = buffer;
-    return EU4_OK;
-}
-
 static Eu4Status readback_shared_target(id<MTLTexture> output_texture,
                                         uint32_t width, uint32_t height,
                                         const char *out_dir,
@@ -231,7 +191,7 @@ static Eu4Status replay(const Eu4Workload *workload,
                         const Eu4ObservationSchedule *observations,
                         Eu4MetalIdentity *identity, char *reason,
                         size_t reason_size) {
-    Eu4Status status = eu4_observation_schedule_check(workload, observations,
+    Eu4Status status = eu4_workload_check_observations(workload, observations,
                                                       reason, reason_size);
     if (status != EU4_OK) return status;
     if (omit && observations != NULL && observations->count > 0) {
@@ -245,9 +205,10 @@ static Eu4Status replay(const Eu4Workload *workload,
                                   reason_size);
     if (status != EU4_OK) return status;
     Eu4MetalResources *resources = NULL;
-    status = metal_prepare(device, workload, programs, program_count,
-                           &resources, reason, reason_size);
+    status = metal_prepare_observed(device, workload, programs, program_count, observations,
+                                    &resources, reason, reason_size);
     const Eu4Target *output = eu4_workload_output(workload);
+    const bool bounded = observations && observations->bounded;
     const uint32_t target_index = workload->output_target;
     if (status == EU4_OK && output == NULL) {
         snprintf(reason, reason_size, "the workload has no output attachment");
@@ -269,8 +230,41 @@ static Eu4Status replay(const Eu4Workload *workload,
         for (size_t i = 0;
              status == EU4_OK && i < workload->operation_count;
              i++) {
-            if (workload->operations[i].kind == EU4_OP_FRAME &&
-                i + 1 < workload->operation_count) {
+            const bool changes_frame = workload->operations[i].kind == EU4_OP_FRAME &&
+                                       i + 1 < workload->operation_count;
+            if (!changes_frame)
+                status = metal_execute_operation(resources, i, command, reason, reason_size);
+            while (status == EU4_OK && observations != NULL &&
+                   next_observation < observations->count &&
+                   observations->items[next_observation].operation == i) {
+                Eu4Observation request = observations->items[next_observation];
+                Eu4ObservationExtent extent;
+                if (!eu4_observation_resource(workload, &request, &extent)) {
+                    status = EU4_INVALID_INPUT;
+                    break;
+                }
+                id<MTLTexture> texture = nil;
+                NSUInteger level = 0;
+                if (extent.target_backing >= 0) {
+                    status = metal_prepare_readback(resources, extent.target_backing, command,
+                                                    &texture, reason, reason_size);
+                } else {
+                    texture = metal_texture(resources, request.target);
+                    level = request.level - workload->textures[request.target].base_level;
+                }
+                if (status != EU4_OK) break;
+                id<MTLBuffer> buffer = nil;
+                NSString *layout = nil;
+                status = eu4_metal_encode_readback(command, texture, level, extent.width,
+                                                   extent.height, &buffer, &layout, reason, reason_size);
+                if (status != EU4_OK) break;
+                [retained addObject:@{@"buffer": buffer, @"request": [NSData dataWithBytes:&request length:sizeof request],
+                                      @"width": @(extent.width), @"height": @(extent.height),
+                                      @"layout": layout, @"origin": extent.target_backing < 0
+                                          ? @"lower_left" : @"top_left"}];
+                next_observation++;
+            }
+            if (status == EU4_OK && changes_frame) {
                 status = eu4_metal_submit_command(command, reason, reason_size);
                 if (status == EU4_OK) {
                     status = metal_complete_submission(resources, command,
@@ -287,42 +281,9 @@ static Eu4Status replay(const Eu4Workload *workload,
                 }
                 status = metal_frame_transition(resources, i, command, reason,
                                                 reason_size);
-            } else {
-                status = metal_execute_operation(resources, i, command, reason,
-                                                 reason_size);
-            }
-            while (status == EU4_OK && observations != NULL &&
-                   next_observation < observations->count &&
-                   observations->items[next_observation].operation == i) {
-                const Eu4Observation *request =
-                    &observations->items[next_observation];
-                const Eu4Target *target =
-                    &workload->targets[request->target];
-                if (target == NULL) {
-                    snprintf(reason, reason_size,
-                             "observed target is outside the workload");
-                    status = EU4_INVALID_INPUT;
-                    break;
-                }
-                id<MTLTexture> texture = nil;
-                status = metal_prepare_readback(resources, request->target,
-                                                command, &texture, reason,
-                                                reason_size);
-                if (status != EU4_OK) break;
-                id<MTLBuffer> buffer = nil;
-                status = encode_target_blit(device, command, texture,
-                                            target->width, target->height,
-                                            &buffer, reason, reason_size);
-                if (status != EU4_OK) break;
-                [retained addObject:@{@"buffer": buffer,
-                                      @"operation": @(request->operation),
-                                      @"target": @(request->target),
-                                      @"width": @(target->width),
-                                      @"height": @(target->height)}];
-                next_observation++;
             }
         }
-        if (status == EU4_OK) {
+        if (status == EU4_OK && !bounded) {
             /* Encode the declared initialization of the output attachment on
                this same command buffer before submission, so readback observes
                the target's real contents rather than an uninitialized texture. */
@@ -335,23 +296,22 @@ static Eu4Status replay(const Eu4Workload *workload,
             if (status == EU4_OK) submissions++;
         }
     }
-    if (status == EU4_OK) {
+    if (status == EU4_OK && !bounded) {
         status = readback_shared_target(output_texture, output->width,
                                         output->height, out_dir, "result.bgra",
                                         reason, reason_size);
     }
-    if (observations != NULL && observations->count > 0) {
+    if (observations && (observations->count || bounded)) {
         NSMutableArray *records = [NSMutableArray array];
         if (status == EU4_OK) {
             for (NSDictionary *item in retained) {
                 id<MTLBuffer> buffer = item[@"buffer"];
+                Eu4Observation request;
+                [item[@"request"] getBytes:&request length:sizeof request];
                 status = retain_observation(
-                    out_dir, [item[@"operation"] unsignedIntValue],
-                    [item[@"target"] unsignedIntValue],
-                    [item[@"width"] unsignedIntValue],
-                    [item[@"height"] unsignedIntValue], @"top_left",
-                    buffer.contents, buffer.length, records, reason,
-                    reason_size);
+                    out_dir, request, [item[@"width"] unsignedIntValue],
+                    [item[@"height"] unsignedIntValue], item[@"layout"], item[@"origin"],
+                    buffer.contents, buffer.length, records, reason, reason_size);
                 if (status != EU4_OK) break;
             }
         }
@@ -603,9 +563,9 @@ Eu4Status eu4_replay_metal_incremental(
         status = metal_prepare_readback(resources, 0, command, &restore_texture,
                                         reason, reason_size);
         if (status == EU4_OK) {
-            status = encode_target_blit(device, command, restore_texture,
-                                        target0->width, target0->height,
-                                        &restore_buffer, reason, reason_size);
+            status = eu4_metal_encode_readback(command, restore_texture, 0,
+                                            target0->width, target0->height,
+                                            &restore_buffer, nullptr, reason, reason_size);
         }
     }
     if (status == EU4_OK && draw_limit != 0u) {

@@ -377,7 +377,9 @@ hosts normally run on arm64.
 | `eu4_live_compare` | `{"reference":"evidence:dsh-trace-jzgioqvu","candidate":"evidence:dsh-trace-fl2bn5r7","out":".build/experiments/live-diff"}` |
 | `eu4_trace` original | `{"function":"_GfxSetPrimitiveType","rva":"0x15ea76f","mode":"gl","registers":["rdi","rsi","rax"],"memory":["handle=rdi:0:8","state=rdi:8:12:indirect"],"invocation":1,"count":1}` (the tested primitive-setter observation; it is a boundary trace, not a complete function-comparison experiment) |
 | `eu4_trace` reconstructed | exact O/G pair used for the vertex-binding comparison: `{"function":"_GfxSetVertexBuffers","rva":"0x15ebf41","mode":"gl","registers":["rdi","rsi","rdx","rcx","r8","r9","rax","rbp","rsp","rip"],"memory":["handle=rdi:0:8","master=rdi:100:269:indirect","buffer_element=rdx:0:8","buffer_header=rdx:0:12:indirect"],"invocation":1,"count":1}` for O (`evidence:dsh-trace-jzgioqvu`); change `mode` to `"gl-live"` and add `"replacement":"eu4_gl_live_set_vertex_buffers","site":"vertex_buffers"` for G (`evidence:dsh-trace-fl2bn5r7`) |
-| Direct original GL capture | `{"mode":"gl","selection":{"frames":1,"skip_presentations":300}}` (uses the operator-bound executable and fixed `libeu4-gl-capture.dylib` directly without `tools.capture prepare`; supports bounded `SELECTORS` including `frames`, `skip_presentations`, `startup`, `caller_rva`, `submissions`, `duration_ms`). Offline scripts may still use `python3.14 -m tools.capture prepare --out .build/experiments/capture ...` + `{"request":".build/experiments/capture"}` with the exact operator-bound observer path. |
+| Selected live presentations | `{"mode":"gl","selection":{"present_indices":[1,302,613]}}`. Use the same selection with `gl-live` or `metal-live`. |
+| Replayable live workload | `{"mode":"metal-live","selection":{"present_indices":[1,2],"intent":"workload"}}`. Use the same bounded startup request with either GL mode. |
+| Bounded replay and transfer observation | `{"backend":"metal","input":".build/experiments/workload","out":".build/experiments/replay","observations":["5:destination"],"stop_after":5}`. |
 | Qualify settled checkpoint | `{}` or `{"case":"synthetic-gl"}` |
 
 ### Continue authentic exclusive-Metal execution
@@ -390,14 +392,14 @@ association (no separate `tools.capture prepare` step required):
 {"mode": "metal-live", "prepared_association": "evidence:e3b-consolidated-association"}
 ```
 
-The standalone `tools.capture prepare --metal --out <dir>` + `{"request": "<dir>"}`
-flow remains supported for offline scripts and GL/gl-live captures. Direct
-G takes `{"mode":"gl-live","site":"all","selection":{"frames":1}}`.
-`site` also accepts an individual registration. The separately admitted
-candidate and trusted GL observer share the same process. Use retained
-`dsh-capture-*/acquisition/frame-N-pre.bgra` and
-`dsh-gl-*/gl-live/frame-N-pre.bgra` evidence paths as both sides of
-`eu4_compare` for reviewed framebuffer comparison.
+The prepared request flow remains available. Use
+`{"mode":"metal-live","selection":{"present_indices":[1,613]}}`
+to retain both selected presentations, adding the association where applicable.
+Use the same selection with `gl` or `gl-live`. The report lists each retained
+image, extent, layout, caller and engine presentation index. An ordinal and
+caller identify the observed execution boundary. Establish the scene and
+inputs independently before claiming a rendering result.
+
 The pinned executable and fixed observer/display libraries come from the
 current `live.capture.files` binding; `mode: "metal-live"` resolves the authorized
 `.build/x86_64/libeu4-metal-live.dylib` candidate output. A settled expected
@@ -635,7 +637,7 @@ indexed retrieval.
 `eu4_inspect` summarizes a workload (operation, resource or program), a
 retained `native-trace` acquisition (`acquisition.json` digest, `artifact-admission`
 summary, `eu4_trace`-ready request selectors, lifecycle, optional Metal report
-summary with `presented_image_sha256` and `tail_events`, and bounded paged
+summary with `present_count` and `tail_events`, and bounded paged
 invocations), a retained `metal-capture` (`dsh-metal-*` or `dsh-metal-*/metal-live`,
 including receipt header up to 4 MiB or `omitted` if larger, report header with
 `ops_executed`/`caller_rva`/`init_witness`/`tail_events`, and paged `events`
@@ -667,9 +669,12 @@ protected references and operates from the trusted checkout. If additional
 diagnostic data is needed, curate an extract with its evidence identity.
 
 `eu4_replay` accepts an ordered `<operation>:<target>` observation schedule.
-`eu4_compare` forwards the supplied arguments to the one exact comparator, which
-decides whether they select image or manifest comparison. `eu4_translate`
-translates the used programs of a retained workload into derived Metal artifacts.
+`eu4_compare` uses the reviewed worker for retained live images. Use
+`evidence:<acquisition>/<raw-dir>/<image>` for both paths. GL frame files use
+`frame-N-pre.bgra`. Metal uses `checkpoint-present.bgra` and
+`checkpoint-present-later.bgra`.
+
+`eu4_translate` translates the used programs of a retained workload into derived Metal artifacts.
 `eu4_replay` executes the candidate checkout and its development hosts.
 `eu4_function_compare` compares one candidate function with an admitted authentic
 original-function trace acquisition under `evidence:<id>` in `gl` mode,
@@ -690,6 +695,38 @@ the launcher; the result includes the retained `qualification.json` location.
 Its fixed module root and bound environment are not a general privileged
 command interface; if the deployment cannot establish that separation, run
 qualification manually instead.
+
+### Original-run stability
+
+Pass `stability_references` with one to seven additional verified O frames
+alongside the original `reference` and the G or M `actual`. Pass another O
+frame as `held_out`. Each image must come from a separate launch and
+correspond to the same engine presentation. The held-out run and candidate
+are evaluated against pixels that agree exactly across the mask-building O
+runs. The default `minimum_stable_percent` is 10 for the coverage diagnostic.
+The top-level `exact` applies to the reference–candidate full-image pair.
+`stability.candidate.exact` measures equality inside the mask.
+`ensemble_exact` applies to full images across the original reference set and held-out control. The result reports
+whether capture evidence is verified and the execution boundary matches.
+Scene and input correspondence remain a separate evidence requirement.
+
+### Post-transfer destination contents
+
+Select the logical destination of a resolve effect on O, G or M. For the
+Window 11 caller:
+
+```json
+{"mode":"gl","selection":{"function":"_GfxResolve","caller_rva":"0xed7926","occurrence":1,"resource":"destination","phase":"after"}}
+```
+
+Change mode to `gl-live` with the applicable site, or to `metal-live`.
+Compare the retained `destination-post.bgra` files through `eu4_compare`.
+The witness records the native operation and destination identity. The
+readback is ordered after the selected effect and before subsequent
+writes. Native GL `transfer` and `submissions` selectors remain available
+for API-level diagnosis.
+
+### Scientific progress
 
 Use `eu4_progress open` for one material scientific gap. Supply `question`,
 `effects`, and `scope` with `entry`, `caller` and `invocations` keyed by

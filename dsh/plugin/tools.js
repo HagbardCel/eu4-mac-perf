@@ -241,7 +241,8 @@ export const DEFINITIONS = [
       input: { type: 'string', required: true }, out: { type: 'string', required: true },
       program: { type: 'string', description: 'Derived Metal program artifact.' },
       observations: { type: 'array', items: { type: 'string' },
-        description: 'Ordered <operation>:<target> observations.' },
+        description: 'Ordered operation:target, operation:texture:index:level or operation:destination observations.' },
+      stop_after: { type: 'integer', description: 'Execute through this zero-based operation.' },
       timeout: { type: 'number' },
     },
     module: 'tools.replay',
@@ -254,20 +255,26 @@ export const DEFINITIONS = [
       ]
       for (const observation of args.observations ?? [])
         argv.push('--observe', required(observation, 'observations'))
-      return optional(argv, '--timeout', args.timeout)
+      return optional(optional(argv, '--stop-after', args.stop_after), '--timeout', args.timeout)
     },
   },
   {
     name: 'eu4_compare',
     description: 'Diagnostically compare two images (reference/actual, width, height, layouts, origins) or ordered '
-      + 'observation manifests (reference_manifest/actual_manifest, first_operation, operation_count). Two retained GL frames use the reviewed comparator.',
+      + 'observation manifests (reference_manifest/actual_manifest, first_operation, operation_count). Retained frames and GPU destinations use the reviewed comparator.',
     parameters: {
       reference: { type: 'string' }, actual: { type: 'string' },
       width: { type: 'integer' }, height: { type: 'integer' },
       reference_layout: { type: 'string' }, reference_origin: { type: 'string' },
       actual_layout: { type: 'string' }, actual_origin: { type: 'string' },
+      stability_references: { type: 'array', items: { type: 'string' },
+        description: 'Additional retained original frames used with reference to build an O-only mask.' },
+      held_out: { type: 'string', description: 'Independent retained original frame for stability validation.' },
+      minimum_stable_percent: { type: 'number' },
       reference_manifest: { type: 'string' }, actual_manifest: { type: 'string' },
       first_operation: { type: 'integer' }, operation_count: { type: 'integer' },
+      supersedes: { type: 'array', items: { type: 'string' } },
+      reason: { type: 'string', description: 'Why this exact GPU comparison resolves a prior discrepancy.' },
     },
     module: 'tools.compare',
     argv: (args, config) => {
@@ -277,6 +284,16 @@ export const DEFINITIONS = [
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, source(args[name], name, config))
       for (const name of ['actual', 'actual_manifest'])
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, (reviewed && name === 'actual' ? source : candidate)(args[name], name, config))
+      for (const [flag, paths] of [['--stability-reference', args.stability_references ?? []],
+        ['--held-out', args.held_out === undefined ? [] : [args.held_out]]]) {
+        for (const path of paths) {
+          if (typeof path !== 'string' || !path.startsWith('evidence:'))
+            throw new ToolError(`${flag} requires a retained original frame.`)
+          argv.push(flag, source(path, flag, config))
+        }
+      }
+      if (args.minimum_stable_percent !== undefined)
+        argv.push('--minimum-stable-percent', String(args.minimum_stable_percent))
       for (const name of ['width', 'height', 'first_operation', 'operation_count'])
         if (args[name] !== undefined) argv.push(`--${name.replaceAll('_', '-')}`, present(args[name], name))
       for (const name of ['reference_layout', 'reference_origin', 'actual_layout', 'actual_origin'])
@@ -366,11 +383,11 @@ export const DEFINITIONS = [
   {
     name: 'eu4_capture',
     live: true,
-    description: 'Acquire one rendering or exclusive-Metal capture in the operator-bound background display. '
-      + 'Pass {"mode":"metal-live","prepared_association":"evidence:e3b-consolidated-association"} for direct Metal '
-      + 'continuation, {"mode":"gl","selection":{"frames":1,"skip_presentations":300}} for direct operator-bound '
-      + 'original GL capture (no tools.capture prepare needed), or {"request":".build/<dir>"} for a prepared request. '
-      + 'Reports operational {ok, problems, settled} and scientific status; operational failure terminates the goal.',
+    description: 'Acquire verified observations in the operator-bound display. With mode gl, gl-live or metal-live, '
+      + 'pass {"selection":{"present_indices":[1,302,613]}} for selected engine presentations, or '
+      + '{"selection":{"present_indices":[1,2],"intent":"workload"}} for the bounded replayable startup stream. '
+      + 'Select a resolve using function "_GfxResolve", caller_rva, occurrence, resource "destination" and phase "after". '
+      + 'Reports operational settlement and scientific outcome separately.',
     parameters: {
       request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is supplied).' },
       explore: { type: 'string', description: 'Concrete exploratory question for experimental Metal execution.' },
@@ -378,7 +395,7 @@ export const DEFINITIONS = [
       prepared_association: { type: 'string', description: 'Admitted prepared association (evidence:<path> or candidate-relative) for direct metal-live.' },
       site: { type: 'string', description: 'Reconstructed GL installation selector, including all.' },
       selection: { type: 'object', additionalProperties: true,
-        description: 'Bounded GL capture selectors for direct mode gl (e.g. frames, skip_presentations, startup, caller_rva, submissions, duration_ms).' },
+        description: 'Shared presentation or logical resource selection, optionally bounded by duration_ms and max_bytes.' },
     },
     module: 'tools.capture',
     root: config => config.roots.integration,
@@ -395,19 +412,16 @@ export const DEFINITIONS = [
         throw new ToolError(`request cannot be combined with direct mode ${args.mode}`)
       if (args.prepared_association !== undefined && args.mode !== 'metal-live')
         throw new ToolError('prepared_association requires mode metal-live')
-      if (args.selection !== undefined && !['gl', 'gl-live'].includes(args.mode))
-        throw new ToolError('selection requires mode gl or gl-live')
+      if (args.selection !== undefined && (args.mode === undefined || !isRecord(args.selection)))
+        throw new ToolError('selection requires mode gl or gl-live or metal-live and a JSON object')
       if (args.site !== undefined && args.mode !== 'gl-live') throw new ToolError('site requires mode gl-live')
+      const selection = args.selection === undefined ? [] : ['--selection', JSON.stringify(args.selection)]
       if (args.mode === 'metal-live')
-        return ['acquire-metal', JSON.stringify(operator), ...(args.prepared_association === undefined
+        return ['acquire-metal', JSON.stringify(operator), ...selection, ...(args.prepared_association === undefined
           ? [] : ['--prepared-association', required(args.prepared_association, 'prepared_association')])]
-      if (args.mode === 'gl' || args.mode === 'gl-live') {
-        if (args.selection !== undefined && !isRecord(args.selection))
-          throw new ToolError('selection must be a JSON object')
+      if (args.mode === 'gl' || args.mode === 'gl-live')
         return ['acquire-gl', JSON.stringify(operator), ...(args.mode === 'gl-live' ? ['--mode', args.mode] : []),
-          ...optional([], '--site', args.site), ...(args.selection === undefined
-          ? [] : ['--selection', JSON.stringify(args.selection)])]
-      }
+          ...optional([], '--site', args.site), ...selection]
       return ['acquire', candidate(args.request, 'request', config), JSON.stringify(operator)]
     },
   },
@@ -582,6 +596,8 @@ const progressTool = {
       entry: { type: 'string' }, caller: { type: 'string' },
       invocations: { type: 'object', properties: Object.fromEntries(
         ['gl', 'gl-live', 'metal-live'].map(role => [role, { type: 'integer' }])) },
+      effect_occurrences: { type: 'object', properties: Object.fromEntries(
+        ['gl', 'gl-live', 'metal-live'].map(role => [role, { type: 'integer' }])) },
     } },
     effects: { type: 'array', items: { type: 'string' }, maxItems: 32 },
     changed: { type: 'string', enum: ['gl', 'metal', 'contract'] }, dossier: { type: 'string' },
@@ -690,6 +706,9 @@ async function invoke(ctx, config, definition, args, exec) {
   if (exploration) config = { ...config, scientificMetal: true }
   const reviewedFrames = definition.name === 'eu4_compare' && typeof args.actual === 'string'
     && args.actual.startsWith('evidence:')
+  if (definition.name === 'eu4_compare' && !reviewedFrames &&
+      [args.stability_references, args.held_out, args.minimum_stable_percent].some(value => value !== undefined))
+    throw new ToolError('Stability comparison requires retained original and candidate evidence.')
   if (reviewedFrames && (typeof args.reference !== 'string' || !args.reference.startsWith('evidence:')))
     throw new ToolError('Reviewed framebuffer comparison requires a retained reference and actual image.')
   if ((comparison && args.reviewed) || reviewedFrames) {
@@ -774,6 +793,22 @@ async function invoke(ctx, config, definition, args, exec) {
       result.value.identity.contract_sha256 !== config.reviewedContract)) {
     fail('reviewed comparator revision changed during the session')
     throw new ToolError('reviewed comparator revision changed during the session', true)
+  }
+  if (reviewedFrames && result.value.gpu_effect) {
+    const evidence = result.value.gpu_effect
+    if (config.reviewedContract && evidence.identity?.contract_sha256 !== config.reviewedContract) {
+      fail('reviewed comparator revision changed during the session')
+      throw new ToolError('reviewed comparator revision changed during the session', true)
+    }
+    if (!['exact', 'divergent'].includes(evidence.disposition)) {
+      return { ...result.value, progression: evidence.disposition === 'incomparable'
+        ? 'Diagnostic only: input correspondence is unestablished'
+        : 'Unsupported GPU observation: ' + (evidence.findings?.[0] ?? evidence.disposition) }
+    }
+    if (science && current && current.id === science.current()?.id && current.stage === science.current().stage) {
+      const id = science.observe(current.id, args, evidence, true)
+      return id ? { ...result.value, id } : result.value
+    }
   }
   if (comparison && current && current.id === science.current()?.id && current.stage === science.current().stage) {
     let evidence = args.control && !args.reviewed

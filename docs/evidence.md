@@ -473,11 +473,11 @@ projection disposition separately. A verified `prefix` is diagnostic and
 cannot pass complete-workload admission or staging. It carries only reference
 images actually associated with that prefix. An unsupported submission can
 therefore leave a usable canonical prefix with a missing final image.
-Reviewed `eu4_compare` admits individual retained O and G pre-swap images
-using the capture verifier and compares the same authenticated bytes. It
-binds frame geometry, association, digests and operational settlement even
-when replay is unsupported. Report the scope of corresponding observations
-and any consequential effects that still require measurement.
+Reviewed `eu4_compare` admits retained OpenGL pre-swap and Metal
+presentation images through the capture verifier. It checks geometry,
+association, payload digests and operational settlement even when a replay
+workload is unavailable. It reports logical execution correspondence,
+scene and input correspondence, and pixel equality separately.
 Pre-presentation images use the preceding replay operation as their ordered
 comparison position. The launch receipt binds the prepared request and
 records the actual window probe samples and cleanup disposition. While
@@ -499,6 +499,122 @@ protected evidence and independently qualified as
 `offscreen-isolated-capture`. The raw direct-launch acquisition remains at
 `$EU4_EVIDENCE_ROOT/acquisitions/offscreen-20261203T180847Z`; its staged package
 is outside the protected trees and is not admitted.
+
+### OpenGL and Metal live frame acceptance
+
+At `505595fe`, the shared `present_indices: [1, 613]` selector retained
+two 1728 × 1117 images from each of three independent authentic EU4 launches.
+All images had an admitted `_GfxPresent` witness at caller `0x149db0e`.
+The reconstructed OpenGL launch selected the `present` site.
+Every launch passed window isolation, exited with status 0, and had
+verified reaping and settings restoration.
+
+| Presentation | O/G mismatching pixels | O/M mismatching pixels | G/M mismatching pixels |
+| --- | ---: | ---: | ---: |
+| 1 | 0 | 0 | 0 |
+| 613 | 1,677,426 | 1,719,977 | 1,720,212 |
+
+Each pair compared 1,930,176 pixels. The exact startup pairings and the
+later mismatches exercise the verified comparison path. Scene and input
+correspondence remain unestablished, so the later differences cannot be
+attributed to a rendering change. Live transfer readback and replay
+causality were exercised by native controls.
+
+The raw acquisitions are retained under `$EU4_EVIDENCE_ROOT/research/`.
+Reopen `dsh-capture-mafxosc6/acquisition`, `dsh-gl-plurzun1/gl-live`, and
+`dsh-metal-7g04wdkv/metal-live` with `tools.capture verify`. These captures
+serve as diagnostic acceptance evidence for the harness.
+
+### GPU capture symmetry and workload-validation controls
+
+The shared selection admits any increasing engine-presentation indices, not
+only a consecutive window starting at presentation 1. A later window retains
+the predecessor operations from context activation (OpenGL) or adapter
+adoption (Metal); an unselected swap occupies an ordered frame boundary without
+being counted as a requested engine presentation or retaining an image. The
+resulting workload and its live observation manifest bind the same workload
+digest and observation operation indices. Bounded windows are selected at
+engine presentation boundaries; the shared `_GfxResolve` destination is the
+logical transfer observation for both backends. The original-GL draw and clear
+selectors remain native observation diagnostics rather than shared selection
+keys.
+
+The reviewed framebuffer comparison carries two GPU-effect contracts:
+`presented-frame-pixels` for `_GfxPresent` and `resolve-destination-pixels` for
+`_GfxResolve`. Progression matches the function-effect occurrence and execution
+boundary, then establishes correspondence from semantic inputs rather than
+serialized workload identities. Frames compare their causal operation prefix
+with backend-local identifiers, program variants, translation metadata and
+unused depth/stencil target aspects normalized. Resolve comparisons require the
+captured source and destination extents, formats, samples, regions, source
+content digest and previous destination content where the transfer does not
+completely overwrite it; resulting destination pixels remain an independent
+observation. Pixel equality alone, an unestablished input identity or a
+stable-region match does not carry an effect. Incomparable and unsupported GPU
+comparisons are diagnostic only and cannot block or advance progression;
+corresponding exact and material divergent results enter the existing
+resolution mechanism, including `supersedes`/`reason`. A GPU effect occurrence
+is not treated as an engine function-entry invocation.
+
+A Metal live workload records each program's captured translation identity
+(attribute locations/components and sampler units/orientation). Capture
+admission refuses a missing or inconsistent identity, and the existing offline
+translator verifies its deterministic derivation through the same helper before
+translating; an orientation variant is exercised by the live native workload.
+The workload fixture now retains asymmetric offscreen content sampled through
+that orientation variant, material buffer and texture updates, a consumed
+resolve destination and disjoint observation regions; omission or incorrect
+execution of each staged operation is detectable from the replayed frame. Both
+live workload projections retain `observations.json` through one shared
+manifest constructor; replay comparison checks each replay against that
+manifest, not only against the other replay.
+
+An unselected presentation swap whose native observation fails after populated
+drawable contents no longer discards its boundary or leaves stale continuity:
+capture invalidates the drawable and refuses a complete workload projection,
+while the unselected-swap readback omits the full pre-image when only continuity
+metadata is required. Metal and GL capture windows share a 30 s default and
+the selected-presentation/workload-adoption origin; expiry prevents publication
+and discards the unfinished workload journal independently of the outer launch
+budget. Native controls exercise an unselected observation failure followed by
+partial drawing and a selected presentation, and a Metal window expiring
+between selected presentations.
+
+Semantic input normalization content-addresses immutable resource payloads so
+identical shader sources retained under separate program-variant resources
+correspond, preserves allocation identities for mutable targets, textures and
+buffers, and canonicalizes effective clear and draw state: inactive raster
+parameters are dropped while enabled capability parameters remain, clear
+payloads outside the clear mask are ignored, and unused target depth/stencil
+aspects are omitted. Native producer controls exercise the Metal shader-variant
+serialization, inactive/active blend and clear-state cases, and actual GL/Metal
+clear workloads.
+
+The native acceptance control executes O (original GL), G (reconstructed GL)
+and M (native Metal adapter) independently through the shared test host and
+the normal capture admission. Each mode produces its own frames, partial
+standalone resolve destination and workload; no Metal output is copied from GL.
+Both GPU-effect contracts are admitted through `verified_frame`, compared for
+all O/G, G/M and O/M pairs with semantic frame prefixes and effect-bound resolve
+witnesses, and driven through `scientificProgress` (open, observe O/G, advance
+to Metal, observe G/M and O/M, settle) with the real Python progression proof.
+The partially overwritten asymmetric standalone destination is verified on both
+backends, including preserved contents and orientation normalization; full
+overwrites skip the previous-content readback, allocating transfers remain
+diagnostic-observable without previous contents, and a failed optional witness
+does not discard an otherwise useful observation. Metal checks expiry again
+before recording a frame or resolve destination. Authentic live-EU4 Metal
+workload capture with GL/Metal replay remains outstanding; the retained O/G
+workload replays below remain diagnostic only.
+
+Retained authentic OpenGL and reconstructed-OpenGL workload captures under
+`research/dsh-capture-ea2z3s2q` and `research/dsh-gl-c87doqm2` (633 draws, 18
+clears, two transfers and two presentations) were verified with their existing
+schedule, translated, and replayed through the Metal backend. Both replays
+completed and comparison against the retained live observations reported
+divergence at the first observed draw (unfinished Metal coverage), not an
+admission or serialization failure. These replays are diagnostic evidence, not
+qualification, and no new live launch or protected-evidence write occurred.
 
 ### Evidence staging and admission
 

@@ -4,21 +4,16 @@ Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer whil
 
 ## Start with the reached execution path
 
-1. Check branch, HEAD and pending edits. If HEAD leads the status page, inspect the latest change and refresh status at checkpoint. Read the UTC deadline from `<goal_round>`. Run `date -u` at most once before a new trace if stale.
-2. Read [`docs/status.md`](docs/status.md#migration-orientation) (`limit: 70`) and the linked dossier section. Use [`live-seams.md`](docs/knowledge/renderer/live-seams.md) to locate a seam, then read only the enclosing function and immediate dependencies. Other branches provide leads only.
-3. Open `eu4_progress` on the earliest material evidence gap (scope + required effects). Use `depend` for an evidenced prerequisite, or `defer` (`id`, `reason`, `dossier`) if an active scope hits a documented limit, then move on. Use later-frame discrepancies to guide investigation.
+1. Check branch, HEAD and pending edits. Use the UTC deadline in `<goal_round>`.
+2. Read the first 14 lines of [`docs/status.md`](docs/status.md#migration-orientation) for the accepted checkpoint, open question, latest comparison, dossier and evidence needed. Read the linked dossier section and the code at the immediate seam. Check the latest commit if it leads the status page. Expand context when a missing fact blocks the next experiment.
+3. Resume the active investigation or open `eu4_progress` on the earliest material evidence gap. Use `depend` for an evidenced prerequisite or `defer` with `id`, `reason` and `dossier` when you reach a documented limit. Use later-frame discrepancies to guide investigation.
 
-### Tool discipline and quick reference
+### Immediate tools
 
-- Use native `grep`, `read` (≤ 400 lines, 24 KiB), `glob`, `edit` and `write`. Batch 3–6 reads. Reserve shell use for builds, tests, read-only Git, capture preparation, hashes, table decoding and binary inspection. Use `eu4_inspect` for retained evidence metadata.
-- **Build & controls:** [Build both Release architectures](README.md#build). Run both `eu4-live-host` binaries and focused `unittest` controls. Run `tests.test_trace` after contract changes. Rerun x86-64 once on Rosetta/CA SIGSEGV if arm64 passes.
-- **Capture:** Use `mode: "gl"` for O, `mode: "gl-live", site: "all"` for cumulative G, and `mode: "metal-live"` after advancement or with an exploratory question. Use `eu4_compare` with both retained GL frame paths. See [capture and comparison examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability).
-- **`eu4_inspect`:** Use `evidence:dsh-{trace,metal,gl,capture}-<id>` or `evidence:e3b-consolidated-association` (never `evidence:research/...`); negative `offset` for Metal tail events; omit `input` for newest-first list.
-- **`eu4_trace`:** G takes `replacement` and `site`, M takes `replacement` and `prepared_association`. Optional `caller_rva` filters by return RVA. Use `count > 1` for sequential calls. Reuse matching O traces and check dossier limits before tracing.
-- **`eu4_live_compare`:** `reference_invocation`+`candidate_invocation` pair shifted post-init calls with matching `caller_rva`; omit `out` when `reviewed: true`.
-- **`eu4_research`:** `resolve` interior callsites before `decompile` (`limit: 4000`). Quote FTS5 phrases with punctuation. **Omit `out` on routine lookups**; record verified tables/offsets in the dossier before checkpointing so the next round does not re-decompile them.
-- **`eu4_translate`:** Supply an admitted retained workload from `eu4_inspect` (not a historical dir or Metal receipt).
-- **Draw control:** `./.build/arm64/eu4-direct-workload --engine-draw-unit --out .build/draw-unit-arm64` (separate out dir for `x86_64`).
+- Batch 3–6 native reads (≤ 400 lines, 24 KiB each). Use native search and edits. Reserve shell use for builds, tests, read-only Git, capture preparation, hashes, table decoding and binary inspection.
+- [Build both Release architectures](README.md#build). Run both `eu4-live-host` controls and focused tests, including `tests.test_trace` for contract changes. Retry x86-64 once after a Rosetta/CA SIGSEGV if arm64 passes.
+- Use `eu4_inspect` for retained evidence. Pair O/G/M with the shared `present_indices` selector and use independent O runs for stability. See [capture, comparison and trace examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability).
+- Resolve interior callsites before decompiling. Omit `out` for routine research and reviewed live comparisons. Record verified tables and offsets in the dossier.
 
 ## Investigate, choose the boundary, continue
 
@@ -35,7 +30,33 @@ Include replaced parts of mixed functions; related functions can form one capabi
 2. Implement/reuse faithful G and prove dispatch/ownership without delegating claimed effects (**never call original EU4 RVAs via `g_image_base + rva`**, e.g. `SShaderOpenGL::SetAll`; issue GL/GLEW or GL backend calls directly). CPU effects need no artificial draw.
 3. **Evaluate authentic O/G and call `eu4_progress advance` before normal M implementation.** Use shared source, builds and tests as needed. Extend missing contracts in `validation/function_compare.py`. Record a material negative comparison with `control: true` and pass its ID in `controls` on the exact candidate comparison.
 4. Continue G until the relevant rendering effects are established. When proceeding to M, implement or reuse native M (read `live-seams.md` first). Verify exclusive dispatch and compare G/M and O/M over the same observations. Record limits and regressions. Call `eu4_progress settle` with the dossier reference before opening the next question. Never hardcode MSL by shader digest.
-5. Report consequential edits with `advance`, `changed` and `reason`. Replay applicable retained comparisons after edits or recovery. Reacquire affected observations as needed. Keep independent qualification separate.
+5. After a consequential edit, call `eu4_progress advance` with `changed` and `reason` to invalidate affected evidence. Acquire fresh observations and compare them. Then call `advance` with the investigation ID alone.
+
+### GPU effect scope
+
+CPU uses `invocations`; GPU effects use `effect_occurrences`
+(`invocation_kind:"effect"`), not CPU calls. Frames: `0x15ea6cb`/
+`presented-frame-pixels`; resolve: `0x15ece13`/`resolve-destination-pixels`.
+Example `{entry:"0x15ea6cb",caller:"0x149db0e",effect_occurrences:{gl:1,"gl-live":1,"metal-live":1}}`.
+Exact O/G permits `advance`; add exact G/M/O/M and `settle`.
+`incomparable`/`unsupported` are diagnostic; resolve discrepancies via
+reviewed `reason`/`supersedes`.
+
+Name the validation level for each claimed effect.
+
+| Level | Evidence |
+| --- | --- |
+| CPU transition equality | Equivalent observed CPU-side effects |
+| GL operation equality | Equivalent observed OpenGL operations |
+| GPU resource equality | Equivalent observed contents of the relevant resource |
+| Frame equality | Full-frame pixel equality in a corresponding presentation |
+
+A claim about rendered output requires direct resource or frame observation.
+For example, preserve exact resolve argument and header results while the
+destination contents remain open. Add a supplemental effect with its own
+evidence requirements and controls so a missing observation leaves that effect
+open and the independent results usable. Masked agreement applies to the reported
+pixels. Advance the cumulative rendering boundary alongside local reconstruction.
 
 Exercise cumulative G after material rendering changes, newly coherent
 sequences, divergence fixes and newly reproducible situations. Establish
@@ -69,7 +90,7 @@ Operator approval is required for new enabling subsystems, substantial dependenc
 
 ## Checkpoint and settle
 
-- DSH checkpoints changed rounds at `turn/end`, including unfinished work. Scientific stages can change within a round. Before round end, **replace** (don't append) the candidate summary in `docs/status.md` (≤ 70 lines) and log artifact IDs, caller, pairing, observed and open effects, comparison provenance, exclusions and next comparison in the dossier.
+- DSH checkpoints changed rounds at `turn/end`, including unfinished work. Scientific stages can change within a round. Before round end, **replace** the candidate summary in `docs/status.md` (≤ 70 lines), with the checkpoint, open question, latest comparison, dossier and required evidence in the opening block. Log artifact IDs, caller, pairing, observed and open effects, comparison provenance, exclusions and next comparison in the dossier.
 - Work through scientific difficulties. Investigate `input_differences`, unverified branches, O/M state or clean-build checks. No filler rounds or blind qualification.
 - DSH owns continuation, history and checkpoints. Never stage, commit, pull, switch branches, merge or chase integration changes. Put instruction proposals in ordinary docs; never edit auto-loaded instructions.
 - Fix malformed requests, candidate Python errors and scientific mismatches. **Stop immediately on operational failure**, including unsettled restoration. Continue through authenticated G domain refusals with `operational.ok: true`. On an operational stop, report the tool, request, failure, state and evidence. Avoid shell substitutes, offline fallback and retries.

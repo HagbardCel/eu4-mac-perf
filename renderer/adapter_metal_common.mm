@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "adapter_metal_common.h"
+#include <algorithm>
 
 #include "metal/backend.h"
 #include "adapter_io.h"
@@ -349,6 +350,49 @@ Eu4Status eu4_metal_submit_command(id<MTLCommandBuffer> command, char *reason,
         }
         return EU4_EXECUTION_ERROR;
     }
+    return EU4_OK;
+}
+
+Eu4Status eu4_metal_encode_readback(
+                                    id<MTLCommandBuffer> command,
+                                    id<MTLTexture> texture, NSUInteger level,
+                                    uint32_t width, uint32_t height, id<MTLBuffer> *buffer_out,
+                                    NSString **layout, char *reason, size_t reason_size) {
+    const auto format = texture.pixelFormat;
+    const bool bgra = format == MTLPixelFormatBGRA8Unorm || format == MTLPixelFormatBGRA8Unorm_sRGB;
+    const bool rgba = format == MTLPixelFormatRGBA8Unorm || format == MTLPixelFormatRGBA8Unorm_sRGB;
+    if (texture == nil || texture.textureType != MTLTextureType2D || texture.sampleCount != 1 ||
+        level >= texture.mipmapLevelCount || (!bgra && !rgba) ||
+        std::max(NSUInteger(1), texture.width >> level) != width ||
+        std::max(NSUInteger(1), texture.height >> level) != height) {
+        snprintf(reason, reason_size, "readback needs an allocated single-sample 8-bit colour level");
+        return EU4_UNSUPPORTED;
+    }
+    NSUInteger row_bytes = (NSUInteger)width * 4u;
+    NSUInteger length = row_bytes * height;
+    id<MTLBuffer> buffer = [texture.device newBufferWithLength:length
+                                               options:MTLResourceStorageModeShared];
+    if (buffer == nil) {
+        snprintf(reason, reason_size, "out of memory for an observation buffer");
+        return EU4_EXECUTION_ERROR;
+    }
+    id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
+    if (blit == nil) {
+        snprintf(reason, reason_size, "cannot encode an observation blit");
+        return EU4_EXECUTION_ERROR;
+    }
+    [blit copyFromTexture:texture
+               sourceSlice:0
+               sourceLevel:level
+              sourceOrigin:MTLOriginMake(0, 0, 0)
+                sourceSize:MTLSizeMake(width, height, 1)
+                  toBuffer:buffer
+         destinationOffset:0
+    destinationBytesPerRow:row_bytes
+   destinationBytesPerImage:length];
+    [blit endEncoding];
+    *buffer_out = buffer;
+    if (layout) *layout = bgra ? @"BGRA8" : @"RGBA8";
     return EU4_OK;
 }
 

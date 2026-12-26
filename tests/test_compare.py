@@ -8,11 +8,13 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests import support
 from tools.compare import compare_observations, compare_pixels
 from tools.evidence import EvidenceError
 from tools.workload_view import attribute_manifest, prepare
+from validation import function_compare as fc
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -127,6 +129,117 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(empty["status"], "incomplete")
         self.assertFalse(empty["exact"])
         self.assertIn("empty", str(empty["duplicate_or_malformed"]))
+
+    def test_replay_bounds_are_validated_and_bounded_reference_domains_supported(self):
+        a = (10, 20, 30, 255)
+        full = [0, 1, 2, 3]
+        def entry(op):
+            return (op, 0, a, 2, 2, "RGBA8")
+
+        def run(reference_entries, candidate_entries, *, reference_stop=None,
+                candidate_stop=None, operation_count=None, first_operation=0):
+            reference_dir = support.scratch(self, prefix="reference-")
+            candidate_dir = support.scratch(self, prefix="candidate-")
+            reference = self.manifest(reference_dir, reference_entries, "reference")
+            candidate = self.manifest(candidate_dir, candidate_entries, "completed")
+            reference["input_sha256"] = candidate["input_sha256"] = "a" * 64
+            if reference_stop is not None:
+                reference["stop_after"] = reference_stop
+            if candidate_stop is not None:
+                candidate["stop_after"] = candidate_stop
+            return compare_observations(
+                reference, candidate, reference_dir=reference_dir,
+                candidate_dir=candidate_dir, first_operation=first_operation,
+                operation_count=operation_count, established=True)
+
+        for stop in (-1, True, "3", 1.5):
+            with self.subTest(invalid_stop=stop):
+                report = run([entry(0)], [entry(0)], candidate_stop=stop)
+                self.assertEqual(report["status"], "incomplete")
+                self.assertIn("invalid replay bound",
+                              " ".join(report["duplicate_or_malformed"]))
+
+        beyond = run([entry(0), entry(2)], [entry(0), entry(2)],
+                     reference_stop=1, candidate_stop=1)
+        self.assertEqual(beyond["status"], "incomplete")
+        self.assertIn("beyond the declared replay bound",
+                      " ".join(beyond["duplicate_or_malformed"]))
+
+        bounded = run([entry(op) for op in full], [entry(0), entry(1)],
+                      candidate_stop=1, operation_count=2)
+        self.assertEqual(bounded["status"], "exact", bounded)
+        self.assertEqual(bounded["verified_prefix"]["last_operation"], 1)
+
+        missing_domain = run([entry(op) for op in full], [entry(0), entry(1)],
+                             candidate_stop=1)
+        self.assertEqual(missing_domain["status"], "incomplete")
+        self.assertIn("requires an explicit operation count",
+                      " ".join(missing_domain["duplicate_or_malformed"]))
+
+        too_wide = run([entry(op) for op in full], [entry(0), entry(1)],
+                       candidate_stop=1, operation_count=3)
+        self.assertEqual(too_wide["status"], "incomplete")
+        self.assertIn("exceeds the candidate replay bound",
+                      " ".join(too_wide["duplicate_or_malformed"]))
+
+        reversed_bound = run([entry(0), entry(1)], [entry(0), entry(1), entry(2)],
+                             reference_stop=1, candidate_stop=2, operation_count=2)
+        self.assertEqual(reversed_bound["status"], "incomplete")
+        self.assertIn("different replay bounds",
+                      " ".join(reversed_bound["duplicate_or_malformed"]))
+
+        bounded_ignores_unobserved_full_tail = run(
+            [entry(0), entry(1), entry(2)], [entry(0), entry(1)],
+            candidate_stop=1, operation_count=2, first_operation=0)
+        self.assertEqual(bounded_ignores_unobserved_full_tail["status"], "exact")
+
+        # Candidate evidence outside the explicitly selected domain still fails.
+        candidate_tail = run([entry(0)], [entry(0), entry(2)],
+                             reference_stop=2, candidate_stop=2,
+                             operation_count=1)
+        self.assertEqual(candidate_tail["status"], "incomplete")
+        self.assertIn("outside the declared reconstruction domain",
+                      " ".join(candidate_tail["duplicate_or_malformed"]))
+
+    def test_effective_empty_domain_and_identical_bounds_are_rejected(self):
+        a = (10, 20, 30, 255)
+        def entry(op):
+            return (op, 0, a, 2, 2, "RGBA8")
+
+        def run(reference_entries, candidate_entries, *, reference_stop=None,
+                candidate_stop=None, operation_count=None):
+            reference_dir = support.scratch(self, prefix="reference-")
+            candidate_dir = support.scratch(self, prefix="candidate-")
+            reference = self.manifest(reference_dir, reference_entries, "reference")
+            candidate = self.manifest(candidate_dir, candidate_entries, "completed")
+            reference["input_sha256"] = candidate["input_sha256"] = "a" * 64
+            if reference_stop is not None:
+                reference["stop_after"] = reference_stop
+            if candidate_stop is not None:
+                candidate["stop_after"] = candidate_stop
+            return compare_observations(
+                reference, candidate, reference_dir=reference_dir,
+                candidate_dir=candidate_dir, operation_count=operation_count)
+
+        empty = run([entry(5)], [], candidate_stop=2, operation_count=3)
+        self.assertEqual(empty["status"], "incomplete")
+        self.assertFalse(empty["exact"])
+        self.assertEqual(empty["observations"], 0)
+        self.assertIsNone(empty["verified_prefix"])
+        self.assertIn("empty in the declared comparison domain",
+                      " ".join(empty["duplicate_or_malformed"]))
+
+        identical = run([entry(0)], [entry(0)], reference_stop=0,
+                        candidate_stop=0, operation_count=2)
+        self.assertEqual(identical["status"], "incomplete")
+        self.assertIn("exceeds the reference replay bound",
+                      " ".join(identical["duplicate_or_malformed"]))
+        self.assertIn("exceeds the candidate replay bound",
+                      " ".join(identical["duplicate_or_malformed"]))
+
+        bounded = run([entry(0), entry(1)], [entry(0)],
+                      reference_stop=1, candidate_stop=0, operation_count=1)
+        self.assertEqual(bounded["status"], "exact", bounded)
 
     def test_observation_manifest_identity_and_order_are_enforced(self):
         reference_dir = support.scratch(self, prefix="reference-")
@@ -284,6 +397,152 @@ class ObservationComparisonTests(unittest.TestCase):
             first, unrelated, reference_dir=first_out,
             candidate_dir=other_out,
             operation_count=1)["correspondence"]["workload"], "mismatched")
+
+    def test_gpu_effect_requires_witnesses_not_serialization_identity(self):
+        from tools.evidence import sha256_bytes
+
+        def frame(mode, *, prefix_sha="1" * 64, caller="0x1234", occurrence=1,
+                  kind="frame", witness=None, input_sha="i" * 64):
+            item = {
+                "mode": mode, "kind": kind,
+                "anchor": {"entry": "_GfxPresent", "caller": caller,
+                           "invocation": occurrence},
+                "executable_sha256": "e" * 64,
+                "observation_sha256": ("a" if mode == "gl" else "b") * 64,
+                "library_sha256": ("l" if mode == "gl" else "m") * 64,
+                "input_sha256": input_sha, "prefix_sha256": prefix_sha,
+                "width": 2, "height": 1, "layout": "BGRA8", "origin": "top_left",
+            }
+            if witness is not None:
+                item["resolve_witness"] = witness
+            return item
+
+        reference = frame("gl")
+        actual = frame("gl-live", input_sha="different" * 7)
+        exact = fc.gpu_effect_record(
+            "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
+            reference, actual, pixel_exact=True)
+        self.assertEqual(exact["disposition"], "exact", exact)
+        self.assertEqual(exact["effects"], ["presented-frame-pixels"])
+        self.assertEqual(exact["input_correspondence"], "matched")
+        self.assertEqual(exact["identity"]["reference"]["entry"], fc.PRESENT_ENTRY)
+        self.assertEqual(exact["identity"]["reference"]["caller"], "0x1234")
+        self.assertEqual(exact["identity"]["reference"]["effect_occurrence"], 1)
+        self.assertIsNone(exact["identity"]["reference"]["invocation"])
+        self.assertEqual(exact["identity"]["reference"]["invocation_kind"], "effect")
+
+        mismatched = fc.gpu_effect_record(
+            "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
+            reference, frame("gl-live", prefix_sha="2" * 64),
+            pixel_exact=True)
+        self.assertEqual(mismatched["disposition"], "incomparable")
+        self.assertEqual(mismatched["effects"], [])
+        self.assertIn("rendering inputs", " ".join(mismatched["findings"]))
+        different_pixel = fc.gpu_effect_record(
+            "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
+            reference, actual, pixel_exact=False)
+        self.assertEqual(different_pixel["disposition"], "divergent")
+        self.assertEqual(different_pixel["effects"], [])
+        wrong_anchor = fc.gpu_effect_record(
+            "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
+            reference, frame("gl-live", occurrence=2),
+            pixel_exact=True)
+        self.assertEqual(wrong_anchor["disposition"], "incomparable")
+
+        witness = {
+            "format": "eu4-resolve-witness/v1", "operation": "resolve-destination",
+            "source": {"kind": "render-target", "width": 4, "height": 2,
+                       "format": 0x8058, "samples": 1,
+                       "content_sha256": "1" * 64},
+            "destination": {"kind": "texture-level", "level": 0, "width": 4,
+                            "height": 2, "format": 0x8058, "samples": 1,
+                            "previous_sha256": "2" * 64,
+                            "fully_overwritten": False},
+            "source_region": [0, 0, 4, 2],
+            "destination_region": [0, 0, 4, 2],
+            "mask": 0x4000, "filter": 0x2600,
+            "effect": {"caller": "0x1234", "occurrence": 1,
+                       "resource": "destination", "phase": "after"},
+        }
+        def resolve(mode, data, *, input_sha="x" * 64):
+            return {
+                "mode": mode, "kind": "destination",
+                "anchor": {"entry": "_GfxResolve", "caller": "0x1234",
+                           "occurrence": 1, "resource": "destination",
+                           "phase": "after"},
+                "executable_sha256": "e" * 64,
+                "observation_sha256": ("c" if mode == "gl" else "d") * 64,
+                "library_sha256": ("l" if mode == "gl" else "m") * 64,
+                "input_sha256": input_sha, "resolve_witness": data,
+                "width": 4, "height": 2, "layout": "BGRA8",
+                "origin": "lower_left",
+            }
+        resolved = fc.gpu_effect_record(
+            "/tmp/destination-post.bgra", "/tmp/destination-post-2.bgra",
+            resolve("gl", witness, input_sha="a" * 64),
+            resolve("gl-live", witness, input_sha="b" * 64),
+            pixel_exact=True)
+        self.assertEqual(resolved["disposition"], "exact", resolved)
+        self.assertEqual(resolved["effects"], ["resolve-destination-pixels"])
+        changed = json.loads(json.dumps(witness))
+        changed["source"]["content_sha256"] = "3" * 64
+        mismatch = fc.gpu_effect_record(
+            "/tmp/destination-post.bgra", "/tmp/destination-post-2.bgra",
+            resolve("gl", witness), resolve("gl-live", changed),
+            pixel_exact=True)
+        self.assertEqual(mismatch["disposition"], "incomparable")
+        incomplete = json.loads(json.dumps(witness))
+        incomplete["source"]["content_sha256"] = None
+        incomplete_result = fc.gpu_effect_record(
+            "/tmp/destination-post.bgra", "/tmp/destination-post-2.bgra",
+            resolve("gl", incomplete), resolve("gl-live", incomplete),
+            pixel_exact=True)
+        self.assertEqual(incomplete_result["disposition"], "incomparable")
+
+        # Re-admission recomputes every identity and the exact pixel bytes.
+        lib = support.scratch(self, prefix="gpu-lib-") / "libeu4-gl-live.dylib"
+        lib.write_bytes(b"candidate-library")
+        actual["library_sha256"] = sha256_bytes(lib.read_bytes())
+        exact = fc.gpu_effect_record(
+            "/tmp/frame-0-pre.bgra", "/tmp/frame-3-present.bgra",
+            reference, actual, pixel_exact=True)
+        record = {
+            "id": "gpu-1", "pair": "gl/gl-live", "reviewed": True,
+            "revision": "a" * 40,
+            "contract": sha256_bytes(Path(fc.__file__).read_bytes()),
+            "input_differences": {}, "disposition": "exact",
+            "effects": ["presented-frame-pixels"], "findings": [],
+            "observations": [exact["identity"]["reference"],
+                             exact["identity"]["candidate"]],
+        }
+        plan = {"revision": record["revision"],
+                "reviewedContract": record["contract"],
+                "libraries": {"gl-live": str(lib), "metal-live": None}}
+        pixels = b"P" * 8
+
+        def verified(path, *, role):
+            if path.name == "frame-0-pre.bgra":
+                return pixels, reference
+            return pixels, actual
+
+        with mock.patch.object(fc.artifacts, "build_current", return_value=True), \
+                mock.patch("tools.capture.verified_frame", side_effect=verified):
+            self.assertTrue(fc._gpu_progress_admissible(record, plan))
+            tampered = json.loads(json.dumps(record))
+            tampered["observations"][1]["prefix_sha256"] = "2" * 64
+            self.assertFalse(fc._gpu_progress_admissible(tampered, plan))
+            tampered = json.loads(json.dumps(record))
+            tampered["observations"][1]["input_sha256"] = "ignored-workload-digest"
+            self.assertTrue(fc._gpu_progress_admissible(tampered, plan))
+            tampered = json.loads(json.dumps(record))
+            tampered["observations"][0]["executable_sha256"] = "different"
+            self.assertFalse(fc._gpu_progress_admissible(tampered, plan))
+            tampered = json.loads(json.dumps(record))
+            tampered["effects"] = ["other-effect"]
+            self.assertFalse(fc._gpu_progress_admissible(tampered, plan))
+            tampered = json.loads(json.dumps(record))
+            tampered["reviewed"] = False
+            self.assertFalse(fc._gpu_progress_admissible(tampered, plan))
 
     def test_image_comparison_detects_channel_and_alpha_changes(self):
         rgba = bytes([10, 20, 30, 40, 50, 60, 70, 80,

@@ -33,31 +33,42 @@ namespace eu4::re::gfx { struct GfxRetainedUniforms; }
 #endif
 
 typedef struct {
-    const char *checkpoint_out_dir;  /* retained clear diagnostics directory */
+    const char *checkpoint_out_dir;  /* retained diagnostics directory */
+    uint32_t present_indices[16];
+    uint32_t present_count;
+    uint64_t max_bytes;
+    uint32_t resolve_caller, resolve_occurrence;
+    uint32_t workload_operations;  /* zero selects image-only acquisition */
+    uint32_t duration_ms;          /* capture window after adapter adoption */
 } Eu4LiveMetalConfig;
 
-/* Fixed bounded ordinal of the later presented-frame diagnostic readback. The
- * first presentation retains checkpoint-present.bgra; presentation 302 retains
- * the same default colour content as checkpoint-present-later.bgra for
- * comparison with an original GL frame request that skips 300 presentations. */
-enum { EU4_LIVE_METAL_LATER_PRESENT_INDEX = 302 };
+typedef struct {
+    uint32_t index, width, height;
+    uint64_t caller_rva;
+    char file[64], sha256[65];
+} Eu4LiveMetalFrame;
+
+typedef struct {
+    uint32_t caller, occurrence, texture, width, height, format, samples;
+    bool bgra, target_backed;
+    char sha256[65];
+    uint32_t source_width, source_height, source_format, source_samples;
+    uint32_t resolve_width, resolve_height;
+    bool source_drawable, source_before_valid, destination_before_valid;
+    char source_before_sha256[65], destination_before_sha256[65];
+} Eu4LiveMetalDestination;
 
 typedef struct {
     uint64_t ops_executed;
-    bool checkpoint_reached;
-    bool presented_reached;
-    bool later_present_reached;
-    bool terminal_failure;
-    uint32_t present_count;
-    uint32_t later_present_index;
-    uint32_t checkpoint_width;
-    uint32_t checkpoint_height;
-    char checkpoint_image[64];
-    char checkpoint_image_sha256[65];
-    char presented_image[64];
-    char presented_image_sha256[65];
-    char later_present_image[64];
-    char later_present_image_sha256[65];
+    bool checkpoint_reached, terminal_failure;
+    uint32_t present_count, frame_count;
+    uint32_t checkpoint_width, checkpoint_height;
+    char checkpoint_image[64], checkpoint_image_sha256[65];
+    Eu4LiveMetalFrame frames[16];
+    Eu4LiveMetalDestination destination;
+    uint32_t workload_operations;
+    char workload_sha256[65], workload_problem[128];
+    bool deadline_exceeded;
 } Eu4LiveMetalReport;
 
 #ifdef __OBJC__
@@ -103,7 +114,7 @@ Eu4Status eu4_live_metal_default_target(Eu4LiveMetalAdapter *adapter,
 
 /* Copy the defined default colour texture into the current drawable and
  * present it through the retained layer. */
-Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
+Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_rva, char *reason,
                                 size_t reason_size);
 
 /* Reserve-before-publish ordinary buffer/texture identity. */
@@ -221,7 +232,7 @@ Eu4Status eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_resolve_texture(
     Eu4LiveMetalAdapter *adapter, uint32_t target_index,
     const void *engine_texture_ptr, uint32_t width, uint32_t height,
-    char *reason, size_t reason_size);
+    char *reason, size_t reason_size, uint64_t caller_rva = 0, bool *observed = nullptr);
 Eu4Status eu4_live_metal_match_prepared(
     const Eu4LiveMetalAdapter *adapter, const void *header,
     const char *engine_attributes_sha256, const Eu4MetalProgram **program,
@@ -253,8 +264,6 @@ void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
 #ifdef EU4_LIVE_TESTING
 size_t eu4_live_test_active_adapters(void);
 void eu4_live_test_set_fault(int stage);
-void eu4_live_test_set_later_present_index(Eu4LiveMetalAdapter *adapter,
-                                           uint32_t index);
 #endif
 
 #ifdef __cplusplus

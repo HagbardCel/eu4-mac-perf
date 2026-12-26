@@ -37,8 +37,8 @@ static inline Eu4Status write_named(const char *out_dir, const char *name,
  * The adapters own their readback (synchronous GL, ordered Metal blit); the
  * backend-independent retention is one implementation. */
 static inline Eu4Status retain_observation(
-    const char *out_dir, uint32_t operation, uint32_t target, uint32_t width,
-    uint32_t height, NSString *origin, const void *bytes, size_t size,
+    const char *out_dir, const Eu4Observation &request, uint32_t width,
+    uint32_t height, NSString *layout, NSString *origin, const void *bytes, size_t size,
     NSMutableArray *records, char *reason, size_t reason_size) {
     char digest[65] = {0};
     if (!eu4_sha256_bytes(bytes, size, digest)) {
@@ -50,14 +50,14 @@ static inline Eu4Status retain_observation(
     Eu4Status status = write_named(out_dir, name, bytes, size, reason,
                                    reason_size);
     if (status != EU4_OK) return status;
-    [records addObject:@{@"operation": @(operation),
-                         @"target": @(target),
-                         @"width": @(width),
-                         @"height": @(height),
-                         @"layout": @"BGRA8",
-                         @"origin": origin,
-                         @"sha256": @(digest),
-                         @"file": @(name)}];
+    NSMutableDictionary *record = [@{@"operation": @(request.operation),
+                         @"width": @(width), @"height": @(height), @"layout": layout,
+                         @"origin": origin, @"sha256": @(digest), @"file": @(name)} mutableCopy];
+    if (request.kind == EU4_OBSERVE_TEXTURE) {
+        record[@"texture"] = @(request.target);
+        record[@"level"] = @(request.level);
+    } else record[@"target"] = @(request.target);
+    [records addObject:record];
     return EU4_OK;
 }
 

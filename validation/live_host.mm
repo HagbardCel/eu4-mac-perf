@@ -15,9 +15,15 @@
 #include <string>
 #include <vector>
 
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+
+#include <OpenGL/OpenGL.h>
+#include <OpenGL/gl.h>
+#include <dlfcn.h>
+#include <execinfo.h>
 
 #include <mach/mach_vm.h>
 #include <mach-o/dyld.h>
@@ -740,7 +746,7 @@ void control_native_presentation_refusals() {
     const char *c = "native_presentation_refusals";
     const int base = g_failures;
     char reason[256] = "";
-    check(eu4_live_metal_present(nullptr, reason, sizeof reason) == EU4_INVALID_INPUT &&
+    check(eu4_live_metal_present(nullptr, 0x1234, reason, sizeof reason) == EU4_INVALID_INPUT &&
               reason[0] != '\0',
           c, "missing adapters must be refused");
     CAMetalLayer *layer = make_layer();
@@ -750,14 +756,14 @@ void control_native_presentation_refusals() {
     check(scratch_template(out_dir, sizeof out_dir, "eu4-live-present-") &&
               mkdtemp(out_dir) != nullptr,
           c, "cannot create presentation readback directory");
-    const Eu4LiveMetalConfig cfg = {out_dir};
+    const Eu4LiveMetalConfig cfg = {out_dir, {1, 3, 4}, 3};
     Eu4LiveMetalAdapter *adapter = nullptr;
     check(eu4_live_metal_adopt(layer, &cfg, &adapter, reason, sizeof reason) == EU4_OK &&
               adapter != nullptr,
           c, "adapter setup for presentation refusals failed");
     if (adapter == nullptr) return;
     eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
-    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED &&
+    check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_UNSUPPORTED &&
               std::strstr(reason, "undefined") != nullptr,
           c, "lazy undefined default target must be refused");
     uint32_t target = EU4_NO_TARGET;
@@ -765,15 +771,15 @@ void control_native_presentation_refusals() {
               target != EU4_NO_TARGET,
           c, "a presentation refusal must materialize the default target once");
     layer.framebufferOnly = YES;
-    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED,
+    check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_UNSUPPORTED,
           c, "framebuffer-only layers must be refused");
     layer.framebufferOnly = NO;
     layer.pixelFormat = MTLPixelFormatRGBA8Unorm;
-    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_UNSUPPORTED,
+    check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_UNSUPPORTED,
           c, "non-BGRA8Unorm layers must be refused");
     layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
     eu4_live_metal_set_backbuffer_size(adapter, 0, 0);
-    check(eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_INVALID_INPUT,
+    check(eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_INVALID_INPUT,
           c, "a missing backbuffer extent must be refused");
     eu4_live_metal_set_backbuffer_size(adapter, 8, 4);
     Eu4Operation clear_op = {};
@@ -790,7 +796,7 @@ void control_native_presentation_refusals() {
     clear_op.value.clear.state.viewport[3] = 4;
     const Eu4Status submit1 = eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason);
     const Eu4Status pres1 = submit1 == EU4_OK
-        ? eu4_live_metal_present(adapter, reason, sizeof reason) : submit1;
+        ? eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) : submit1;
     check(pres1 == EU4_OK, c, pres1 == EU4_OK ? "ok" : reason);
     Eu4LiveMetalReport rep = {};
     eu4_live_metal_get_report(adapter, &rep);
@@ -805,9 +811,9 @@ void control_native_presentation_refusals() {
         }
     }
     char first_sha[65] = "";
-    std::memcpy(first_sha, rep.presented_image_sha256, sizeof first_sha);
-    check(rep.presented_reached &&
-              std::strcmp(rep.presented_image, "checkpoint-present.bgra") == 0 &&
+    std::memcpy(first_sha, rep.frames[0].sha256, sizeof first_sha);
+    check(rep.frame_count == 1 &&
+              std::strcmp(rep.frames[0].file, "checkpoint-present.bgra") == 0 &&
               green && present_data != nil &&
               eu4_sha256_bytes(present_data.bytes, present_data.length, reason) &&
               std::strcmp(first_sha, reason) == 0,
@@ -815,32 +821,25 @@ void control_native_presentation_refusals() {
     clear_op.value.clear.color[0] = 1.0f;
     clear_op.value.clear.color[1] = 0.0f;
     check(eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason) == EU4_OK &&
-              eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_OK,
+              eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_OK,
           c, "second native presentation failed");
     NSData *after_data = [NSData dataWithContentsOfFile:@(present_path.c_str())];
     check(after_data != nil && [after_data isEqualToData:present_data],
           c, "second presentation overwrote the retained first-present image");
     Eu4LiveMetalReport present_report = {};
     eu4_live_metal_get_report(adapter, &present_report);
-    check(present_report.present_count == 2 && present_report.presented_reached &&
-              !present_report.later_present_reached &&
-              present_report.later_present_index ==
-                  EU4_LIVE_METAL_LATER_PRESENT_INDEX,
+    check(present_report.present_count == 2 && present_report.frame_count == 1 &&
+              present_report.frames[0].width == 8 && present_report.frames[0].height == 4 &&
+              present_report.frames[0].caller_rva == 0x1234,
           c, "later presentation readback occurred before its bounded index");
-    eu4_live_test_set_later_present_index(adapter, 1);
-    eu4_live_metal_get_report(adapter, &present_report);
-    check(present_report.later_present_index ==
-              EU4_LIVE_METAL_LATER_PRESENT_INDEX,
-          c, "later presentation index accepted ordinal 1");
-    eu4_live_test_set_later_present_index(adapter, 3);
     clear_op.value.clear.color[0] = 0.0f;
     clear_op.value.clear.color[1] = 0.0f;
     clear_op.value.clear.color[2] = 1.0f;
     check(eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason) == EU4_OK &&
-              eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_OK,
+              eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_OK,
           c, "third native presentation failed");
     const std::filesystem::path later_path =
-        std::filesystem::path(out_dir) / "checkpoint-present-later.bgra";
+        std::filesystem::path(out_dir) / "frame-3-present.bgra";
     NSData *later_data = [NSData dataWithContentsOfFile:@(later_path.c_str())];
     bool blue = later_data.length == 8u * 4u * 4u;
     if (blue) {
@@ -853,39 +852,456 @@ void control_native_presentation_refusals() {
     eu4_live_metal_get_report(adapter, &present_report);
     check(present_report.present_count == 3,
           c, "later presentation count mismatch");
-    check(present_report.later_present_reached &&
-              present_report.later_present_index == 3 &&
-              std::strcmp(present_report.later_present_image,
-                          "checkpoint-present-later.bgra") == 0,
+    check(present_report.frame_count == 2 &&
+              present_report.frames[1].index == 3 &&
+              present_report.frames[1].width == 8 && present_report.frames[1].height == 4 &&
+              present_report.frames[1].caller_rva == 0x1234 &&
+              std::strcmp(present_report.frames[1].file,
+                          "frame-3-present.bgra") == 0,
           c, "bounded later presentation identity mismatch");
     check(blue && later_data != nil,
           c, "bounded later presentation image missing or wrong colour");
     check(later_data != nil &&
               eu4_sha256_bytes(later_data.bytes, later_data.length, reason) &&
-              std::strcmp(present_report.later_present_image_sha256, reason) == 0,
+              std::strcmp(present_report.frames[1].sha256, reason) == 0,
           c, "bounded later presentation digest mismatch");
-    check(std::strcmp(present_report.presented_image,
+    check(std::strcmp(present_report.frames[0].file,
                       "checkpoint-present.bgra") == 0 &&
-              std::strcmp(present_report.presented_image_sha256, first_sha) == 0,
+              std::strcmp(present_report.frames[0].sha256, first_sha) == 0,
           c, "later presentation changed the retained first-present record");
     clear_op.value.clear.color[0] = 1.0f;
     clear_op.value.clear.color[1] = 1.0f;
     clear_op.value.clear.color[2] = 1.0f;
     check(eu4_live_metal_submit_op(adapter, &clear_op, reason, sizeof reason) == EU4_OK &&
-              eu4_live_metal_present(adapter, reason, sizeof reason) == EU4_OK,
+              eu4_live_metal_present(adapter, 0x1234, reason, sizeof reason) == EU4_OK,
           c, "fourth native presentation failed");
     NSData *later_after = [NSData dataWithContentsOfFile:@(later_path.c_str())];
     NSData *first_after = [NSData dataWithContentsOfFile:@(present_path.c_str())];
     eu4_live_metal_get_report(adapter, &present_report);
     check(present_report.present_count == 4 &&
-              present_report.later_present_reached &&
+              present_report.frame_count == 3 && present_report.frames[2].index == 4 &&
               later_data != nil && later_after != nil && first_after != nil &&
               [later_after isEqualToData:later_data] &&
               [first_after isEqualToData:present_data],
           c, "a later presentation overwrote a retained presented image");
-    std::filesystem::remove_all(out_dir);
     eu4_live_metal_shutdown(&adapter);
     check(adapter == nullptr, c, "the presentation refusal adapter did not shut down");
+    const char *retained_workload = std::getenv("EU4_TEST_LIVE_WORKLOAD_DIR");
+    const auto workload_dir = retained_workload ? std::filesystem::path(retained_workload) :
+                                                std::filesystem::path(out_dir) / "workload";
+    std::filesystem::create_directory(workload_dir);
+    std::string workload_path = workload_dir.string();
+    Eu4LiveMetalConfig workload_config = {};
+    workload_config.checkpoint_out_dir = workload_path.c_str();
+    workload_config.present_indices[0] = 1;
+    workload_config.present_indices[1] = 2;
+    workload_config.present_count = 2;
+    workload_config.workload_operations = 16;
+    Eu4LiveMetalAdapter *work_adapter = nullptr;
+    check(eu4_live_metal_adopt(layer, &workload_config, &work_adapter, reason, sizeof reason) == EU4_OK,
+          c, reason);
+    if (work_adapter) {
+        eu4_live_metal_set_backbuffer_size(work_adapter, 8, 4);
+        auto work_state = [](uint32_t width, uint32_t height) {
+            Eu4State state = {};
+            for (int i = 0; i < 4; ++i) state.color_mask[i] = 1;
+            state.depth_func = 0x201u;
+            state.depth_range[1] = 1.0f;
+            state.stencil_func = state.alpha_func = 0x207u;
+            state.stencil_value_mask = state.stencil_write_mask = 0xffffffffu;
+            state.stencil_fail = state.stencil_zfail = state.stencil_zpass = 0x1e00u;
+            state.cull_mode = 0x405u;
+            state.front_face = 0x901u;
+            state.polygon_mode_front = state.polygon_mode_back = 0x1b02u;
+            state.alpha_ref = 1.0f;
+            state.multisample = true;
+            state.viewport[2] = width;
+            state.viewport[3] = height;
+            state.gl_captured = true;
+            return state;
+        };
+        auto submit_clear = [&](uint32_t target, uint32_t width, uint32_t height,
+                                float red, float green, float blue, const char *what) {
+            Eu4Operation operation = {};
+            operation.kind = EU4_OP_CLEAR;
+            operation.value.clear.target = target;
+            operation.value.clear.mask = EU4_CLEAR_COLOR;
+            operation.value.clear.color[0] = red;
+            operation.value.clear.color[1] = green;
+            operation.value.clear.color[2] = blue;
+            operation.value.clear.color[3] = 1.0f;
+            operation.value.clear.state = work_state(width, height);
+            check(eu4_live_metal_submit_op(work_adapter, &operation, reason, sizeof reason) == EU4_OK,
+                  c, what);
+        };
+        uint32_t work_target = EU4_NO_TARGET;
+        check(eu4_live_metal_default_target(work_adapter, &work_target, reason, sizeof reason) == EU4_OK,
+              c, "workload default target failed");
+
+        const char *work_vertex =
+            "#version 120\n"
+            "attribute vec2 in_POSITION;\n"
+            "varying vec2 v_uv;\n"
+            "void main() { v_uv = in_POSITION * 0.5 + 0.5;\n"
+            "  gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
+        const char *work_fragment =
+            "#version 120\n"
+            "uniform vec4 UNIFORM0[1];\n"
+            "uniform sampler2D tex0;\n"
+            "varying vec2 v_uv;\n"
+            "void main() { gl_FragColor = texture2D(tex0, v_uv) * UNIFORM0[0]; }\n";
+        Eu4ShaderAttributeInput attribute_input = {};
+        std::snprintf(attribute_input.name, sizeof attribute_input.name, "in_POSITION");
+        attribute_input.index = 0;
+        attribute_input.location = 0;
+        attribute_input.components = 2;
+        uint8_t shader_header[0x78] = {};
+        uint32_t shader_slot = UINT32_MAX, shader_program = EU4_NO_PROGRAM;
+        uint32_t oriented_program = EU4_NO_PROGRAM;
+        const Eu4MetalProgram *oriented_metadata = nullptr;
+        char digest[65] = "";
+        check(eu4_live_metal_reserve_shader(work_adapter, &shader_slot, reason, sizeof reason) == EU4_OK &&
+                  eu4_live_metal_publish_shader(work_adapter, shader_slot, shader_header,
+                                                reason, sizeof reason) == EU4_OK &&
+                  eu4_live_metal_shader_add_stage(
+                      work_adapter, shader_header, true,
+                      reinterpret_cast<const uint8_t *>(work_vertex),
+                      std::strlen(work_vertex), digest, sizeof digest,
+                      reason, sizeof reason) == EU4_OK &&
+                  eu4_live_metal_shader_add_stage(
+                      work_adapter, shader_header, false,
+                      reinterpret_cast<const uint8_t *>(work_fragment),
+                      std::strlen(work_fragment), digest, sizeof digest,
+                      reason, sizeof reason) == EU4_OK &&
+                  eu4_live_metal_shader_translate_link(
+                      work_adapter, shader_header, &attribute_input, 1,
+                      &shader_program, reason, sizeof reason) == EU4_OK &&
+                  eu4_live_metal_shader_oriented_program(
+                      work_adapter, shader_header, 1u, &oriented_program,
+                      &oriented_metadata, reason, sizeof reason) == EU4_OK,
+              c, "workload shader translation failed");
+
+        const float vertices[12] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f,
+                                    -1.0f, 1.0f, 1.0f, -1.0f, 1.0f, 1.0f};
+        const float changed_vertices[12] = {-1.0f, -1.0f, 0.0f, -1.0f, -1.0f, 0.0f,
+                                           -1.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f};
+        const float upper_vertices[12] = {-1.0f, 0.0f, 1.0f, 0.0f, -1.0f, 1.0f,
+                                          -1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f};
+        uint8_t vertex_header[12] = {};
+        uint8_t pattern_header[12] = {};
+        uint8_t destination_buffer_header[12] = {};
+        uint32_t vertex_buffer = EU4_NO_BUFFER;
+        uint32_t pattern_buffer = EU4_NO_BUFFER;
+        uint32_t destination_buffer = EU4_NO_BUFFER;
+        check(eu4_live_metal_create_buffer(
+                  work_adapter, vertex_header,
+                  Eu4Bytes{reinterpret_cast<const uint8_t *>(vertices), sizeof vertices},
+                  false, &vertex_buffer, reason, sizeof reason) == EU4_OK &&
+                  eu4_live_metal_create_buffer(
+                      work_adapter, pattern_header,
+                      Eu4Bytes{reinterpret_cast<const uint8_t *>(vertices), sizeof vertices},
+                      false, &pattern_buffer, reason, sizeof reason) == EU4_OK &&
+                  eu4_live_metal_create_buffer(
+                      work_adapter, destination_buffer_header,
+                      Eu4Bytes{reinterpret_cast<const uint8_t *>(upper_vertices),
+                               sizeof upper_vertices},
+                      false, &destination_buffer, reason, sizeof reason) == EU4_OK,
+              c, "workload vertex buffer creation failed");
+
+        const uint8_t texels[16] = {255, 0, 0, 255, 0, 255, 0, 255,
+                                    0, 0, 255, 255, 255, 255, 0, 255};
+        uint8_t texture_header[0x44] = {};
+        Eu4TextureLevel texture_level = {};
+        texture_level.width = 2;
+        texture_level.height = 2;
+        texture_level.internal_format = 0x8058u;
+        texture_level.layout = EU4_LAYOUT_RGBA8;
+        texture_level.row_stride = 8;
+        texture_level.data = {texels, sizeof texels};
+        Eu4Texture work_texture = {};
+        work_texture.target = 0x0de1u;
+        work_texture.levels = &texture_level;
+        work_texture.level_count = 1;
+        uint32_t work_texture_index = EU4_NO_TEXTURE_INDEX;
+        check(eu4_live_metal_create_texture(
+                  work_adapter, texture_header, &work_texture, false,
+                  &work_texture_index, reason, sizeof reason) == EU4_OK,
+              c, "workload texture creation failed");
+        Eu4SamplerState work_sampler = {};
+        work_sampler.min_filter = work_sampler.mag_filter = 0x2600u;
+        work_sampler.wrap_s = work_sampler.wrap_t = work_sampler.wrap_r = 0x812fu;
+        work_sampler.min_lod = -1000.0f;
+        work_sampler.max_lod = 1000.0f;
+        work_sampler.anisotropy = 1.0f;
+        work_sampler.compare_func = 0x203u;
+        work_sampler.gl_sampler_captured = true;
+        Eu4SamplerBinding sampler_binding = {};
+        std::snprintf(sampler_binding.name, sizeof sampler_binding.name, "tex0");
+        sampler_binding.unit = 0;
+        auto submit_draw = [&](uint32_t target, uint32_t width, uint32_t height,
+                               uint32_t buffer_index, uint32_t program,
+                               uint32_t sampled_texture,
+                               float red, float green, float blue, const char *what) {
+            Eu4Attribute attribute = {};
+            attribute.location = 0;
+            std::snprintf(attribute.name, sizeof attribute.name, "in_POSITION");
+            attribute.enabled = true;
+            attribute.components = 2;
+            attribute.gl_type = 0x1406u;
+            attribute.stride = 8;
+            attribute.buffer_index = buffer_index;
+            const float color[4] = {red, green, blue, 1.0f};
+            Eu4Uniform uniform = {};
+            std::snprintf(uniform.name, sizeof uniform.name, "UNIFORM0");
+            uniform.scalar = EU4_UNIFORM_FLOAT;
+            uniform.rows = 4;
+            uniform.columns = 1;
+            uniform.elements = 1;
+            uniform.data = {reinterpret_cast<const uint8_t *>(color), sizeof color};
+            Eu4TextureBinding binding = {0u, sampled_texture, work_sampler};
+            Eu4Operation operation = {};
+            operation.kind = EU4_OP_DRAW;
+            Eu4DrawOperation &draw = operation.value.draw;
+            draw.target = target;
+            draw.program = program;
+            draw.draw.mode = 4u;
+            draw.draw.count = 6u;
+            draw.draw.instance_count = 1u;
+            draw.draw.index_buffer = EU4_NO_BUFFER;
+            draw.state = work_state(width, height);
+            draw.attributes = &attribute;
+            draw.attribute_count = 1;
+            draw.uniforms = &uniform;
+            draw.uniform_count = 1;
+            draw.samplers = &sampler_binding;
+            draw.sampler_count = 1;
+            draw.texture_bindings = &binding;
+            draw.texture_binding_count = 1;
+            check(eu4_live_metal_submit_op(work_adapter, &operation, reason, sizeof reason) == EU4_OK,
+                  c, what);
+        };
+
+        submit_clear(work_target, 8, 4, 0.0f, 0.0f, 0.0f, "workload clear failed");
+        submit_draw(work_target, 8, 4, vertex_buffer, shader_program,
+                    work_texture_index, 1.0f, 1.0f, 1.0f, "workload first draw failed");
+        check(eu4_live_metal_present(work_adapter, 0x1234, reason, sizeof reason) == EU4_OK,
+              c, "workload first presentation failed");
+
+        const uint8_t changed_texels[16] = {0, 0, 255, 255, 255, 0, 0, 255,
+                                            0, 255, 0, 255, 255, 255, 255, 255};
+        Eu4Operation texture_update = {};
+        texture_update.kind = EU4_OP_TEXTURE_UPDATE;
+        texture_update.value.texture_update.texture = work_texture_index;
+        texture_update.value.texture_update.level = 0;
+        texture_update.value.texture_update.data = {changed_texels, sizeof changed_texels};
+        check(eu4_live_metal_submit_op(work_adapter, &texture_update, reason, sizeof reason) == EU4_OK,
+              c, "workload texture update failed");
+        Eu4Operation buffer_update = {};
+        buffer_update.kind = EU4_OP_BUFFER_UPDATE;
+        buffer_update.value.buffer_update.buffer = vertex_buffer;
+        buffer_update.value.buffer_update.offset = 0;
+        buffer_update.value.buffer_update.data =
+            {reinterpret_cast<const uint8_t *>(changed_vertices), sizeof changed_vertices};
+        check(eu4_live_metal_submit_op(work_adapter, &buffer_update, reason, sizeof reason) == EU4_OK,
+              c, "workload buffer update failed");
+        uint8_t offscreen_header[0x44] = {};
+        uint32_t offscreen_texture = EU4_NO_TEXTURE_INDEX, offscreen_target = EU4_NO_TARGET;
+        check(eu4_live_metal_create_render_target_texture(
+                  work_adapter, offscreen_header, 8, 4, 0x8058u, 0,
+                  &offscreen_texture, &offscreen_target, reason, sizeof reason) == EU4_OK,
+              c, "workload offscreen target creation failed");
+        uint8_t destination_header[0x44] = {};
+        uint8_t destination_pixels[8 * 4 * 4] = {};
+        Eu4TextureLevel destination_level = {};
+        destination_level.width = 8;
+        destination_level.height = 4;
+        destination_level.internal_format = 0x8058u;
+        destination_level.layout = EU4_LAYOUT_RGBA8;
+        destination_level.row_stride = 32;
+        destination_level.data = {destination_pixels, sizeof destination_pixels};
+        Eu4Texture destination_texture = {};
+        destination_texture.target = 0x0de1u;
+        destination_texture.levels = &destination_level;
+        destination_texture.level_count = 1;
+        uint32_t destination_index = EU4_NO_TEXTURE_INDEX;
+        check(eu4_live_metal_create_texture(
+                  work_adapter, destination_header, &destination_texture, false,
+                  &destination_index, reason, sizeof reason) == EU4_OK,
+              c, "workload resolve destination creation failed");
+        submit_clear(offscreen_target, 8, 4, 0.0f, 0.0f, 1.0f, "workload offscreen clear failed");
+        submit_draw(offscreen_target, 8, 4, pattern_buffer, shader_program,
+                    work_texture_index, 1.0f, 1.0f, 1.0f, "workload pattern draw failed");
+        submit_clear(work_target, 8, 4, 0.0f, 0.0f, 0.0f, "workload second clear failed");
+        submit_draw(work_target, 8, 4, vertex_buffer, oriented_program,
+                    offscreen_texture, 1.0f, 1.0f, 1.0f, "workload oriented draw failed");
+        bool resolved = false;
+        check(eu4_live_metal_resolve_texture(
+                  work_adapter, offscreen_target, destination_header, 8, 4,
+                  reason, sizeof reason, 0, &resolved) == EU4_OK,
+              c, "workload resolve failed");
+        submit_draw(work_target, 8, 4, destination_buffer, shader_program,
+                    destination_index, 1.0f, 1.0f, 1.0f, "workload destination draw failed");
+        check(eu4_live_metal_present(work_adapter, 0x1234, reason, sizeof reason) == EU4_OK,
+              c, "workload second presentation failed");
+
+        Eu4Workload acquired = {};
+        eu4_live_metal_get_report(work_adapter, &present_report);
+        const bool operations_ok = present_report.workload_operations == 12 &&
+            present_report.workload_sha256[0] != 0 &&
+            eu4_workload_load(workload_dir.c_str(), &acquired, reason, sizeof reason) == EU4_OK &&
+            acquired.operation_count == 12;
+        bool kinds_ok = operations_ok;
+        if (kinds_ok) {
+            kinds_ok = acquired.operations[0].kind == EU4_OP_CLEAR &&
+                acquired.operations[1].kind == EU4_OP_DRAW &&
+                acquired.operations[2].kind == EU4_OP_FRAME &&
+                acquired.operations[3].kind == EU4_OP_TEXTURE_UPDATE &&
+                acquired.operations[4].kind == EU4_OP_BUFFER_UPDATE &&
+                acquired.operations[5].kind == EU4_OP_CLEAR &&
+                acquired.operations[6].kind == EU4_OP_DRAW &&
+                acquired.operations[7].kind == EU4_OP_CLEAR &&
+                acquired.operations[8].kind == EU4_OP_DRAW &&
+                acquired.operations[9].kind == EU4_OP_TRANSFER &&
+                acquired.operations[10].kind == EU4_OP_DRAW &&
+                acquired.operations[11].kind == EU4_OP_FRAME;
+        }
+        NSData *workload_json = [NSData dataWithContentsOfFile:
+            [NSString stringWithFormat:@"%s/workload.json", workload_path.c_str()]];
+        NSDictionary *workload_header = workload_json == nil ? nil :
+            [NSJSONSerialization JSONObjectWithData:workload_json options:0 error:nil];
+        NSArray *programs = [workload_header isKindOfClass:NSDictionary.class]
+            ? workload_header[@"programs"] : nil;
+        NSDictionary *program = [programs isKindOfClass:NSArray.class] && programs.count
+            ? programs[0] : nil;
+        bool translation_ok = false, variant_ok = false;
+        if ([programs isKindOfClass:NSArray.class]) {
+            for (NSDictionary *entry in programs) {
+                if (![entry isKindOfClass:NSDictionary.class]) continue;
+                NSDictionary *translation = entry[@"translation"];
+                if (![translation isKindOfClass:NSDictionary.class]) continue;
+                if (entry == program) translation_ok = true;
+                NSArray *samplers = translation[@"samplers"];
+                for (NSDictionary *sampler in samplers) {
+                    if ([sampler isKindOfClass:NSDictionary.class] &&
+                        [sampler[@"flip_v"] boolValue]) variant_ok = true;
+                }
+            }
+        }
+        NSData *observation_json = [NSData dataWithContentsOfFile:
+            [NSString stringWithFormat:@"%s/observations.json", workload_path.c_str()]];
+        const bool observations_ok = observation_json != nil;
+        check(operations_ok && kinds_ok && translation_ok && variant_ok && observations_ok,
+              c, present_report.workload_problem[0] ? present_report.workload_problem :
+                 "workload operations, translation identity, orientation variant or live observation manifest mismatch");
+        eu4_workload_release(&acquired);
+        eu4_live_metal_shutdown(&work_adapter);
+    }
+
+    // A bounded later presentation window retains its predecessor operations
+    // and the single selected presentation without requiring presentation 1.
+    const auto later_dir = std::filesystem::path(out_dir) / "later-workload";
+    std::filesystem::create_directory(later_dir);
+    std::string later_window_path = later_dir.string();
+    Eu4LiveMetalConfig later_config = {};
+    later_config.checkpoint_out_dir = later_window_path.c_str();
+    later_config.present_indices[0] = 2;
+    later_config.present_count = 1;
+    later_config.workload_operations = 8;
+    Eu4LiveMetalAdapter *later_adapter = nullptr;
+    check(eu4_live_metal_adopt(layer, &later_config, &later_adapter, reason, sizeof reason) == EU4_OK,
+          c, "later workload adapter setup failed");
+    if (later_adapter) {
+        eu4_live_metal_set_backbuffer_size(later_adapter, 8, 4);
+        uint32_t later_target = EU4_NO_TARGET;
+        check(eu4_live_metal_default_target(later_adapter, &later_target, reason, sizeof reason) == EU4_OK,
+              c, "later workload target setup failed");
+        auto later_clear = [&](float red, float green, float blue) {
+            Eu4Operation operation = {};
+            operation.kind = EU4_OP_CLEAR;
+            operation.value.clear.target = later_target;
+            operation.value.clear.mask = EU4_CLEAR_COLOR;
+            operation.value.clear.color[0] = red;
+            operation.value.clear.color[1] = green;
+            operation.value.clear.color[2] = blue;
+            operation.value.clear.color[3] = 1.0f;
+            for (int i = 0; i < 4; ++i) operation.value.clear.state.color_mask[i] = 1;
+            operation.value.clear.state.depth_func = 0x201u;
+            operation.value.clear.state.viewport[2] = 8;
+            operation.value.clear.state.viewport[3] = 4;
+            operation.value.clear.state.gl_captured = true;
+            return eu4_live_metal_submit_op(later_adapter, &operation, reason, sizeof reason);
+        };
+        check(later_clear(1.0f, 0.0f, 0.0f) == EU4_OK &&
+                  eu4_live_metal_present(later_adapter, 0x2222, reason, sizeof reason) == EU4_OK &&
+                  later_clear(0.0f, 1.0f, 0.0f) == EU4_OK &&
+                  eu4_live_metal_present(later_adapter, 0x2222, reason, sizeof reason) == EU4_OK,
+              c, "later workload capture failed");
+        Eu4Workload later_workload = {};
+        Eu4LiveMetalReport later_report = {};
+        eu4_live_metal_get_report(later_adapter, &later_report);
+        const bool later_ok = later_report.workload_operations == 4 &&
+            later_report.workload_sha256[0] != 0 &&
+            later_report.frame_count == 1 && later_report.frames[0].index == 2 &&
+            eu4_workload_load(later_dir.c_str(), &later_workload, reason, sizeof reason) == EU4_OK &&
+            later_workload.operation_count == 4 &&
+            later_workload.operations[3].kind == EU4_OP_FRAME &&
+            eu4_workload_validate(&later_workload, reason, sizeof reason) == EU4_OK &&
+            std::filesystem::is_regular_file(later_dir / "observations.json");
+        check(later_ok, c, later_report.workload_problem[0] ? later_report.workload_problem :
+              (reason[0] ? reason : "later workload predecessor or selection mismatch"));
+        eu4_workload_release(&later_workload);
+        eu4_live_metal_shutdown(&later_adapter);
+    }
+
+    // The shared capture window defaults to the same 30 s as GL and expires
+    // before a selected frame can be published.
+    const auto timeout_dir = std::filesystem::path(out_dir) / "timeout-workload";
+    std::filesystem::create_directory(timeout_dir);
+    std::string timeout_path = timeout_dir.string();
+    Eu4LiveMetalConfig timeout_config = {};
+    timeout_config.checkpoint_out_dir = timeout_path.c_str();
+    timeout_config.present_indices[0] = 1;
+    timeout_config.present_indices[1] = 2;
+    timeout_config.present_count = 2;
+    timeout_config.duration_ms = 100;
+    Eu4LiveMetalAdapter *timeout_adapter = nullptr;
+    check(eu4_live_metal_adopt(layer, &timeout_config, &timeout_adapter, reason, sizeof reason) == EU4_OK,
+          c, "timeout workload adapter setup failed");
+    if (timeout_adapter) {
+        eu4_live_metal_set_backbuffer_size(timeout_adapter, 8, 4);
+        uint32_t timeout_target = EU4_NO_TARGET;
+        check(eu4_live_metal_default_target(timeout_adapter, &timeout_target, reason,
+                                             sizeof reason) == EU4_OK,
+              c, "timeout workload target setup failed");
+        Eu4Operation timeout_clear = {};
+        timeout_clear.kind = EU4_OP_CLEAR;
+        timeout_clear.value.clear.target = timeout_target;
+        timeout_clear.value.clear.mask = EU4_CLEAR_COLOR;
+        timeout_clear.value.clear.color[3] = 1.0f;
+        for (int i = 0; i < 4; ++i) timeout_clear.value.clear.state.color_mask[i] = 1;
+        timeout_clear.value.clear.state.depth_func = 0x201u;
+        timeout_clear.value.clear.state.viewport[2] = 8;
+        timeout_clear.value.clear.state.viewport[3] = 4;
+        timeout_clear.value.clear.state.gl_captured = true;
+        check(eu4_live_metal_submit_op(timeout_adapter, &timeout_clear, reason,
+                                       sizeof reason) == EU4_OK &&
+                  eu4_live_metal_present(timeout_adapter, 0x3333, reason,
+                                         sizeof reason) == EU4_OK,
+              c, "timeout workload first frame failed");
+        usleep(150000);
+        timeout_clear.value.clear.color[1] = 1.0f;
+        check(eu4_live_metal_submit_op(timeout_adapter, &timeout_clear, reason,
+                                       sizeof reason) == EU4_OK &&
+                  eu4_live_metal_present(timeout_adapter, 0x3333, reason,
+                                         sizeof reason) == EU4_OK,
+              c, "timeout workload second frame failed");
+        Eu4LiveMetalReport timeout_report = {};
+        eu4_live_metal_get_report(timeout_adapter, &timeout_report);
+        check(timeout_report.deadline_exceeded && timeout_report.frame_count == 1,
+              c, "Metal capture window expiry did not prevent the second selected frame");
+        eu4_live_metal_shutdown(&timeout_adapter);
+    }
+    std::filesystem::remove_all(out_dir);
     if (g_failures == base) pass(c);
 }
 
@@ -2025,6 +2441,8 @@ void control_first_engine_clear_checkpoint() {
     }
     Eu4LiveMetalConfig config = {};
     config.checkpoint_out_dir = out_dir;
+    config.resolve_caller = 0x1234;
+    config.resolve_occurrence = 1;
     CAMetalLayer *layer = make_layer();
     Eu4LiveMetalAdapter *adapter = nullptr;
     char reason[256] = "";
@@ -2259,10 +2677,32 @@ void control_first_engine_clear_checkpoint() {
                       &r32f_target, reason, sizeof reason) == EU4_OK,
               c, "negative resolve control textures could not be created");
         check(eu4_live_metal_resolve_texture(
+                  adapter, offscreen_target, plain_header, 4, 2, reason,
+                  sizeof reason, 0x1234) == EU4_OK, c, reason);
+        Eu4LiveMetalReport destination_report = {};
+        eu4_live_metal_get_report(adapter, &destination_report);
+        const auto &destination = destination_report.destination;
+        const auto path = std::filesystem::path(out_dir) / "destination-post.bgra";
+        NSData *retained = [NSData dataWithContentsOfFile:@(path.c_str())];
+        check(destination.occurrence == 1 && destination.caller == 0x1234 &&
+                  destination.width == 4 && destination.height == 2 && !destination.target_backed &&
+                  retained.length == 32 && !std::memcmp(retained.bytes, resolved_pixel, 4) &&
+                  destination.source_width == 4 && destination.source_height == 2 &&
+                  destination.source_format == 0x8058u && destination.source_samples == 1 &&
+                  destination.source_before_valid && !destination.destination_before_valid &&
+                  destination.destination_before_sha256[0] == 0 &&
+                  destination.resolve_width == 4 && destination.resolve_height == 2,
+              c, "the selected resolve did not retain the actual destination or its transfer witness");
+        id<MTLTexture> actual = metal_texture(eu4_live_metal_resources(adapter), plain_tex_idx);
+        [actual replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
+                            withBytes:white bytesPerRow:4];
+        check([retained isEqualToData:[NSData dataWithContentsOfFile:@(path.c_str())]],
+              c, "a later texture mutation contaminated the retained destination");
+        check(eu4_live_metal_resolve_texture(
                   adapter, offscreen_target, offscreen_header, 4, 2, reason,
                   sizeof reason) == EU4_UNSUPPORTED &&
                   eu4_live_metal_resolve_texture(
-                      adapter, offscreen_target, plain_header, 4, 2, reason,
+                      adapter, offscreen_target, plain_header, 4, 1, reason,
                       sizeof reason) == EU4_UNSUPPORTED &&
                   eu4_live_metal_resolve_texture(
                       adapter, offscreen_target, resolve_dest_header, 4, 1,
@@ -2276,12 +2716,12 @@ void control_first_engine_clear_checkpoint() {
                   eu4_live_metal_resolve_texture(
                       adapter, offscreen_target, plain_rgba, 4, 2, reason,
                       sizeof reason) == EU4_UNSUPPORTED,
-              c, "negative resolve controls (alias, non-target, partial height, format mismatch, undefined source, unregistered) must fail closed");
+              c, "negative resolve controls (alias, partial standalone and target height, format mismatch, undefined source, unregistered) must fail closed");
         reinterpret_cast<void (*)(void)>(next_guard->wrapper)();
     });
     check(report != nil && [report[@"status"] isEqual:@"stopped"] &&
               [report[@"checkpoint_reached"] boolValue] &&
-              [report[@"ops_executed"] longLongValue] == 4 &&
+              [report[@"ops_executed"] longLongValue] == 5 &&
               [report[@"boundary_kind"] isEqual:@"expected_unsupported_engine_boundary"] &&
               [report[@"boundary"] isEqual:@"_GfxDrawIndexedInstanced"],
           c, "the clear did not continue to the next guarded boundary with ordered ops");
@@ -3091,10 +3531,403 @@ void control_patch_transaction() {
     if (g_failures == base) pass(c);
 }
 
+void control_native_resolve_witness_partial() {
+    const char *c = "native_resolve_witness_partial";
+    const int base = g_failures;
+    char out_dir[PATH_MAX];
+    check(scratch_template(out_dir, sizeof out_dir, "eu4-live-partial-") &&
+              mkdtemp(out_dir) != nullptr,
+          c, "cannot create partial witness directory");
+    CAMetalLayer *layer = make_layer();
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.framebufferOnly = NO;
+    Eu4LiveMetalConfig config = {};
+    config.checkpoint_out_dir = out_dir;
+    config.resolve_caller = 0x4321;
+    config.resolve_occurrence = 1;
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = {};
+    check(eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr,
+          c, "partial witness adapter setup failed");
+    if (adapter) {
+        eu4_live_metal_set_backbuffer_size(adapter, 8, 2);
+        uint8_t src_header[0x44] = {};
+        uint32_t src_index = EU4_NO_TEXTURE_INDEX, src_target = EU4_NO_TARGET;
+        check(eu4_live_metal_create_render_target_texture(
+                  adapter, src_header, 4, 2, 0x8058u, 0, &src_index, &src_target,
+                  reason, sizeof reason) == EU4_OK,
+              c, "partial source target creation failed");
+        Eu4State clear_state = {};
+        for (int i = 0; i < 4; ++i) clear_state.color_mask[i] = 1;
+        clear_state.gl_captured = true;
+        clear_state.dither = true;
+        clear_state.scissor = true;
+        clear_state.scissor_box[2] = 4;
+        clear_state.scissor_box[3] = 2;
+        clear_state.viewport[2] = 4;
+        clear_state.viewport[3] = 2;
+        Eu4Operation clear = {};
+        clear.kind = EU4_OP_CLEAR;
+        clear.value.clear.target = src_target;
+        clear.value.clear.mask = EU4_CLEAR_COLOR;
+        clear.value.clear.color[3] = 1.0f;
+        clear.value.clear.state = clear_state;
+        check(eu4_live_metal_submit_op(adapter, &clear, reason, sizeof reason) == EU4_OK,
+              c, "partial source clear failed");
+        uint8_t initial[8 * 2 * 4] = {};
+        for (uint32_t y = 0; y < 2; ++y)
+            for (uint32_t x = 0; x < 8; ++x) {
+                uint8_t *pixel = initial + (y * 8 + x) * 4;
+                pixel[0] = (uint8_t)(16 + x * 8);
+                pixel[1] = (uint8_t)(y ? 220 : 32);
+                pixel[2] = (uint8_t)(200 - x * 4);
+                pixel[3] = 255;
+            }
+        uint8_t destination_header[0x44] = {};
+        Eu4TextureLevel level = {};
+        level.width = 8;
+        level.height = 2;
+        level.internal_format = 0x8058u;
+        level.layout = EU4_LAYOUT_BGRA8;
+        level.row_stride = 32;
+        level.data = {initial, sizeof initial};
+        Eu4Texture texture = {};
+        texture.target = 0x0de1u;
+        texture.levels = &level;
+        texture.level_count = 1;
+        uint32_t destination_index = EU4_NO_TEXTURE_INDEX;
+        check(eu4_live_metal_create_texture(
+                  adapter, destination_header, &texture, false, &destination_index,
+                  reason, sizeof reason) == EU4_OK,
+              c, "partial destination creation failed");
+        bool observed = false;
+        const Eu4Status resolve_status = eu4_live_metal_resolve_texture(
+            adapter, src_target, destination_header, 2, 2, reason,
+            sizeof reason, 0x4321, &observed);
+        check(resolve_status == EU4_OK && observed,
+              c, reason[0] ? reason : "partial selected resolve failed");
+        Eu4LiveMetalReport report = {};
+        eu4_live_metal_get_report(adapter, &report);
+        const auto &destination = report.destination;
+        char flipped[65] = "", unflipped[65] = "";
+        check(destination.source_before_valid && destination.destination_before_valid &&
+                  destination.destination_before_sha256[0] != 0 &&
+                  !destination.target_backed &&
+                  eu4_sha256_image(initial, sizeof initial, 8, 2, true, true, flipped) &&
+                  eu4_sha256_image(initial, sizeof initial, 8, 2, true, false, unflipped) &&
+                  std::strcmp(flipped, unflipped) != 0 &&
+                  std::strcmp(destination.destination_before_sha256, flipped) == 0,
+              c, "partial previous destination digest did not follow standalone orientation");
+        const auto post_path = std::filesystem::path(out_dir) / "destination-post.bgra";
+        NSData *post = [NSData dataWithContentsOfFile:@(post_path.c_str())];
+        bool preserved = post.length == sizeof initial;
+        if (preserved) {
+            const uint8_t *bytes = static_cast<const uint8_t *>(post.bytes);
+            for (uint32_t y = 0; y < 2; ++y)
+                for (uint32_t x = 2; x < 8; ++x) {
+                    const uint8_t *expected = initial + (y * 8 + x) * 4;
+                    const uint8_t *actual = bytes + (y * 8 + x) * 4;
+                    preserved = preserved &&
+                        std::memcmp(expected, actual, 4) == 0;
+                }
+        }
+        check(preserved, c, "partial resolve did not preserve unwritten destination contents");
+        eu4_live_metal_shutdown(&adapter);
+    }
+    std::filesystem::remove_all(out_dir);
+    if (g_failures == base) pass(c);
+}
+
+static uint64_t fixture_env_hex(const char *name, uint64_t fallback) {
+    const char *text = std::getenv(name);
+    if (!text || !text[0]) return fallback;
+    char *end = nullptr;
+    const unsigned long long value = std::strtoull(text, &end, 0);
+    return end && *end == '\0' ? (uint64_t)value : fallback;
+}
+
+static void write_fixture_json(NSString *path, id object) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:object
+                                                   options:NSJSONWritingSortedKeys
+                                                     error:NULL];
+    if (data != nil) [data writeToFile:path atomically:NO];
+}
+
+static bool fixture_make_gl(int width, int height, NSWindow **out_window,
+                            NSOpenGLContext **out_context) {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000, -10000, width, height)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    const NSOpenGLPixelFormatAttribute attrs[] = {
+        NSOpenGLPFADoubleBuffer, NSOpenGLPFAColorSize, 24, NSOpenGLPFAAlphaSize, 8, 0,
+    };
+    NSOpenGLPixelFormat *format = [[NSOpenGLPixelFormat alloc] initWithAttributes:attrs];
+    NSOpenGLContext *context = [[NSOpenGLContext alloc] initWithFormat:format shareContext:nil];
+    if (!window || !context) return false;
+    [window orderBack:nil];
+    [context setView:window.contentView];
+    [context makeCurrentContext];
+    [context update];
+    GLint extent[] = {width, height};
+    if (CGLSetParameter(context.CGLContextObj, kCGLCPSurfaceBackingSize, extent) ||
+        CGLEnable(context.CGLContextObj, kCGLCESurfaceBackingSize)) return false;
+    *out_window = window;
+    *out_context = context;
+    return true;
+}
+
+static uint64_t g_fixture_probe_rva;
+
+static int fixture_probe_callback() {
+    Dl_info info = {};
+    void *return_address = __builtin_return_address(0);
+    g_fixture_probe_rva = dladdr(return_address, &info) && info.dli_fbase
+        ? (uint64_t)((uintptr_t)return_address - (uintptr_t)info.dli_fbase) : 0;
+    return 0;
+}
+
+__attribute__((noinline)) static int fixture_call_resolve(int (*callback)(void)) {
+    const int status = callback();
+    asm volatile("" ::: "memory");
+    return status;
+}
+
+__attribute__((noinline)) static int run_gl_fixture(bool resolve, bool probe) {
+    if (probe) {
+        fixture_call_resolve(fixture_probe_callback);
+        std::printf("0x%llx\n", (unsigned long long)g_fixture_probe_rva);
+        return 0;
+    }
+    const int width = 4, height = resolve ? 2 : 4;
+    NSWindow *window = nil;
+    NSOpenGLContext *context = nil;
+    if (!fixture_make_gl(width, height, &window, &context)) return 4;
+    int result = 0;
+    if (resolve) {
+        using Resolve = int (*)(void);
+        Resolve resolve_copy = (Resolve)dlsym(RTLD_DEFAULT, "eu4_gl_live_resolve");
+        if (!resolve_copy) {
+            result = 4;
+        } else {
+            uint8_t blue[4 * 2 * 4];
+            for (uint32_t y = 0; y < 2; ++y)
+                for (uint32_t x = 0; x < 4; ++x) {
+                    uint8_t *pixel = blue + (y * 4 + x) * 4;
+                    // GL uploads RGBA; match the Metal fixture's BGRA texels.
+                    pixel[0] = (uint8_t)(20 + x * 60);
+                    pixel[1] = (uint8_t)(y ? 220 : 30);
+                    pixel[2] = (uint8_t)(200 - x * 30);
+                    pixel[3] = 255;
+                }
+            GLuint texture = 0;
+            glGenTextures(1, &texture);
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, blue);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glViewport(0, 0, 4, 2);
+            glClearColor(1, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            fixture_call_resolve(resolve_copy);
+            glFinish();
+            glDeleteTextures(1, &texture);
+        }
+    } else {
+        using Present = void (*)(void *);
+        Present present = (Present)dlsym(RTLD_DEFAULT, "eu4_gl_live_present");
+        if (!present) {
+            result = 4;
+        } else {
+            glViewport(0, 0, 4, 4);
+            glClearColor(1, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            present((__bridge void *)context);
+            glClearColor(0, 1, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            present((__bridge void *)context);
+        }
+    }
+    [context clearDrawable];
+    [window orderOut:nil];
+    return result;
+}
+
+static bool fixture_state(Eu4State *state, uint32_t width, uint32_t height) {
+    *state = {};
+    for (int i = 0; i < 4; ++i) state->color_mask[i] = 1;
+    state->depth_func = 0x201u;
+    state->depth_range[1] = 1.0f;
+    state->stencil_func = state->alpha_func = 0x207u;
+    state->stencil_value_mask = state->stencil_write_mask = 0xffffffffu;
+    state->stencil_fail = state->stencil_zfail = state->stencil_zpass = 0x1e00u;
+    state->cull_mode = 0x405u;
+    state->front_face = 0x901u;
+    state->polygon_mode_front = state->polygon_mode_back = 0x1b02u;
+    state->alpha_ref = 1.0f;
+    state->dither = true;
+    state->gl_captured = true;
+    state->viewport[2] = width;
+    state->viewport[3] = height;
+    return true;
+}
+
+static int run_simple_presentation_fixture(const char *out_dir) {
+    CAMetalLayer *layer = make_layer();
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.framebufferOnly = NO;
+    Eu4LiveMetalConfig config = {};
+    config.checkpoint_out_dir = out_dir;
+    config.present_indices[0] = 1;
+    config.present_indices[1] = 2;
+    config.present_count = 2;
+    config.workload_operations = 16;
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = {};
+    if (eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) != EU4_OK ||
+        adapter == nullptr) return 1;
+    const uint64_t caller = fixture_env_hex("EU4_TEST_SIMPLE_FRAME_CALLER", 0x1234u);
+    eu4_live_metal_set_backbuffer_size(adapter, 4, 4);
+    uint32_t target = EU4_NO_TARGET;
+    if (eu4_live_metal_default_target(adapter, &target, reason, sizeof reason) != EU4_OK) {
+        eu4_live_metal_shutdown(&adapter);
+        return 1;
+    }
+    for (int frame = 0; frame < 2; ++frame) {
+        Eu4Operation clear = {};
+        clear.kind = EU4_OP_CLEAR;
+        clear.value.clear.target = target;
+        clear.value.clear.mask = EU4_CLEAR_COLOR;
+        clear.value.clear.color[0] = frame ? 0.0f : 1.0f;
+        clear.value.clear.color[1] = frame ? 1.0f : 0.0f;
+        clear.value.clear.color[2] = 0.0f;
+        clear.value.clear.color[3] = 1.0f;
+        fixture_state(&clear.value.clear.state, 4, 4);
+        if (eu4_live_metal_submit_op(adapter, &clear, reason, sizeof reason) != EU4_OK ||
+            eu4_live_metal_present(adapter, caller, reason, sizeof reason) != EU4_OK) {
+            eu4_live_metal_shutdown(&adapter);
+            return 1;
+        }
+    }
+    eu4_live_metal_shutdown(&adapter);
+    return 0;
+}
+
+static int run_simple_resolve_fixture(const char *out_dir) {
+    CAMetalLayer *layer = make_layer();
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.framebufferOnly = NO;
+    const uint32_t caller = (uint32_t)fixture_env_hex("EU4_TEST_SIMPLE_RESOLVE_CALLER", 0x4321u);
+    const uint32_t occurrence = (uint32_t)fixture_env_hex("EU4_TEST_SIMPLE_RESOLVE_OCCURRENCE", 1u);
+    Eu4LiveMetalConfig config = {};
+    config.checkpoint_out_dir = out_dir;
+    config.resolve_caller = caller;
+    config.resolve_occurrence = occurrence;
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = {};
+    if (eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) != EU4_OK ||
+        adapter == nullptr) return 1;
+    eu4_live_metal_set_backbuffer_size(adapter, 4, 2);
+    uint32_t target = EU4_NO_TARGET;
+    if (eu4_live_metal_default_target(adapter, &target, reason, sizeof reason) != EU4_OK) {
+        eu4_live_metal_shutdown(&adapter);
+        return 1;
+    }
+    Eu4Operation clear = {};
+    clear.kind = EU4_OP_CLEAR;
+    clear.value.clear.target = target;
+    clear.value.clear.mask = EU4_CLEAR_COLOR;
+    clear.value.clear.color[0] = 1.0f;
+    clear.value.clear.color[3] = 1.0f;
+    fixture_state(&clear.value.clear.state, 4, 2);
+    if (eu4_live_metal_submit_op(adapter, &clear, reason, sizeof reason) != EU4_OK) {
+        eu4_live_metal_shutdown(&adapter);
+        return 1;
+    }
+    uint8_t blue[4 * 2 * 4];
+    for (uint32_t y = 0; y < 2; ++y)
+        for (uint32_t x = 0; x < 4; ++x) {
+            uint8_t *pixel = blue + (y * 4 + x) * 4;
+            pixel[0] = (uint8_t)(200 - x * 30);
+            pixel[1] = (uint8_t)(y ? 220 : 30);
+            pixel[2] = (uint8_t)(20 + x * 60);
+            pixel[3] = 255;
+        }
+    uint8_t destination_header[0x44] = {};
+    Eu4TextureLevel level = {};
+    level.width = 4;
+    level.height = 2;
+    level.internal_format = 0x8058u;
+    level.layout = EU4_LAYOUT_BGRA8;
+    level.row_stride = 16;
+    level.data = {blue, sizeof blue};
+    Eu4Texture texture = {};
+    texture.target = 0x0de1u;
+    texture.levels = &level;
+    texture.level_count = 1;
+    uint32_t destination_index = EU4_NO_TEXTURE_INDEX;
+    if (eu4_live_metal_create_texture(adapter, destination_header, &texture, false,
+                                      &destination_index, reason, sizeof reason) != EU4_OK) {
+        eu4_live_metal_shutdown(&adapter);
+        return 1;
+    }
+    bool observed = false;
+    if (eu4_live_metal_resolve_texture(adapter, target, destination_header, 2, 2,
+                                       reason, sizeof reason, caller, &observed) != EU4_OK ||
+        !observed) {
+        eu4_live_metal_shutdown(&adapter);
+        return 1;
+    }
+    Eu4LiveMetalReport report = {};
+    eu4_live_metal_get_report(adapter, &report);
+    const auto &destination = report.destination;
+    NSDictionary *document = @{
+        @"caller_rva": @(destination.caller), @"occurrence": @(destination.occurrence),
+        @"function": @"_GfxResolve", @"resource": @"destination", @"phase": @"after",
+        @"texture": @(destination.texture), @"level": @0,
+        @"native": @"metal_incremental_resolve_texture",
+        @"width": @(destination.width), @"height": @(destination.height),
+        @"samples": @(destination.samples), @"format": @(destination.format),
+        @"layout": destination.bgra ? @"BGRA8" : @"RGBA8",
+        @"target_backed": @(destination.target_backed ? YES : NO),
+        @"origin": destination.target_backed ? @"top_left" : @"lower_left",
+        @"file": @"destination-post.bgra", @"sha256": @(destination.sha256),
+        @"source_width": @(destination.source_width),
+        @"source_height": @(destination.source_height),
+        @"source_format": @(destination.source_format),
+        @"source_samples": @(destination.source_samples),
+        @"resolve_width": @(destination.resolve_width),
+        @"resolve_height": @(destination.resolve_height),
+        @"source_drawable": @(destination.source_drawable ? YES : NO),
+        @"source_before_sha256": destination.source_before_valid
+            ? @(destination.source_before_sha256) : [NSNull null],
+        @"destination_before_sha256": destination.destination_before_valid
+            ? @(destination.destination_before_sha256) : [NSNull null],
+        @"deadline_exceeded": @(report.deadline_exceeded ? YES : NO),
+    };
+    write_fixture_json([@(out_dir) stringByAppendingPathComponent:@"native-destination.json"],
+                       document);
+    eu4_live_metal_shutdown(&adapter);
+    return 0;
+}
+
 }  // namespace
 
 int main() {
     eu4_live_test_set_stop_terminate(unexpected_stop);
+    if (const char *fixture = std::getenv("EU4_TEST_GL_FIXTURE");
+        fixture && fixture[0]) {
+        const int mode = std::strcmp(fixture, "resolve") == 0 ? 1 :
+                         std::strcmp(fixture, "resolve-probe") == 0 ? 2 : 0;
+        return run_gl_fixture(mode == 1, mode == 2);
+    }
+    if (const char *out_dir = std::getenv("EU4_TEST_SIMPLE_PRESENTATION_DIR");
+        out_dir && out_dir[0])
+        return run_simple_presentation_fixture(out_dir);
+    if (const char *out_dir = std::getenv("EU4_TEST_SIMPLE_RESOLVE_DIR");
+        out_dir && out_dir[0])
+        return run_simple_resolve_fixture(out_dir);
     @autoreleasepool {
         control_adapter_and_fallback_lifecycle();
         control_init_abi_witness_and_state_refusals();
@@ -3110,6 +3943,7 @@ int main() {
         control_site_table_guards_and_hardening();
         control_patch_transaction();
         control_reconstructed_gl_entry();
+        control_native_resolve_witness_partial();
     }
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

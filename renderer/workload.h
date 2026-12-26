@@ -476,21 +476,36 @@ Eu4Status eu4_workload_load(const char *input_dir, Eu4Workload *workload,
 Eu4Status eu4_workload_validate(const Eu4Workload *workload, char *reason,
                                 size_t reason_size);
 
-/* One requested execution observation: after `operation` completes, the
- * adapter reads `target` through the existing readback path. */
+/* Read `target` after `operation`, or at presentation before drawable reuse
+ * when `operation` is a frame boundary. */
+typedef enum {
+    EU4_OBSERVE_TARGET = 0, EU4_OBSERVE_TEXTURE, EU4_OBSERVE_DESTINATION
+} Eu4ObservationKind;
+
 typedef struct {
     uint32_t operation;
-    uint32_t target;
+    uint32_t target; /* resource index in the selected table */
+    Eu4ObservationKind kind;
+    int32_t level;
 } Eu4Observation;
+
+typedef struct {
+    uint32_t width, height;
+    int32_t target_backing; /* target index, or -1 for standalone storage */
+} Eu4ObservationExtent;
+
+/* Canonicalize a logical transfer destination to its resource identity. */
+bool eu4_observation_resource(const Eu4Workload *workload, Eu4Observation *request,
+                              Eu4ObservationExtent *extent);
 
 typedef struct {
     const Eu4Observation *items;
     size_t count;
+    bool bounded;               /* prefix evidence has no implicit final output */
 } Eu4ObservationSchedule;
 
-/* Verify that every scheduled intermediate observation (in strictly increasing
- * (operation, target) order) reads a target whose colour contents are defined
- * at that point in the ordered workload. */
+/* Validate the ordered resource observations and their contents at each
+ * boundary. A bounded replay can end before the declared output is defined. */
 Eu4Status eu4_workload_check_observations(
     const Eu4Workload *workload, const Eu4ObservationSchedule *schedule,
     char *reason, size_t reason_size);

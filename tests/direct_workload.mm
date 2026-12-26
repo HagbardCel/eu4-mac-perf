@@ -457,7 +457,9 @@ static GLuint compile_control_program(const char *vertex_source,
     return program;
 }
 
-static int run_drawable_capture_control(bool startup_msaa = false) {
+static int run_drawable_capture_control(bool startup_msaa = false, bool engine_present = false,
+                                        bool engine_present_failure = false,
+                                        bool engine_present_plain = false) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000, -10000, 4, 4)
@@ -499,6 +501,68 @@ static int run_drawable_capture_control(bool startup_msaa = false) {
             [probe flushBuffer];
             [NSOpenGLContext clearCurrentContext];
         }
+        [drawable clearDrawable];
+        [window orderOut:nil];
+        return 0;
+    }
+    if (engine_present_failure) {
+        using Present = void (*)(void *);
+        Present present = (Present)dlsym(RTLD_DEFAULT, "eu4_gl_live_present");
+        if (!present) return 4;
+        glViewport(0, 0, 4, 4);
+        glClearColor(1, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        GLuint texture = 0, fbo = 0;
+        glGenTextures(1, &texture);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+        // The unselected swap occurs with a non-drawable framebuffer bound, so
+        // the native presentation observation cannot establish continuity.
+        [drawable flushBuffer];
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, 0, 2, 2);
+        glClearColor(0, 1, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
+        present((__bridge void *)drawable);
+        [drawable clearDrawable];
+        [window orderOut:nil];
+        return 0;
+    }
+    if (engine_present) {
+        using Present = void (*)(void *);
+        Present present = (Present)dlsym(RTLD_DEFAULT, "eu4_gl_live_present");
+        if (!present) return 4;
+        glViewport(0, 0, 4, 4);
+        glClearColor(1, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        // Unselected non-engine startup swap after the drawable is known.
+        [drawable flushBuffer];
+        glClearColor(0, 1, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        present((__bridge void *)drawable);
+        glClearColor(0, 0, 1, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        present((__bridge void *)drawable);
+        [drawable clearDrawable];
+        [window orderOut:nil];
+        return 0;
+    }
+    if (engine_present_plain) {
+        using Present = void (*)(void *);
+        Present present = (Present)dlsym(RTLD_DEFAULT, "eu4_gl_live_present");
+        if (!present) return 4;
+        glViewport(0, 0, 4, 4);
+        glClearColor(1, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        present((__bridge void *)drawable);
+        glClearColor(0, 1, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        present((__bridge void *)drawable);
         [drawable clearDrawable];
         [window orderOut:nil];
         return 0;
@@ -762,11 +826,14 @@ static int run_provenance_control(NSString *mode) {
     } else {
         const bool is_gpu = [mode hasPrefix:@"gpu-"] || [mode hasPrefix:@"copy-"];
         const bool is_mip = [mode hasPrefix:@"mip-"];
-        GLuint tex = make_tex(is_gpu ? (const void *)blue : (const void *)red, is_mip ? 3 : 1);
+        const bool allocate_only = [mode isEqualToString:@"copy-tex-image-alloc"];
+        GLuint tex = allocate_only ? 0 : make_tex(is_gpu ? (const void *)blue : (const void *)red, is_mip ? 3 : 1);
         glClearColor(is_gpu ? 1 : 0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
-        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex);
+        glActiveTexture(GL_TEXTURE0);
+        if (allocate_only) glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
         glUniform1i(glGetUniformLocation(prog, "Input"), 0);
-        if ([mode isEqualToString:@"copy-tex-image"]) {
+        if ([mode isEqualToString:@"copy-tex-image"] || allocate_only) {
             glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, 4, 4, 0);
         } else if (is_gpu) {
             if ([mode isEqualToString:@"copy-gen-mipmap"])
@@ -2434,7 +2501,9 @@ int main(int argc, char **argv) {
         NSString *output = nil;
         NSString *provenance = nil;
         bool capture = false, depth = false, rgb_texture = false, drawable = false,
-             startup_msaa = false, transfer_chain = false;
+             startup_msaa = false, engine_present = false,
+             engine_present_failure = false, engine_present_plain = false,
+             transfer_chain = false;
         CaptureControl control = CaptureControl::Single;
         bool incremental = false, engine_draw_unit = false;
         bool cube_observation = false, preexisting_error = false;
@@ -2449,6 +2518,11 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--metadata"]) control = CaptureControl::Metadata;
             else if ([flag isEqualToString:@"--drawable"]) drawable = true;
             else if ([flag isEqualToString:@"--startup-msaa"]) startup_msaa = true;
+            else if ([flag isEqualToString:@"--engine-present"]) engine_present = true;
+            else if ([flag isEqualToString:@"--engine-present-failure"])
+                engine_present_failure = true;
+            else if ([flag isEqualToString:@"--engine-present-plain"])
+                engine_present_plain = true;
             else if ([flag isEqualToString:@"--transfer-chain"]) transfer_chain = true;
             else if ([flag isEqualToString:@"--provenance"] && i + 1 < argc)
                 provenance = @(argv[++i]);
@@ -2488,6 +2562,11 @@ int main(int argc, char **argv) {
         if (capture) {
             if (provenance) return run_provenance_control(provenance);
             if (transfer_chain) return run_transfer_chain_control();
+            if (engine_present_failure)
+                return run_drawable_capture_control(false, false, true);
+            if (engine_present_plain)
+                return run_drawable_capture_control(false, false, false, true);
+            if (engine_present) return run_drawable_capture_control(false, true);
             return (drawable || startup_msaa) ? run_drawable_capture_control(startup_msaa) :
                 run_capture_control(input, output, depth, rgb_texture, control);
         }

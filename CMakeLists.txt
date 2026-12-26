@@ -120,6 +120,10 @@ target_link_options(eu4-metal-live PRIVATE
 add_executable(eu4-live-host validation/live_host.mm ${EU4_LIVE_SOURCES}
   renderer/live/eu4_gl_live.cpp)
 target_compile_definitions(eu4-live-host PRIVATE EU4_LIVE_TESTING)
+target_compile_options(eu4-live-host PRIVATE -fvisibility=hidden)
+target_link_options(eu4-live-host PRIVATE
+  "-Wl,-unexported_symbol,_eu4_gl_live_present"
+  "-Wl,-unexported_symbol,_eu4_gl_live_resolve")
 
 # Native LLDB observer control: a host whose stub entry is patched by an
 # inserted fixture, exercised by the maintained trace script x86-64 only.

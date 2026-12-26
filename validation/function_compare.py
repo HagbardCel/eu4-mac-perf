@@ -3382,6 +3382,272 @@ LIVE_EFFECTS = {
 }
 
 
+# Rendering-relevant functions whose principal consequential effect is an
+# ordered GPU observation. The anchor identifies the effect occurrence; input
+# correspondence is carried by a canonical semantic prefix or a transfer
+# witness, never by the integrity digest of a backend-specific serialization.
+GPU_EFFECTS = {
+    PRESENT_FUNCTION: {"entry": PRESENT_ENTRY, "kind": "frame",
+                       "effect": "presented-frame-pixels"},
+    RESOLVE_FUNCTION: {"entry": RESOLVE_ENTRY, "kind": "destination",
+                       "effect": "resolve-destination-pixels"},
+}
+
+
+def _gpu_hex(value: object) -> str | None:
+    if isinstance(value, str) and re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}", value):
+        return hex(int(value, 16))
+    if type(value) is int and 0 <= value < 2**64:
+        return hex(value)
+    return None
+
+
+def _gpu_digest(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _gpu_region(value: object) -> bool:
+    return (isinstance(value, list) and len(value) == 4 and
+            all(type(item) is int for item in value) and
+            value[0] <= value[2] and value[1] <= value[3])
+
+
+def _gpu_anchor(anchor: object) -> tuple[dict, str, int] | None:
+    if not isinstance(anchor, dict):
+        return None
+    contract = GPU_EFFECTS.get(anchor.get("entry"))
+    if contract is None:
+        return None
+    caller = _gpu_hex(anchor.get("caller"))
+    occurrence = anchor.get("invocation", anchor.get("occurrence"))
+    if (caller is None or type(occurrence) is not int or
+            not 1 <= occurrence <= 1000000):
+        return None
+    if anchor.get("entry") == RESOLVE_FUNCTION and (
+            anchor.get("resource") != "destination" or anchor.get("phase") != "after"):
+        return None
+    return contract, caller, occurrence
+
+
+def _gpu_resolve_witness_valid(witness: object) -> bool:
+    if not isinstance(witness, dict) or witness.get("format") != "eu4-resolve-witness/v1":
+        return False
+    if witness.get("operation") != "resolve-destination":
+        return False
+    source, destination = witness.get("source"), witness.get("destination")
+    if not isinstance(source, dict) or not isinstance(destination, dict):
+        return False
+    if (not isinstance(source.get("kind"), str) or
+            not isinstance(destination.get("kind"), str) or
+            not isinstance(source.get("width"), int) or source["width"] <= 0 or
+            not isinstance(source.get("height"), int) or source["height"] <= 0 or
+            not isinstance(destination.get("width"), int) or destination["width"] <= 0 or
+            not isinstance(destination.get("height"), int) or destination["height"] <= 0 or
+            not isinstance(source.get("format"), int) or source["format"] <= 0 or
+            not isinstance(destination.get("format"), int) or destination["format"] <= 0 or
+            not isinstance(source.get("samples"), int) or source["samples"] < 0 or
+            not isinstance(destination.get("samples"), int) or destination["samples"] < 0 or
+            type(destination.get("level")) is not int or destination["level"] < 0 or
+            type(destination.get("fully_overwritten")) is not bool):
+        return False
+    if not _gpu_digest(source.get("content_sha256")):
+        return False
+    if (not _gpu_digest(destination.get("previous_sha256")) and
+            destination.get("fully_overwritten") is not True):
+        return False
+    if (not _gpu_region(witness.get("source_region")) or
+            not _gpu_region(witness.get("destination_region")) or
+            type(witness.get("mask")) is not int or type(witness.get("filter")) is not int):
+        return False
+    effect = witness.get("effect")
+    if (not isinstance(effect, dict) or
+            set(effect) != {"caller", "occurrence", "resource", "phase"}):
+        return False
+    if (not isinstance(effect.get("caller"), str) or
+            not re.fullmatch(r"0x[0-9a-f]+", effect["caller"]) or
+            type(effect.get("occurrence")) is not int or effect["occurrence"] <= 0 or
+            effect.get("resource") != "destination" or effect.get("phase") != "after"):
+        return False
+    return True
+
+
+def _gpu_correspondence(expected: dict, observed: dict, contract: dict) -> bool:
+    if contract["kind"] == "frame":
+        left, right = expected.get("prefix_sha256"), observed.get("prefix_sha256")
+        return _gpu_digest(left) and left == right
+    if contract["kind"] == "destination":
+        left, right = expected.get("resolve_witness"), observed.get("resolve_witness")
+        if not (_gpu_resolve_witness_valid(left) and _gpu_resolve_witness_valid(right)):
+            return False
+        def canonical(witness: dict) -> dict:
+            value = json.loads(json.dumps(witness))
+            if value["destination"].get("fully_overwritten") is True:
+                value["destination"]["previous_sha256"] = None
+            return value
+        return canonical(left) == canonical(right)
+    return False
+
+
+def _gpu_evaluation(expected: dict, observed: dict, pixel_exact: bool) -> dict | None:
+    """One authoritative GPU effect evaluation used for review and re-admission."""
+    left = _gpu_anchor(expected.get("anchor"))
+    right = _gpu_anchor(observed.get("anchor"))
+    if left is None and right is None:
+        return None
+    contract = left[0] if left is not None else right[0]
+    findings: list[str] = []
+    correspondence = False
+    if (left is None or right is None or left[0]["entry"] != right[0]["entry"] or
+            left[1] != right[1] or left[2] != right[2] or
+            expected.get("kind") != contract["kind"] or
+            observed.get("kind") != contract["kind"]):
+        disposition = "incomparable"
+        findings.append("the GPU effect is not bound to the same function effect occurrence")
+    elif (expected.get("mode"), observed.get("mode")) not in ALLOWED_PAIRS:
+        disposition = "unsupported"
+        findings.append("the GPU execution configurations are not an admitted comparison pair")
+    elif (not expected.get("executable_sha256") or
+          expected.get("executable_sha256") != observed.get("executable_sha256")):
+        disposition = "unsupported"
+        findings.append("the GPU observations are not of the same game build")
+    else:
+        correspondence = _gpu_correspondence(expected, observed, contract)
+        if not correspondence:
+            disposition = "incomparable"
+            findings.append("the GPU observations do not establish corresponding rendering inputs")
+        elif not pixel_exact:
+            disposition = "divergent"
+            findings.append("the corresponding GPU effect pixels differ")
+        else:
+            disposition = "exact"
+    return {"disposition": disposition, "findings": findings,
+            "effects": [contract["effect"]] if disposition == "exact" else [],
+            "contract": contract, "input_correspondence": (
+                "matched" if correspondence else "unestablished")}
+
+
+def _gpu_observation(frame: dict, path: Path, contract: dict) -> dict:
+    anchor = _gpu_anchor(frame.get("anchor")) or (contract, None, None)
+    invocation = frame.get("function_invocation")
+    if type(invocation) is not int or not 1 <= invocation <= 1000000:
+        invocation = None
+    return {
+        "entry": anchor[0]["entry"], "caller": anchor[1],
+        "effect_occurrence": anchor[2],
+        "invocation": invocation,
+        "invocation_kind": "effect" if invocation is None else "function",
+        "mode": frame.get("mode"),
+        "acquisition": str(Path(path).resolve().parent),
+        "image": str(Path(path).resolve()),
+        "observation_sha256": frame.get("observation_sha256"),
+        "request_sha256": frame.get("request_sha256"),
+        "executable_sha256": frame.get("executable_sha256"),
+        "library_sha256": frame.get("library_sha256"),
+        "prefix_sha256": frame.get("prefix_sha256"),
+        "resolve_witness": frame.get("resolve_witness"),
+        "kind": "gpu", "effect": contract["effect"],
+    }
+
+
+def gpu_effect_record(reference_path: Path | str, actual_path: Path | str,
+                      expected: dict, observed: dict, *, pixel_exact: bool) -> dict | None:
+    """Build one function-effect record from a reviewed live frame pair."""
+    evaluation = _gpu_evaluation(expected, observed, pixel_exact)
+    if evaluation is None:
+        return None
+    contract = evaluation["contract"]
+    identity = {
+        "format": 1, "comparator": "validation/function_compare.py",
+        "comparator_source": artifacts.source(str(REPO_ROOT)),
+        "contract_sha256": sha256_bytes(Path(__file__).read_bytes()),
+        "function": expected.get("anchor", {}).get("entry")
+        if isinstance(expected.get("anchor"), dict) else None,
+        "evidence": "gpu",
+        "reference": _gpu_observation(expected, Path(reference_path), contract),
+        "candidate": _gpu_observation(observed, Path(actual_path), contract),
+    }
+    return {**evaluation, "input_differences": {}, "identity": identity,
+            "evidence": "gpu", "pixel_exact": bool(pixel_exact)}
+
+
+def _gpu_progress_admissible(record: dict, plan: dict) -> bool:
+    from tools import capture
+    from tools.compare import compare_pixels
+
+    if (not record.get("reviewed") or record.get("disposition") != "exact" or
+            record.get("contract") != plan["reviewedContract"] or
+            record.get("revision") != plan["revision"] or
+            record.get("input_differences") or record.get("findings") or
+            record.get("control") or record.get("controls")):
+        return False
+    items = record.get("observations")
+    if not isinstance(items, list) or len(items) != 2 or any(
+            not isinstance(item, dict) or item.get("kind") != "gpu" or
+            item.get("invocation_kind") != "effect" for item in items):
+        return False
+    if tuple(item.get("mode") for item in items) not in ALLOWED_PAIRS:
+        return False
+    if record.get("pair") != "/".join(item["mode"] for item in items):
+        return False
+    admitted = []
+    for item in items:
+        image = item.get("image")
+        if not isinstance(image, str) or not image:
+            return False
+        mode = item["mode"]
+        role = "actual" if mode == "metal-live" else "original" if mode == "gl" else "reference"
+        try:
+            payload, frame = capture.verified_frame(Path(image), role=role)
+        except (capture.CaptureError, EvidenceError, OSError, ValueError, KeyError, TypeError):
+            return False
+        if frame.get("mode") != mode:
+            return False
+        anchor = _gpu_anchor(frame.get("anchor"))
+        if anchor is None:
+            return False
+        contract, caller, occurrence = anchor
+        if frame.get("kind") != contract["kind"]:
+            return False
+        if (item.get("entry") != contract["entry"] or item.get("caller") != caller or
+                item.get("effect_occurrence") != occurrence or
+                item.get("effect") != contract["effect"] or
+                item.get("prefix_sha256") != frame.get("prefix_sha256") or
+                item.get("resolve_witness") != frame.get("resolve_witness")):
+            return False
+        if (frame.get("executable_sha256") != item.get("executable_sha256") or
+                frame.get("observation_sha256") != item.get("observation_sha256") or
+                frame.get("library_sha256") != item.get("library_sha256")):
+            return False
+        if mode != "gl":
+            expected_library = (plan.get("libraries") or {}).get(mode)
+            if (not isinstance(expected_library, str) or
+                    not Path(expected_library).is_file() or
+                    item.get("library_sha256") !=
+                    sha256_bytes(Path(expected_library).read_bytes()) or
+                    not artifacts.build_current(Path(expected_library))):
+                return False
+        admitted.append((payload, frame))
+    first, second = admitted[0][1], admitted[1][1]
+    if (first.get("executable_sha256") != second.get("executable_sha256") or
+            first.get("anchor") != second.get("anchor")):
+        return False
+    try:
+        statistics = compare_pixels(
+            admitted[0][0], admitted[1][0], width=first["width"],
+            height=first["height"], reference_layout=first["layout"],
+            reference_origin=first["origin"], actual_layout=second["layout"],
+            actual_origin=second["origin"])
+    except (ValueError, TypeError, KeyError):
+        return False
+    if first["width"] != second["width"] or first["height"] != second["height"]:
+        return False
+    evaluation = _gpu_evaluation(first, second, statistics["exact"])
+    if evaluation is None or evaluation["disposition"] != "exact":
+        return False
+    return (record.get("effects") == evaluation["effects"] and
+            evaluation["effects"] == [evaluation["contract"]["effect"]])
+
+
 def _binding_inputs(state: dict) -> dict:
     """Read only observed entry fields whose pointer roles can be established."""
     observation, request = state["observation"], state["request"]
@@ -3524,6 +3790,12 @@ def progress_proof(plan: dict) -> list[str]:
     applicable = []
     for record in plan["records"]:
         try:
+            if (isinstance(record.get("observations"), list) and
+                    any(isinstance(item, dict) and item.get("kind") == "gpu"
+                        for item in record["observations"])):
+                if _gpu_progress_admissible(record, plan):
+                    applicable.append(record["id"])
+                continue
             contract = plan["reviewedContract"] if record["reviewed"] else candidate_contract
             if record["contract"] != contract or record["reviewed"] and record["revision"] != plan["revision"]:
                 continue
