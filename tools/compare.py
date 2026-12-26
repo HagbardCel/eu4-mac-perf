@@ -496,7 +496,7 @@ def _reviewed_frames(args) -> dict:
     try:
         from validation.function_compare import gpu_effect_record
         evidence = gpu_effect_record(args.reference, args.actual, expected, observed,
-                                     paired=paired, pixel_exact=bool(result["exact"]))
+                                     pixel_exact=bool(result["exact"]))
     except (ImportError, AttributeError):
         evidence = None
     if evidence is not None:

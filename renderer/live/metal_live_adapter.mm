@@ -1011,11 +1011,18 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_r
         adapter->report.terminal_failure = true;
         return status;
     }
+    bool published_capture = capture;
+    if (published_capture && capture_timed_out(adapter)) {
+        [[NSFileManager defaultManager] removeItemAtPath:
+            [@(adapter->checkpoint_dir) stringByAppendingPathComponent:@(frame.file)]
+            error:NULL];
+        published_capture = false;
+    }
     adapter->report.present_count = ordinal;
     Eu4Operation frame_boundary = {};
     frame_boundary.kind = EU4_OP_FRAME;
     capture_operation(adapter, frame_boundary);
-    if (capture) {
+    if (published_capture) {
         adapter->captured_bytes += bytes;
         adapter->report.frames[adapter->report.frame_count++] = frame;
         if (adapter->journal) {
@@ -1765,7 +1772,12 @@ Eu4Status eu4_live_metal_resolve_texture(
             (void)eu4_metal_encode_readback(adapter->command, source_texture, 0,
                 (uint32_t)source_texture.width, (uint32_t)source_texture.height,
                 &source_before, &source_layout, reason, reason_size);
-        if (destination_texture != nil && destination_texture.sampleCount == 1)
+        // Fully overwritten destinations have no consequential previous
+        // contents, so avoid a second full readback and GPU synchronization.
+        const bool overwritten = destination_texture != nil &&
+            width == destination_texture.width && height == destination_texture.height;
+        if (!overwritten && destination_texture != nil &&
+            destination_texture.sampleCount == 1)
             (void)eu4_metal_encode_readback(adapter->command, destination_texture, 0,
                 (uint32_t)destination_texture.width,
                 (uint32_t)destination_texture.height, &destination_before,
@@ -1822,7 +1834,8 @@ Eu4Status eu4_live_metal_resolve_texture(
     if (destination_before != nil && format != 0)
         destination.destination_before_valid = image_digest(
             destination_before, destination.width, destination.height,
-            destination_layout, false, destination.destination_before_sha256);
+            destination_layout, !target_backed, destination.destination_before_sha256);
+    if (capture_timed_out(adapter)) return EU4_OK;
     status = write_named(adapter->checkpoint_dir, "destination-post.bgra",
                          image.contents, size, reason, reason_size);
     if (status == EU4_OK) {

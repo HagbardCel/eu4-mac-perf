@@ -528,6 +528,7 @@ class CaptureTests(unittest.TestCase):
                 (1, None, (green * 2 + blue * 2) * 2 + blue * 8),
                 (2, None, (green * 2 + yellow * 2) * 2 + yellow * 8),
                 (3, "copy-tex-image", red * 16),
+                (3, "copy-tex-image-alloc", red * 16),
                 (1, "gpu-then-cpu", red * 16)):
             with self.subTest(destination=selector, provenance=provenance):
                 post = self.prepare(transfer=selector)
@@ -541,7 +542,10 @@ class CaptureTests(unittest.TestCase):
                 witness = capture._gl_resolve_witness(report, report["submissions"][0])
                 self.assertIsNotNone(witness)
                 self.assertRegex(witness["source"]["content_sha256"], r"^[0-9a-f]{64}$")
-                self.assertRegex(witness["destination"]["previous_sha256"], r"^[0-9a-f]{64}$")
+                if witness["destination"]["fully_overwritten"]:
+                    self.assertIsNone(witness["destination"]["previous_sha256"], witness)
+                else:
+                    self.assertRegex(witness["destination"]["previous_sha256"], r"^[0-9a-f]{64}$")
                 self.assertEqual(len(witness["source_region"]), 4)
                 self.assertEqual(len(witness["destination_region"]), 4)
                 after = report["submissions"][0]["dst_after"]
@@ -1047,6 +1051,61 @@ class CaptureTests(unittest.TestCase):
 
         refusal(seed_alias, "aliases a control artifact")
 
+    def test_native_producer_semantic_normalization(self):
+        import copy
+        host = support.build("x86_64") / "eu4-live-host"
+        if not host.is_file():
+            self.skipTest("native live host is not built")
+        directory = support.scratch(self, prefix="native-semantic-")
+        completed = subprocess.run(
+            [str(host)], env=dict(os.environ, EU4_TEST_LIVE_WORKLOAD_DIR=str(directory)),
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        document = json.loads((directory / "workload.json").read_text())
+        last = len(document["operations"]) - 1
+        prefix = capture._semantic_prefix_sha256(document, last)
+        self.assertRegex(prefix, r"^[0-9a-f]{64}$")
+
+        programs = {program["id"]: program for program in document["programs"]}
+        self.assertEqual(programs["program-0"]["vertex"]["source"] !=
+                         programs["program-1"]["vertex"]["source"], True)
+        resources = {resource["id"]: resource for resource in document["resources"]}
+        self.assertEqual(resources[programs["program-0"]["vertex"]["source"]]["sha256"],
+                         resources[programs["program-1"]["vertex"]["source"]]["sha256"])
+        variants = copy.deepcopy(document)
+        for operation in variants["operations"]:
+            if operation.get("kind") == "draw" and operation["program"] == "program-1":
+                operation["program"] = "program-0"
+        self.assertEqual(capture._semantic_prefix_sha256(variants, last), prefix)
+
+        clear_blend = copy.deepcopy(document)
+        for operation in clear_blend["operations"]:
+            if operation["kind"] == "clear":
+                operation["state"]["blend"].update(
+                    enabled=True, src_rgb=999, dst_rgb=888)
+                break
+        self.assertEqual(capture._semantic_prefix_sha256(clear_blend, last), prefix)
+        clear_color = copy.deepcopy(document)
+        for operation in clear_color["operations"]:
+            if operation["kind"] == "clear":
+                operation["color"][0] = 0.5
+                break
+        self.assertNotEqual(capture._semantic_prefix_sha256(clear_color, last), prefix)
+
+        inactive_blend = copy.deepcopy(document)
+        active_blend = copy.deepcopy(document)
+        for operation in inactive_blend["operations"]:
+            if operation["kind"] == "draw" and not operation["state"]["blend"]["enabled"]:
+                operation["state"]["blend"]["src_rgb"] = 777
+                break
+        for operation in active_blend["operations"]:
+            if operation["kind"] == "draw":
+                operation["state"]["blend"].update(
+                    enabled=True, src_rgb=777, src_alpha=777)
+                break
+        self.assertEqual(capture._semantic_prefix_sha256(inactive_blend, last), prefix)
+        self.assertNotEqual(capture._semantic_prefix_sha256(active_blend, last), prefix)
+
     def test_gpu_prefix_witness_normalizes_backend_serialization(self):
         import copy
         from tools.workload_view import view
@@ -1550,131 +1609,152 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertIn("trusted GL host", " ".join(all_problems(result)))
         self.assertFalse(missing.exists())
 
-    def test_actual_native_frame_evidence_reaches_gpu_progress_proof(self):
+    def test_native_o_g_m_progression_acceptance(self):
+        from tools.compare import compare_pixels
         from validation import function_compare as fc
-        from tools.evidence import sha256_bytes
+
+        host_binary = support.build("x86_64") / "eu4-live-host"
+        capture_library = support.capture_library(self, "x86_64")
+        if not host_binary.is_file() or not capture_library.is_file():
+            self.skipTest("native x86_64 live host is not built")
         fixture = self.fixture(gl_live=True)
-        native_binary = support.direct(self, "x86_64")
-        capture_library = support.capture_library(self)
-        shutil.copyfile(native_binary, fixture.exe)
-        fixture.exe.chmod(0o755)
-        fixture.observer.write_bytes(capture_library.read_bytes())
-        if shutil.which("clang++") is None:
-            self.skipTest("clang++ is unavailable")
-        source = fixture.scratch / "present.mm"
-        source.write_text(
-            '#import <AppKit/AppKit.h>\n'
+        native_exe = fixture.scratch / "native-eu4-live-host"
+        shutil.copyfile(host_binary, native_exe)
+        native_exe.chmod(0o755)
+        fixture.exe = native_exe
+        shutil.copyfile(capture_library, fixture.observer)
+        candidate_source = fixture.scratch / "native_candidate.mm"
+        candidate_source.write_text(
+            '#import <AppKit/AppKit.h>\n#import <OpenGL/gl.h>\n'
             'extern "C" __attribute__((visibility("default")))\n'
             'char eu4_gl_live_installed[8192] = "present 015ea6cb _GfxPresent\\n";\n'
             'extern "C" __attribute__((visibility("default")))\n'
-            'void eu4_gl_live_present(NSOpenGLContext *context) { [context flushBuffer]; }\n')
-        subprocess.run(["clang++", "-x", "objective-c++", "-std=c++17", "-dynamiclib",
-                        "-arch", "x86_64", "-framework", "AppKit",
-                        str(source), "-o", str(fixture.candidate)], check=True)
+            'void eu4_gl_live_present(NSOpenGLContext *context) { [context flushBuffer]; }\n'
+            'extern "C" __attribute__((visibility("default")))\n'
+            'int eu4_gl_live_resolve(void) { glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 2, 2); return 0; }\n')
+        built = subprocess.run(
+            ["clang++", "-x", "objective-c++", "-std=c++17", "-dynamiclib",
+             "-arch", "x86_64", "-framework", "AppKit", "-framework", "OpenGL",
+             str(candidate_source), "-o", str(fixture.candidate)],
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(built.returncode, 0, built.stderr)
         for key, pair in fixture.operator["files"].items():
-            fixture.operator["files"][key] = [pair[0], sha256_file(Path(pair[0]))]
-        target_document = json.loads(fixture.target.read_text())
-        target_document["sha256"] = sha256_file(fixture.exe)
-        fixture.target.write_text(json.dumps(target_document))
+            path = fixture.exe if key == "exe" else Path(pair[0])
+            fixture.operator["files"][key] = [str(path), sha256_file(path)]
+        target = json.loads(fixture.target.read_text())
+        target["path"] = str(fixture.exe)
+        target["sha256"] = sha256_file(fixture.exe)
+        fixture.target.write_text(json.dumps(target))
+        fixture.operator["candidate"] = {
+            **fixture.operator["candidateGl"], "path": str(fixture.candidate)}
 
-        def run(launch, raw, *, executable, library, candidate=None, **_kwargs):
+        probe = subprocess.run(
+            [str(fixture.exe)], capture_output=True, text=True, timeout=60,
+            env=dict(os.environ, EU4_TEST_GL_FIXTURE="resolve-probe"))
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        resolve_caller = int(probe.stdout.strip(), 0)
+
+        def run_gl(launch, raw, *, executable, library, candidate=None, **_kwargs):
             raw = Path(raw)
             effective = json.loads((raw / "request.json").read_text())
-            inserted = [str(effective.get("observer", effective["library"])["path"])]
-            if effective.get("mode") == "gl-live":
-                inserted.append(str(effective["library"]["path"]))
+            gl_live = effective.get("mode") == "gl-live"
+            if gl_live:
+                observer_path = effective["observer"]["path"]
+                candidate_path = effective["library"]["path"]
             else:
-                inserted.append(str(fixture.candidate))
-            completed = subprocess.run(
-                [str(executable), "--capture", "--engine-present-plain",
-                 "--input", str(FIXTURE), "--out", str(raw / "render")],
-                env=dict(os.environ,
-                         EU4_GL_CAPTURE_REQUEST=str(raw / "request.json"),
-                         DYLD_INSERT_LIBRARIES=":".join(inserted)),
-                capture_output=True, text=True, timeout=60)
+                observer_path = effective["library"]["path"]
+                candidate_path = str(fixture.candidate)
+            fixture_mode = ("resolve" if "function" in effective.get("selection", {})
+                            else "present")
+            env = dict(os.environ,
+                       EU4_GL_CAPTURE_REQUEST=str((raw / "request.json").resolve()),
+                       EU4_TEST_GL_FIXTURE=fixture_mode,
+                       DYLD_INSERT_LIBRARIES=":".join([observer_path, candidate_path]))
+            completed = subprocess.run([str(executable)], env=env, capture_output=True,
+                                       text=True, timeout=60)
             self.assertEqual(completed.returncode, 0, completed.stderr)
             observation = json.loads((raw / "observation.json").read_text())
             pid = observation["pid"]
+            loaded = [observer_path] + ([candidate_path] if gl_live else [])
             receipt = acquisition_receipt(
-                effective, launch["display"],
-                request_sha256=sha256_file(raw / "request.json"), pid=pid,
-                observation_sha256=sha256_file(raw / "observation.json"),
-                loaded_paths=inserted)
+                effective, launch["display"], request_sha256=sha256_file(raw / "request.json"),
+                pid=pid, observation_sha256=sha256_file(raw / "observation.json"),
+                loaded_paths=loaded)
             receipt["window_probes"][0].update(pid=pid, game_window={"window_id": 90})
             (raw / "launch-receipt.json").write_text(json.dumps(receipt))
             return receipt
 
-        selection = {"present_indices": [1, 2], "intent": "workload"}
-        with self.patched(fixture, runner=run):
-            original = capture._acquire_direct(fixture.operator, "gl", selection=selection)
-            self.assertTrue(original["ok"], original)
-            generated = capture._acquire_direct(
-                fixture.operator, "gl-live", site="present", selection=selection)
-            self.assertTrue(generated["ok"], generated)
-        original_dir = Path(original["acquisition"])
-        generated_dir = Path(generated["acquisition"])
-        original_frame = original_dir / "frame-0-pre.bgra"
-        generated_frame = generated_dir / "frame-0-pre.bgra"
-
-        metal_library = fixture.candidate.with_name("libeu4-metal-live.dylib")
-        metal_library.write_bytes(b"metal-candidate")
-        fixture.operator["candidate"] = {
-            **fixture.operator["candidateGl"], "path": str(metal_library)}
+        selection_present = {"present_indices": [1, 2], "intent": "workload"}
+        selection_resolve = {"function": "_GfxResolve", "caller_rva": resolve_caller,
+                             "occurrence": 1, "resource": "destination", "phase": "after"}
+        with self.patched(fixture, runner=run_gl):
+            original_present = capture._acquire_direct(
+                fixture.operator, "gl", selection=selection_present)
+            generated_present = capture._acquire_direct(
+                fixture.operator, "gl-live", site="present", selection=selection_present)
+            original_resolve = capture._acquire_direct(
+                fixture.operator, "gl", selection=selection_resolve)
+            generated_resolve = capture._acquire_direct(
+                fixture.operator, "gl-live", site="present", selection=selection_resolve)
+        for result in (original_present, generated_present,
+                       original_resolve, generated_resolve):
+            self.assertTrue(result["ok"], result)
 
         original_observation = json.loads(
-            (original_dir / "observation.json").read_text())
-        caller_rva = next(event["engine_caller_rva"]
-                          for event in original_observation["submissions"]
-                          if "image" in event)
+            (Path(original_present["acquisition"]) / "observation.json").read_text())
+        presentation_caller = next(
+            int(event["engine_caller_rva"], 16)
+            for event in original_observation["submissions"] if "image" in event)
 
-        def run_metal(prepared, launch_request, raw, **_kwargs):
+        def run_metal(effective, launch, raw, **_kwargs):
             raw = Path(raw)
-            effective = prepared
-            for name in ("workload.json", "observations.json"):
-                shutil.copyfile(original_dir / name, raw / name)
-            shutil.copytree(original_dir / "blobs", raw / "blobs")
-            workload_document = json.loads((raw / "workload.json").read_text())
-            def rename(value):
-                if isinstance(value, dict):
-                    return {key: rename(item) for key, item in value.items()}
-                if isinstance(value, list):
-                    return [rename(item) for item in value]
-                return ("metal-target-0" if value == "target-0" else value)
-            workload_document = rename(workload_document)
-            (raw / "workload.json").write_text(json.dumps(workload_document))
-            document = json.loads((raw / "observations.json").read_text())
-            document["input_sha256"] = sha256_file(raw / "workload.json")
-            frames = []
-            for ordinal, record in zip((1, 2), document["observations"]):
-                source_name = record["file"]
-                target_name = ("checkpoint-present.bgra" if ordinal == 1
-                               else f"frame-{ordinal}-present.bgra")
-                shutil.copyfile(original_dir / source_name, raw / target_name)
-                record.update(file=target_name, origin="top_left")
-                payload = (raw / target_name).read_bytes()
-                frames.append(dict(index=ordinal, file=target_name,
-                                   width=record["width"], height=record["height"],
-                                   layout="BGRA8", origin="top_left",
-                                   caller_rva=caller_rva,
-                                   sha256=sha256_bytes(payload)))
-            (raw / "observations.json").write_text(json.dumps(document))
+            env = dict(os.environ, DYLD_INSERT_LIBRARIES=effective["library"]["path"])
+            selection = effective.get("selection", {})
+            if "function" in selection:
+                env.update(EU4_TEST_SIMPLE_RESOLVE_DIR=str(raw),
+                           EU4_TEST_SIMPLE_RESOLVE_CALLER=hex(int(selection["caller_rva"])),
+                           EU4_TEST_SIMPLE_RESOLVE_OCCURRENCE=str(selection["occurrence"]))
+            else:
+                env.update(EU4_TEST_SIMPLE_PRESENTATION_DIR=str(raw),
+                           EU4_TEST_SIMPLE_FRAME_CALLER=hex(presentation_caller))
+            completed = subprocess.run([str(fixture.exe)], env=env, capture_output=True,
+                                       text=True, timeout=60)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
             report_path = raw / "milestone-report.json"
-            config = original_process._metal_live_config(report_path, effective)
             config_path = raw / "metal-live-config.json"
+            config = original_process._metal_live_config(report_path, effective)
             config_path.write_text(json.dumps(config))
-            workload_operations = len(json.loads((raw / "workload.json").read_text())["operations"])
-            report = support.clean_metal_report(
-                status="initialized", boundary=None, boundary_kind=None,
-                boundary_disposition=None, boundary_rva=None,
-                request_sha256=sha256_file(config_path),
-                executable_sha256=config["executable_sha256"],
-                library_sha256=config["library_sha256"], present_count=2,
-                presented_frames=frames,
-                workload_operations=workload_operations,
-                workload_sha256=sha256_file(raw / "workload.json"))
+            if "function" in selection:
+                destination = json.loads((raw / "native-destination.json").read_text())
+                (raw / "native-destination.json").unlink()
+                report = support.clean_metal_report(
+                    status="initialized", boundary=None, boundary_kind=None,
+                    boundary_disposition=None, boundary_rva=None,
+                    request_sha256=sha256_file(config_path),
+                    executable_sha256=config["executable_sha256"],
+                    library_sha256=config["library_sha256"])
+                report["destination"] = destination
+            else:
+                manifest = json.loads((raw / "observations.json").read_text())
+                frames = [dict(index=index, file=record["file"],
+                               width=record["width"], height=record["height"],
+                               layout="BGRA8", origin="top_left",
+                               caller_rva=hex(presentation_caller),
+                               sha256=record["sha256"])
+                          for index, record in enumerate(manifest["observations"], 1)]
+                report = support.clean_metal_report(
+                    status="initialized", boundary=None, boundary_kind=None,
+                    boundary_disposition=None, boundary_rva=None,
+                    request_sha256=sha256_file(config_path),
+                    executable_sha256=config["executable_sha256"],
+                    library_sha256=config["library_sha256"],
+                    present_count=len(frames), presented_frames=frames,
+                    workload_operations=len(json.loads(
+                        (raw / "workload.json").read_text())["operations"]),
+                    workload_sha256=sha256_file(raw / "workload.json"))
             report_path.write_text(json.dumps(report))
             receipt = acquisition_receipt(
-                effective, launch_request["display"],
+                effective, launch["display"],
                 request_sha256=sha256_file(raw / "request.json"),
                 config_sha256=sha256_file(config_path),
                 metal_report_sha256=sha256_file(report_path),
@@ -1682,58 +1762,204 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             (raw / "launch-receipt.json").write_text(json.dumps(receipt))
             return receipt
 
-        with self.patched(fixture), \
-                mock.patch.object(original_process, "run_metal_live",
-                                  side_effect=run_metal):
-            metal = capture._acquire_direct(
-                fixture.operator, "metal-live", selection=selection)
-        self.assertTrue(metal["ok"], metal)
-        metal_dir = Path(metal["acquisition"])
+        with self.patched(fixture), mock.patch.object(
+                original_process, "run_metal_live", side_effect=run_metal):
+            metal_present = capture._acquire_direct(
+                fixture.operator, "metal-live",
+                selection={**selection_present, "max_operations": 16})
+            metal_resolve = capture._acquire_direct(
+                fixture.operator, "metal-live", selection=selection_resolve)
+        self.assertTrue(metal_present["ok"], metal_present)
+        self.assertTrue(metal_resolve["ok"], metal_resolve)
+
+        for result in (original_present, metal_present):
+            document = json.loads(
+                (Path(result["acquisition"]) / "workload.json").read_text())
+            last = len(document["operations"]) - 1
+            prefix = capture._semantic_prefix_sha256(document, last)
+            inactive = json.loads(json.dumps(document))
+            for operation in inactive["operations"]:
+                if operation["kind"] == "clear":
+                    operation["state"]["blend"].update(
+                        enabled=True, src_rgb=999, dst_rgb=888)
+                    break
+            self.assertEqual(capture._semantic_prefix_sha256(inactive, last), prefix)
+            recolored = json.loads(json.dumps(document))
+            for operation in recolored["operations"]:
+                if operation["kind"] == "clear":
+                    operation["color"][0] = 0.0
+                    break
+            self.assertNotEqual(capture._semantic_prefix_sha256(recolored, last), prefix)
+
+        original_dir = Path(original_present["acquisition"])
+        generated_dir = Path(generated_present["acquisition"])
+        metal_dir = Path(metal_present["acquisition"])
+        frames = [
+            ("gl", original_dir / "frame-0-pre.bgra", "original"),
+            ("gl-live", generated_dir / "frame-0-pre.bgra", "reference"),
+            ("metal-live", metal_dir / "checkpoint-present.bgra", "actual"),
+        ]
+        destinations = [
+            ("gl", Path(original_resolve["acquisition"]) / "destination-post.bgra", "original"),
+            ("gl-live", Path(generated_resolve["acquisition"]) / "destination-post.bgra", "reference"),
+            ("metal-live", Path(metal_resolve["acquisition"]) / "destination-post.bgra", "actual"),
+        ]
         with acquisition_patches(fixture.target, fixture.evidence, fixture.primary,
                                  fixture.mocks):
-            original_bytes, original_record = capture.verified_frame(
-                original_frame, role="original")
-            generated_bytes, generated_record = capture.verified_frame(
-                generated_frame, role="reference")
-            metal_bytes, metal_record = capture.verified_frame(
-                metal_dir / "checkpoint-present.bgra", role="actual")
-            self.assertEqual(original_bytes, generated_bytes)
-            self.assertEqual(original_bytes, metal_bytes)
-            self.assertRegex(original_record["prefix_sha256"], r"^[0-9a-f]{64}$")
-            self.assertEqual(original_record["prefix_sha256"],
-                             generated_record["prefix_sha256"])
-            self.assertEqual(original_record["prefix_sha256"],
-                             metal_record["prefix_sha256"])
-            self.assertNotEqual(sha256_file(original_dir / "workload.json"),
-                                sha256_file(metal_dir / "workload.json"))
-            records = []
-            for left_path, right_path, left, right, pair in (
-                    (original_frame, generated_frame, original_record, generated_record,
-                     "gl/gl-live"),
-                    (original_frame, metal_dir / "checkpoint-present.bgra",
-                     original_record, metal_record, "gl/metal-live"),
-                    (generated_frame, metal_dir / "checkpoint-present.bgra",
-                     generated_record, metal_record, "gl-live/metal-live")):
-                effect = fc.gpu_effect_record(
-                    left_path, right_path, left, right, paired=True, pixel_exact=True)
-                self.assertEqual(effect["disposition"], "exact", effect)
-                records.append((pair, effect))
-            for index, (pair, effect) in enumerate(records):
-                record = {
-                    "id": f"gpu-native-{index}", "pair": pair, "reviewed": True,
-                    "revision": effect["identity"]["comparator_source"]["head"],
-                    "contract": sha256_bytes(Path(fc.__file__).read_bytes()),
-                    "input_differences": {}, "disposition": "exact",
-                    "effects": ["presented-frame-pixels"], "findings": [],
-                    "observations": [effect["identity"]["reference"],
-                                     effect["identity"]["candidate"]],
-                }
-                plan = {"revision": record["revision"],
-                        "reviewedContract": record["contract"],
-                        "libraries": {"gl-live": str(fixture.candidate),
-                                      "metal-live": str(metal_library)}}
-                with mock.patch.object(fc.artifacts, "build_current", return_value=True):
-                    self.assertTrue(fc._gpu_progress_admissible(record, plan))
+            admitted_frames = {
+                mode: (path, ) + capture.verified_frame(path, role=role)
+                for mode, path, role in frames}
+            admitted_destinations = {
+                mode: (path, ) + capture.verified_frame(path, role=role)
+                for mode, path, role in destinations}
+            self.assertEqual(
+                admitted_frames["gl"][2]["prefix_sha256"],
+                admitted_frames["gl-live"][2]["prefix_sha256"])
+            self.assertEqual(
+                admitted_frames["gl"][2]["prefix_sha256"],
+                admitted_frames["metal-live"][2]["prefix_sha256"])
+            self.assertEqual(
+                admitted_destinations["gl"][2]["resolve_witness"],
+                admitted_destinations["gl-live"][2]["resolve_witness"])
+            self.assertEqual(
+                admitted_destinations["gl"][2]["resolve_witness"],
+                admitted_destinations["metal-live"][2]["resolve_witness"],
+                json.dumps({"gl": admitted_destinations["gl"][2]["resolve_witness"],
+                            "metal": admitted_destinations["metal-live"][2]["resolve_witness"]},
+                           indent=1))
+            witness = admitted_destinations["gl"][2]["resolve_witness"]
+            self.assertFalse(witness["destination"]["fully_overwritten"])
+            self.assertRegex(witness["destination"]["previous_sha256"], r"^[0-9a-f]{64}$")
+            self.assertEqual(witness["source_region"], [0, 0, 2, 2])
+            self.assertEqual(witness["destination_region"], [0, 0, 2, 2])
+            for mode in ("gl", "metal-live"):
+                post = admitted_destinations[mode][1]
+                self.assertEqual(len(post), 4 * 2 * 4)
+                for y in range(2):
+                    for x in range(4):
+                        expected = (bytes((0, 0, 255, 255)) if x < 2 else bytes((
+                            200 - x * 30, 220 if y else 30, 20 + x * 60, 255)))
+                        offset = (y * 4 + x) * 4
+                        self.assertEqual(post[offset:offset + 4], expected, (mode, x, y))
+
+            def effect(pair, admitted, effect_name):
+                left_path, left_bytes, left = admitted[pair[0]]
+                right_path, right_bytes, right = admitted[pair[1]]
+                pixels = compare_pixels(
+                    left_bytes, right_bytes, width=left["width"], height=left["height"],
+                    reference_layout=left["layout"], reference_origin=left["origin"],
+                    actual_layout=right["layout"], actual_origin=right["origin"])
+                result = fc.gpu_effect_record(
+                    left_path, right_path, left, right, pixel_exact=pixels["exact"])
+                self.assertIsNotNone(result)
+                self.assertEqual(result["disposition"], "exact", result)
+                self.assertEqual(result["effects"], [effect_name])
+                return {"pair": "/".join(pair), "reference": str(left_path),
+                        "candidate": str(right_path), "result": result}
+
+            plan = {
+                "revision": fc.artifacts.source(str(support.REPO_ROOT))["head"],
+                "reviewedContract": sha256_bytes(Path(fc.__file__).read_bytes()),
+                "libraries": {"gl-live": str(fixture.candidate),
+                              "metal-live": str(fixture.candidate)},
+            }
+            questions = []
+            for label, effect_name, admitted in (
+                    ("presentation", "presented-frame-pixels", admitted_frames),
+                    ("resolve", "resolve-destination-pixels", admitted_destinations)):
+                items = [
+                    effect(("gl", "gl-live"), admitted, effect_name),
+                    effect(("gl", "metal-live"), admitted, effect_name),
+                    effect(("gl-live", "metal-live"), admitted, effect_name),
+                ]
+                identity = items[0]["result"]["identity"]
+                reference = identity["reference"]
+                occurrence = reference["effect_occurrence"]
+                questions.append({
+                    "question": f"Does the {label} correspond across O, G and M?",
+                    "dossier": f"{label}-acceptance",
+                    "effect": effect_name,
+                    "scope": {
+                        "entry": reference["entry"], "caller": reference["caller"],
+                        "effect_occurrences": {"gl": occurrence, "gl-live": occurrence,
+                                               "metal-live": occurrence},
+                    },
+                    "items": items,
+                })
+                for item in items:
+                    record = {
+                        "id": item["pair"], "pair": item["pair"], "reviewed": True,
+                        "revision": plan["revision"],
+                        "contract": plan["reviewedContract"],
+                        "input_differences": {}, "disposition": "exact",
+                        "effects": [effect_name], "findings": [],
+                        "observations": [item["result"]["identity"]["reference"],
+                                         item["result"]["identity"]["candidate"]],
+                    }
+                    with mock.patch.object(fc.artifacts, "build_current",
+                                           return_value=True):
+                        self.assertTrue(fc._gpu_progress_admissible(record, plan),
+                                        (label, item["pair"]))
+
+            proof_code = (
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "from unittest import mock\n"
+                "from tools import capture, original_process\n"
+                "from validation import function_compare as fc\n"
+                "data = json.load(sys.stdin)\n"
+                "with mock.patch.object(capture, 'TARGET_PATH', Path(data['target'])), "
+                "mock.patch.object(original_process, 'TARGET', Path(data['target'])), "
+                "mock.patch.object(fc.artifacts, 'build_current', return_value=True):\n"
+                "    print('1' if fc._gpu_progress_admissible(data['record'], data['plan']) else '0')\n")
+            node_source = fixture.scratch / "progression.mjs"
+            node_source.write_text(
+                "import { readFileSync } from 'node:fs'\n"
+                "import { execFileSync } from 'node:child_process'\n"
+                "import { pathToFileURL } from 'node:url'\n"
+                "const payload = JSON.parse(readFileSync(process.argv[2], 'utf8'))\n"
+                "const { scientificProgress } = await import(pathToFileURL(payload.progress).href)\n"
+                "for (const q of payload.questions) {\n"
+                "  const progress = scientificProgress(null, () => {})\n"
+                "  const proof = record => {\n"
+                "    const out = execFileSync('python3.14', ['-c', payload.proof_code], {\n"
+                "      cwd: payload.repo, encoding: 'utf8',\n"
+                "      env: { ...process.env, EU4_EVIDENCE_ROOT: payload.evidence },\n"
+                "      input: JSON.stringify({ record, plan: payload.plan, target: payload.target }) })\n"
+                "    return out.trim() === '1'\n"
+                "  }\n"
+                "  const opened = progress.progress({ action: 'open', question: q.question,\n"
+                "    scope: q.scope, effects: [q.effect] })\n"
+                "  if (!opened.ok) throw new Error('open ' + JSON.stringify(opened))\n"
+                "  const id = opened.active.id\n"
+                "  const og = q.items.find(item => item.pair === 'gl/gl-live')\n"
+                "  progress.observe(id, { reference: og.reference, candidate: og.candidate },\n"
+                "    og.result, true)\n"
+                "  const advanced = progress.progress({ action: 'advance', id }, proof)\n"
+                "  if (!advanced.ok || advanced.active.stage !== 'metal')\n"
+                "    throw new Error('advance ' + JSON.stringify(advanced))\n"
+                "  for (const item of q.items.filter(item => item.pair !== 'gl/gl-live'))\n"
+                "    progress.observe(id, { reference: item.reference, candidate: item.candidate },\n"
+                "      item.result, true)\n"
+                "  const settled = progress.progress({ action: 'settle', id,\n"
+                "    dossier: q.dossier }, proof)\n"
+                "  if (!settled.ok || settled.settlement?.provenance !== 'reviewed')\n"
+                "    throw new Error('settle ' + JSON.stringify(settled))\n"
+                "}\n"
+                "process.stdout.write('OK')\n")
+            payload = {
+                "progress": str((support.REPO_ROOT / "dsh/plugin/progress.js").resolve()),
+                "repo": str(support.REPO_ROOT), "proof_code": proof_code,
+                "target": str(fixture.target), "evidence": str(fixture.evidence),
+                "plan": plan, "questions": questions,
+            }
+            payload_path = fixture.scratch / "progression.json"
+            payload_path.write_text(json.dumps(payload))
+            completed = subprocess.run(
+                ["node", str(node_source), str(payload_path)],
+                capture_output=True, text=True, timeout=120)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(completed.stdout.strip(), "OK")
 
     def test_selected_metal_image_is_receipt_bound(self):
         fixture = self.fixture(gl_live=True)

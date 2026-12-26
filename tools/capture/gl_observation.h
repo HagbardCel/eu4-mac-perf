@@ -213,6 +213,7 @@ typedef struct {
 Eu4Status eu4_gl_observe_transfer_witness(Eu4GlObservation *observation,
                                           uint32_t destination_target,
                                           int destination_level,
+                                          bool destination_overwritten,
                                           Eu4GlTransferWitness *witness,
                                           char *reason, size_t reason_size);
 

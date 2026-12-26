@@ -826,11 +826,14 @@ static int run_provenance_control(NSString *mode) {
     } else {
         const bool is_gpu = [mode hasPrefix:@"gpu-"] || [mode hasPrefix:@"copy-"];
         const bool is_mip = [mode hasPrefix:@"mip-"];
-        GLuint tex = make_tex(is_gpu ? (const void *)blue : (const void *)red, is_mip ? 3 : 1);
+        const bool allocate_only = [mode isEqualToString:@"copy-tex-image-alloc"];
+        GLuint tex = allocate_only ? 0 : make_tex(is_gpu ? (const void *)blue : (const void *)red, is_mip ? 3 : 1);
         glClearColor(is_gpu ? 1 : 0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
-        glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, tex);
+        glActiveTexture(GL_TEXTURE0);
+        if (allocate_only) glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
         glUniform1i(glGetUniformLocation(prog, "Input"), 0);
-        if ([mode isEqualToString:@"copy-tex-image"]) {
+        if ([mode isEqualToString:@"copy-tex-image"] || allocate_only) {
             glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, 4, 4, 0);
         } else if (is_gpu) {
             if ([mode isEqualToString:@"copy-gen-mipmap"])

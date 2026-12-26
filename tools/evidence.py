@@ -224,7 +224,9 @@ def inspect_trace(directory: Path | str, *, limit: int = DISCOVERY_LIMIT, offset
             **{k: rep[k] for k in ("status", "boundary_kind", "boundary_disposition",
                                    "boundary", "boundary_rva", "caller_rva",
                                    "checkpoint_reached", "checkpoint_image_sha256",
-                                   "present_count", "ops_executed") if k in rep},
+                                   "present_count", "presented_frames", "destination",
+                                   "workload_sha256", "workload_operations",
+                                   "deadline_exceeded", "ops_executed") if k in rep},
             "events_count": len(metal_events),
             "tail_events": metal_events[-10:],
         }
@@ -253,7 +255,8 @@ def inspect_trace(directory: Path | str, *, limit: int = DISCOVERY_LIMIT, offset
 METAL_REPORT_FIELDS = (
     "status", "phase", "boundary", "boundary_kind", "boundary_disposition",
     "boundary_rva", "caller_rva", "ops_executed", "checkpoint_reached",
-    "checkpoint_image_sha256", "present_count",
+    "checkpoint_image_sha256", "present_count", "presented_frames", "destination",
+    "workload_sha256", "workload_operations", "deadline_exceeded",
     "gl_trap_count", "prohibited_gl_count",
     "invariant_failure_count", "premature_stop_count", "init_attempted",
     "init_succeeded", "handoff_verified", "context_active", "shutdown_entered",
@@ -340,7 +343,8 @@ def inspect_metal_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT
     return {
         "input": str(directory), "sha256": sha256_bytes(rep_raw if rep_raw is not None else req_raw),
         "kind": "metal-capture", "mode": "metal-live", "evidence_tier": "authentic-candidate",
-        "request": {k: req[k] for k in ("mode", "executable", "library", "prepared_programs") if k in req},
+        "request": {k: req[k] for k in ("mode", "executable", "library", "selection",
+                                         "prepared_programs") if k in req},
         "admission": admission, "receipt": receipt, "report": report_summary,
         "events": page(raw_events, limit, ev_offset),
         "limits": {"listing_limit": limit, "offset": ev_offset, "observation_max_bytes": TRACE_OBSERVATION_BYTES},

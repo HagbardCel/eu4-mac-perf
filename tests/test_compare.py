@@ -421,7 +421,7 @@ class ObservationComparisonTests(unittest.TestCase):
         actual = frame("gl-live", input_sha="different" * 7)
         exact = fc.gpu_effect_record(
             "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
-            reference, actual, paired=True, pixel_exact=True)
+            reference, actual, pixel_exact=True)
         self.assertEqual(exact["disposition"], "exact", exact)
         self.assertEqual(exact["effects"], ["presented-frame-pixels"])
         self.assertEqual(exact["input_correspondence"], "matched")
@@ -434,19 +434,19 @@ class ObservationComparisonTests(unittest.TestCase):
         mismatched = fc.gpu_effect_record(
             "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
             reference, frame("gl-live", prefix_sha="2" * 64),
-            paired=True, pixel_exact=True)
+            pixel_exact=True)
         self.assertEqual(mismatched["disposition"], "incomparable")
         self.assertEqual(mismatched["effects"], [])
         self.assertIn("rendering inputs", " ".join(mismatched["findings"]))
         different_pixel = fc.gpu_effect_record(
             "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
-            reference, actual, paired=True, pixel_exact=False)
+            reference, actual, pixel_exact=False)
         self.assertEqual(different_pixel["disposition"], "divergent")
         self.assertEqual(different_pixel["effects"], [])
         wrong_anchor = fc.gpu_effect_record(
             "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
             reference, frame("gl-live", occurrence=2),
-            paired=True, pixel_exact=True)
+            pixel_exact=True)
         self.assertEqual(wrong_anchor["disposition"], "incomparable")
 
         witness = {
@@ -461,6 +461,8 @@ class ObservationComparisonTests(unittest.TestCase):
             "source_region": [0, 0, 4, 2],
             "destination_region": [0, 0, 4, 2],
             "mask": 0x4000, "filter": 0x2600,
+            "effect": {"caller": "0x1234", "occurrence": 1,
+                       "resource": "destination", "phase": "after"},
         }
         def resolve(mode, data, *, input_sha="x" * 64):
             return {
@@ -479,7 +481,7 @@ class ObservationComparisonTests(unittest.TestCase):
             "/tmp/destination-post.bgra", "/tmp/destination-post-2.bgra",
             resolve("gl", witness, input_sha="a" * 64),
             resolve("gl-live", witness, input_sha="b" * 64),
-            paired=True, pixel_exact=True)
+            pixel_exact=True)
         self.assertEqual(resolved["disposition"], "exact", resolved)
         self.assertEqual(resolved["effects"], ["resolve-destination-pixels"])
         changed = json.loads(json.dumps(witness))
@@ -487,14 +489,14 @@ class ObservationComparisonTests(unittest.TestCase):
         mismatch = fc.gpu_effect_record(
             "/tmp/destination-post.bgra", "/tmp/destination-post-2.bgra",
             resolve("gl", witness), resolve("gl-live", changed),
-            paired=True, pixel_exact=True)
+            pixel_exact=True)
         self.assertEqual(mismatch["disposition"], "incomparable")
         incomplete = json.loads(json.dumps(witness))
         incomplete["source"]["content_sha256"] = None
         incomplete_result = fc.gpu_effect_record(
             "/tmp/destination-post.bgra", "/tmp/destination-post-2.bgra",
             resolve("gl", incomplete), resolve("gl-live", incomplete),
-            paired=True, pixel_exact=True)
+            pixel_exact=True)
         self.assertEqual(incomplete_result["disposition"], "incomparable")
 
         # Re-admission recomputes every identity and the exact pixel bytes.
@@ -503,7 +505,7 @@ class ObservationComparisonTests(unittest.TestCase):
         actual["library_sha256"] = sha256_bytes(lib.read_bytes())
         exact = fc.gpu_effect_record(
             "/tmp/frame-0-pre.bgra", "/tmp/frame-3-present.bgra",
-            reference, actual, paired=True, pixel_exact=True)
+            reference, actual, pixel_exact=True)
         record = {
             "id": "gpu-1", "pair": "gl/gl-live", "reviewed": True,
             "revision": "a" * 40,

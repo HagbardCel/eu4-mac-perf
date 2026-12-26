@@ -290,12 +290,27 @@ static const void *engine_present_caller() {
 }
 
 static bool resolve_copy_boundary(const void *caller) {
+    constexpr uint64_t kPinnedResolveReturn = 0x15ece4c;
     uint64_t rva;
     if (eu4_caller_identity(caller, g_config.caller_base, &rva))
-        return rva == 0x15ece4c; // Return from the pinned _GfxResolve copy.
-    Dl_info info;
+        return rva == kPinnedResolveReturn;
     const void *replacement = dlsym(RTLD_DEFAULT, "eu4_gl_live_resolve");
-    return g_config.gl_live && replacement && dladdr(caller, &info) && info.dli_saddr == replacement;
+    // A stack frame in the admitted reconstruction wrapper is the resolve
+    // boundary for either live mode; original EU4 never loads that wrapper.
+    if (!replacement) return false;
+    auto matches = [&](const void *address) {
+        Dl_info info;
+        return dladdr(address, &info) && info.dli_saddr == replacement;
+    };
+    bool ok = matches(caller);
+    void *stack[64];
+    const int count = backtrace(stack, 64);
+    for (int i = 1; !ok && i < count; ++i) {
+        if (matches(stack[i])) ok = true;
+        else if (eu4_caller_identity(stack[i], g_config.caller_base, &rva) &&
+                 rva == kPinnedResolveReturn) ok = true;
+    }
+    return ok;
 }
 
 static const void *transfer_caller(void *caller) {
@@ -309,8 +324,9 @@ static const void *transfer_caller(void *caller) {
     if (matches(caller)) return caller;
     void *stack[64];
     int count = backtrace(stack, 64);
-    for (int i = 1; i < count; ++i)
+    for (int i = 1; i < count; ++i) {
         if (matches(stack[i])) return stack[i];
+    }
     return nullptr;
 }
 
@@ -1060,12 +1076,30 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
             } else {
                 observe_destination(0);
                 if (!tx.failure) {
+                    bool overwritten = cap_kind == CAP_COPY_IMAGE;
+                    if (!overwritten && transfer &&
+                        (cap_kind == CAP_COPY || cap_kind == CAP_BLIT) &&
+                        observation.continuity[0].width > 0 &&
+                        observation.continuity[0].height > 0) {
+                        int32_t dx0 = transfer->dx0, dy0 = transfer->dy0;
+                        int32_t dx1 = cap_kind == CAP_COPY
+                            ? dx0 + transfer->sx1 : transfer->dx1;
+                        int32_t dy1 = cap_kind == CAP_COPY
+                            ? dy0 + transfer->sy1 : transfer->dy1;
+                        uint32_t mask = transfer->mask ? transfer->mask : EU4_CLEAR_COLOR;
+                        overwritten = (mask & EU4_CLEAR_COLOR) != 0 &&
+                            dx0 <= 0 && dy0 <= 0 &&
+                            dx1 >= observation.continuity[0].width &&
+                            dy1 >= observation.continuity[0].height;
+                    }
                     Eu4Status witness_status = eu4_gl_observe_transfer_witness(
                         &observation, transfer->target, transfer->level,
-                        &transfer_witness, reason, sizeof(reason));
+                        overwritten, &transfer_witness, reason, sizeof(reason));
                     if (witness_status != EU4_OK) {
-                        tx.failure = text(reason);
-                        tx.status = witness_status == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
+                        // Input-correspondence evidence is optional for a
+                        // diagnostic observation; its absence makes the result
+                        // ineligible for GPU qualification, not unusable.
+                        event[@"resolve_witness_unavailable"] = text(reason);
                     } else {
                         event[@"source_before"] = eu4_gl_continuity_dict(
                             &transfer_witness.source, @"before");

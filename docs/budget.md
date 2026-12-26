@@ -185,6 +185,37 @@ The working tree therefore exceeds the approved 64,566 LOC ceiling by
 Authentic Metal workload capture with GL/Metal replay remains outstanding and
 is not credited by the native fixture controls.
 
+### PR #378 third review corrections: native O/G/M acceptance, semantic inputs and witnesses
+
+The reviewed head `d3c717f2` measured **66,957 harness LOC** (81,313 total
+including 14,356 migration LOC). The working-tree corrections normalize
+effective backend-produced semantic inputs (content-addressed immutable
+payloads, clear/draw capability state and unused target aspects), fix partial
+standalone resolve orientation, make previous-destination witnesses optional
+for allocating/fully overwriting transfers, check Metal expiry again before
+publication, expose the current observation fields in `eu4_inspect`, and add a
+real native O/G/M acceptance path through `verified_frame`, both GPU contracts
+and `scientificProgress`. The working tree measures **67,844 harness LOC**
+(82,200 total), a net **+887** against the reviewed head: gross
+**+1,135 / −248**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture*`) | 169 | 18 | +151 |
+| Build (`CMakeLists.txt`) | 4 | 0 | +4 |
+| Live Metal adapter (`renderer/live/`) | 16 | 3 | +13 |
+| Metal backend (`renderer/metal/`) | 108 | 55 | +53 |
+| Qualification and native acceptance (`validation/function_compare.py`) | 414 | 5 | +409 |
+| Shared comparison and evidence (`tools/compare.py`, `tools/evidence.py`) | 8 | 4 | +4 |
+| Tests and fixtures (`tests/`) | 416 | 163 | +253 |
+| **Total** | **1,135** | **248** | **+887** |
+
+The working tree exceeds the approved 64,566 LOC ceiling by **3,278 LOC**
+and the reviewed `d3c717f2` head by **887 LOC**. The existing 64,566 LOC
+ceiling remains binding; no increase is claimed or approved here. Authentic
+live-EU4 Metal workload capture with GL/Metal replay and native Metal live
+draw/clear selectors remain outstanding.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,

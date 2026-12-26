@@ -32,6 +32,16 @@ Include replaced parts of mixed functions; related functions can form one capabi
 4. Continue G until the relevant rendering effects are established. When proceeding to M, implement or reuse native M (read `live-seams.md` first). Verify exclusive dispatch and compare G/M and O/M over the same observations. Record limits and regressions. Call `eu4_progress settle` with the dossier reference before opening the next question. Never hardcode MSL by shader digest.
 5. After a consequential edit, call `eu4_progress advance` with `changed` and `reason` to invalidate affected evidence. Acquire fresh observations and compare them. Then call `advance` with the investigation ID alone.
 
+### GPU effect scope
+
+CPU uses `invocations`; GPU effects use `effect_occurrences`
+(`invocation_kind:"effect"`), not CPU calls. Frames: `0x15ea6cb`/
+`presented-frame-pixels`; resolve: `0x15ece13`/`resolve-destination-pixels`.
+Example `{entry:"0x15ea6cb",caller:"0x149db0e",effect_occurrences:{gl:1,"gl-live":1,"metal-live":1}}`.
+Exact O/G permits `advance`; add exact G/M/O/M and `settle`.
+`incomparable`/`unsupported` are diagnostic; resolve discrepancies via
+reviewed `reason`/`supersedes`.
+
 Name the validation level for each claimed effect.
 
 | Level | Evidence |

@@ -1817,16 +1817,13 @@ Eu4Status eu4_gl_observe_blit(Eu4GlObservation *observation,
 Eu4Status eu4_gl_observe_transfer_witness(Eu4GlObservation *observation,
                                           uint32_t destination_target,
                                           int destination_level,
+                                          bool destination_overwritten,
                                           Eu4GlTransferWitness *witness,
                                           char *reason, size_t size) {
     if (observation == NULL || witness == NULL) {
         return invalid(reason, size, "transfer witness inputs are missing");
     }
     memset(witness, 0, sizeof(*witness));
-    if (observation->continuity[0].width <= 0 ||
-        observation->continuity[0].height <= 0) {
-        return invalid(reason, size, "transfer destination witness is missing");
-    }
     witness->destination_before = observation->continuity[0];
     Eu4GlContinuity *source = &witness->source;
     GLint read_fbo = query_int(GL_READ_FRAMEBUFFER_BINDING);
@@ -1851,8 +1848,15 @@ Eu4Status eu4_gl_observe_transfer_witness(Eu4GlObservation *observation,
     }
 
     const Eu4GlContinuity *destination = &witness->destination_before;
-    if (destination->width <= 0 || destination->height <= 0 ||
-        destination->width > EU4_GL_MAX_EXTENT ||
+    const bool known_destination = destination->width > 0 && destination->height > 0;
+    const bool fully_overwritten = destination_overwritten;
+    // An allocating transfer has no previous contents to read, and a fully
+    // overwritten destination makes the previous contents inconsequential.
+    if (!known_destination || fully_overwritten) {
+        witness->present = true;
+        return EU4_OK;
+    }
+    if (destination->width > EU4_GL_MAX_EXTENT ||
         destination->height > EU4_GL_MAX_EXTENT) {
         return unsupported(reason, size, "transfer destination extent is unsupported");
     }

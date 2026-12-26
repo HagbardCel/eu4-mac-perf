@@ -3459,6 +3459,15 @@ def _gpu_resolve_witness_valid(witness: object) -> bool:
             not _gpu_region(witness.get("destination_region")) or
             type(witness.get("mask")) is not int or type(witness.get("filter")) is not int):
         return False
+    effect = witness.get("effect")
+    if (not isinstance(effect, dict) or
+            set(effect) != {"caller", "occurrence", "resource", "phase"}):
+        return False
+    if (not isinstance(effect.get("caller"), str) or
+            not re.fullmatch(r"0x[0-9a-f]+", effect["caller"]) or
+            type(effect.get("occurrence")) is not int or effect["occurrence"] <= 0 or
+            effect.get("resource") != "destination" or effect.get("phase") != "after"):
+        return False
     return True
 
 
@@ -3541,8 +3550,7 @@ def _gpu_observation(frame: dict, path: Path, contract: dict) -> dict:
 
 
 def gpu_effect_record(reference_path: Path | str, actual_path: Path | str,
-                      expected: dict, observed: dict, *, paired: bool = True,
-                      pixel_exact: bool) -> dict | None:
+                      expected: dict, observed: dict, *, pixel_exact: bool) -> dict | None:
     """Build one function-effect record from a reviewed live frame pair."""
     evaluation = _gpu_evaluation(expected, observed, pixel_exact)
     if evaluation is None:

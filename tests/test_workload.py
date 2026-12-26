@@ -573,7 +573,13 @@ class InspectionTests(unittest.TestCase):
         }))
         (native / "lifecycle.json").write_text(json.dumps({"observation_status": "captured", "lldb_return_code": 0}))
         (trace / "artifact-admission.json").write_text(json.dumps({"mode": "metal-live", "source": {"head": "d" * 40, "worktree_dirty": False}, "library": {"sha256": "e" * 64}}))
-        (trace / "metal-report.json").write_text(json.dumps({"status": "boundary", "boundary": "_GfxResolve", "ops_executed": 2, "present_count": 1, "events": [{"kind": "shader_linked", "symbol": "_GfxLinkShader"}]}))
+        (trace / "metal-report.json").write_text(json.dumps({
+            "status": "boundary", "boundary": "_GfxResolve", "ops_executed": 2,
+            "present_count": 1, "presented_frames": [{"index": 1, "file": "checkpoint-present.bgra"}],
+            "destination": {"width": 4, "height": 2, "file": "destination-post.bgra"},
+            "workload_sha256": "a" * 64, "workload_operations": 3,
+            "deadline_exceeded": False,
+            "events": [{"kind": "shader_linked", "symbol": "_GfxLinkShader"}]}))
         (native / "observation.json").write_text(json.dumps({
             "status": "captured", "image_base": 4294967296, "invocations": [
                 {"invocation": 1, "status": "captured", "registers": {"entry": {"rdi": 1}}, "memory": {},
@@ -588,6 +594,11 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual((doc["request"]["prepared_association_sha256"], doc["metal_report"]["boundary"]), ("a" * 64, "_GfxResolve"))
         self.assertEqual((doc["admission"]["library"]["sha256"], doc["metal_report"]["present_count"],
                           len(doc["metal_report"]["tail_events"])), ("e" * 64, 1, 1))
+        self.assertEqual(doc["metal_report"]["presented_frames"][0]["file"],
+                         "checkpoint-present.bgra")
+        self.assertEqual(doc["metal_report"]["destination"]["width"], 4)
+        self.assertEqual((doc["metal_report"]["workload_sha256"],
+                          doc["metal_report"]["workload_operations"]), ("a" * 64, 3))
         self.assertEqual((doc["observation"]["invocations"]["count"], [e["invocation"] for e in doc["observation"]["invocations"]["entries"]]), (2, [2]))
         inv0 = json.loads(run_cli("--input", str(trace), "--limit", "1", "--offset", "0").stdout)["observation"]["invocations"]["entries"][0]
         self.assertNotIn("loaded_libraries", inv0)
@@ -606,13 +617,20 @@ class InspectionTests(unittest.TestCase):
         metal = support.scratch(self)
         raw = metal / "metal-live"
         raw.mkdir()
-        (raw / "request.json").write_text(json.dumps({"format": 1, "mode": "metal-live", "library": {"sha256": "b" * 64}}))
+        (raw / "request.json").write_text(json.dumps({
+            "format": 1, "mode": "metal-live", "library": {"sha256": "b" * 64},
+            "selection": {"function": "_GfxResolve", "caller_rva": 0x149db0e,
+                          "occurrence": 1, "resource": "destination", "phase": "after"}}))
         (metal / "artifact-admission.json").write_text(json.dumps({"mode": "metal-live", "source": {"head": "c" * 40}}))
         (raw / "launch-receipt.json").write_text(json.dumps({"ok": True, "pid": 42, "stopping_reason": "complete"}))
         report_bytes = json.dumps({
             "status": "stopped", "phase": "after_init", "boundary": "_GfxPresent",
             "boundary_kind": "expected_unsupported_engine_boundary", "caller_rva": "0x149db0e",
-            "ops_executed": 2, "gl_trap_count": 0, "events": [
+            "ops_executed": 2, "gl_trap_count": 0,
+            "presented_frames": [{"index": 1, "file": "checkpoint-present.bgra"}],
+            "destination": {"width": 4, "height": 2, "file": "destination-post.bgra"},
+            "workload_sha256": "a" * 64, "workload_operations": 3,
+            "events": [
                 {"kind": "init_success", "symbol": "_GfxInit"},
                 {"kind": "expected_unsupported_engine_boundary", "symbol": "_GfxPresent", "reason": "guard"}],
         }).encode()
@@ -626,6 +644,10 @@ class InspectionTests(unittest.TestCase):
             self.assertEqual((doc["events"]["count"], [e["symbol"] for e in doc["events"]["entries"]]), (2, ["_GfxPresent"]))
             self.assertEqual(len(doc["report"]["tail_events"]), 2)
             self.assertEqual(doc["admission"] is not None, has_adm)
+            self.assertEqual(doc["request"]["selection"]["function"], "_GfxResolve")
+            self.assertEqual(doc["report"]["presented_frames"][0]["index"], 1)
+            self.assertEqual((doc["report"]["destination"]["width"],
+                              doc["report"]["workload_operations"]), (4, 3))
         tail_doc = json.loads(run_cli("--input", str(metal), "--limit", "1", "--offset", "-1").stdout)
         self.assertEqual([e["symbol"] for e in tail_doc["events"]["entries"]], ["_GfxPresent"])
         missing_ev = run_cli("--input", "dsh-trace-missing")

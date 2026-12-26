@@ -1304,6 +1304,83 @@ def _verify_target_continuity(target: dict, before: dict, problems: list[str]) -
         problems.append("the target format, samples or attachments disagree with continuity")
 
 
+def _semantic_raster_state(kind: str, state: object, mask: object) -> object:
+    """Effective raster inputs for one operation.
+
+    Backends differ in which inactive capability parameters they serialize.
+    Disabled capability parameters cannot affect the result and are removed;
+    parameters of enabled capabilities and the clear's actual inputs remain.
+    """
+    if not isinstance(state, dict):
+        return state
+    clear = kind == "clear"
+    depth = state.get("depth") if isinstance(state.get("depth"), dict) else {}
+    stencil = state.get("stencil") if isinstance(state.get("stencil"), dict) else {}
+    cull = state.get("cull") if isinstance(state.get("cull"), dict) else {}
+    blend = state.get("blend") if isinstance(state.get("blend"), dict) else {}
+    scissor = state.get("scissor") if isinstance(state.get("scissor"), dict) else {}
+    gl_state = state.get("gl_state") if isinstance(state.get("gl_state"), dict) else {}
+    result: dict = {}
+    if clear:
+        result["scissor"] = {"enabled": bool(scissor.get("enabled"))}
+        if scissor.get("enabled"):
+            result["scissor"]["box"] = scissor.get("box")
+        if isinstance(mask, int) and mask & 0x4000:
+            result["color_mask"] = state.get("color_mask")
+            for key in ("dither", "framebuffer_srgb"):
+                if key in gl_state:
+                    result[key] = gl_state[key]
+        if isinstance(mask, int) and mask & 0x100:
+            if "write" in depth:
+                result["depth_write"] = depth["write"]
+        if isinstance(mask, int) and mask & 0x400:
+            gl_stencil = gl_state.get("stencil")
+            if isinstance(gl_stencil, dict) and "write_mask" in gl_stencil:
+                result["stencil_write_mask"] = gl_stencil["write_mask"]
+        return result
+    result["blend"] = {"enabled": bool(blend.get("enabled"))}
+    if blend.get("enabled"):
+        result["blend"].update({key: blend[key] for key in (
+            "src_rgb", "dst_rgb", "src_alpha", "dst_alpha", "eq_rgb", "eq_alpha")
+            if key in blend})
+    result["color_mask"] = state.get("color_mask")
+    result["depth"] = {"test": bool(depth.get("test")),
+                       "write": depth.get("write")}
+    if depth.get("test") and "func" in depth:
+        result["depth"]["func"] = depth["func"]
+    result["stencil"] = {"test": bool(stencil.get("test"))}
+    result["cull"] = {"enabled": bool(cull.get("enabled"))}
+    result["scissor"] = {"enabled": bool(scissor.get("enabled"))}
+    if scissor.get("enabled"):
+        result["scissor"]["box"] = scissor.get("box")
+    result["viewport"] = state.get("viewport")
+    normalized_gl: dict = {}
+    if "depth" in gl_state:
+        normalized_gl["depth"] = gl_state["depth"]
+    if stencil.get("test") and "stencil" in gl_state:
+        normalized_gl["stencil"] = gl_state["stencil"]
+    if cull.get("enabled") and "cull" in gl_state:
+        normalized_gl["cull"] = gl_state["cull"]
+    if "polygon" in gl_state:
+        polygon = dict(gl_state["polygon"])
+        if not polygon.get("offset_fill"):
+            polygon.pop("offset_factor", None)
+            polygon.pop("offset_units", None)
+        normalized_gl["polygon"] = polygon
+    for key in ("alpha_test", "logic_op"):
+        if key in gl_state:
+            capability = dict(gl_state[key])
+            if not capability.get("enabled"):
+                capability = {"enabled": False}
+            normalized_gl[key] = capability
+    for key in ("dither", "multisample", "framebuffer_srgb"):
+        if key in gl_state:
+            normalized_gl[key] = gl_state[key]
+    if normalized_gl:
+        result["gl_state"] = normalized_gl
+    return result
+
+
 def _semantic_prefix_sha256(workload: dict, through_operation: int) -> str | None:
     """Digest the causal rendering operations and their semantic resources.
 
@@ -1329,6 +1406,8 @@ def _semantic_prefix_sha256(workload: dict, through_operation: int) -> str | Non
         if isinstance(mask, int):
             depth_used = depth_used or bool(mask & 0x100)
             stencil_used = stencil_used or bool(mask & 0x400)
+        if operation.get("kind") != "draw":
+            continue
         state = operation.get("state")
         if isinstance(state, dict):
             depth = state.get("depth")
@@ -1343,6 +1422,7 @@ def _semantic_prefix_sha256(workload: dict, through_operation: int) -> str | Non
 
     def normalize(value, table_kind: str | None = None):
         if isinstance(value, dict):
+            operation_kind = value.get("kind") if table_kind is None else None
             result = {}
             for key in sorted(value):
                 if key == "id":
@@ -1355,6 +1435,18 @@ def _semantic_prefix_sha256(workload: dict, through_operation: int) -> str | Non
                         (not depth_used and key in ("depth_bits", "depth_name", "depth_format")) or
                         (not stencil_used and key in ("stencil_bits", "stencil_name", "stencil_format"))):
                     continue
+                if key == "state" and operation_kind in ("clear", "draw"):
+                    result[key] = normalize(_semantic_raster_state(
+                        operation_kind, value[key], value.get("mask")))
+                    continue
+                if operation_kind == "clear":
+                    mask = value.get("mask")
+                    if isinstance(mask, int) and (
+                            (key in ("color", "depth", "stencil") and not (
+                                (key == "color" and mask & 0x4000) or
+                                (key == "depth" and mask & 0x100) or
+                                (key == "stencil" and mask & 0x400)))):
+                        continue
                 result[key] = normalize(value[key])
             return result
         if isinstance(value, list):
@@ -1368,13 +1460,11 @@ def _semantic_prefix_sha256(workload: dict, through_operation: int) -> str | Non
         if cached is not None:
             return cached
         definition = normalize(tables[kind].get(identifier), kind)
-        if kind == "program":
-            key = "program:" + sha256_bytes(
-                json.dumps(definition, sort_keys=True, separators=(",", ":")).encode())
+        key = kind + ":" + sha256_bytes(
+            json.dumps(definition, sort_keys=True, separators=(",", ":")).encode())
+        if kind in ("program", "resource"):
             handle = key
         else:
-            key = kind + ":" + sha256_bytes(
-                json.dumps(definition, sort_keys=True, separators=(",", ":")).encode())
             occurrence = occurrences.get(key, 0)
             occurrences[key] = occurrence + 1
             handle = f"{key}:{occurrence}"
@@ -1986,6 +2076,18 @@ def _witness_digest(value: object) -> str | None:
     return value if isinstance(value, str) and SHA256.fullmatch(value) else None
 
 
+def _witness_address(value: object) -> str | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return f"0x{value:x}"
+    if isinstance(value, str):
+        address = _address(value)
+        if address is not None:
+            return f"0x{address:x}"
+        if re.fullmatch(r"0x[0-9a-fA-F]+", value) and int(value, 16) > 0:
+            return f"0x{int(value, 16):x}"
+    return None
+
+
 def _gl_resolve_witness(observation: dict, event: dict) -> dict | None:
     source = event.get("source_before")
     destination = event.get("dst_after")
@@ -2045,6 +2147,11 @@ def _gl_resolve_witness(observation: dict, event: dict) -> dict | None:
         },
         "source_region": source_region, "destination_region": destination_region,
         "mask": mask, "filter": filter_,
+        "effect": {
+            "caller": _witness_address(observation.get("process", {}).get("caller_rva")),
+            "occurrence": event.get("transfer_index"),
+            "resource": "destination", "phase": "after",
+        },
     }
 
 
@@ -2085,6 +2192,11 @@ def _metal_resolve_witness(record: dict) -> dict | None:
         "source_region": [0, 0, width, height],
         "destination_region": [0, 0, width, height],
         "mask": 0x4000, "filter": 0x2600,
+        "effect": {
+            "caller": _witness_address(record.get("caller_rva")),
+            "occurrence": record.get("occurrence"),
+            "resource": "destination", "phase": "after",
+        },
     }
 
 

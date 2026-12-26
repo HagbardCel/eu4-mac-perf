@@ -580,13 +580,31 @@ budget. Native controls exercise an unselected observation failure followed by
 partial drawing and a selected presentation, and a Metal window expiring
 between selected presentations.
 
-The native GPU correspondence control generates independently executed GL and
-gl-live captures, admits their frames through `verified_frame`, compares them
-against a metal-live admission whose workload serialization differs, and
-re-enters all three mode pairs through the existing GPU progression proof.
-Another native control covers the unsupported and empty-domain comparison
-refusals and the material-difference path. No authentic Metal workload capture
-and GL/Metal replay was newly acquired in this correction; the retained O/G
+Semantic input normalization content-addresses immutable resource payloads so
+identical shader sources retained under separate program-variant resources
+correspond, preserves allocation identities for mutable targets, textures and
+buffers, and canonicalizes effective clear and draw state: inactive raster
+parameters are dropped while enabled capability parameters remain, clear
+payloads outside the clear mask are ignored, and unused target depth/stencil
+aspects are omitted. Native producer controls exercise the Metal shader-variant
+serialization, inactive/active blend and clear-state cases, and actual GL/Metal
+clear workloads.
+
+The native acceptance control executes O (original GL), G (reconstructed GL)
+and M (native Metal adapter) independently through the shared test host and
+the normal capture admission. Each mode produces its own frames, partial
+standalone resolve destination and workload; no Metal output is copied from GL.
+Both GPU-effect contracts are admitted through `verified_frame`, compared for
+all O/G, G/M and O/M pairs with semantic frame prefixes and effect-bound resolve
+witnesses, and driven through `scientificProgress` (open, observe O/G, advance
+to Metal, observe G/M and O/M, settle) with the real Python progression proof.
+The partially overwritten asymmetric standalone destination is verified on both
+backends, including preserved contents and orientation normalization; full
+overwrites skip the previous-content readback, allocating transfers remain
+diagnostic-observable without previous contents, and a failed optional witness
+does not discard an otherwise useful observation. Metal checks expiry again
+before recording a frame or resolve destination. Authentic live-EU4 Metal
+workload capture with GL/Metal replay remains outstanding; the retained O/G
 workload replays below remain diagnostic only.
 
 Retained authentic OpenGL and reconstructed-OpenGL workload captures under
