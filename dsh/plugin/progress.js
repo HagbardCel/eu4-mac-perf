@@ -6,11 +6,24 @@ const roles = ['gl', 'gl-live', 'metal-live']
 const label = value => typeof value === 'string' && value.trim() && value.length <= 2048
 const listed = value => Array.isArray(value) ? value.filter(label) : []
 const exact = record => record.disposition === 'exact' && !Object.keys(record.input_differences ?? {}).length
-const discrepancy = record => !record.control && !exact(record) && record.disposition !== 'unsupported'
-const matches = (scope, item) => item.entry === scope.entry && item.caller === scope.caller &&
-  (scope.invocations[item.mode] === undefined || item.invocation === scope.invocations[item.mode])
+const gpu = record => Array.isArray(record.observations) && record.observations.some(item => item.kind === 'gpu')
+const diagnosticOnly = record => gpu(record) &&
+  ['incomparable', 'unsupported'].includes(record.disposition)
+const discrepancy = record => !record.control && !exact(record) &&
+  record.disposition !== 'unsupported' && !diagnosticOnly(record)
+const validCount = value => Number.isSafeInteger(value) && value > 0 && value <= 1000000
+const matches = (scope, item) => {
+  if (item.entry !== scope.entry || item.caller !== scope.caller) return false
+  if (item.invocation_kind === 'effect') {
+    const expected = scope.effect_occurrences?.[item.mode]
+    return expected !== undefined && item.effect_occurrence === expected
+  }
+  return scope.invocations?.[item.mode] === undefined ||
+    item.invocation === scope.invocations[item.mode]
+}
 const active = state => state.questions.at(-1)
-const observationKey = item => JSON.stringify([item.acquisition, item.observation_sha256, item.invocation])
+const observationKey = item => JSON.stringify([item.acquisition, item.observation_sha256,
+  item.invocation_kind === 'effect' ? ['effect', item.effect_occurrence] : item.invocation])
 const briefResult = r => ({ id: r.id, question: r.question, pair: r.pair, reviewed: r.reviewed,
   disposition: r.disposition, effects: r.effects,
   ...(r.control ? { control: r.control } : {}),
@@ -71,8 +84,11 @@ export function scientificProgress(saved, persist) {
           return answer(false, 'Name the active parent and explain its causal dependency.')
         if (!label(args.question) || !args.scope || !args.effects?.length)
           return answer(false, 'Supply a question, scope and material effects.')
-        const renewed = question?.dependencies?.find(item => matches(item.scope,
-          { ...args.scope, mode: 'gl', invocation: args.scope.invocations?.gl }))
+        const child = args.scope.invocations?.gl !== undefined
+          ? { ...args.scope, mode: 'gl', invocation_kind: 'function', invocation: args.scope.invocations.gl }
+          : { ...args.scope, mode: 'gl', invocation_kind: 'effect',
+              effect_occurrence: args.scope.effect_occurrences?.gl }
+        const renewed = question?.dependencies?.find(item => matches(item.scope, child))
         question = { id: renewed?.id ?? randomUUID(), question: args.question, effects: renewed?.effects ?? [],
           stage: 'og', results: question?.results.filter(item => item.question === renewed?.id) ?? [] }
         next.questions.push(question)
@@ -93,15 +109,24 @@ export function scientificProgress(saved, persist) {
       }
 
       if (args.scope) {
+        const effectScope = question.scope?.effect_occurrences || args.scope.effect_occurrences
         const scope = { ...question.scope, ...args.scope,
-          invocations: { ...question.scope?.invocations, ...args.scope.invocations } }
+          invocations: { ...question.scope?.invocations, ...args.scope.invocations },
+          ...(effectScope ? { effect_occurrences: {
+            ...question.scope?.effect_occurrences, ...args.scope.effect_occurrences } } : {}) }
         if (![scope.entry, scope.caller].every(value => /^0x[0-9a-f]+$/.test(value)) ||
-            !roles.slice(0, 2).every(role => scope.invocations[role]) ||
-            !Object.values(scope.invocations).every(n => Number.isSafeInteger(n) && n > 0 && n <= 1000000))
-          return answer(false, 'Supply entry, caller and O/G invocations. M invocation is optional.')
+            !roles.slice(0, 2).every(role => validCount(scope.invocations?.[role]) ||
+              validCount(scope.effect_occurrences?.[role])) ||
+            !Object.values(scope.invocations ?? {}).every(validCount) ||
+            !Object.values(scope.effect_occurrences ?? {}).every(validCount) ||
+            (effectScope && !roles.slice(0, 2).every(role =>
+              validCount(scope.effect_occurrences?.[role]))))
+          return answer(false, 'Supply entry, caller and O/G invocations or effect occurrences. M is optional.')
         if (question.scope && !label(args.reason)) return answer(false, 'Explain the correspondence correction.')
         if (next.questions.slice(0, -1).some(parent => parent.scope.entry === scope.entry &&
-          parent.scope.caller === scope.caller && parent.scope.invocations.gl === scope.invocations.gl))
+          parent.scope.caller === scope.caller &&
+          JSON.stringify([parent.scope.invocations?.gl, parent.scope.effect_occurrences?.gl]) ===
+          JSON.stringify([scope.invocations?.gl, scope.effect_occurrences?.gl])))
           return answer(false, 'This scope is already an ancestor.')
         question.scope = scope
         question.reason = args.reason

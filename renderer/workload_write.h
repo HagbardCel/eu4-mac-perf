@@ -22,6 +22,18 @@ static inline NSString *text(const char *value) {
     return [NSString stringWithUTF8String:value != NULL ? value : ""];
 }
 
+static inline NSData *eu4_observation_manifest(NSData *workload,
+                                                NSArray *observations) {
+    char digest[65];
+    if (workload == nil || observations == nil ||
+        !eu4_sha256_bytes(workload.bytes, workload.length, digest))
+        return nil;
+    return [NSJSONSerialization dataWithJSONObject:@{
+        @"format_version": @1, @"execution": @"reference",
+        @"input_sha256": text(digest), @"observations": observations}
+        options:NSJSONWritingSortedKeys error:NULL];
+}
+
 static inline NSString *layout_name(Eu4Layout layout) {
     switch (layout) {
         case EU4_LAYOUT_RGBA8: return @"RGBA8";

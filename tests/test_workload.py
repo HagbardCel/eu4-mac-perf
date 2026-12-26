@@ -573,7 +573,7 @@ class InspectionTests(unittest.TestCase):
         }))
         (native / "lifecycle.json").write_text(json.dumps({"observation_status": "captured", "lldb_return_code": 0}))
         (trace / "artifact-admission.json").write_text(json.dumps({"mode": "metal-live", "source": {"head": "d" * 40, "worktree_dirty": False}, "library": {"sha256": "e" * 64}}))
-        (trace / "metal-report.json").write_text(json.dumps({"status": "boundary", "boundary": "_GfxResolve", "ops_executed": 2, "presented_image_sha256": "f" * 64, "events": [{"kind": "shader_linked", "symbol": "_GfxLinkShader"}]}))
+        (trace / "metal-report.json").write_text(json.dumps({"status": "boundary", "boundary": "_GfxResolve", "ops_executed": 2, "present_count": 1, "events": [{"kind": "shader_linked", "symbol": "_GfxLinkShader"}]}))
         (native / "observation.json").write_text(json.dumps({
             "status": "captured", "image_base": 4294967296, "invocations": [
                 {"invocation": 1, "status": "captured", "registers": {"entry": {"rdi": 1}}, "memory": {},
@@ -586,8 +586,8 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual((doc["diagnostic"], doc["sha256"], doc["kind"]), (True, sha256_bytes(acq_bytes), "native-trace"))
         self.assertEqual(doc["request"]["memory"], ["handle=rdi:0:8", "master@exit=rdi:152:240:indirect"])
         self.assertEqual((doc["request"]["prepared_association_sha256"], doc["metal_report"]["boundary"]), ("a" * 64, "_GfxResolve"))
-        self.assertEqual((doc["admission"]["library"]["sha256"], doc["metal_report"]["presented_image_sha256"],
-                          len(doc["metal_report"]["tail_events"])), ("e" * 64, "f" * 64, 1))
+        self.assertEqual((doc["admission"]["library"]["sha256"], doc["metal_report"]["present_count"],
+                          len(doc["metal_report"]["tail_events"])), ("e" * 64, 1, 1))
         self.assertEqual((doc["observation"]["invocations"]["count"], [e["invocation"] for e in doc["observation"]["invocations"]["entries"]]), (2, [2]))
         inv0 = json.loads(run_cli("--input", str(trace), "--limit", "1", "--offset", "0").stdout)["observation"]["invocations"]["entries"][0]
         self.assertNotIn("loaded_libraries", inv0)

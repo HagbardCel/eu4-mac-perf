@@ -224,10 +224,7 @@ def inspect_trace(directory: Path | str, *, limit: int = DISCOVERY_LIMIT, offset
             **{k: rep[k] for k in ("status", "boundary_kind", "boundary_disposition",
                                    "boundary", "boundary_rva", "caller_rva",
                                    "checkpoint_reached", "checkpoint_image_sha256",
-                                   "presented_reached", "presented_image_sha256",
-                                   "present_count", "later_present_reached",
-                                   "later_present_index", "later_present_image_sha256",
-                                   "ops_executed") if k in rep},
+                                   "present_count", "ops_executed") if k in rep},
             "events_count": len(metal_events),
             "tail_events": metal_events[-10:],
         }
@@ -256,9 +253,7 @@ def inspect_trace(directory: Path | str, *, limit: int = DISCOVERY_LIMIT, offset
 METAL_REPORT_FIELDS = (
     "status", "phase", "boundary", "boundary_kind", "boundary_disposition",
     "boundary_rva", "caller_rva", "ops_executed", "checkpoint_reached",
-    "checkpoint_image_sha256", "presented_reached", "presented_image",
-    "presented_image_sha256", "present_count", "later_present_reached",
-    "later_present_index", "later_present_image", "later_present_image_sha256",
+    "checkpoint_image_sha256", "present_count",
     "gl_trap_count", "prohibited_gl_count",
     "invariant_failure_count", "premature_stop_count", "init_attempted",
     "init_succeeded", "handoff_verified", "context_active", "shutdown_entered",

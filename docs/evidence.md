@@ -541,19 +541,53 @@ keys.
 
 The reviewed framebuffer comparison carries two GPU-effect contracts:
 `presented-frame-pixels` for `_GfxPresent` and `resolve-destination-pixels` for
-`_GfxResolve`. Progression admits one only from a reviewed O/G (or subsequent
-G/M and O/M) pair whose invocation anchor, execution boundary, workload digest,
-operation/target inputs and exact pixels all correspond. Pixel equality alone,
-an unestablished scene identity or a stable-region match does not carry an
-effect.
+`_GfxResolve`. Progression matches the function-effect occurrence and execution
+boundary, then establishes correspondence from semantic inputs rather than
+serialized workload identities. Frames compare their causal operation prefix
+with backend-local identifiers, program variants, translation metadata and
+unused depth/stencil target aspects normalized. Resolve comparisons require the
+captured source and destination extents, formats, samples, regions, source
+content digest and previous destination content where the transfer does not
+completely overwrite it; resulting destination pixels remain an independent
+observation. Pixel equality alone, an unestablished input identity or a
+stable-region match does not carry an effect. Incomparable and unsupported GPU
+comparisons are diagnostic only and cannot block or advance progression;
+corresponding exact and material divergent results enter the existing
+resolution mechanism, including `supersedes`/`reason`. A GPU effect occurrence
+is not treated as an engine function-entry invocation.
 
 A Metal live workload records each program's captured translation identity
 (attribute locations/components and sampler units/orientation). Capture
 admission refuses a missing or inconsistent identity, and the existing offline
-translator verifies its deterministic derivation against it before translating;
-an orientation variant is exercised by the live native workload. Both live
-workload projections now retain `observations.json`; replay comparison checks
-each replay against that manifest, not only against the other replay.
+translator verifies its deterministic derivation through the same helper before
+translating; an orientation variant is exercised by the live native workload.
+The workload fixture now retains asymmetric offscreen content sampled through
+that orientation variant, material buffer and texture updates, a consumed
+resolve destination and disjoint observation regions; omission or incorrect
+execution of each staged operation is detectable from the replayed frame. Both
+live workload projections retain `observations.json` through one shared
+manifest constructor; replay comparison checks each replay against that
+manifest, not only against the other replay.
+
+An unselected presentation swap whose native observation fails after populated
+drawable contents no longer discards its boundary or leaves stale continuity:
+capture invalidates the drawable and refuses a complete workload projection,
+while the unselected-swap readback omits the full pre-image when only continuity
+metadata is required. Metal and GL capture windows share a 30 s default and
+the selected-presentation/workload-adoption origin; expiry prevents publication
+and discards the unfinished workload journal independently of the outer launch
+budget. Native controls exercise an unselected observation failure followed by
+partial drawing and a selected presentation, and a Metal window expiring
+between selected presentations.
+
+The native GPU correspondence control generates independently executed GL and
+gl-live captures, admits their frames through `verified_frame`, compares them
+against a metal-live admission whose workload serialization differs, and
+re-enters all three mode pairs through the existing GPU progression proof.
+Another native control covers the unsupported and empty-domain comparison
+refusals and the material-difference path. No authentic Metal workload capture
+and GL/Metal replay was newly acquired in this correction; the retained O/G
+workload replays below remain diagnostic only.
 
 Retained authentic OpenGL and reconstructed-OpenGL workload captures under
 `research/dsh-capture-ea2z3s2q` and `research/dsh-gl-c87doqm2` (633 draws, 18

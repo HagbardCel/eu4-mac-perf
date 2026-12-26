@@ -248,20 +248,24 @@ def compare_observations(reference: dict, candidate: dict, *,
     reference_stop = declared_stop(reference)
     candidate_stop = declared_stop(candidate)
     reference_may_extend = False
+    bounds_valid = True
+    if operation_count is not None:
+        if reference_stop is not None and operation_count - 1 > reference_stop:
+            problems.append("the declared operation count exceeds the reference replay bound")
+            bounds_valid = False
+        if candidate_stop is not None and operation_count - 1 > candidate_stop:
+            problems.append("the declared operation count exceeds the candidate replay bound")
+            bounds_valid = False
     if reference_stop != candidate_stop:
         if (candidate_stop is None or
                 (reference_stop is not None and reference_stop < candidate_stop)):
             problems.append("the observation manifests describe different replay bounds")
+            bounds_valid = False
         elif operation_count is None:
             problems.append(
                 "a bounded replay comparison requires an explicit operation count")
-        elif operation_count - 1 > candidate_stop:
-            problems.append(
-                "the declared operation count exceeds the candidate replay bound")
-        elif reference_stop is not None and operation_count - 1 > reference_stop:
-            problems.append(
-                "the declared operation count exceeds the reference replay bound")
-        else:
+            bounds_valid = False
+        elif bounds_valid:
             reference_may_extend = True
     def in_domain(key: tuple[int, int]) -> bool:
         return (key[0] >= first_operation and
@@ -274,9 +278,10 @@ def compare_observations(reference: dict, candidate: dict, *,
             if not in_domain(key) and not (
                 label == "reference" and reference_may_extend and
                 operation_count is not None and key[0] >= operation_count))
-    if not expected:
-        problems.append("the reference observation set is empty")
     keys = [key for key in expected if in_domain(key)]
+    if not keys:
+        problems.append(
+            "the reference observation set is empty in the declared comparison domain")
     missing = [key for key in keys if key not in actual]
     unexpected = [key for key in actual
                   if key not in expected or not in_domain(key)]
@@ -483,17 +488,11 @@ def _reviewed_frames(args) -> dict:
             given = getattr(args, field if field in ("width", "height") else f"{role}_{field}")
             if given is not None and given != frame[field]:
                 raise EvidenceError(f"the supplied {role} {field} disagrees with its witness")
-    scene_inputs = (
-        isinstance(expected.get("input_sha256"), str) and
-        expected.get("input_sha256") == observed.get("input_sha256") and
-        type(expected.get("operation")) is int and
-        expected.get("operation") == observed.get("operation") and
-        expected.get("target") == observed.get("target"))
     result = dict(_live_pixels(reference, actual), reference=expected, actual=observed,
                   correspondence={"acquisition": "verified",
                                   "execution_boundary": "matched" if paired else "unestablished",
                                   "boundary": anchor if paired else None,
-                                  "scene_inputs": "matched" if scene_inputs else "unestablished"})
+                                  "scene_inputs": "unestablished"})
     try:
         from validation.function_compare import gpu_effect_record
         evidence = gpu_effect_record(args.reference, args.actual, expected, observed,
@@ -502,6 +501,8 @@ def _reviewed_frames(args) -> dict:
         evidence = None
     if evidence is not None:
         result["gpu_effect"] = evidence
+        if evidence.get("input_correspondence") == "matched":
+            result["correspondence"]["scene_inputs"] = "matched"
     if stability:
         full_images = [dict(_live_pixels(reference, item), observation=item[1])
                        for item in (*originals, held)]

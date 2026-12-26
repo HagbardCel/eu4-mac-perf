@@ -153,6 +153,38 @@ The measured working tree therefore needs an approved harness allowance
 increase to **65,809 LOC** before promotion or merge. The existing 64,566 LOC
 ceiling remains binding, and no approval is claimed here.
 
+### PR #378 second review corrections: GPU correspondence, diagnostics and continuity
+
+The reviewed head `1c1d79ab` measured **65,809 harness LOC** (80,165 total
+including 14,356 migration LOC). The working-tree corrections separate frame
+and resolve input correspondence from serialized workload identities, keep GPU
+diagnostics out of progression, reject empty comparator domains, preserve
+unselected-swap continuity on observation failure, strengthen the Metal
+workload fixture, align capture-window duration semantics, and consolidate
+translation and observation-manifest validation. The working tree measures
+**66,957 harness LOC** (81,313 total), a net **+1,148** against the reviewed
+head: gross **+1,384 / −236**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture*`, `gl_observation.*`, `gl_interpose.mm`) | 366 | 32 | +334 |
+| Agent routing (`dsh/plugin/progress.js`, `tools.js`, integration test) | 48 | 13 | +35 |
+| Live Metal adapter and report (`renderer/live/`, `renderer/workload_write.h`) | 126 | 31 | +95 |
+| Shared comparator and evidence (`tools/compare.py`, `tools/evidence.py`, `sha256.h`) | 54 | 23 | +31 |
+| Shader translation identity (`tools/shader_translate.py`) | 31 | 15 | +16 |
+| Qualification and native controls (`validation/`, integration controls) | 234 | 99 | +135 |
+| Tests and native fixtures (`tests/`) | 525 | 23 | +502 |
+| **Total** | **1,384** | **236** | **+1,148** |
+
+The retired `presented_reached`, `presented_image`, `presented_image_sha256`
+and later-present legacy report readers account for the live/evidence
+reductions; live reports retain the ordered `presented_frames` records.
+The working tree therefore exceeds the approved 64,566 LOC ceiling by
+**2,391 LOC** and the reviewed `1c1d79ab` head by **1,148 LOC**. The existing
+64,566 LOC ceiling remains binding; no increase is claimed or approved here.
+Authentic Metal workload capture with GL/Metal replay remains outstanding and
+is not credited by the native fixture controls.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,

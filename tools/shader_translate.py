@@ -1230,6 +1230,36 @@ def _recorded_translation(program: dict) -> tuple[dict, dict] | None:
     return attributes, samplers
 
 
+def _validate_recorded_translation(program: dict, interface: tuple, *,
+                                  required: bool = False) -> dict[str, bool]:
+    """Check a captured translation identity against the derived interface.
+
+    Returns the sampler orientation that translation must use. A missing
+    identity is allowed for older captures unless the live contract requires
+    it; any malformed or contradictory identity is refused.
+    """
+    attributes, samplers, _uniforms, flipped = interface
+    recorded = _recorded_translation(program)
+    if recorded is None:
+        if required:
+            raise TranslationError("a live Metal program lacks its translation identity")
+        return flipped
+    recorded_attributes, recorded_samplers = recorded
+    if ({name: location for name, (location, _width) in attributes.items()} !=
+            {name: location for name, (location, _width) in recorded_attributes.items()}):
+        raise TranslationError(
+            "the live Metal program attribute locations disagree with its captured draws")
+    if ({name: unit for name, unit in samplers.items()} !=
+            {name: unit for name, (unit, _flip) in recorded_samplers.items()}):
+        raise TranslationError(
+            "the live Metal program sampler units disagree with its captured draws")
+    recorded_flipped = {name for name, (_unit, flip) in recorded_samplers.items() if flip}
+    if recorded_flipped != flipped:
+        raise TranslationError(
+            "the live Metal program orientation disagrees with its captured target bindings")
+    return recorded_flipped
+
+
 def _program_interface(document: dict, operations: list[dict]) -> tuple:
     """One executable interface shared by every draw using a program."""
     if not operations:
@@ -1319,21 +1349,7 @@ def _prepare(arguments: argparse.Namespace) -> dict:
             continue
         attributes, samplers, uniforms, flipped = interface
         recorded = _recorded_translation(program)
-        if recorded is not None:
-            recorded_attributes, recorded_samplers = recorded
-            if ({name: location for name, (location, _width) in attributes.items()} !=
-                    {name: location for name, (location, _width) in recorded_attributes.items()}):
-                raise TranslationError(
-                    "the live Metal program attribute locations disagree with its captured draws")
-            if ({name: unit for name, unit in samplers.items()} !=
-                    {name: unit for name, (unit, _flip) in recorded_samplers.items()}):
-                raise TranslationError(
-                    "the live Metal program sampler units disagree with its captured draws")
-            recorded_flipped = {name for name, (_unit, flip) in recorded_samplers.items() if flip}
-            if recorded_flipped != flipped:
-                raise TranslationError(
-                    "the live Metal program orientation disagrees with its captured target bindings")
-            flipped = recorded_flipped
+        flipped = _validate_recorded_translation(program, interface)
         vertex = workload_resource(document, source, program["vertex"]["source"])
         fragment = workload_resource(document, source, program["fragment"]["source"])
         artifact = destination / f"program-{index}"

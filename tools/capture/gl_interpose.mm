@@ -271,8 +271,10 @@ static uint32_t g_matching_transfers;
 static const void *engine_present_caller() {
     void *stack[64];
     int count = backtrace(stack, 64);
-    const void *replacement = g_config.gl_live
-        ? dlsym(RTLD_DEFAULT, "eu4_gl_live_present") : nullptr;
+    // A frame in the admitted reconstructed presentation wrapper is an engine
+    // presentation boundary in either live mode. The original executable does
+    // not load that wrapper, so original acquisitions are unaffected.
+    const void *replacement = dlsym(RTLD_DEFAULT, "eu4_gl_live_present");
     bool present = false;
     for (int i = 1; i < count; ++i) {
         uint64_t rva;
@@ -638,10 +640,7 @@ static void finish(Transaction &tx) {
     if (tx.projection_valid && tx.acquisition.operations.count && tx.acquisition.output &&
         (!tx.failure || [tx.status isEqual:@"unsupported"])) {
         manifest = encode(eu4_gl_workload(tx.acquisition));
-        char digest[65];
-        if (manifest && eu4_sha256_bytes(manifest.bytes, manifest.length, digest))
-            observations = encode(@{@"format_version": @1, @"execution": @"reference",
-                @"input_sha256": text(digest), @"observations": tx.observations});
+        observations = eu4_observation_manifest(manifest, tx.observations);
         if (!observations || manifest.length + observations.length >
                 tx.acquisition.byte_limit - tx.acquisition.bytes) {
             tx.failure = observations ? @"byte_limit" : @"workload_serialization_failed";
@@ -763,6 +762,7 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             Eu4GlObservation observation = {};
             observation.scope = EU4_GL_SCOPE_CAPTURE;
             observation.drawable_image = true;
+            observation.skip_pre_image = preserve_only;
             collect_surface_witness(context, &observation.surface);
             // A 1x content view and matching viewport can witness a diagnostic-only region
             // if independent surface geometry was unavailable; never admitted for replay.
@@ -795,10 +795,22 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             // Swaps with no rendered drawable content (or before the target is
             // known) cannot change the retained scene and are not observations.
             if (preserve_only && (!drawable || !replayable)) {
-                if (drawable && status == EU4_OK && color_defined &&
-                    !tx->unrepresented && !tx->drawable_needs_clear &&
-                    !observation.drawable_view_extent_used)
-                    tx->unrepresented = tx->unrepresented ?: @"drawable_continuity_unrepresented";
+                if (drawable) {
+                    if (status != EU4_OK) {
+                        tx->failure = text(reason);
+                        tx->status = status == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
+                    } else if (color_defined && !tx->drawable_needs_clear &&
+                               !tx->unrepresented &&
+                               (!eu4_gl_drawable_matches(tx->acquisition, &witness) ||
+                                observation.drawable_view_extent_used ||
+                                tx->acquisition.operations.count >= g_config.max_operations)) {
+                        tx->unrepresented = tx->unrepresented ?: @"drawable_continuity_unrepresented";
+                    }
+                    // The forwarded swap destroys the drawable's established
+                    // contents even when no canonical boundary can be retained.
+                    tx->drawable_needs_clear = true;
+                    tx->acquisition.target_defined[drawable[@"id"]] = @0;
+                }
                 eu4_gl_observation_release(&observation);
                 tx->forwarding = true;
                 pthread_mutex_unlock(&g_transaction_lock);
@@ -1029,6 +1041,7 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         if (describe) event[@"native"] = describe();
         char reason[512] = {};
         const bool destination = g_config.transfer && transfer;
+        Eu4GlTransferWitness transfer_witness = {};
         auto observe_destination = [&](int phase) {
             Eu4Status status = eu4_gl_observe_destination(&observation, phase, transfer->target,
                                                          transfer->level, reason, sizeof(reason));
@@ -1044,7 +1057,25 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
             if (cap_kind == CAP_BLIT && !(transfer->mask & GL_COLOR_BUFFER_BIT)) {
                 tx.failure = @"blit_has_no_color_destination";
                 tx.status = @"unsupported";
-            } else observe_destination(0);
+            } else {
+                observe_destination(0);
+                if (!tx.failure) {
+                    Eu4Status witness_status = eu4_gl_observe_transfer_witness(
+                        &observation, transfer->target, transfer->level,
+                        &transfer_witness, reason, sizeof(reason));
+                    if (witness_status != EU4_OK) {
+                        tx.failure = text(reason);
+                        tx.status = witness_status == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
+                    } else {
+                        event[@"source_before"] = eu4_gl_continuity_dict(
+                            &transfer_witness.source, @"before");
+                        event[@"source_before_sha256"] = [NSString stringWithUTF8String:
+                            transfer_witness.source_sha256];
+                        event[@"dst_before_sha256"] = [NSString stringWithUTF8String:
+                            transfer_witness.destination_before_sha256];
+                    }
+                }
+            }
         }
         if (!destination && tx.failure == nil) {
             Eu4Status result = EU4_UNSUPPORTED;

@@ -977,12 +977,29 @@ void control_native_presentation_refusals() {
 
         const float vertices[12] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f,
                                     -1.0f, 1.0f, 1.0f, -1.0f, 1.0f, 1.0f};
+        const float changed_vertices[12] = {-1.0f, -1.0f, 0.0f, -1.0f, -1.0f, 0.0f,
+                                           -1.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f};
+        const float upper_vertices[12] = {-1.0f, 0.0f, 1.0f, 0.0f, -1.0f, 1.0f,
+                                          -1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f};
         uint8_t vertex_header[12] = {};
+        uint8_t pattern_header[12] = {};
+        uint8_t destination_buffer_header[12] = {};
         uint32_t vertex_buffer = EU4_NO_BUFFER;
+        uint32_t pattern_buffer = EU4_NO_BUFFER;
+        uint32_t destination_buffer = EU4_NO_BUFFER;
         check(eu4_live_metal_create_buffer(
                   work_adapter, vertex_header,
                   Eu4Bytes{reinterpret_cast<const uint8_t *>(vertices), sizeof vertices},
-                  false, &vertex_buffer, reason, sizeof reason) == EU4_OK,
+                  false, &vertex_buffer, reason, sizeof reason) == EU4_OK &&
+                  eu4_live_metal_create_buffer(
+                      work_adapter, pattern_header,
+                      Eu4Bytes{reinterpret_cast<const uint8_t *>(vertices), sizeof vertices},
+                      false, &pattern_buffer, reason, sizeof reason) == EU4_OK &&
+                  eu4_live_metal_create_buffer(
+                      work_adapter, destination_buffer_header,
+                      Eu4Bytes{reinterpret_cast<const uint8_t *>(upper_vertices),
+                               sizeof upper_vertices},
+                      false, &destination_buffer, reason, sizeof reason) == EU4_OK,
               c, "workload vertex buffer creation failed");
 
         const uint8_t texels[16] = {255, 0, 0, 255, 0, 255, 0, 255,
@@ -1016,7 +1033,8 @@ void control_native_presentation_refusals() {
         std::snprintf(sampler_binding.name, sizeof sampler_binding.name, "tex0");
         sampler_binding.unit = 0;
         auto submit_draw = [&](uint32_t target, uint32_t width, uint32_t height,
-                               uint32_t program, uint32_t sampled_texture,
+                               uint32_t buffer_index, uint32_t program,
+                               uint32_t sampled_texture,
                                float red, float green, float blue, const char *what) {
             Eu4Attribute attribute = {};
             attribute.location = 0;
@@ -1025,7 +1043,7 @@ void control_native_presentation_refusals() {
             attribute.components = 2;
             attribute.gl_type = 0x1406u;
             attribute.stride = 8;
-            attribute.buffer_index = vertex_buffer;
+            attribute.buffer_index = buffer_index;
             const float color[4] = {red, green, blue, 1.0f};
             Eu4Uniform uniform = {};
             std::snprintf(uniform.name, sizeof uniform.name, "UNIFORM0");
@@ -1058,8 +1076,8 @@ void control_native_presentation_refusals() {
         };
 
         submit_clear(work_target, 8, 4, 0.0f, 0.0f, 0.0f, "workload clear failed");
-        submit_draw(work_target, 8, 4, shader_program, work_texture_index,
-                    1.0f, 1.0f, 1.0f, "workload first draw failed");
+        submit_draw(work_target, 8, 4, vertex_buffer, shader_program,
+                    work_texture_index, 1.0f, 1.0f, 1.0f, "workload first draw failed");
         check(eu4_live_metal_present(work_adapter, 0x1234, reason, sizeof reason) == EU4_OK,
               c, "workload first presentation failed");
 
@@ -1077,7 +1095,7 @@ void control_native_presentation_refusals() {
         buffer_update.value.buffer_update.buffer = vertex_buffer;
         buffer_update.value.buffer_update.offset = 0;
         buffer_update.value.buffer_update.data =
-            {reinterpret_cast<const uint8_t *>(vertices), sizeof vertices};
+            {reinterpret_cast<const uint8_t *>(changed_vertices), sizeof changed_vertices};
         check(eu4_live_metal_submit_op(work_adapter, &buffer_update, reason, sizeof reason) == EU4_OK,
               c, "workload buffer update failed");
         uint8_t offscreen_header[0x44] = {};
@@ -1086,9 +1104,6 @@ void control_native_presentation_refusals() {
                   work_adapter, offscreen_header, 8, 4, 0x8058u, 0,
                   &offscreen_texture, &offscreen_target, reason, sizeof reason) == EU4_OK,
               c, "workload offscreen target creation failed");
-        submit_clear(offscreen_target, 8, 4, 0.0f, 0.0f, 1.0f, "workload offscreen clear failed");
-        submit_draw(work_target, 8, 4, oriented_program, offscreen_texture,
-                    1.0f, 1.0f, 1.0f, "workload oriented draw failed");
         uint8_t destination_header[0x44] = {};
         uint8_t destination_pixels[8 * 4 * 4] = {};
         Eu4TextureLevel destination_level = {};
@@ -1107,20 +1122,28 @@ void control_native_presentation_refusals() {
                   work_adapter, destination_header, &destination_texture, false,
                   &destination_index, reason, sizeof reason) == EU4_OK,
               c, "workload resolve destination creation failed");
+        submit_clear(offscreen_target, 8, 4, 0.0f, 0.0f, 1.0f, "workload offscreen clear failed");
+        submit_draw(offscreen_target, 8, 4, pattern_buffer, shader_program,
+                    work_texture_index, 1.0f, 1.0f, 1.0f, "workload pattern draw failed");
+        submit_clear(work_target, 8, 4, 0.0f, 0.0f, 0.0f, "workload second clear failed");
+        submit_draw(work_target, 8, 4, vertex_buffer, oriented_program,
+                    offscreen_texture, 1.0f, 1.0f, 1.0f, "workload oriented draw failed");
         bool resolved = false;
         check(eu4_live_metal_resolve_texture(
                   work_adapter, offscreen_target, destination_header, 8, 4,
                   reason, sizeof reason, 0, &resolved) == EU4_OK,
               c, "workload resolve failed");
+        submit_draw(work_target, 8, 4, destination_buffer, shader_program,
+                    destination_index, 1.0f, 1.0f, 1.0f, "workload destination draw failed");
         check(eu4_live_metal_present(work_adapter, 0x1234, reason, sizeof reason) == EU4_OK,
               c, "workload second presentation failed");
 
         Eu4Workload acquired = {};
         eu4_live_metal_get_report(work_adapter, &present_report);
-        const bool operations_ok = present_report.workload_operations == 9 &&
+        const bool operations_ok = present_report.workload_operations == 12 &&
             present_report.workload_sha256[0] != 0 &&
             eu4_workload_load(workload_dir.c_str(), &acquired, reason, sizeof reason) == EU4_OK &&
-            acquired.operation_count == 9;
+            acquired.operation_count == 12;
         bool kinds_ok = operations_ok;
         if (kinds_ok) {
             kinds_ok = acquired.operations[0].kind == EU4_OP_CLEAR &&
@@ -1130,8 +1153,11 @@ void control_native_presentation_refusals() {
                 acquired.operations[4].kind == EU4_OP_BUFFER_UPDATE &&
                 acquired.operations[5].kind == EU4_OP_CLEAR &&
                 acquired.operations[6].kind == EU4_OP_DRAW &&
-                acquired.operations[7].kind == EU4_OP_TRANSFER &&
-                acquired.operations[8].kind == EU4_OP_FRAME;
+                acquired.operations[7].kind == EU4_OP_CLEAR &&
+                acquired.operations[8].kind == EU4_OP_DRAW &&
+                acquired.operations[9].kind == EU4_OP_TRANSFER &&
+                acquired.operations[10].kind == EU4_OP_DRAW &&
+                acquired.operations[11].kind == EU4_OP_FRAME;
         }
         NSData *workload_json = [NSData dataWithContentsOfFile:
             [NSString stringWithFormat:@"%s/workload.json", workload_path.c_str()]];
@@ -1219,6 +1245,55 @@ void control_native_presentation_refusals() {
               (reason[0] ? reason : "later workload predecessor or selection mismatch"));
         eu4_workload_release(&later_workload);
         eu4_live_metal_shutdown(&later_adapter);
+    }
+
+    // The shared capture window defaults to the same 30 s as GL and expires
+    // before a selected frame can be published.
+    const auto timeout_dir = std::filesystem::path(out_dir) / "timeout-workload";
+    std::filesystem::create_directory(timeout_dir);
+    std::string timeout_path = timeout_dir.string();
+    Eu4LiveMetalConfig timeout_config = {};
+    timeout_config.checkpoint_out_dir = timeout_path.c_str();
+    timeout_config.present_indices[0] = 1;
+    timeout_config.present_indices[1] = 2;
+    timeout_config.present_count = 2;
+    timeout_config.duration_ms = 1;
+    Eu4LiveMetalAdapter *timeout_adapter = nullptr;
+    check(eu4_live_metal_adopt(layer, &timeout_config, &timeout_adapter, reason, sizeof reason) == EU4_OK,
+          c, "timeout workload adapter setup failed");
+    if (timeout_adapter) {
+        eu4_live_metal_set_backbuffer_size(timeout_adapter, 8, 4);
+        uint32_t timeout_target = EU4_NO_TARGET;
+        check(eu4_live_metal_default_target(timeout_adapter, &timeout_target, reason,
+                                             sizeof reason) == EU4_OK,
+              c, "timeout workload target setup failed");
+        Eu4Operation timeout_clear = {};
+        timeout_clear.kind = EU4_OP_CLEAR;
+        timeout_clear.value.clear.target = timeout_target;
+        timeout_clear.value.clear.mask = EU4_CLEAR_COLOR;
+        timeout_clear.value.clear.color[3] = 1.0f;
+        for (int i = 0; i < 4; ++i) timeout_clear.value.clear.state.color_mask[i] = 1;
+        timeout_clear.value.clear.state.depth_func = 0x201u;
+        timeout_clear.value.clear.state.viewport[2] = 8;
+        timeout_clear.value.clear.state.viewport[3] = 4;
+        timeout_clear.value.clear.state.gl_captured = true;
+        check(eu4_live_metal_submit_op(timeout_adapter, &timeout_clear, reason,
+                                       sizeof reason) == EU4_OK &&
+                  eu4_live_metal_present(timeout_adapter, 0x3333, reason,
+                                         sizeof reason) == EU4_OK,
+              c, "timeout workload first frame failed");
+        usleep(5000);
+        timeout_clear.value.clear.color[1] = 1.0f;
+        check(eu4_live_metal_submit_op(timeout_adapter, &timeout_clear, reason,
+                                       sizeof reason) == EU4_OK &&
+                  eu4_live_metal_present(timeout_adapter, 0x3333, reason,
+                                         sizeof reason) == EU4_OK,
+              c, "timeout workload second frame failed");
+        Eu4LiveMetalReport timeout_report = {};
+        eu4_live_metal_get_report(timeout_adapter, &timeout_report);
+        check(timeout_report.deadline_exceeded && timeout_report.frame_count == 1,
+              c, "Metal capture window expiry did not prevent the second selected frame");
+        eu4_live_metal_shutdown(&timeout_adapter);
     }
     std::filesystem::remove_all(out_dir);
     if (g_failures == base) pass(c);
@@ -2605,8 +2680,12 @@ void control_first_engine_clear_checkpoint() {
         NSData *retained = [NSData dataWithContentsOfFile:@(path.c_str())];
         check(destination.occurrence == 1 && destination.caller == 0x1234 &&
                   destination.width == 4 && destination.height == 2 && !destination.target_backed &&
-                  retained.length == 32 && !std::memcmp(retained.bytes, resolved_pixel, 4),
-              c, "the selected resolve did not retain the actual destination");
+                  retained.length == 32 && !std::memcmp(retained.bytes, resolved_pixel, 4) &&
+                  destination.source_width == 4 && destination.source_height == 2 &&
+                  destination.source_format == 0x8058u && destination.source_samples == 1 &&
+                  destination.source_before_valid && destination.destination_before_valid &&
+                  destination.resolve_width == 4 && destination.resolve_height == 2,
+              c, "the selected resolve did not retain the actual destination or its transfer witness");
         id<MTLTexture> actual = metal_texture(eu4_live_metal_resources(adapter), plain_tex_idx);
         [actual replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0
                             withBytes:white bytesPerRow:4];

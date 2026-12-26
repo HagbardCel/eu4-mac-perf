@@ -637,7 +637,7 @@ indexed retrieval.
 `eu4_inspect` summarizes a workload (operation, resource or program), a
 retained `native-trace` acquisition (`acquisition.json` digest, `artifact-admission`
 summary, `eu4_trace`-ready request selectors, lifecycle, optional Metal report
-summary with `presented_image_sha256` and `tail_events`, and bounded paged
+summary with `present_count` and `tail_events`, and bounded paged
 invocations), a retained `metal-capture` (`dsh-metal-*` or `dsh-metal-*/metal-live`,
 including receipt header up to 4 MiB or `omitted` if larger, report header with
 `ops_executed`/`caller_rva`/`init_witness`/`tail_events`, and paged `events`

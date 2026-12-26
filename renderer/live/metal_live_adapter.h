@@ -52,6 +52,10 @@ typedef struct {
     uint32_t caller, occurrence, texture, width, height, format, samples;
     bool bgra, target_backed;
     char sha256[65];
+    uint32_t source_width, source_height, source_format, source_samples;
+    uint32_t resolve_width, resolve_height;
+    bool source_drawable, source_before_valid, destination_before_valid;
+    char source_before_sha256[65], destination_before_sha256[65];
 } Eu4LiveMetalDestination;
 
 typedef struct {

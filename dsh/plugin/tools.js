@@ -273,6 +273,8 @@ export const DEFINITIONS = [
       minimum_stable_percent: { type: 'number' },
       reference_manifest: { type: 'string' }, actual_manifest: { type: 'string' },
       first_operation: { type: 'integer' }, operation_count: { type: 'integer' },
+      supersedes: { type: 'array', items: { type: 'string' } },
+      reason: { type: 'string', description: 'Why this exact GPU comparison resolves a prior discrepancy.' },
     },
     module: 'tools.compare',
     argv: (args, config) => {
@@ -594,6 +596,8 @@ const progressTool = {
       entry: { type: 'string' }, caller: { type: 'string' },
       invocations: { type: 'object', properties: Object.fromEntries(
         ['gl', 'gl-live', 'metal-live'].map(role => [role, { type: 'integer' }])) },
+      effect_occurrences: { type: 'object', properties: Object.fromEntries(
+        ['gl', 'gl-live', 'metal-live'].map(role => [role, { type: 'integer' }])) },
     } },
     effects: { type: 'array', items: { type: 'string' }, maxItems: 32 },
     changed: { type: 'string', enum: ['gl', 'metal', 'contract'] }, dossier: { type: 'string' },
@@ -791,12 +795,18 @@ async function invoke(ctx, config, definition, args, exec) {
     throw new ToolError('reviewed comparator revision changed during the session', true)
   }
   if (reviewedFrames && result.value.gpu_effect) {
-    if (config.reviewedContract && result.value.gpu_effect.identity?.contract_sha256 !== config.reviewedContract) {
+    const evidence = result.value.gpu_effect
+    if (config.reviewedContract && evidence.identity?.contract_sha256 !== config.reviewedContract) {
       fail('reviewed comparator revision changed during the session')
       throw new ToolError('reviewed comparator revision changed during the session', true)
     }
+    if (!['exact', 'divergent'].includes(evidence.disposition)) {
+      return { ...result.value, progression: evidence.disposition === 'incomparable'
+        ? 'Diagnostic only: input correspondence is unestablished'
+        : 'Unsupported GPU observation: ' + (evidence.findings?.[0] ?? evidence.disposition) }
+    }
     if (science && current && current.id === science.current()?.id && current.stage === science.current().stage) {
-      const id = science.observe(current.id, args, result.value.gpu_effect, true)
+      const id = science.observe(current.id, args, evidence, true)
       return id ? { ...result.value, id } : result.value
     }
   }

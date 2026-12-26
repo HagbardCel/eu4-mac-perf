@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import unittest
@@ -21,7 +22,7 @@ from tests.test_capture import (acquisition_patches, acquisition_receipt,
                                 assert_refused as _refused, build_scratch, scratch_copy,
                                 verify_problems)
 from tools import candidate as artifacts, capture, live_session, original_process
-from tools.compare import compare_observations
+from tools.compare import compare_observations, compare_pixels
 from tools.evidence import EvidenceError, sha256_bytes, sha256_file
 
 HOST_CONTROLS = ("adapter_and_fallback_lifecycle", "init_abi_witness_and_state_refusals",
@@ -100,6 +101,74 @@ class LiveMetalTests(unittest.TestCase):
                 self.assertEqual(result["status"], "exact", (label, result))
             result = compare_observations(gl, metal, reference_dir=g_dir, candidate_dir=m_dir)
             self.assertEqual(result["status"], "exact", result)
+
+            # Every consequential staged operation must affect the captured
+            # live observation. Removing it shifts later indices but must
+            # produce a detectably different replay image.
+            live_record = live["observations"][-1]
+            live_image = (directory / live_record["file"]).read_bytes()
+
+            def check_mutation(label, mutate, *, removed=None):
+                scratch = support.scratch(self, prefix=f"live-mutate-{label}-") / "workload"
+                shutil.copytree(directory, scratch)
+                document = json.loads((scratch / "workload.json").read_text())
+                mutate(document, scratch)
+                support.write_workload(scratch, document)
+                operation = live_record["operation"] - (1 if removed is not None and
+                                                         removed <= live_record["operation"] else 0)
+                target = live_record["target"]
+                out, _, manifest = support.replay_run(
+                    self, "gl", scratch, observations=[(operation, target)])
+                replay = next(item for item in manifest["observations"]
+                              if item["operation"] == operation)
+                replay_image = (out / replay["file"]).read_bytes()
+                comparison = compare_pixels(
+                    live_image, replay_image, width=live_record["width"],
+                    height=live_record["height"], reference_layout=live_record["layout"],
+                    reference_origin=live_record["origin"],
+                    actual_layout=replay["layout"], actual_origin=replay["origin"])
+                self.assertFalse(comparison["exact"], (label, comparison))
+
+            def replace_blob(document, root, resource_id, payload):
+                record = next(item for item in document["resources"]
+                              if item["id"] == resource_id)
+                (root / record["blob"]).write_bytes(payload)
+                record["bytes"] = len(payload)
+                record["sha256"] = sha256_bytes(payload)
+
+            def replace_update(label, resource_index, payload):
+                def mutate(document, root):
+                    identifier = document["operations"][resource_index]["data"]
+                    replace_blob(document, root, identifier, payload)
+                return mutate
+
+            def remove_operation(index, *, resource=False, program=None):
+                def mutate(document, root):
+                    operation = document["operations"].pop(index)
+                    if resource:
+                        identifier = operation.get("data")
+                        document["resources"] = [item for item in document["resources"]
+                                                 if item["id"] != identifier]
+                    if program is not None:
+                        document["programs"] = [item for item in document["programs"]
+                                                if item["id"] != program]
+                return mutate
+
+            check_mutation("texture-update",
+                           replace_update("texture-update", 3, bytes(16)))
+            changed = struct.pack("<12f", -1.0, 0.0, 1.0, 0.0, -1.0, 1.0,
+                                  -1.0, 1.0, 1.0, 0.0, 1.0, 1.0)
+            check_mutation("buffer-update",
+                           replace_update("buffer-update", 4, changed))
+            check_mutation("remove-texture-update",
+                           remove_operation(3, resource=True), removed=3)
+            check_mutation("remove-buffer-update",
+                           remove_operation(4, resource=True), removed=4)
+            check_mutation("remove-pattern-draw", remove_operation(6), removed=6)
+            check_mutation("remove-oriented-draw",
+                           remove_operation(8, program="program-1"), removed=8)
+            check_mutation("remove-resolve", remove_operation(9), removed=9)
+            check_mutation("remove-destination-draw", remove_operation(10), removed=10)
 
     def test_host_controls_arm64(self):
         self._host_controls("arm64")

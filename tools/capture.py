@@ -1304,6 +1304,96 @@ def _verify_target_continuity(target: dict, before: dict, problems: list[str]) -
         problems.append("the target format, samples or attachments disagree with continuity")
 
 
+def _semantic_prefix_sha256(workload: dict, through_operation: int) -> str | None:
+    """Digest the causal rendering operations and their semantic resources.
+
+    Serialization identities (resource names, program variants, translation
+    metadata) are backend-local and are normalized here. The ordered operation
+    prefix, resource descriptors and payloads remain semantic inputs.
+    """
+    operations = workload.get("operations")
+    if (not isinstance(operations, list) or type(through_operation) is not int or
+            not 0 <= through_operation < len(operations)):
+        return None
+    tables = {
+        "resource": {row["id"]: row for row in workload.get("resources", [])},
+        "program": {row["id"]: row for row in workload.get("programs", [])},
+        "target": {row["id"]: row for row in workload.get("targets", [])},
+        "texture": {row["id"]: row for row in workload.get("textures", [])},
+    }
+    id_kind = {identifier: kind for kind, rows in tables.items()
+               for identifier in rows}
+    depth_used = stencil_used = False
+    for operation in operations[:through_operation + 1]:
+        mask = operation.get("mask", 0)
+        if isinstance(mask, int):
+            depth_used = depth_used or bool(mask & 0x100)
+            stencil_used = stencil_used or bool(mask & 0x400)
+        state = operation.get("state")
+        if isinstance(state, dict):
+            depth = state.get("depth")
+            stencil = state.get("stencil")
+            depth_used = depth_used or (isinstance(depth, dict) and bool(
+                depth.get("test") or depth.get("write")))
+            stencil_used = stencil_used or (isinstance(stencil, dict) and bool(
+                stencil.get("test") or stencil.get("write")))
+    handles: dict[tuple[str, str], str] = {}
+    definitions: dict[str, object] = {}
+    occurrences: dict[str, int] = {}
+
+    def normalize(value, table_kind: str | None = None):
+        if isinstance(value, dict):
+            result = {}
+            for key in sorted(value):
+                if key == "id":
+                    continue
+                if table_kind == "resource" and key == "blob":
+                    continue
+                if table_kind == "program" and key == "translation":
+                    continue
+                if table_kind == "target" and (
+                        (not depth_used and key in ("depth_bits", "depth_name", "depth_format")) or
+                        (not stencil_used and key in ("stencil_bits", "stencil_name", "stencil_format"))):
+                    continue
+                result[key] = normalize(value[key])
+            return result
+        if isinstance(value, list):
+            return [normalize(item) for item in value]
+        if isinstance(value, str) and value in id_kind:
+            return reference(id_kind[value], value)
+        return value
+
+    def reference(kind: str, identifier: str) -> str:
+        cached = handles.get((kind, identifier))
+        if cached is not None:
+            return cached
+        definition = normalize(tables[kind].get(identifier), kind)
+        if kind == "program":
+            key = "program:" + sha256_bytes(
+                json.dumps(definition, sort_keys=True, separators=(",", ":")).encode())
+            handle = key
+        else:
+            key = kind + ":" + sha256_bytes(
+                json.dumps(definition, sort_keys=True, separators=(",", ":")).encode())
+            occurrence = occurrences.get(key, 0)
+            occurrences[key] = occurrence + 1
+            handle = f"{key}:{occurrence}"
+        handles[(kind, identifier)] = handle
+        definitions.setdefault(handle, definition)
+        return handle
+
+    prefix = [normalize(operation) for operation in operations[:through_operation + 1]]
+    output = workload.get("output")
+    document = {
+        "format": "eu4-semantic-prefix/v1",
+        "operations": prefix,
+        "definitions": definitions,
+        "output": reference("target", output) if output in tables["target"] else output,
+    }
+    return sha256_bytes(json.dumps(document, sort_keys=True,
+                                  separators=(",", ":")).encode())
+
+
 def _verify_workload(directory: Path, request: dict, observation: dict,
                      problems: list[str], *, prefix: bool = False,
                      frame: dict | None = None) -> None:
@@ -1681,7 +1771,9 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             image = matches[0]
             frame.update(operation=image["operation"], target=image["target"],
                          input_sha256=files["workload.json"]["sha256"],
-                         workload_sha256=files["workload.json"]["sha256"])
+                         workload_sha256=files["workload.json"]["sha256"],
+                         prefix_sha256=_semantic_prefix_sha256(
+                             workload, image["operation"]))
 
 
 FRAME_IMAGE = re.compile(r"frame-[0-9]+-pre\.bgra")
@@ -1793,17 +1885,8 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
             interface = translator._program_interface(manifest, program_operations)
             if interface is None:
                 continue
-            attributes, samplers, _uniforms, flipped = interface
-            recorded = translator._recorded_translation(programs.get(identifier))
-            if recorded is None:
-                raise EvidenceError("a live Metal program lacks its translation identity")
-            recorded_attributes, recorded_samplers = recorded
-            if ({name: location for name, (location, _width) in attributes.items()} !=
-                    {name: location for name, (location, _width) in recorded_attributes.items()} or
-                    {name: unit for name, unit in samplers.items()} !=
-                    {name: unit for name, (unit, _flip) in recorded_samplers.items()} or
-                    {name for name, (_unit, flip) in recorded_samplers.items() if flip} != flipped):
-                raise EvidenceError("a live Metal program translation identity disagrees with its captured draws")
+            translator._validate_recorded_translation(
+                programs.get(identifier), interface, required=True)
     except translator.TranslationError as error:
         raise EvidenceError(f"Metal workload translation identity is invalid: {error}") from error
     paths = {path.name, "observations.json", "request.json", "metal-live-config.json",
@@ -1829,7 +1912,9 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
         if record is not None:
             frame.update(operation=record["operation"], target=record["target"],
                          input_sha256=report["workload_sha256"],
-                         workload_sha256=report["workload_sha256"])
+                         workload_sha256=report["workload_sha256"],
+                         prefix_sha256=_semantic_prefix_sha256(
+                             manifest, record["operation"]))
     with TemporaryDirectory(prefix="eu4-workload-admission-") as output:
         status = replay("gl", directory, Path(output), timeout=30, workload_admission=True)
     if not status["ok"]:
@@ -1858,8 +1943,12 @@ def _verify_metal_destination(directory: Path, report: dict, selection: dict,
     if len(_identities(directory, controls)) != len(controls):
         raise EvidenceError("the Metal destination aliases acquisition records")
     payload = verified_file(directory, DESTINATION_IMAGE, size, record["sha256"])
+    witness = _metal_resolve_witness(record)
     if frame is not None and frame["file"] == DESTINATION_IMAGE:
-        frame.update(record, bytes=payload, kind="destination", anchor=_resolve_anchor(selection))
+        frame.update(record, bytes=payload, kind="destination",
+                     anchor=_resolve_anchor(selection))
+        if witness is not None:
+            frame["resolve_witness"] = witness
     return record
 
 
@@ -1891,6 +1980,112 @@ def verified_frame(path: Path, *, role: str) -> tuple[bytes, dict]:
             operational["problems"] + result["scientific"]["problems"]))
     return frame.pop("bytes"), dict(frame, acquisition=acquisition, mode=mode,
                                     site=request.get("site"))
+
+
+def _witness_digest(value: object) -> str | None:
+    return value if isinstance(value, str) and SHA256.fullmatch(value) else None
+
+
+def _gl_resolve_witness(observation: dict, event: dict) -> dict | None:
+    source = event.get("source_before")
+    destination = event.get("dst_after")
+    native = event.get("native")
+    if not isinstance(source, dict) or not isinstance(destination, dict) or \
+            not isinstance(native, dict):
+        return None
+    kind = event.get("kind")
+    if kind in BLIT_KINDS:
+        source_region = native.get("source_region")
+        destination_region = native.get("destination_region")
+        mask, filter_ = native.get("mask"), native.get("filter")
+        fully = bool(
+            isinstance(source_region, list) and len(source_region) == 4 and
+            isinstance(destination_region, list) and len(destination_region) == 4 and
+            mask is not None and mask & 0x4000 and
+            destination_region[0] <= 0 and destination_region[1] <= 0 and
+            destination_region[2] >= destination.get("width", 0) and
+            destination_region[3] >= destination.get("height", 0))
+    else:
+        source_rect = native.get("source_region")
+        offset = native.get("destination_offset")
+        if (not isinstance(source_rect, list) or len(source_rect) != 4 or
+                not isinstance(offset, list) or len(offset) != 2):
+            return None
+        sx, sy, sw, sh = source_rect
+        dx, dy = offset
+        source_region = [sx, sy, sx + sw, sy + sh]
+        destination_region = [dx, dy, dx + sw, dy + sh]
+        mask, filter_ = 0x4000, 0x2600
+        fully = bool(dx <= 0 and dy <= 0 and dx + sw >= destination.get("width", 0) and
+                     dy + sh >= destination.get("height", 0))
+    if not all(isinstance(value, int) and not isinstance(value, bool)
+               for value in (*source_region, *destination_region)):
+        return None
+    attachment_type = destination.get("attachment_type")
+    destination_kind = ("texture-level" if attachment_type == 0x1702 else
+                        "drawable" if destination.get("draw_framebuffer") == 0 else
+                        "renderbuffer-level" if attachment_type == 0x8D41 else "unknown")
+    return {
+        "format": "eu4-resolve-witness/v1",
+        "operation": "resolve-destination",
+        "source": {
+            "kind": "drawable" if source.get("draw_framebuffer") == 0 else "render-target",
+            "width": source.get("width"), "height": source.get("height"),
+            "format": source.get("format"),
+            "samples": max(1, source.get("samples") or 0),
+            "content_sha256": _witness_digest(event.get("source_before_sha256")),
+        },
+        "destination": {
+            "kind": destination_kind, "level": destination.get("attachment_level"),
+            "width": destination.get("width"), "height": destination.get("height"),
+            "format": destination.get("format"),
+            "samples": max(1, destination.get("samples") or 0),
+            "previous_sha256": _witness_digest(event.get("dst_before_sha256")),
+            "fully_overwritten": fully,
+        },
+        "source_region": source_region, "destination_region": destination_region,
+        "mask": mask, "filter": filter_,
+    }
+
+
+def _metal_resolve_witness(record: dict) -> dict | None:
+    keys = ("source_width", "source_height", "source_format", "source_samples",
+            "resolve_width", "resolve_height", "source_drawable",
+            "source_before_sha256", "destination_before_sha256")
+    if not any(key in record for key in keys):
+        return None
+    if any(key not in record for key in keys):
+        raise EvidenceError("the Metal resolve witness is incomplete")
+    values = [record[key] for key in keys[:6]]
+    if any(not _integer(value) or value <= 0 for value in values):
+        raise EvidenceError("the Metal resolve witness has an invalid extent or format")
+    if type(record["source_drawable"]) is not bool:
+        raise EvidenceError("the Metal resolve witness has an invalid source kind")
+    for key in ("source_before_sha256", "destination_before_sha256"):
+        value = record.get(key)
+        if value is not None and _witness_digest(value) is None:
+            raise EvidenceError("the Metal resolve witness has an invalid content digest")
+    width, height = record["resolve_width"], record["resolve_height"]
+    return {
+        "format": "eu4-resolve-witness/v1",
+        "operation": "resolve-destination",
+        "source": {
+            "kind": "drawable" if record["source_drawable"] else "render-target",
+            "width": record["source_width"], "height": record["source_height"],
+            "format": record["source_format"], "samples": record["source_samples"],
+            "content_sha256": _witness_digest(record.get("source_before_sha256")),
+        },
+        "destination": {
+            "kind": "texture-level", "level": 0,
+            "width": record["width"], "height": record["height"],
+            "format": record["format"], "samples": record["samples"],
+            "previous_sha256": _witness_digest(record.get("destination_before_sha256")),
+            "fully_overwritten": bool(width == record["width"] and height == record["height"]),
+        },
+        "source_region": [0, 0, width, height],
+        "destination_region": [0, 0, width, height],
+        "mask": 0x4000, "filter": 0x2600,
+    }
 
 
 def _verify_transfer(directory: Path, request: dict, observation: dict, frame: dict | None) -> None:
@@ -1956,6 +2151,9 @@ def _verify_transfer(directory: Path, request: dict, observation: dict, frame: d
                      samples=samples, format=after["format"], layout="BGRA8", origin="lower_left",
                      kind="destination", anchor=anchor, destination=after, operation=kind,
                      transfer_index=index, side=event["side"])
+        witness = _gl_resolve_witness(observation, event)
+        if witness is not None:
+            frame["resolve_witness"] = witness
 
 
 def _verify_diagnostic(directory: Path, observation: dict, records: list, limit: int,

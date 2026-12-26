@@ -952,16 +952,23 @@ test('reviewed GPU effects enter the existing scientific progression state', asy
     evidence: 'gpu', disposition: 'exact', findings: [], effects: ['presented-frame-pixels'],
     input_differences: {},
     identity: {
-      reference: { entry: '0x15ea6cb', caller: '0x149db0e', invocation: 1, mode: 'gl',
+      reference: { entry: '0x15ea6cb', caller: '0x149db0e', effect_occurrence: 1,
+        invocation: null, invocation_kind: 'effect', mode: 'gl',
         acquisition: 'o', observation_sha256: 'oa', executable_sha256: 'exe' },
-      candidate: { entry: '0x15ea6cb', caller: '0x149db0e', invocation: 1, mode: 'gl-live',
+      candidate: { entry: '0x15ea6cb', caller: '0x149db0e', effect_occurrence: 1,
+        invocation: null, invocation_kind: 'effect', mode: 'gl-live',
         acquisition: 'g', observation_sha256: 'og', executable_sha256: 'exe' },
     },
   }
+  let diagnostic = false
   const worker = spec => {
     if (spec.argv.includes('tools.compare'))
       return settledWorker({ exact: true, status: 'exact', pixels: 2,
-        mismatched_pixels: 0, comparator_revision: COMMIT, gpu_effect: gpuEffect },
+        mismatched_pixels: 0, comparator_revision: COMMIT,
+        gpu_effect: diagnostic ? { ...gpuEffect, disposition: 'incomparable',
+          effects: [], input_correspondence: 'unestablished',
+          findings: ['the GPU observations do not establish corresponding rendering inputs'] }
+          : gpuEffect },
       { exitCode: 0, signal: null })()
     const index = spec.argv.indexOf('--progress')
     if (index >= 0) {
@@ -974,7 +981,7 @@ test('reviewed GPU effects enter the existing scientific progression state', asy
   const { h, agent } = await enteredSession(t, { integrationCommit: COMMIT, worker })
   const invoke = (name, args) => h.mounted.get(name).execute(args, { agent })
   const scope = { entry: '0x15ea6cb', caller: '0x149db0e',
-    invocations: { gl: 1, 'gl-live': 1, 'metal-live': 1 } }
+    effect_occurrences: { gl: 1, 'gl-live': 1, 'metal-live': 1 } }
   const opened = await invoke('eu4_progress', { action: 'open',
     question: 'Does the presented GPU frame correspond?', scope,
     effects: ['presented-frame-pixels'] })
@@ -991,6 +998,12 @@ test('reviewed GPU effects enter the existing scientific progression state', asy
   assert.equal(compared.exact, true)
   assert.deepEqual(compared.gpu_effect, gpuEffect)
   assert.equal(typeof compared.id, 'string')
+  diagnostic = true
+  const diagnosticResult = await invoke('eu4_compare', {
+    reference: 'evidence:' + reference, actual: 'evidence:' + actual })
+  assert.match(diagnosticResult.progression, /Diagnostic only/)
+  assert.equal(diagnosticResult.id, undefined)
+  diagnostic = false
   const active = (await invoke('eu4_progress', { action: 'advance', id: opened.active.id }))
   assert.equal(active.ok, true, JSON.stringify(active))
   assert.equal(active.active.stage, 'metal')

@@ -59,6 +59,7 @@
 #endif
 
 #include "gl/readback.h"
+#include "sha256.h"
 
 #define EU4_GL_MAX_EXTENT 8192
 #define EU4_GL_MAX_IMAGE_BYTES (128u * 1024u * 1024u)
@@ -188,11 +189,11 @@ static Eu4Status pending_error(Eu4GlObservation *observation, int phase,
     return execution(reason, reason_size, "draw_gl_error 0x%x", (unsigned)error);
 }
 
-static Eu4Status read_attachment_buffer(Eu4GlObservation *observation, int phase,
-                                        GLenum fbo_target, GLint fbo_name,
-                                        GLenum read_buf, int width, int height,
-                                        int samples, char *reason,
-                                        size_t reason_size) {
+static Eu4Status read_attachment_image(Eu4GlObservation *observation,
+                                       GLenum fbo_target, GLint fbo_name,
+                                       GLenum read_buf, int width, int height,
+                                       int samples, uint8_t **image_out,
+                                       char *reason, size_t reason_size) {
     size_t bytes = (size_t)width * (size_t)height * 4u;
     if (bytes == 0 || bytes > EU4_GL_MAX_IMAGE_BYTES) {
         return unsupported(reason, reason_size, "attachment_extent_unsupported");
@@ -252,8 +253,22 @@ static Eu4Status read_attachment_buffer(Eu4GlObservation *observation, int phase
     if (readback != GL_NO_ERROR) {
         return execution(reason, reason_size, "readback_failed");
     }
+    *image_out = image;
+    return EU4_OK;
+}
+
+static Eu4Status read_attachment_buffer(Eu4GlObservation *observation, int phase,
+                                        GLenum fbo_target, GLint fbo_name,
+                                        GLenum read_buf, int width, int height,
+                                        int samples, char *reason,
+                                        size_t reason_size) {
+    uint8_t *image = NULL;
+    Eu4Status status = read_attachment_image(
+        observation, fbo_target, fbo_name, read_buf, width, height, samples,
+        &image, reason, reason_size);
+    if (status != EU4_OK) return status;
     observation->image[phase] = image;
-    observation->image_bytes[phase] = bytes;
+    observation->image_bytes[phase] = (size_t)width * (size_t)height * 4u;
     return EU4_OK;
 }
 
@@ -466,9 +481,9 @@ static Eu4Status collect_fbo_witness(Eu4GlObservation *observation, int phase,
     if (switched_draw) glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw);
     if (status != EU4_OK || !allow_read) return status;
 
+    if (phase == 0 && observation->skip_pre_image) return EU4_OK;
     if (phase == 1 && observation->skip_post_image) return EU4_OK;
     if (phase == 0 && !observation->drawable_image) {
-        if (observation->skip_pre_image) return EU4_OK;
         if (observation->known_attachment &&
             observation->known_attachment(observation->attachment_owner, witness)) {
             return EU4_OK;
@@ -1797,6 +1812,77 @@ Eu4Status eu4_gl_observe_blit(Eu4GlObservation *observation,
         transfer->framebuffer_srgb = srgb;
     }
     return finish_phase(status, observation, 0, reason, reason_size);
+}
+
+Eu4Status eu4_gl_observe_transfer_witness(Eu4GlObservation *observation,
+                                          uint32_t destination_target,
+                                          int destination_level,
+                                          Eu4GlTransferWitness *witness,
+                                          char *reason, size_t size) {
+    if (observation == NULL || witness == NULL) {
+        return invalid(reason, size, "transfer witness inputs are missing");
+    }
+    memset(witness, 0, sizeof(*witness));
+    if (observation->continuity[0].width <= 0 ||
+        observation->continuity[0].height <= 0) {
+        return invalid(reason, size, "transfer destination witness is missing");
+    }
+    witness->destination_before = observation->continuity[0];
+    Eu4GlContinuity *source = &witness->source;
+    GLint read_fbo = query_int(GL_READ_FRAMEBUFFER_BINDING);
+    GLint read_buf = query_int(GL_READ_BUFFER);
+    Eu4Status status = collect_fbo_witness(observation, 0, GL_READ_FRAMEBUFFER,
+                                           read_fbo, read_buf, source, false,
+                                           reason, size);
+    if (status != EU4_OK) return status;
+    if (source->width <= 0 || source->height <= 0 ||
+        source->width > EU4_GL_MAX_EXTENT || source->height > EU4_GL_MAX_EXTENT) {
+        return unsupported(reason, size, "transfer source extent is unsupported");
+    }
+    uint8_t *pixels = NULL;
+    status = read_attachment_image(observation, GL_READ_FRAMEBUFFER, read_fbo,
+                                   read_buf, source->width, source->height,
+                                   source->samples, &pixels, reason, size);
+    if (status != EU4_OK) return status;
+    if (!eu4_sha256_image(pixels, (size_t)source->width * source->height * 4u,
+                          (uint32_t)source->width, (uint32_t)source->height,
+                          true, true, witness->source_sha256)) {
+        return execution(reason, size, "transfer source digest failed");
+    }
+
+    const Eu4GlContinuity *destination = &witness->destination_before;
+    if (destination->width <= 0 || destination->height <= 0 ||
+        destination->width > EU4_GL_MAX_EXTENT ||
+        destination->height > EU4_GL_MAX_EXTENT) {
+        return unsupported(reason, size, "transfer destination extent is unsupported");
+    }
+    size_t bytes = (size_t)destination->width * destination->height * 4u;
+    if (bytes == 0 || bytes > EU4_GL_MAX_IMAGE_BYTES) {
+        return unsupported(reason, size, "transfer destination extent is unsupported");
+    }
+    if (destination_target == 0) {
+        status = read_attachment_image(observation, GL_DRAW_FRAMEBUFFER,
+                                       destination->draw_framebuffer,
+                                       destination->draw_buffer,
+                                       destination->width, destination->height,
+                                       destination->samples, &pixels, reason, size);
+    } else if (destination_target == GL_TEXTURE_2D && destination_level >= 0) {
+        pixels = take(observation, bytes);
+        if (pixels == NULL) return execution(reason, size, "out_of_memory");
+        if (read_bound_texture(destination_target, destination_level, pixels) != GL_NO_ERROR)
+            return execution(reason, size, "transfer destination readback failed");
+        status = EU4_OK;
+    } else {
+        return unsupported(reason, size, "transfer destination readback unsupported");
+    }
+    if (status != EU4_OK) return status;
+    if (!eu4_sha256_image(pixels, bytes, (uint32_t)destination->width,
+                          (uint32_t)destination->height, true, true,
+                          witness->destination_before_sha256)) {
+        return execution(reason, size, "transfer destination digest failed");
+    }
+    witness->present = true;
+    return EU4_OK;
 }
 
 Eu4Status eu4_gl_observe_destination(Eu4GlObservation *observation, int phase,

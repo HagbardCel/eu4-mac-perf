@@ -201,6 +201,46 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertIn("outside the declared reconstruction domain",
                       " ".join(candidate_tail["duplicate_or_malformed"]))
 
+    def test_effective_empty_domain_and_identical_bounds_are_rejected(self):
+        a = (10, 20, 30, 255)
+        def entry(op):
+            return (op, 0, a, 2, 2, "RGBA8")
+
+        def run(reference_entries, candidate_entries, *, reference_stop=None,
+                candidate_stop=None, operation_count=None):
+            reference_dir = support.scratch(self, prefix="reference-")
+            candidate_dir = support.scratch(self, prefix="candidate-")
+            reference = self.manifest(reference_dir, reference_entries, "reference")
+            candidate = self.manifest(candidate_dir, candidate_entries, "completed")
+            reference["input_sha256"] = candidate["input_sha256"] = "a" * 64
+            if reference_stop is not None:
+                reference["stop_after"] = reference_stop
+            if candidate_stop is not None:
+                candidate["stop_after"] = candidate_stop
+            return compare_observations(
+                reference, candidate, reference_dir=reference_dir,
+                candidate_dir=candidate_dir, operation_count=operation_count)
+
+        empty = run([entry(5)], [], candidate_stop=2, operation_count=3)
+        self.assertEqual(empty["status"], "incomplete")
+        self.assertFalse(empty["exact"])
+        self.assertEqual(empty["observations"], 0)
+        self.assertIsNone(empty["verified_prefix"])
+        self.assertIn("empty in the declared comparison domain",
+                      " ".join(empty["duplicate_or_malformed"]))
+
+        identical = run([entry(0)], [entry(0)], reference_stop=0,
+                        candidate_stop=0, operation_count=2)
+        self.assertEqual(identical["status"], "incomplete")
+        self.assertIn("exceeds the reference replay bound",
+                      " ".join(identical["duplicate_or_malformed"]))
+        self.assertIn("exceeds the candidate replay bound",
+                      " ".join(identical["duplicate_or_malformed"]))
+
+        bounded = run([entry(0), entry(1)], [entry(0)],
+                      reference_stop=1, candidate_stop=0, operation_count=1)
+        self.assertEqual(bounded["status"], "exact", bounded)
+
     def test_observation_manifest_identity_and_order_are_enforced(self):
         reference_dir = support.scratch(self, prefix="reference-")
         candidate_dir = support.scratch(self, prefix="candidate-")
@@ -358,38 +398,46 @@ class ObservationComparisonTests(unittest.TestCase):
             candidate_dir=other_out,
             operation_count=1)["correspondence"]["workload"], "mismatched")
 
-    def test_gpu_effect_requires_invocation_boundary_and_scene_inputs(self):
+    def test_gpu_effect_requires_witnesses_not_serialization_identity(self):
         from tools.evidence import sha256_bytes
 
-        def frame(mode, *, input_sha="i" * 64, operation=1, caller="0x1234",
-                  invocation=1, kind="frame"):
-            return {
+        def frame(mode, *, prefix_sha="1" * 64, caller="0x1234", occurrence=1,
+                  kind="frame", witness=None, input_sha="i" * 64):
+            item = {
                 "mode": mode, "kind": kind,
                 "anchor": {"entry": "_GfxPresent", "caller": caller,
-                           "invocation": invocation},
+                           "invocation": occurrence},
                 "executable_sha256": "e" * 64,
                 "observation_sha256": ("a" if mode == "gl" else "b") * 64,
                 "library_sha256": ("l" if mode == "gl" else "m") * 64,
-                "input_sha256": input_sha, "operation": operation,
-                "target": 0, "width": 2, "height": 1,
-                "layout": "BGRA8", "origin": "top_left",
+                "input_sha256": input_sha, "prefix_sha256": prefix_sha,
+                "width": 2, "height": 1, "layout": "BGRA8", "origin": "top_left",
             }
+            if witness is not None:
+                item["resolve_witness"] = witness
+            return item
+
         reference = frame("gl")
-        actual = frame("gl-live")
+        actual = frame("gl-live", input_sha="different" * 7)
         exact = fc.gpu_effect_record(
             "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
             reference, actual, paired=True, pixel_exact=True)
         self.assertEqual(exact["disposition"], "exact", exact)
         self.assertEqual(exact["effects"], ["presented-frame-pixels"])
+        self.assertEqual(exact["input_correspondence"], "matched")
         self.assertEqual(exact["identity"]["reference"]["entry"], fc.PRESENT_ENTRY)
         self.assertEqual(exact["identity"]["reference"]["caller"], "0x1234")
+        self.assertEqual(exact["identity"]["reference"]["effect_occurrence"], 1)
+        self.assertIsNone(exact["identity"]["reference"]["invocation"])
+        self.assertEqual(exact["identity"]["reference"]["invocation_kind"], "effect")
+
         mismatched = fc.gpu_effect_record(
             "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
-            reference, frame("gl-live", input_sha="different" * 7),
+            reference, frame("gl-live", prefix_sha="2" * 64),
             paired=True, pixel_exact=True)
         self.assertEqual(mismatched["disposition"], "incomparable")
         self.assertEqual(mismatched["effects"], [])
-        self.assertIn("scene inputs", " ".join(mismatched["findings"]))
+        self.assertIn("rendering inputs", " ".join(mismatched["findings"]))
         different_pixel = fc.gpu_effect_record(
             "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
             reference, actual, paired=True, pixel_exact=False)
@@ -397,9 +445,57 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(different_pixel["effects"], [])
         wrong_anchor = fc.gpu_effect_record(
             "/tmp/frame-0-pre.bgra", "/tmp/frame-1-present.bgra",
-            reference, frame("gl-live", invocation=2),
+            reference, frame("gl-live", occurrence=2),
             paired=True, pixel_exact=True)
         self.assertEqual(wrong_anchor["disposition"], "incomparable")
+
+        witness = {
+            "format": "eu4-resolve-witness/v1", "operation": "resolve-destination",
+            "source": {"kind": "render-target", "width": 4, "height": 2,
+                       "format": 0x8058, "samples": 1,
+                       "content_sha256": "1" * 64},
+            "destination": {"kind": "texture-level", "level": 0, "width": 4,
+                            "height": 2, "format": 0x8058, "samples": 1,
+                            "previous_sha256": "2" * 64,
+                            "fully_overwritten": False},
+            "source_region": [0, 0, 4, 2],
+            "destination_region": [0, 0, 4, 2],
+            "mask": 0x4000, "filter": 0x2600,
+        }
+        def resolve(mode, data, *, input_sha="x" * 64):
+            return {
+                "mode": mode, "kind": "destination",
+                "anchor": {"entry": "_GfxResolve", "caller": "0x1234",
+                           "occurrence": 1, "resource": "destination",
+                           "phase": "after"},
+                "executable_sha256": "e" * 64,
+                "observation_sha256": ("c" if mode == "gl" else "d") * 64,
+                "library_sha256": ("l" if mode == "gl" else "m") * 64,
+                "input_sha256": input_sha, "resolve_witness": data,
+                "width": 4, "height": 2, "layout": "BGRA8",
+                "origin": "lower_left",
+            }
+        resolved = fc.gpu_effect_record(
+            "/tmp/destination-post.bgra", "/tmp/destination-post-2.bgra",
+            resolve("gl", witness, input_sha="a" * 64),
+            resolve("gl-live", witness, input_sha="b" * 64),
+            paired=True, pixel_exact=True)
+        self.assertEqual(resolved["disposition"], "exact", resolved)
+        self.assertEqual(resolved["effects"], ["resolve-destination-pixels"])
+        changed = json.loads(json.dumps(witness))
+        changed["source"]["content_sha256"] = "3" * 64
+        mismatch = fc.gpu_effect_record(
+            "/tmp/destination-post.bgra", "/tmp/destination-post-2.bgra",
+            resolve("gl", witness), resolve("gl-live", changed),
+            paired=True, pixel_exact=True)
+        self.assertEqual(mismatch["disposition"], "incomparable")
+        incomplete = json.loads(json.dumps(witness))
+        incomplete["source"]["content_sha256"] = None
+        incomplete_result = fc.gpu_effect_record(
+            "/tmp/destination-post.bgra", "/tmp/destination-post-2.bgra",
+            resolve("gl", incomplete), resolve("gl-live", incomplete),
+            paired=True, pixel_exact=True)
+        self.assertEqual(incomplete_result["disposition"], "incomparable")
 
         # Re-admission recomputes every identity and the exact pixel bytes.
         lib = support.scratch(self, prefix="gpu-lib-") / "libeu4-gl-live.dylib"
@@ -431,8 +527,11 @@ class ObservationComparisonTests(unittest.TestCase):
                 mock.patch("tools.capture.verified_frame", side_effect=verified):
             self.assertTrue(fc._gpu_progress_admissible(record, plan))
             tampered = json.loads(json.dumps(record))
-            tampered["observations"][1]["input_sha256"] = "wrong"
+            tampered["observations"][1]["prefix_sha256"] = "2" * 64
             self.assertFalse(fc._gpu_progress_admissible(tampered, plan))
+            tampered = json.loads(json.dumps(record))
+            tampered["observations"][1]["input_sha256"] = "ignored-workload-digest"
+            self.assertTrue(fc._gpu_progress_admissible(tampered, plan))
             tampered = json.loads(json.dumps(record))
             tampered["observations"][0]["executable_sha256"] = "different"
             self.assertFalse(fc._gpu_progress_admissible(tampered, plan))

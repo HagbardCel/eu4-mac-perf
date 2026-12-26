@@ -261,11 +261,6 @@ bool write_report_locked() {
                 @"file": @(frame.file), @"sha256": @(frame.sha256)}];
         }
         payload[@"presented_frames"] = frames;
-        if (live.frame_count && live.frames[0].index == 1) {
-            payload[@"presented_reached"] = @YES;
-            payload[@"presented_image"] = @(live.frames[0].file);
-            payload[@"presented_image_sha256"] = @(live.frames[0].sha256);
-        }
         const auto &dst = live.destination;
         if (dst.occurrence) {
             payload[@"destination"] = @{@"caller_rva": @(dst.caller), @"occurrence": @(dst.occurrence),
@@ -274,7 +269,15 @@ bool write_report_locked() {
                 @"width": @(dst.width), @"height": @(dst.height), @"samples": @(dst.samples),
                 @"format": @(dst.format), @"layout": dst.bgra ? @"BGRA8" : @"RGBA8",
                 @"target_backed": @(dst.target_backed), @"origin": dst.target_backed ? @"top_left" : @"lower_left",
-                @"file": @"destination-post.bgra", @"sha256": @(dst.sha256)};
+                @"file": @"destination-post.bgra", @"sha256": @(dst.sha256),
+                @"source_width": @(dst.source_width), @"source_height": @(dst.source_height),
+                @"source_format": @(dst.source_format), @"source_samples": @(dst.source_samples),
+                @"resolve_width": @(dst.resolve_width), @"resolve_height": @(dst.resolve_height),
+                @"source_drawable": @(dst.source_drawable ? YES : NO),
+                @"source_before_sha256": dst.source_before_valid
+                    ? @(dst.source_before_sha256) : [NSNull null],
+                @"destination_before_sha256": dst.destination_before_valid
+                    ? @(dst.destination_before_sha256) : [NSNull null]};
         }
         if (live.workload_sha256[0]) {
             payload[@"workload_sha256"] = @(live.workload_sha256);

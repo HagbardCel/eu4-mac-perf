@@ -197,6 +197,25 @@ Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
 /* Acquisition scope for an already admitted workload. No GL queries. */
 Eu4Status eu4_gl_capture_domain(const Eu4Workload *workload, char *reason, size_t size);
 
+/* Independently witnessed transfer inputs: the source colour contents
+ * before the transfer and the destination's previous contents. */
+typedef struct {
+    Eu4GlContinuity source;
+    char source_sha256[65];
+    Eu4GlContinuity destination_before;
+    char destination_before_sha256[65];
+    bool present;
+} Eu4GlTransferWitness;
+
+/* Collect the source and pre-transfer destination witnesses for the selected
+ * transfer. Must run after eu4_gl_observe_destination(phase 0) and before
+ * forwarding the transfer. */
+Eu4Status eu4_gl_observe_transfer_witness(Eu4GlObservation *observation,
+                                          uint32_t destination_target,
+                                          int destination_level,
+                                          Eu4GlTransferWitness *witness,
+                                          char *reason, size_t reason_size);
+
 /* Free every allocation held by the observation. */
 void eu4_gl_observation_release(Eu4GlObservation *observation);
 
