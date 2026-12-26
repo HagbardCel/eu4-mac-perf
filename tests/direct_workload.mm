@@ -457,7 +457,7 @@ static GLuint compile_control_program(const char *vertex_source,
     return program;
 }
 
-static int run_drawable_capture_control(bool startup_msaa = false) {
+static int run_drawable_capture_control(bool startup_msaa = false, bool engine_present = false) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000, -10000, 4, 4)
@@ -499,6 +499,25 @@ static int run_drawable_capture_control(bool startup_msaa = false) {
             [probe flushBuffer];
             [NSOpenGLContext clearCurrentContext];
         }
+        [drawable clearDrawable];
+        [window orderOut:nil];
+        return 0;
+    }
+    if (engine_present) {
+        using Present = void (*)(void *);
+        Present present = (Present)dlsym(RTLD_DEFAULT, "eu4_gl_live_present");
+        if (!present) return 4;
+        glViewport(0, 0, 4, 4);
+        glClearColor(1, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        // Unselected non-engine startup swap after the drawable is known.
+        [drawable flushBuffer];
+        glClearColor(0, 1, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        present((__bridge void *)drawable);
+        glClearColor(0, 0, 1, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        present((__bridge void *)drawable);
         [drawable clearDrawable];
         [window orderOut:nil];
         return 0;
@@ -2434,7 +2453,7 @@ int main(int argc, char **argv) {
         NSString *output = nil;
         NSString *provenance = nil;
         bool capture = false, depth = false, rgb_texture = false, drawable = false,
-             startup_msaa = false, transfer_chain = false;
+             startup_msaa = false, engine_present = false, transfer_chain = false;
         CaptureControl control = CaptureControl::Single;
         bool incremental = false, engine_draw_unit = false;
         bool cube_observation = false, preexisting_error = false;
@@ -2449,6 +2468,7 @@ int main(int argc, char **argv) {
             else if ([flag isEqualToString:@"--metadata"]) control = CaptureControl::Metadata;
             else if ([flag isEqualToString:@"--drawable"]) drawable = true;
             else if ([flag isEqualToString:@"--startup-msaa"]) startup_msaa = true;
+            else if ([flag isEqualToString:@"--engine-present"]) engine_present = true;
             else if ([flag isEqualToString:@"--transfer-chain"]) transfer_chain = true;
             else if ([flag isEqualToString:@"--provenance"] && i + 1 < argc)
                 provenance = @(argv[++i]);
@@ -2488,6 +2508,7 @@ int main(int argc, char **argv) {
         if (capture) {
             if (provenance) return run_provenance_control(provenance);
             if (transfer_chain) return run_transfer_chain_control();
+            if (engine_present) return run_drawable_capture_control(false, true);
             return (drawable || startup_msaa) ? run_drawable_capture_control(startup_msaa) :
                 run_capture_control(input, output, depth, rgb_texture, control);
         }

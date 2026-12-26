@@ -1184,6 +1184,52 @@ def _observed_attributes(records: list[dict]) -> dict[str, tuple[int, int]]:
         observed[name] = (location, components)
     return observed
 
+def _recorded_translation(program: dict) -> tuple[dict, dict] | None:
+    """One live Metal program's captured translation identity, or none.
+
+    The workload stores the derived executable interface for programs emitted
+    from a live Metal translation variant. The offline translator verifies its
+    own deterministic derivation against this retained identity; a missing or
+    contradictory identity is refused rather than silently replaced.
+    """
+    translation = program.get("translation")
+    if translation is None:
+        return None
+    if (not isinstance(translation, dict) or
+            set(translation) != {"attributes", "samplers"}):
+        raise TranslationError(
+            "a live Metal program has an incomplete translation identity")
+    if not isinstance(translation["attributes"], list):
+        raise TranslationError(
+            "a live Metal program has an invalid translation attribute list")
+    attributes: dict[str, tuple[int, int]] = {}
+    for item in translation["attributes"]:
+        if (not isinstance(item, dict) or set(item) != {"name", "location", "components"} or
+                not isinstance(item["name"], str) or not item["name"] or
+                item["name"] in attributes or
+                type(item["location"]) is not int or not 0 <= item["location"] <= MAX_LOCATION or
+                type(item["components"]) is not int or not 1 <= item["components"] <= 4):
+            raise TranslationError(
+                "a live Metal program has an invalid translation attribute")
+        attributes[item["name"]] = (item["location"], item["components"])
+    samplers: dict[str, tuple[int, bool]] = {}
+    seen_units: set[int] = set()
+    if not isinstance(translation["samplers"], list):
+        raise TranslationError(
+            "a live Metal program has an invalid translation sampler list")
+    for item in translation["samplers"]:
+        if (not isinstance(item, dict) or set(item) != {"name", "unit", "flip_v"} or
+                not isinstance(item["name"], str) or not item["name"] or
+                item["name"] in samplers or type(item["unit"]) is not int or
+                not 0 <= item["unit"] <= MAX_SAMPLER_UNIT or
+                type(item["flip_v"]) is not bool or item["unit"] in seen_units):
+            raise TranslationError(
+                "a live Metal program has an invalid translation sampler")
+        samplers[item["name"]] = (item["unit"], item["flip_v"])
+        seen_units.add(item["unit"])
+    return attributes, samplers
+
+
 def _program_interface(document: dict, operations: list[dict]) -> tuple:
     """One executable interface shared by every draw using a program."""
     if not operations:
@@ -1272,16 +1318,46 @@ def _prepare(arguments: argparse.Namespace) -> dict:
         if interface is None:
             continue
         attributes, samplers, uniforms, flipped = interface
+        recorded = _recorded_translation(program)
+        if recorded is not None:
+            recorded_attributes, recorded_samplers = recorded
+            if ({name: location for name, (location, _width) in attributes.items()} !=
+                    {name: location for name, (location, _width) in recorded_attributes.items()}):
+                raise TranslationError(
+                    "the live Metal program attribute locations disagree with its captured draws")
+            if ({name: unit for name, unit in samplers.items()} !=
+                    {name: unit for name, (unit, _flip) in recorded_samplers.items()}):
+                raise TranslationError(
+                    "the live Metal program sampler units disagree with its captured draws")
+            recorded_flipped = {name for name, (_unit, flip) in recorded_samplers.items() if flip}
+            if recorded_flipped != flipped:
+                raise TranslationError(
+                    "the live Metal program orientation disagrees with its captured target bindings")
+            flipped = recorded_flipped
         vertex = workload_resource(document, source, program["vertex"]["source"])
         fragment = workload_resource(document, source, program["fragment"]["source"])
         artifact = destination / f"program-{index}"
-        translate_program(
+        report = translate_program(
             vertex, fragment,
             {name: location for name, (location, _width) in attributes.items()},
             samplers, artifact, compilers, uniforms, flipped,
             attribute_components={name: width
                                   for name, (_location, width) in attributes.items()},
             source_context=source_context)
+        if recorded is not None:
+            recorded_attributes, recorded_samplers = recorded
+            expected_attributes = {
+                name: {"location": location, "components": components}
+                for name, (location, components) in recorded_attributes.items()}
+            if report.get("attributes") != expected_attributes:
+                raise TranslationError(
+                    "the live Metal program attribute interface was not reproduced")
+            report_samplers = {
+                item["name"]: (item["unit"], bool(item.get("flip_v", False)))
+                for item in report.get("samplers", [])}
+            if report_samplers != recorded_samplers:
+                raise TranslationError(
+                    "the live Metal program sampler interface was not reproduced")
         entries.append({"program": index,
                         "artifact": f"program-{index}/program.json"})
     index_document = {"format_version": 1, "programs": entries,

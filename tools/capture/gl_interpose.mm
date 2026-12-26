@@ -163,7 +163,7 @@ static void initialise(void) {
         @"max_bytes": @[@1, @(2LL << 30)], @"duration_ms": @[@1, @120000],
         @"start_clear": @[@1, @1], @"uniform_probe": @[@0, @511],
         @"frames": @[@1, @16], @"startup": @[@1, @1], @"skip_presentations": @[@1, @100000],
-        @"present_index": @[@1, @100000], @"transfer": @[@1, @3],
+        @"transfer": @[@1, @3],
     };
     uint32_t effect_caller = 0, occurrence = 0;
     g_config.resolve_effect = selection[@"function"] != nil;
@@ -180,9 +180,6 @@ static void initialise(void) {
         if ([key isEqual:@"present_indices"]) {
             if (!eu4_io_present_indices(selection[key], g_config.present_indices, &g_config.present_count))
                 return;
-            if (g_config.workload)
-                for (uint32_t i = 0; i < g_config.present_count; ++i)
-                    if (g_config.present_indices[i] != i + 1) return;
             continue;
         }
         NSArray *range = bounds[key];
@@ -194,11 +191,6 @@ static void initialise(void) {
     if (!eu4_sha256_bytes(request.bytes, request.length, g_config.request_sha256)) return;
     g_config.selectors = selection;
     g_config.frames = [selection[@"frames"] unsignedIntValue];
-    if (selection[@"present_index"]) {
-        if (g_config.present_count || g_config.frames != 1) return;
-        g_config.present_indices[0] = [selection[@"present_index"] unsignedIntValue];
-        g_config.present_count = 1;
-    }
     if (g_config.present_count) g_config.frames = g_config.present_count;
     g_config.transfer = g_config.resolve_effect ? 1 : [selection[@"transfer"] unsignedIntValue];
     g_config.submissions = g_config.resolve_effect ? occurrence :
@@ -764,7 +756,10 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             tx->status = @"incomplete";
             if (!tx->forwarding) close_transaction();
         }
-        if (selected && (!g_config.present_count || requested || g_config.workload)) {
+        bool capture = selected && (!g_config.present_count || requested || g_config.workload);
+        bool image_required = capture && (!g_config.workload || requested);
+        bool preserve_only = capture && !image_required;
+        if (capture) {
             Eu4GlObservation observation = {};
             observation.scope = EU4_GL_SCOPE_CAPTURE;
             observation.drawable_image = true;
@@ -786,16 +781,6 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
             }
             char reason[512] = {};
             Eu4Status status = eu4_gl_observe_present(&observation, reason, sizeof(reason));
-            NSMutableDictionary *event = [@{@"sequence": @(tx->submissions.count),
-                @"kind": @"NSOpenGLContext.flushBuffer", @"thread": @(thread),
-                @"side": @"before_swap", @"frame": @(tx->frames),
-                @"context": [NSString stringWithFormat:@"%p", tx->context],
-                @"first_operation": @(tx->acquisition.operations.count)} mutableCopy];
-            if (caller_rva) {
-                event[@"engine_present_index"] = @(g_engine_presentations);
-                event[@"engine_caller_rva"] = [NSString stringWithFormat:@"0x%llx",
-                                               (unsigned long long)caller_rva];
-            }
             NSDictionary *drawable = tx->acquisition.target_ids[@"drawable"];
             const Eu4GlContinuity &witness = observation.continuity[0];
             bool color_defined = drawable &&
@@ -805,44 +790,75 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
                 !tx->unrepresented && !tx->drawable_needs_clear && color_defined &&
                 eu4_gl_drawable_matches(tx->acquisition, &witness) &&
                 tx->acquisition.operations.count < g_config.max_operations;
-            if (replayable) {
-                tx->acquisition.output = drawable[@"id"];
-                [tx->acquisition.operations addObject:@{@"kind": @"frame"}];
+            // A work load capture preserves an unselected swap as a frame
+            // boundary only when the transaction can represent its effect.
+            // Swaps with no rendered drawable content (or before the target is
+            // known) cannot change the retained scene and are not observations.
+            if (preserve_only && (!drawable || !replayable)) {
+                if (drawable && status == EU4_OK && color_defined &&
+                    !tx->unrepresented && !tx->drawable_needs_clear &&
+                    !observation.drawable_view_extent_used)
+                    tx->unrepresented = tx->unrepresented ?: @"drawable_continuity_unrepresented";
+                eu4_gl_observation_release(&observation);
+                tx->forwarding = true;
+                pthread_mutex_unlock(&g_transaction_lock);
+                g_flush(context, selector);
+                pthread_mutex_lock(&g_transaction_lock);
+                tx->forwarding = false;
+                if (tx->failure) close_transaction();
+            } else {
+                NSMutableDictionary *event = [@{@"sequence": @(tx->submissions.count),
+                    @"kind": @"NSOpenGLContext.flushBuffer", @"thread": @(thread),
+                    @"side": @"before_swap", @"frame": @(tx->frames),
+                    @"selected": @(image_required ? YES : NO),
+                    @"context": [NSString stringWithFormat:@"%p", tx->context],
+                    @"first_operation": @(tx->acquisition.operations.count)} mutableCopy];
+                if (caller_rva) {
+                    event[@"engine_present_index"] = @(g_engine_presentations);
+                    event[@"engine_caller_rva"] = [NSString stringWithFormat:@"0x%llx",
+                                                   (unsigned long long)caller_rva];
+                }
+                if (replayable) {
+                    tx->acquisition.output = drawable[@"id"];
+                    [tx->acquisition.operations addObject:@{@"kind": @"frame"}];
+                }
+                event[@"operation_end"] = @(tx->acquisition.operations.count);
+                if (status == EU4_OK) {
+                    if (!tx->report[@"context"])
+                        tx->report[@"context"] = eu4_gl_context_record(&observation);
+                    event[@"before"] = eu4_gl_continuity_record(&observation, 0);
+                    if (observation.surface_witness_used)
+                        event[@"surface"] = eu4_gl_surface_record(&observation.surface);
+                    if (observation.drawable_view_extent_used)
+                        event[@"view_region"] = @{@"window": @(window.windowNumber), @"scale": @1,
+                            @"viewport": @[@0, @0, @(viewport[2]), @(viewport[3])]};
+                    if (image_required)
+                        event[@"image"] = record_image(*tx, observation, 0, replayable);
+                }
+                if (image_required && !event[@"image"])
+                    event[@"image_failure"] = status == EU4_OK ? tx->failure : text(reason);
+                if (!replayable)
+                    event[@"reason"] = status == EU4_OK ? @"drawable_continuity_unrepresented" : text(reason);
+                eu4_gl_observation_release(&observation);
+                tx->forwarding = true;
+                pthread_mutex_unlock(&g_transaction_lock);
+                g_flush(context, selector);
+                pthread_mutex_lock(&g_transaction_lock);
+                tx->forwarding = false;
+                event[@"forwarded"] = @YES;
+                retain_metadata(*tx, tx->submissions, event);
+                if (image_required) tx->frames++;
+                tx->drawable_needs_clear = true;
+                if (drawable) tx->acquisition.target_defined[drawable[@"id"]] = @0;
+                if (!replayable && (!g_config.present_count || g_config.workload))
+                    tx->unrepresented = tx->unrepresented ?: @"drawable_continuity_unrepresented";
+                if (image_required && g_config.present_count && !event[@"image"] && !tx->failure) {
+                    tx->failure = event[@"image_failure"];
+                    tx->status = status == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
+                }
+                if (tx->failure || (image_required && tx->frames == g_config.frames))
+                    close_transaction();
             }
-            event[@"operation_end"] = @(tx->acquisition.operations.count);
-            if (status == EU4_OK) {
-                if (!tx->report[@"context"])
-                    tx->report[@"context"] = eu4_gl_context_record(&observation);
-                event[@"before"] = eu4_gl_continuity_record(&observation, 0);
-                if (observation.surface_witness_used)
-                    event[@"surface"] = eu4_gl_surface_record(&observation.surface);
-                if (observation.drawable_view_extent_used)
-                    event[@"view_region"] = @{@"window": @(window.windowNumber), @"scale": @1,
-                        @"viewport": @[@0, @0, @(viewport[2]), @(viewport[3])]};
-                event[@"image"] = record_image(*tx, observation, 0, replayable);
-            }
-            if (!event[@"image"])
-                event[@"image_failure"] = status == EU4_OK ? tx->failure : text(reason);
-            if (!replayable)
-                event[@"reason"] = status == EU4_OK ? @"drawable_continuity_unrepresented" : text(reason);
-            eu4_gl_observation_release(&observation);
-            tx->forwarding = true;
-            pthread_mutex_unlock(&g_transaction_lock);
-            g_flush(context, selector);
-            pthread_mutex_lock(&g_transaction_lock);
-            tx->forwarding = false;
-            event[@"forwarded"] = @YES;
-            retain_metadata(*tx, tx->submissions, event);
-            tx->frames++;
-            tx->drawable_needs_clear = true;
-            if (drawable) tx->acquisition.target_defined[drawable[@"id"]] = @0;
-            if (!replayable && (!g_config.present_count || g_config.workload))
-                tx->unrepresented = tx->unrepresented ?: @"drawable_continuity_unrepresented";
-            if (g_config.present_count && !event[@"image"] && !tx->failure) {
-                tx->failure = event[@"image_failure"];
-                tx->status = status == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
-            }
-            if (tx->failure || tx->frames == g_config.frames) close_transaction();
         } else {
             pthread_mutex_unlock(&g_transaction_lock);
             g_flush(context, selector);

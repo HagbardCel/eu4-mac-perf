@@ -790,6 +790,16 @@ async function invoke(ctx, config, definition, args, exec) {
     fail('reviewed comparator revision changed during the session')
     throw new ToolError('reviewed comparator revision changed during the session', true)
   }
+  if (reviewedFrames && result.value.gpu_effect) {
+    if (config.reviewedContract && result.value.gpu_effect.identity?.contract_sha256 !== config.reviewedContract) {
+      fail('reviewed comparator revision changed during the session')
+      throw new ToolError('reviewed comparator revision changed during the session', true)
+    }
+    if (science && current && current.id === science.current()?.id && current.stage === science.current().stage) {
+      const id = science.observe(current.id, args, result.value.gpu_effect, true)
+      return id ? { ...result.value, id } : result.value
+    }
+  }
   if (comparison && current && current.id === science.current()?.id && current.stage === science.current().stage) {
     let evidence = args.control && !args.reviewed
       ? { ...result.value, artifact: join(candidate(args.out, 'control', config), 'live-differential.json') } : result.value

@@ -39,6 +39,7 @@ typedef struct {
     uint64_t max_bytes;
     uint32_t resolve_caller, resolve_occurrence;
     uint32_t workload_operations;  /* zero selects image-only acquisition */
+    uint32_t duration_ms;          /* capture window after adapter adoption */
 } Eu4LiveMetalConfig;
 
 typedef struct {
@@ -63,6 +64,7 @@ typedef struct {
     Eu4LiveMetalDestination destination;
     uint32_t workload_operations;
     char workload_sha256[65], workload_problem[128];
+    bool deadline_exceeded;
 } Eu4LiveMetalReport;
 
 #ifdef __OBJC__

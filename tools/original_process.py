@@ -769,7 +769,7 @@ def _metal_live_config(report_path: Path, prepared: dict) -> dict:
         "library_sha256": prepared["library"]["sha256"],
     }
     selection = prepared.get("selection", {})
-    for key in ("present_indices", "present_index", "max_bytes"):
+    for key in ("present_indices", "max_bytes", "duration_ms"):
         if key in selection:
             config[key] = selection[key]
     if selection.get("intent") == "workload":
@@ -1024,8 +1024,6 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
 
     selection = prepared.get("selection", {})
     indices = selection.get("present_indices")
-    if indices is None and "present_index" in selection:
-        indices = [selection["present_index"]]
 
     def complete(receipt: dict, placed: bool) -> bool:
         native = read_metal_report(report_path, receipt.get("pid"), prepared, config_sha)
@@ -1038,11 +1036,14 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
             return False
         if "effect" in config:
             destination = native.get("destination")
-            return isinstance(destination, dict) and all(destination.get(k) == v
-                                                         for k, v in config["effect"].items())
+            if isinstance(destination, dict) and all(destination.get(k) == v
+                                                     for k, v in config["effect"].items()):
+                return True
         frames = native.get("presented_frames")
-        return bool(indices and isinstance(frames, list) and
-                    [frame.get("index") for frame in frames if isinstance(frame, dict)] == indices)
+        if bool(indices and isinstance(frames, list) and
+                [frame.get("index") for frame in frames if isinstance(frame, dict)] == indices):
+            return True
+        return native.get("deadline_exceeded") is True
 
     def settle_metal(receipt: dict) -> None:
         native, report_sha = None, None

@@ -4,6 +4,7 @@
 #include "metal/internal.h"
 
 #include <array>
+#include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -120,6 +121,7 @@ void set_reason(char *reason, size_t size, const char *text) {
 struct MetalWorkloadCapture : Eu4CanonicalCapture {
     NSMutableArray *buffer_ids = [NSMutableArray array];
     NSMutableArray *texture_ids = [NSMutableArray array];
+    NSMutableArray *observations = [NSMutableArray array];
 };
 
 struct Eu4LiveMetalAdapter;
@@ -155,6 +157,7 @@ struct Eu4LiveMetalAdapter {
     char checkpoint_dir[1024] = "";
     Eu4LiveMetalConfig capture = {};
     uint64_t captured_bytes = 0;
+    uint64_t capture_started_ms = 0;
     uint32_t resolve_count = 0;
     Eu4LiveMetalReport report = {};
     std::unique_ptr<MetalWorkloadCapture> journal;
@@ -166,6 +169,19 @@ Eu4Status remember_reason(Eu4Status status, char *reason, size_t reason_size,
                           const char *text) {
     set_reason(reason, reason_size, text);
     return status;
+}
+
+uint64_t steady_ms() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+void note_capture_deadline(Eu4LiveMetalAdapter *adapter) {
+    if (adapter == nullptr || adapter->capture.duration_ms == 0 ||
+        adapter->capture_started_ms == 0) return;
+    if (steady_ms() - adapter->capture_started_ms >= adapter->capture.duration_ms)
+        adapter->report.deadline_exceeded = true;
 }
 
 template <typename Record>
@@ -237,7 +253,8 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
         @"base_level": @(texture.base_level), @"max_level": @(texture.max_level), @"levels": levels}];
 }
 
-void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &source) {
+void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &source,
+                     const Eu4MetalProgram *program_meta) {
     if (!a->journal) return;
     auto &j = *a->journal;
     NSString *vertex = capture_payload(j, numbered(@"vertex", index), source.vertex);
@@ -246,8 +263,28 @@ void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &s
         capture_problem(a, j.projection_error ?: @"program identity is outside the capture");
         return;
     }
+    if (program_meta == nullptr) {
+        capture_problem(a, @"program translation inputs were not retained");
+        return;
+    }
+    NSMutableArray *attributes = [NSMutableArray array];
+    for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX; location++) {
+        const Eu4MetalAttribute &attribute = program_meta->attributes[location];
+        if (attribute.components == 0) continue;
+        [attributes addObject:@{@"name": text(attribute.name),
+                                @"location": @(location),
+                                @"components": @(attribute.components)}];
+    }
+    NSMutableArray *samplers = [NSMutableArray array];
+    for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
+        const Eu4MetalSampler &sampler = program_meta->samplers[unit];
+        if (sampler.name[0] == 0) continue;
+        [samplers addObject:@{@"name": text(sampler.name), @"unit": @(unit),
+                              @"flip_v": @(sampler.flip_v ? YES : NO)}];
+    }
     [j.programs addObject:@{@"id": numbered(@"program", index),
-        @"vertex": @{@"source": vertex}, @"fragment": @{@"source": fragment}}];
+        @"vertex": @{@"source": vertex}, @"fragment": @{@"source": fragment},
+        @"translation": @{@"attributes": attributes, @"samplers": samplers}}];
 }
 
 void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op) {
@@ -317,8 +354,18 @@ void publish_workload(Eu4LiveMetalAdapter *a, uint32_t target) {
     j.output = numbered(@"target", target);
     NSData *manifest = [NSJSONSerialization dataWithJSONObject:canonical_workload(j)
                                     options:NSJSONWritingSortedKeys error:NULL];
-    if (!manifest || manifest.length > j.byte_limit - j.bytes) {
-        capture_problem(a, @"workload serialization or byte limit");
+    char digest[65] = {};
+    if (!manifest || !eu4_sha256_bytes(manifest.bytes, manifest.length, digest)) {
+        capture_problem(a, @"workload serialization");
+        return;
+    }
+    NSData *observations = [NSJSONSerialization dataWithJSONObject:@{
+        @"format_version": @1, @"execution": @"reference",
+        @"input_sha256": text(digest), @"observations": j.observations}
+        options:NSJSONWritingSortedKeys error:NULL];
+    if (!observations ||
+        manifest.length + observations.length > j.byte_limit - j.bytes) {
+        capture_problem(a, @"workload or observation byte limit");
         return;
     }
     NSString *out = @(a->checkpoint_dir);
@@ -339,6 +386,8 @@ void publish_workload(Eu4LiveMetalAdapter *a, uint32_t target) {
     }
     if (write_named(a->checkpoint_dir, "workload.json", manifest.bytes, manifest.length,
                     reason, sizeof reason) != EU4_OK ||
+        write_named(a->checkpoint_dir, "observations.json", observations.bytes,
+                    observations.length, reason, sizeof reason) != EU4_OK ||
         !eu4_sha256_bytes(manifest.bytes, manifest.length, a->report.workload_sha256)) {
         capture_problem(a, @"cannot retain the canonical workload");
         return;
@@ -417,6 +466,7 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
                       "%s", config->checkpoint_out_dir);
     }
     if (config) adapter->capture = *config;
+    adapter->capture_started_ms = steady_ms();
     if (!adapter->capture.present_count && !adapter->capture.resolve_occurrence) {
         adapter->capture.present_indices[0] = 1;
         adapter->capture.present_count = 1;
@@ -824,6 +874,7 @@ Eu4Status eu4_live_metal_default_target(Eu4LiveMetalAdapter *adapter,
 
 Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_rva, char *reason,
                                 size_t reason_size) {
+    note_capture_deadline(adapter);
     if (adapter == nullptr || adapter->device == nil || adapter->queue == nil ||
         adapter->layer == nil || adapter->resources == nullptr) {
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
@@ -938,6 +989,13 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_r
             if (adapter->captured_bytes > adapter->capture.max_bytes - j.bytes)
                 capture_problem(adapter, @"the workload and frames exceeded the retained byte limit");
             else {
+                const NSUInteger last = j.operations.count >= 2
+                    ? j.operations.count - 2 : 0;
+                [j.observations addObject:@{@"operation": @(last),
+                    @"target": @(target), @"width": @(frame.width),
+                    @"height": @(frame.height), @"layout": @"BGRA8",
+                    @"origin": @"top_left", @"sha256": @(frame.sha256),
+                    @"file": @(frame.file)}];
                 j.byte_limit = adapter->capture.max_bytes - adapter->captured_bytes;
                 if (adapter->report.frame_count == adapter->capture.present_count)
                     publish_workload(adapter, target);
@@ -1393,7 +1451,7 @@ Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
     Eu4Status status = metal_incremental_create_program(
         adapter->resources, &source, program, &index, reason, reason_size);
     if (status != EU4_OK) return status;
-    capture_program(adapter, index, source);
+    capture_program(adapter, index, source, program);
     record->linked = true;
     record->program_index = index;
     record->program = program;
@@ -1561,7 +1619,7 @@ Eu4Status eu4_live_metal_shader_oriented_program(
         eu4_translated_program_free(translated);
         return status;
     }
-    capture_program(adapter, index, source);
+    capture_program(adapter, index, source, eu4_translated_program(translated));
     try {
         ShaderProgramVariant variant;
         variant.flip_v_mask = flip_v_mask;
@@ -1606,6 +1664,7 @@ eu4_live_metal_retained_uniforms_for_program(Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
                                    const Eu4Operation *op, char *reason,
                                    size_t reason_size) {
+    note_capture_deadline(adapter);
     if (adapter == nullptr || op == nullptr) {
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
                                "no operation was supplied");
@@ -1634,6 +1693,7 @@ Eu4Status eu4_live_metal_resolve_texture(
     Eu4LiveMetalAdapter *adapter, uint32_t target_index,
     const void *engine_texture_ptr, uint32_t width, uint32_t height,
     char *reason, size_t reason_size, uint64_t caller_rva, bool *observed) {
+    note_capture_deadline(adapter);
     if (observed) *observed = false;
     if (adapter == nullptr || engine_texture_ptr == nullptr) {
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,

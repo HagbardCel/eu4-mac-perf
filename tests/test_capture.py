@@ -280,7 +280,6 @@ class CaptureTests(unittest.TestCase):
         actual = json.loads((output / "observations.json").read_bytes())
         comparison = compare_observations(manifest, actual, reference_dir=directory, candidate_dir=output)
         self.assertTrue(comparison["exact"], comparison)
-
         diagnostic = ("missing_image", "context", "missing_witness", "count",
                       "missing_context", "submission_thread", "submission_context",
                       "unexplained_absence", "readback_failure")
@@ -390,6 +389,90 @@ class CaptureTests(unittest.TestCase):
         failed = self.report(switched)
         self.assertEqual((failed["status"], failed["reason"], failed["frame_count"]),
                          ("incomplete", "presentation_continuity_unestablished", 1))
+
+    def test_native_unselected_startup_swap_retains_both_requested_engine_frames(self):
+        binary = support.direct(self, "x86_64")
+        observer = support.capture_library(self)
+        if shutil.which("clang++") is None:
+            self.skipTest("clang++ is unavailable")
+        root = support.scratch(self, prefix="capture-engine-present-")
+        source = root / "present.mm"
+        source.write_text(
+            '#import <AppKit/AppKit.h>\n'
+            'extern "C" __attribute__((visibility("default")))\n'
+            'char eu4_gl_live_installed[8192] = "present 015ea6cb _GfxPresent\\n";\n'
+            'extern "C" __attribute__((visibility("default")))\n'
+            'void eu4_gl_live_present(NSOpenGLContext *context) { [context flushBuffer]; }\n')
+        candidate = root / "libeu4-gl-live-test.dylib"
+        subprocess.run(["clang++", "-x", "objective-c++", "-std=c++17", "-dynamiclib",
+                        "-arch", "x86_64", "-framework", "AppKit",
+                        str(source), "-o", str(candidate)], check=True)
+        def run(selection, *, expected_presentations, expected_images,
+                expected_kinds, expected_selected, expected_frames):
+            name = "-".join(str(index) for index in selection["present_indices"])
+            request_dir = root / f"acquisition-{name}"
+            (request_dir / "blobs").mkdir(parents=True)
+            request = {
+                "format": 1,
+                "executable": {"path": str(binary), "sha256": sha256_file(binary)},
+                "library": {"path": str(candidate), "sha256": sha256_file(candidate)},
+                "observer": {"path": str(observer), "sha256": sha256_file(observer)},
+                "mode": "gl-live", "site": "present", "selection": selection,
+            }
+            (request_dir / "request.json").write_text(json.dumps(request))
+            output = root / f"render-{name}"
+            completed = subprocess.run(
+                [str(binary), "--capture", "--engine-present", "--input", str(FIXTURE),
+                 "--out", str(output)],
+                env=dict(os.environ, EU4_GL_CAPTURE_REQUEST=str(request_dir / "request.json"),
+                         DYLD_INSERT_LIBRARIES=f"{observer}:{candidate}"),
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            report = self.report(request_dir)
+            self.assertEqual((report["status"], report["frame_count"]),
+                             ("complete", len(expected_images)), report)
+            presentations = [event for event in report["submissions"]
+                             if event["kind"] == "NSOpenGLContext.flushBuffer"]
+            selected = [event for event in presentations if event.get("selected", True)]
+            self.assertEqual(len(presentations), expected_presentations, presentations)
+            self.assertEqual([event["engine_present_index"] for event in selected],
+                             expected_selected)
+            preserved = [event for event in presentations if not event.get("selected", True)]
+            self.assertTrue(all("image" not in event and "image_failure" not in event
+                                for event in preserved))
+            self.assertEqual([event["image"] for event in selected], expected_images)
+            workload = json.loads((request_dir / "workload.json").read_text())
+            self.assertEqual([operation["kind"] for operation in workload["operations"]],
+                             expected_kinds)
+            scientific = []
+            capture._verify_observation(request, report,
+                                        sha256_file(request_dir / "request.json"),
+                                        [], scientific)
+            self.assertEqual(scientific, [])
+            problems = []
+            capture._verify_workload(request_dir, request, report, problems)
+            self.assertEqual(problems, [], problems)
+            manifest = json.loads((request_dir / "observations.json").read_text())
+            self.assertEqual([item["operation"] for item in manifest["observations"]],
+                             expected_frames)
+            schedule = [(item["operation"], item["target"])
+                        for item in manifest["observations"]]
+            replay_out, _, actual = support.replay_run(
+                self, "gl", request_dir, observations=schedule)
+            comparison = compare_observations(
+                manifest, actual, reference_dir=request_dir, candidate_dir=replay_out)
+            self.assertTrue(comparison["exact"], comparison)
+
+        run({"present_indices": [1, 2], "intent": "workload"},
+            expected_presentations=3,
+            expected_images=["frame-0-pre.bgra", "frame-1-pre.bgra"],
+            expected_kinds=["clear", "frame", "clear", "frame", "clear", "frame"],
+            expected_selected=[1, 2], expected_frames=[2, 4])
+        # A later window retains predecessors and does not require presentation 1.
+        run({"present_indices": [2], "intent": "workload"},
+            expected_presentations=3, expected_images=["frame-0-pre.bgra"],
+            expected_kinds=["clear", "frame", "clear", "frame", "clear", "frame"],
+            expected_selected=[2], expected_frames=[4])
 
     def test_native_msaa_depth_transfer_capture_and_tamper_refusals(self):
         directory = self.prepare(frames=1, max_operations=16)
@@ -1143,12 +1226,12 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             mutate_request(fixture.request_dir)
         seen = {}
 
-        def runner(_launch, raw, *, executable, library, candidate=None, **_kwargs):
+        def runner(_launch, raw, *, executable, library, candidate=None, **kwargs):
             raw = Path(raw)
             effective = json.loads((raw / "request.json").read_text())
             seen.update(raw=raw, executable=Path(executable), library=Path(library),
                         candidate=Path(candidate) if candidate else None,
-                        effective=effective)
+                        effective=effective, duration=kwargs.get("duration"))
             digest = sha256_file(raw / "request.json")
             observation = {
                 "request_sha256": digest, "status": "incomplete", "pid": 51515,
@@ -1337,11 +1420,22 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             with self.assertRaisesRegex(EvidenceError, "rendering situation"):
                 _reviewed_frames(args)
 
+    def test_metal_live_config_retains_the_shared_capture_duration(self):
+        prepared = {
+            "executable": {"sha256": "e" * 64},
+            "library": {"sha256": "l" * 64},
+            "selection": {"present_indices": [2], "duration_ms": 1000},
+        }
+        config = original_process._metal_live_config(Path("/tmp/report.json"), prepared)
+        self.assertEqual(config["present_indices"], [2])
+        self.assertEqual(config["duration_ms"], 1000)
+
     def test_live_selection_contract_is_shared(self):
         requests = [
             ({"present_indices": [1, 302, 613]}, True),
             ({"present_indices": [1, 2], "intent": "workload", "max_operations": 4}, True),
-            ({"present_indices": [1, 3], "intent": "workload"}, False),
+            ({"present_indices": [1, 3], "intent": "workload"}, True),
+            ({"present_indices": [2], "intent": "workload"}, True),
             ({"present_indices": [2, 1]}, False),
             ({"present_indices": [True]}, False),
             ({"present_indices": [1], "max_operations": 4}, False),
@@ -1360,6 +1454,20 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     for metal in (False, True):
                         with self.assertRaises(capture.CaptureRequestError):
                             capture._direct_selection(selection, metal=metal)
+
+    def test_metal_workload_preflights_the_gl_admission_host(self):
+        fixture = self.fixture(gl_live=True)
+        request_dir = support.scratch(self, prefix="metal-workload-request-")
+        capture.prepare(request_dir, executable=fixture.exe, library=fixture.observer,
+                        metal=True, present_indices=[1], intent="workload")
+        missing = fixture.scratch / "missing-gl-host"
+        with self.patched(fixture), \
+                mock.patch.object(capture, "replay_executable", return_value=missing):
+            result = capture._acquire(request_dir, fixture.operator)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["operational"]["settled"])
+        self.assertIn("trusted GL host", " ".join(all_problems(result)))
+        self.assertFalse(missing.exists())
 
     def test_selected_metal_image_is_receipt_bound(self):
         fixture = self.fixture(gl_live=True)
@@ -1437,6 +1545,91 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             missed = capture._acquire_direct(fixture.operator, "metal-live", selection={"present_indices": [1, selected]})
             self.assertEqual(missed["scientific"]["status"], "incomplete")
             self.assertIn("were not retained", " ".join(all_problems(missed)))
+
+    def test_replay_preserved_unselected_swap_does_not_count_as_requested_engine_presentation(self):
+        selection = {"present_indices": [1, 2], "intent": "workload"}
+        request = {
+            "format": 1,
+            "executable": {"path": "/pin/eu4", "sha256": "e" * 64},
+            "library": {"path": "/pin/lib.dylib", "sha256": "l" * 64},
+            "selection": selection,
+        }
+        retained = "a" * 64
+        process = {"architecture": "x86_64", "macos_build": "test",
+                   "main_image_matched": True, "image_base": "0x100000000",
+                   "sha256": "e" * 64, "library_sha256": "l" * 64}
+        continuity = {"width": 2, "height": 1, "samples": 0, "context": "0x1",
+                      "draw_framebuffer": 0, "read_framebuffer": 0,
+                      "draw_buffer": 0x405, "format": 0x8058,
+                      "framebuffer_status": 0x8cd5, "thread": 1}
+        def event(sequence, frame, *, selected, image=None, engine=None):
+            item = {"sequence": sequence, "frame": frame, "thread": 1,
+                    "kind": "NSOpenGLContext.flushBuffer", "side": "before_swap",
+                    "forwarded": True, "context": "0x1", "before": continuity}
+            if selected:
+                item["selected"] = True
+                item["image"] = image
+                item["engine_present_index"] = engine
+                item["engine_caller_rva"] = "0x1234"
+            else:
+                item["selected"] = False
+            return item
+        observation = {
+            "status": "complete", "projection": "complete", "start": "context_activation",
+            "thread": 1, "frame_count": 2, "requested_boundary_reached": True,
+            "process": process, "request_sha256": retained,
+            "context": {"profile": 0x1000, "vendor": "test", "renderer": "test",
+                        "version": "test"},
+            "submissions": [
+                event(0, 0, selected=False),
+                event(1, 0, selected=True, image="frame-0-pre.bgra", engine=1),
+                event(2, 1, selected=True, image="frame-1-pre.bgra", engine=2),
+            ],
+            "artifacts": [
+                {"path": "frame-0-pre.bgra", "bytes": 8, "sha256": "c" * 64},
+                {"path": "frame-1-pre.bgra", "bytes": 8, "sha256": "d" * 64},
+            ],
+        }
+        scientific = []
+        capture._verify_observation(request, observation, retained, [], scientific)
+        self.assertEqual(scientific, [])
+        malformed = json.loads(json.dumps(observation))
+        malformed["submissions"][0]["image"] = "frame-0-pre.bgra"
+        malformed_scientific = []
+        capture._verify_observation(request, malformed, retained, [], malformed_scientific)
+        self.assertIn("unselected presentation retained",
+                      " ".join(malformed_scientific))
+        malformed = json.loads(json.dumps(observation))
+        malformed["frame_count"] = 1
+        malformed_scientific = []
+        capture._verify_observation(request, malformed, retained, [], malformed_scientific)
+        self.assertIn("observed presentations disagree",
+                      " ".join(malformed_scientific))
+
+    def test_duration_does_not_shrink_the_launch_budget_and_infeasible_requests_refuse(self):
+        fixture = self.fixture(gl_live=False)
+        def use_duration(duration_ms):
+            def mutate(directory):
+                path = directory / "request.json"
+                request = json.loads(path.read_text())
+                request["selection"] = {"present_indices": [1, 2],
+                                        "intent": "workload",
+                                        "duration_ms": duration_ms}
+                path.write_text(json.dumps(request))
+            return mutate
+
+        result, seen = self.run_acquire(
+            fixture, mutate_request=use_duration(1000))
+        self.assertEqual(seen["duration"], fixture.operator["limit"])
+        self.assertNotIn("capture duration", " ".join(all_problems(result)))
+
+        fixture = self.fixture(gl_live=False)
+        fixture.operator["limit"] = 20
+        result, seen = self.run_acquire(
+            fixture, mutate_request=use_duration(10000))
+        self.assertTrue(result["request_error"], result)
+        self.assertIsNone(seen.get("duration"))
+        self.assertIn("capture duration", " ".join(all_problems(result)))
 
     def test_native_g_refusal_before_frame_with_real_process_settlement(self):
         fixture = self.fixture(gl_live=True)

@@ -525,6 +525,45 @@ Reopen `dsh-capture-mafxosc6/acquisition`, `dsh-gl-plurzun1/gl-live`, and
 `dsh-metal-7g04wdkv/metal-live` with `tools.capture verify`. These captures
 serve as diagnostic acceptance evidence for the harness.
 
+### GPU capture symmetry and workload-validation controls
+
+The shared selection admits any increasing engine-presentation indices, not
+only a consecutive window starting at presentation 1. A later window retains
+the predecessor operations from context activation (OpenGL) or adapter
+adoption (Metal); an unselected swap occupies an ordered frame boundary without
+being counted as a requested engine presentation or retaining an image. The
+resulting workload and its live observation manifest bind the same workload
+digest and observation operation indices. Bounded windows are selected at
+engine presentation boundaries; the shared `_GfxResolve` destination is the
+logical transfer observation for both backends. The original-GL draw and clear
+selectors remain native observation diagnostics rather than shared selection
+keys.
+
+The reviewed framebuffer comparison carries two GPU-effect contracts:
+`presented-frame-pixels` for `_GfxPresent` and `resolve-destination-pixels` for
+`_GfxResolve`. Progression admits one only from a reviewed O/G (or subsequent
+G/M and O/M) pair whose invocation anchor, execution boundary, workload digest,
+operation/target inputs and exact pixels all correspond. Pixel equality alone,
+an unestablished scene identity or a stable-region match does not carry an
+effect.
+
+A Metal live workload records each program's captured translation identity
+(attribute locations/components and sampler units/orientation). Capture
+admission refuses a missing or inconsistent identity, and the existing offline
+translator verifies its deterministic derivation against it before translating;
+an orientation variant is exercised by the live native workload. Both live
+workload projections now retain `observations.json`; replay comparison checks
+each replay against that manifest, not only against the other replay.
+
+Retained authentic OpenGL and reconstructed-OpenGL workload captures under
+`research/dsh-capture-ea2z3s2q` and `research/dsh-gl-c87doqm2` (633 draws, 18
+clears, two transfers and two presentations) were verified with their existing
+schedule, translated, and replayed through the Metal backend. Both replays
+completed and comparison against the retained live observations reported
+divergence at the first observed draw (unfinished Metal coverage), not an
+admission or serialization failure. These replays are diagnostic evidence, not
+qualification, and no new live launch or protected-evidence write occurred.
+
 ### Evidence staging and admission
 
 `python3.14 -m tools.capture stage` separates verified original acquisitions

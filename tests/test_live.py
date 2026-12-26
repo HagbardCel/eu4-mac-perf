@@ -87,9 +87,17 @@ class LiveMetalTests(unittest.TestCase):
                                  env={**os.environ, "EU4_TEST_LIVE_WORKLOAD_DIR": str(directory)})
         if architecture == "arm64":
             support.hosts(self)
-            schedule = [(1, 0), (3, 0)]
+            live = json.loads((directory / "observations.json").read_text())
+            schedule = [(record["operation"], record["target"])
+                        for record in live["observations"]]
             g_dir, _, gl = support.replay_run(self, "gl", directory, observations=schedule)
-            m_dir, _, metal = support.replay_run(self, "metal", directory, observations=schedule)
+            program = support.translate(self, directory)
+            m_dir, _, metal = support.replay_run(
+                self, "metal", directory, program=program, observations=schedule)
+            for label, out_dir, replay in (("gl", g_dir, gl), ("metal", m_dir, metal)):
+                result = compare_observations(
+                    live, replay, reference_dir=directory, candidate_dir=out_dir)
+                self.assertEqual(result["status"], "exact", (label, result))
             result = compare_observations(gl, metal, reference_dir=g_dir, candidate_dir=m_dir)
             self.assertEqual(result["status"], "exact", result)
 

@@ -281,6 +281,7 @@ bool write_report_locked() {
             payload[@"workload_operations"] = @(live.workload_operations);
         }
         if (live.workload_problem[0]) payload[@"workload_problem"] = @(live.workload_problem);
+        payload[@"deadline_exceeded"] = @(live.deadline_exceeded ? YES : NO);
         if (g_rt.init_witness != nil) payload[@"init_witness"] = g_rt.init_witness;
         NSData *json = [NSJSONSerialization dataWithJSONObject:payload
                                                        options:NSJSONWritingSortedKeys
@@ -3389,14 +3390,11 @@ bool load_request(const char *path) {
         std::memcpy(g_request.checkpoint_out_dir, g_request.report_path, directory_extent);
         g_request.checkpoint_out_dir[directory_extent] = '\0';
         g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
-        const bool modern = dict[@"present_indices"] != nil;
-        const bool legacy = dict[@"present_index"] != nil;
-        if (modern && legacy) return false;
-        const bool selected = modern || legacy;
+        const bool selected = dict[@"present_indices"] != nil;
         uint32_t max_bytes = 0;
         if (selected && !eu4_io_present_indices(
-                modern ? dict[@"present_indices"] : @[dict[@"present_index"]],
-                g_request.config.present_indices, &g_request.config.present_count)) return false;
+                dict[@"present_indices"], g_request.config.present_indices,
+                &g_request.config.present_count)) return false;
         NSDictionary *resolve = [dict[@"effect"] isKindOfClass:NSDictionary.class] ? dict[@"effect"] : nil;
         if (dict[@"effect"] && (!resolve || selected || !eu4_io_resolve_selection(resolve,
                 &g_request.config.resolve_caller, &g_request.config.resolve_occurrence))) return false;
@@ -3407,8 +3405,13 @@ bool load_request(const char *path) {
             !eu4_io_field(dict, @"workload_operations", &g_request.config.workload_operations) ||
             !g_request.config.workload_operations || g_request.config.workload_operations > 100000))
             return false;
+        if (dict[@"duration_ms"] && ((!selected && resolve == nil) ||
+            !eu4_io_field(dict, @"duration_ms", &g_request.config.duration_ms) ||
+            !g_request.config.duration_ms || g_request.config.duration_ms > 120000))
+            return false;
         const size_t expected = 4 + selected + (resolve != nil) + (dict[@"max_bytes"] != nil) +
                                 (dict[@"workload_operations"] != nil) +
+                                (dict[@"duration_ms"] != nil) +
                                 (dict[@"prepared_programs_dir"] != nil ? 2 : 0);
         if (dict.count != expected) return false;
         g_request.valid = true;

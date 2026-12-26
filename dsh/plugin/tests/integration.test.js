@@ -947,6 +947,57 @@ test('scientific progress retains dependencies and evaluates scoped effect evide
   assert.equal(recovered.progress({ ...resolveQuestion, scope: { ...resolveScope, entry: '0xabc' } }).ok, true)
 })
 
+test('reviewed GPU effects enter the existing scientific progression state', async t => {
+  const gpuEffect = {
+    evidence: 'gpu', disposition: 'exact', findings: [], effects: ['presented-frame-pixels'],
+    input_differences: {},
+    identity: {
+      reference: { entry: '0x15ea6cb', caller: '0x149db0e', invocation: 1, mode: 'gl',
+        acquisition: 'o', observation_sha256: 'oa', executable_sha256: 'exe' },
+      candidate: { entry: '0x15ea6cb', caller: '0x149db0e', invocation: 1, mode: 'gl-live',
+        acquisition: 'g', observation_sha256: 'og', executable_sha256: 'exe' },
+    },
+  }
+  const worker = spec => {
+    if (spec.argv.includes('tools.compare'))
+      return settledWorker({ exact: true, status: 'exact', pixels: 2,
+        mismatched_pixels: 0, comparator_revision: COMMIT, gpu_effect: gpuEffect },
+      { exitCode: 0, signal: null })()
+    const index = spec.argv.indexOf('--progress')
+    if (index >= 0) {
+      const plan = JSON.parse(spec.argv[index + 1])
+      return settledWorker({ disposition: 'exact',
+        applicable: plan.records.map(record => record.id) }, { exitCode: 0, signal: null })()
+    }
+    return settledWorker({}, { exitCode: 0, signal: null })()
+  }
+  const { h, agent } = await enteredSession(t, { integrationCommit: COMMIT, worker })
+  const invoke = (name, args) => h.mounted.get(name).execute(args, { agent })
+  const scope = { entry: '0x15ea6cb', caller: '0x149db0e',
+    invocations: { gl: 1, 'gl-live': 1, 'metal-live': 1 } }
+  const opened = await invoke('eu4_progress', { action: 'open',
+    question: 'Does the presented GPU frame correspond?', scope,
+    effects: ['presented-frame-pixels'] })
+  assert.equal(opened.ok, true, JSON.stringify(opened))
+  const reference = 'dsh-trace-original/frame-0-pre.bgra'
+  const actual = 'dsh-trace-candidat/frame-1-present.bgra'
+  for (const relative of [reference, actual]) {
+    const file = path.join(h.root, 'evidence', 'research', relative)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, 'image')
+  }
+  const compared = await invoke('eu4_compare', {
+    reference: 'evidence:' + reference, actual: 'evidence:' + actual })
+  assert.equal(compared.exact, true)
+  assert.deepEqual(compared.gpu_effect, gpuEffect)
+  assert.equal(typeof compared.id, 'string')
+  const active = (await invoke('eu4_progress', { action: 'advance', id: opened.active.id }))
+  assert.equal(active.ok, true, JSON.stringify(active))
+  assert.equal(active.active.stage, 'metal')
+  assert.ok(active.active.results.some(record => record.id === compared.id &&
+    record.effects.includes('presented-frame-pixels')))
+})
+
 test('scientific tooling routes reviewed comparisons and refuses normal Metal before O/G', async t => {
   const assertLosslessJson = value => {
     assert.notEqual(value, undefined)

@@ -135,6 +135,10 @@ def _manifest_records(manifest: dict, *,
             f"candidate execution did not complete: {execution!r}")
     if not require_completed and execution not in (None, "completed", "reference"):
         problems.append(f"reference execution is not valid: {execution!r}")
+    stop_after = manifest.get("stop_after")
+    if stop_after is not None and (type(stop_after) is not int or stop_after < 0):
+        problems.append("observation manifest has an invalid replay bound")
+        stop_after = None
     observations = manifest.get("observations")
     if not isinstance(observations, list):
         return {}, ["observation manifest has no observations array"]
@@ -179,6 +183,10 @@ def _manifest_records(manifest: dict, *,
         if previous is not None and key <= previous:
             problems.append(
                 f"observation {operation}:{target} is duplicated or out of order")
+            continue
+        if stop_after is not None and operation > stop_after:
+            problems.append(
+                f"observation {operation}:{target} is beyond the declared replay bound")
             continue
         previous = key
         records[key] = record
@@ -234,9 +242,27 @@ def compare_observations(reference: dict, candidate: dict, *,
             type(operation_count) is not int or operation_count <= first_operation):
         problems.append("the declared operation count is invalid")
         operation_count = None
-    if isinstance(reference, dict) and isinstance(candidate, dict) and \
-            reference.get("stop_after") != candidate.get("stop_after"):
-        problems.append("the observation manifests describe different replay bounds")
+    def declared_stop(manifest: object) -> int | None:
+        value = manifest.get("stop_after") if isinstance(manifest, dict) else None
+        return value if type(value) is int and value >= 0 else None
+    reference_stop = declared_stop(reference)
+    candidate_stop = declared_stop(candidate)
+    reference_may_extend = False
+    if reference_stop != candidate_stop:
+        if (candidate_stop is None or
+                (reference_stop is not None and reference_stop < candidate_stop)):
+            problems.append("the observation manifests describe different replay bounds")
+        elif operation_count is None:
+            problems.append(
+                "a bounded replay comparison requires an explicit operation count")
+        elif operation_count - 1 > candidate_stop:
+            problems.append(
+                "the declared operation count exceeds the candidate replay bound")
+        elif reference_stop is not None and operation_count - 1 > reference_stop:
+            problems.append(
+                "the declared operation count exceeds the reference replay bound")
+        else:
+            reference_may_extend = True
     def in_domain(key: tuple[int, int]) -> bool:
         return (key[0] >= first_operation and
                 (operation_count is None or key[0] < operation_count))
@@ -244,7 +270,10 @@ def compare_observations(reference: dict, candidate: dict, *,
         problems.extend(
             f"{label} observation {_observation_identity(key)} is outside the "
             "declared reconstruction domain"
-            for key in records if not in_domain(key))
+            for key in records
+            if not in_domain(key) and not (
+                label == "reference" and reference_may_extend and
+                operation_count is not None and key[0] >= operation_count))
     if not expected:
         problems.append("the reference observation set is empty")
     keys = [key for key in expected if in_domain(key)]
@@ -454,11 +483,25 @@ def _reviewed_frames(args) -> dict:
             given = getattr(args, field if field in ("width", "height") else f"{role}_{field}")
             if given is not None and given != frame[field]:
                 raise EvidenceError(f"the supplied {role} {field} disagrees with its witness")
+    scene_inputs = (
+        isinstance(expected.get("input_sha256"), str) and
+        expected.get("input_sha256") == observed.get("input_sha256") and
+        type(expected.get("operation")) is int and
+        expected.get("operation") == observed.get("operation") and
+        expected.get("target") == observed.get("target"))
     result = dict(_live_pixels(reference, actual), reference=expected, actual=observed,
                   correspondence={"acquisition": "verified",
                                   "execution_boundary": "matched" if paired else "unestablished",
                                   "boundary": anchor if paired else None,
-                                  "scene_inputs": "unestablished"})
+                                  "scene_inputs": "matched" if scene_inputs else "unestablished"})
+    try:
+        from validation.function_compare import gpu_effect_record
+        evidence = gpu_effect_record(args.reference, args.actual, expected, observed,
+                                     paired=paired, pixel_exact=bool(result["exact"]))
+    except (ImportError, AttributeError):
+        evidence = None
+    if evidence is not None:
+        result["gpu_effect"] = evidence
     if stability:
         full_images = [dict(_live_pixels(reference, item), observation=item[1])
                        for item in (*originals, held)]

@@ -124,6 +124,35 @@ implementation. OpenGL and Metal readback each share the native pixel
 transfer primitive between live and replay use. The common selector retires
 the fixed Metal later-frame policy.
 
+### PR #378 review corrections: capture symmetry and GPU-effect evidence (B01–B07)
+
+The reviewed head `fd442b2e` measured 64,566 harness LOC. The working-tree
+corrections add the shared validity/completeness checks for GPU-effect
+progression, live workload observation manifests, preserved swap boundaries,
+later presentation windows, Metal translation identity, replay-bound admission
+and capture-duration/Metal-host preflight, with their controls. The working
+tree measures **65,809 harness LOC** (80,165 total including 14,356 migration
+LOC), a net **+1,243** against the reviewed head: gross **+1,398 / −155**.
+Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (`tools/capture.py`, `tools/capture/gl_interpose.mm`) | 199 | 103 | +96 |
+| Agent routing (`dsh/plugin/tools.js`) | 10 | 0 | +10 |
+| Live Metal (`renderer/live/metal_live_adapter.mm`, report fields) | 77 | 12 | +65 |
+| Qualification/comparison and native workload control | 540 | 19 | +521 |
+| Shader translation identity | 77 | 1 | +76 |
+| Shared comparison and process capture | 56 | 12 | +44 |
+| Tests and integrated controls | 439 | 8 | +431 |
+| **Total** | **1,398** | **155** | **+1,243** |
+
+The retired scalar `present_index` selector, the Metal single-presentation
+configuration branch and the `later_present_index` report alias account for the
+savings; retained historical evidence readers still recognize the old fields.
+The measured working tree therefore needs an approved harness allowance
+increase to **65,809 LOC** before promotion or merge. The existing 64,566 LOC
+ceiling remains binding, and no approval is claimed here.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,
