@@ -1681,6 +1681,20 @@ def _verify_copy_destination_witness(witness: object, *, context: object,
                 "the copy transfer destination continuity disagrees with its selected texture level")
 
 
+def _admit_clear_boundary(boundary, kind, seen):
+    """Validate one clear-boundary witness and per-caller invocation order."""
+    caller = _address(boundary.get("caller")) if isinstance(boundary, dict) else None
+    if (kind != "clear" or not isinstance(boundary, dict) or
+            set(boundary) != {"entry", "implementation", "caller", "invocation"} or
+            boundary.get("entry") != "_GfxClear" or
+            boundary.get("implementation") not in ("original", "reconstructed") or
+            caller is None or not _integer(boundary.get("invocation")) or
+            not 1 <= boundary["invocation"] <= 1000000 or
+            boundary["invocation"] <= seen.get(caller, 0)):
+        raise EvidenceError("the clear boundary witness is malformed")
+    seen[caller] = boundary["invocation"]
+
+
 def _verify_workload(directory: Path, request: dict, observation: dict,
                      problems: list[str], *, prefix: bool = False,
                      frame: dict | None = None) -> None:
@@ -1777,7 +1791,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     target_allocations = set()
     offset = 0
     context = None
-    clear_invocation = 0
+    clear_invocations = {}
     modern = "submissions" in observation
 
     def rb_alloc(cont: dict, aspect: str) -> str | None:
@@ -1988,16 +2002,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         kind = "clear" if event_kind == "glClear" else "draw"
         boundary = event.get("clear_boundary")
         if boundary is not None:
-            if (kind != "clear" or not isinstance(boundary, dict) or
-                    set(boundary) != {"entry", "implementation", "caller", "invocation"} or
-                    boundary.get("entry") != "_GfxClear" or
-                    boundary.get("implementation") not in ("original", "reconstructed") or
-                    _address(boundary.get("caller")) is None or
-                    not _integer(boundary.get("invocation")) or
-                    not 1 <= boundary["invocation"] <= 1000000 or
-                    boundary["invocation"] <= clear_invocation):
-                raise EvidenceError("the clear boundary witness is malformed")
-            clear_invocation = boundary["invocation"]
+            _admit_clear_boundary(boundary, kind, clear_invocations)
         clear_full_color = (kind == "clear" and (_effective_clear_aspects(target, op) & 1) != 0)
         check_target_binding(op["target"], event.get("native_target"), before,
                              is_post_swap_clear=(kind == "clear"),

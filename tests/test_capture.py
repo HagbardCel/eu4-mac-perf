@@ -1652,6 +1652,21 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             result = capture._acquire(fixture.request_dir, fixture.operator)
         return result, seen
 
+    def test_clear_boundary_invocations_are_ordered_per_caller(self):
+        seen = {}
+        first = dict(entry="_GfxClear", implementation="original",
+                     caller="0x146e986", invocation=7)
+        second = dict(first, caller="0x1486ad9")
+        repeat = dict(first, invocation=8)
+        capture._admit_clear_boundary(first, "clear", seen)
+        capture._admit_clear_boundary(second, "clear", seen)
+        capture._admit_clear_boundary(repeat, "clear", seen)
+        self.assertEqual(seen, {0x146e986: 8, 0x1486ad9: 7})
+        with self.assertRaises(EvidenceError):
+            capture._admit_clear_boundary(dict(first, invocation=8), "clear", seen)
+        with self.assertRaises(EvidenceError):
+            capture._admit_clear_boundary(dict(first, implementation="fixture"), "clear", seen)
+
     def test_reviewed_frames_admit_unsupported_projection_and_detect_difference(self):
         from tools.compare import _reviewed_frames
         fixture = self.fixture(gl_live=True)
