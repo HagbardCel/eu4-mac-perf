@@ -1962,10 +1962,11 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
     maximum = selection.get("max_bytes", 256 * 2**20)
     size = _bounded("workload extent", path.stat().st_size, 1, maximum)
     manifest = json.loads(verified_file(directory, path.name, size, report["workload_sha256"]))
-    operation_limit = selection.get(
+    window_limit = selection.get(
         "max_operations", max(4096, selection.get("submissions", 1)) if direct else 4096)
+    count_limit = SELECTORS["max_operations"][1] if direct else window_limit
     count = _bounded("Metal workload operation count", report["workload_operations"],
-                     1, operation_limit)
+                     1, count_limit)
     operations = manifest["operations"]
     frame_operations = [index for index, operation in enumerate(operations)
                         if operation["kind"] == "frame"]
@@ -1975,7 +1976,7 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
         window = report.get("direct_window")
         if (not _integer(expected_submissions) or not 1 <= expected_submissions <= 100000 or
                 len(operations) != count or not operations or
-                operations[-1]["kind"] not in ("draw", "clear") or
+                operations[-1]["kind"] not in ("draw", "clear", "transfer") or
                 not isinstance(record, dict) or not isinstance(window, dict) or
                 type(window.get("start")) is not int or window["start"] < 0 or
                 type(window.get("submissions")) is not int or
@@ -2027,7 +2028,8 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                 not _integer(target_index) or not 0 <= target_index < len(manifest["targets"]) or
                 not _integer(width) or not _integer(height) or
                 width < 1 or height < 1 or width > 8192 or height > 8192 or
-                layout not in ("BGRA8", "RGBA8") or record.get("origin") != "top_left" or
+                layout not in ("BGRA8", "RGBA8") or
+                record.get("origin") not in ("top_left", "lower_left") or
                 not isinstance(file, str) or file != f"observed-{operation}-post.bgra" or
                 not _digest(record.get("sha256")) or _address(record.get("caller_rva")) is None):
             raise EvidenceError("a direct Metal observation record has invalid fields")
@@ -2036,22 +2038,33 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
         if (not isinstance(observed, dict) or observed.get("operation") != operation or
                 observed.get("target") != target_index or
                 (observed.get("width"), observed.get("height")) != (width, height) or
-                observed.get("layout") != layout or observed.get("origin") != "top_left" or
+                observed.get("layout") != layout or observed.get("origin") != record["origin"] or
                 observed.get("sha256") != record["sha256"]):
             raise EvidenceError("a direct Metal observation disagrees with its manifest")
         operation_row = operations[operation]
         target_id = manifest["targets"][target_index]["id"]
+        kind = operation_row.get("kind")
         if (operation != len(operations) - 1 or target_index != output_index or
-                operation_row.get("kind") not in ("draw", "clear") or
-                operation_row.get("target") != target_id):
+                kind not in ("draw", "clear", "transfer")):
+            raise EvidenceError("a direct Metal observation disagrees with its selected operation")
+        if kind == "transfer":
+            destination_id = operation_row.get("destination_texture") or operation_row.get("destination_target")
+            selected_target = (operation_row.get("source_target")
+                               if operation_row.get("destination_texture")
+                               else operation_row.get("destination_target"))
+            if not destination_id or selected_target != target_id:
+                raise EvidenceError("a direct Metal transfer disagrees with its selected destination")
+        elif operation_row.get("target") != target_id:
             raise EvidenceError("a direct Metal observation disagrees with its selected operation")
         start = window["start"]
         if not 0 <= start <= operation:
             raise EvidenceError("the direct Metal observation window start is invalid")
         window_rows = operations[start:operation + 1]
-        submissions = sum(row.get("kind") in ("draw", "clear") for row in window_rows)
+        submissions = sum(row.get("kind") in ("draw", "clear", "transfer")
+                          for row in window_rows)
         if (any(row.get("kind") == "frame" for row in window_rows) or
-                submissions != window["submissions"]):
+                submissions != window["submissions"] or
+                len(window_rows) > window_limit):
             raise EvidenceError("the direct Metal observation window differs from the requested submissions")
         first = operations[start]
         if selection.get("start_clear"):

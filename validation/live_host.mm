@@ -2782,6 +2782,8 @@ void control_first_engine_clear_checkpoint() {
         direct_config.checkpoint_out_dir = direct_dir;
         direct_config.workload_operations = 16;
         direct_config.direct_clear = 1;
+        direct_config.direct_has_submissions = true;
+        direct_config.direct_submissions = 2;
         Eu4LiveMetalAdapter *direct_adapter = nullptr;
         char direct_reason[256] = "";
         check(directory &&
@@ -2805,19 +2807,26 @@ void control_first_engine_clear_checkpoint() {
                   c, "direct clear begin scene failed");
             reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
                 master, 7u, nullptr);
+            reinterpret_cast<void (*)(void *, uint32_t, const float *)>(clear->wrapper)(
+                master, 7u, nullptr);
             Eu4LiveMetalReport direct_report = {};
             eu4_live_metal_get_report(direct_adapter, &direct_report);
+            NSDictionary *published = read_report(report_path);
             const auto path = std::filesystem::path(direct_dir) /
                               "checkpoint-clear.bgra";
             check(direct_report.direct_observed && direct_report.checkpoint_reached &&
                       !direct_report.terminal_failure &&
+                      direct_report.direct_window_submissions == 2 &&
                       std::strcmp(direct_report.checkpoint_image,
                                   "checkpoint-clear.bgra") == 0 &&
                       std::filesystem::exists(path) &&
                       std::filesystem::file_size(path) == 8u * 4u * 4u &&
                       std::strcmp(direct_report.direct.sha256,
-                                  direct_report.checkpoint_image_sha256) == 0,
-                  c, "direct default clear did not reuse its readback for the checkpoint");
+                                  direct_report.checkpoint_image_sha256) == 0 &&
+                      published[@"direct_observation"] != nil &&
+                      [published[@"direct_window"][@"submissions"] intValue] == 2 &&
+                      [published[@"direct_failed"] boolValue] == NO,
+                  c, "direct clear wrapper did not reuse and publish terminal completion");
             eu4_live_metal_shutdown(&direct_adapter);
             if (directory) std::filesystem::remove_all(direct_dir);
         }
@@ -3821,6 +3830,86 @@ __attribute__((noinline)) static int run_gl_fixture(bool resolve, bool probe,
     return result;
 }
 
+static int run_gl_sequence_fixture(const char *sequence, bool candidate_mode) {
+    NSWindow *window = nil;
+    NSOpenGLContext *context = nil;
+    if (!fixture_make_gl(4, 4, false, &window, &context)) return 4;
+    static const char *vertex_source =
+        "#version 120\nattribute vec2 in_POSITION;\n"
+        "void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
+    static const char *fragment_source =
+        "#version 120\nvoid main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n";
+    GLuint vertex = glCreateShader(GL_VERTEX_SHADER);
+    GLuint fragment = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(vertex, 1, &vertex_source, nullptr);
+    glShaderSource(fragment, 1, &fragment_source, nullptr);
+    glCompileShader(vertex);
+    glCompileShader(fragment);
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vertex);
+    glAttachShader(program, fragment);
+    glBindAttribLocation(program, 0, "in_POSITION");
+    glLinkProgram(program);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    if (!program) return 4;
+    glUseProgram(program);
+    const float vertices[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
+    GLuint buffer = 0;
+    glGenBuffers(1, &buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer);
+    glBufferData(GL_ARRAY_BUFFER, sizeof vertices, vertices, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+    glViewport(0, 0, 4, 4);
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    using ClearFn = void (*)(void *, uint32_t, const float *);
+    using DrawFn = void (*)(void *, int32_t, int32_t);
+    using ResolveFn = int (*)(void);
+    ClearFn clear_fn = candidate_mode
+        ? reinterpret_cast<ClearFn>(dlsym(RTLD_DEFAULT, "eu4_gl_live_clear")) : nullptr;
+    DrawFn draw_fn = candidate_mode
+        ? reinterpret_cast<DrawFn>(dlsym(RTLD_DEFAULT, "eu4_gl_live_draw")) : nullptr;
+    ResolveFn resolve_fn = candidate_mode
+        ? reinterpret_cast<ResolveFn>(dlsym(RTLD_DEFAULT, "eu4_gl_live_resolve")) : nullptr;
+    for (const char *cursor = sequence ? sequence : ""; *cursor; ++cursor) {
+        const char op = *cursor;
+        if (op == 'C') {
+            if (clear_fn) clear_fn(nullptr, 1u, nullptr);
+            else {
+                glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT);
+            }
+        } else if (op == 'D') {
+            if (draw_fn) draw_fn(nullptr, 0, 0);
+            else glDrawArrays(GL_TRIANGLES, 0, 3);
+        } else if (op == 'R') {
+            glBindTexture(GL_TEXTURE_2D, texture);
+            if (resolve_fn) (void)resolve_fn();
+            else glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 4, 4);
+        } else if (op == 'P') {
+            [context flushBuffer];
+        } else if (op != ',') {
+            [context clearDrawable];
+            [window orderOut:nil];
+            return 4;
+        }
+    }
+    glFinish();
+    glDeleteTextures(1, &texture);
+    glDeleteBuffers(1, &buffer);
+    glDeleteProgram(program);
+    [context clearDrawable];
+    [window orderOut:nil];
+    return 0;
+}
+
 static bool fixture_state(Eu4State *state, uint32_t width, uint32_t height) {
     *state = {};
     for (int i = 0; i < 4; ++i) state->color_mask[i] = 1;
@@ -3934,6 +4023,18 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
     destination_texture.levels = &destination_level;
     destination_texture.level_count = 1;
     uint32_t destination_index = EU4_NO_TEXTURE_INDEX;
+    if (sequence != nullptr && sequence[0] == 'P' && config.direct_has_caller) {
+        Eu4Operation seed = {};
+        seed.kind = EU4_OP_CLEAR;
+        seed.value.clear.target = target;
+        seed.value.clear.mask = EU4_CLEAR_COLOR;
+        seed.value.clear.color[3] = 1.0f;
+        seed.value.clear.state = state;
+        const uint64_t seed_caller = config.direct_caller == 1 ? 2 : 1;
+        if (eu4_live_metal_submit_op_at(adapter, &seed, seed_caller, reason,
+                                        sizeof reason) != EU4_OK)
+            return fail(10);
+    }
     for (const char *cursor = sequence ? sequence : ""; *cursor; ++cursor) {
         const char op = *cursor;
         Eu4Status status = EU4_OK;
@@ -4241,6 +4342,11 @@ int main() {
         const bool probe = std::strcmp(fixture, "resolve-probe") == 0;
         const bool resolve = msaa || probe || std::strcmp(fixture, "resolve") == 0;
         return run_gl_fixture(resolve, probe, msaa);
+    }
+    if (const char *sequence = std::getenv("EU4_TEST_GL_SEQUENCE");
+        sequence && sequence[0]) {
+        return run_gl_sequence_fixture(sequence,
+            std::getenv("EU4_TEST_GL_CANDIDATE_SEQUENCE") != nullptr);
     }
     if (const char *config_path = std::getenv("EU4_TEST_METAL_CONFIG");
         config_path && config_path[0]) {

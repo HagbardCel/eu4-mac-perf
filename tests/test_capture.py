@@ -1797,27 +1797,60 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertEqual(report.get("ops_executed"), 9)
         self.assertNotIn("direct_observation", report)
 
+    def test_metal_direct_retained_byte_boundary(self):
+        host_binary = support.build("x86_64") / "eu4-live-host"
+        if not host_binary.is_file():
+            self.skipTest("native x86_64 live host is not built")
+        native = host_binary.resolve()
+        raw = support.scratch(self, prefix="metal-direct-budget-")
+        request = capture.prepare(raw, executable=native, library=native, metal=True,
+                                  mode=4, submissions=1, max_bytes=220)
+        config_path = raw / "metal-live-config.json"
+        config_path.write_text(json.dumps(
+            original_process._metal_live_config(raw / "milestone-report.json", request)))
+        completed = subprocess.run(
+            [str(native)], capture_output=True, text=True, timeout=60,
+            env=dict(os.environ, EU4_TEST_METAL_CONFIG=str(config_path),
+                     EU4_TEST_METAL_SEQUENCE="C,D", EU4_TEST_METAL_CALLER="0x1234"))
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("byte limit", completed.stderr)
+        self.assertFalse((raw / "workload.json").exists())
+        self.assertFalse((raw / "observations.json").exists())
+        self.assertFalse((raw / "observed-1-post.bgra").exists())
+
     def test_metal_direct_production_pipeline_acceptance(self):
         host_binary = support.build("x86_64") / "eu4-live-host"
         if not host_binary.is_file():
             self.skipTest("native x86_64 live host is not built")
         native = host_binary.resolve()
         scenarios = (
-            ("single-clear", {"start_clear": 1}, "C", 0, 0),
-            ("clear-draw", {"start_clear": 1, "submissions": 2}, "C,D", 0, 1),
+            ("single-clear", {"start_clear": 1}, "C", 0, 0, True),
+            ("clear-draw", {"start_clear": 1, "submissions": 2}, "C,D", 0, 1, True),
+            ("draw-clear", {"mode": 4, "count": 3, "submissions": 2, "caller_rva": 0x1234},
+             "C,D,C", 1, 2, True),
             ("clear-window", {"start_clear": 1, "submissions": 3, "caller_rva": 0x1234},
-             "C,D,D,C,D,C", 0, 2),
+             "C,D,D,C,D,C", 0, 2, True),
             ("nine-window", {"mode": 4, "submissions": 9, "caller_rva": 0x1234},
-             "C," + ",".join("D" * 9), 1, 9),
-            ("submissions-only", {"submissions": 1}, "C,D", 1, 1),
+             "C," + ",".join("D" * 9), 1, 9, True),
+            ("submissions-only", {"submissions": 1}, "C,D", 1, 1, True),
             ("indexed-first-skip", {"mode": 4, "first": 0, "count": 3, "caller_rva": 0x1234},
-             "C,I,D", 2, 2),
+             "C,I,D", 2, 2, True),
             ("after-presentation", {"mode": 4, "count": 3, "caller_rva": 0x1234},
-             "C,P,C,D", 3, 3),
+             "C,P,C,D", 3, 3, True),
+            ("clear-resolve-draw", {"start_clear": 1, "submissions": 3, "caller_rva": 0x1234},
+             "C,R,D", 0, 2, True),
+            ("clear-resolve-final", {"start_clear": 1, "submissions": 2, "caller_rva": 0x1234},
+             "C,R,D", 0, 1, True),
+            ("clear-presentation", {"start_clear": 1, "submissions": 2, "caller_rva": 0x1234},
+             "C,P,D", None, None, False),
+            ("presentation-clear-draw", {"start_clear": 1, "submissions": 2, "caller_rva": 0x1234},
+             "P,C,D", 2, 3, True),
+            ("budget-window", {"mode": 4, "submissions": 1, "max_operations": 1,
+                               "caller_rva": 0x1234}, "C,D", 1, 1, True),
             ("resolve", {"function": "_GfxResolve", "caller_rva": 0x1234, "occurrence": 1,
-                         "resource": "destination", "phase": "after"}, "C,R", None, None),
+                         "resource": "destination", "phase": "after"}, "C,R", None, None, True),
         )
-        for name, selection, sequence, window_start, operation in scenarios:
+        for name, selection, sequence, window_start, operation, accepted in scenarios:
             with self.subTest(scenario=name):
                 scratch = support.scratch(self, prefix=f"metal-direct-{name}-").resolve()
                 exe, lib, place, iso, target, out, _settings, prepared, request = (
@@ -1865,6 +1898,12 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 self.assertEqual((receipt["stopping_reason"],
                                   receipt["operational"]["process_outcome"]),
                                  ("complete", "terminated"))
+                report = json.loads((out / "milestone-report.json").read_text())
+                if not accepted:
+                    self.assertFalse(verdict["ok"], verdict)
+                    self.assertTrue(report.get("direct_failed"), report)
+                    self.assertNotIn("direct_observation", report)
+                    continue
                 self.assertTrue(verdict["ok"], verdict)
                 config = json.loads((out / "metal-live-config.json").read_text())
                 if "function" in selection:
@@ -1873,7 +1912,6 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     self.assertEqual(verdict["scientific"]["status"], "destination_observed")
                     continue
                 self.assertEqual(verdict["scientific"]["status"], "workload_observed")
-                report = json.loads((out / "milestone-report.json").read_text())
                 observation = report["direct_observation"]
                 window = report["direct_window"]
                 self.assertEqual((observation["operation"], observation["caller_rva"]),
@@ -1883,10 +1921,24 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 self.assertEqual(len(manifest["operations"]), operation + 1)
                 observations = json.loads((out / "observations.json").read_text())["observations"]
                 self.assertEqual(len(observations), 1)
-                replay_out, _, _ = support.replay_run(
-                    self, "gl", out, observations=[(observation["operation"], observation["target"])])
-                self.assertEqual((replay_out / "result.bgra").read_bytes(),
-                                 (out / observation["file"]).read_bytes())
+                if manifest["operations"][operation]["kind"] == "transfer":
+                    from tools.compare import compare_pixels
+                    replay_out, _, replay_manifest = support.replay_run(
+                        self, "gl", out, observations=[(observation["operation"], "destination")])
+                    replayed = replay_manifest["observations"][0]
+                    comparison = compare_pixels(
+                        (out / observation["file"]).read_bytes(),
+                        (replay_out / replayed["file"]).read_bytes(),
+                        width=observation["width"], height=observation["height"],
+                        reference_layout=observation["layout"],
+                        reference_origin=observation["origin"],
+                        actual_layout=replayed["layout"], actual_origin=replayed["origin"])
+                    self.assertTrue(comparison["exact"], comparison)
+                else:
+                    replay_out, _, _ = support.replay_run(
+                        self, "gl", out, observations=[(observation["operation"], observation["target"])])
+                    self.assertEqual((replay_out / "result.bgra").read_bytes(),
+                                     (out / observation["file"]).read_bytes())
                 if name == "clear-window":
                     tampered = scratch_copy(self, out, "wrong-caller")
                     report_path = tampered / "milestone-report.json"
@@ -1923,7 +1975,14 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             'extern "C" __attribute__((visibility("default")))\n'
             'void eu4_gl_live_present(NSOpenGLContext *context) { [context flushBuffer]; }\n'
             'extern "C" __attribute__((visibility("default")))\n'
-            'int eu4_gl_live_resolve(void) { glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 2, 2); return 0; }\n')
+            'int eu4_gl_live_resolve(void) { glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 2, 2); return 0; }\n'
+            'extern "C" __attribute__((visibility("default")))\n'
+            'void eu4_gl_live_clear(void *handle, unsigned int flags, const float *color) {\n'
+            '  (void)handle; (void)flags; (void)color; glClearColor(1.0f, 0.0f, 0.0f, 1.0f);\n'
+            '  glClear(GL_COLOR_BUFFER_BIT); }\n'
+            'extern "C" __attribute__((visibility("default")))\n'
+            'void eu4_gl_live_draw(void *handle, int count, int first) {\n'
+            '  (void)handle; (void)count; (void)first; glDrawArrays(GL_TRIANGLES, 0, 3); }\n')
         built = subprocess.run(
             ["clang++", "-x", "objective-c++", "-std=c++17", "-dynamiclib",
              "-arch", "x86_64", "-framework", "AppKit", "-framework", "OpenGL",
@@ -2083,6 +2142,70 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             metal_resolve_msaa = capture._acquire_direct(
                 fixture.operator, "metal-live", selection=selection_resolve)
         self.assertTrue(metal_resolve_msaa["ok"], metal_resolve_msaa)
+
+        def run_gl_sequence(sequence, gl_live):
+            def runner(launch, raw, *, executable, library, candidate=None, **_kwargs):
+                raw = Path(raw)
+                effective = json.loads((raw / "request.json").read_text())
+                if gl_live:
+                    observer_path = effective["observer"]["path"]
+                    candidate_path = effective["library"]["path"]
+                else:
+                    observer_path = effective["library"]["path"]
+                    candidate_path = str(fixture.candidate)
+                env = dict(os.environ,
+                           EU4_GL_CAPTURE_REQUEST=str((raw / "request.json").resolve()),
+                           EU4_TEST_GL_SEQUENCE=sequence,
+                           DYLD_INSERT_LIBRARIES=":".join([observer_path, candidate_path]))
+                if gl_live:
+                    env["EU4_TEST_GL_CANDIDATE_SEQUENCE"] = "1"
+                completed = subprocess.run([str(executable)], env=env, capture_output=True,
+                                           text=True, timeout=60)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                observation_path = raw / "observation.json"
+                observation = json.loads(observation_path.read_text())
+                pid = observation["pid"]
+                receipt = acquisition_receipt(
+                    effective, launch["display"],
+                    request_sha256=sha256_file(raw / "request.json"), pid=pid,
+                    observation_sha256=sha256_file(observation_path),
+                    loaded_paths=[observer_path, candidate_path])
+                receipt["window_probes"][0].update(pid=pid, game_window={"window_id": 90})
+                (raw / "launch-receipt.json").write_text(json.dumps(receipt))
+                return receipt
+            return runner
+
+        for mode in ("gl", "gl-live"):
+            site = "present" if mode == "gl-live" else None
+            for sequence, selection, kinds, accepted in (
+                    ("C,D", {"start_clear": 1, "submissions": 2}, ["clear", "draw"], True),
+                    ("C,D,C", {"mode": 4, "count": 3, "submissions": 2}, ["draw", "clear"], True),
+                    ("C,R,D", {"start_clear": 1, "submissions": 3},
+                     ["clear", "transfer", "draw"], True),
+                    ("C,P,D", {"start_clear": 1, "submissions": 2}, None, False),
+                    ("P,C,D", {"start_clear": 1, "submissions": 2}, ["clear", "draw"], True)):
+                with self.subTest(mode=mode, sequence=sequence):
+                    with self.patched(fixture, runner=run_gl_sequence(sequence, mode == "gl-live")):
+                        result = capture._acquire_direct(
+                            fixture.operator, mode, site=site, selection=selection)
+                    if not accepted:
+                        self.assertFalse(result["ok"], result)
+                        self.assertNotEqual(result["scientific"]["status"], "workload_observed")
+                        continue
+                    self.assertTrue(result["ok"], result)
+                    acquisition = Path(result["acquisition"])
+                    workload = json.loads((acquisition / "workload.json").read_text())
+                    self.assertEqual([row["kind"] for row in workload["operations"]], kinds)
+                    if sequence == "C,D":
+                        observation = json.loads((acquisition / "observation.json").read_text())
+                        caller = observation["process"].get("caller_rva")
+                        self.assertIsNotNone(caller, observation["process"])
+                        bound_sequence = run_gl_sequence(sequence, mode == "gl-live")
+                        with self.patched(fixture, runner=bound_sequence):
+                            bound = capture._acquire_direct(
+                                fixture.operator, mode, site=site,
+                                selection={**selection, "caller_rva": int(caller, 16)})
+                        self.assertTrue(bound["ok"], bound)
 
         for result in (original_present, metal_present):
             document = json.loads(

@@ -266,7 +266,8 @@ bool write_report_locked() {
             payload[@"direct_observation"] = @{
                 @"operation": @(item.operation), @"target": @(item.target),
                 @"width": @(item.width), @"height": @(item.height),
-                @"layout": @(item.layout), @"origin": @"top_left",
+                @"layout": @(item.layout),
+                @"origin": item.top_left ? @"top_left" : @"lower_left",
                 @"caller_rva": rva_hex_or_null(item.caller_rva != 0, item.caller_rva),
                 @"file": @(item.file), @"sha256": @(item.sha256)};
             payload[@"direct_window"] = @{
@@ -275,6 +276,7 @@ bool write_report_locked() {
                 @"caller_rva": rva_hex_or_null(live.direct_window_caller != 0,
                                                live.direct_window_caller)};
         }
+        payload[@"direct_failed"] = @(live.direct_failed);
         const auto &dst = live.destination;
         if (dst.occurrence) {
             payload[@"destination"] = @{@"caller_rva": @(dst.caller), @"occurrence": @(dst.occurrence),
@@ -332,6 +334,12 @@ bool append_event_locked(const char *kind, uint64_t rva, const char *symbol, con
 void record_event(const char *kind, uint64_t rva, const char *symbol, const char *reason) {
     pthread_mutex_lock(&g_report_lock);
     @autoreleasepool { (void)append_event_locked(kind, rva, symbol, reason); }
+    pthread_mutex_unlock(&g_report_lock);
+}
+
+void publish_report() {
+    pthread_mutex_lock(&g_report_lock);
+    @autoreleasepool { (void)write_report_locked(); }
     pthread_mutex_unlock(&g_report_lock);
 }
 
@@ -2041,6 +2049,7 @@ void eu4_metal_live_resolve(void *handle, void *header) {
                 reason[0] ? reason : "resolve was rejected by Metal", ra);
     }
     if (observed) record_event("destination_observed", rva, "_GfxResolve", "post_transfer_readback");
+    if (eu4_live_metal_take_direct_transition(adapter) && !observed) publish_report();
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -2326,6 +2335,8 @@ void eu4_metal_live_clear(void *handle, uint32_t flags, const float *color) {
             record_event("checkpoint_committed", rva, "_GfxClear", "payload_verified");
         }
     }
+    if (eu4_live_metal_take_direct_transition(adapter) && !write_checkpoint)
+        publish_report();
     (void)ra;
 }
 
@@ -2745,6 +2756,7 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
                 reason[0] ? reason : "the canonical draw was rejected by Metal", ra);
     }
     gfx_draw_commit_state(static_cast<void *const *>(handle), retained, &prepared);
+    if (eu4_live_metal_take_direct_transition(adapter)) publish_report();
 }
 
 void wrapper_draw(void *handle, int32_t count_arg, int32_t first_arg) {
@@ -2914,6 +2926,7 @@ int eu4_metal_live_present(void *handle) {
                 reason[0] ? reason : "native presentation refused", ra);
     }
     record_event("presented", rva, "_GfxPresent", "drawable_blit_submitted");
+    (void)eu4_live_metal_take_direct_transition(adapter);
     return 1;
 }
 

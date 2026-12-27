@@ -247,32 +247,59 @@ static NSString *installed_sites(void) {
     return sites.length ? sites : nil;
 }
 
-/* The engine Gfx wrappers call some GL entries from their own bodies
- * (_GfxClear calls glClear; _GfxDrawIndexed calls glDrawElements), while
- * _GfxDraw tail-jumps. Select the same engine call boundary Metal observes. */
-static void *engine_submission_caller(void *caller) {
+/* Shared caller identity helpers for original and reconstructed graphics
+ * entry points. Raw callers stay available for native transfer boundaries;
+ * logical callers identify the engine frame outside the GL wrapper. */
+static bool caller_rva(const void *address, uint64_t *rva) {
+    return g_config.caller_base != 0 &&
+           eu4_caller_identity(address, g_config.caller_base, rva);
+}
+
+static bool caller_library_symbol(const void *address, const char *name) {
+    void *symbol = dlsym(RTLD_DEFAULT, name);
+    if (symbol == nullptr) return false;
+    Dl_info info = {};
+    return dladdr(address, &info) && info.dli_saddr == symbol;
+}
+
+static bool caller_pinned_wrapper(const void *address) {
     uint64_t rva = 0;
-    if (!g_config.caller_base ||
-        !eu4_caller_identity(caller, g_config.caller_base, &rva)) return caller;
-    auto wrapper = [](uint64_t value) {
-        return (value >= 0x15ea552 && value < 0x15ea6b5) ||
-               (value >= 0x15ea789 && value < 0x15eaa77) ||
-               (value >= 0x15eaa77 && value < 0x15eac96) ||
-               (value >= 0x15eac9c && value < 0x15ead87) ||
-               (value >= 0x15ece13 && value < 0x15ece63);
-    };
-    if (!wrapper(rva)) return caller;
+    if (!caller_rva(address, &rva)) return false;
+    return (rva >= 0x15ea552 && rva < 0x15ea6b5) ||
+           (rva >= 0x15ea789 && rva < 0x15eaa77) ||
+           (rva >= 0x15eaa77 && rva < 0x15eac96) ||
+           (rva >= 0x15eac9c && rva < 0x15ead87) ||
+           (rva >= 0x15ece13 && rva < 0x15ece63);
+}
+
+static bool caller_reconstructed_wrapper(const void *address) {
+    static void *const symbols[] = {
+        dlsym(RTLD_DEFAULT, "eu4_gl_live_draw"),
+        dlsym(RTLD_DEFAULT, "eu4_gl_live_draw_indexed"),
+        dlsym(RTLD_DEFAULT, "eu4_gl_live_clear"),
+        dlsym(RTLD_DEFAULT, "eu4_gl_live_resolve")};
+    Dl_info info = {};
+    if (!dladdr(address, &info)) return false;
+    for (void *symbol : symbols)
+        if (symbol != nullptr && info.dli_saddr == symbol) return true;
+    return false;
+}
+
+static void *logical_engine_caller(void *caller) {
+    if (g_config.caller_base == 0) return caller;
     void *stack[64];
     const int count = backtrace(stack, 64);
     bool inside = false;
     for (int i = 0; i < count; ++i) {
-        uint64_t frame = 0;
-        if (!eu4_caller_identity(stack[i], g_config.caller_base, &frame)) continue;
+        const bool wrapper = caller_pinned_wrapper(stack[i]) ||
+                             caller_reconstructed_wrapper(stack[i]);
         if (!inside) {
-            inside = wrapper(frame);
+            inside = wrapper;
             continue;
         }
-        if (!wrapper(frame)) return stack[i];
+        uint64_t rva = 0;
+        if (caller_rva(stack[i], &rva) && !caller_pinned_wrapper(stack[i]))
+            return stack[i];
     }
     return caller;
 }
@@ -284,7 +311,7 @@ static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
     if (g_config.selectors[@"count"] && draw->count != [g_config.selectors[@"count"] unsignedIntValue]) return 0;
     if (g_config.selectors[@"caller_rva"]) {
         uint64_t rva = 0;
-        if (!eu4_caller_identity(caller, g_config.caller_base, &rva) ||
+        if (!caller_rva(caller, &rva) ||
             rva != [g_config.selectors[@"caller_rva"] unsignedLongLongValue]) {
             return 0;
         }
@@ -299,20 +326,16 @@ static uint32_t g_matching_transfers;
 
 static const void *engine_present_caller() {
     void *stack[64];
-    int count = backtrace(stack, 64);
-    // A frame in the admitted reconstructed presentation wrapper is an engine
-    // presentation boundary in either live mode. The original executable does
-    // not load that wrapper, so original acquisitions are unaffected.
-    const void *replacement = dlsym(RTLD_DEFAULT, "eu4_gl_live_present");
+    const int count = backtrace(stack, 64);
     bool present = false;
     for (int i = 1; i < count; ++i) {
-        uint64_t rva;
-        if (eu4_caller_identity(stack[i], g_config.caller_base, &rva)) {
+        uint64_t rva = 0;
+        if (caller_rva(stack[i], &rva)) {
             if (present) return stack[i];
             present = rva == kPresentSwapReturn;
-        } else if (replacement && !present) {
-            Dl_info info;
-            present = dladdr(stack[i], &info) && info.dli_saddr == replacement;
+        } else if (!present &&
+                   caller_library_symbol(stack[i], "eu4_gl_live_present")) {
+            present = true;
         }
     }
     return nullptr;
@@ -320,39 +343,29 @@ static const void *engine_present_caller() {
 
 static bool resolve_copy_boundary(const void *caller) {
     constexpr uint64_t kPinnedResolveReturn = 0x15ece4c;
-    uint64_t rva;
-    if (eu4_caller_identity(caller, g_config.caller_base, &rva))
-        return rva == kPinnedResolveReturn;
-    const void *replacement = dlsym(RTLD_DEFAULT, "eu4_gl_live_resolve");
-    // A stack frame in the admitted reconstruction wrapper is the resolve
-    // boundary for either live mode; original EU4 never loads that wrapper.
-    if (!replacement) return false;
-    auto matches = [&](const void *address) {
-        Dl_info info;
-        return dladdr(address, &info) && info.dli_saddr == replacement;
-    };
-    bool ok = matches(caller);
+    uint64_t rva = 0;
+    if (caller_rva(caller, &rva) && rva == kPinnedResolveReturn) return true;
+    if (caller_library_symbol(caller, "eu4_gl_live_resolve")) return true;
     void *stack[64];
     const int count = backtrace(stack, 64);
-    for (int i = 1; !ok && i < count; ++i) {
-        if (matches(stack[i])) ok = true;
-        else if (eu4_caller_identity(stack[i], g_config.caller_base, &rva) &&
-                 rva == kPinnedResolveReturn) ok = true;
+    for (int i = 1; i < count; ++i) {
+        if (caller_library_symbol(stack[i], "eu4_gl_live_resolve")) return true;
+        if (caller_rva(stack[i], &rva) && rva == kPinnedResolveReturn) return true;
     }
-    return ok;
+    return false;
 }
 
 static const void *transfer_caller(void *caller) {
     NSNumber *selector = g_config.selectors[@"caller_rva"];
     if (!selector) return caller;
-    auto matches = [&](const void *address) {
-        uint64_t rva;
-        return eu4_caller_identity(address, g_config.caller_base, &rva) &&
+    auto matches = [&](void *address) {
+        uint64_t rva = 0;
+        return caller_rva(address, &rva) &&
                rva == selector.unsignedLongLongValue;
     };
     if (matches(caller)) return caller;
     void *stack[64];
-    int count = backtrace(stack, 64);
+    const int count = backtrace(stack, 64);
     for (int i = 1; i < count; ++i) {
         if (matches(stack[i])) return stack[i];
     }
@@ -630,7 +643,7 @@ static NSString *record_image(Transaction &tx, const Eu4GlObservation &observati
         ? [NSString stringWithFormat:@"frame-%lu-pre.bgra", (unsigned long)tx.frames]
         : [NSString stringWithFormat:@"observed-%lu-post.bgra", (unsigned long)i];
     NSUInteger size = observation.image_bytes[phase];
-    if (size > tx.acquisition.byte_limit - tx.acquisition.bytes) {
+    if (!eu4_retained_bytes_fit(tx.acquisition.byte_limit, tx.acquisition.bytes, size)) {
         tx.failure = @"byte_limit";
         tx.status = @"incomplete";
         return nil;
@@ -686,8 +699,9 @@ static void finish(Transaction &tx) {
         (!tx.failure || [tx.status isEqual:@"unsupported"])) {
         manifest = encode(eu4_gl_workload(tx.acquisition));
         observations = eu4_observation_manifest(manifest, tx.observations);
-        if (!observations || manifest.length + observations.length >
-                tx.acquisition.byte_limit - tx.acquisition.bytes) {
+        if (!observations || !eu4_retained_bytes_fit(
+                tx.acquisition.byte_limit, tx.acquisition.bytes,
+                manifest.length + observations.length)) {
             tx.failure = observations ? @"byte_limit" : @"workload_serialization_failed";
             tx.status = observations ? @"incomplete" : @"failed";
             manifest = nil;
@@ -1018,7 +1032,8 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         forward();
         return;
     }
-    caller = engine_submission_caller(caller);
+    void *raw_caller = caller;
+    void *logical_caller = logical_engine_caller(raw_caller);
     pthread_mutex_lock(&g_transaction_lock);
     if (!g_finished && !g_acquisition && !g_config.frames) {
         @autoreleasepool {
@@ -1026,13 +1041,13 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
                 unsigned selector = cap_kind == CAP_COPY ? 1 : cap_kind == CAP_BLIT ? 2 :
                                     cap_kind == CAP_COPY_IMAGE ? 3 : 0;
                 if (selector == g_config.transfer &&
-                    (!g_config.resolve_effect || resolve_copy_boundary(caller))) {
-                    const void *matched = transfer_caller(caller);
+                    (!g_config.resolve_effect || resolve_copy_boundary(raw_caller))) {
+                    const void *matched = transfer_caller(logical_caller);
                     if (matched && ++g_matching_transfers == g_config.submissions)
                         begin_transaction(const_cast<void *>(matched), @"selected_transfer");
                 }
-            } else if (select_submission(draw, cap_kind == CAP_CLEAR, caller)) {
-                begin_transaction(caller, draw ? @"selected_draw" : @"selected_clear");
+            } else if (select_submission(draw, cap_kind == CAP_CLEAR, logical_caller)) {
+                begin_transaction(logical_caller, draw ? @"selected_draw" : @"selected_clear");
             }
         }
     }

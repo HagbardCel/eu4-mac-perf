@@ -18,6 +18,11 @@ struct Eu4CanonicalCapture {
     NSString *output = nil;
 };
 
+static inline bool eu4_retained_bytes_fit(uint64_t limit, uint64_t retained,
+                                          uint64_t added) {
+    return retained <= limit && added <= limit - retained;
+}
+
 static inline NSString *text(const char *value) {
     return [NSString stringWithUTF8String:value != NULL ? value : ""];
 }
@@ -52,7 +57,9 @@ static inline NSArray *numbers(const int32_t *values, size_t count) {
 static inline BOOL retain_resource(NSMutableArray *table, NSMutableDictionary *payloads,
                             NSString *identity, NSString *path, Eu4Bytes bytes,
                             NSString *known, Eu4CanonicalCapture *acquisition = nullptr) {
-    if (acquisition && bytes.size > acquisition->byte_limit - acquisition->bytes) {
+    if (acquisition &&
+        !eu4_retained_bytes_fit(acquisition->byte_limit, acquisition->bytes,
+                                bytes.size)) {
         acquisition->projection_error = @"byte_limit";
         return NO;
     }

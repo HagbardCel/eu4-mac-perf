@@ -1072,6 +1072,8 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
                                                      for k, v in config["effect"].items()):
                 return True
         if experiment == "direct":
+            if native.get("direct_failed") is True:
+                return True
             observation = native.get("direct_observation")
             window = native.get("direct_window")
             if (isinstance(observation, dict) and isinstance(window, dict) and
