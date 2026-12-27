@@ -779,6 +779,18 @@ difference. This localizes it to a rendering-semantic difference in
 target-backed linear texture sampling at the frame edge, not an attribute-state
 or capture omission; equality was not forced through exclusions or tolerances.
 
+Validation at `f26bbfe0`: the full Python suite passed 366 tests with 4
+explicit skips; both native host architectures passed (arm64 401 checks, x86-64
+405 checks, zero failures); and the DSH plugin suite passed all 32 tests. The
+retained authentic clear and menu acquisitions verify as request-bound
+observations. The retained Metal clear workload replays exactly through both GL
+and Metal (0 differing of 179,894 pixels). Its direct single-clear image is no
+longer admitted as a qualified clear effect because the historical acquisition
+predates the clear-boundary invocation evidence; the retained O/G direct clear
+images remain verified diagnostic frames without a clear-effect anchor. The
+derived menu GL replay still reports 684 differing pixels (maximum channel
+error 6) on canonical bottom row 1116.
+
 ### Evidence staging and admission
 
 `python3.14 -m tools.capture stage` separates verified original acquisitions
