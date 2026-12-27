@@ -918,6 +918,20 @@ Validation at `857b0dcb`: the full Python suite passed 370 tests with 4 explicit
 skips; the native controls passed arm64 410 checks and x86-64 414 checks with
 zero failures; the DSH plugin suite passed all 32 tests.
 
+### PR #378 final native fixture alignment
+
+The native `C,D` and `C,R` diagnostic fixtures now use equivalent deterministic
+inputs: the Metal viewport follows the configured backbuffer, the GL draw
+fragment produces the same white result as the Metal uniform draw, and both
+transfer destinations start from zero-initialized storage. The actual retained
+O/G/M observations for both sequences now pass `verified_frame()` and the
+reviewed comparison path with exact pixels for O/G, G/M and O/M, while still
+reporting an unestablished execution boundary and producing no GPU-effect
+record. `AGENTS.migration.md` again states that exact G/M and O/M comparisons
+are required before settlement. These are fixture, test and instruction changes
+only; the retained authentic clear and menu evidence remains admissible
+without another acquisition round.
+
 ### Evidence staging and admission
 
 `python3.14 -m tools.capture stage` separates verified original acquisitions

@@ -10,13 +10,16 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The active ceiling is **64,566 LOC**. The operator approved
-the measured PR #378 allowance, an increase of 1,506 LOC from 63,060. The increase
-from 63,000 LOC covered Window 10 tooling fixes T1–T3. The 3,220 LOC
-increase from 59,780 LOC covered PR #376 (`c245449a` → `af34bcb6`).
-Only measured harness savings free capacity for other work.
-Preserve historical records. Report any breach and resolve it before further
-growth. Promotion and merge require compliance with the approved ceiling.
+**Harness limits.** The active ceiling is **70,601 LOC**, ratcheted to the
+final measured PR #378 corrective census. The operator approved an extension
+to at most **70,650 LOC** for completing PR #378 (6,084 LOC above the previous
+64,566 LOC ceiling); the measured implementation required 6,035 LOC above that
+ceiling. Earlier approved increases remain: 1,506 LOC from 63,060 for PR #378,
+including Window 10 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
+(`c245449a` → `af34bcb6`). Only measured harness savings free capacity for
+other work. Preserve historical records. Report any breach and resolve it
+before further growth. Promotion and merge require compliance with the
+approved ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
@@ -486,6 +489,32 @@ transfer admission coverage plus the restored negative controls. Consolidation
 removed the clear-caller table, the older Metal submission entry point and the
 duplicated direct-observation metadata paths. The final authentic clear and
 menu evidence is recorded in `docs/evidence.md`.
+
+### PR #378 final fixture alignment and approved allowance
+
+The operator reviewed head `b5d52a10` and approved a harness LOC extension to a
+maximum of **70,650 LOC** for completing PR #378, an extension of **6,084 LOC**
+over the previous 64,566 LOC ceiling, with 39 LOC reserved for the final
+corrective fixtures. The final corrections align the native `C,D` and `C,R`
+diagnostic fixtures (configured backbuffer viewport, equivalent white draw
+output and zero-initialized transfer destinations), assert exact O/G, G/M and
+O/M diagnostic pixels while retaining no GPU-effect record, and restore the
+explicit exact G/M/O/M requirement before settlement in `AGENTS.migration.md`.
+They change no production capture, replay or comparison implementation.
+
+The reviewed head measured **70,611 harness LOC** (84,967 total including
+14,356 informational migration LOC). The final corrections measure **70,601
+harness LOC** (84,957 total): a net **−10** (gross **+3 / −13**) from **−1**
+test LOC and **−9** native-fixture/verification LOC. Temporary overlap is zero.
+The measured implementation requires **6,035 LOC** above the previous ceiling,
+within the authorized maximum of 70,650 LOC. The permanent ceiling is ratcheted
+to **70,601 LOC**. The historical budget records above remain preserved.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Tests (`tests/test_capture.py`) | 1 | 2 | −1 |
+| Native fixtures and verification (`validation/live_host.mm`) | 2 | 11 | −9 |
+| **Total** | **3** | **13** | **−10** |
 
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
