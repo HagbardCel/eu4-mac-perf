@@ -64,9 +64,9 @@ typedef struct {
 } Eu4LiveMetalDestination;
 
 typedef struct {
-    uint32_t operation, target, width, height;
+    uint32_t operation, target, level, width, height;
     uint64_t caller_rva;
-    bool top_left;
+    bool top_left, texture_destination;
     char layout[8];
     char file[64], sha256[65];
 } Eu4LiveMetalDirectObservation;
@@ -290,6 +290,7 @@ Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,
                                              size_t reason_size);
 Eu4Status eu4_live_metal_commit_pending(Eu4LiveMetalAdapter *a, char *r, size_t n);
 bool eu4_live_metal_take_direct_transition(Eu4LiveMetalAdapter *adapter);
+bool eu4_live_metal_direct_capture(const Eu4LiveMetalAdapter *adapter);
 void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,
                                Eu4LiveMetalReport *out);
 

@@ -196,7 +196,7 @@ static void initialise(void) {
     g_config.submissions = g_config.resolve_effect ? occurrence :
                            ([selection[@"submissions"] unsignedIntValue] ?: 1);
     g_config.max_operations = [selection[@"max_operations"] unsignedIntValue] ?:
-        (g_config.frames ? 4096 : g_config.submissions);
+        (g_config.frames ? 4096 : (g_config.submissions > 4096 ? g_config.submissions : 4096));
     g_config.max_bytes = [selection[@"max_bytes"] unsignedLongLongValue] ?: 256u << 20;
     g_config.duration_ms = [selection[@"duration_ms"] unsignedIntValue] ?: 30000;
     g_config.startup = g_config.workload || selection[@"startup"] != nil;
@@ -344,32 +344,16 @@ static const void *engine_present_caller() {
 static bool resolve_copy_boundary(const void *caller) {
     constexpr uint64_t kPinnedResolveReturn = 0x15ece4c;
     uint64_t rva = 0;
-    if (caller_rva(caller, &rva) && rva == kPinnedResolveReturn) return true;
-    if (caller_library_symbol(caller, "eu4_gl_live_resolve")) return true;
-    void *stack[64];
-    const int count = backtrace(stack, 64);
-    for (int i = 1; i < count; ++i) {
-        if (caller_library_symbol(stack[i], "eu4_gl_live_resolve")) return true;
-        if (caller_rva(stack[i], &rva) && rva == kPinnedResolveReturn) return true;
-    }
-    return false;
+    return (caller_rva(caller, &rva) && rva == kPinnedResolveReturn) ||
+           caller_library_symbol(caller, "eu4_gl_live_resolve");
 }
 
 static const void *transfer_caller(void *caller) {
     NSNumber *selector = g_config.selectors[@"caller_rva"];
     if (!selector) return caller;
-    auto matches = [&](void *address) {
-        uint64_t rva = 0;
-        return caller_rva(address, &rva) &&
-               rva == selector.unsignedLongLongValue;
-    };
-    if (matches(caller)) return caller;
-    void *stack[64];
-    const int count = backtrace(stack, 64);
-    for (int i = 1; i < count; ++i) {
-        if (matches(stack[i])) return stack[i];
-    }
-    return nullptr;
+    uint64_t rva = 0;
+    return caller_rva(caller, &rva) &&
+                   rva == selector.unsignedLongLongValue ? caller : nullptr;
 }
 
 static NSDictionary *process_record(const Eu4ProcessIdentity *identity, bool caller_known,
@@ -637,7 +621,8 @@ static bool retain_metadata(Transaction &tx, NSMutableArray *rows, NSDictionary 
 }
 
 static NSString *record_image(Transaction &tx, const Eu4GlObservation &observation,
-                              int phase, bool reference = true) {
+                              int phase, bool reference = true,
+                              NSDictionary *event = nil) {
     NSUInteger i = reference ? tx.acquisition.operations.count - (phase == 0 ? 2 : 1) : 0;
     NSString *file = g_config.transfer ? @"destination-post.bgra" : phase == 0
         ? [NSString stringWithFormat:@"frame-%lu-pre.bgra", (unsigned long)tx.frames]
@@ -661,13 +646,32 @@ static NSString *record_image(Transaction &tx, const Eu4GlObservation &observati
             ? observation.dst_continuity[1]
             : observation.continuity[phase];
     if (reference) {
-        NSUInteger target = [tx.acquisition.targets indexOfObjectPassingTest:
-            ^BOOL(NSDictionary *record, NSUInteger, BOOL *) {
-                return [record[@"id"] isEqual:tx.acquisition.output];
-            }];
-        [tx.observations addObject:@{@"operation": @(i), @"target": @(target),
-            @"width": @(image_witness.width), @"height": @(image_witness.height),
-            @"layout": @"BGRA8", @"origin": @"lower_left", @"sha256": text(digest), @"file": file}];
+        NSMutableDictionary *record = [@{
+            @"operation": @(i), @"width": @(image_witness.width),
+            @"height": @(image_witness.height), @"layout": @"BGRA8",
+            @"origin": @"lower_left", @"sha256": text(digest), @"file": file} mutableCopy];
+        NSString *destination_texture = event[@"destination_texture"];
+        if (phase == 1 && destination_texture != nil) {
+            NSRange dash = [destination_texture rangeOfString:@"-"
+                                                       options:NSBackwardsSearch];
+            if (dash.location == NSNotFound) {
+                tx.failure = @"observation_texture_identity";
+                tx.acquisition.output = nil;
+                tx.images[file] = nil;
+                tx.acquisition.bytes -= size;
+                return nil;
+            }
+            record[@"texture"] = @([[destination_texture
+                substringFromIndex:dash.location + 1] integerValue]);
+            record[@"level"] = event[@"native"][@"level"];
+        } else {
+            NSUInteger target = [tx.acquisition.targets indexOfObjectPassingTest:
+                ^BOOL(NSDictionary *item, NSUInteger, BOOL *) {
+                    return [item[@"id"] isEqual:tx.acquisition.output];
+                }];
+            record[@"target"] = @(target);
+        }
+        [tx.observations addObject:record];
     }
     return file;
 }
@@ -1033,7 +1037,6 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         return;
     }
     void *raw_caller = caller;
-    void *logical_caller = logical_engine_caller(raw_caller);
     pthread_mutex_lock(&g_transaction_lock);
     if (!g_finished && !g_acquisition && !g_config.frames) {
         @autoreleasepool {
@@ -1042,12 +1045,14 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
                                     cap_kind == CAP_COPY_IMAGE ? 3 : 0;
                 if (selector == g_config.transfer &&
                     (!g_config.resolve_effect || resolve_copy_boundary(raw_caller))) {
-                    const void *matched = transfer_caller(logical_caller);
+                    const void *matched = transfer_caller(logical_engine_caller(raw_caller));
                     if (matched && ++g_matching_transfers == g_config.submissions)
                         begin_transaction(const_cast<void *>(matched), @"selected_transfer");
                 }
-            } else if (select_submission(draw, cap_kind == CAP_CLEAR, logical_caller)) {
-                begin_transaction(logical_caller, draw ? @"selected_draw" : @"selected_clear");
+            } else {
+                void *logical_caller = logical_engine_caller(raw_caller);
+                if (select_submission(draw, cap_kind == CAP_CLEAR, logical_caller))
+                    begin_transaction(logical_caller, draw ? @"selected_draw" : @"selected_clear");
             }
         }
     }
@@ -1059,6 +1064,9 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
     g_recursing = 1;
     @autoreleasepool {
         Transaction &tx = *g_acquisition.load();
+        const bool direct_transfer = !g_config.transfer && !g_config.frames &&
+            transfer != nullptr && (cap_kind == CAP_COPY || cap_kind == CAP_BLIT) &&
+            tx.submissions.count + 1 == g_config.submissions;
         uint64_t thread = 0;
         pthread_threadid_np(NULL, &thread);
         CGLContextObj current = CGLGetCurrentContext();
@@ -1240,13 +1248,27 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
                 if (!tx.failure) {
                     if (observation.surface_witness_used)
                         event[@"surface"] = eu4_gl_surface_record(&observation.surface);
-                    event[@"image"] = record_image(tx, observation, 1, false);
+                    event[@"image"] = record_image(tx, observation, 1, false, event);
                     event[@"side"] = @"after_transfer";
                 }
             }
         }
         if (!destination && tx.failure == nil) {
             Eu4Status result = eu4_gl_observe_continuity(&observation, reason, sizeof(reason));
+            if (result == EU4_OK && direct_transfer) {
+                const Eu4GlContinuity source_after = observation.continuity[1];
+                const bool destination_texture = cap_kind == CAP_COPY ||
+                                                 cap_kind == CAP_COPY_IMAGE;
+                result = eu4_gl_observe_destination(&observation, 1,
+                    destination_texture ? transfer->target : 0,
+                    destination_texture ? transfer->level : 0,
+                    reason, sizeof(reason));
+                if (result == EU4_OK) {
+                    observation.dst_continuity[1] = observation.continuity[1];
+                    observation.dst_continuity_present[1] = true;
+                    observation.continuity[1] = source_after;
+                }
+            }
             if (result != EU4_OK) {
                 tx.failure = text(reason);
                 tx.status = result == EU4_UNSUPPORTED ? @"unsupported" : @"failed";
@@ -1266,7 +1288,7 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
                             NSMakeRange(start, tx.acquisition.operations.count - start - 1)];
                         if (cap_kind == CAP_CLEAR) event[@"mask"] = @(mask);
                         if (!observation.skip_post_image && observation.image[1])
-                            record_image(tx, observation, 1);
+                            record_image(tx, observation, 1, true, event);
                     }
                 }
             }

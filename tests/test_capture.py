@@ -1804,7 +1804,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         native = host_binary.resolve()
         raw = support.scratch(self, prefix="metal-direct-budget-")
         request = capture.prepare(raw, executable=native, library=native, metal=True,
-                                  mode=4, submissions=1, max_bytes=220)
+                                  mode=4, submissions=1, max_bytes=330)
         config_path = raw / "metal-live-config.json"
         config_path.write_text(json.dumps(
             original_process._metal_live_config(raw / "milestone-report.json", request)))
@@ -1868,6 +1868,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     env = dict(os.environ, EU4_TEST_METAL_CONFIG=str(config_path),
                                EU4_TEST_METAL_SEQUENCE=sequence,
                                EU4_TEST_METAL_CALLER="0x1234")
+                    if name == "clear-resolve-final":
+                        env["EU4_TEST_METAL_DEST_EXTENT"] = "8x2"
                     with mock.patch.object(original_process.subprocess, "Popen", real_popen):
                         completed = subprocess.run([str(native)], env=env, capture_output=True,
                                                    text=True, timeout=60)
@@ -1921,21 +1923,61 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 self.assertEqual((window["start"], window["submissions"]), (window_start, selection.get("submissions", 1)))
                 manifest = json.loads((out / "workload.json").read_text())
                 self.assertEqual(len(manifest["operations"]), operation + 1)
-                observations = json.loads((out / "observations.json").read_text())["observations"]
+                if name in ("single-clear", "late-clear"):
+                    self.assertEqual([row["id"] for row in manifest["targets"]],
+                                     ["target-0"])
+                    self.assertEqual(manifest["programs"], [])
+                    self.assertEqual(manifest["resources"], [])
+                    self.assertEqual(manifest["textures"], [])
+                if name == "clear-resolve-final":
+                    transfer = manifest["operations"][-1]
+                    destination = next(row for row in manifest["textures"]
+                                       if row["id"] == transfer["destination_texture"])
+                    level = destination["levels"][0]
+                    source_target = next(row for row in manifest["targets"]
+                                         if row["id"] == transfer["source_target"])
+                    self.assertEqual((source_target["width"], source_target["height"]),
+                                     (4, 2))
+                    self.assertEqual((level["width"], level["height"]), (8, 2))
+                for draw in (row.get("draw") for row in manifest["operations"]
+                             if row.get("kind") == "draw"):
+                    for uniform in draw.get("uniforms", []):
+                        if uniform["name"] == "UNIFORM0[0]":
+                            self.assertEqual(uniform["elements"], 6)
+                            payload = (out / "blobs" / f'{uniform["buffer"]}.bin').read_bytes()
+                            self.assertEqual(len(payload), 96)
+                            self.assertNotIn(struct.pack("<4f", 0.25, 0.5, 0.75, 1.0),
+                                             payload)
+                observations_doc = json.loads((out / "observations.json").read_text())
+                observations = observations_doc["observations"]
                 self.assertEqual(len(observations), 1)
+                if "texture" in observation:
+                    self.assertNotIn("target", observation)
+                    self.assertEqual(observations[0].get("texture"),
+                                     observation["texture"])
+                    self.assertEqual(observations[0].get("level"),
+                                     observation["level"])
+                else:
+                    self.assertEqual(observations[0].get("target"),
+                                     observation["target"])
                 if manifest["operations"][operation]["kind"] == "transfer":
-                    from tools.compare import compare_pixels
-                    replay_out, _, replay_manifest = support.replay_run(
-                        self, "gl", out, observations=[(observation["operation"], "destination")])
-                    replayed = replay_manifest["observations"][0]
-                    comparison = compare_pixels(
-                        (out / observation["file"]).read_bytes(),
-                        (replay_out / replayed["file"]).read_bytes(),
-                        width=observation["width"], height=observation["height"],
-                        reference_layout=observation["layout"],
-                        reference_origin=observation["origin"],
-                        actual_layout=replayed["layout"], actual_origin=replayed["origin"])
-                    self.assertTrue(comparison["exact"], comparison)
+                    from tools.compare import compare_observations
+                    if "texture" in observation:
+                        replay_observation = (observation["operation"], "texture",
+                                              observation["texture"], observation["level"])
+                    else:
+                        replay_observation = (observation["operation"], "destination")
+                    for backend in ("gl", "metal"):
+                        artifact = (support.translate(self, out)
+                                    if backend == "metal" and "texture" in observation
+                                    else None)
+                        replay_out, _, replay_manifest = support.replay_run(
+                            self, backend, out, program=artifact,
+                            observations=[replay_observation])
+                        comparison = compare_observations(
+                            observations_doc, replay_manifest,
+                            reference_dir=out, candidate_dir=replay_out)
+                        self.assertEqual(comparison["status"], "exact", (backend, comparison))
                 else:
                     replay_out, _, _ = support.replay_run(
                         self, "gl", out, observations=[(observation["operation"], observation["target"])])
@@ -1977,7 +2019,9 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             'extern "C" __attribute__((visibility("default")))\n'
             'void eu4_gl_live_present(NSOpenGLContext *context) { [context flushBuffer]; }\n'
             'extern "C" __attribute__((visibility("default")))\n'
-            'int eu4_gl_live_resolve(void) { glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 2, 2); return 0; }\n'
+            'int eu4_gl_live_resolve(void) { '
+            'const char *full = getenv("EU4_TEST_GL_TRANSFER_FULL_HEIGHT"); '
+            'glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, 2, full ? 4 : 2); return 0; }\n'
             'extern "C" __attribute__((visibility("default")))\n'
             'void eu4_gl_live_clear(void *handle, unsigned int flags, const float *color) {\n'
             '  (void)handle; (void)flags; (void)color; glClearColor(1.0f, 0.0f, 0.0f, 1.0f);\n'
@@ -2158,6 +2202,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 env = dict(os.environ,
                            EU4_GL_CAPTURE_REQUEST=str((raw / "request.json").resolve()),
                            EU4_TEST_GL_SEQUENCE=sequence,
+                           EU4_TEST_GL_TRANSFER_FULL_HEIGHT="1",
                            DYLD_INSERT_LIBRARIES=":".join([observer_path, candidate_path]))
                 if gl_live:
                     env["EU4_TEST_GL_CANDIDATE_SEQUENCE"] = "1"
@@ -2184,6 +2229,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     ("C,D,C", {"mode": 4, "count": 3, "submissions": 2}, ["draw", "clear"], True),
                     ("C,R,D", {"start_clear": 1, "submissions": 3},
                      ["clear", "transfer", "draw"], True),
+                    ("C,R", {"start_clear": 1, "submissions": 2},
+                     ["clear", "transfer"], True),
                     ("C,P,D", {"start_clear": 1, "submissions": 2}, None, False),
                     ("P,C,D", {"start_clear": 1, "submissions": 2}, ["clear", "draw"], True)):
                 with self.subTest(mode=mode, sequence=sequence):
@@ -2198,6 +2245,30 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     acquisition = Path(result["acquisition"])
                     workload = json.loads((acquisition / "workload.json").read_text())
                     self.assertEqual([row["kind"] for row in workload["operations"]], kinds)
+                    if sequence == "C,R":
+                        from tools.compare import compare_observations
+                        observations_doc = json.loads(
+                            (acquisition / "observations.json").read_text())
+                        image = observations_doc["observations"][0]
+                        transfer = workload["operations"][-1]
+                        texture_index = next(index for index, item in enumerate(
+                            workload["textures"]) if item["id"] == transfer["destination_texture"])
+                        self.assertEqual((image["texture"], image["level"],
+                                          image["width"], image["height"]),
+                                         (texture_index, transfer["destination_level"], 8, 4))
+                        self.assertNotIn("target", image)
+                        for backend in ("gl", "metal"):
+                            artifact = (support.translate(self, acquisition)
+                                        if backend == "metal" else None)
+                            replay_out, _, replay_manifest = support.replay_run(
+                                self, backend, acquisition, program=artifact,
+                                observations=[(image["operation"], "texture",
+                                               texture_index, image["level"])])
+                            comparison = compare_observations(
+                                observations_doc, replay_manifest,
+                                reference_dir=acquisition, candidate_dir=replay_out)
+                            self.assertEqual(comparison["status"], "exact",
+                                             (mode, backend, comparison))
                     if sequence == "C,D":
                         observation = json.loads((acquisition / "observation.json").read_text())
                         caller = observation["process"].get("caller_rva")

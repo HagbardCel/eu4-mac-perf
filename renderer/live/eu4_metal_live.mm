@@ -263,13 +263,18 @@ bool write_report_locked() {
         payload[@"presented_frames"] = frames;
         if (live.direct_observed) {
             const Eu4LiveMetalDirectObservation &item = live.direct;
-            payload[@"direct_observation"] = @{
-                @"operation": @(item.operation), @"target": @(item.target),
+            NSMutableDictionary *direct = [@{
+                @"operation": @(item.operation),
                 @"width": @(item.width), @"height": @(item.height),
                 @"layout": @(item.layout),
                 @"origin": item.top_left ? @"top_left" : @"lower_left",
                 @"caller_rva": rva_hex_or_null(item.caller_rva != 0, item.caller_rva),
-                @"file": @(item.file), @"sha256": @(item.sha256)};
+                @"file": @(item.file), @"sha256": @(item.sha256)} mutableCopy];
+            if (item.texture_destination) {
+                direct[@"texture"] = @(item.target);
+                direct[@"level"] = @(item.level);
+            } else direct[@"target"] = @(item.target);
+            payload[@"direct_observation"] = direct;
             payload[@"direct_window"] = @{
                 @"start": @(live.direct_window_start),
                 @"submissions": @(live.direct_window_submissions),
@@ -2318,6 +2323,7 @@ void eu4_metal_live_clear(void *handle, uint32_t flags, const float *color) {
     Eu4LiveMetalReport after = {};
     eu4_live_metal_get_report(adapter, &after);
     const bool write_checkpoint =
+        !eu4_live_metal_direct_capture(adapter) &&
         !before.checkpoint_reached && bound_target == nullptr;
     const Eu4Status submitted =
         write_checkpoint && after.checkpoint_reached
@@ -3675,6 +3681,18 @@ bool eu4_live_test_write_report(void) {
     bool ok = write_report_locked();
     pthread_mutex_unlock(&g_report_lock);
     return ok;
+}
+
+bool eu4_live_test_complete_direct(void *adapter) {
+    if (adapter != nullptr &&
+        eu4_live_metal_take_direct_transition(
+            static_cast<Eu4LiveMetalAdapter *>(adapter))) {
+        pthread_mutex_lock(&g_report_lock);
+        const bool ok = write_report_locked();
+        pthread_mutex_unlock(&g_report_lock);
+        return ok;
+    }
+    return eu4_live_test_write_report();
 }
 }
 #endif

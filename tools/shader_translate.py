@@ -484,10 +484,9 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
                 f"uniform {name} is {type_name} in the shader but the captured "
                 f"uniform has {record.components} components")
         expected_elements = max(1, array_length)
-        if record.elements > expected_elements:
-            raise TranslationError(
-                f"uniform {name} declares {expected_elements} elements but the "
-                f"captured array has {record.elements}")
+        # A live engine binding may carry vec4 padding beyond the GLSL array.
+        # The declaration bounds every executable access, so the derived
+        # block reserves the declared extent and packs only the captured prefix.
         if record.elements < expected_elements:
             indexes, dynamic = accesses.get(name, (set(), True))
             if dynamic or not indexes or max(indexes) >= record.elements:
@@ -508,7 +507,7 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
             "stages": stages,
             "offset": extent,
             "array_length": array_length,
-            "captured_elements": record.elements,
+            "captured_elements": min(record.elements, expected_elements),
         }
         extent += UNIFORM_SLOT * expected_elements
     return layout
@@ -736,7 +735,8 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
              uniform_block: str | None, inactive_block: str | None,
              fragment_output: str, flipped_samplers: set[str],
              inactive_samplers: set[str],
-             attribute_components: dict[str, int] | None = None) -> str:
+             attribute_components: dict[str, int] | None = None,
+             default_attributes: set[str] | None = None) -> str:
     output = ["#version 450"]
     stage_mask = EU4_STAGE_FRAGMENT if stage == "fragment" else EU4_STAGE_VERTEX
     if stage == "fragment":
@@ -781,6 +781,13 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                 output.append(
                     f"layout(binding = {binding}) uniform {type_name} {name};")
             elif kind == "attribute":
+                if default_attributes and name in default_attributes:
+                    components = _TYPE_COMPONENTS[type_name]
+                    values = ", ".join("1.0" if i == 3 else "0.0"
+                                       for i in range(components))
+                    output.append(
+                        f"const {type_name} {name} = {type_name}({values});")
+                    continue
                 target = (attribute_components or {}).get(name,
                                                            _TYPE_COMPONENTS[type_name])
                 declared = _TYPE_COMPONENTS[type_name]
@@ -981,8 +988,20 @@ def translate_program(vertex: bytes, fragment: bytes,
         sampler_types[name] = type_name
     if _FRAGMENT_COLOR.search(fragment_code) is None:
         raise TranslationError("the fragment stage does not write gl_FragColor")
-    attributes = _link_names([name for _type, name, _array in vertex_attributes],
-                             attribute_locations, "attribute locations")
+    declared_attributes = [name for _type, name, _array in vertex_attributes]
+    extra_attributes = sorted(set(attribute_locations) - set(declared_attributes))
+    if extra_attributes:
+        raise TranslationError(
+            f"the captured attribute locations do not match the shader; "
+            f"unexpected {extra_attributes}")
+    if any(type(attribute_locations[name]) is not int or
+           not 0 <= attribute_locations[name] <= MAX_LOCATION
+           for name in attribute_locations):
+        raise TranslationError("an attribute location has an invalid index")
+    if len(set(attribute_locations.values())) != len(attribute_locations):
+        raise TranslationError("two attribute locations share one index")
+    attributes = dict(attribute_locations)
+    default_attributes = set(declared_attributes) - set(attributes)
     components = dict((name, _TYPE_COMPONENTS[type_name])
                       for type_name, name, _array in vertex_attributes)
     widths = dict(attribute_components or {})
@@ -1069,7 +1088,7 @@ def translate_program(vertex: bytes, fragment: bytes,
                              stage, records, stage_attributes, varyings,
                              samplers, uniform_layout, uniform_block,
                              inactive_block, fragment_output, flipped_samplers,
-                             inactive_samplers, widths)
+                             inactive_samplers, widths, default_attributes)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"

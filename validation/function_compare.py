@@ -3391,6 +3391,8 @@ GPU_EFFECTS = {
                        "effect": "presented-frame-pixels"},
     RESOLVE_FUNCTION: {"entry": RESOLVE_ENTRY, "kind": "destination",
                        "effect": "resolve-destination-pixels"},
+    CLEAR_FUNCTION: {"entry": CLEAR_ENTRY, "kind": "clear",
+                     "effect": "clear-target-pixels"},
 }
 
 
@@ -3471,6 +3473,45 @@ def _gpu_resolve_witness_valid(witness: object) -> bool:
     return True
 
 
+def _gpu_clear_witness_valid(witness: object) -> bool:
+    if (not isinstance(witness, dict) or
+            witness.get("format") != "eu4-clear-witness/v1" or
+            witness.get("operation") != "full-color-clear"):
+        return False
+    target = witness.get("target")
+    channels = witness.get("affected_channels")
+    color = witness.get("color")
+    color_mask = witness.get("color_mask")
+    scissor = witness.get("scissor")
+    if (not isinstance(target, dict) or
+            any(type(target.get(key)) is not int or target[key] <= 0
+                for key in ("width", "height", "internal_format", "samples")) or
+            type(target.get("srgb")) is not bool or
+            not isinstance(target.get("color_bits"), list) or
+            len(target["color_bits"]) != 4 or
+            any(type(item) is not int or item < 0 for item in target["color_bits"]) or
+            not isinstance(channels, list) or not channels or
+            channels != [("red", "green", "blue", "alpha")[index]
+                         for index in range(4) if target["color_bits"][index] > 0] or
+            type(witness.get("mask")) is not int or (witness.get("mask") & 0x4000) == 0 or
+            not isinstance(color, list) or len(color) != len(channels) or
+            any(not isinstance(item, (int, float)) or isinstance(item, bool)
+                for item in color) or
+            not isinstance(color_mask, list) or len(color_mask) != len(channels) or
+            any(item != 1 for item in color_mask) or
+            type(witness.get("mask")) is not int or
+            type(witness.get("framebuffer_srgb")) is not bool or
+            not isinstance(scissor, dict) or type(scissor.get("enabled")) is not bool):
+        return False
+    if scissor["enabled"] and not _gpu_region(scissor.get("box")):
+        return False
+    for key in ("depth", "stencil"):
+        value = witness.get(key)
+        if value is not None and not isinstance(value, (int, float)):
+            return False
+    return True
+
+
 def _gpu_correspondence(expected: dict, observed: dict, contract: dict) -> bool:
     if contract["kind"] == "frame":
         left, right = expected.get("prefix_sha256"), observed.get("prefix_sha256")
@@ -3485,6 +3526,10 @@ def _gpu_correspondence(expected: dict, observed: dict, contract: dict) -> bool:
                 value["destination"]["previous_sha256"] = None
             return value
         return canonical(left) == canonical(right)
+    if contract["kind"] == "clear":
+        left, right = expected.get("clear_witness"), observed.get("clear_witness")
+        return (_gpu_clear_witness_valid(left) and _gpu_clear_witness_valid(right)
+                and left == right)
     return False
 
 
@@ -3545,6 +3590,7 @@ def _gpu_observation(frame: dict, path: Path, contract: dict) -> dict:
         "library_sha256": frame.get("library_sha256"),
         "prefix_sha256": frame.get("prefix_sha256"),
         "resolve_witness": frame.get("resolve_witness"),
+        "clear_witness": frame.get("clear_witness"),
         "kind": "gpu", "effect": contract["effect"],
     }
 
@@ -3612,7 +3658,8 @@ def _gpu_progress_admissible(record: dict, plan: dict) -> bool:
                 item.get("effect_occurrence") != occurrence or
                 item.get("effect") != contract["effect"] or
                 item.get("prefix_sha256") != frame.get("prefix_sha256") or
-                item.get("resolve_witness") != frame.get("resolve_witness")):
+                item.get("resolve_witness") != frame.get("resolve_witness") or
+                item.get("clear_witness") != frame.get("clear_witness")):
             return False
         if (frame.get("executable_sha256") != item.get("executable_sha256") or
                 frame.get("observation_sha256") != item.get("observation_sha256") or

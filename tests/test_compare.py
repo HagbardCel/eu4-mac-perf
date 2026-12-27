@@ -398,6 +398,57 @@ class ObservationComparisonTests(unittest.TestCase):
             candidate_dir=other_out,
             operation_count=1)["correspondence"]["workload"], "mismatched")
 
+    def test_gpu_clear_effect_requires_full_color_witness(self):
+        witness = {
+            "format": "eu4-clear-witness/v1", "operation": "full-color-clear",
+            "target": {"width": 4, "height": 2, "internal_format": 0x8058,
+                       "samples": 1, "srgb": False, "depth_bits": 32,
+                       "stencil_bits": 8, "color_bits": [8, 8, 8, 8]},
+            "affected_channels": ["red", "green", "blue", "alpha"],
+            "color": [1.0, 0.5, 0.25, 1.0], "color_mask": [1, 1, 1, 1],
+            "mask": 0x4000, "depth": None, "stencil": None,
+            "scissor": {"enabled": True, "box": [0, 0, 4, 2]},
+            "framebuffer_srgb": False,
+        }
+        def clear(mode, data):
+            return {
+                "mode": mode, "kind": "clear",
+                "anchor": {"entry": "_GfxClear", "caller": "0x1234",
+                           "invocation": 1},
+                "executable_sha256": "e" * 64,
+                "observation_sha256": ("a" if mode == "gl" else "b") * 64,
+                "library_sha256": ("l" if mode == "gl" else "m") * 64,
+                "input_sha256": "i" * 64, "clear_witness": data,
+                "width": 4, "height": 2, "layout": "BGRA8",
+                "origin": "lower_left",
+            }
+        exact = fc.gpu_effect_record(
+            "/tmp/observed-0-post.bgra", "/tmp/observed-0-post-2.bgra",
+            clear("gl", witness), clear("gl-live", witness), pixel_exact=True)
+        self.assertEqual(exact["disposition"], "exact", exact)
+        self.assertEqual(exact["effects"], ["clear-target-pixels"])
+        self.assertEqual(exact["contract"]["kind"], "clear")
+        changed_color = json.loads(json.dumps(witness))
+        changed_color["color"][0] = 0.0
+        self.assertEqual(fc.gpu_effect_record(
+            "/tmp/observed-0-post.bgra", "/tmp/observed-0-post-2.bgra",
+            clear("gl", witness), clear("gl-live", changed_color),
+            pixel_exact=True)["disposition"], "incomparable")
+        changed_scope = json.loads(json.dumps(witness))
+        changed_scope["affected_channels"] = ["red", "green", "blue"]
+        changed_scope["color"] = changed_scope["color"][:3]
+        changed_scope["color_mask"] = changed_scope["color_mask"][:3]
+        self.assertEqual(fc.gpu_effect_record(
+            "/tmp/observed-0-post.bgra", "/tmp/observed-0-post-2.bgra",
+            clear("gl", changed_scope), clear("gl-live", changed_scope),
+            pixel_exact=True)["disposition"], "incomparable")
+        divergent = fc.gpu_effect_record(
+            "/tmp/observed-0-post.bgra", "/tmp/observed-0-post-2.bgra",
+            clear("gl", witness), clear("gl-live", witness),
+            pixel_exact=False)
+        self.assertEqual(divergent["disposition"], "divergent")
+        self.assertEqual(divergent["effects"], [])
+
     def test_gpu_effect_requires_witnesses_not_serialization_identity(self):
         from tools.evidence import sha256_bytes
 
