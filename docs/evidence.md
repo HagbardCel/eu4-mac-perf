@@ -808,7 +808,10 @@ sided anchors remain explicitly incomparable or unpaired.
 
 Clear-occurrence counting is per caller and runs under the existing GL
 transaction lock; Metal counts only clear operations attributed to the selected
-direct caller. The GL stack-discovery path is one shared walker for ordinary
+direct caller. The observation validator enforces strictly increasing boundary
+invocations per caller rather than a single global sequence, so a frame with
+clears from multiple callers verifies while each caller's own order remains
+monotone. The GL stack-discovery path is one shared walker for ordinary
 logical callers and clear boundaries, and the fixture-only main-image clear
 symbol is disabled for reconstructed-GL execution and for symbols outside the
 pinned main image. The Metal acceptance path now uses the production-config
@@ -834,9 +837,9 @@ that lacks both an engine layout record and that provenance, and otherwise
 supplies the canonical constant `(0, 0, 0, 1)`. Fresh authentic Metal menu
 capture `research/dsh-metal-vkp0olfa/metal-live` records those canonical
 constant descriptors for the affected shader (`in_TEXCOORD3/4/5` at locations
-4/5/6 with declared component widths and value `[0,0,0,1]`). The retained
-authentic O and G menu-frame observations
-(`research/dsh-capture-ea2z3s2q/acquisition`, `research/dsh-gl-c87doqm2/gl-live`)
+4/5/6 with declared component widths and value `[0,0,0,1]`). Fresh authentic O
+and G menu-frame observations (`research/dsh-capture-n2hzbayv/acquisition`,
+`research/dsh-gl-tbyghv_l/gl-live`) verify after the per-caller ordering fix,
 contain the same vertex shader source identity and record the effective generic
 values `[0,0,0,1]` for those attributes. The fresh unmodified menu workload
 translates and replays exactly through Metal (0 differing pixels); GL replay
@@ -850,8 +853,8 @@ with the existing `rows_are()` helper using the expected red/green orientation,
 and a surviving rendering test covers the target-backed mixed
 minification/magnification refusal.
 
-Validation at `c83db441`: the full Python suite passed 369 tests with 4 explicit
-skips; the native controls passed arm64 409 checks and x86-64 413 checks with
+Validation at `067f9e9e`: the full Python suite passed 370 tests with 4
+explicit skips; the native controls passed arm64 409 checks and x86-64 413 checks with
 zero failures; the DSH plugin suite passed all 32 tests.
 
 ### Evidence staging and admission

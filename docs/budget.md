@@ -435,19 +435,20 @@ unbound-attribute provenance outside the trusted interface, removes the
 separate Metal clear fixture, strengthens the restored native lifetime
 controls, and adds the missing target-backed mixed-filter control.
 
-It measures **70,504 harness LOC** (84,860 total), a net **+182** against the
-reviewed head: gross **+378 / −196**. Temporary overlap is zero. The working
-tree exceeds the approved 64,566 LOC ceiling by **5,938 LOC**. The existing
+It measures **70,527 harness LOC** (84,883 total), a net **+205** against the
+reviewed head: gross **+412 / −207**. Temporary overlap is zero. The working
+tree exceeds the approved 64,566 LOC ceiling by **5,961 LOC**. The existing
 ceiling remains binding; no increase is claimed or approved here.
 
 | Responsibility | Added | Removed | Net |
 | --- | ---: | ---: | ---: |
-| Acquisition, capture and shader translation (`tools/capture.py`, `tools/capture/gl_interpose.mm`, `tools/shader_translate.py`) | 96 | 50 | +46 |
+| Acquisition, capture and shader translation (`tools/capture.py`, `tools/capture/gl_interpose.mm`, `tools/shader_translate.py`) | 112 | 61 | +51 |
 | GPU-effect/comparison contract (`tools/compare.py`) | 4 | 4 | 0 |
 | Live Metal wrapper and translator (`renderer/live/`, `renderer/metal/shader_translate.*`) | 82 | 18 | +64 |
-| Tests (`tests/test_*.py`) | 118 | 31 | +87 |
+| Tests (`tests/test_*.py`) | 133 | 31 | +102 |
 | Native fixtures and verification (`validation/live_host.mm`) | 78 | 93 | −15 |
-| **Total** | **378** | **196** | **+182** |
+| DSH tool description (`dsh/plugin/tools.js`) | 3 | 0 | +3 |
+| **Total** | **412** | **207** | **+205** |
 
 The consolidation removed the separate native clear report serializer, the
 duplicate stack walkers, the repeated shader-variant scan on captured draws and
