@@ -1296,6 +1296,77 @@ def _verify_surface_witness(event: dict, before: dict, problems: list[str]) -> N
         problems.append("surface geometry witness disagrees with the observed drawable")
 
 
+def _workload_target(manifest: dict, index: object) -> tuple[int, int, int]:
+    """Validate one canonical target identity and return its declared extent."""
+    targets = manifest.get("targets")
+    if (not isinstance(targets, list) or not _integer(index) or
+            not 0 <= index < len(targets)):
+        raise EvidenceError("an observation names an invalid target")
+    target = targets[index]
+    if not isinstance(target, dict):
+        raise EvidenceError("an observation target descriptor is malformed")
+    width, height = target.get("width"), target.get("height")
+    internal_format = target.get("internal_format")
+    if (not _integer(width) or not _integer(height) or
+            not 1 <= width <= 8192 or not 1 <= height <= 8192 or
+            not _integer(internal_format) or not internal_format > 0):
+        raise EvidenceError("an observation target descriptor has an invalid extent or format")
+    return width, height, internal_format
+
+
+def _workload_texture_level(manifest: dict, index: object,
+                            level: object) -> tuple[int, int, int]:
+    """Validate one canonical texture-level identity and return its extent."""
+    textures = manifest.get("textures")
+    if (not isinstance(textures, list) or not _integer(index) or
+            not 0 <= index < len(textures) or not _integer(level) or level < 0):
+        raise EvidenceError("an observation names an invalid texture or level")
+    texture = textures[index]
+    if not isinstance(texture, dict):
+        raise EvidenceError("an observation texture descriptor is malformed")
+    records = texture.get("levels")
+    if records is None:
+        records = []
+    if not isinstance(records, list):
+        raise EvidenceError("an observation texture descriptor has invalid levels")
+    matches = [row for row in records
+               if isinstance(row, dict) and row.get("level") == level]
+    if len(matches) > 1:
+        raise EvidenceError("an observation texture level is duplicated")
+    if matches:
+        width, height = matches[0].get("width"), matches[0].get("height")
+        internal_format = matches[0].get("internal_format")
+        if (not _integer(width) or not _integer(height) or
+                not 1 <= width <= 8192 or not 1 <= height <= 8192 or
+                not _integer(internal_format) or not internal_format > 0):
+            raise EvidenceError("an observation texture level has an invalid extent or format")
+        return width, height, internal_format
+    owners = [owner for owner in manifest.get("targets", [])
+              if isinstance(owner, dict) and owner.get("color_texture") == texture.get("id")]
+    if len(owners) != 1 or level != 0:
+        raise EvidenceError("an observation texture has no defined level extent")
+    target_index = manifest["targets"].index(owners[0])
+    width, height, internal_format = _workload_target(manifest, target_index)
+    return width, height, internal_format
+
+
+def _observation_extent(manifest: dict, record: dict) -> tuple[int, int, int]:
+    """The one canonical target-or-texture observation identity and extent."""
+    if not isinstance(record, dict):
+        raise EvidenceError("an observation is not an object")
+    has_texture, has_level = "texture" in record, "level" in record
+    if has_texture != has_level:
+        raise EvidenceError("a texture observation must identify both texture and level")
+    if has_texture and "target" in record:
+        raise EvidenceError("an observation cannot identify both target and texture")
+    if has_texture:
+        return _workload_texture_level(manifest, record.get("texture"),
+                                       record.get("level"))
+    if "target" not in record:
+        raise EvidenceError("an observation identifies no destination")
+    return _workload_target(manifest, record.get("target"))
+
+
 def _clear_effect_witness(workload: dict, operation_index: int,
                           target_index: int) -> dict | None:
     """One full-color _GfxClear observation's canonical semantic inputs."""
@@ -1337,6 +1408,7 @@ def _clear_effect_witness(workload: dict, operation_index: int,
         "format": "eu4-clear-witness/v1",
         "operation": "full-color-clear",
         "target": {
+            "role": "drawable" if target.get("drawable") else "render-target",
             "width": target.get("width"), "height": target.get("height"),
             "internal_format": target.get("internal_format"),
             "samples": target.get("samples"), "srgb": bool(target.get("srgb")),
@@ -1592,6 +1664,23 @@ def _semantic_prefix_sha256(workload: dict, through_operation: int) -> str | Non
                                   separators=(",", ":")).encode())
 
 
+def _verify_copy_destination_witness(witness: object, *, context: object,
+                                     native_name: object, level: int,
+                                     width: int, height: int,
+                                     internal_format: int) -> None:
+    """Bind every destination continuity field to the selected texture level."""
+    if not isinstance(witness, dict):
+        raise EvidenceError("the copy transfer lacks its destination continuity witness")
+    expected = {"attachment_type": 0x1702, "attachment_level": level,
+                "attachment_name": native_name, "width": width, "height": height,
+                "format": internal_format, "samples": 0, "context": context}
+    for key, value in expected.items():
+        observed = witness.get(key)
+        if type(observed) is not type(value) or observed != value:
+            raise EvidenceError(
+                "the copy transfer destination continuity disagrees with its selected texture level")
+
+
 def _verify_workload(directory: Path, request: dict, observation: dict,
                      problems: list[str], *, prefix: bool = False,
                      frame: dict | None = None) -> None:
@@ -1614,6 +1703,8 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     relations = _relations(workload)
     digests = {row["id"]: row["sha256"] for row in workload["resources"]}
     programs = {row["id"]: row for row in workload["programs"]}
+    selected_operations = {image.get("operation") for image in images
+                           if isinstance(image, dict)}
     used = set(relations["consumers"])
     used.update(program[stage]["source"] for program in programs.values()
                 for stage in ("vertex", "fragment"))
@@ -1686,6 +1777,7 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
     target_allocations = set()
     offset = 0
     context = None
+    clear_invocation = 0
     modern = "submissions" in observation
 
     def rb_alloc(cont: dict, aspect: str) -> str | None:
@@ -1818,15 +1910,36 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             if event_kind == "glCopyTexSubImage2D":
                 sx, sy, sw, sh = native["source_region"]
                 dx, dy = native["destination_offset"]
-                if (op.get("destination_texture") != event.get("destination_texture") or
+                dst_texture_id = op.get("destination_texture")
+                destination_level = op.get("destination_level")
+                texture_indices = [
+                    index for index, item in enumerate(workload["textures"])
+                    if isinstance(item, dict) and item.get("id") == dst_texture_id]
+                if (not isinstance(dst_texture_id, str) or
                         "destination_target" in op or
-                        op.get("destination_level") != native["level"] or
+                        len(texture_indices) != 1 or
+                        dst_texture_id != event.get("destination_texture") or
+                        not _integer(destination_level) or destination_level < 0 or
+                        destination_level != native["level"] or
                         op["src_rect"] != [sx, sy, sx + sw, sy + sh] or
                         op["dst_rect"] != [dx, dy, dx + sw, dy + sh] or
                         op["mask"] != 0x4000 or op["filter"] != 0x2600 or
                         native.get("texture_target") != 0x0DE1 or
                         native.get("read_framebuffer") != before["read_framebuffer"]):
                     raise EvidenceError("copy transfer witness disagrees with canonical operation")
+                dst_width, dst_height, dst_format = _workload_texture_level(
+                    workload, texture_indices[0], destination_level)
+                _verify_copy_destination_witness(
+                    event.get("dst_before"), context=before["context"],
+                    native_name=native["destination_texture"], level=destination_level,
+                    width=dst_width, height=dst_height, internal_format=dst_format)
+                if "dst_after" in event:
+                    _verify_copy_destination_witness(
+                        event.get("dst_after"), context=before["context"],
+                        native_name=native["destination_texture"], level=destination_level,
+                        width=dst_width, height=dst_height, internal_format=dst_format)
+                elif end - 1 in selected_operations:
+                    raise EvidenceError("copy transfer lacks its destination continuity observation")
                 dst_witness = event.get("native_destination_texture")
                 dst_key = allocation("texture", op["destination_texture"], dst_witness)
                 if dst_key != f'texture/{native["destination_texture"]}':
@@ -1873,6 +1986,18 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
             raise EvidenceError(f"unsupported native submission {event_kind!r}")
         target_index, target = targets[op["target"]]
         kind = "clear" if event_kind == "glClear" else "draw"
+        boundary = event.get("clear_boundary")
+        if boundary is not None:
+            if (kind != "clear" or not isinstance(boundary, dict) or
+                    set(boundary) != {"entry", "implementation", "caller", "invocation"} or
+                    boundary.get("entry") != "_GfxClear" or
+                    boundary.get("implementation") not in ("original", "reconstructed") or
+                    _address(boundary.get("caller")) is None or
+                    not _integer(boundary.get("invocation")) or
+                    not 1 <= boundary["invocation"] <= 1000000 or
+                    boundary["invocation"] <= clear_invocation):
+                raise EvidenceError("the clear boundary witness is malformed")
+            clear_invocation = boundary["invocation"]
         clear_full_color = (kind == "clear" and (_effective_clear_aspects(target, op) & 1) != 0)
         check_target_binding(op["target"], event.get("native_target"), before,
                              is_post_swap_clear=(kind == "clear"),
@@ -1993,17 +2118,36 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
                 target_index = image["target"]
                 witness = _clear_effect_witness(workload, image["operation"],
                                                 target_index)
-                caller = observation.get("process", {}).get("caller_rva")
-                if witness is not None and _address(caller) is not None:
-                    payload = verified_file(directory, image["file"],
-                                            image["width"] * image["height"] * 4,
-                                            image["sha256"])
-                    frame.update(bytes=payload, width=image["width"],
-                                 height=image["height"], layout=image["layout"],
-                                 origin=image["origin"], sha256=image["sha256"],
-                                 kind="clear",
-                                 anchor={"entry": "_GfxClear", "caller": caller,
-                                         "invocation": 1},
+                payload = verified_file(directory, image["file"],
+                                        image["width"] * image["height"] * 4,
+                                        image["sha256"])
+                frame.update(bytes=payload, width=image["width"],
+                             height=image["height"], layout=image["layout"],
+                             origin=image["origin"], sha256=image["sha256"])
+                event = next((row for row in events
+                              if row["operation_end"] == image["operation"] + 1), None)
+                boundary = event.get("clear_boundary") if isinstance(event, dict) else None
+                caller = selection.get("caller_rva")
+                qualified = (
+                    witness is not None and isinstance(boundary, dict) and
+                    _integer(caller) and
+                    _address(boundary.get("caller")) == caller and
+                    observation.get("start") == "selected_clear")
+                if qualified and request.get("mode") == "gl-live":
+                    try:
+                        installed = artifacts.gl_installation(
+                            observation.get("gl_installation"), request.get("site"))
+                    except ValueError:
+                        installed = {}
+                    qualified = (boundary.get("implementation") == "reconstructed" and
+                                 installed.get("clear") == 0x15ea552)
+                elif qualified:
+                    qualified = boundary.get("implementation") == "original"
+                if qualified:
+                    frame.update(kind="clear",
+                                 anchor={"entry": "_GfxClear",
+                                         "caller": f"0x{caller:x}",
+                                         "invocation": boundary["invocation"]},
                                  clear_witness=witness)
 
 
@@ -2120,10 +2264,6 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
     if direct:
         record = records[0]
         operation = record.get("operation")
-        texture_observation = "texture" in record
-        target_index = record.get("target")
-        texture_index = record.get("texture")
-        level = record.get("level")
         width, height = record.get("width"), record.get("height")
         layout = record.get("layout")
         file = record.get("file")
@@ -2135,25 +2275,13 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                 not isinstance(file, str) or file != f"observed-{operation}-post.bgra" or
                 not _digest(record.get("sha256")) or _address(record.get("caller_rva")) is None):
             raise EvidenceError("a direct Metal observation record has invalid fields")
-        if texture_observation:
-            if "target" in record or not _integer(texture_index) or not 0 <= texture_index < len(manifest["textures"]) or not _integer(level) or level < 0:
-                raise EvidenceError("a direct Metal texture observation has invalid fields")
-            texture = manifest["textures"][texture_index]
-            levels = [row for row in texture.get("levels", []) if row.get("level") == level]
-            if levels:
-                expected_width, expected_height = levels[0].get("width"), levels[0].get("height")
-            else:
-                owner = next((item for item in manifest["targets"]
-                              if item.get("color_texture") == texture["id"]), None)
-                if owner is None or level != 0:
-                    raise EvidenceError("a direct Metal texture observation has no defined extent")
-                expected_width, expected_height = owner.get("width"), owner.get("height")
-            if (width, height) != (expected_width, expected_height):
-                raise EvidenceError("a direct Metal texture observation disagrees with its level extent")
-        else:
-            if ("texture" in record or "level" in record or not _integer(target_index) or
-                    not 0 <= target_index < len(manifest["targets"])):
-                raise EvidenceError("a direct Metal target observation has invalid fields")
+        expected_width, expected_height, _ = _observation_extent(manifest, record)
+        if (width, height) != (expected_width, expected_height):
+            raise EvidenceError("a direct Metal observation disagrees with its declared extent")
+        texture_observation = "texture" in record
+        target_index = record.get("target")
+        texture_index = record.get("texture")
+        level = record.get("level")
         payload = verified_file(directory, file, width * height * 4, record["sha256"])
         observed = by_file.get(file)
         if (not isinstance(observed, dict) or observed.get("operation") != operation or
@@ -2171,7 +2299,8 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                 raise EvidenceError("a direct Metal texture observation disagrees with its manifest")
             if (kind != "transfer" or
                     operation_row.get("destination_texture") != manifest["textures"][texture_index]["id"] or
-                    operation_row.get("destination_level") != level):
+                    operation_row.get("destination_level") != level or
+                    "destination_target" in operation_row):
                 raise EvidenceError("a direct Metal transfer disagrees with its selected destination")
         else:
             if (observed.get("target") != target_index or "texture" in observed or
@@ -2181,11 +2310,9 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
             if target_index != output_index:
                 raise EvidenceError("a direct Metal observation disagrees with its selected operation")
             if kind == "transfer":
-                destination_id = operation_row.get("destination_texture") or operation_row.get("destination_target")
-                selected_target = (operation_row.get("destination_target")
-                                   if operation_row.get("destination_target")
-                                   else operation_row.get("source_target"))
-                if not destination_id or selected_target != target_id:
+                if (operation_row.get("destination_target") != target_id or
+                        "destination_texture" in operation_row or
+                        "destination_level" in operation_row):
                     raise EvidenceError("a direct Metal transfer disagrees with its selected destination")
             elif operation_row.get("target") != target_id:
                 raise EvidenceError("a direct Metal observation disagrees with its selected operation")
@@ -2231,11 +2358,16 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                 if (selection.get("start_clear") and
                         selection.get("submissions", 1) == 1):
                     witness = _clear_effect_witness(manifest, operation, target_index)
-                    if witness is not None:
+                    caller = selection.get("caller_rva")
+                    invocation = record.get("clear_invocation")
+                    if (witness is not None and _integer(caller) and
+                            _address(record.get("caller_rva")) == caller and
+                            _address(window.get("caller_rva")) == caller and
+                            _integer(invocation) and 1 <= invocation <= 1000000):
                         frame.update(kind="clear",
                                      anchor={"entry": "_GfxClear",
-                                             "caller": record["caller_rva"],
-                                             "invocation": 1},
+                                             "caller": f"0x{caller:x}",
+                                             "invocation": invocation},
                                      clear_witness=witness)
     else:
         for frame_record in frames:
@@ -2358,9 +2490,11 @@ def verified_frame(path: Path, *, role: str) -> tuple[bytes, dict]:
             result["scientific"]["problems"] or "bytes" not in frame):
         raise EvidenceError("image admission failed: " + "; ".join(
             operational["problems"] + result["scientific"]["problems"]))
-    if direct_image and (frame.get("kind") != "clear" or
-                         not isinstance(frame.get("anchor"), dict) or
-                         not isinstance(frame.get("clear_witness"), dict)):
+    if direct_image and frame.get("kind") == "clear":
+        if (not isinstance(frame.get("anchor"), dict) or
+                not isinstance(frame.get("clear_witness"), dict)):
+            raise EvidenceError("direct observation has an incomplete clear effect")
+    elif direct_image and (mode == "metal-live" or frame.get("anchor") is not None):
         raise EvidenceError("direct observation has no admitted full-color clear effect")
     return frame.pop("bytes"), dict(frame, acquisition=acquisition, mode=mode,
                                     site=request.get("site"))
@@ -2647,27 +2781,7 @@ def _capture_members(directory: Path, observation: dict) -> tuple[dict, dict, li
         raise EvidenceError("control artifacts alias each other")
     for image in images:
         file = files[image["file"]]
-        if "texture" in image:
-            index, level = image.get("texture"), image.get("level")
-            if ("target" in image or not _integer(index) or not 0 <= index < len(workload["textures"]) or
-                    not _integer(level) or level < 0):
-                raise EvidenceError("observation has an invalid texture identity")
-            texture = workload["textures"][index]
-            levels = [row for row in texture.get("levels", []) if row.get("level") == level]
-            if levels:
-                expected_width, expected_height = levels[0]["width"], levels[0]["height"]
-            else:
-                owner = next((item for item in workload["targets"]
-                              if item.get("color_texture") == texture["id"]), None)
-                if owner is None or level != 0:
-                    raise EvidenceError("observation has no defined texture extent")
-                expected_width, expected_height = owner["width"], owner["height"]
-        else:
-            index = image["target"]
-            if not _integer(index) or not 0 <= index < len(workload["targets"]):
-                raise EvidenceError("observation has an invalid target")
-            target = workload["targets"][index]
-            expected_width, expected_height = target["width"], target["height"]
+        expected_width, expected_height, _ = _observation_extent(workload, image)
         extent = expected_width * expected_height * 4
         if file["bytes"] != extent or image["sha256"] != file["sha256"] or any(
                 image[key] != value for key, value in

@@ -954,11 +954,8 @@ static Eu4Status prepare_program(const Eu4Workload *workload, uint32_t index,
             }
         }
         if (captured == NULL) {
-            /* The original linker leaves an unbound attribute array disabled,
-             * so the shader reads the default generic value (0, 0, 0, 1). The
-             * draw path resets every array before enabling only captured
-             * attributes, reproducing that default without a captured record. */
-            continue;
+            return unsupported(reason, reason_size,
+                               "attribute %s is active but was not captured", name);
         }
         if (!captured->enabled && !captured->constant) {
             return unsupported(reason, reason_size,
@@ -1248,7 +1245,9 @@ static Eu4Status apply_uniform_interface(const Eu4Workload *workload,
                 !uniform_shape(entry->type, &rows) ||
                 uniform->scalar != EU4_UNIFORM_FLOAT || uniform->columns != 1 ||
                 uniform->rows != rows ||
-                uniform->elements < (uint32_t)entry->elements) {
+                (entry->array
+                     ? uniform->elements < (uint32_t)entry->elements
+                     : uniform->elements != (uint32_t)entry->elements)) {
                 return unsupported(reason, reason_size,
                                    "uniform %s disagrees with the linked interface",
                                    uniform->name);

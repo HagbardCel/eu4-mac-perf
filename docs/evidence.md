@@ -711,6 +711,74 @@ divergence at the first observed draw (unfinished Metal coverage), not an
 admission or serialization failure. These replays are diagnostic evidence, not
 qualification, and no new live launch or protected-evidence write occurred.
 
+### PR #378 ninth review corrections: admission symmetry and scientific identity
+
+The cold verifier now enforces one canonical observation contract: target
+destinations carry `target`, texture destinations carry matching `texture` and
+`level`, and a transfer source target can no longer substitute for the selected
+destination. Shared target/texture descriptor and extent validation is used by
+both the GL observation manifest and the Metal direct-observation path. GL
+copy-transfer destination continuity is bound to the selected texture level and
+the observed copy destination; selecting a copy observation requires its
+post-transfer continuity witness. Negative controls reject source-target
+substitution, an incorrect destination texture or mip level, and
+descriptor-disagreeing dimensions even when the image size and digest are
+internally consistent.
+
+Intentionally unbound active vertex inputs are represented only by the
+canonical constant-attribute descriptor. Live Metal capture derives the
+unbound declared inputs from the verified engine attribute metadata and records
+the generic default `(0, 0, 0, 1)` at bounded free locations; offline translation
+refuses captured records that omit an active input; and GL replay explicitly
+sets constant attributes and rejects unexplained missing inputs. Excess uniform
+elements are accepted only for declared arrays with executable extents;
+non-array scalar/vector uniforms require exactly one element through native
+Metal capture, offline translation, Metal admission and GL replay. The positive
+six-of-seven-element array case remains covered, while scalar excess and
+incompatible array extents are refused. A sequential two-program control writes
+a non-default generic attribute and a later program reads its explicit default
+at the same location, with identical GL and Metal results. The native
+incremental MSAA/standalone-transfer control is restored in compact form with
+operations across distinct command-buffer lifetimes, repeated resolves,
+preservation of a prior resolve while the multisampled source changes,
+unsupported sample/resolve configurations and standalone-transfer constraints;
+the redundant UV boundary loops remain with the offline translation/replay
+controls.
+
+Clear-effect qualification requires positive execution evidence for the selected
+`_GfxClear` boundary. Each qualifying capture records the boundary
+implementation, observed engine caller and demonstrated clear-invocation
+ordinal; reconstructed-GL qualification also requires the committed clear
+installation slot and reconstructed boundary execution, while original-GL
+qualification requires the original boundary. Caller-bound qualification also
+requires an explicitly selected caller matching the observed boundary. Generic
+GL clear captures remain admissible diagnostic observations without a
+clear-effect anchor. The shared clear witness includes the logical target role
+(`drawable` or `render-target`), without process-local native handles. Negative
+controls with identical pixels reject mismatched function entry, caller,
+invocation and target role.
+
+The O → G → M clear-effect path was exercised through the existing
+`progress.js` `scientificProgress` mechanism and the trusted
+`_gpu_progress_admissible` proof: open the O/G investigation, advance to Metal,
+observe G/M and O/M, and settle with reviewed provenance. That is synthetic
+fixture evidence. The retained authentic clear acquisitions predate the new
+boundary and invocation fields, so they still verify as request-bound
+diagnostic observations but no longer qualify as canonical clear effects. No
+new live acquisition or protected-evidence write was performed in this pass.
+
+The retained authentic Metal menu capture likewise predates canonical constant
+attribute records for its active unbound inputs. Adding those canonical defaults
+to a scratch diagnostic copy still leaves the 684-pixel discrepancy, entirely on
+the canonical bottom row (row 1116; maximum channel error 6). The difference is
+already present after the preceding fullscreen postprocess draw (program-149,
+target-backed linear sampling with clamp wrap and anisotropy 4) and the final
+menu draw (program-7) does not touch that row. Setting anisotropy to 1 leaves
+the 684 pixels unchanged; changing the magnification filter alters the
+difference. This localizes it to a rendering-semantic difference in
+target-backed linear texture sampling at the frame edge, not an attribute-state
+or capture omission; equality was not forced through exclusions or tolerances.
+
 ### Evidence staging and admission
 
 `python3.14 -m tools.capture stage` separates verified original acquisitions

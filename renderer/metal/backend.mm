@@ -1042,7 +1042,9 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "captured uniform %s is not a floating-point "
                               "scalar or vector array", member->name);
         }
-        if (uniform->elements < elements) {
+        if (member->array_length == 0
+                ? uniform->elements != elements
+                : uniform->elements < elements) {
             return set_reason(reason, reason_size, mismatch,
                               "captured uniform %s has %u elements, but the "
                               "program requires %u", member->name,

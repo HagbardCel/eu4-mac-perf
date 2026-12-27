@@ -136,6 +136,7 @@ typedef struct {
     /* Blit destination framebuffer witness and target (when draw != read). */
     Eu4GlContinuity dst_continuity[2];
     bool dst_continuity_present[2];
+    bool copy_dst_present;
     Eu4Target dst_target[2];
     /* Copy destination 2D texture witness (for glCopyTexSubImage2D). */
     Eu4Texture copy_dest_texture;

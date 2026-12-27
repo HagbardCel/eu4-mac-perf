@@ -269,6 +269,7 @@ bool write_report_locked() {
                 @"layout": @(item.layout),
                 @"origin": item.top_left ? @"top_left" : @"lower_left",
                 @"caller_rva": rva_hex_or_null(item.caller_rva != 0, item.caller_rva),
+                @"clear_invocation": @(item.clear_invocation),
                 @"file": @(item.file), @"sha256": @(item.sha256)} mutableCopy];
             if (item.texture_destination) {
                 direct[@"texture"] = @(item.target);
@@ -2433,7 +2434,8 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
     }
 
     GfxVertexLayout layouts[kGfxDrawMaxAttributes] = {};
-    size_t layout_count = 0;
+    Eu4Attribute unbound[kGfxDrawMaxAttributes] = {};
+    size_t layout_count = 0, unbound_count = 0;
     for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX; location++) {
         const Eu4MetalAttribute &required = program->attributes[location];
         if (required.components == 0) continue;
@@ -2444,7 +2446,26 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
                 break;
             }
         }
-        if (record == nullptr || record->components < required.components) {
+        if (record == nullptr) {
+            /* The engine binds no location for this declared input. The
+               original GL linker leaves the array disabled at a free location
+               and reads the default generic value; carry that value in the
+               canonical constant-attribute representation. */
+            if (layout_count + unbound_count >= kGfxDrawMaxAttributes) {
+                stop_ex(StopKind::Boundary, rva, symbol,
+                        "the program attribute interface exceeds the draw seam capacity", ra);
+            }
+            Eu4Attribute &attribute = unbound[unbound_count++];
+            attribute.location = location;
+            attribute.enabled = false;
+            attribute.constant = true;
+            attribute.components = required.components;
+            attribute.gl_type = 0x1406u;
+            attribute.constant_value[3] = 1.0f;
+            std::snprintf(attribute.name, sizeof attribute.name, "%s", required.name);
+            continue;
+        }
+        if (record->components < required.components) {
             stop_ex(StopKind::Boundary, rva, symbol,
                     "a program attribute has no compatible engine layout record", ra);
         }
@@ -2751,6 +2772,17 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
                 reason[0] ? reason : "the canonical draw could not be prepared", ra);
     }
     if (!prepared.has_operation) return;
+    if (unbound_count != 0) {
+        if (layout_count + unbound_count > kGfxDrawMaxAttributes) {
+            stop_ex(StopKind::Boundary, rva, symbol,
+                    "the combined attribute interface exceeds the draw seam capacity", ra);
+        }
+        for (size_t i = 0; i < unbound_count; i++) {
+            scratch.attributes[layout_count + i] = unbound[i];
+        }
+        prepared.operation.value.draw.attributes = scratch.attributes.data();
+        prepared.operation.value.draw.attribute_count = layout_count + unbound_count;
+    }
     uint64_t caller_rva = 0;
     eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
     status = eu4_live_metal_submit_op_at(adapter, &prepared.operation, caller_rva,

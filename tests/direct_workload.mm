@@ -1704,9 +1704,10 @@ static int run_incremental_scenario(NSString *input, NSString *output,
             fail("the indexed target differs from the ordered replay");
         }
     }
-    /* An active vertex input without a captured binding reads the original
-       generic default value (0, 0, 0, 1). The native translator mirrors this
-       semantic for Metal; GL keeps the array disabled rather than refusing. */
+    /* An intentionally unbound active vertex input uses the canonical
+       constant-attribute representation with the original generic default
+       value (0, 0, 0, 1). An unexplained missing active input is refused
+       instead of inheriting arbitrary GL generic state. */
     if (!adapter->metal) {
         void *defaults = NULL;
         if (adapter->prepare(adapter->context, &seed_workload, table, 1,
@@ -1714,11 +1715,15 @@ static int run_incremental_scenario(NSString *input, NSString *output,
             fail("the default-attribute control context failed");
         } else {
             uint32_t default_buffer = 0, default_texture = 0;
-            Eu4Attribute missing = fixture.attribute;
-            missing.buffer_index = 0;
-            strcpy(missing.name, "in_MISSING");
+            Eu4Attribute constant = fixture.attribute;
+            constant.enabled = false;
+            constant.constant = true;
+            constant.buffer_index = EU4_NO_BUFFER;
+            constant.constant_value[3] = 1.0f;
             Eu4Operation default_draw = make_draw(0, 0, 0, false, 0);
-            default_draw.value.draw.attributes = &missing;
+            default_draw.value.draw.attributes = &constant;
+            Eu4Operation missing_draw = default_draw;
+            missing_draw.value.draw.attribute_count = 0;
             if (adapter->create_buffer(defaults, {small, sizeof(small)}, false,
                                        &default_buffer, reason,
                                        sizeof(reason)) != EU4_OK ||
@@ -1728,7 +1733,10 @@ static int run_incremental_scenario(NSString *input, NSString *output,
                 fail("the default-attribute control resources failed");
             } else if (adapter->execute(defaults, &default_draw, reason,
                                         sizeof(reason)) != EU4_OK) {
-                fail("a default generic active input was refused");
+                fail("a canonical default generic active input was refused");
+            } else if (adapter->execute(defaults, &missing_draw, reason,
+                                        sizeof(reason)) != EU4_UNSUPPORTED) {
+                fail("an unexplained missing active input was admitted");
             }
         }
         adapter->release(defaults);

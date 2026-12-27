@@ -1701,6 +1701,17 @@ Eu4Status eu4_gl_observe_copy(Eu4GlObservation *observation, uint32_t target,
             !capture_texture_format((uint32_t)dst_fmt, (uint32_t)dst_w, (uint32_t)dst_h)) {
             status = unsupported(reason, reason_size, "copy_destination_unsupported");
         } else {
+            Eu4GlContinuity *dst = &observation->dst_continuity[0];
+            memset(dst, 0, sizeof(*dst));
+            dst->context = observation->context;
+            dst->attachment_type = GL_TEXTURE;
+            dst->attachment_level = level;
+            dst->attachment_name = (uint32_t)dst_tex;
+            dst->internal_format = dst_fmt;
+            dst->width = dst_w;
+            dst->height = dst_h;
+            dst->samples = 0;
+            observation->copy_dst_present = true;
             GLint base = 0, max_l = 0, gen_mip = 0;
             glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, &base);
             glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, &max_l);
@@ -1960,7 +1971,8 @@ Eu4Status eu4_gl_observe_continuity(Eu4GlObservation *observation, char *reason,
         status = collect_fbo_witness(observation, 1, GL_READ_FRAMEBUFFER, read_fbo,
                                      read_buf, &observation->continuity[1], false,
                                      reason, reason_size);
-        if (status == EU4_OK && observation->dst_continuity_present[0]) {
+        if (status == EU4_OK && observation->dst_continuity_present[0] &&
+            !observation->operation[0].value.transfer.dst_is_texture) {
             GLint draw_fbo = query_int(GL_DRAW_FRAMEBUFFER_BINDING);
             GLint draw_buf = query_int(GL_DRAW_BUFFER0);
             status = collect_fbo_witness(observation, 1, GL_DRAW_FRAMEBUFFER, draw_fbo,

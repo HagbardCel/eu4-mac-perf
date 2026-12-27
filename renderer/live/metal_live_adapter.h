@@ -65,6 +65,7 @@ typedef struct {
 
 typedef struct {
     uint32_t operation, target, level, width, height;
+    uint32_t clear_invocation;
     uint64_t caller_rva;
     bool top_left, texture_destination;
     char layout[8];

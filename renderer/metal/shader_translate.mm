@@ -1044,7 +1044,6 @@ struct RewriteOptions {
     const std::vector<size_t> *declaration_lines = nullptr;
     const std::map<std::string, uint32_t> *varyings = nullptr;
     const std::map<std::string, AttributeBinding> *attributes = nullptr;
-    const std::set<std::string> *default_attributes = nullptr;
     const std::map<std::string, uint32_t> *samplers = nullptr;
     const std::set<std::string> *inactive_samplers = nullptr;
     const std::map<std::string, uint32_t> *active_sampler_stages = nullptr;
@@ -1131,26 +1130,6 @@ std::string rewrite_stage(const std::string &code, const RewriteOptions &options
             } else if (record->kind == StageRecord::Attribute) {
                 auto found = options.attributes->find(record->name);
                 if (found == options.attributes->end()) {
-                    if (options.default_attributes != nullptr &&
-                        options.default_attributes->count(record->name)) {
-                        const uint32_t components = type_components(record->type);
-                        if (components == 0 || components > 4) {
-                            fail("attribute " + record->name +
-                                 " has an unsupported default type");
-                        }
-                        std::string value = "0.0";
-                        if (components > 1) {
-                            value = record->type + "(";
-                            for (uint32_t c = 0; c < components; c++) {
-                                if (c != 0) value += ", ";
-                                value += c == 3 ? "1.0" : "0.0";
-                            }
-                            value += ")";
-                        }
-                        lines.push_back("const " + record->type + " " +
-                                        record->name + " = " + value + ";");
-                        continue;
-                    }
                     fail("attribute " + record->name + " is not linked");
                 }
                 const AttributeBinding &binding = found->second;
@@ -1414,7 +1393,6 @@ struct EffectiveInputs {
     std::vector<size_t> fragment_lines;
     std::map<std::string, uint32_t> varyings;
     std::map<std::string, AttributeBinding> attributes;
-    std::set<std::string> default_attributes;
     std::map<std::string, uint32_t> samplers;
     std::set<std::string> inactive_samplers;
     std::map<std::string, SamplerDecl> sampler_decls;
@@ -1595,18 +1573,7 @@ Eu4Status eu4_shader_translate_program(
                 free_engine.size() != used_missing.size()) {
                 fail("the engine attribute records do not match the shader attributes");
             }
-            if (free_engine.empty() || used_missing.empty()) {
-                /* The engine binds no remaining attribute location for these
-                 * declared names. The original GL linker gives unbound
-                 * attributes free locations whose arrays stay disabled, so
-                 * they read the default generic value (0, 0, 0, 1); bind the
-                 * same constant in the translated stage instead of requiring
-                 * an engine vertex record. */
-                for (const StageRecord *record : still_missing) {
-                    info.attributes.erase(record->name);
-                    info.default_attributes.insert(record->name);
-                }
-            } else {
+            if (!free_engine.empty() && !used_missing.empty()) {
                 std::sort(free_engine.begin(), free_engine.end(),
                           [&](size_t a, size_t b) {
                               return engine[a].location < engine[b].location;
@@ -1620,10 +1587,32 @@ Eu4Status eu4_shader_translate_program(
                     binding.components =
                         std::min(binding.declared_components, entry.components);
                 }
-                for (const StageRecord *record : unused_missing) {
-                    info.attributes.erase(record->name);
-                    info.default_attributes.insert(record->name);
+            } else if (!used_missing.empty()) {
+                /* The engine binds no location for these declared inputs. The
+                 * original GL linker leaves their arrays disabled at free
+                 * locations, so they read the default generic value. Retain
+                 * them as ordinary stage inputs at bounded free locations;
+                 * the live draw seam supplies the canonical constant value. */
+                std::set<uint32_t> used_locations;
+                for (const auto &entry : info.attributes) {
+                    if (entry.second.components != 0)
+                        used_locations.insert(entry.second.location);
                 }
+                for (const auto &entry : engine) used_locations.insert(entry.location);
+                uint32_t next = 0;
+                for (const StageRecord *record : used_missing) {
+                    while (next <= kMaxLocation && used_locations.count(next)) ++next;
+                    if (next > kMaxLocation) {
+                        fail("no free vertex attribute location remains");
+                    }
+                    AttributeBinding &binding = info.attributes[record->name];
+                    binding.location = next;
+                    binding.components = binding.declared_components;
+                    used_locations.insert(next++);
+                }
+            }
+            for (const StageRecord *record : unused_missing) {
+                info.attributes.erase(record->name);
             }
         }
         for (auto &entry : info.attributes) {
@@ -1762,7 +1751,6 @@ Eu4Status eu4_shader_translate_program(
             vertex_opts.declaration_lines = &info.vertex_lines;
             vertex_opts.varyings = &info.varyings;
             vertex_opts.attributes = &info.attributes;
-            vertex_opts.default_attributes = &info.default_attributes;
             vertex_opts.samplers = &info.samplers;
             vertex_opts.inactive_samplers = &info.inactive_samplers;
             vertex_opts.active_sampler_stages = active_sampler_stages;

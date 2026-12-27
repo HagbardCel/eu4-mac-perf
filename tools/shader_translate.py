@@ -484,9 +484,13 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
                 f"uniform {name} is {type_name} in the shader but the captured "
                 f"uniform has {record.components} components")
         expected_elements = max(1, array_length)
-        # A live engine binding may carry vec4 padding beyond the GLSL array.
-        # The declaration bounds every executable access, so the derived
-        # block reserves the declared extent and packs only the captured prefix.
+        # A live engine binding may carry vec4 padding beyond a declared array.
+        # The declaration bounds every executable access, so the derived block
+        # reserves the declared extent and packs only the captured prefix.
+        if array_length == 0 and record.elements != 1:
+            raise TranslationError(
+                f"uniform {name} is not an array but the captured uniform has "
+                f"{record.elements} elements")
         if record.elements < expected_elements:
             indexes, dynamic = accesses.get(name, (set(), True))
             if dynamic or not indexes or max(indexes) >= record.elements:
@@ -494,6 +498,12 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
                     f"uniform {name} declares {expected_elements} elements but "
                     f"the captured array has {record.elements}; its executable "
                     "accesses are not proven within that prefix")
+        if record.elements > expected_elements:
+            indexes, _ = accesses.get(name, (set(), True))
+            if any(index >= expected_elements for index in indexes):
+                raise TranslationError(
+                    f"uniform {name} accesses beyond its declared "
+                    f"{expected_elements}-element extent")
         if record.array_alias and array_length == 0:
             raise TranslationError(
                 f"captured uniform {name}[0] names an array but the shader "
@@ -735,8 +745,7 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
              uniform_block: str | None, inactive_block: str | None,
              fragment_output: str, flipped_samplers: set[str],
              inactive_samplers: set[str],
-             attribute_components: dict[str, int] | None = None,
-             default_attributes: set[str] | None = None) -> str:
+             attribute_components: dict[str, int] | None = None) -> str:
     output = ["#version 450"]
     stage_mask = EU4_STAGE_FRAGMENT if stage == "fragment" else EU4_STAGE_VERTEX
     if stage == "fragment":
@@ -781,13 +790,6 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                 output.append(
                     f"layout(binding = {binding}) uniform {type_name} {name};")
             elif kind == "attribute":
-                if default_attributes and name in default_attributes:
-                    components = _TYPE_COMPONENTS[type_name]
-                    values = ", ".join("1.0" if i == 3 else "0.0"
-                                       for i in range(components))
-                    output.append(
-                        f"const {type_name} {name} = {type_name}({values});")
-                    continue
                 target = (attribute_components or {}).get(name,
                                                            _TYPE_COMPONENTS[type_name])
                 declared = _TYPE_COMPONENTS[type_name]
@@ -1001,7 +1003,14 @@ def translate_program(vertex: bytes, fragment: bytes,
     if len(set(attribute_locations.values())) != len(attribute_locations):
         raise TranslationError("two attribute locations share one index")
     attributes = dict(attribute_locations)
-    default_attributes = set(declared_attributes) - set(attributes)
+    active_attributes = {
+        name for name in declared_attributes
+        if name in _referenced_identifiers(vertex_code, vertex_records)}
+    missing_attributes = sorted(active_attributes - set(attributes))
+    if missing_attributes:
+        raise TranslationError(
+            "the captured attributes omit active shader input(s): "
+            f"{missing_attributes}")
     components = dict((name, _TYPE_COMPONENTS[type_name])
                       for type_name, name, _array in vertex_attributes)
     widths = dict(attribute_components or {})
@@ -1088,7 +1097,7 @@ def translate_program(vertex: bytes, fragment: bytes,
                              stage, records, stage_attributes, varyings,
                              samplers, uniform_layout, uniform_block,
                              inactive_block, fragment_output, flipped_samplers,
-                             inactive_samplers, widths, default_attributes)
+                             inactive_samplers, widths)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"

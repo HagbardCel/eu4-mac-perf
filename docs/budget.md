@@ -392,6 +392,38 @@ checks and fixture-specific completion report writes. The reacquired
 `374500d8` authentic O/G/M clear evidence and the independent authentic menu
 workload replays through both backends are recorded in `docs/evidence.md`.
 
+### PR #378 ninth review corrections: canonical identity, lifetime controls and uniform extent
+
+The reviewed head `b6e606eb` measured **69,367 harness LOC** (83,723 total
+including 14,356 informational migration LOC). This pass removes the obsolete
+transfer source-target observation fallback, shares descriptor/extent validation,
+binds GL copy destination continuity, requires canonical constant attributes
+for unbound active inputs and strict non-array uniform extents, requires
+positive clear-boundary execution, caller, invocation and target-role evidence
+for clear-effect qualification, orders Metal retained-byte checks after minimal
+workload projection with explicit missing-colour-texture refusal, and restores
+compact native incremental MSAA lifetime coverage.
+
+It measures **70,322 harness LOC** (84,678 total), a net **+955** against the
+reviewed head: gross **+1,136 / −181**. Temporary overlap is zero. The working
+tree exceeds the approved 64,566 LOC ceiling by **5,756 LOC**. The existing
+ceiling remains binding; no increase is claimed or approved here. The growth is
+review-required correctness, scientific and regression coverage; no migration
+implementation changed.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition, capture and shader translation (`tools/capture.py`, `tools/capture/gl_interpose.mm`, `tools/capture/gl_observation.*`, `tools/shader_translate.py`) | 309 | 97 | +212 |
+| GPU-effect/comparison contract (`validation/function_compare.py`) | 1 | 0 | +1 |
+| Live Metal adapter/wrapper and GL/Metal backends (`renderer/live/`, `renderer/gl/backend.c`, `renderer/metal/`) | 93 | 53 | +40 |
+| Tests (`tests/test_*.py`, `tests/direct_workload.mm`) | 376 | 22 | +354 |
+| Native fixtures and verification (`validation/live_host.mm`) | 357 | 9 | +348 |
+| **Total** | **1,136** | **181** | **+955** |
+
+The measured working tree therefore needs an approved harness allowance
+increase to **70,322 LOC** before promotion or merge; that approval remains
+outstanding.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,

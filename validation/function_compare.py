@@ -3484,6 +3484,7 @@ def _gpu_clear_witness_valid(witness: object) -> bool:
     color_mask = witness.get("color_mask")
     scissor = witness.get("scissor")
     if (not isinstance(target, dict) or
+            target.get("role") not in ("drawable", "render-target") or
             any(type(target.get(key)) is not int or target[key] <= 0
                 for key in ("width", "height", "internal_format", "samples")) or
             type(target.get("srgb")) is not bool or

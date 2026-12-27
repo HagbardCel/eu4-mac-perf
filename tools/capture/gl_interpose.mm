@@ -262,14 +262,36 @@ static bool caller_library_symbol(const void *address, const char *name) {
     return dladdr(address, &info) && info.dli_saddr == symbol;
 }
 
+static bool caller_original_clear(const void *address) {
+    uint64_t rva = 0;
+    if (caller_rva(address, &rva) && rva >= 0x15ea552 && rva < 0x15ea6b5)
+        return true;
+    static void *const symbol =
+        [] { return dlsym(RTLD_DEFAULT, "GfxClear"); }();
+    Dl_info info = {};
+    return symbol != nullptr && dladdr(address, &info) &&
+           info.dli_saddr == symbol;
+}
+
+static bool caller_reconstructed_clear(const void *address) {
+    static void *const symbol =
+        [] { return dlsym(RTLD_DEFAULT, "eu4_gl_live_clear"); }();
+    Dl_info info = {};
+    return symbol != nullptr && dladdr(address, &info) &&
+           info.dli_saddr == symbol;
+}
+
 static bool caller_pinned_wrapper(const void *address) {
     uint64_t rva = 0;
-    if (!caller_rva(address, &rva)) return false;
-    return (rva >= 0x15ea552 && rva < 0x15ea6b5) ||
-           (rva >= 0x15ea789 && rva < 0x15eaa77) ||
-           (rva >= 0x15eaa77 && rva < 0x15eac96) ||
-           (rva >= 0x15eac9c && rva < 0x15ead87) ||
-           (rva >= 0x15ece13 && rva < 0x15ece63);
+    if (caller_rva(address, &rva)) {
+        if ((rva >= 0x15ea552 && rva < 0x15ea6b5) ||
+            (rva >= 0x15ea789 && rva < 0x15eaa77) ||
+            (rva >= 0x15eaa77 && rva < 0x15eac96) ||
+            (rva >= 0x15eac9c && rva < 0x15ead87) ||
+            (rva >= 0x15ece13 && rva < 0x15ece63))
+            return true;
+    }
+    return caller_original_clear(address);
 }
 
 static bool caller_reconstructed_wrapper(const void *address) {
@@ -304,6 +326,38 @@ static void *logical_engine_caller(void *caller) {
     return caller;
 }
 
+/* Recognize the selected `_GfxClear` boundary itself and return the engine
+ * caller outside any wrapper. An unrecognized return address yields no
+ * boundary evidence. */
+static void *clear_engine_caller(void *fallback, bool *original,
+                                 bool *reconstructed) {
+    *original = false;
+    *reconstructed = false;
+    if (g_config.caller_base == 0) return fallback;
+    void *stack[64];
+    const int count = backtrace(stack, 64);
+    bool inside = false;
+    for (int i = 0; i < count; ++i) {
+        const bool orig = caller_original_clear(stack[i]);
+        const bool recon = caller_reconstructed_clear(stack[i]);
+        if (!inside) {
+            if (orig || recon) {
+                inside = true;
+                *original = orig;
+                *reconstructed = recon;
+            }
+            continue;
+        }
+        uint64_t rva = 0;
+        if (!orig && !recon && caller_rva(stack[i], &rva) &&
+            !caller_pinned_wrapper(stack[i]) &&
+            !caller_reconstructed_wrapper(stack[i]))
+            return stack[i];
+    }
+    *original = *reconstructed = false;
+    return fallback;
+}
+
 static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
     if (!g_config.enabled || (g_config.start_clear ? !clear : !draw)) return 0;
     if (g_config.selectors[@"mode"] && draw->mode != [g_config.selectors[@"mode"] unsignedIntValue]) return 0;
@@ -322,6 +376,7 @@ static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
 // The original _GfxPresent call to SDL returns at this pinned-image RVA.
 static constexpr uint64_t kPresentSwapReturn = 0x15ea6db;
 static uint32_t g_engine_presentations;
+static uint32_t g_engine_clears;
 static uint32_t g_matching_transfers;
 
 static const void *engine_present_caller() {
@@ -1037,6 +1092,17 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         return;
     }
     void *raw_caller = caller;
+    bool clear_original = false, clear_reconstructed = false;
+    void *clear_caller = nullptr;
+    uint64_t clear_caller_rva = 0;
+    uint32_t clear_invocation = 0;
+    if (cap_kind == CAP_CLEAR && g_config.enabled) {
+        clear_caller = clear_engine_caller(raw_caller, &clear_original,
+                                           &clear_reconstructed);
+        if ((clear_original || clear_reconstructed) &&
+            caller_rva(clear_caller, &clear_caller_rva))
+            clear_invocation = ++g_engine_clears;
+    }
     pthread_mutex_lock(&g_transaction_lock);
     if (!g_finished && !g_acquisition && !g_config.frames) {
         @autoreleasepool {
@@ -1050,7 +1116,8 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
                         begin_transaction(const_cast<void *>(matched), @"selected_transfer");
                 }
             } else {
-                void *logical_caller = logical_engine_caller(raw_caller);
+                void *logical_caller = cap_kind == CAP_CLEAR && clear_invocation
+                    ? clear_caller : logical_engine_caller(raw_caller);
                 if (select_submission(draw, cap_kind == CAP_CLEAR, logical_caller))
                     begin_transaction(logical_caller, draw ? @"selected_draw" : @"selected_clear");
             }
@@ -1107,6 +1174,14 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
             @"kind": kind,
             @"thread": @(thread), @"first_operation": @(tx.acquisition.operations.count)}
             mutableCopy];
+        if (cap_kind == CAP_CLEAR && clear_invocation != 0) {
+            event[@"clear_boundary"] = @{
+                @"entry": @"_GfxClear",
+                @"implementation": clear_reconstructed ? @"reconstructed" : @"original",
+                @"caller": [NSString stringWithFormat:@"0x%llx",
+                            (unsigned long long)clear_caller_rva],
+                @"invocation": @(clear_invocation)};
+        }
         if (describe) event[@"native"] = describe();
         char reason[512] = {};
         const bool destination = g_config.transfer && transfer;
@@ -1220,7 +1295,7 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
             }
             if (result == EU4_OK) {
                 event[@"before"] = eu4_gl_continuity_record(&observation, 0);
-                if (observation.dst_continuity_present[0])
+                if (observation.dst_continuity_present[0] || observation.copy_dst_present)
                     event[@"dst_before"] = eu4_gl_continuity_dict(&observation.dst_continuity[0], @"before");
                 if (observation.surface_witness_used)
                     event[@"surface"] = eu4_gl_surface_record(&observation.surface);
@@ -1255,13 +1330,14 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         }
         if (!destination && tx.failure == nil) {
             Eu4Status result = eu4_gl_observe_continuity(&observation, reason, sizeof(reason));
-            if (result == EU4_OK && direct_transfer) {
+            if (result == EU4_OK && direct_transfer &&
+                (cap_kind == CAP_COPY || cap_kind == CAP_COPY_IMAGE)) {
+                /* A texture-copy destination is not a framebuffer attachment,
+                 * so the continuity observer cannot supply it. Blit
+                 * destinations are already observed and read back above. */
                 const Eu4GlContinuity source_after = observation.continuity[1];
-                const bool destination_texture = cap_kind == CAP_COPY ||
-                                                 cap_kind == CAP_COPY_IMAGE;
                 result = eu4_gl_observe_destination(&observation, 1,
-                    destination_texture ? transfer->target : 0,
-                    destination_texture ? transfer->level : 0,
+                    transfer->target, transfer->level,
                     reason, sizeof(reason));
                 if (result == EU4_OK) {
                     observation.dst_continuity[1] = observation.continuity[1];

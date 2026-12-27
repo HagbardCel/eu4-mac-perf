@@ -401,7 +401,8 @@ class ObservationComparisonTests(unittest.TestCase):
     def test_gpu_clear_effect_requires_full_color_witness(self):
         witness = {
             "format": "eu4-clear-witness/v1", "operation": "full-color-clear",
-            "target": {"width": 4, "height": 2, "internal_format": 0x8058,
+            "target": {"role": "render-target", "width": 4, "height": 2,
+                       "internal_format": 0x8058,
                        "samples": 1, "srgb": False, "depth_bits": 32,
                        "stencil_bits": 8, "color_bits": [8, 8, 8, 8]},
             "affected_channels": ["red", "green", "blue", "alpha"],
@@ -448,6 +449,24 @@ class ObservationComparisonTests(unittest.TestCase):
             pixel_exact=False)
         self.assertEqual(divergent["disposition"], "divergent")
         self.assertEqual(divergent["effects"], [])
+
+        # Identical pixels never establish a different function, caller,
+        # invocation or logical target role.
+        def mismatched(change):
+            candidate = clear("gl-live",
+                              json.loads(json.dumps(witness)))
+            change(candidate)
+            return fc.gpu_effect_record(
+                "/tmp/observed-0-post.bgra", "/tmp/observed-0-post-2.bgra",
+                clear("gl", witness), candidate, pixel_exact=True)
+        self.assertEqual(mismatched(lambda c: c["anchor"].update(
+            entry="0x15ea6cb"))["disposition"], "incomparable")
+        self.assertEqual(mismatched(lambda c: c["anchor"].update(
+            caller="0x9999"))["disposition"], "incomparable")
+        self.assertEqual(mismatched(lambda c: c["anchor"].update(
+            invocation=2))["disposition"], "incomparable")
+        self.assertEqual(mismatched(lambda c: c["clear_witness"]["target"].update(
+            role="drawable"))["disposition"], "incomparable")
 
     def test_gpu_effect_requires_witnesses_not_serialization_identity(self):
         from tools.evidence import sha256_bytes

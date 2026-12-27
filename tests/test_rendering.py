@@ -747,6 +747,35 @@ class RenderingTests(unittest.TestCase):
         support.write_workload(directory, document)
         return directory
 
+    def test_scalar_uniform_excess_elements_are_refused(self):
+        support.host(self, "gl")
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad",
+                             support.quad_geometry())
+        support.add_resource(
+            directory, document, "uniform",
+            struct.pack("<4f", 1.0, 0.0, 0.0, 1.0) * 2)
+        support.add_resource(
+            directory, document, "scalar-vertex",
+            b"#version 120\nattribute vec2 in_POSITION;\n"
+            b"void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        support.add_resource(
+            directory, document, "scalar-fragment",
+            b"#version 120\nuniform vec4 Tint;\n"
+            b"void main() { gl_FragColor = Tint; }\n")
+        document["programs"] = [{"id": "p", "vertex": {"source": "scalar-vertex"},
+                                 "fragment": {"source": "scalar-fragment"}}]
+        document["targets"] = [support.ordered_target("output")]
+        document["output"] = "output"
+        document["operations"] = [support.draw_operation(
+            "output", "p", attributes=[support.attribute(buffer="quad")],
+            uniforms=[{"name": "Tint", "type": "float", "components": 4,
+                       "elements": 2, "buffer": "uniform"}])]
+        support.write_workload(directory, document)
+        refused = replay("gl", directory, support.scratch(self))
+        self.assertEqual(refused["execution"], "unsupported", refused)
+        self.assertIn("disagrees with the linked interface", refused["reason"])
+
     def test_translated_normalized_and_constant_attributes(self):
         vertex = (
             b"#version 120\nattribute vec2 in_POSITION;\n"
@@ -1440,6 +1469,62 @@ vertex vout vertex_main(vin in [[stage_in]],
     def assert_backend_exact(self, directory, program, reference):
         for backend, origin, out, _, _ in self.backend_runs(directory, program):
             self.assertEqual(self.result_pixels(out, origin), reference, backend)
+
+    def test_sequential_constant_and_default_attribute_locations(self):
+        support.hosts(self)
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad",
+                             support.quad_geometry())
+        support.add_resource(
+            directory, document, "tint-vertex",
+            b"#version 120\nattribute vec2 in_POSITION;\n"
+            b"attribute vec4 in_TINT;\nvarying vec4 v_tint;\n"
+            b"void main() { v_tint = in_TINT;\n"
+            b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        support.add_resource(
+            directory, document, "tint-fragment",
+            b"#version 120\nvarying vec4 v_tint;\n"
+            b"void main() { gl_FragColor = v_tint; }\n")
+        document["programs"] = [
+            {"id": "nondefault", "vertex": {"source": "tint-vertex"},
+             "fragment": {"source": "tint-fragment"}},
+            {"id": "default", "vertex": {"source": "tint-vertex"},
+             "fragment": {"source": "tint-fragment"}}]
+        document["targets"] = [support.ordered_target("output")]
+        document["output"] = "output"
+        position = support.attribute(buffer="quad")
+
+        def constant(name, value):
+            return {"location": 1, "name": name, "enabled": False,
+                    "components": 4, "constant_value": value}
+
+        def draw(program, attributes, box):
+            return support.draw_operation(
+                "output", program, attributes=attributes,
+                state=support.render_state(scissor=box))
+
+        document["operations"] = [
+            draw("nondefault", [position,
+                                constant("in_TINT", [1.0, 0.0, 0.0, 1.0])],
+                 [0, 0, 2, 4]),
+            draw("default", [position,
+                             constant("in_TINT", [0.0, 0.0, 0.0, 1.0])],
+                 [2, 0, 2, 4])]
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        red = bytes([255, 0, 0, 255])
+        black = bytes([0, 0, 0, 255])
+        expected = b"".join((red * 2 + black * 2) for _ in range(4))
+        self.assert_backend_exact(directory, program, expected)
+
+        omitted = support.scratch(self) / "omitted"
+        shutil.copytree(directory, omitted)
+        broken = json.loads((omitted / "workload.json").read_text())
+        broken["operations"][1]["attributes"] = [position]
+        support.write_workload(omitted, broken)
+        refused = replay("gl", omitted, support.scratch(self))
+        self.assertEqual(refused["execution"], "unsupported", refused)
+        self.assertIn("active but was not captured", refused["reason"].lower())
 
     def test_persistent_multi_frame_execution(self):
         support.hosts(self)

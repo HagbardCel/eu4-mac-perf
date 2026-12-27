@@ -22,6 +22,7 @@
 
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
+#include <OpenGL/glext.h>
 #include <dlfcn.h>
 #include <execinfo.h>
 
@@ -3030,6 +3031,225 @@ void control_blend_alpha_normalization() {
     if (g_failures == base) pass(c);
 }
 
+void control_incremental_msaa_lifetime_controls() {
+    const char *c = "incremental_msaa_lifetime_controls";
+    const int base = g_failures;
+    CAMetalLayer *layer = make_layer();
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = "";
+    check(eu4_live_metal_adopt(layer, nullptr, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr, c, "adapter adoption failed");
+    if (adapter == nullptr) return;
+    Eu4MetalResources *res = eu4_live_metal_resources(adapter);
+    check(res != nullptr, c, "incremental resources are missing");
+    if (res == nullptr) {
+        eu4_live_metal_shutdown(&adapter);
+        return;
+    }
+    auto target_desc = [](uint32_t samples, uint32_t fmt) {
+        Eu4Target t = {};
+        t.color_texture = -1;
+        t.width = 4;
+        t.height = 2;
+        t.internal_format = fmt;
+        t.samples = samples;
+        for (int i = 0; i < 4; ++i) t.color_bits[i] = (fmt == 0x8051u && i == 3) ? 0u : 8u;
+        t.initialization = EU4_ATTACHMENT_UNDEFINED;
+        return t;
+    };
+    const Eu4Target msaa_desc = target_desc(4u, 0x8058u);
+    uint32_t bad_target = EU4_NO_TARGET;
+    int32_t bad_tex = -1;
+    check(metal_incremental_create_target(res, &msaa_desc, true, &bad_target,
+                                          &bad_tex, reason, sizeof reason) ==
+                  EU4_UNSUPPORTED &&
+              bad_target == EU4_NO_TARGET && bad_tex == -1,
+          c, "sampleable 4x MSAA incremental target must be refused");
+    const Eu4Target msaa8_desc = target_desc(8u, 0x8058u);
+    check(metal_incremental_create_target(res, &msaa8_desc, false, &bad_target,
+                                          &bad_tex, reason, sizeof reason) ==
+              EU4_UNSUPPORTED,
+          c, "unsupported 8x MSAA incremental target must be refused");
+    uint32_t msaa_target = EU4_NO_TARGET, resolve_target = EU4_NO_TARGET,
+             rgb8_target = EU4_NO_TARGET;
+    int32_t msaa_tex = 99, resolve_tex = -1, rgb8_tex = -1;
+    const Eu4Target single_desc = target_desc(1u, 0x8058u);
+    const Eu4Target rgb8_desc = target_desc(1u, 0x8051u);
+    check(metal_incremental_create_target(res, &msaa_desc, false, &msaa_target,
+                                          &msaa_tex, reason, sizeof reason) == EU4_OK &&
+              msaa_tex == -1 &&
+              metal_incremental_create_target(res, &single_desc, true, &resolve_target,
+                                              &resolve_tex, reason, sizeof reason) == EU4_OK &&
+              resolve_tex >= 0 &&
+              metal_incremental_create_target(res, &rgb8_desc, true, &rgb8_target,
+                                              &rgb8_tex, reason, sizeof reason) == EU4_OK &&
+              rgb8_tex >= 0,
+          c, "incremental 4x MSAA and single-sample resolve target creation failed");
+    uint8_t zero_rgba[4 * 2 * 4] = {};
+    Eu4TextureLevel st_level = {};
+    st_level.width = 4;
+    st_level.height = 2;
+    st_level.internal_format = 0x8058u;
+    st_level.layout = EU4_LAYOUT_BGRA8;
+    st_level.row_stride = 16;
+    st_level.data = {zero_rgba, sizeof zero_rgba};
+    Eu4Texture st_tex_desc = {};
+    st_tex_desc.target = 0x0de1u;
+    st_tex_desc.levels = &st_level;
+    st_tex_desc.level_count = 1;
+    uint32_t standalone_tex = EU4_NO_TEXTURE_INDEX;
+    check(metal_incremental_create_texture(res, &st_tex_desc, &standalone_tex,
+                                           reason, sizeof reason) == EU4_OK &&
+              standalone_tex != EU4_NO_TEXTURE_INDEX,
+          c, "incremental standalone texture creation failed");
+    auto make_state = [](bool scissor, int32_t sy) {
+        Eu4State st = {};
+        for (int i = 0; i < 4; ++i) st.color_mask[i] = 1;
+        st.depth_func = 0x201u;
+        st.depth_range[1] = 1.0f;
+        st.stencil_func = st.alpha_func = 0x207u;
+        st.stencil_value_mask = st.stencil_write_mask = 0xffffffffu;
+        st.stencil_fail = st.stencil_zfail = st.stencil_zpass = 0x1e00u;
+        st.cull_mode = 0x405u;
+        st.front_face = 0x901u;
+        st.polygon_mode_front = st.polygon_mode_back = 0x1b02u;
+        st.alpha_ref = 1.0f;
+        st.multisample = true;
+        st.scissor = scissor;
+        st.scissor_box[0] = 0;
+        st.scissor_box[1] = sy;
+        st.scissor_box[2] = 4;
+        st.scissor_box[3] = 1;
+        st.viewport[2] = 4;
+        st.viewport[3] = 2;
+        st.gl_captured = true;
+        return st;
+    };
+    auto make_clear = [&](uint32_t target, float r, float g, float b, bool scissor,
+                          int32_t sy) {
+        Eu4Operation op = {};
+        op.kind = EU4_OP_CLEAR;
+        op.value.clear.target = target;
+        op.value.clear.mask = EU4_CLEAR_COLOR;
+        op.value.clear.color[0] = r;
+        op.value.clear.color[1] = g;
+        op.value.clear.color[2] = b;
+        op.value.clear.color[3] = 1.0f;
+        op.value.clear.state = make_state(scissor, sy);
+        return op;
+    };
+    auto rows_are = [&](id<MTLTexture> tex, const uint8_t top[4],
+                        const uint8_t bottom[4], const char *what) {
+        uint8_t px[4 * 2 * 4] = {};
+        if (tex != nil)
+            [tex getBytes:px bytesPerRow:16 fromRegion:MTLRegionMake2D(0, 0, 4, 2)
+              mipmapLevel:0];
+        bool ok = tex != nil;
+        for (int x = 0; x < 4 && ok; ++x)
+            ok = std::memcmp(px + x * 4, top, 4) == 0 &&
+                 std::memcmp(px + 16 + x * 4, bottom, 4) == 0;
+        check(ok, c, what);
+    };
+    const uint8_t kRed[4] = {0, 0, 255, 255};
+    const uint8_t kGreen[4] = {0, 255, 0, 255};
+    const uint8_t kBlue[4] = {255, 0, 0, 255};
+    id<MTLCommandQueue> queue = [layer.device newCommandQueue];
+    check(queue != nil, c, "Metal command queue creation failed");
+    if (g_failures == base && queue != nil) {
+        auto done = [&](id<MTLCommandBuffer> cmd, const char *what) {
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            check(metal_incremental_complete(res, cmd, reason, sizeof reason) == EU4_OK,
+                  c, what);
+        };
+        Eu4Operation blue = make_clear(msaa_target, 0.0f, 0.0f, 1.0f, false, 0);
+        Eu4Operation red_bottom = make_clear(msaa_target, 1.0f, 0.0f, 0.0f, true, 0);
+        Eu4Operation green_top = make_clear(msaa_target, 0.0f, 1.0f, 0.0f, true, 1);
+        id<MTLCommandBuffer> cmd1 = [queue commandBuffer];
+        id<MTLTexture> msaa_texture = nil;
+        if (cmd1 != nil) {
+            check(metal_incremental_execute(res, &blue, cmd1, reason, sizeof reason) == EU4_OK &&
+                      metal_incremental_execute(res, &red_bottom, cmd1, reason,
+                                                sizeof reason) == EU4_OK,
+                  c, "first command-buffer MSAA clears failed");
+            check(metal_incremental_resolve_texture(res, msaa_target,
+                                                    static_cast<uint32_t>(rgb8_tex),
+                                                    4, 2, cmd1, reason, sizeof reason) ==
+                          EU4_UNSUPPORTED &&
+                      std::strstr(reason, "format") != nullptr,
+                  c, "RGBA8 4x MSAA resolve into incompatible RGB8 target must be refused");
+            check(metal_incremental_resolve_texture(res, msaa_target,
+                                                    static_cast<uint32_t>(resolve_tex),
+                                                    4, 2, cmd1, reason, sizeof reason) == EU4_OK &&
+                      metal_prepare_readback(res, msaa_target, cmd1, &msaa_texture,
+                                             reason, sizeof reason) == EU4_OK,
+                  c, "first incremental MSAA resolve or readback failed");
+            done(cmd1, "first command-buffer completion failed");
+            rows_are(msaa_texture, kBlue, kRed, "direct MSAA readback pixels mismatch");
+            rows_are(metal_target_texture(res, resolve_target), kBlue, kRed,
+                     "first resolved single-sample target pixels mismatch");
+        }
+        id<MTLCommandBuffer> cmd2 = [queue commandBuffer];
+        if (cmd2 != nil) {
+            check(metal_incremental_execute(res, &green_top, cmd2, reason,
+                                            sizeof reason) == EU4_OK,
+                  c, "second command-buffer MSAA source update failed");
+            done(cmd2, "second command-buffer completion failed");
+            rows_are(metal_target_texture(res, resolve_target), kBlue, kRed,
+                     "modifying the MSAA source must not alter the previous resolve before another resolve");
+        }
+        id<MTLCommandBuffer> cmd3 = [queue commandBuffer];
+        if (cmd3 != nil) {
+            check(metal_incremental_resolve_texture(res, msaa_target,
+                                                    static_cast<uint32_t>(resolve_tex),
+                                                    4, 2, cmd3, reason, sizeof reason) == EU4_OK,
+                  c, "repeated incremental resolve failed");
+            done(cmd3, "third command-buffer completion failed");
+            rows_are(metal_target_texture(res, resolve_target), kGreen, kRed,
+                     "repeated resolve did not preserve the bottom row or update the top row");
+        }
+        id<MTLCommandBuffer> cmd4 = [queue commandBuffer];
+        if (cmd4 != nil) {
+            Eu4Operation partial = {};
+            partial.kind = EU4_OP_TRANSFER;
+            partial.value.transfer.source_target = msaa_target;
+            partial.value.transfer.dst_is_texture = true;
+            partial.value.transfer.destination_target = EU4_NO_TARGET;
+            partial.value.transfer.destination_texture = standalone_tex;
+            partial.value.transfer.src_rect[2] = partial.value.transfer.dst_rect[2] = 2;
+            partial.value.transfer.src_rect[3] = partial.value.transfer.dst_rect[3] = 1;
+            partial.value.transfer.mask = EU4_CLEAR_COLOR;
+            partial.value.transfer.filter = 0x2600u;
+            check(metal_incremental_execute(res, &partial, cmd4, reason, sizeof reason) ==
+                      EU4_UNSUPPORTED,
+                  c, "partial-height standalone incremental transfer must be refused");
+            Eu4Operation full = partial;
+            full.value.transfer.src_rect[2] = full.value.transfer.dst_rect[2] = 4;
+            full.value.transfer.src_rect[3] = full.value.transfer.dst_rect[3] = 2;
+            check(metal_incremental_execute(res, &full, cmd4, reason, sizeof reason) == EU4_OK,
+                  c, "full standalone incremental transfer failed");
+            done(cmd4, "standalone transfer completion failed");
+            id<MTLTexture> standalone = metal_texture(res, standalone_tex);
+            uint8_t px[4 * 2 * 4] = {};
+            if (standalone != nil)
+                [standalone getBytes:px bytesPerRow:16
+                          fromRegion:MTLRegionMake2D(0, 0, 4, 2) mipmapLevel:0];
+            bool green_top = standalone != nil, green_bottom = green_top;
+            for (int x = 0; x < 4 && standalone != nil; ++x) {
+                green_top = green_top &&
+                    std::memcmp(px + x * 4, kGreen, 4) == 0;
+                green_bottom = green_bottom &&
+                    std::memcmp(px + 16 + x * 4, kGreen, 4) == 0;
+            }
+            check((green_top != green_bottom) && standalone != nil, c,
+                  "incremental standalone transfer pixels mismatch");
+        }
+    }
+    eu4_live_metal_shutdown(&adapter);
+    check(adapter == nullptr, c, "incremental lifetime adapter did not shut down");
+    if (g_failures == base) pass(c);
+}
+
 void control_reconstructed_gl_entry() {
     const char *c = "reconstructed_gl_entry";
     const int base = g_failures;
@@ -3257,8 +3477,20 @@ __attribute__((noinline)) static int fixture_call_resolve(int (*callback)(void))
     return status;
 }
 
+extern "C" __attribute__((noinline, visibility("default"))) void GfxClear(void) {
+    glViewport(0, 0, 4, 2);
+    glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glFinish();
+}
+
+__attribute__((noinline)) static void fixture_clear_boundary(void (*invoke)(void)) {
+    invoke();
+    asm volatile("" ::: "memory");
+}
+
 __attribute__((noinline)) static int run_gl_fixture(bool resolve, bool probe,
-                                                 bool msaa = false) {
+                                                 bool msaa = false, bool clear = false) {
     if (probe) {
         fixture_call_resolve(fixture_probe_callback);
         std::printf("0x%llx\n", (unsigned long long)g_fixture_probe_rva);
@@ -3269,7 +3501,34 @@ __attribute__((noinline)) static int run_gl_fixture(bool resolve, bool probe,
     NSOpenGLContext *context = nil;
     if (!fixture_make_gl(width, height, msaa, &window, &context)) return 4;
     int result = 0;
-    if (resolve) {
+    if (clear) {
+        GLuint texture = 0, framebuffer = 0;
+        glGenTextures(1, &texture);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 2, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glGenFramebuffersEXT(1, &framebuffer);
+        glBindFramebufferEXT(GL_FRAMEBUFFER, framebuffer);
+        glFramebufferTexture2DEXT(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                  GL_TEXTURE_2D, texture, 0);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glViewport(0, 0, 4, 2);
+        void (*invoke)(void) = GfxClear;
+        if (std::getenv("EU4_TEST_GL_CLEAR_CANDIDATE") != nullptr) {
+            /* The test candidate's clear entry ignores its arguments; the
+             * direct call site keeps the same observed engine caller as the
+             * original boundary. */
+            if (void *live = dlsym(RTLD_DEFAULT, "eu4_gl_live_clear"))
+                invoke = reinterpret_cast<void (*)(void)>(live);
+        }
+        fixture_clear_boundary(invoke);
+        glFinish();
+        glBindFramebufferEXT(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffersEXT(1, &framebuffer);
+        glDeleteTextures(1, &texture);
+    } else if (resolve) {
         using Resolve = int (*)(void);
         Resolve resolve_copy = (Resolve)dlsym(RTLD_DEFAULT, "eu4_gl_live_resolve");
         if (!resolve_copy) {
@@ -3451,9 +3710,12 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
     static const char *vertex_source =
         "#version 120\nattribute vec2 in_POSITION;\n"
         "void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
-    static const char *fragment_source =
-        "#version 120\nuniform vec4 UNIFORM0[6];\n"
-        "void main() { gl_FragColor = UNIFORM0[0] + UNIFORM0[5]; }\n";
+    const bool scalar_uniform = std::getenv("EU4_TEST_METAL_SCALAR_UNIFORM") != nullptr;
+    const char *fragment_source = scalar_uniform
+        ? "#version 120\nuniform vec4 UNIFORM0;\n"
+          "void main() { gl_FragColor = UNIFORM0; }\n"
+        : "#version 120\nuniform vec4 UNIFORM0[6];\n"
+          "void main() { gl_FragColor = UNIFORM0[0] + UNIFORM0[5]; }\n";
     Eu4ShaderAttributeInput attr_in = {};
     std::snprintf(attr_in.name, sizeof attr_in.name, "in_POSITION");
     attr_in.components = 2;
@@ -3473,10 +3735,14 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
         return fail(5);
     const float vertices[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
     const uint16_t indices[3] = {0, 1, 2};
+    const uint64_t history_bytes = fixture_env_hex("EU4_TEST_METAL_HISTORY_BYTES", 0);
+    if (history_bytes > (1u << 20)) return fail(12);
+    std::vector<uint8_t> vertex_payload(sizeof vertices + history_bytes, 0);
+    std::memcpy(vertex_payload.data(), vertices, sizeof vertices);
     uint8_t vertex_header[12] = {}, index_header[12] = {};
     uint32_t vertex_index = EU4_NO_BUFFER, index_index = EU4_NO_BUFFER;
     if (eu4_live_metal_create_buffer(adapter, vertex_header,
-            Eu4Bytes{reinterpret_cast<const uint8_t *>(vertices), sizeof vertices}, false,
+            Eu4Bytes{vertex_payload.data(), vertex_payload.size()}, false,
             &vertex_index, reason, sizeof reason) != EU4_OK ||
         eu4_live_metal_create_buffer(adapter, index_header,
             Eu4Bytes{reinterpret_cast<const uint8_t *>(indices), sizeof indices}, true,
@@ -3505,7 +3771,8 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
         0.25f, 0.5f, 0.75f, 1.0f};
     Eu4Uniform fixture_uniform = {};
-    std::snprintf(fixture_uniform.name, sizeof fixture_uniform.name, "UNIFORM0[0]");
+    std::snprintf(fixture_uniform.name, sizeof fixture_uniform.name, "%s",
+                  scalar_uniform ? "UNIFORM0" : "UNIFORM0[0]");
     fixture_uniform.scalar = EU4_UNIFORM_FLOAT;
     fixture_uniform.rows = 4;
     fixture_uniform.columns = 1;
@@ -3755,6 +4022,81 @@ static int run_simple_resolve_fixture(const char *out_dir) {
     return 0;
 }
 
+
+static int run_simple_clear_fixture(const char *out_dir) {
+    CAMetalLayer *layer = make_layer();
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.framebufferOnly = NO;
+    const uint32_t caller =
+        (uint32_t)fixture_env_hex("EU4_TEST_SIMPLE_CLEAR_CALLER", 0x1234u);
+    Eu4LiveMetalConfig config = {};
+    config.checkpoint_out_dir = out_dir;
+    config.workload_operations = 4096;
+    config.direct_clear = 1;
+    config.direct_has_caller = 1;
+    config.direct_caller = caller;
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = {};
+    if (eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) != EU4_OK ||
+        adapter == nullptr) return 1;
+    eu4_live_metal_set_backbuffer_size(adapter, 4, 2);
+    uint8_t target_header[0x44] = {};
+    uint32_t target_texture = EU4_NO_TEXTURE_INDEX, target = EU4_NO_TARGET;
+    if (eu4_live_metal_create_render_target_texture(
+            adapter, target_header, 4, 2, 0x8058u, 0, &target_texture, &target,
+            reason, sizeof reason) != EU4_OK) {
+        eu4_live_metal_shutdown(&adapter);
+        return 1;
+    }
+    Eu4Operation clear = {};
+    clear.kind = EU4_OP_CLEAR;
+    clear.value.clear.target = target;
+    clear.value.clear.mask = EU4_CLEAR_COLOR;
+    clear.value.clear.color[0] = 1.0f;
+    clear.value.clear.color[3] = 1.0f;
+    fixture_state(&clear.value.clear.state, 4, 2);
+    if (eu4_live_metal_submit_op_at(adapter, &clear, caller, reason, sizeof reason) !=
+        EU4_OK) {
+        eu4_live_metal_shutdown(&adapter);
+        return 1;
+    }
+    Eu4LiveMetalReport report = {};
+    eu4_live_metal_get_report(adapter, &report);
+    NSMutableDictionary *document = [@{
+        @"direct_failed": @(report.direct_failed ? YES : NO),
+        @"workload_sha256": @(report.workload_sha256),
+        @"workload_operations": @(report.workload_operations),
+        @"direct_window": @{
+            @"start": @(report.direct_window_start),
+            @"submissions": @(report.direct_window_submissions),
+            @"caller_rva": [NSString stringWithFormat:@"0x%llx",
+                            (unsigned long long)report.direct_window_caller]}
+    } mutableCopy];
+    if (report.direct_observed) {
+        const auto &item = report.direct;
+        NSMutableDictionary *direct = [@{
+            @"operation": @(item.operation),
+            @"width": @(item.width), @"height": @(item.height),
+            @"layout": @(item.layout),
+            @"origin": item.top_left ? @"top_left" : @"lower_left",
+            @"caller_rva": [NSString stringWithFormat:@"0x%llx",
+                            (unsigned long long)item.caller_rva],
+            @"clear_invocation": @(item.clear_invocation),
+            @"file": @(item.file), @"sha256": @(item.sha256)} mutableCopy];
+        if (item.texture_destination) {
+            direct[@"texture"] = @(item.target);
+            direct[@"level"] = @(item.level);
+        } else {
+            direct[@"target"] = @(item.target);
+        }
+        document[@"direct_observation"] = direct;
+    }
+    write_fixture_json([@(out_dir) stringByAppendingPathComponent:@"native-clear.json"],
+                       document);
+    eu4_live_metal_shutdown(&adapter);
+    return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -3763,8 +4105,10 @@ int main() {
         fixture && fixture[0]) {
         const bool msaa = std::strcmp(fixture, "resolve-msaa") == 0;
         const bool probe = std::strcmp(fixture, "resolve-probe") == 0;
-        const bool resolve = msaa || probe || std::strcmp(fixture, "resolve") == 0;
-        return run_gl_fixture(resolve, probe, msaa);
+        const bool clear = std::strcmp(fixture, "clear") == 0;
+        const bool resolve = !clear &&
+            (msaa || probe || std::strcmp(fixture, "resolve") == 0);
+        return run_gl_fixture(resolve, probe, msaa, clear);
     }
     if (const char *sequence = std::getenv("EU4_TEST_GL_SEQUENCE");
         sequence && sequence[0]) {
@@ -3783,6 +4127,9 @@ int main() {
     if (const char *out_dir = std::getenv("EU4_TEST_SIMPLE_RESOLVE_DIR");
         out_dir && out_dir[0])
         return run_simple_resolve_fixture(out_dir);
+    if (const char *out_dir = std::getenv("EU4_TEST_SIMPLE_CLEAR_DIR");
+        out_dir && out_dir[0])
+        return run_simple_clear_fixture(out_dir);
     @autoreleasepool {
         control_adapter_and_fallback_lifecycle();
         control_init_abi_witness_and_state_refusals();
@@ -3794,6 +4141,7 @@ int main() {
         control_shader_registry_and_projection();
         control_first_engine_clear_checkpoint();
         control_blend_alpha_normalization();
+        control_incremental_msaa_lifetime_controls();
         control_site_table_guards_and_hardening();
         control_patch_transaction();
         control_reconstructed_gl_entry();

@@ -157,6 +157,7 @@ struct Eu4LiveMetalAdapter {
     char checkpoint_dir[1024] = "";
     Eu4LiveMetalConfig capture = {};
     uint64_t captured_bytes = 0;
+    uint32_t clear_invocations = 0;
     uint64_t capture_started_ms = 0;
     bool capture_window_started = false;
     uint32_t resolve_count = 0;
@@ -389,9 +390,16 @@ void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op) {
                     const Eu4MetalUniform &member = program->uniforms[i];
                     if (!eu4_uniform_name_matches(uniform.name, member.name,
                                                   member.array_length > 0) ||
-                        uniform.rows != member.components || uniform.columns != 1 ||
-                        uniform.elements <= member.captured_elements)
+                        uniform.rows != member.components || uniform.columns != 1)
                         continue;
+                    if (member.array_length == 0) {
+                        if (uniform.elements != 1) {
+                            capture_problem(a, @"scalar uniform carries extra elements");
+                            return;
+                        }
+                        break;
+                    }
+                    if (uniform.elements <= member.captured_elements) break;
                     uniform.elements = member.captured_elements;
                     uniform.data.size = (size_t)uniform.elements * uniform.rows *
                                         uniform.columns * sizeof(float);
@@ -1915,9 +1923,7 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
     const uint64_t bytes = uint64_t(width) * height * 4u;
     if (!width || !height ||
         !eu4_retained_bytes_fit(adapter->capture.max_bytes,
-                                adapter->captured_bytes, bytes) ||
-        !eu4_retained_bytes_fit(adapter->capture.max_bytes,
-                                adapter->captured_bytes + bytes, journal.bytes)) {
+                                adapter->captured_bytes, bytes)) {
         return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
                                "direct observation byte limit");
     }
@@ -1948,7 +1954,11 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
                 minimal[@"color_texture"] = @"texture-0";
                 break;
             }
-            if (textures.count == 0) [minimal removeObjectForKey:@"color_texture"];
+            if (textures.count == 0) {
+                capture_problem(adapter, @"retained target colour texture is missing");
+                return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                                       "direct observation target colour texture is missing");
+            }
         }
         [journal.targets setArray:@[minimal]];
         [journal.textures setArray:textures];
@@ -1959,6 +1969,11 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
         journal.bytes = 0;
         adapter->direct_window_start = 0;
         target = output_target = 0;
+    }
+    if (!eu4_retained_bytes_fit(adapter->capture.max_bytes,
+                                adapter->captured_bytes + bytes, journal.bytes)) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "direct observation byte limit");
     }
     char file[64];
     const uint32_t operation = (uint32_t)(journal.operations.count - 1);
@@ -1971,6 +1986,8 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
     observation.target = target;
     observation.level = level;
     observation.texture_destination = texture_destination;
+    observation.clear_invocation = op.kind == EU4_OP_CLEAR
+        ? adapter->clear_invocations : 0;
     observation.width = width;
     observation.height = height;
     observation.caller_rva = caller_rva;
@@ -2089,6 +2106,7 @@ Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
         if (status == EU4_EXECUTION_ERROR) adapter->report.terminal_failure = true;
         return status;
     }
+    if (op->kind == EU4_OP_CLEAR) ++adapter->clear_invocations;
     capture_operation(adapter, *op);
     adapter->report.ops_executed++;
     if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
