@@ -857,6 +857,67 @@ Validation at `067f9e9e`: the full Python suite passed 370 tests with 4
 explicit skips; the native controls passed arm64 409 checks and x86-64 413 checks with
 zero failures; the DSH plugin suite passed all 32 tests.
 
+### PR #378 eleventh review corrections: symmetric observation admission, selected-caller clear accounting and stability anchors
+
+Direct observation admission now uses one `_admit_observation_frame()` helper
+before optional effect qualification. GL and Metal target and texture-level
+observations all receive verified image bytes, SHA-256, width and height,
+layout and origin, resource format from `_observation_extent()`, operation
+index, canonical target or texture/level identity and workload/prefix
+provenance. `C,D` and `C,R` direct sequences were added for O, G and M and pass
+their actual retained images through `verified_frame()` and the reviewed
+comparison path without mocking observation admission: the O/G pairs are exact
+diagnostics, and every diagnostic pair reports an unestablished execution
+boundary and no GPU effect record.
+
+GL clear-effect occurrence accounting is now limited to an explicitly selected
+`caller_rva`; the 128-entry caller table is removed, the existing transaction
+lock owns one selected-caller counter, and ordinary presentation/draw captures
+perform no clear-boundary discovery. A recognized clear boundary from another
+caller is not selected. A native negative control runs reconstructed GL with
+the original fixture clear instead of the candidate implementation; the
+resulting evidence verifies as an unqualified observation without `kind`,
+`anchor` or clear witness, so it cannot produce a qualified clear effect. The
+fixture symbol fallback remains restricted to the current main image.
+
+Stability comparisons again require matching effect anchors and a reconstructed
+GL or Metal frame. Anchorless comparisons remain available only for
+unqualified diagnostics; a negative control confirms an unanchored stability
+request is refused.
+
+Metal draw submission has one authoritative entry: every draw requires its
+resolved executable program and the older program-less submission-at entry
+point was removed. The native fixture's offscreen and default target extents
+follow its configured backbuffer, and the existing migration instruction
+section lists `clear-target-pixels` alongside the frame and resolve effects.
+
+Fresh authentic evidence was acquired at code revision
+`857b0dcbb011047d8bca9edcffd9c30723ad7424`. Clear captures at `_GfxClear`
+caller `0x146e986`: O `research/dsh-capture-d8dvk23b/acquisition`, G
+`research/dsh-gl-aom5o2ob/gl-live`, M
+`research/dsh-metal-ubpxvymd/metal-live`. All qualify with invocation `1` and
+identical target-role witnesses (629×286 RGBA8, 179,894 pixels); O→G, G→M and
+O→M compare exactly as `clear-target-pixels`, GL and Metal replays each differ
+on zero pixels, and the actual DSH progression opens, advances to Metal,
+observes G/M and O/M, and settles with reviewed provenance.
+
+Fresh authentic menu capture `research/dsh-metal-bva740js/metal-live` retains
+13,636 operations, 741 draws, 150 programs and 625 textures. It records
+canonical constant attributes `(0,0,0,1)` for the affected shader
+(vertex-source SHA-256
+`ada6a2844cabe629a13b64dd30d185bfe56fdd294d9adb44d44f7aca0a86e89c`) at
+`in_TEXCOORD3/4/5` locations 4/5/6 with component widths 2/4/3. Fresh authentic
+O and G menu-frame observations (`research/dsh-capture-12tkgul4/acquisition`,
+`research/dsh-gl-cpm3gkzl/gl-live`) contain the same vertex shader identity and
+record the same `(0,0,0,1)` effective values. The unmodified menu workload
+replays through Metal with 0 differing pixels and through GL with 715 differing
+pixels (maximum channel error 9), the localized target-backed sampling
+difference left open as a rendering investigation.
+
+Validation at `857b0dcb`: the full Python suite passed 370 tests with 4 explicit
+skips; the native controls passed arm64 410 checks and x86-64 414 checks with
+zero failures; the DSH plugin suite passed all 32 tests.
+
 ### Evidence staging and admission
 
 `python3.14 -m tools.capture stage` separates verified original acquisitions

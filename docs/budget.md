@@ -456,6 +456,37 @@ the parsed resource-ID suffix lookup; the restored native lifetime tests reuse
 the shared row helper and fixture setup. The fresh authenticated O/G/M clear
 progression and unmodified menu replay are recorded in `docs/evidence.md`.
 
+### PR #378 eleventh review corrections: observation metadata, clear accounting and stability anchors
+
+The reviewed head `57ddfcd7` measured **70,527 harness LOC** (84,883 total
+including 14,356 informational migration LOC). This pass shares direct
+observation metadata admission, scopes GL clear accounting to the selected
+caller and removes the fixed table, restores the G original-clear negative
+control, requires matching anchors for stability comparisons, makes Metal draw
+submission require its resolved program, removes the older program-less entry
+point and extends the native C,D/C,R admission controls.
+
+It measures **70,611 harness LOC** (84,967 total), a net **+84** against the
+reviewed head: gross **+188 / −104**. Temporary overlap is zero. The working
+tree exceeds the approved 64,566 LOC ceiling by **6,045 LOC**. The existing
+ceiling remains binding; no increase is claimed or approved here.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition, capture and translation (`tools/capture.py`, `tools/capture/gl_interpose.mm`) | 74 | 73 | +1 |
+| Scientific comparison (`tools/compare.py`) | 2 | 2 | 0 |
+| Live Metal wrapper and adapter (`renderer/live/`) | 11 | 15 | −4 |
+| Tests (`tests/test_capture.py`, `tests/test_compare.py`) | 74 | 5 | +69 |
+| Native fixtures and verification (`validation/live_host.mm`) | 27 | 9 | +18 |
+| **Total** | **188** | **104** | **+84** |
+
+Production code is effectively flat (+15 net across capture, comparison, live
+Metal and native fixtures); the increase is the requested real O/G/M draw and
+transfer admission coverage plus the restored negative controls. Consolidation
+removed the clear-caller table, the older Metal submission entry point and the
+duplicated direct-observation metadata paths. The final authentic clear and
+menu evidence is recorded in `docs/evidence.md`.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,
