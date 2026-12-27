@@ -643,9 +643,22 @@ multisampled partial standalone resolve is included in O/G/M acceptance. Full
 overwrites skip the previous-content readback, allocating transfers remain
 diagnostic-observable without previous contents, and a failed optional witness
 does not discard an otherwise useful observation. Metal checks expiry again
-before recording a frame or resolve destination. Authentic live-EU4 Metal
-workload capture with GL/Metal replay (U05) remains outstanding; the retained
-O/G workload replays below remain diagnostic only.
+before recording a frame or resolve destination.
+On 2026-12-27 under the operator-bound launch files and a clean `5b491b70`
+worktree, one authentic EU4 Metal direct-clear capture selected
+`{"start_clear": 1, "submissions": 1}` at `_GfxClear` caller `0xedfbef` and
+retained `observed-0-post.bgra` (SHA-256
+`137637b6a69b02841cdd04a748ab6cdcb739299bd10b934b2e1bf4ea571524ba`, identical
+to `checkpoint-clear.bgra`) with workload SHA-256
+`bd7a7239088a79ba14ccfb419e91300a554befb377752c99370f074b8fabb844` (one clear
+operation, target-0) under `research/dsh-metal-wdqapqxm/metal-live`. The same
+workload replayed exactly through both the GL and Metal hosts (0 mismatched
+pixels of 1,930,176). The monitored launch stopped during the loading-screen
+clear and the process required owner SIGKILL after the termination grace, so
+`launch_process_outcome` records signal 9; this acquisition is diagnostic
+authentic evidence, not an admitted `ok` capture. Admitted U05 with clean
+process settlement and the retained O/G workload replays below remain
+outstanding.
 
 Retained authentic OpenGL and reconstructed-OpenGL workload captures under
 `research/dsh-capture-ea2z3s2q` and `research/dsh-gl-c87doqm2` (633 draws, 18
