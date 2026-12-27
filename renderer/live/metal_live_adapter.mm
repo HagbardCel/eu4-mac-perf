@@ -275,7 +275,9 @@ void capture_target(Eu4LiveMetalAdapter *a, uint32_t index, Eu4Target target, in
 void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &texture) {
     if (!a->journal) return;
     auto &j = *a->journal;
-    if (index != j.texture_ids.count || texture.target != 0x0de1u) {
+    const bool cube = texture.target == 0x8513u;
+    if (index != j.texture_ids.count ||
+        (texture.target != 0x0de1u && !cube)) {
         capture_problem(a, @"texture allocation is outside the canonical capture domain");
         return;
     }
@@ -283,17 +285,39 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
     NSMutableArray *levels = [NSMutableArray array];
     for (size_t i = 0; i < texture.level_count; ++i) {
         const auto &level = texture.levels[i];
-        NSString *data = capture_payload(j, numbered(name, i), level.data);
         NSString *layout = layout_name(level.layout);
-        if (!data || !layout) {
-            capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
+        if (!layout) {
+            capture_problem(a, @"unsupported native texture payload");
             return;
         }
-        [levels addObject:@{@"level": @(level.level), @"width": @(level.width),
+        NSMutableDictionary *record = [@{
+            @"level": @(level.level), @"width": @(level.width),
             @"height": @(level.height), @"internal_format": @(level.internal_format),
             @"layout": layout, @"compressed": @(level.compressed ? YES : NO),
-            @"row_stride": @(level.row_stride),
-            @"data": data}];
+            @"row_stride": @(level.row_stride)} mutableCopy];
+        if (cube) {
+            NSMutableArray *faces = [NSMutableArray array];
+            for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; ++face) {
+                NSString *identity = [NSString stringWithFormat:@"%@-face%u",
+                                      numbered(name, i), face];
+                NSString *data = capture_payload(j, identity,
+                                                 level.faces[face]);
+                if (!data) {
+                    capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
+                    return;
+                }
+                [faces addObject:@{@"face": @(face), @"data": data}];
+            }
+            record[@"faces"] = faces;
+        } else {
+            NSString *data = capture_payload(j, numbered(name, i), level.data);
+            if (!data) {
+                capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
+                return;
+            }
+            record[@"data"] = data;
+        }
+        [levels addObject:record];
     }
     [j.texture_ids addObject:name];
     [j.textures addObject:@{@"id": name, @"target": @(texture.target),
@@ -745,7 +769,8 @@ Eu4Status eu4_live_metal_destroy_texture(Eu4LiveMetalAdapter *adapter,
             const Eu4Status target_status = metal_incremental_destroy_target(
                 adapter->resources, target_index, reason, reason_size);
             if (target_status != EU4_OK) return target_status;
-            capture_problem(adapter, @"target retirement has no canonical ordered operation");
+            /* The canonical workload keeps target-backed storage alive for
+             * the retained prefix; later operations never reuse its index. */
             adapter->targets.erase(adapter->targets.begin() + (long)t);
             target_backed = true;
             break;
