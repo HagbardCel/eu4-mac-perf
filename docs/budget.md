@@ -326,6 +326,38 @@ reviewed head: gross **+700 / −267**. Temporary overlap is zero.
 The working tree exceeds the approved 64,566 LOC ceiling by **4,503 LOC**.
 The existing ceiling remains binding; no increase is claimed or approved here.
 
+### PR #378 seventh review corrections: caller symmetry, transfer windows and capture lifecycle
+
+The reviewed head `3545b7ba` measured **69,069 harness LOC** (83,425 total
+including 14,356 informational migration LOC). The working tree separates raw
+native GL callers from logical engine callers for original and reconstructed
+wrappers, preserves original resolve boundaries, counts resolve transfers in
+Metal direct windows, publishes terminal direct reports from the live wrappers,
+guards retained-byte accounting before subtraction, supports compressed, cube
+and retired target-backed resources in live capture, trims predecessor history
+for full direct clears, and extends the native O/G/M and production-config
+controls.
+
+It measures **69,489 harness LOC** (83,845 total), a net **+420** against the
+reviewed head: gross **+547 / −127**. The working tree exceeds the approved
+64,566 LOC ceiling by **4,923 LOC**. The existing ceiling remains binding; no
+increase is claimed or approved here.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture.py`, `tools/capture/gl_interpose.mm`) | 95 | 67 | +28 |
+| Shared launch/config derivation (`tools/original_process.py`) | 2 | 0 | +2 |
+| Shared workload accounting (`renderer/workload_write.h`) | 8 | 1 | +7 |
+| Live Metal adapter and wrapper (`renderer/live/`) | 191 | 40 | +151 |
+| Native fixtures and verification (`validation/live_host.mm`) | 111 | 4 | +107 |
+| Tests (`tests/test_capture.py`) | 140 | 15 | +125 |
+| **Total** | **547** | **127** | **+420** |
+
+Authentic evidence in this iteration admits an operationally settled O/G/M
+caller-bound direct clear with exact GL/Metal replay, and an admitted Metal
+menu draw capture whose full replay is refused by the existing uniform-array
+interface check. No budget exception is claimed.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,

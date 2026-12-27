@@ -644,21 +644,35 @@ overwrites skip the previous-content readback, allocating transfers remain
 diagnostic-observable without previous contents, and a failed optional witness
 does not discard an otherwise useful observation. Metal checks expiry again
 before recording a frame or resolve destination.
-On 2026-12-27 under the operator-bound launch files and a clean `5b491b70`
-worktree, one authentic EU4 Metal direct-clear capture selected
-`{"start_clear": 1, "submissions": 1}` at `_GfxClear` caller `0xedfbef` and
-retained `observed-0-post.bgra` (SHA-256
-`137637b6a69b02841cdd04a748ab6cdcb739299bd10b934b2e1bf4ea571524ba`, identical
-to `checkpoint-clear.bgra`) with workload SHA-256
-`bd7a7239088a79ba14ccfb419e91300a554befb377752c99370f074b8fabb844` (one clear
-operation, target-0) under `research/dsh-metal-wdqapqxm/metal-live`. The same
-workload replayed exactly through both the GL and Metal hosts (0 mismatched
-pixels of 1,930,176). The monitored launch stopped during the loading-screen
-clear and the process required owner SIGKILL after the termination grace, so
-`launch_process_outcome` records signal 9; this acquisition is diagnostic
-authentic evidence, not an admitted `ok` capture. Admitted U05 with clean
-process settlement and the retained O/G workload replays below remain
-outstanding.
+On 2026-12-27 under the operator-bound launch files, the first authentic Metal
+direct-clear capture selected `{"start_clear": 1, "submissions": 1}` at
+`_GfxClear` caller `0xedfbef` and retained the default-target clear and exact
+GL/Metal replays, but the loading-screen stop required owner SIGKILL after the
+termination grace (signal 9), so that acquisition remained diagnostic.
+
+A later clean `cc3e4202` round selected `{"start_clear": 1, "submissions": 1}`
+with `caller_rva: 0x146e986` at the offscreen `_GfxClear` boundary. O
+(`research/dsh-capture-sgxt0ylo/acquisition`), G
+(`research/dsh-gl-aqjk1npv/gl-live`) and M
+(`research/dsh-metal-2g0gmd5v/metal-live`) each admitted with operational
+termination exit 0 and retained `observed-0-post.bgra` (SHA-256
+`7565a5df0e434bdd7f33fc140939d95acc08474b7e316f5d23372eb4fbaa1759`, 629×286).
+The M workload retained one clear operation after trimming unneeded predecessor
+history and replayed exactly through both GL and Metal hosts (0/179,894
+mismatched pixels); O/G/M canonical comparison was also exact (0/179,894).
+This is an operationally admitted authentic direct-clear observation and replay
+through both backends.
+
+A clean `515a6670` authentic Metal menu-draw capture at `_GfxDraw` caller
+`0x1486ad9` (`research/dsh-metal-rar1odee/metal-live`) was also admitted with
+source revision clean and operational termination exit 0. It retained a
+nontrivial predecessor workload of 13,636 operations (741 draws, 150 programs,
+625 textures) and the selected `observed-13635-post.bgra` image. Full GL/Metal
+replay of that workload was refused by the existing shader translator:
+`UNIFORM0` declares 6 elements while the captured uniform array has 7. This is
+reported as a real limit of the retained workload interface, not silently
+accepted as successful replay. The retained O/G workload replays below remain
+diagnostic only.
 
 Retained authentic OpenGL and reconstructed-OpenGL workload captures under
 `research/dsh-capture-ea2z3s2q` and `research/dsh-gl-c87doqm2` (633 draws, 18
