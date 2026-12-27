@@ -1159,6 +1159,26 @@ class CaptureTests(unittest.TestCase):
                          capture._semantic_prefix_sha256(
                              swap(same), len(same["operations"]) - 1))
 
+        # A later mutable-buffer reference cannot change the identity of an
+        # immutable payload already consumed by an earlier operation prefix.
+        prefix_doc = document(
+            {"kind": "draw", "target": "target-0", "program": "program-0",
+             "draw": {"indexed": False, "mode": 4, "count": 6, "first": 0,
+                      "base_vertex": 0, "instance_count": 1},
+             "attributes": [{"buffer": "buffer-a", "components": 2,
+                             "location": 0, "enabled": True}],
+             "uniforms": [{"name": "UNIFORM0", "type": "float", "rows": 1,
+                           "columns": 1, "elements": 1, "buffer": "shader-v"}],
+             "texture_bindings": [], "samplers": [], "state": {}})
+        prefix_doc["operations"].pop()
+        early = capture._semantic_prefix_sha256(prefix_doc, 0)
+        extended = copy.deepcopy(prefix_doc)
+        extended["operations"].append(
+            {"kind": "buffer_update", "buffer": "shader-v", "offset": 0,
+             "data": "write-y"})
+        extended["operations"].append({"kind": "frame"})
+        self.assertEqual(capture._semantic_prefix_sha256(extended, 0), early)
+
     def test_native_producer_semantic_normalization(self):
         import copy
         host = support.build("x86_64") / "eu4-live-host"
@@ -2010,13 +2030,13 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                               "metal-live": str(fixture.candidate)},
             }
             questions = []
-            for label, effect_name, admitted_sets in (
-                    ("presentation", "presented-frame-pixels", [admitted_frames]),
-                    ("resolve", "resolve-destination-pixels",
-                     [admitted_destinations, admitted_destinations_msaa])):
+            for label, effect_name, admitted in (
+                    ("presentation", "presented-frame-pixels", admitted_frames),
+                    ("resolve", "resolve-destination-pixels", admitted_destinations),
+                    ("resolve-msaa", "resolve-destination-pixels",
+                     admitted_destinations_msaa)):
                 items = [
                     effect(pair, admitted, effect_name)
-                    for admitted in admitted_sets
                     for pair in (("gl", "gl-live"), ("gl", "metal-live"),
                                  ("gl-live", "metal-live"))
                 ]

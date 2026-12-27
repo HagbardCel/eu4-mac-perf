@@ -1304,7 +1304,7 @@ def _verify_target_continuity(target: dict, before: dict, problems: list[str]) -
         problems.append("the target format, samples or attachments disagree with continuity")
 
 
-def _semantic_mutable_buffers(workload: dict) -> set[str]:
+def _semantic_mutable_buffers(workload: dict, through_operation: int) -> set[str]:
     """Resource identities that name mutable buffer allocations.
 
     The canonical schema has no separate buffer table: a buffer allocation is
@@ -1319,7 +1319,7 @@ def _semantic_mutable_buffers(workload: dict) -> set[str]:
         if isinstance(value, str) and value:
             buffers.add(value)
 
-    for operation in workload.get("operations") or []:
+    for operation in (workload.get("operations") or [])[:through_operation + 1]:
         if not isinstance(operation, dict):
             continue
         kind = operation.get("kind")
@@ -1431,7 +1431,7 @@ def _semantic_prefix_sha256(workload: dict, through_operation: int) -> str | Non
     }
     id_kind = {identifier: kind for kind, rows in tables.items()
                for identifier in rows}
-    mutable_buffers = _semantic_mutable_buffers(workload)
+    mutable_buffers = _semantic_mutable_buffers(workload, through_operation)
     depth_used = stencil_used = False
     for operation in operations[:through_operation + 1]:
         mask = operation.get("mask", 0)

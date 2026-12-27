@@ -15,7 +15,6 @@
 #include <vector>
 
 #include "backend.h"
-#include "adapter_metal_common.h"
 #if defined(__has_include)
 #if __has_include("metal/internal.h")
 #include "metal/internal.h"
@@ -4547,55 +4546,6 @@ Eu4Status metal_incremental_destroy_target(Eu4MetalResources *resources,
     resources->target_alive[target_index] = 0;
     resources->targets[target_index] = {};
     return EU4_OK;
-}
-
-Eu4Status metal_incremental_encode_target_readback(
-    Eu4MetalResources *resources, uint32_t target_index,
-    id<MTLCommandBuffer> command, id<MTLBuffer> *buffer_out,
-    NSString **layout, char *reason, size_t reason_size) {
-    if (buffer_out == nullptr || layout == nullptr) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "target readback outputs are missing");
-    }
-    *buffer_out = nil;
-    *layout = nil;
-    Eu4Status status = check_incremental_context(resources, reason, reason_size);
-    if (status != EU4_OK) return status;
-    if (command == nil) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "target readback is missing a command buffer");
-    }
-    if (!target_available(resources, target_index)) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "target readback references an unavailable target");
-    }
-    status = check_command_buffer(resources, command, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = bind_command_buffer(resources, command, reason, reason_size);
-    if (status != EU4_OK) return status;
-    status = ensure_target_initialized(resources, target_index, command,
-                                       reason, reason_size);
-    if (status != EU4_OK) return status;
-    const Eu4Target *definition = &current_targets(resources)[target_index];
-    Eu4MetalTargetEntry &entry = resources->targets[target_index];
-    if (!entry.color_defined) {
-        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "target readback colour contents are undefined");
-    }
-    id<MTLTexture> texture = entry.color;
-    if (definition->samples > 1) {
-        status = resolve_multisample_target(resources, target_index, command,
-                                            reason, reason_size);
-        if (status != EU4_OK) return status;
-        texture = entry.resolve;
-    }
-    if (texture == nil) {
-        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                          "target readback texture is missing");
-    }
-    return eu4_metal_encode_readback(command, texture, 0, (uint32_t)texture.width,
-                                     (uint32_t)texture.height, buffer_out,
-                                     layout, reason, reason_size);
 }
 
 Eu4Status metal_incremental_resolve_texture(

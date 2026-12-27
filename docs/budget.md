@@ -247,6 +247,30 @@ remains binding; no increase is claimed or approved here. Native Metal live
 draw/clear selectors and authentic live-EU4 Metal workload capture with
 GL/Metal replay remain outstanding.
 
+### PR #378 fifth review corrections: causal prefix and readback reuse
+
+The reviewed head `c46456fc` measured **68,241 harness LOC** (82,597 total
+including 14,356 migration LOC). The working tree confines mutable-buffer
+classification to the causal operation prefix, reuses the existing Metal target
+readback preparation instead of the duplicate backend helper, and runs
+presentation, single-sample resolve and multisampled resolve as three
+independent progression investigations. It measures **68,209 harness LOC**
+(82,565 total), a net **−32** against the reviewed head: gross
+**+39 / −71**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture.py`) | 3 | 3 | 0 |
+| Live Metal adapter (`renderer/live/`) | 11 | 8 | +3 |
+| Metal backend and readback (`renderer/metal/`) | 0 | 55 | −55 |
+| Tests and fixtures (`tests/`) | 25 | 5 | +20 |
+| **Total** | **39** | **71** | **−32** |
+
+The working tree exceeds the approved 64,566 LOC ceiling by **3,643 LOC**.
+Native Metal live draw/clear selectors and authentic live-EU4 Metal workload
+capture with GL/Metal replay remain outstanding. The existing ceiling remains
+binding and no increase is claimed.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,

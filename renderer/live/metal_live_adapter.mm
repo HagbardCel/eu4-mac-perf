@@ -1768,14 +1768,17 @@ Eu4Status eu4_live_metal_resolve_texture(
     if (selected && !expired) {
         source_texture = metal_target_texture(adapter->resources, target_index);
         destination_texture = metal_texture(adapter->resources, texture_index);
-        if (source_texture != nil && source_texture.sampleCount == 1) {
-            (void)eu4_metal_encode_readback(adapter->command, source_texture, 0,
-                (uint32_t)source_texture.width, (uint32_t)source_texture.height,
-                &source_before, &source_layout, reason, reason_size);
-        } else if (source_texture != nil) {
-            (void)metal_incremental_encode_target_readback(
-                adapter->resources, target_index, adapter->command,
-                &source_before, &source_layout, reason, reason_size);
+        if (source_texture != nil) {
+            id<MTLTexture> readable = nil;
+            if (metal_prepare_readback(
+                    adapter->resources, target_index, adapter->command,
+                    &readable, reason, reason_size) == EU4_OK &&
+                readable != nil)
+                (void)eu4_metal_encode_readback(
+                    adapter->command, readable, 0,
+                    (uint32_t)source_texture.width,
+                    (uint32_t)source_texture.height, &source_before,
+                    &source_layout, reason, reason_size);
         }
         // Fully overwritten destinations have no consequential previous
         // contents, so avoid a second full readback and GPU synchronization.

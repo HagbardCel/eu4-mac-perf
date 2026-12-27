@@ -587,11 +587,12 @@ buffers, and canonicalizes effective clear and draw state: inactive raster
 parameters are dropped while enabled capability parameters remain, clear
 payloads outside the clear mask are ignored, and unused target depth/stencil
 aspects are omitted. Mutable buffer allocations are derived from the typed
-draw/buffer references and never merged by identical initial contents; tests
-cover identical-content allocations, updates, subsequent draws and
-retirement/recreation. Native producer controls exercise the Metal
-shader-variant serialization, inactive/active blend and clear-state cases, and
-actual GL/Metal clear workloads.
+draw/buffer references in the causal operation prefix only and never merged by
+identical initial contents; tests cover identical-content allocations, updates,
+subsequent draws, retirement/recreation and prefix invariance when a later
+operation reuses an earlier immutable payload as a buffer. Native producer
+controls exercise the Metal shader-variant serialization, inactive/active blend
+and clear-state cases, and actual GL/Metal clear workloads.
 
 Metal live and replay standalone transfers share one validation and execution
 domain: partial-width, full-height left-edge copies into renderable standalone
@@ -601,9 +602,11 @@ shader-copy path is used for target-to-standalone copies independently of
 pixel-format equality; same-format and different-format full/partial overwrites
 are covered, and the live partial workload fixture consumes its destination in
 a later draw that GL and Metal replay both reproduce exactly. Multisampled
-resolve witnesses resolve through the existing single-sample target cache
-without changing target contents; O/G/M acceptance covers a 4× MSAA source on
-both backends.
+resolve witnesses reuse the existing target-readback preparation (including
+the single-sample target cache resolve) without a duplicate backend path or
+changing target contents; O/G/M acceptance covers a 4× MSAA source on both
+backends, and presentation, single-sample resolve and multisampled resolve run
+as three independent progression investigations.
 
 The native acceptance control executes O (original GL), G (reconstructed GL)
 and M (native Metal adapter) independently through the shared test host and
@@ -620,9 +623,9 @@ overwrites skip the previous-content readback, allocating transfers remain
 diagnostic-observable without previous contents, and a failed optional witness
 does not discard an otherwise useful observation. Metal checks expiry again
 before recording a frame or resolve destination. Native Metal live draw and
-clear selectors and an authentic live-EU4 Metal workload capture with GL/Metal
-replay remain outstanding; the retained O/G workload replays below remain
-diagnostic only.
+clear selectors (U01) and authentic live-EU4 Metal workload capture with
+GL/Metal replay (U05) remain outstanding; the retained O/G workload replays
+below remain diagnostic only.
 
 Retained authentic OpenGL and reconstructed-OpenGL workload captures under
 `research/dsh-capture-ea2z3s2q` and `research/dsh-gl-c87doqm2` (633 draws, 18
