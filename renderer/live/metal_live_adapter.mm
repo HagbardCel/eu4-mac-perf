@@ -360,7 +360,7 @@ void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &s
 }
 
 void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op,
-                       const Eu4MetalProgram *resolved = nullptr) {
+                       const Eu4MetalProgram *resolved) {
     if (!a->journal) return;
     auto &j = *a->journal;
     const uint32_t operation_limit =
@@ -1135,7 +1135,7 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_r
         capture_problem(adapter, @"presentation_continuity_unestablished");
     Eu4Operation frame_boundary = {};
     frame_boundary.kind = EU4_OP_FRAME;
-    capture_operation(adapter, frame_boundary);
+    capture_operation(adapter, frame_boundary, nullptr);
     if (published_capture) {
         adapter->captured_bytes += bytes;
         adapter->report.frames[adapter->report.frame_count++] = frame;
@@ -2095,6 +2095,10 @@ static Eu4Status submit_op_at(Eu4LiveMetalAdapter *adapter,
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
                                "no operation was supplied");
     }
+    if (op->kind == EU4_OP_DRAW && program == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "a draw submission requires its resolved program");
+    }
     bool direct_start = false;
     if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
         !adapter->direct_active && !adapter->direct_completed &&
@@ -2130,12 +2134,6 @@ static Eu4Status submit_op_at(Eu4LiveMetalAdapter *adapter,
     return status;
 }
 
-Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
-                                      const Eu4Operation *op, uint64_t caller_rva,
-                                      char *reason, size_t reason_size) {
-    return submit_op_at(adapter, op, caller_rva, nullptr, reason, reason_size);
-}
-
 Eu4Status eu4_live_metal_submit_op_at_program(Eu4LiveMetalAdapter *adapter,
                                               const Eu4Operation *op,
                                               uint64_t caller_rva,
@@ -2147,7 +2145,8 @@ Eu4Status eu4_live_metal_submit_op_at_program(Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
                                    const Eu4Operation *op, char *reason,
                                    size_t reason_size) {
-    return eu4_live_metal_submit_op_at(adapter, op, 0, reason, reason_size);
+    return eu4_live_metal_submit_op_at_program(adapter, op, 0, nullptr, reason,
+                                              reason_size);
 }
 
 Eu4Status eu4_live_metal_resolve_texture(
@@ -2220,7 +2219,7 @@ Eu4Status eu4_live_metal_resolve_texture(
     }
     const Eu4Operation operation =
         metal_resolve_operation(target_index, texture_index, width, height);
-    if (adapter->journal) capture_operation(adapter, operation);
+    if (adapter->journal) capture_operation(adapter, operation, nullptr);
     adapter->report.ops_executed++;
     if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
         !adapter->direct_completed && adapter->direct_active) {

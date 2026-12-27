@@ -480,9 +480,9 @@ def _reviewed_frames(args) -> dict:
     paired = bool(anchor and all(item[1].get("anchor") == anchor for item in inputs))
     if any(item[1].get("anchor") is not None for item in inputs) and not paired:
         raise EvidenceError("the acquisitions do not witness the same rendering situation")
-    if stability and (expected.get("kind") != "frame" or
+    if stability and (not paired or expected.get("kind") != "frame" or
                       observed["mode"] not in ("gl-live", "metal-live")):
-        raise EvidenceError("stability comparison needs a reconstructed GL or Metal frame")
+        raise EvidenceError("stability comparison needs a matching anchored reconstructed GL or Metal frame")
     for role, frame in (("reference", expected), ("actual", observed)):
         for field in ("width", "height", "layout", "origin"):
             given = getattr(args, field if field in ("width", "height") else f"{role}_{field}")

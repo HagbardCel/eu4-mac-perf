@@ -35,12 +35,12 @@ Include replaced parts of mixed functions; related functions can form one capabi
 ### GPU effect scope
 
 CPU uses `invocations`; GPU effects use `effect_occurrences`
-(`invocation_kind:"effect"`), not CPU calls. Frames: `0x15ea6cb`/
-`presented-frame-pixels`; resolve: `0x15ece13`/`resolve-destination-pixels`.
-Example `{entry:"0x15ea6cb",caller:"0x149db0e",effect_occurrences:{gl:1,"gl-live":1,"metal-live":1}}`.
-Exact O/G permits `advance`; add exact G/M/O/M and `settle`.
-`incomparable`/`unsupported` are diagnostic; resolve discrepancies via
-reviewed `reason`/`supersedes`.
+(`invocation_kind:"effect"`). Frames: `0x15ea6cb`/`presented-frame-pixels`;
+resolve: `0x15ece13`/`resolve-destination-pixels`; clear: `0x15ea552`/
+`clear-target-pixels`. Example `{entry:"0x15ea6cb",caller:"0x149db0e",effect_occurrences:{gl:1,"gl-live":1,"metal-live":1}}`.
+Exact O/G permits `advance`; add G/M/O/M and `settle`.
+`incomparable`/`unsupported` are diagnostic; resolve via
+`reason`/`supersedes`.
 
 Name the validation level for each claimed effect.
 

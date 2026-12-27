@@ -986,6 +986,12 @@ void control_native_presentation_refusals() {
                       &oriented_metadata, reason, sizeof reason) == EU4_OK,
               c, "workload shader translation failed");
 
+        uint32_t base_program = EU4_NO_PROGRAM;
+        const Eu4MetalProgram *base_metadata = nullptr;
+        check(eu4_live_metal_shader_program(work_adapter, shader_header, &base_program,
+                                            &base_metadata, reason, sizeof reason) == EU4_OK &&
+                  base_program == shader_program && base_metadata != nullptr,
+              c, "workload base shader metadata lookup failed");
         const float vertices[12] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f,
                                     -1.0f, 1.0f, 1.0f, -1.0f, 1.0f, 1.0f};
         const float changed_vertices[12] = {-1.0f, -1.0f, 0.0f, -1.0f, -1.0f, 0.0f,
@@ -1082,7 +1088,10 @@ void control_native_presentation_refusals() {
             draw.sampler_count = 1;
             draw.texture_bindings = &binding;
             draw.texture_binding_count = 1;
-            check(eu4_live_metal_submit_op(work_adapter, &operation, reason, sizeof reason) == EU4_OK,
+            const Eu4MetalProgram *metadata =
+                program == oriented_program ? oriented_metadata : base_metadata;
+            check(eu4_live_metal_submit_op_at_program(
+                      work_adapter, &operation, 0, metadata, reason, sizeof reason) == EU4_OK,
                   c, what);
         };
 
@@ -3750,14 +3759,22 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
         eu4_live_metal_shutdown(&adapter);
         return code;
     };
-    eu4_live_metal_set_backbuffer_size(adapter, 4, 2);
+    uint32_t backbuffer_width = 4, backbuffer_height = 2;
+    if (const char *extent = std::getenv("EU4_TEST_METAL_BACKBUFFER");
+        extent != nullptr &&
+        (std::sscanf(extent, "%ux%u", &backbuffer_width, &backbuffer_height) != 2 ||
+         backbuffer_width == 0 || backbuffer_height == 0 ||
+         backbuffer_width > 64 || backbuffer_height > 64))
+        return fail(4);
+    eu4_live_metal_set_backbuffer_size(adapter, backbuffer_width, backbuffer_height);
     uint32_t target = EU4_NO_TARGET;
     if (std::getenv("EU4_TEST_METAL_CLEAR_TARGET") != nullptr) {
         uint8_t target_header[0x44] = {};
         uint32_t target_texture = EU4_NO_TEXTURE_INDEX;
         if (eu4_live_metal_create_render_target_texture(
-                adapter, target_header, 4, 2, 0x8058u, 0, &target_texture,
-                &target, reason, sizeof reason) != EU4_OK)
+                adapter, target_header, backbuffer_width, backbuffer_height,
+                0x8058u, 0, &target_texture, &target, reason,
+                sizeof reason) != EU4_OK)
             return fail(4);
     } else if (eu4_live_metal_default_target(adapter, &target, reason,
                                               sizeof reason) != EU4_OK) {
@@ -3884,16 +3901,17 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
         seed.value.clear.color[3] = 1.0f;
         seed.value.clear.state = state;
         const uint64_t seed_caller = config.direct_caller == 1 ? 2 : 1;
-        if (eu4_live_metal_submit_op_at(adapter, &seed, seed_caller, reason,
-                                        sizeof reason) != EU4_OK)
+        if (eu4_live_metal_submit_op_at_program(
+                adapter, &seed, seed_caller, nullptr, reason, sizeof reason) != EU4_OK)
             return fail(10);
     }
     for (const char *cursor = sequence ? sequence : ""; *cursor; ++cursor) {
         const char op = *cursor;
         Eu4Status status = EU4_OK;
         if (op == 'C' || op == 'L') {
-            status = eu4_live_metal_submit_op_at(adapter, &clear,
-                op == 'L' && caller != 1 ? 1 : caller, reason, sizeof reason);
+            status = eu4_live_metal_submit_op_at_program(
+                adapter, &clear, op == 'L' && caller != 1 ? 1 : caller, nullptr,
+                reason, sizeof reason);
         } else if (op == 'D' || op == 'I') {
             draw.value.draw.draw.indexed = op == 'I';
             draw.value.draw.draw.index_buffer = op == 'I' ? index_index : EU4_NO_BUFFER;
@@ -3910,7 +3928,7 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
             if (status == EU4_OK) {
                 bool observed = false;
                 status = eu4_live_metal_resolve_texture(adapter, target, destination_header,
-                    2, 2, reason, sizeof reason, caller, &observed);
+                    2, backbuffer_height, reason, sizeof reason, caller, &observed);
             }
         } else if (op == ',') {
             continue;

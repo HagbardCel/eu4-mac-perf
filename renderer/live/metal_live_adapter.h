@@ -283,9 +283,6 @@ eu4_live_metal_retained_uniforms_for_program(Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
                                    const Eu4Operation *op, char *reason,
                                    size_t reason_size);
-Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
-                                      const Eu4Operation *op, uint64_t caller_rva,
-                                      char *reason, size_t reason_size);
 #ifdef __OBJC__
 /* Live draw wrappers already resolved the executable program; pass it so
  * capture does not rescan every shader variant for each draw. */

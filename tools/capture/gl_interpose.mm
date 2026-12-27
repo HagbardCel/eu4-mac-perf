@@ -266,10 +266,8 @@ static bool caller_original_clear(const void *address) {
     uint64_t rva = 0;
     if (caller_rva(address, &rva) && rva >= 0x15ea552 && rva < 0x15ea6b5)
         return true;
-    /* The synthetic fixture exposes a main-image GfxClear entry because it
-     * cannot place code at the pinned EU4 RVA. Never admit that fixture
-     * fallback in reconstructed-GL execution or from another image. */
-    if (g_config.gl_live) return false;
+    /* A synthetic fixture exposes GfxClear because it cannot place code at the
+     * pinned EU4 RVA. Only the current main image can supply that fallback. */
     static void *const symbol =
         [] { return dlsym(RTLD_DEFAULT, "GfxClear"); }();
     Dl_info info = {};
@@ -312,26 +310,13 @@ static bool caller_reconstructed_wrapper(const void *address) {
     return false;
 }
 
-struct ClearOccurrence {
-    uint64_t caller;
-    uint32_t count;
-};
-static ClearOccurrence g_clear_occurrences[128];
-static size_t g_clear_occurrence_count;
+static uint32_t g_selected_clear_invocations;
 
-/* Caller-bound occurrence counters; the transaction lock owns the table. */
-static uint32_t next_clear_occurrence(uint64_t caller) {
-    for (size_t i = 0; i < g_clear_occurrence_count; ++i) {
-        if (g_clear_occurrences[i].caller == caller)
-            return ++g_clear_occurrences[i].count;
-    }
-    if (g_clear_occurrence_count >=
-        sizeof(g_clear_occurrences) / sizeof(g_clear_occurrences[0]))
-        return 0;
-    ClearOccurrence &entry = g_clear_occurrences[g_clear_occurrence_count++];
-    entry.caller = caller;
-    entry.count = 1;
-    return entry.count;
+static bool requested_clear_caller(uint64_t *caller) {
+    NSNumber *selected = g_config.start_clear ? g_config.selectors[@"caller_rva"] : nil;
+    if (selected == nil) return false;
+    *caller = [selected unsignedLongLongValue];
+    return *caller != 0;
 }
 
 /* One stack walk shared by ordinary logical-caller normalization and the
@@ -1126,20 +1111,31 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         return;
     }
     void *raw_caller = caller;
+    uint64_t selected_clear_caller = 0;
+    const bool qualified_clear = cap_kind == CAP_CLEAR && g_config.enabled &&
+        requested_clear_caller(&selected_clear_caller);
     bool clear_original = false, clear_reconstructed = false;
     void *clear_caller = nullptr;
     uint64_t clear_caller_rva = 0;
     uint32_t clear_invocation = 0;
-    if (cap_kind == CAP_CLEAR && g_config.enabled) {
+    bool clear_rejected = false;
+    if (qualified_clear) {
         clear_caller = clear_engine_caller(raw_caller, &clear_original,
                                            &clear_reconstructed);
-        if (!(clear_original || clear_reconstructed) ||
-            !caller_rva(clear_caller, &clear_caller_rva))
+        const bool boundary = (clear_original || clear_reconstructed) &&
+            caller_rva(clear_caller, &clear_caller_rva);
+        if (!boundary) {
             clear_caller = nullptr;
+            clear_original = clear_reconstructed = false;
+        } else if (clear_caller_rva != selected_clear_caller) {
+            clear_caller = nullptr;
+            clear_original = clear_reconstructed = false;
+            clear_rejected = true;
+        }
     }
     pthread_mutex_lock(&g_transaction_lock);
     if (clear_caller != nullptr && !g_finished)
-        clear_invocation = next_clear_occurrence(clear_caller_rva);
+        clear_invocation = ++g_selected_clear_invocations;
     if (!g_finished && !g_acquisition && !g_config.frames) {
         @autoreleasepool {
             if (g_config.transfer) {
@@ -1151,8 +1147,8 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
                     if (matched && ++g_matching_transfers == g_config.submissions)
                         begin_transaction(const_cast<void *>(matched), @"selected_transfer");
                 }
-            } else {
-                void *logical_caller = cap_kind == CAP_CLEAR && clear_invocation
+            } else if (!clear_rejected) {
+                void *logical_caller = qualified_clear && clear_caller
                     ? clear_caller : logical_engine_caller(raw_caller);
                 if (select_submission(draw, cap_kind == CAP_CLEAR, logical_caller))
                     begin_transaction(logical_caller, draw ? @"selected_draw" : @"selected_clear");
@@ -1210,7 +1206,7 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
             @"kind": kind,
             @"thread": @(thread), @"first_operation": @(tx.acquisition.operations.count)}
             mutableCopy];
-        if (cap_kind == CAP_CLEAR && clear_invocation != 0) {
+        if (qualified_clear && clear_invocation != 0) {
             event[@"clear_boundary"] = @{
                 @"entry": @"_GfxClear",
                 @"implementation": clear_reconstructed ? @"reconstructed" : @"original",

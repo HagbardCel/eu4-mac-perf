@@ -2316,8 +2316,8 @@ void eu4_metal_live_clear(void *handle, uint32_t flags, const float *color) {
     eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
     Eu4LiveMetalReport before = {};
     eu4_live_metal_get_report(adapter, &before);
-    if (eu4_live_metal_submit_op_at(adapter, &operation, caller_rva, reason,
-                                    sizeof reason) != EU4_OK) {
+    if (eu4_live_metal_submit_op_at_program(adapter, &operation, caller_rva,
+                                            nullptr, reason, sizeof reason) != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "canonical clear admission failed", ra);
     }

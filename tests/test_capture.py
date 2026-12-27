@@ -2208,7 +2208,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertEqual(probe.returncode, 0, probe.stderr)
         resolve_caller = int(probe.stdout.strip(), 0)
 
-        def run_gl(msaa=False):
+        def run_gl(msaa=False, *, call_candidate=True):
             def runner(launch, raw, *, executable, library, candidate=None, **_kwargs):
                 raw = Path(raw)
                 effective = json.loads((raw / "request.json").read_text())
@@ -2229,7 +2229,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                            EU4_GL_CAPTURE_REQUEST=str((raw / "request.json").resolve()),
                            EU4_TEST_GL_FIXTURE=fixture_mode,
                            DYLD_INSERT_LIBRARIES=":".join([observer_path, candidate_path]))
-                if gl_live and clear:
+                if gl_live and clear and call_candidate:
                     env["EU4_TEST_GL_CLEAR_CANDIDATE"] = "1"
                 completed = subprocess.run([str(executable)], env=env, capture_output=True,
                                            text=True, timeout=60)
@@ -2285,6 +2285,10 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 fixture.operator, "gl-live", site="all", selection=selection_clear)
         self.assertTrue(original_clear["ok"], original_clear)
         self.assertTrue(generated_clear["ok"], generated_clear)
+        with self.patched(fixture, runner=run_gl(call_candidate=False)):
+            original_dispatch_g = capture._acquire_direct(
+                fixture.operator, "gl-live", site="all", selection=selection_clear)
+        self.assertTrue(original_dispatch_g["ok"], original_dispatch_g)
         diagnostic_clear = clear_probe
 
         original_observation = json.loads(
@@ -2293,7 +2297,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             int(event["engine_caller_rva"], 16)
             for event in original_observation["submissions"] if "image" in event)
 
-        def run_metal(msaa=False):
+        def run_metal(msaa=False, sequence=None):
             def runner(effective, launch, raw, **_kwargs):
                 raw = Path(raw)
                 env = dict(os.environ, DYLD_INSERT_LIBRARIES=effective["library"]["path"])
@@ -2310,8 +2314,12 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                         env["EU4_TEST_SIMPLE_RESOLVE_MSAA"] = "1"
                 elif "start_clear" in selection:
                     env.update(EU4_TEST_METAL_CONFIG=str(config_path),
-                               EU4_TEST_METAL_SEQUENCE="C",
+                               EU4_TEST_METAL_SEQUENCE=sequence or "C",
                                EU4_TEST_METAL_CLEAR_TARGET="1")
+                    if sequence in ("C,D", "C,R"):
+                        env["EU4_TEST_METAL_BACKBUFFER"] = "4x4"
+                    if sequence == "C,R":
+                        env["EU4_TEST_METAL_DEST_EXTENT"] = "8x4"
                     if "caller_rva" in selection:
                         env["EU4_TEST_METAL_CALLER"] = hex(int(selection["caller_rva"]))
                 else:
@@ -2420,6 +2428,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 return receipt
             return runner
 
+        gl_sequences = {}
         for mode in ("gl", "gl-live"):
             site = "all" if mode == "gl-live" else None
             for sequence, selection, kinds, accepted in (
@@ -2441,6 +2450,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                         continue
                     self.assertTrue(result["ok"], result)
                     acquisition = Path(result["acquisition"])
+                    if sequence in ("C,D", "C,R"):
+                        gl_sequences[(mode, sequence)] = acquisition
                     workload = json.loads((acquisition / "workload.json").read_text())
                     self.assertEqual([row["kind"] for row in workload["operations"]], kinds)
                     if sequence == "C,R":
@@ -2477,6 +2488,18 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                                 fixture.operator, mode, site=site,
                                 selection={**selection, "caller_rva": int(caller, 16)})
                         self.assertTrue(bound["ok"], bound)
+
+        metal_sequences = {}
+        for sequence, selection in (
+                ("C,D", {"start_clear": 1, "submissions": 2}),
+                ("C,R", {"start_clear": 1, "submissions": 2})):
+            with self.patched(fixture), mock.patch.object(
+                    original_process, "run_metal_live",
+                    side_effect=run_metal(sequence=sequence)):
+                result = capture._acquire_direct(
+                    fixture.operator, "metal-live", selection=selection)
+            self.assertTrue(result["ok"], result)
+            metal_sequences[sequence] = Path(result["acquisition"])
 
         for result in (original_present, metal_present):
             document = json.loads(
@@ -2546,10 +2569,44 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                              admitted_clear["metal-live"][2]["clear_witness"])
             for path, role in (
                     (Path(diagnostic_clear["acquisition"]) / "observed-0-post.bgra", "reference"),
-                    (Path(diagnostic_metal["acquisition"]) / "observed-0-post.bgra", "actual")):
+                    (Path(diagnostic_metal["acquisition"]) / "observed-0-post.bgra", "actual"),
+                    (Path(original_dispatch_g["acquisition"]) / "observed-0-post.bgra", "reference")):
                 diagnostic_frame = capture.verified_frame(path, role=role)
                 self.assertNotIn("kind", diagnostic_frame[1])
                 self.assertNotIn("anchor", diagnostic_frame[1])
+                self.assertNotIn("clear_witness", diagnostic_frame[1])
+            from tools.compare import _reviewed_frames
+            required = {"width", "height", "layout", "origin", "sha256",
+                        "format", "operation"}
+            for sequence in ("C,D", "C,R"):
+                admitted_sequence = {}
+                for mode, role, acquisition in (
+                        ("gl", "original", gl_sequences[("gl", sequence)]),
+                        ("gl-live", "reference", gl_sequences[("gl-live", sequence)]),
+                        ("metal-live", "actual", metal_sequences[sequence])):
+                    observation = json.loads(
+                        (acquisition / "observations.json").read_text())["observations"][0]
+                    image_path = acquisition / observation["file"]
+                    data, frame = capture.verified_frame(image_path, role=role)
+                    self.assertTrue(required <= frame.keys(), (sequence, mode))
+                    self.assertTrue("target" in frame or "level" in frame)
+                    self.assertFalse({"kind", "anchor"} & frame.keys())
+                    admitted_sequence[mode] = (image_path, data, frame)
+                for left, right in (("gl", "gl-live"), ("gl", "metal-live"),
+                                    ("gl-live", "metal-live")):
+                    args = SimpleNamespace(
+                        reference=admitted_sequence[left][0],
+                        actual=admitted_sequence[right][0],
+                        width=None, height=None, reference_layout=None,
+                        reference_origin=None, actual_layout=None, actual_origin=None)
+                    comparison = _reviewed_frames(args)
+                    self.assertEqual(
+                        comparison["correspondence"]["execution_boundary"],
+                        "unestablished", (sequence, left, right))
+                    self.assertNotIn("gpu_effect", comparison,
+                                     (sequence, left, right))
+                    if left == "gl" and right == "gl-live":
+                        self.assertTrue(comparison["exact"], (sequence, comparison))
             self.assertEqual(
                 admitted_frames["gl"][2]["prefix_sha256"],
                 admitted_frames["gl-live"][2]["prefix_sha256"])

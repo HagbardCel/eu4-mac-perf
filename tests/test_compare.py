@@ -497,6 +497,18 @@ class ObservationComparisonTests(unittest.TestCase):
                                      "unestablished")
                     self.assertEqual(result["correspondence"]["scene_inputs"],
                                      "unestablished")
+            for name in ("o2", "o3"):
+                data, record = frame("gl", "lower_left")
+                record.update(acquisition=name + "-acquisition",
+                              launch_sha256=name + "-launch")
+                frames[name] = (data, record)
+            args = SimpleNamespace(
+                reference=Path("o"), actual=Path("g"), width=None, height=None,
+                reference_layout=None, reference_origin=None, actual_layout=None,
+                actual_origin=None, stability_reference=[Path("o2")],
+                held_out=Path("o3"), minimum_stable_percent=10)
+            with self.assertRaisesRegex(EvidenceError, "matching anchored"):
+                _reviewed_frames(args)
 
     def test_gpu_effect_requires_witnesses_not_serialization_identity(self):
         from tools.evidence import sha256_bytes

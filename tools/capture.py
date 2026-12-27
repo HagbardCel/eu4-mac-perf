@@ -1367,6 +1367,22 @@ def _observation_extent(manifest: dict, record: dict) -> tuple[int, int, int]:
     return _workload_target(manifest, record.get("target"))
 
 
+def _admit_observation_frame(frame: dict, record: dict, *, payload: bytes,
+                             width: int, height: int, layout: str, origin: str,
+                             digest: str, internal_format: int,
+                             workload_sha256: str, prefix_sha256: str) -> None:
+    """Populate the common metadata for every retained selected observation."""
+    if "texture" in record:
+        destination = {"texture": record["texture"], "level": record["level"]}
+    else:
+        destination = {"target": record["target"]}
+    frame.update(operation=record["operation"], **destination,
+                 width=width, height=height, layout=layout, origin=origin,
+                 sha256=digest, format=internal_format, bytes=payload,
+                 input_sha256=workload_sha256, workload_sha256=workload_sha256,
+                 prefix_sha256=prefix_sha256)
+
+
 def _clear_effect_witness(workload: dict, operation_index: int,
                           target_index: int) -> dict | None:
     """One full-color _GfxClear observation's canonical semantic inputs."""
@@ -2110,25 +2126,21 @@ def _verify_workload(directory: Path, request: dict, observation: dict,
         matches = [image for image in images if image["file"] == frame["file"]]
         if len(matches) == 1:
             image = matches[0]
-            frame.update(operation=image["operation"],
-                         **({"texture": image["texture"], "level": image["level"]}
-                            if "texture" in image else {"target": image["target"]}),
-                         input_sha256=files["workload.json"]["sha256"],
-                         workload_sha256=files["workload.json"]["sha256"],
-                         prefix_sha256=_semantic_prefix_sha256(
-                             workload, image["operation"]))
+            width, height, internal_format = _observation_extent(workload, image)
+            payload = verified_file(directory, image["file"], width * height * 4,
+                                    image["sha256"])
+            _admit_observation_frame(
+                frame, image, payload=payload, width=width, height=height,
+                layout=image["layout"], origin=image["origin"],
+                digest=image["sha256"], internal_format=internal_format,
+                workload_sha256=files["workload.json"]["sha256"],
+                prefix_sha256=_semantic_prefix_sha256(workload, image["operation"]))
             if ("target" in image and not frame_request and
                     selection.get("start_clear") and
                     selection.get("submissions", 1) == 1):
                 target_index = image["target"]
                 witness = _clear_effect_witness(workload, image["operation"],
                                                 target_index)
-                payload = verified_file(directory, image["file"],
-                                        image["width"] * image["height"] * 4,
-                                        image["sha256"])
-                frame.update(bytes=payload, width=image["width"],
-                             height=image["height"], layout=image["layout"],
-                             origin=image["origin"], sha256=image["sha256"])
                 event = next((row for row in events
                               if row["operation_end"] == image["operation"] + 1), None)
                 boundary = event.get("clear_boundary") if isinstance(event, dict) else None
@@ -2280,7 +2292,8 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                 not isinstance(file, str) or file != f"observed-{operation}-post.bgra" or
                 not _digest(record.get("sha256")) or _address(record.get("caller_rva")) is None):
             raise EvidenceError("a direct Metal observation record has invalid fields")
-        expected_width, expected_height, _ = _observation_extent(manifest, record)
+        expected_width, expected_height, internal_format = _observation_extent(
+            manifest, record)
         if (width, height) != (expected_width, expected_height):
             raise EvidenceError("a direct Metal observation disagrees with its declared extent")
         texture_observation = "texture" in record
@@ -2346,34 +2359,26 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                                          draw.get("first") != selection["first"]):
                 raise EvidenceError("a direct Metal draw disagrees with the requested selector")
         if frame is not None and frame.get("file") == file:
-            if texture_observation:
-                frame.update(operation=operation, texture=texture_index, level=level,
-                             input_sha256=report["workload_sha256"],
-                             workload_sha256=report["workload_sha256"],
-                             prefix_sha256=_semantic_prefix_sha256(manifest, operation),
-                             bytes=payload)
-            else:
-                frame.update(operation=operation, target=target_index,
-                             input_sha256=report["workload_sha256"],
-                             workload_sha256=report["workload_sha256"],
-                             prefix_sha256=_semantic_prefix_sha256(manifest, operation),
-                             bytes=payload, width=width, height=height,
-                             layout=layout, origin=record["origin"],
-                             sha256=record["sha256"])
-                if (selection.get("start_clear") and
-                        selection.get("submissions", 1) == 1):
-                    witness = _clear_effect_witness(manifest, operation, target_index)
-                    caller = selection.get("caller_rva")
-                    invocation = record.get("clear_invocation")
-                    if (witness is not None and _integer(caller) and
-                            _address(record.get("caller_rva")) == caller and
-                            _address(window.get("caller_rva")) == caller and
-                            _integer(invocation) and 1 <= invocation <= 1000000):
-                        frame.update(kind="clear",
-                                     anchor={"entry": "_GfxClear",
-                                             "caller": f"0x{caller:x}",
-                                             "invocation": invocation},
-                                     clear_witness=witness)
+            _admit_observation_frame(
+                frame, record, payload=payload, width=width, height=height,
+                layout=layout, origin=record["origin"], digest=record["sha256"],
+                internal_format=internal_format,
+                workload_sha256=report["workload_sha256"],
+                prefix_sha256=_semantic_prefix_sha256(manifest, operation))
+            if (not texture_observation and selection.get("start_clear") and
+                    selection.get("submissions", 1) == 1):
+                witness = _clear_effect_witness(manifest, operation, target_index)
+                caller = selection.get("caller_rva")
+                invocation = record.get("clear_invocation")
+                if (witness is not None and _integer(caller) and
+                        _address(record.get("caller_rva")) == caller and
+                        _address(window.get("caller_rva")) == caller and
+                        _integer(invocation) and 1 <= invocation <= 1000000):
+                    frame.update(kind="clear",
+                                 anchor={"entry": "_GfxClear",
+                                         "caller": f"0x{caller:x}",
+                                         "invocation": invocation},
+                                 clear_witness=witness)
     else:
         for frame_record in frames:
             record = by_file.get(frame_record["file"])
