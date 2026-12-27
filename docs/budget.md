@@ -271,6 +271,31 @@ Native Metal live draw/clear selectors and authentic live-EU4 Metal workload
 capture with GL/Metal replay remain outstanding. The existing ceiling remains
 binding and no increase is claimed.
 
+### PR #378 remaining work: direct Metal draw/clear capture and verification
+
+The reviewed head `80398a0f` measured **68,209 harness LOC** (82,565 total
+including 14,356 migration LOC). The working tree implements shared logical
+Metal draw/clear selection through native typed submission, target readback,
+workload journaling and observation verification, adds the native direct-clear
+admission control and extends the Metal direct workload verifier. It measures
+**68,636 harness LOC** (82,992 total), a net **+427** against the reviewed head:
+gross **+474 / −47**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture.py`) | 109 | 33 | +76 |
+| Live Metal adapter and wrapper (`renderer/live/`) | 202 | 12 | +190 |
+| Shared launch/config derivation (`tools/original_process.py`) | 5 | 0 | +5 |
+| Native fixtures and verification (`validation/`) | 107 | 0 | +107 |
+| Tests (`tests/`) | 51 | 2 | +49 |
+| **Total** | **474** | **47** | **+427** |
+
+The working tree exceeds the approved 64,566 LOC ceiling by **4,070 LOC**.
+Authentic live-EU4 Metal capture and GL/Metal replay (U05) remain unrun because
+no admitted live session/operator launch binding was available; no authentic
+capture is claimed. The existing ceiling remains binding and no increase is
+claimed.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,

@@ -3830,15 +3830,56 @@ static int run_simple_resolve_fixture(const char *out_dir) {
     layer.framebufferOnly = NO;
     const uint32_t caller = (uint32_t)fixture_env_hex("EU4_TEST_SIMPLE_RESOLVE_CALLER", 0x4321u);
     const uint32_t occurrence = (uint32_t)fixture_env_hex("EU4_TEST_SIMPLE_RESOLVE_OCCURRENCE", 1u);
+    const bool direct = fixture_env_hex("EU4_TEST_SIMPLE_DIRECT", 0) != 0;
     Eu4LiveMetalConfig config = {};
     config.checkpoint_out_dir = out_dir;
     config.resolve_caller = caller;
     config.resolve_occurrence = occurrence;
+    if (direct) {
+        config.workload_operations = 16;
+        config.direct_clear = 1;
+    }
     Eu4LiveMetalAdapter *adapter = nullptr;
     char reason[256] = {};
     if (eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) != EU4_OK ||
         adapter == nullptr) return 1;
     eu4_live_metal_set_backbuffer_size(adapter, 4, 2);
+    if (direct) {
+        uint32_t direct_target = EU4_NO_TARGET;
+        if (eu4_live_metal_default_target(adapter, &direct_target, reason, sizeof reason) != EU4_OK)
+            return 1;
+        Eu4Operation direct_clear = {};
+        direct_clear.kind = EU4_OP_CLEAR;
+        direct_clear.value.clear.target = direct_target;
+        direct_clear.value.clear.mask = EU4_CLEAR_COLOR;
+        direct_clear.value.clear.color[0] = 1.0f;
+        direct_clear.value.clear.color[3] = 1.0f;
+        fixture_state(&direct_clear.value.clear.state, 4, 2);
+        if (eu4_live_metal_submit_op_at(adapter, &direct_clear, 0x1234u, reason,
+                                        sizeof reason) != EU4_OK)
+            return 1;
+        Eu4LiveMetalReport direct_report = {};
+        eu4_live_metal_get_report(adapter, &direct_report);
+        NSMutableArray *rows = [NSMutableArray array];
+        for (uint32_t index = 0; index < direct_report.direct_count; ++index) {
+            const auto &row = direct_report.direct[index];
+            [rows addObject:@{@"operation": @(row.operation), @"target": @(row.target),
+                @"width": @(row.width), @"height": @(row.height),
+                @"layout": @(row.layout), @"origin": @"top_left",
+                @"caller_rva": @(row.caller_rva), @"file": @(row.file),
+                @"sha256": @(row.sha256)}];
+        }
+        NSDictionary *document = @{
+            @"direct_count": @(direct_report.direct_count),
+            @"direct_observations": rows,
+            @"workload_sha256": @(direct_report.workload_sha256),
+            @"workload_operations": @(direct_report.workload_operations),
+        };
+        write_fixture_json([@(out_dir) stringByAppendingPathComponent:@"native-direct.json"],
+                           document);
+        eu4_live_metal_shutdown(&adapter);
+        return 0;
+    }
     uint32_t target = EU4_NO_TARGET;
     if (fixture_env_hex("EU4_TEST_SIMPLE_RESOLVE_MSAA", 0)) {
         Eu4Target source = {};
@@ -3937,6 +3978,71 @@ static int run_simple_resolve_fixture(const char *out_dir) {
                        document);
     eu4_live_metal_shutdown(&adapter);
     return 0;
+}
+
+void control_native_direct_clear_observation() {
+    const char *c = "native_direct_clear_observation";
+    const int base = g_failures;
+    char out_dir[PATH_MAX];
+    check(scratch_template(out_dir, sizeof out_dir, "eu4-live-direct-") &&
+              mkdtemp(out_dir) != nullptr,
+          c, "cannot create direct observation directory");
+    CAMetalLayer *layer = make_layer();
+    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+    layer.framebufferOnly = NO;
+    Eu4LiveMetalConfig config = {};
+    config.checkpoint_out_dir = out_dir;
+    config.workload_operations = 16;
+    config.direct_clear = 1;
+    Eu4LiveMetalAdapter *adapter = nullptr;
+    char reason[256] = {};
+    check(eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) == EU4_OK &&
+              adapter != nullptr,
+          c, "direct clear adapter setup failed");
+    if (adapter) {
+        eu4_live_metal_set_backbuffer_size(adapter, 4, 2);
+        uint32_t target = EU4_NO_TARGET;
+        check(eu4_live_metal_default_target(adapter, &target, reason, sizeof reason) == EU4_OK,
+              c, "direct clear target setup failed");
+        Eu4Operation clear = {};
+        clear.kind = EU4_OP_CLEAR;
+        clear.value.clear.target = target;
+        clear.value.clear.mask = EU4_CLEAR_COLOR;
+        clear.value.clear.color[0] = 1.0f;
+        clear.value.clear.color[3] = 1.0f;
+        fixture_state(&clear.value.clear.state, 4, 2);
+        check(eu4_live_metal_submit_op_at(adapter, &clear, 0x12345678u, reason,
+                                          sizeof reason) == EU4_OK,
+              c, "direct clear submission failed");
+        Eu4LiveMetalReport report = {};
+        eu4_live_metal_get_report(adapter, &report);
+        check(report.direct_count == 1 && report.direct[0].operation == 0 &&
+                  report.direct[0].target == target && report.direct[0].width == 4 &&
+                  report.direct[0].height == 2 && report.workload_operations == 1 &&
+                  std::strcmp(report.direct[0].layout, "BGRA8") == 0 &&
+                  std::strcmp(report.direct[0].file, "observed-0-post.bgra") == 0,
+              c, "direct clear report did not retain the selected observation");
+        const auto image_path = std::filesystem::path(out_dir) / report.direct[0].file;
+        const auto workload_path = std::filesystem::path(out_dir) / "workload.json";
+        const auto observations_path = std::filesystem::path(out_dir) / "observations.json";
+        check(std::filesystem::exists(image_path) && std::filesystem::exists(workload_path) &&
+                  std::filesystem::exists(observations_path) &&
+                  std::filesystem::file_size(image_path) == 4 * 2 * 4 &&
+                  std::strlen(report.workload_sha256) == 64,
+              c, "direct clear artifacts were not written");
+        char digest[65] = {};
+        uint8_t pixels[4 * 2 * 4] = {};
+        FILE *file = std::fopen(image_path.string().c_str(), "rb");
+        const size_t read = file ? std::fread(pixels, 1, sizeof pixels, file) : 0;
+        if (file) std::fclose(file);
+        check(read == sizeof pixels && eu4_sha256_bytes(pixels, sizeof pixels, digest) &&
+                  std::strcmp(digest, report.direct[0].sha256) == 0 &&
+                  pixels[2] == 255 && pixels[3] == 255,
+              c, "direct clear image does not match its digest");
+        eu4_live_metal_shutdown(&adapter);
+    }
+    std::filesystem::remove_all(out_dir);
+    if (g_failures == base) pass(c);
 }
 
 void control_native_multisample_resolve_witness() {
@@ -4076,6 +4182,7 @@ int main() {
         control_reconstructed_gl_entry();
         control_native_resolve_witness_partial();
         control_native_multisample_resolve_witness();
+        control_native_direct_clear_observation();
     }
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

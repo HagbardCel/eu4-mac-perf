@@ -261,6 +261,17 @@ bool write_report_locked() {
                 @"file": @(frame.file), @"sha256": @(frame.sha256)}];
         }
         payload[@"presented_frames"] = frames;
+        payload[@"direct_count"] = @(live.direct_count);
+        NSMutableArray *direct = [NSMutableArray arrayWithCapacity:live.direct_count];
+        for (uint32_t i = 0; i < live.direct_count; ++i) {
+            const Eu4LiveMetalDirectObservation &item = live.direct[i];
+            [direct addObject:@{@"operation": @(item.operation), @"target": @(item.target),
+                @"width": @(item.width), @"height": @(item.height),
+                @"layout": @(item.layout), @"origin": @"top_left",
+                @"caller_rva": rva_hex_or_null(item.caller_rva != 0, item.caller_rva),
+                @"file": @(item.file), @"sha256": @(item.sha256)}];
+        }
+        payload[@"direct_observations"] = direct;
         const auto &dst = live.destination;
         if (dst.occurrence) {
             payload[@"destination"] = @{@"caller_rva": @(dst.caller), @"occurrence": @(dst.occurrence),
@@ -2283,8 +2294,10 @@ void eu4_metal_live_clear(void *handle, uint32_t flags, const float *color) {
     Eu4Operation operation = {};
     operation.kind = EU4_OP_CLEAR;
     operation.value.clear = clear;
-    if (eu4_live_metal_submit_op(adapter, &operation, reason,
-                                 sizeof reason) != EU4_OK) {
+    uint64_t caller_rva = 0;
+    eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
+    if (eu4_live_metal_submit_op_at(adapter, &operation, caller_rva, reason,
+                                    sizeof reason) != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "canonical clear admission failed", ra);
     }
@@ -2714,8 +2727,10 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
                 reason[0] ? reason : "the canonical draw could not be prepared", ra);
     }
     if (!prepared.has_operation) return;
-    status = eu4_live_metal_submit_op(adapter, &prepared.operation, reason,
-                                      sizeof reason);
+    uint64_t caller_rva = 0;
+    eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
+    status = eu4_live_metal_submit_op_at(adapter, &prepared.operation, caller_rva,
+                                         reason, sizeof reason);
     if (status != EU4_OK) {
         stop_ex(status == EU4_EXECUTION_ERROR ? StopKind::ExecutionFailed
                                               : StopKind::Boundary,
@@ -3401,21 +3416,67 @@ bool load_request(const char *path) {
         NSDictionary *resolve = [dict[@"effect"] isKindOfClass:NSDictionary.class] ? dict[@"effect"] : nil;
         if (dict[@"effect"] && (!resolve || selected || !eu4_io_resolve_selection(resolve,
                 &g_request.config.resolve_caller, &g_request.config.resolve_occurrence))) return false;
-        if (dict[@"max_bytes"] && ((!selected && !resolve) || !eu4_io_field(dict, @"max_bytes", &max_bytes) ||
+        const bool direct_clear = dict[@"start_clear"] != nil;
+        const bool direct_mode = dict[@"mode"] != nil;
+        const bool direct_first = dict[@"first"] != nil;
+        const bool direct_count = dict[@"count"] != nil;
+        const bool direct_caller = dict[@"caller_rva"] != nil;
+        const bool direct_submissions = dict[@"submissions"] != nil;
+        const bool direct = direct_clear || direct_mode || direct_first || direct_count ||
+                            direct_caller || direct_submissions;
+        if (direct && (selected || resolve)) return false;
+        if (direct_clear) {
+            uint32_t one = 0;
+            if (!eu4_io_field(dict, @"start_clear", &one) || one != 1) return false;
+            g_request.config.direct_clear = 1;
+        }
+        if (direct_mode) {
+            if (!eu4_io_field(dict, @"mode", &g_request.config.direct_mode) ||
+                g_request.config.direct_mode > 0xffff) return false;
+            g_request.config.direct_has_mode = true;
+        }
+        if (direct_first) {
+            if (!eu4_io_field(dict, @"first", &g_request.config.direct_first) ||
+                g_request.config.direct_first > 0x7fffffff) return false;
+            g_request.config.direct_has_first = true;
+        }
+        if (direct_count) {
+            if (!eu4_io_field(dict, @"count", &g_request.config.direct_count) ||
+                !g_request.config.direct_count || g_request.config.direct_count > 0x7fffffff) return false;
+            g_request.config.direct_has_count = true;
+        }
+        if (direct_caller) {
+            id value = dict[@"caller_rva"];
+            if (![value isKindOfClass:NSNumber.class]) return false;
+            double raw = [value doubleValue];
+            if (raw < 1 || raw > 4294967295.0 || raw != floor(raw)) return false;
+            g_request.config.direct_caller = (uint32_t)raw;
+            g_request.config.direct_has_caller = true;
+        }
+        if (direct_submissions) {
+            if (!eu4_io_field(dict, @"submissions", &g_request.config.direct_submissions) ||
+                !g_request.config.direct_submissions || g_request.config.direct_submissions > 100000) return false;
+            g_request.config.direct_has_submissions = true;
+        }
+        if (direct && direct_clear && (direct_mode || direct_first || direct_count)) return false;
+        if (dict[@"max_bytes"] && ((!selected && !resolve && !direct) || !eu4_io_field(dict, @"max_bytes", &max_bytes) ||
                                  !max_bytes || max_bytes > (1u << 31))) return false;
         g_request.config.max_bytes = max_bytes;
-        if (dict[@"workload_operations"] && (!selected ||
+        if (dict[@"workload_operations"] && ((!selected && !direct) ||
             !eu4_io_field(dict, @"workload_operations", &g_request.config.workload_operations) ||
             !g_request.config.workload_operations || g_request.config.workload_operations > 100000))
             return false;
-        if (dict[@"duration_ms"] && ((!selected && resolve == nil) ||
+        if (direct && !g_request.config.workload_operations) return false;
+        if (dict[@"duration_ms"] && ((!selected && resolve == nil && !direct) ||
             !eu4_io_field(dict, @"duration_ms", &g_request.config.duration_ms) ||
             !g_request.config.duration_ms || g_request.config.duration_ms > 120000))
             return false;
         const size_t expected = 4 + selected + (resolve != nil) + (dict[@"max_bytes"] != nil) +
                                 (dict[@"workload_operations"] != nil) +
                                 (dict[@"duration_ms"] != nil) +
-                                (dict[@"prepared_programs_dir"] != nil ? 2 : 0);
+                                (dict[@"prepared_programs_dir"] != nil ? 2 : 0) +
+                                direct_clear + direct_mode + direct_first + direct_count +
+                                direct_caller + direct_submissions;
         if (dict.count != expected) return false;
         g_request.valid = true;
         return true;

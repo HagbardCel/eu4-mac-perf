@@ -1702,14 +1702,117 @@ eu4_live_metal_retained_uniforms_for_program(Eu4LiveMetalAdapter *adapter,
     return &record->retained_uniforms;
 }
 
-Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
-                                   const Eu4Operation *op, char *reason,
-                                   size_t reason_size) {
+bool direct_requested(const Eu4LiveMetalConfig &capture) {
+    return capture.direct_clear || capture.direct_has_mode ||
+           capture.direct_has_first || capture.direct_has_count ||
+           capture.direct_has_caller || capture.direct_has_submissions;
+}
+
+bool direct_matches(const Eu4LiveMetalAdapter *adapter, const Eu4Operation &op,
+                    uint64_t caller_rva) {
+    const Eu4LiveMetalConfig &capture = adapter->capture;
+    if (!direct_requested(capture)) return false;
+    const uint32_t wanted = capture.direct_has_submissions
+        ? capture.direct_submissions : 1u;
+    if (adapter->report.direct_count >= wanted) return false;
+    if (capture.direct_clear) {
+        if (op.kind != EU4_OP_CLEAR) return false;
+    } else {
+        if (op.kind != EU4_OP_DRAW) return false;
+        const Eu4DrawOperation &draw = op.value.draw;
+        if (capture.direct_has_mode && draw.draw.mode != capture.direct_mode)
+            return false;
+        if (capture.direct_has_first && draw.draw.first != capture.direct_first)
+            return false;
+        if (capture.direct_has_count && draw.draw.count != capture.direct_count)
+            return false;
+    }
+    return !capture.direct_has_caller || caller_rva == capture.direct_caller;
+}
+
+Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
+                                     const Eu4Operation &op, uint64_t caller_rva,
+                                     char *reason, size_t reason_size) {
+    if (!adapter->journal) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "direct observation has no retained workload journal");
+    }
+    auto &journal = *adapter->journal;
+    if (journal.operations.count == 0) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "direct observation has no submitted operation");
+    }
+    const uint32_t target = op.kind == EU4_OP_CLEAR ? op.value.clear.target
+                                                    : op.value.draw.target;
+    id<MTLTexture> readable = nil;
+    Eu4Status status = metal_prepare_readback(adapter->resources, target,
+                                               adapter->command, &readable,
+                                               reason, reason_size);
+    if (status != EU4_OK) return status;
+    id<MTLBuffer> image = nil;
+    NSString *layout = nil;
+    status = eu4_metal_encode_readback(
+        adapter->command, readable, 0, (uint32_t)readable.width,
+        (uint32_t)readable.height, &image, &layout, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = eu4_metal_submit_command(adapter->command, reason, reason_size);
+    if (status == EU4_OK)
+        status = metal_incremental_complete(adapter->resources, adapter->command,
+                                            reason, reason_size);
+    adapter->command = nil;
+    if (status != EU4_OK) return status;
+    if (capture_timed_out(adapter)) return EU4_OK;
+    const uint32_t width = (uint32_t)readable.width;
+    const uint32_t height = (uint32_t)readable.height;
+    const uint64_t bytes = uint64_t(width) * height * 4u;
+    if (!width || !height || bytes > adapter->capture.max_bytes -
+            adapter->captured_bytes) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "direct observation byte limit");
+    }
+    char file[64];
+    const uint32_t operation = (uint32_t)(journal.operations.count - 1);
+    std::snprintf(file, sizeof file, "observed-%u-post.bgra", operation);
+    status = write_named(adapter->checkpoint_dir, file, image.contents, (size_t)bytes,
+                         reason, reason_size);
+    if (status != EU4_OK) return status;
+    Eu4LiveMetalDirectObservation observation = {};
+    observation.operation = operation;
+    observation.target = target;
+    observation.width = width;
+    observation.height = height;
+    observation.caller_rva = caller_rva;
+    std::snprintf(observation.layout, sizeof observation.layout, "%s",
+                  layout.UTF8String);
+    std::snprintf(observation.file, sizeof observation.file, "%s", file);
+    if (!eu4_sha256_bytes(image.contents, (size_t)bytes, observation.sha256)) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "cannot hash the direct observation");
+    }
+    adapter->captured_bytes += bytes;
+    adapter->report.direct[adapter->report.direct_count++] = observation;
+    [journal.observations addObject:@{
+        @"operation": @(operation), @"target": @(target), @"width": @(width),
+        @"height": @(height), @"layout": @(observation.layout), @"origin": @"top_left",
+        @"sha256": @(observation.sha256), @"file": @(file)}];
+    journal.byte_limit = adapter->capture.max_bytes - adapter->captured_bytes;
+    const uint32_t wanted = adapter->capture.direct_has_submissions
+        ? adapter->capture.direct_submissions : 1u;
+    if (adapter->report.direct_count == wanted)
+        publish_workload(adapter, target);
+    return EU4_OK;
+}
+
+Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
+                                      const Eu4Operation *op, uint64_t caller_rva,
+                                      char *reason, size_t reason_size) {
     if (adapter != nullptr) (void)capture_timed_out(adapter);
     if (adapter == nullptr || op == nullptr) {
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
                                "no operation was supplied");
     }
+    const bool direct = direct_matches(adapter, *op, caller_rva);
+    if (direct) start_capture_window(adapter);
     if (adapter->command == nil) {
         adapter->command = [adapter->queue commandBuffer];
         if (adapter->command == nil) {
@@ -1727,7 +1830,16 @@ Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
     }
     capture_operation(adapter, *op);
     adapter->report.ops_executed++;
-    return EU4_OK;
+    if (direct && !capture_timed_out(adapter))
+        status = capture_direct_observation(adapter, *op, caller_rva,
+                                            reason, reason_size);
+    return status;
+}
+
+Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
+                                   const Eu4Operation *op, char *reason,
+                                   size_t reason_size) {
+    return eu4_live_metal_submit_op_at(adapter, op, 0, reason, reason_size);
 }
 
 Eu4Status eu4_live_metal_resolve_texture(

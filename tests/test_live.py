@@ -429,8 +429,9 @@ class LiveMetalTests(unittest.TestCase):
         req = capture.prepare(req_dir, executable=exe, library=lib, metal=True)
         self.assertEqual((req["mode"], "selection" in req, "checkpoint" in req),
                          ("metal-live", False, False))
-        with self.assertRaisesRegex(capture.CaptureError, "no GL selectors"):
-            capture.prepare(scratch / "bad-sel", executable=exe, library=lib, metal=True, mode=4)
+        direct = capture.prepare(scratch / "direct-sel", executable=exe, library=lib,
+                                 metal=True, mode=4, first=0, count=3)
+        self.assertEqual(direct["selection"], {"mode": 4, "first": 0, "count": 3})
         capture.prepare(gl_dir, executable=exe, library=lib, mode=4)
         operator, target_file, _pri, _disp, lease, mocks = (
             support.operator_fixture(scratch, req["executable"], req["library"]))

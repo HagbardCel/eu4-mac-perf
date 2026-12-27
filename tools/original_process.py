@@ -774,6 +774,11 @@ def _metal_live_config(report_path: Path, prepared: dict) -> dict:
             config[key] = selection[key]
     if selection.get("intent") == "workload":
         config["workload_operations"] = selection.get("max_operations", 4096)
+    if any(key in selection for key in ("start_clear", "mode", "first", "count", "caller_rva")):
+        for key in ("start_clear", "mode", "first", "count", "caller_rva", "submissions"):
+            if key in selection:
+                config[key] = selection[key]
+        config.setdefault("workload_operations", selection.get("max_operations", 4096))
     if "function" in selection:
         config["effect"] = {key: selection[key] for key in
                             ("function", "caller_rva", "occurrence", "resource", "phase")}

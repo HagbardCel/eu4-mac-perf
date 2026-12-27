@@ -606,7 +606,11 @@ resolve witnesses reuse the existing target-readback preparation (including
 the single-sample target cache resolve) without a duplicate backend path or
 changing target contents; O/G/M acceptance covers a 4× MSAA source on both
 backends, and presentation, single-sample resolve and multisampled resolve run
-as three independent progression investigations.
+as three independent progression investigations. The shared logical draw/clear
+selector domain now reaches native Metal: selected clear/draw operations reuse
+the existing typed submission, target readback, canonical workload journal and
+observation-manifest infrastructure, with one observation path for both
+selectors and no separate Metal evidence framework.
 
 The native acceptance control executes O (original GL), G (reconstructed GL)
 and M (native Metal adapter) independently through the shared test host and
@@ -622,10 +626,9 @@ multisampled partial standalone resolve is included in O/G/M acceptance. Full
 overwrites skip the previous-content readback, allocating transfers remain
 diagnostic-observable without previous contents, and a failed optional witness
 does not discard an otherwise useful observation. Metal checks expiry again
-before recording a frame or resolve destination. Native Metal live draw and
-clear selectors (U01) and authentic live-EU4 Metal workload capture with
-GL/Metal replay (U05) remain outstanding; the retained O/G workload replays
-below remain diagnostic only.
+before recording a frame or resolve destination. Authentic live-EU4 Metal
+workload capture with GL/Metal replay (U05) remains outstanding; the retained
+O/G workload replays below remain diagnostic only.
 
 Retained authentic OpenGL and reconstructed-OpenGL workload captures under
 `research/dsh-capture-ea2z3s2q` and `research/dsh-gl-c87doqm2` (633 draws, 18

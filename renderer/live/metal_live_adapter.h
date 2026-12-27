@@ -40,6 +40,11 @@ typedef struct {
     uint32_t resolve_caller, resolve_occurrence;
     uint32_t workload_operations;  /* zero selects image-only acquisition */
     uint32_t duration_ms;          /* capture window after adapter adoption */
+    uint32_t direct_clear;
+    uint32_t direct_mode, direct_first, direct_count, direct_submissions;
+    uint32_t direct_caller;
+    bool direct_has_mode, direct_has_first, direct_has_count;
+    bool direct_has_submissions, direct_has_caller;
 } Eu4LiveMetalConfig;
 
 typedef struct {
@@ -59,12 +64,21 @@ typedef struct {
 } Eu4LiveMetalDestination;
 
 typedef struct {
+    uint32_t operation, target, width, height;
+    uint64_t caller_rva;
+    char layout[8];
+    char file[64], sha256[65];
+} Eu4LiveMetalDirectObservation;
+
+typedef struct {
     uint64_t ops_executed;
     bool checkpoint_reached, terminal_failure;
     uint32_t present_count, frame_count;
     uint32_t checkpoint_width, checkpoint_height;
     char checkpoint_image[64], checkpoint_image_sha256[65];
     Eu4LiveMetalFrame frames[16];
+    Eu4LiveMetalDirectObservation direct[8];
+    uint32_t direct_count;
     Eu4LiveMetalDestination destination;
     uint32_t workload_operations;
     char workload_sha256[65], workload_problem[128];
@@ -251,6 +265,9 @@ eu4_live_metal_retained_uniforms_for_program(Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
                                    const Eu4Operation *op, char *reason,
                                    size_t reason_size);
+Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
+                                      const Eu4Operation *op, uint64_t caller_rva,
+                                      char *reason, size_t reason_size);
 
 /* Submit, verify completion and retain the boundary image. */
 Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,

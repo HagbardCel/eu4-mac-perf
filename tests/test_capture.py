@@ -18,6 +18,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -1053,6 +1054,30 @@ class CaptureTests(unittest.TestCase):
 
         refusal(seed_alias, "aliases a control artifact")
 
+    def test_metal_direct_draw_clear_selectors_share_schema(self):
+        for raw, expected in (
+                ({"start_clear": 1}, {"start_clear": 1, "workload_operations": 4096}),
+                ({"mode": 4, "first": 2, "count": 3, "caller_rva": "0x1234"},
+                 {"mode": 4, "first": 2, "count": 3, "caller_rva": 0x1234,
+                  "workload_operations": 4096}),
+                ({"mode": 4, "submissions": 2},
+                 {"mode": 4, "submissions": 2, "workload_operations": 4096})):
+            selection = {key: (int(value, 0) if key == "caller_rva" else value)
+                         for key, value in raw.items()}
+            self.assertIsNone(capture._selection_problem(selection, metal=True))
+            prepared = {"selection": selection,
+                        "executable": {"sha256": "a" * 64},
+                        "library": {"sha256": "b" * 64}}
+            config = original_process._metal_live_config(Path("/tmp/report.json"), prepared)
+            for key, value in expected.items():
+                self.assertEqual(config.get(key), value, key)
+            self.assertNotIn("present_indices", config)
+        for selection in ({"start_clear": 1, "mode": 4},
+                          {"frames": 2}, {"frames": 2, "mode": 4}):
+            parsed = {key: (int(value, 0) if isinstance(value, str) else value)
+                      for key, value in selection.items()}
+            self.assertIsNotNone(capture._selection_problem(parsed, metal=True), selection)
+
     def test_semantic_prefix_preserves_mutable_buffer_allocations(self):
         import copy
         payload = sha256_bytes(b"initial")
@@ -1736,6 +1761,29 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertTrue(result["operational"]["settled"])
         self.assertIn("trusted GL host", " ".join(all_problems(result)))
         self.assertFalse(missing.exists())
+
+    def test_native_metal_direct_clear_workload_admission(self):
+        host_binary = support.build("x86_64") / "eu4-live-host"
+        with tempfile.TemporaryDirectory(prefix="eu4-direct-clear-") as raw:
+            directory = Path(raw)
+            env = dict(os.environ, EU4_TEST_SIMPLE_DIRECT="1",
+                       EU4_TEST_SIMPLE_RESOLVE_DIR=str(directory))
+            completed = subprocess.run([str(host_binary)], env=env, capture_output=True,
+                                       text=True, timeout=60)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for name in ("request.json", "metal-live-config.json", "milestone-report.json",
+                         "launch-receipt.json", "display-restoration.json"):
+                (directory / name).write_text("{}\n")
+            report = json.loads((directory / "native-direct.json").read_text())
+            self.assertEqual(capture._verify_metal_workload(
+                directory, report, {"start_clear": 1}, [], direct=True), str(directory))
+            observation = json.loads((directory / "observations.json").read_text())
+            record = observation["observations"][0]
+            self.assertEqual((record["operation"], record["target"], record["layout"],
+                              record["origin"]), (0, 0, "BGRA8", "top_left"))
+            self.assertEqual((record["width"], record["height"]), (4, 2))
+            payload = (directory / record["file"]).read_bytes()
+            self.assertEqual(payload[2:4], bytes((255, 255)))
 
     def test_native_o_g_m_progression_acceptance(self):
         from tools.compare import compare_pixels

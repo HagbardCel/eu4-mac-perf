@@ -721,7 +721,9 @@ def _selection_problem(selection: dict, *, metal: bool = False) -> str | None:
         elif "max_operations" in selection:
             return "max_operations is only applicable to workload acquisition"
     elif metal and selection:
-        return "Metal selection takes present_indices with no GL selectors"
+        if selection.keys() - {"start_clear", "mode", "first", "count", "caller_rva",
+                               "submissions", "duration_ms", "max_bytes", "max_operations"}:
+            return "Metal direct selection supports draw or clear selectors only"
     if "transfer" in selection and selection.keys() & {
             "frames", "start_clear", "mode", "first", "count", "uniform_probe"}:
         return "transfer acquisition cannot use draw, clear, frame or uniform selectors"
@@ -946,13 +948,17 @@ def _verify_metal(directory: Path, request: dict, retained: str,
     selection = request.get("selection", {}) if not operational else {}
     selected = _present_indices(selection)
     effect = "function" in selection
+    direct = _direct_metal_selection(selection)
     destination = workload = None
-    if not operational and not scientific and (frame is not None or selected or effect):
+    if not operational and not scientific and (frame is not None or selected or effect or direct):
         try:
             if not isinstance(report, dict) or report.get("handoff_verified") is not True:
                 raise EvidenceError("Metal presentation has no verified layer handoff")
             if effect:
                 destination = _verify_metal_destination(directory, report, selection, frame)
+            elif direct:
+                workload = _verify_metal_workload(directory, report, selection, [],
+                                                  frame=frame, direct=True)
             else:
                 frames = _verify_metal_frames(directory, report, selection, frame)
                 if _workload_requested(selection):
@@ -973,7 +979,7 @@ def _verify_metal(directory: Path, request: dict, retained: str,
                     if isinstance(launch, dict) else "uncertain")
     settled = (launch_state in ("terminated", "not_started")
                and restoration_ok)
-    selected_image = bool((selected and frames or effect and destination) and settled)
+    selected_image = bool((selected and frames or effect and destination or direct and workload) and settled)
     ok = bool(evaluation and (evaluation["ok"] or selected_image) and not operational and not scientific)
     if (selected or effect) and scientific:
         scientific_status = "incomplete"
@@ -1945,8 +1951,13 @@ def _resolve_anchor(selection: dict) -> dict:
             "occurrence": selection["occurrence"], "resource": "destination", "phase": "after"}
 
 
+def _direct_metal_selection(selection: dict) -> bool:
+    return any(key in selection for key in
+               ("start_clear", "mode", "first", "count", "caller_rva", "submissions"))
+
+
 def _verify_metal_workload(directory: Path, report: dict, selection: dict, frames: list,
-                           *, frame: dict | None = None) -> str:
+                           *, frame: dict | None = None, direct: bool = False) -> str:
     if report.get("workload_problem") or not _digest(report.get("workload_sha256")):
         raise EvidenceError(f'the candidate workload was not retained: {report.get("workload_problem", "missing digest")}')
     path = admitted_output_file(directory / "workload.json", directory)
@@ -1958,18 +1969,33 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
     operations = manifest["operations"]
     frame_operations = [index for index, operation in enumerate(operations)
                         if operation["kind"] == "frame"]
-    if (len(operations) != count or not operations or operations[-1]["kind"] != "frame" or
-            len(frame_operations) < len(frames)):
-        raise EvidenceError("the candidate workload has the wrong presentation or operation scope")
+    if direct:
+        expected_count = selection.get("submissions", 1)
+        if (not _integer(expected_count) or expected_count < 1 or expected_count > 8 or
+                len(operations) != count or not operations or
+                operations[-1]["kind"] not in ("draw", "clear") or frame_operations):
+            raise EvidenceError("the candidate direct workload has the wrong operation scope")
+        records = report.get("direct_observations")
+        if (not isinstance(records, list) or len(records) != expected_count or
+                report.get("direct_count") != expected_count or not isinstance(report.get("direct_count"), int)):
+            raise EvidenceError("the candidate direct observations are missing or malformed")
+    else:
+        if (len(operations) != count or not operations or operations[-1]["kind"] != "frame" or
+                len(frame_operations) < len(frames)):
+            raise EvidenceError("the candidate workload has the wrong presentation or operation scope")
+        records = frames
     target = next((target for target in manifest["targets"] if target["id"] == manifest["output"]), None)
-    if not target or not target.get("drawable") or any(
-            (frame["width"], frame["height"]) != (target["width"], target["height"]) for frame in frames):
+    if not target or (not direct and not target.get("drawable")):
+        raise EvidenceError("the candidate workload output is not a defined target")
+    if not direct and any((frame["width"], frame["height"]) != (target["width"], target["height"])
+                          for frame in frames):
         raise EvidenceError("the candidate workload output disagrees with the verified presentations")
-    for frame_record in frames:
-        ordinal = frame_record["index"]
-        if (not _integer(ordinal) or not 1 <= ordinal <= len(frame_operations) or
-                frame_operations[ordinal - 1] < 1):
-            raise EvidenceError("a verified Metal presentation is outside the retained workload")
+    if not direct:
+        for frame_record in frames:
+            ordinal = frame_record["index"]
+            if (not _integer(ordinal) or not 1 <= ordinal <= len(frame_operations) or
+                    frame_operations[ordinal - 1] < 1):
+                raise EvidenceError("a verified Metal presentation is outside the retained workload")
     observations_path = admitted_output_file(directory / "observations.json", directory)
     observations_bytes = observations_path.read_bytes()
     observations = json.loads(observations_bytes)
@@ -1977,26 +2003,72 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
             observations.get("execution") != "reference" or
             observations.get("input_sha256") != report["workload_sha256"] or
             not isinstance(observations.get("observations"), list) or
-            len(observations["observations"]) != len(frames)):
+            len(observations["observations"]) != len(records)):
         raise EvidenceError("the candidate workload observation manifest is invalid")
     by_file = {record.get("file"): record for record in observations["observations"]
                if isinstance(record, dict)}
-    if len(by_file) != len(frames):
+    if len(by_file) != len(records):
         raise EvidenceError("the candidate workload observations are duplicated")
     output_index = next(index for index, item in enumerate(manifest["targets"]) if item is target)
-    for frame_record in frames:
-        record = by_file.get(frame_record["file"])
-        if not isinstance(record, dict):
-            raise EvidenceError("a verified Metal presentation has no live observation")
-        operation = record.get("operation")
-        target_index = frame_operations[frame_record["index"] - 1] - 1
-        if (not _integer(operation) or operation != target_index or
-                record.get("target") != output_index or
-                (record.get("width"), record.get("height")) !=
-                (frame_record["width"], frame_record["height"]) or
-                record.get("layout") != "BGRA8" or record.get("origin") != "top_left" or
-                record.get("sha256") != frame_record["sha256"]):
-            raise EvidenceError("the candidate workload live observation disagrees with its frame")
+    if direct:
+        expected_clear = bool(selection.get("start_clear"))
+        pathways = []
+        for record in records:
+            if not isinstance(record, dict):
+                raise EvidenceError("a direct Metal observation record is malformed")
+            operation = record.get("operation")
+            target_index = record.get("target")
+            width, height = record.get("width"), record.get("height")
+            layout = record.get("layout")
+            file = record.get("file")
+            if (not _integer(operation) or not 0 <= operation < len(operations) or
+                    not _integer(target_index) or not 0 <= target_index < len(manifest["targets"]) or
+                    not _integer(width) or not _integer(height) or
+                    width < 1 or height < 1 or width > 8192 or height > 8192 or
+                    layout not in ("BGRA8", "RGBA8") or record.get("origin") != "top_left" or
+                    not isinstance(file, str) or file != f"observed-{operation}-post.bgra" or
+                    not _digest(record.get("sha256"))):
+                raise EvidenceError("a direct Metal observation record has invalid fields")
+            payload = verified_file(directory, file, width * height * 4, record["sha256"])
+            observed = by_file.get(file)
+            if (not isinstance(observed, dict) or observed.get("operation") != operation or
+                    observed.get("target") != target_index or
+                    (observed.get("width"), observed.get("height")) != (width, height) or
+                    observed.get("layout") != layout or observed.get("origin") != "top_left" or
+                    observed.get("sha256") != record["sha256"]):
+                raise EvidenceError("a direct Metal observation disagrees with its manifest")
+            operation_row = operations[operation]
+            target_id = manifest["targets"][target_index]["id"]
+            expected_kind = "clear" if expected_clear else "draw"
+            if operation_row.get("kind") != expected_kind or operation_row.get("target") != target_id:
+                raise EvidenceError("a direct Metal observation disagrees with the selected operation")
+            if not expected_clear and operation_row.get("kind") == "draw":
+                draw = operation_row.get("draw", {})
+                for field in ("mode", "first", "count"):
+                    if field in selection and draw.get(field) != selection[field]:
+                        raise EvidenceError("a direct Metal draw disagrees with the requested selector")
+            pathways.append(file)
+            if frame is not None and frame.get("file") == file:
+                frame.update(operation=operation, target=target_index, input_sha256=report["workload_sha256"],
+                             workload_sha256=report["workload_sha256"],
+                             prefix_sha256=_semantic_prefix_sha256(manifest, operation),
+                             bytes=payload)
+        if records[-1].get("operation") != len(operations) - 1 or records[-1].get("target") != output_index:
+            raise EvidenceError("the direct Metal workload output is not the final observation")
+    else:
+        for frame_record in frames:
+            record = by_file.get(frame_record["file"])
+            if not isinstance(record, dict):
+                raise EvidenceError("a verified Metal presentation has no live observation")
+            operation = record.get("operation")
+            target_index = frame_operations[frame_record["index"] - 1] - 1
+            if (not _integer(operation) or operation != target_index or
+                    record.get("target") != output_index or
+                    (record.get("width"), record.get("height")) !=
+                    (frame_record["width"], frame_record["height"]) or
+                    record.get("layout") != "BGRA8" or record.get("origin") != "top_left" or
+                    record.get("sha256") != frame_record["sha256"]):
+                raise EvidenceError("the candidate workload live observation disagrees with its frame")
     from tools import shader_translate as translator
     try:
         programs = {program["id"]: program for program in manifest["programs"]}
@@ -2012,11 +2084,15 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                 programs.get(identifier), interface, required=True)
     except translator.TranslationError as error:
         raise EvidenceError(f"Metal workload translation identity is invalid: {error}") from error
+    image_files = ({record["file"] for record in records} if direct else
+                   {frame["file"] for frame in frames})
     paths = {path.name, "observations.json", "request.json", "metal-live-config.json",
-             "milestone-report.json", "display-restoration.json", "launch-receipt.json"} | {
-                 frame["file"] for frame in frames}
+             "milestone-report.json", "display-restoration.json", "launch-receipt.json"} | image_files
     retained = size + len(observations_bytes) + sum(
-        frame["width"] * frame["height"] * 4 for frame in frames)
+        (record["width"] * record["height"] * 4 if direct else
+         frame["width"] * frame["height"] * 4) for record, frame in (
+             ((record, record) for record in records) if direct else
+             ((record, frame) for record in [{}] for frame in frames)))
     for resource in manifest["resources"]:
         expected = f'blobs/{resource["id"]}.bin'
         if (not RESOURCE_ID.fullmatch(resource["id"]) or resource["blob"] != expected or
@@ -2030,7 +2106,7 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
         raise EvidenceError("the candidate workload exceeds the retained byte limit")
     if len(_identities(directory, paths)) != len(paths):
         raise EvidenceError("candidate workload artifacts alias an acquisition record")
-    if frame is not None:
+    if not direct and frame is not None:
         record = by_file.get(frame["file"])
         if record is not None:
             frame.update(operation=record["operation"], target=record["target"],
