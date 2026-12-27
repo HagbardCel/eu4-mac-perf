@@ -535,9 +535,26 @@ being counted as a requested engine presentation or retaining an image. The
 resulting workload and its live observation manifest bind the same workload
 digest and observation operation indices. Bounded windows are selected at
 engine presentation boundaries; the shared `_GfxResolve` destination is the
-logical transfer observation for both backends. The original-GL draw and clear
-selectors remain native observation diagnostics rather than shared selection
-keys.
+logical transfer observation for both backends.
+
+Metal direct draw/clear requests use one mutually exclusive experiment
+classification across configuration derivation, admission, launch completion
+and verification: presentation, resolve, direct submission window, or ordinary
+observation without selection. A direct request starts at its first matching
+engine-caller submission and retains one consecutive draw/clear submission
+window; only the final window image is observed. `first` excludes indexed
+draws, as in the original-GL selector. Predecessor operations and presentation
+boundaries remain ordered for replay, while a presentation during the active
+window is an incomplete capture. A directly selected default-target clear
+reuses its observation readback for the first-clear checkpoint, implicit
+presentation selection is exclusive to ordinary observation, and the monitored
+Metal launch recognizes direct completion before the trusted GL replay-host
+preflight. The production-config fixture drives request, derived native
+configuration, native parser, selector, execution, report completion, cold
+verification and GL replay for single and multiple submissions, clear followed
+by draw, indexed and non-indexed draws, selection after presentation, and
+resolve; a 100,000-submission request exercises the native window bound without
+the removed fixed-size observation array.
 
 The reviewed framebuffer comparison carries two GPU-effect contracts:
 `presented-frame-pixels` for `_GfxPresent` and `resolve-destination-pixels` for

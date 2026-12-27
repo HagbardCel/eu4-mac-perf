@@ -296,6 +296,36 @@ no admitted live session/operator launch binding was available; no authentic
 capture is claimed. The existing ceiling remains binding and no increase is
 claimed.
 
+### PR #378 sixth review corrections: direct window symmetry, checkpoint and launch integration
+
+The reviewed head `02d29fad` measured **68,636 harness LOC** (82,992 total
+including 14,356 migration LOC). The working tree replaces the fixed Metal
+direct-observation array with one final-window observation, applies one
+mutually exclusive experiment classification to configuration derivation,
+admission, completion and verification, matches the GL consecutive-window and
+caller-boundary semantics natively, reuses clear readback for the checkpoint,
+limits implicit presentation to ordinary observation, integrates direct
+completion and rejection diagnostics into the monitored launch and cold
+verification, and adds the trusted GL replay-host preflight for direct
+workloads. It also removes the invalid parallel resolve/direct fixture and the
+superseded adapter-only direct clear control, and adds the production-config
+acceptance pipeline.
+
+It measures **69,069 harness LOC** (83,425 total), a net **+433** against the
+reviewed head: gross **+700 / −267**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture.py`, `tools/capture/gl_interpose.mm`) | 117 | 72 | +45 |
+| Shared launch/config derivation (`tools/original_process.py`) | 52 | 11 | +41 |
+| Live Metal adapter and wrapper (`renderer/live/`) | 185 | 42 | +143 |
+| Native fixtures and verification (`validation/live_host.mm`) | 195 | 107 | +88 |
+| Tests (`tests/test_capture.py`) | 151 | 35 | +116 |
+| **Total** | **700** | **267** | **+433** |
+
+The working tree exceeds the approved 64,566 LOC ceiling by **4,503 LOC**.
+The existing ceiling remains binding; no increase is claimed or approved here.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,

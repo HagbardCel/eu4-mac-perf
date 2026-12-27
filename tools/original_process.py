@@ -760,6 +760,26 @@ def run_capture(request: dict, directory: Path, *, executable: Path, library: Pa
         finalize=finalize)
 
 
+DIRECT_SELECTORS = ("start_clear", "mode", "first", "count", "caller_rva", "submissions")
+
+
+def metal_experiment(selection: object) -> str | None:
+    """The single mutually exclusive classification of a Metal selection."""
+    if not isinstance(selection, dict):
+        return None
+    if "function" in selection:
+        return "resolve" if not selection.keys() & {
+            "present_indices", "start_clear", "mode", "first", "count",
+            "submissions"} else None
+    if "present_indices" in selection:
+        return "presentation" if not selection.keys() & {
+            "start_clear", "mode", "first", "count", "caller_rva",
+            "submissions"} else None
+    if selection.keys() & set(DIRECT_SELECTORS):
+        return "direct"
+    return "ordinary" if not selection else None
+
+
 def _metal_live_config(report_path: Path, prepared: dict) -> dict:
     """The one native Metal configuration derived from an admitted request."""
     config = {
@@ -769,19 +789,25 @@ def _metal_live_config(report_path: Path, prepared: dict) -> dict:
         "library_sha256": prepared["library"]["sha256"],
     }
     selection = prepared.get("selection", {})
-    for key in ("present_indices", "max_bytes", "duration_ms"):
+    experiment = metal_experiment(selection)
+    if experiment is None:
+        raise ValueError("the Metal selection mixes or omits an experiment type")
+    for key in ("max_bytes", "duration_ms"):
         if key in selection:
             config[key] = selection[key]
-    if selection.get("intent") == "workload":
-        config["workload_operations"] = selection.get("max_operations", 4096)
-    if any(key in selection for key in ("start_clear", "mode", "first", "count", "caller_rva")):
-        for key in ("start_clear", "mode", "first", "count", "caller_rva", "submissions"):
-            if key in selection:
-                config[key] = selection[key]
-        config.setdefault("workload_operations", selection.get("max_operations", 4096))
-    if "function" in selection:
+    if experiment == "presentation":
+        config["present_indices"] = selection["present_indices"]
+        if selection.get("intent") == "workload":
+            config["workload_operations"] = selection.get("max_operations", 4096)
+    elif experiment == "resolve":
         config["effect"] = {key: selection[key] for key in
                             ("function", "caller_rva", "occurrence", "resource", "phase")}
+    elif experiment == "direct":
+        for key in DIRECT_SELECTORS:
+            if key in selection:
+                config[key] = selection[key]
+        config["workload_operations"] = selection.get(
+            "max_operations", max(4096, selection.get("submissions", 1)))
     binding = prepared.get("prepared_programs")
     if isinstance(binding, dict):
         config["prepared_programs_dir"] = binding["directory"]
@@ -1028,7 +1054,8 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
         raise PrelaunchRefusal(str(error)) from error
 
     selection = prepared.get("selection", {})
-    indices = selection.get("present_indices")
+    experiment = metal_experiment(selection)
+    indices = selection.get("present_indices") if experiment == "presentation" else None
 
     def complete(receipt: dict, placed: bool) -> bool:
         native = read_metal_report(report_path, receipt.get("pid"), prepared, config_sha)
@@ -1039,11 +1066,25 @@ def run_metal_live(prepared: dict, request: dict, directory: Path, *, executable
             return True
         if not (placed and receipt["loaded"]):
             return False
-        if "effect" in config:
+        if experiment == "resolve" and "effect" in config:
             destination = native.get("destination")
             if isinstance(destination, dict) and all(destination.get(k) == v
                                                      for k, v in config["effect"].items()):
                 return True
+        if experiment == "direct":
+            observation = native.get("direct_observation")
+            window = native.get("direct_window")
+            if (isinstance(observation, dict) and isinstance(window, dict) and
+                    isinstance(native.get("workload_sha256"), str) and
+                    window.get("submissions") == selection.get("submissions", 1)):
+                if "caller_rva" not in selection:
+                    return True
+                caller = window.get("caller_rva")
+                try:
+                    if isinstance(caller, str) and int(caller, 16) == selection["caller_rva"]:
+                        return True
+                except ValueError:
+                    pass
         frames = native.get("presented_frames")
         if bool(indices and isinstance(frames, list) and
                 [frame.get("index") for frame in frames if isinstance(frame, dict)] == indices):

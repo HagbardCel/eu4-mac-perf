@@ -1061,7 +1061,9 @@ class CaptureTests(unittest.TestCase):
                  {"mode": 4, "first": 2, "count": 3, "caller_rva": 0x1234,
                   "workload_operations": 4096}),
                 ({"mode": 4, "submissions": 2},
-                 {"mode": 4, "submissions": 2, "workload_operations": 4096})):
+                 {"mode": 4, "submissions": 2, "workload_operations": 4096}),
+                ({"submissions": 100000},
+                 {"submissions": 100000, "workload_operations": 100000})):
             selection = {key: (int(value, 0) if key == "caller_rva" else value)
                          for key, value in raw.items()}
             self.assertIsNone(capture._selection_problem(selection, metal=True))
@@ -1072,10 +1074,19 @@ class CaptureTests(unittest.TestCase):
             for key, value in expected.items():
                 self.assertEqual(config.get(key), value, key)
             self.assertNotIn("present_indices", config)
+        resolve = {"function": "_GfxResolve", "caller_rva": 0x1234, "occurrence": 1,
+                   "resource": "destination", "phase": "after"}
+        self.assertIsNone(capture._selection_problem(resolve, metal=True))
+        prepared = {"selection": resolve, "executable": {"sha256": "a" * 64},
+                    "library": {"sha256": "b" * 64}}
+        config = original_process._metal_live_config(Path("/tmp/report.json"), prepared)
+        self.assertNotIn("caller_rva", config)
+        self.assertEqual(config["effect"], resolve)
         for selection in ({"start_clear": 1, "mode": 4},
-                          {"frames": 2}, {"frames": 2, "mode": 4}):
-            parsed = {key: (int(value, 0) if isinstance(value, str) else value)
-                      for key, value in selection.items()}
+                          {"frames": 2}, {"frames": 2, "mode": 4},
+                          {**resolve, "submissions": 2}, {"duration_ms": 1000}):
+            parsed = {key: (int(value, 0) if key == "caller_rva" and isinstance(value, str)
+                            else value) for key, value in selection.items()}
             self.assertIsNotNone(capture._selection_problem(parsed, metal=True), selection)
 
     def test_semantic_prefix_preserves_mutable_buffer_allocations(self):
@@ -1750,40 +1761,145 @@ class CaptureRoleRoutingTests(unittest.TestCase):
 
     def test_metal_workload_preflights_the_gl_admission_host(self):
         fixture = self.fixture(gl_live=True)
-        request_dir = support.scratch(self, prefix="metal-workload-request-")
-        capture.prepare(request_dir, executable=fixture.exe, library=fixture.observer,
-                        metal=True, present_indices=[1], intent="workload")
         missing = fixture.scratch / "missing-gl-host"
-        with self.patched(fixture), \
-                mock.patch.object(capture, "replay_executable", return_value=missing):
-            result = capture._acquire(request_dir, fixture.operator)
-        self.assertFalse(result["ok"])
-        self.assertTrue(result["operational"]["settled"])
-        self.assertIn("trusted GL host", " ".join(all_problems(result)))
-        self.assertFalse(missing.exists())
+        for selectors in ({"present_indices": [1], "intent": "workload"},
+                          {"start_clear": 1, "submissions": 2}):
+            with self.subTest(selectors=selectors):
+                request_dir = support.scratch(self, prefix="metal-workload-request-")
+                capture.prepare(request_dir, executable=fixture.exe, library=fixture.observer,
+                                metal=True, **selectors)
+                with self.patched(fixture), \
+                        mock.patch.object(capture, "replay_executable", return_value=missing):
+                    result = capture._acquire(request_dir, fixture.operator)
+                self.assertFalse(result["ok"])
+                self.assertTrue(result["operational"]["settled"])
+                self.assertIn("trusted GL host", " ".join(all_problems(result)))
+                self.assertFalse(missing.exists())
 
-    def test_native_metal_direct_clear_workload_admission(self):
+    def test_metal_direct_large_submission_window_is_safe(self):
         host_binary = support.build("x86_64") / "eu4-live-host"
-        with tempfile.TemporaryDirectory(prefix="eu4-direct-clear-") as raw:
-            directory = Path(raw)
-            env = dict(os.environ, EU4_TEST_SIMPLE_DIRECT="1",
-                       EU4_TEST_SIMPLE_RESOLVE_DIR=str(directory))
-            completed = subprocess.run([str(host_binary)], env=env, capture_output=True,
-                                       text=True, timeout=60)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            for name in ("request.json", "metal-live-config.json", "milestone-report.json",
-                         "launch-receipt.json", "display-restoration.json"):
-                (directory / name).write_text("{}\n")
-            report = json.loads((directory / "native-direct.json").read_text())
-            self.assertEqual(capture._verify_metal_workload(
-                directory, report, {"start_clear": 1}, [], direct=True), str(directory))
-            observation = json.loads((directory / "observations.json").read_text())
-            record = observation["observations"][0]
-            self.assertEqual((record["operation"], record["target"], record["layout"],
-                              record["origin"]), (0, 0, "BGRA8", "top_left"))
-            self.assertEqual((record["width"], record["height"]), (4, 2))
-            payload = (directory / record["file"]).read_bytes()
-            self.assertEqual(payload[2:4], bytes((255, 255)))
+        if not host_binary.is_file():
+            self.skipTest("native x86_64 live host is not built")
+        native = host_binary.resolve()
+        raw = support.scratch(self, prefix="metal-direct-large-")
+        request = capture.prepare(raw, executable=native, library=native, metal=True,
+                                  submissions=100000)
+        config_path = raw / "metal-live-config.json"
+        config_path.write_text(json.dumps(
+            original_process._metal_live_config(raw / "milestone-report.json", request)))
+        completed = subprocess.run(
+            [str(native)], capture_output=True, text=True, timeout=60,
+            env=dict(os.environ, EU4_TEST_METAL_CONFIG=str(config_path),
+                     EU4_TEST_METAL_SEQUENCE=",".join("C" * 9),
+                     EU4_TEST_METAL_CALLER="0x1234"))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        report = json.loads((raw / "milestone-report.json").read_text())
+        self.assertEqual(report.get("ops_executed"), 9)
+        self.assertNotIn("direct_observation", report)
+
+    def test_metal_direct_production_pipeline_acceptance(self):
+        host_binary = support.build("x86_64") / "eu4-live-host"
+        if not host_binary.is_file():
+            self.skipTest("native x86_64 live host is not built")
+        native = host_binary.resolve()
+        scenarios = (
+            ("single-clear", {"start_clear": 1}, "C", 0, 0),
+            ("clear-draw", {"start_clear": 1, "submissions": 2}, "C,D", 0, 1),
+            ("clear-window", {"start_clear": 1, "submissions": 3, "caller_rva": 0x1234},
+             "C,D,D,C,D,C", 0, 2),
+            ("nine-window", {"mode": 4, "submissions": 9, "caller_rva": 0x1234},
+             "C," + ",".join("D" * 9), 1, 9),
+            ("submissions-only", {"submissions": 1}, "C,D", 1, 1),
+            ("indexed-first-skip", {"mode": 4, "first": 0, "count": 3, "caller_rva": 0x1234},
+             "C,I,D", 2, 2),
+            ("after-presentation", {"mode": 4, "count": 3, "caller_rva": 0x1234},
+             "C,P,C,D", 3, 3),
+            ("resolve", {"function": "_GfxResolve", "caller_rva": 0x1234, "occurrence": 1,
+                         "resource": "destination", "phase": "after"}, "C,R", None, None),
+        )
+        for name, selection, sequence, window_start, operation in scenarios:
+            with self.subTest(scenario=name):
+                scratch = support.scratch(self, prefix=f"metal-direct-{name}-").resolve()
+                exe, lib, place, iso, target, out, _settings, prepared, request = (
+                    support.mock_process_fixture(scratch, library_name="lib.dylib"))
+                prepared.update({"format": 1, "mode": "metal-live", "selection": selection})
+                clock = [0.0]
+                base_run = support.fake_process_run(lib, place, iso)
+                real_popen = subprocess.Popen
+
+                def on_init():
+                    config_path = out / "metal-live-config.json"
+                    report_path = out / "milestone-report.json"
+                    env = dict(os.environ, EU4_TEST_METAL_CONFIG=str(config_path),
+                               EU4_TEST_METAL_SEQUENCE=sequence,
+                               EU4_TEST_METAL_CALLER="0x1234")
+                    with mock.patch.object(original_process.subprocess, "Popen", real_popen):
+                        completed = subprocess.run([str(native)], env=env, capture_output=True,
+                                                   text=True, timeout=60)
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    document = json.loads(report_path.read_text())
+                    document["pid"] = 51515
+                    report_path.write_text(json.dumps(document))
+
+                def on_poll(game):
+                    return game.code if game.code is not None else None
+
+                def spawn_game(*_args, **_kwargs):
+                    return support.FakeGame(51515, on_poll=on_poll, on_init=on_init)
+
+                with (mock.patch.object(original_process, "TARGET", target),
+                      mock.patch.object(capture, "TARGET_PATH", target)):
+                    with (mock.patch.object(original_process.subprocess, "Popen",
+                                            side_effect=spawn_game),
+                          mock.patch.object(original_process.process, "run",
+                                            side_effect=base_run),
+                          mock.patch.object(original_process.time, "monotonic",
+                                            side_effect=lambda: clock[0]),
+                          mock.patch.object(original_process.time, "sleep")):
+                        receipt = original_process.run_metal_live(
+                            prepared, request, out, executable=exe, library=lib,
+                            duration=30, lease_fds=(1,))
+                    (out / "display-restoration.json").write_text(
+                        support.restoration_document())
+                    verdict = capture.verify(out)
+                self.assertEqual((receipt["stopping_reason"],
+                                  receipt["operational"]["process_outcome"]),
+                                 ("complete", "terminated"))
+                self.assertTrue(verdict["ok"], verdict)
+                config = json.loads((out / "metal-live-config.json").read_text())
+                if "function" in selection:
+                    self.assertEqual(config["effect"]["function"], "_GfxResolve")
+                    self.assertNotIn("caller_rva", config)
+                    self.assertEqual(verdict["scientific"]["status"], "destination_observed")
+                    continue
+                self.assertEqual(verdict["scientific"]["status"], "workload_observed")
+                report = json.loads((out / "milestone-report.json").read_text())
+                observation = report["direct_observation"]
+                window = report["direct_window"]
+                self.assertEqual((observation["operation"], observation["caller_rva"]),
+                                 (operation, "0x1234"))
+                self.assertEqual((window["start"], window["submissions"]), (window_start, selection.get("submissions", 1)))
+                manifest = json.loads((out / "workload.json").read_text())
+                self.assertEqual(len(manifest["operations"]), operation + 1)
+                observations = json.loads((out / "observations.json").read_text())["observations"]
+                self.assertEqual(len(observations), 1)
+                replay_out, _, _ = support.replay_run(
+                    self, "gl", out, observations=[(observation["operation"], observation["target"])])
+                self.assertEqual((replay_out / "result.bgra").read_bytes(),
+                                 (out / observation["file"]).read_bytes())
+                if name == "clear-window":
+                    tampered = scratch_copy(self, out, "wrong-caller")
+                    report_path = tampered / "milestone-report.json"
+                    report["direct_window"]["caller_rva"] = "0x9999"
+                    report_path.write_text(json.dumps(report))
+                    launch_path = tampered / "launch-receipt.json"
+                    launch = json.loads(launch_path.read_text())
+                    launch["metal_report_sha256"] = sha256_file(report_path)
+                    launch_path.write_text(json.dumps(launch))
+                    refused = capture.verify(tampered)
+                    self.assertFalse(refused["ok"])
+                    self.assertIn("direct observation window",
+                                  " ".join(refused["scientific"]["problems"]))
 
     def test_native_o_g_m_progression_acceptance(self):
         from tools.compare import compare_pixels

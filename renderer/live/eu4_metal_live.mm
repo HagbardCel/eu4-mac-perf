@@ -261,17 +261,20 @@ bool write_report_locked() {
                 @"file": @(frame.file), @"sha256": @(frame.sha256)}];
         }
         payload[@"presented_frames"] = frames;
-        payload[@"direct_count"] = @(live.direct_count);
-        NSMutableArray *direct = [NSMutableArray arrayWithCapacity:live.direct_count];
-        for (uint32_t i = 0; i < live.direct_count; ++i) {
-            const Eu4LiveMetalDirectObservation &item = live.direct[i];
-            [direct addObject:@{@"operation": @(item.operation), @"target": @(item.target),
+        if (live.direct_observed) {
+            const Eu4LiveMetalDirectObservation &item = live.direct;
+            payload[@"direct_observation"] = @{
+                @"operation": @(item.operation), @"target": @(item.target),
                 @"width": @(item.width), @"height": @(item.height),
                 @"layout": @(item.layout), @"origin": @"top_left",
                 @"caller_rva": rva_hex_or_null(item.caller_rva != 0, item.caller_rva),
-                @"file": @(item.file), @"sha256": @(item.sha256)}];
+                @"file": @(item.file), @"sha256": @(item.sha256)};
+            payload[@"direct_window"] = @{
+                @"start": @(live.direct_window_start),
+                @"submissions": @(live.direct_window_submissions),
+                @"caller_rva": rva_hex_or_null(live.direct_window_caller != 0,
+                                               live.direct_window_caller)};
         }
-        payload[@"direct_observations"] = direct;
         const auto &dst = live.destination;
         if (dst.occurrence) {
             payload[@"destination"] = @{@"caller_rva": @(dst.caller), @"occurrence": @(dst.occurrence),
@@ -2296,20 +2299,24 @@ void eu4_metal_live_clear(void *handle, uint32_t flags, const float *color) {
     operation.value.clear = clear;
     uint64_t caller_rva = 0;
     eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
+    Eu4LiveMetalReport before = {};
+    eu4_live_metal_get_report(adapter, &before);
     if (eu4_live_metal_submit_op_at(adapter, &operation, caller_rva, reason,
                                     sizeof reason) != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "canonical clear admission failed", ra);
     }
-    Eu4LiveMetalReport before = {};
-    eu4_live_metal_get_report(adapter, &before);
+    Eu4LiveMetalReport after = {};
+    eu4_live_metal_get_report(adapter, &after);
     const bool write_checkpoint =
         !before.checkpoint_reached && bound_target == nullptr;
     const Eu4Status submitted =
-        write_checkpoint
-            ? eu4_live_metal_checkpoint_readback(adapter, clear.target, "clear",
-                                                  reason, sizeof reason)
-            : eu4_live_metal_commit_pending(adapter, reason, sizeof reason);
+        write_checkpoint && after.checkpoint_reached
+            ? EU4_OK
+            : write_checkpoint
+                ? eu4_live_metal_checkpoint_readback(adapter, clear.target, "clear",
+                                                      reason, sizeof reason)
+                : eu4_live_metal_commit_pending(adapter, reason, sizeof reason);
     if (submitted != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "clear submission failed", ra);
@@ -3424,7 +3431,7 @@ bool load_request(const char *path) {
         const bool direct_submissions = dict[@"submissions"] != nil;
         const bool direct = direct_clear || direct_mode || direct_first || direct_count ||
                             direct_caller || direct_submissions;
-        if (direct && (selected || resolve)) return false;
+        if (selected && resolve) return false;
         if (direct_clear) {
             uint32_t one = 0;
             if (!eu4_io_field(dict, @"start_clear", &one) || one != 1) return false;
@@ -3459,6 +3466,9 @@ bool load_request(const char *path) {
             g_request.config.direct_has_submissions = true;
         }
         if (direct && direct_clear && (direct_mode || direct_first || direct_count)) return false;
+        if (eu4_live_metal_config_experiment(&g_request.config) ==
+            EU4_LIVE_METAL_EXPERIMENT_INVALID)
+            return false;
         if (dict[@"max_bytes"] && ((!selected && !resolve && !direct) || !eu4_io_field(dict, @"max_bytes", &max_bytes) ||
                                  !max_bytes || max_bytes > (1u << 31))) return false;
         g_request.config.max_bytes = max_bytes;
@@ -3624,6 +3634,29 @@ void eu4_live_test_set_witness(void *master, const void *slot, const void *windo
     pthread_mutex_unlock(&g_report_lock);
 }
 
+bool eu4_live_test_load_request(const char *path) {
+    if (!load_request(path)) return false;
+    std::snprintf(g_identity.executable_sha256, sizeof g_identity.executable_sha256,
+                  "%s", g_request.executable_sha256);
+    std::snprintf(g_identity.library_sha256, sizeof g_identity.library_sha256,
+                  "%s", g_request.library_sha256);
+    g_exec_identity_verified = true;
+    pthread_mutex_lock(&g_report_lock);
+    g_rt = LiveRuntime{};
+    g_rt.master_state = MasterState::Active;
+    g_rt.status = LiveStatus::Initialized;
+    g_rt.init_attempted = g_rt.init_succeeded = g_rt.handoff_verified = true;
+    pthread_mutex_unlock(&g_report_lock);
+    return true;
+}
+void eu4_live_test_get_config(Eu4LiveMetalConfig *out) {
+    if (out != nullptr) *out = g_request.config;
+}
+void eu4_live_test_set_report_adapter(void *adapter) {
+    pthread_mutex_lock(&g_report_lock);
+    g_rt.init.ctx = static_cast<Eu4LiveMetalAdapter *>(adapter);
+    pthread_mutex_unlock(&g_report_lock);
+}
 bool eu4_live_test_write_report(void) {
     pthread_mutex_lock(&g_report_lock);
     bool ok = write_report_locked();

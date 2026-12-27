@@ -77,13 +77,26 @@ typedef struct {
     uint32_t checkpoint_width, checkpoint_height;
     char checkpoint_image[64], checkpoint_image_sha256[65];
     Eu4LiveMetalFrame frames[16];
-    Eu4LiveMetalDirectObservation direct[8];
-    uint32_t direct_count;
+    Eu4LiveMetalDirectObservation direct;
+    bool direct_observed;
+    uint32_t direct_window_start, direct_window_submissions;
+    uint64_t direct_window_caller;
     Eu4LiveMetalDestination destination;
     uint32_t workload_operations;
     char workload_sha256[65], workload_problem[128];
     bool deadline_exceeded;
 } Eu4LiveMetalReport;
+
+typedef enum {
+    EU4_LIVE_METAL_EXPERIMENT_INVALID = 0,
+    EU4_LIVE_METAL_EXPERIMENT_ORDINARY,
+    EU4_LIVE_METAL_EXPERIMENT_PRESENTATION,
+    EU4_LIVE_METAL_EXPERIMENT_RESOLVE,
+    EU4_LIVE_METAL_EXPERIMENT_DIRECT,
+} Eu4LiveMetalExperiment;
+
+Eu4LiveMetalExperiment eu4_live_metal_config_experiment(
+    const Eu4LiveMetalConfig *config);
 
 #ifdef __OBJC__
 Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,

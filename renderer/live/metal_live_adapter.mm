@@ -160,6 +160,10 @@ struct Eu4LiveMetalAdapter {
     uint64_t capture_started_ms = 0;
     bool capture_window_started = false;
     uint32_t resolve_count = 0;
+    Eu4LiveMetalExperiment experiment = EU4_LIVE_METAL_EXPERIMENT_INVALID;
+    bool direct_active = false, direct_completed = false;
+    uint32_t direct_window_count = 0, direct_window_start = 0;
+    uint64_t direct_window_caller = 0;
     Eu4LiveMetalReport report = {};
     std::unique_ptr<MetalWorkloadCapture> journal;
 };
@@ -455,6 +459,23 @@ Eu4Status create_default_target_locked(Eu4LiveMetalAdapter *adapter,
 
 }  // namespace
 
+Eu4LiveMetalExperiment eu4_live_metal_config_experiment(
+    const Eu4LiveMetalConfig *config) {
+    if (config == nullptr) return EU4_LIVE_METAL_EXPERIMENT_ORDINARY;
+    const bool direct = config->direct_clear || config->direct_has_mode ||
+                        config->direct_has_first || config->direct_has_count ||
+                        config->direct_has_caller || config->direct_has_submissions;
+    const bool resolve = config->resolve_occurrence != 0;
+    const bool presentation = config->present_count != 0;
+    if (static_cast<int>(direct) + static_cast<int>(resolve) +
+            static_cast<int>(presentation) > 1)
+        return EU4_LIVE_METAL_EXPERIMENT_INVALID;
+    if (direct) return EU4_LIVE_METAL_EXPERIMENT_DIRECT;
+    if (resolve) return EU4_LIVE_METAL_EXPERIMENT_RESOLVE;
+    if (presentation) return EU4_LIVE_METAL_EXPERIMENT_PRESENTATION;
+    return EU4_LIVE_METAL_EXPERIMENT_ORDINARY;
+}
+
 Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
                                const Eu4LiveMetalConfig *config,
                                Eu4LiveMetalAdapter **out, char *reason,
@@ -496,9 +517,24 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
                       "%s", config->checkpoint_out_dir);
     }
     if (config) adapter->capture = *config;
+    adapter->experiment = eu4_live_metal_config_experiment(&adapter->capture);
+    if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_INVALID ||
+        (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+         ((adapter->capture.direct_clear &&
+           (adapter->capture.direct_has_mode || adapter->capture.direct_has_first ||
+            adapter->capture.direct_has_count)) ||
+          (adapter->capture.direct_has_submissions &&
+           (!adapter->capture.direct_submissions ||
+            adapter->capture.direct_submissions > 100000))))) {
+        delete adapter;
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the Metal capture request mixes or exceeds selectors");
+    }
     if (!adapter->capture.duration_ms) adapter->capture.duration_ms = 30000;
-    if (adapter->capture.workload_operations) start_capture_window(adapter);
-    if (!adapter->capture.present_count && !adapter->capture.resolve_occurrence) {
+    if (adapter->capture.workload_operations &&
+        adapter->experiment != EU4_LIVE_METAL_EXPERIMENT_DIRECT)
+        start_capture_window(adapter);
+    if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_ORDINARY) {
         adapter->capture.present_indices[0] = 1;
         adapter->capture.present_count = 1;
     }
@@ -946,8 +982,12 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_r
                                "the default colour texture does not match the drawable");
     }
     if (adapter->command == nil) {
-        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
-                               "no pending Metal submission is associated with the default target");
+        adapter->command = [adapter->queue commandBuffer];
+        if (adapter->command == nil) {
+            adapter->report.terminal_failure = true;
+            return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                                   "no Metal command buffer is available");
+        }
     }
     const uint32_t ordinal = adapter->report.present_count + 1;
     const uint32_t next = adapter->report.frame_count;
@@ -1019,6 +1059,12 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_r
         published_capture = false;
     }
     adapter->report.present_count = ordinal;
+    if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+        adapter->direct_active && !adapter->direct_completed) {
+        capture_problem(adapter, @"presentation_continuity_unestablished");
+        adapter->direct_active = false;
+        adapter->direct_completed = true;
+    }
     Eu4Operation frame_boundary = {};
     frame_boundary.kind = EU4_OP_FRAME;
     capture_operation(adapter, frame_boundary);
@@ -1702,19 +1748,9 @@ eu4_live_metal_retained_uniforms_for_program(Eu4LiveMetalAdapter *adapter,
     return &record->retained_uniforms;
 }
 
-bool direct_requested(const Eu4LiveMetalConfig &capture) {
-    return capture.direct_clear || capture.direct_has_mode ||
-           capture.direct_has_first || capture.direct_has_count ||
-           capture.direct_has_caller || capture.direct_has_submissions;
-}
-
-bool direct_matches(const Eu4LiveMetalAdapter *adapter, const Eu4Operation &op,
-                    uint64_t caller_rva) {
+bool direct_matches_start(const Eu4LiveMetalAdapter *adapter,
+                          const Eu4Operation &op, uint64_t caller_rva) {
     const Eu4LiveMetalConfig &capture = adapter->capture;
-    if (!direct_requested(capture)) return false;
-    const uint32_t wanted = capture.direct_has_submissions
-        ? capture.direct_submissions : 1u;
-    if (adapter->report.direct_count >= wanted) return false;
     if (capture.direct_clear) {
         if (op.kind != EU4_OP_CLEAR) return false;
     } else {
@@ -1722,7 +1758,8 @@ bool direct_matches(const Eu4LiveMetalAdapter *adapter, const Eu4Operation &op,
         const Eu4DrawOperation &draw = op.value.draw;
         if (capture.direct_has_mode && draw.draw.mode != capture.direct_mode)
             return false;
-        if (capture.direct_has_first && draw.draw.first != capture.direct_first)
+        if (capture.direct_has_first &&
+            (draw.draw.indexed || draw.draw.first != capture.direct_first))
             return false;
         if (capture.direct_has_count && draw.draw.count != capture.direct_count)
             return false;
@@ -1730,9 +1767,16 @@ bool direct_matches(const Eu4LiveMetalAdapter *adapter, const Eu4Operation &op,
     return !capture.direct_has_caller || caller_rva == capture.direct_caller;
 }
 
+bool direct_submission(const Eu4Operation &op) {
+    return op.kind == EU4_OP_CLEAR || op.kind == EU4_OP_DRAW;
+}
+
 Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
                                      const Eu4Operation &op, uint64_t caller_rva,
                                      char *reason, size_t reason_size) {
+    if (op.kind != EU4_OP_CLEAR && op.kind != EU4_OP_DRAW)
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "direct observation window ends outside draw/clear");
     if (!adapter->journal) {
         return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
                                "direct observation has no retained workload journal");
@@ -1789,18 +1833,66 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
         return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
                                "cannot hash the direct observation");
     }
+    if (op.kind == EU4_OP_CLEAR && target == adapter->default_target &&
+        !adapter->report.checkpoint_reached &&
+        adapter->checkpoint_dir[0] != '\0') {
+        status = write_named(adapter->checkpoint_dir, "checkpoint-clear.bgra",
+                             image.contents, (size_t)bytes, reason, reason_size);
+        if (status != EU4_OK) return status;
+        adapter->report.checkpoint_reached = true;
+        adapter->report.checkpoint_width = width;
+        adapter->report.checkpoint_height = height;
+        std::snprintf(adapter->report.checkpoint_image,
+                      sizeof adapter->report.checkpoint_image,
+                      "checkpoint-clear.bgra");
+        std::snprintf(adapter->report.checkpoint_image_sha256,
+                      sizeof adapter->report.checkpoint_image_sha256,
+                      "%s", observation.sha256);
+    }
     adapter->captured_bytes += bytes;
-    adapter->report.direct[adapter->report.direct_count++] = observation;
+    adapter->report.direct = observation;
+    adapter->report.direct_observed = true;
+    adapter->report.direct_window_start = adapter->direct_window_start;
+    adapter->report.direct_window_submissions = adapter->direct_window_count;
+    adapter->report.direct_window_caller = adapter->direct_window_caller;
     [journal.observations addObject:@{
         @"operation": @(operation), @"target": @(target), @"width": @(width),
         @"height": @(height), @"layout": @(observation.layout), @"origin": @"top_left",
         @"sha256": @(observation.sha256), @"file": @(file)}];
     journal.byte_limit = adapter->capture.max_bytes - adapter->captured_bytes;
+    publish_workload(adapter, target);
+    if (!adapter->report.workload_sha256[0]) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               adapter->report.workload_problem[0]
+                                   ? adapter->report.workload_problem
+                                   : "cannot retain the direct workload");
+    }
+    return EU4_OK;
+}
+
+Eu4Status direct_record_submission(Eu4LiveMetalAdapter *adapter,
+                                   const Eu4Operation &op, uint64_t caller_rva,
+                                   bool matched_start, char *reason,
+                                   size_t reason_size) {
+    if (adapter->experiment != EU4_LIVE_METAL_EXPERIMENT_DIRECT ||
+        adapter->direct_completed || !direct_submission(op))
+        return EU4_OK;
+    if (!adapter->direct_active) {
+        if (!matched_start) return EU4_OK;
+        adapter->direct_active = true;
+        adapter->direct_window_count = 1;
+        adapter->direct_window_caller = caller_rva;
+        adapter->direct_window_start = adapter->journal
+            ? (uint32_t)(adapter->journal->operations.count - 1) : 0;
+    } else {
+        adapter->direct_window_count++;
+    }
     const uint32_t wanted = adapter->capture.direct_has_submissions
         ? adapter->capture.direct_submissions : 1u;
-    if (adapter->report.direct_count == wanted)
-        publish_workload(adapter, target);
-    return EU4_OK;
+    if (adapter->direct_window_count != wanted) return EU4_OK;
+    adapter->direct_active = false;
+    adapter->direct_completed = true;
+    return capture_direct_observation(adapter, op, caller_rva, reason, reason_size);
 }
 
 Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
@@ -1811,8 +1903,12 @@ Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
                                "no operation was supplied");
     }
-    const bool direct = direct_matches(adapter, *op, caller_rva);
-    if (direct) start_capture_window(adapter);
+    bool direct_start = false;
+    if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+        !adapter->direct_active && !adapter->direct_completed &&
+        direct_submission(*op))
+        direct_start = direct_matches_start(adapter, *op, caller_rva);
+    if (direct_start) start_capture_window(adapter);
     if (adapter->command == nil) {
         adapter->command = [adapter->queue commandBuffer];
         if (adapter->command == nil) {
@@ -1830,9 +1926,10 @@ Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
     }
     capture_operation(adapter, *op);
     adapter->report.ops_executed++;
-    if (direct && !capture_timed_out(adapter))
-        status = capture_direct_observation(adapter, *op, caller_rva,
-                                            reason, reason_size);
+    if (direct_start || (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+                         adapter->direct_active && !adapter->direct_completed))
+        status = direct_record_submission(adapter, *op, caller_rva, direct_start,
+                                          reason, reason_size);
     return status;
 }
 

@@ -215,9 +215,8 @@ static void initialise(void) {
                               selection[@"first"] || selection[@"count"] ||
                               selection[@"uniform_probe"])) return;
     char binary[EU4_PATH_CAP];
-    if ((selection[@"caller_rva"] || g_config.frames) &&
-        (!eu4_current_executable(binary, sizeof(binary)) ||
-         !eu4_main_image_base(binary, &g_config.caller_base))) return;
+    if (!eu4_current_executable(binary, sizeof(binary)) ||
+        !eu4_main_image_base(binary, &g_config.caller_base)) return;
     g_config.enabled = 1;
 }
 
@@ -246,6 +245,36 @@ static NSString *installed_sites(void) {
     NSString *sites = record && strnlen(record, 8192) < 8192 ? text(record) : nil;
     dlclose(module);
     return sites.length ? sites : nil;
+}
+
+/* The engine Gfx wrappers call some GL entries from their own bodies
+ * (_GfxClear calls glClear; _GfxDrawIndexed calls glDrawElements), while
+ * _GfxDraw tail-jumps. Select the same engine call boundary Metal observes. */
+static void *engine_submission_caller(void *caller) {
+    uint64_t rva = 0;
+    if (!g_config.caller_base ||
+        !eu4_caller_identity(caller, g_config.caller_base, &rva)) return caller;
+    auto wrapper = [](uint64_t value) {
+        return (value >= 0x15ea552 && value < 0x15ea6b5) ||
+               (value >= 0x15ea789 && value < 0x15eaa77) ||
+               (value >= 0x15eaa77 && value < 0x15eac96) ||
+               (value >= 0x15eac9c && value < 0x15ead87) ||
+               (value >= 0x15ece13 && value < 0x15ece63);
+    };
+    if (!wrapper(rva)) return caller;
+    void *stack[64];
+    const int count = backtrace(stack, 64);
+    bool inside = false;
+    for (int i = 0; i < count; ++i) {
+        uint64_t frame = 0;
+        if (!eu4_caller_identity(stack[i], g_config.caller_base, &frame)) continue;
+        if (!inside) {
+            inside = wrapper(frame);
+            continue;
+        }
+        if (!wrapper(frame)) return stack[i];
+    }
+    return caller;
 }
 
 static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
@@ -989,6 +1018,7 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         forward();
         return;
     }
+    caller = engine_submission_caller(caller);
     pthread_mutex_lock(&g_transaction_lock);
     if (!g_finished && !g_acquisition && !g_config.frames) {
         @autoreleasepool {
