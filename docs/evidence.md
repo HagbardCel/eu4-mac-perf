@@ -791,6 +791,69 @@ images remain verified diagnostic frames without a clear-effect anchor. The
 derived menu GL replay still reports 684 differing pixels (maximum channel
 error 6) on canonical bottom row 1116.
 
+### PR #378 tenth review corrections: translator inputs, diagnostic symmetry and authentic progression
+
+Both translators now drop declared-but-unused vertex attribute declarations
+while continuing to refuse an unmapped active input. A shared shader with one
+mapped active attribute and one unused declaration translates through the
+offline and native paths; the omitted-active negative check remains.
+
+Diagnostic admission is symmetric across GL and Metal. `verified_frame()`
+admits an unqualified direct observation only when it carries no effect kind,
+anchor or clear witness, and rejects a partial effect for both engines.
+The live comparator handles missing `kind`/`format` explicitly, compares
+unqualified O/G, O/M and G/M frames without a GPU effect record, and cannot
+advance scientific progression from diagnostic pixel equality. One or two
+sided anchors remain explicitly incomparable or unpaired.
+
+Clear-occurrence counting is per caller and runs under the existing GL
+transaction lock; Metal counts only clear operations attributed to the selected
+direct caller. The GL stack-discovery path is one shared walker for ordinary
+logical callers and clear boundaries, and the fixture-only main-image clear
+symbol is disabled for reconstructed-GL execution and for symbols outside the
+pinned main image. The Metal acceptance path now uses the production-config
+sequence fixture and its report serializer.
+
+Fresh authentic O/G/M single-clear captures were acquired at `_GfxClear` caller
+`0x146e986`: O `research/dsh-capture-mazu5k1n/acquisition`, G
+`research/dsh-gl-5htn5zh3/gl-live` and M
+`research/dsh-metal-0wbaoh5o/metal-live`. All three verify with identical
+qualified anchors `{entry: "_GfxClear", caller: "0x146e986", invocation: 1}`
+and identical clear witnesses (logical role `render-target`, 629×286 RGBA8).
+`tools.compare --reviewed-frames c83db44133fd8b52443b276c918434088b1fb1ff`
+reports qualified pixel-exact `clear-target-pixels` for O→G, G→M and O→M.
+The M clear workload replays exactly through GL and Metal (0/179,894 differing
+pixels). The fresh evidence was opened, advanced to Metal, observed for G/M and
+O/M, and settled with reviewed provenance through the existing
+`dsh/plugin/progress.js` implementation and `_gpu_progress_admissible`.
+
+The native translator marks declared active attributes that receive free
+locations as translation-unbound without changing the trusted
+`renderer/metal/backend.h` interface. The live wrapper rejects an attribute
+that lacks both an engine layout record and that provenance, and otherwise
+supplies the canonical constant `(0, 0, 0, 1)`. Fresh authentic Metal menu
+capture `research/dsh-metal-vkp0olfa/metal-live` records those canonical
+constant descriptors for the affected shader (`in_TEXCOORD3/4/5` at locations
+4/5/6 with declared component widths and value `[0,0,0,1]`). The retained
+authentic O and G menu-frame observations
+(`research/dsh-capture-ea2z3s2q/acquisition`, `research/dsh-gl-c87doqm2/gl-live`)
+contain the same vertex shader source identity and record the effective generic
+values `[0,0,0,1]` for those attributes. The fresh unmodified menu workload
+translates and replays exactly through Metal (0 differing pixels); GL replay
+also completes and differs on 712 pixels (maximum channel error 8), the
+localized target-backed boundary-sampling difference left as a rendering
+semantic finding rather than forced equal.
+
+The restored native incremental MSAA control now fails explicitly when a
+command buffer cannot be created, compares every pixel of both standalone rows
+with the existing `rows_are()` helper using the expected red/green orientation,
+and a surviving rendering test covers the target-backed mixed
+minification/magnification refusal.
+
+Validation at `c83db441`: the full Python suite passed 369 tests with 4 explicit
+skips; the native controls passed arm64 409 checks and x86-64 413 checks with
+zero failures; the DSH plugin suite passed all 32 tests.
+
 ### Evidence staging and admission
 
 `python3.14 -m tools.capture stage` separates verified original acquisitions

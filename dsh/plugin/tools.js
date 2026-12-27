@@ -387,6 +387,7 @@ export const DEFINITIONS = [
       + 'pass {"selection":{"present_indices":[1,302,613]}} for selected engine presentations, or '
       + '{"selection":{"present_indices":[1,2],"intent":"workload"}} for the bounded replayable startup stream. '
       + 'Select a resolve using function "_GfxResolve", caller_rva, occurrence, resource "destination" and phase "after". '
+      + 'Select a direct clear with start_clear and an explicit caller_rva; use site clear or all for gl-live. '
       + 'Reports operational settlement and scientific outcome separately.',
     parameters: {
       request: { type: 'string', description: 'Candidate-relative prepared directory from tools.capture prepare (omit when mode is supplied).' },
@@ -600,6 +601,8 @@ const progressTool = {
         ['gl', 'gl-live', 'metal-live'].map(role => [role, { type: 'integer' }])) },
     } },
     effects: { type: 'array', items: { type: 'string' }, maxItems: 32 },
+    /* clear-target-pixels requires effect_occurrences for the executed _GfxClear
+       boundary; unqualified diagnostic observations cannot advance. */
     changed: { type: 'string', enum: ['gl', 'metal', 'contract'] }, dossier: { type: 'string' },
   },
 }

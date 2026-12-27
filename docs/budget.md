@@ -424,6 +424,37 @@ The measured working tree therefore needs an approved harness allowance
 increase to **70,322 LOC** before promotion or merge; that approval remains
 outstanding.
 
+### PR #378 tenth review corrections: translator inputs, diagnostic identity and authentic evidence
+
+The reviewed head `c0df3a86` measured **70,322 harness LOC** (84,678 total
+including 14,356 informational migration LOC). This pass drops unused
+attribute declarations in both translators, makes diagnostic observation
+admission symmetric and comparator-safe, makes clear occurrence counting
+thread-safe and caller-bound, consolidates the GL stack walkers, moves the
+unbound-attribute provenance outside the trusted interface, removes the
+separate Metal clear fixture, strengthens the restored native lifetime
+controls, and adds the missing target-backed mixed-filter control.
+
+It measures **70,504 harness LOC** (84,860 total), a net **+182** against the
+reviewed head: gross **+378 / −196**. Temporary overlap is zero. The working
+tree exceeds the approved 64,566 LOC ceiling by **5,938 LOC**. The existing
+ceiling remains binding; no increase is claimed or approved here.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition, capture and shader translation (`tools/capture.py`, `tools/capture/gl_interpose.mm`, `tools/shader_translate.py`) | 96 | 50 | +46 |
+| GPU-effect/comparison contract (`tools/compare.py`) | 4 | 4 | 0 |
+| Live Metal wrapper and translator (`renderer/live/`, `renderer/metal/shader_translate.*`) | 82 | 18 | +64 |
+| Tests (`tests/test_*.py`) | 118 | 31 | +87 |
+| Native fixtures and verification (`validation/live_host.mm`) | 78 | 93 | −15 |
+| **Total** | **378** | **196** | **+182** |
+
+The consolidation removed the separate native clear report serializer, the
+duplicate stack walkers, the repeated shader-variant scan on captured draws and
+the parsed resource-ID suffix lookup; the restored native lifetime tests reuse
+the shared row helper and fixture setup. The fresh authenticated O/G/M clear
+progression and unmodified menu replay are recorded in `docs/evidence.md`.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,

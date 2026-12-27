@@ -726,6 +726,18 @@ readback is ordered after the selected effect and before subsequent
 writes. Native GL `transfer` and `submissions` selectors remain available
 for API-level diagnosis.
 
+### Direct clear effect
+
+Select one direct clear on O, G or M with `start_clear` and an explicit
+`caller_rva` (for the demonstrated clear, `0x146e986`). On `gl-live` use the
+`clear` or `all` site so the reconstructed installation is committed. A
+qualified observation records the executed `_GfxClear` boundary, caller,
+demonstrated invocation and logical target role; judge its retained
+`observed-0-post.bgra` through `eu4_compare --reviewed-frames <revision>`.
+Use effect `clear-target-pixels` with `effect_occurrences` for that boundary in
+`eu4_progress`. An unqualified clear remains a diagnostic observation and
+cannot advance or settle the investigation.
+
 ### Scientific progress
 
 Use `eu4_progress open` for one material scientific gap. Supply `question`,
