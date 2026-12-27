@@ -1704,38 +1704,34 @@ static int run_incremental_scenario(NSString *input, NSString *output,
             fail("the indexed target differs from the ordered replay");
         }
     }
-    /* A first-use native GL program preparation failure is terminal: the
-       partially prepared program must not be reused by a later operation. */
+    /* An active vertex input without a captured binding reads the original
+       generic default value (0, 0, 0, 1). The native translator mirrors this
+       semantic for Metal; GL keeps the array disabled rather than refusing. */
     if (!adapter->metal) {
-        void *terminal = NULL;
+        void *defaults = NULL;
         if (adapter->prepare(adapter->context, &seed_workload, table, 1,
-                             &terminal, reason, sizeof(reason)) != EU4_OK) {
-            fail("the terminal-preparation control context failed");
+                             &defaults, reason, sizeof(reason)) != EU4_OK) {
+            fail("the default-attribute control context failed");
         } else {
-            uint32_t terminal_buffer = 0, terminal_texture = 0;
+            uint32_t default_buffer = 0, default_texture = 0;
             Eu4Attribute missing = fixture.attribute;
             missing.buffer_index = 0;
             strcpy(missing.name, "in_MISSING");
-            Eu4Operation bad_program = make_draw(0, 0, 0, false, 0);
-            bad_program.value.draw.attributes = &missing;
-            if (adapter->create_buffer(terminal, {small, sizeof(small)}, false,
-                                       &terminal_buffer, reason,
+            Eu4Operation default_draw = make_draw(0, 0, 0, false, 0);
+            default_draw.value.draw.attributes = &missing;
+            if (adapter->create_buffer(defaults, {small, sizeof(small)}, false,
+                                       &default_buffer, reason,
                                        sizeof(reason)) != EU4_OK ||
-                adapter->create_texture(terminal, &blue_texture,
-                                        &terminal_texture, reason,
+                adapter->create_texture(defaults, &blue_texture,
+                                        &default_texture, reason,
                                         sizeof(reason)) != EU4_OK) {
-                fail("the terminal-preparation control resources failed");
-            } else if (
-                adapter->execute(terminal, &bad_program, reason,
-                                 sizeof(reason)) == EU4_OK) {
-                fail("a program with an uncaptured active input was admitted");
-            } else if (adapter->execute(terminal, &bad_program, reason,
-                                        sizeof(reason)) != EU4_INVALID_INPUT ||
-                       strstr(reason, "execution already failed") == NULL) {
-                fail("failed GL program preparation was not terminal");
+                fail("the default-attribute control resources failed");
+            } else if (adapter->execute(defaults, &default_draw, reason,
+                                        sizeof(reason)) != EU4_OK) {
+                fail("a default generic active input was refused");
             }
         }
-        adapter->release(terminal);
+        adapter->release(defaults);
     }
     /* Incremental Metal sampling must establish the sampler's required mip
        depth against the prepared allocation. */

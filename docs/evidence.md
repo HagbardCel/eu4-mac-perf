@@ -663,16 +663,44 @@ mismatched pixels); O/G/M canonical comparison was also exact (0/179,894).
 This is an operationally admitted authentic direct-clear observation and replay
 through both backends.
 
+A clean `374500d8` round reacquired the same caller-bound direct clear with
+the consolidated minimal workload and single physical image payload: O
+(`research/dsh-capture-7x8mlrv6/acquisition`), G
+(`research/dsh-gl-i9_wsege/gl-live`) and M
+(`research/dsh-metal-veag2p93/metal-live`) each admitted with operational exit
+0. The M workload now contains exactly one target (`target-0`) and its optional
+colour texture (`texture-0`), one clear operation, no resources or programs,
+and only `observed-0-post.bgra` (no duplicate `checkpoint-clear.bgra`). All three
+frames were admitted by `capture.verified_frame()` as full-color `_GfxClear`
+observations with matching caller `0x146e986`, occurrence 1, target description,
+clear parameters and affected channels; `gpu_effect_record()` reports exact
+`clear-target-pixels`. Canonical O/G/M comparison was exact (0/179,894), and the
+M workload replayed exactly through both GL and Metal hosts.
+
 A clean `515a6670` authentic Metal menu-draw capture at `_GfxDraw` caller
-`0x1486ad9` (`research/dsh-metal-rar1odee/metal-live`) was also admitted with
-source revision clean and operational termination exit 0. It retained a
-nontrivial predecessor workload of 13,636 operations (741 draws, 150 programs,
-625 textures) and the selected `observed-13635-post.bgra` image. Full GL/Metal
-replay of that workload was refused by the existing shader translator:
-`UNIFORM0` declares 6 elements while the captured uniform array has 7. This is
-reported as a real limit of the retained workload interface, not silently
-accepted as successful replay. The retained O/G workload replays below remain
-diagnostic only.
+`0x1486ad9` (`research/dsh-metal-rar1odee/metal-live`) retained 13,636
+operations (741 draws, 150 programs, 625 textures) and the selected
+`observed-13635-post.bgra` image. Investigation of its replay refusal found the
+captured `UNIFORM0` array carried a seventh vec4 from the engine constant-buffer
+extent while the GLSL declaration and live Metal executable metadata establish
+six consumed elements. Live capture now normalizes the canonical uniform extent
+to the executable prefix (leaving engine master and retained state unchanged);
+offline translation and the GL backend likewise accept declared-array padding
+and mirror the original generic default for unbound vertex attributes. The
+retained authentic workload now executes through both backends independently:
+GL replay completes and diverges at the top row (684 pixels, maximum channel
+error 6, operation 13635); Metal replay completes and is exact. This reports
+execution success, pixel differences and the remaining renderer discrepancy
+separately.
+
+The shared observation path now records transfer destinations as canonical
+`texture`/`level` observations. GL reuses its destination-observation readback
+for a selected window ending in `glCopyTexSubImage2D`/blit; Metal reads the
+actual destination texture and serializes its texture level. O/G/M
+clear→resolve (`submissions: 2`) controls use partially overwritten destination
+textures of a different extent from the source target and compare replay
+manifests through `compare_observations()` on both backends. The GL replay was
+executed without Metal shader translation.
 
 Retained authentic OpenGL and reconstructed-OpenGL workload captures under
 `research/dsh-capture-ea2z3s2q` and `research/dsh-gl-c87doqm2` (633 draws, 18

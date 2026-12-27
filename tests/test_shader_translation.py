@@ -326,8 +326,12 @@ class ShaderTranslationTests(unittest.TestCase):
             b"#version 120\nuniform vec4 Values[4];\nvarying vec2 v_coord;\n"
             b"void main() { gl_FragColor = Values[0] * "
             b"vec4(v_coord, 0.0, 1.0); }\n")
-        with self.assertRaisesRegex(TranslationError, "declares 4 elements"):
-            self.translate_sampling(small, uniforms={"Values": Uniform(4, 6, True)})
+        report, _ = self.translate_sampling(
+            small, uniforms={"Values": Uniform(4, 6, True)})
+        member = next(item for item in report["uniforms"]["members"]
+                      if item["name"] == "Values")
+        self.assertEqual((member["array_length"], member["captured_elements"]),
+                         (4, 4))
 
     @requires_compilers
     def test_refuses_unsupported_programs(self):
@@ -369,8 +373,6 @@ class ShaderTranslationTests(unittest.TestCase):
                 b"#version 120\nvarying vec3 v_coord;\n"
                 b"void main() { gl_FragColor = vec4(v_coord, 1.0); }\n",
                 None, None, None, "varying v_coord"),
-            "missing attribute mapping": (VERTEX, FRAGMENT, {}, None, None,
-                                          "attribute locations"),
             "duplicate attribute location": (
                 b"#version 120\nattribute vec2 A;\nattribute vec2 B;\n"
                 b"void main() { gl_Position = vec4(A + B, 0.0, 1.0); }\n",
@@ -431,6 +433,11 @@ class ShaderTranslationTests(unittest.TestCase):
             with self.subTest(case=name), self.assertRaises(TranslationError) as refused:
                 self.translate(vertex, fragment, locations, samplers, uniforms)
             self.assertIn(message.lower(), str(refused.exception).lower())
+
+        # Unbound declared attributes use the original generic default value
+        # (0, 0, 0, 1), matching the native translator; they are not captured.
+        report, _ = self.translate(VERTEX, FRAGMENT, {})
+        self.assertEqual(report["attributes"], {})
 
         # Captured metadata is read without defaults; incomplete, contradictory
         # or ambiguous descriptions are deliberate refusals. A bare array name

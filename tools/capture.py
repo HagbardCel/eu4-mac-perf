@@ -2225,7 +2225,9 @@ def _verify_metal_workload(directory: Path, report: dict, selection: dict, frame
                              input_sha256=report["workload_sha256"],
                              workload_sha256=report["workload_sha256"],
                              prefix_sha256=_semantic_prefix_sha256(manifest, operation),
-                             bytes=payload)
+                             bytes=payload, width=width, height=height,
+                             layout=layout, origin=record["origin"],
+                             sha256=record["sha256"])
                 if (selection.get("start_clear") and
                         selection.get("submissions", 1) == 1):
                     witness = _clear_effect_witness(manifest, operation, target_index)

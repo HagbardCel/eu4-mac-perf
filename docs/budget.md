@@ -358,6 +358,40 @@ caller-bound direct clear with exact GL/Metal replay, and an admitted Metal
 menu draw capture whose full replay is refused by the existing uniform-array
 interface check. No budget exception is claimed.
 
+### PR #378 eighth review corrections: transfer destinations and replay/consolidation pass
+
+The reviewed head `58f83d9f` measured **69,489 harness LOC** (83,845 total
+including 14,356 informational migration LOC). This pass adds canonical
+texture/level transfer-destination observations on both capture engines,
+normalizes captured uniform arrays against the live executable metadata and
+mirrors generic default vertex attributes in offline translation/GL replay,
+admits full-color `_GfxClear` observations into the existing GPU-effect
+progression contract, aligns selected-window operation limits, removes
+duplicate direct lifecycle/checkpoint behavior, and consolidates overlapping
+native controls into the surviving Python rendering coverage.
+
+It measures **69,367 harness LOC** (83,723 total), a net **−122** against the
+reviewed head: gross **+709 / −831**. The working tree still exceeds the
+approved 64,566 LOC ceiling by **4,801 LOC**. The existing ceiling remains
+binding; no increase is claimed or approved here.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition, capture and replay interfaces (`tools/capture.py`, `tools/capture/gl_interpose.mm`, `tools/shader_translate.py`) | 312 | 95 | +217 |
+| GPU-effect/comparison contract (`validation/function_compare.py`) | 48 | 1 | +47 |
+| Live Metal adapter/wrapper and GL replay backend | 131 | 61 | +70 |
+| Tests (`tests/test_capture.py`, `tests/test_compare.py`, `tests/direct_workload.mm`, `tests/test_shader_translation.py`) | 166 | 41 | +125 |
+| Native fixtures and verification (`validation/live_host.mm`) | 52 | 633 | −581 |
+| **Total** | **709** | **831** | **−122** |
+
+The consolidation removes superseded native incremental/MSAA/resolve host
+controls duplicated by the surviving Python MSAA, transfer and resolve suites,
+the partial predecessor-operation trimming implementation, duplicate direct
+checkpoint publication, arbitrary ancestor caller scans, duplicate window-limit
+checks and fixture-specific completion report writes. The reacquired
+`374500d8` authentic O/G/M clear evidence and the independent authentic menu
+workload replays through both backends are recorded in `docs/evidence.md`.
+
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
 Addresses Findings 1–3, methodological feedback from the 2026-12-24 assessment,
