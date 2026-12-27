@@ -285,13 +285,14 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
         const auto &level = texture.levels[i];
         NSString *data = capture_payload(j, numbered(name, i), level.data);
         NSString *layout = layout_name(level.layout);
-        if (!data || !layout || level.compressed) {
+        if (!data || !layout) {
             capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
             return;
         }
         [levels addObject:@{@"level": @(level.level), @"width": @(level.width),
             @"height": @(level.height), @"internal_format": @(level.internal_format),
-            @"layout": layout, @"compressed": @NO, @"row_stride": @(level.row_stride),
+            @"layout": layout, @"compressed": @(level.compressed ? YES : NO),
+            @"row_stride": @(level.row_stride),
             @"data": data}];
     }
     [j.texture_ids addObject:name];
