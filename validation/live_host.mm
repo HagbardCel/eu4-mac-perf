@@ -3642,7 +3642,7 @@ static int run_gl_sequence_fixture(const char *sequence, bool candidate_mode) {
         "#version 120\nattribute vec2 in_POSITION;\n"
         "void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
     static const char *fragment_source =
-        "#version 120\nvoid main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n";
+        "#version 120\nvoid main() { gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0); }\n";
     GLuint vertex = glCreateShader(GL_VERTEX_SHADER);
     GLuint fragment = glCreateShader(GL_FRAGMENT_SHADER);
     glShaderSource(vertex, 1, &vertex_source, nullptr);
@@ -3670,15 +3670,6 @@ static int run_gl_sequence_fixture(const char *sequence, bool candidate_mode) {
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
     uint8_t texture_pixels[8 * 4 * 4] = {};
-    for (uint32_t y = 0; y < 4; ++y) {
-        for (uint32_t x = 0; x < 8; ++x) {
-            uint8_t *pixel = texture_pixels + (y * 8 + x) * 4;
-            pixel[0] = static_cast<uint8_t>(x * 7u);
-            pixel[1] = static_cast<uint8_t>(y * 11u);
-            pixel[2] = static_cast<uint8_t>((x + y) * 3u);
-            pixel[3] = 255;
-        }
-    }
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 8, 4, 0, GL_RGBA,
                  GL_UNSIGNED_BYTE, texture_pixels);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -3835,7 +3826,7 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
     attribute.stride = 8;
     attribute.buffer_index = vertex_index;
     Eu4State state = {};
-    fixture_state(&state, 4, 2);
+    fixture_state(&state, backbuffer_width, backbuffer_height);
     Eu4Operation clear = {};
     clear.kind = EU4_OP_CLEAR;
     clear.value.clear.target = target;

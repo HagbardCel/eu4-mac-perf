@@ -2605,8 +2605,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                         "unestablished", (sequence, left, right))
                     self.assertNotIn("gpu_effect", comparison,
                                      (sequence, left, right))
-                    if left == "gl" and right == "gl-live":
-                        self.assertTrue(comparison["exact"], (sequence, comparison))
+                    self.assertTrue(comparison["exact"], (sequence, left, right, comparison))
             self.assertEqual(
                 admitted_frames["gl"][2]["prefix_sha256"],
                 admitted_frames["gl-live"][2]["prefix_sha256"])

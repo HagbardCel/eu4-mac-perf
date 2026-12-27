@@ -38,11 +38,11 @@ CPU uses `invocations`; GPU effects use `effect_occurrences`
 (`invocation_kind:"effect"`). Frames: `0x15ea6cb`/`presented-frame-pixels`;
 resolve: `0x15ece13`/`resolve-destination-pixels`; clear: `0x15ea552`/
 `clear-target-pixels`. Example `{entry:"0x15ea6cb",caller:"0x149db0e",effect_occurrences:{gl:1,"gl-live":1,"metal-live":1}}`.
-Exact O/G permits `advance`; add G/M/O/M and `settle`.
-`incomparable`/`unsupported` are diagnostic; resolve via
+Exact O/G permits `advance`; exact G/M and O/M are required before `settle`.
+`incomparable`/`unsupported` are diagnostic; use
 `reason`/`supersedes`.
 
-Name the validation level for each claimed effect.
+Name each effect's validation level.
 
 | Level | Evidence |
 | --- | --- |
