@@ -2193,7 +2193,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         self.assertEqual(probe.returncode, 0, probe.stderr)
         resolve_caller = int(probe.stdout.strip(), 0)
 
-        def run_gl(msaa=False, *, call_candidate=True):
+        def run_gl(msaa=False):
             def runner(launch, raw, *, executable, library, candidate=None, **_kwargs):
                 raw = Path(raw)
                 effective = json.loads((raw / "request.json").read_text())
@@ -2214,7 +2214,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                            EU4_GL_CAPTURE_REQUEST=str((raw / "request.json").resolve()),
                            EU4_TEST_GL_FIXTURE=fixture_mode,
                            DYLD_INSERT_LIBRARIES=":".join([observer_path, candidate_path]))
-                if gl_live and clear and call_candidate:
+                if gl_live and clear:
                     env["EU4_TEST_GL_CLEAR_CANDIDATE"] = "1"
                 completed = subprocess.run([str(executable)], env=env, capture_output=True,
                                            text=True, timeout=60)
@@ -2270,15 +2270,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 fixture.operator, "gl-live", site="all", selection=selection_clear)
         self.assertTrue(original_clear["ok"], original_clear)
         self.assertTrue(generated_clear["ok"], generated_clear)
-        with self.patched(fixture, runner=run_gl(call_candidate=False)):
-            diagnostic_clear = capture._acquire_direct(
-                fixture.operator, "gl-live", site="all", selection=selection_clear)
-        self.assertTrue(diagnostic_clear["ok"], diagnostic_clear)
-        diagnostic_observation = json.loads(
-            (Path(diagnostic_clear["acquisition"]) / "observation.json").read_text())
-        self.assertEqual(
-            diagnostic_observation["submissions"][0]["clear_boundary"]["implementation"],
-            "original")
+        diagnostic_clear = clear_probe
 
         original_observation = json.loads(
             (Path(original_present["acquisition"]) / "observation.json").read_text())
@@ -2291,6 +2283,10 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                 raw = Path(raw)
                 env = dict(os.environ, DYLD_INSERT_LIBRARIES=effective["library"]["path"])
                 selection = effective.get("selection", {})
+                report_path = raw / "milestone-report.json"
+                config_path = raw / "metal-live-config.json"
+                config = original_process._metal_live_config(report_path, effective)
+                config_path.write_text(json.dumps(config))
                 if "function" in selection:
                     env.update(EU4_TEST_SIMPLE_RESOLVE_DIR=str(raw),
                                EU4_TEST_SIMPLE_RESOLVE_CALLER=hex(int(selection["caller_rva"])),
@@ -2298,18 +2294,17 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                     if msaa:
                         env["EU4_TEST_SIMPLE_RESOLVE_MSAA"] = "1"
                 elif "start_clear" in selection:
-                    env.update(EU4_TEST_SIMPLE_CLEAR_DIR=str(raw),
-                               EU4_TEST_SIMPLE_CLEAR_CALLER=hex(int(selection["caller_rva"])))
+                    env.update(EU4_TEST_METAL_CONFIG=str(config_path),
+                               EU4_TEST_METAL_SEQUENCE="C",
+                               EU4_TEST_METAL_CLEAR_TARGET="1")
+                    if "caller_rva" in selection:
+                        env["EU4_TEST_METAL_CALLER"] = hex(int(selection["caller_rva"]))
                 else:
                     env.update(EU4_TEST_SIMPLE_PRESENTATION_DIR=str(raw),
                                EU4_TEST_SIMPLE_FRAME_CALLER=hex(presentation_caller))
                 completed = subprocess.run([str(fixture.exe)], env=env, capture_output=True,
                                            text=True, timeout=60)
                 self.assertEqual(completed.returncode, 0, completed.stderr)
-                report_path = raw / "milestone-report.json"
-                config_path = raw / "metal-live-config.json"
-                config = original_process._metal_live_config(report_path, effective)
-                config_path.write_text(json.dumps(config))
                 if "function" in selection:
                     destination = json.loads((raw / "native-destination.json").read_text())
                     (raw / "native-destination.json").unlink()
@@ -2321,15 +2316,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                         library_sha256=config["library_sha256"])
                     report["destination"] = destination
                 elif "start_clear" in selection:
-                    native = json.loads((raw / "native-clear.json").read_text())
-                    (raw / "native-clear.json").unlink()
-                    report = support.clean_metal_report(
-                        status="initialized", boundary=None, boundary_kind=None,
-                        boundary_disposition=None, boundary_rva=None,
-                        request_sha256=sha256_file(config_path),
-                        executable_sha256=config["executable_sha256"],
-                        library_sha256=config["library_sha256"])
-                    report.update(native)
+                    report = json.loads(report_path.read_text())
+                    report["pid"] = 51515
                 else:
                     manifest = json.loads((raw / "observations.json").read_text())
                     frames = [dict(index=index, file=record["file"],
@@ -2378,6 +2366,11 @@ class CaptureRoleRoutingTests(unittest.TestCase):
             metal_clear = capture._acquire_direct(
                 fixture.operator, "metal-live", selection=selection_clear)
         self.assertTrue(metal_clear["ok"], metal_clear)
+        with self.patched(fixture), mock.patch.object(
+                original_process, "run_metal_live", side_effect=run_metal()):
+            diagnostic_metal = capture._acquire_direct(
+                fixture.operator, "metal-live", selection={"start_clear": 1})
+        self.assertTrue(diagnostic_metal["ok"], diagnostic_metal)
 
         def run_gl_sequence(sequence, gl_live):
             def runner(launch, raw, *, executable, library, candidate=None, **_kwargs):
@@ -2536,11 +2529,12 @@ class CaptureRoleRoutingTests(unittest.TestCase):
                              admitted_clear["gl-live"][2]["clear_witness"])
             self.assertEqual(admitted_clear["gl"][2]["clear_witness"],
                              admitted_clear["metal-live"][2]["clear_witness"])
-            diagnostic_frame = capture.verified_frame(
-                Path(diagnostic_clear["acquisition"]) / "observed-0-post.bgra",
-                role="reference")
-            self.assertNotIn("kind", diagnostic_frame[1])
-            self.assertNotIn("anchor", diagnostic_frame[1])
+            for path, role in (
+                    (Path(diagnostic_clear["acquisition"]) / "observed-0-post.bgra", "reference"),
+                    (Path(diagnostic_metal["acquisition"]) / "observed-0-post.bgra", "actual")):
+                diagnostic_frame = capture.verified_frame(path, role=role)
+                self.assertNotIn("kind", diagnostic_frame[1])
+                self.assertNotIn("anchor", diagnostic_frame[1])
             self.assertEqual(
                 admitted_frames["gl"][2]["prefix_sha256"],
                 admitted_frames["gl-live"][2]["prefix_sha256"])

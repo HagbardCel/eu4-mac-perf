@@ -2447,10 +2447,15 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
             }
         }
         if (record == nullptr) {
-            /* The engine binds no location for this declared input. The
-               original GL linker leaves the array disabled at a free location
-               and reads the default generic value; carry that value in the
-               canonical constant-attribute representation. */
+            if (!eu4_live_metal_attribute_unbound(adapter, shader, program_index,
+                                                  location)) {
+                stop_ex(StopKind::Boundary, rva, symbol,
+                        "a program attribute has no engine layout record and no unbound provenance", ra);
+            }
+            /* The translator assigned a free location because the engine binds
+               no record for this declared input. The original GL linker leaves
+               the array disabled there; carry the verified generic default in
+               the canonical constant-attribute representation. */
             if (layout_count + unbound_count >= kGfxDrawMaxAttributes) {
                 stop_ex(StopKind::Boundary, rva, symbol,
                         "the program attribute interface exceeds the draw seam capacity", ra);
@@ -2461,6 +2466,7 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
             attribute.constant = true;
             attribute.components = required.components;
             attribute.gl_type = 0x1406u;
+            attribute.buffer_index = EU4_NO_BUFFER;
             attribute.constant_value[3] = 1.0f;
             std::snprintf(attribute.name, sizeof attribute.name, "%s", required.name);
             continue;
@@ -2785,8 +2791,8 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
     }
     uint64_t caller_rva = 0;
     eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
-    status = eu4_live_metal_submit_op_at(adapter, &prepared.operation, caller_rva,
-                                         reason, sizeof reason);
+    status = eu4_live_metal_submit_op_at_program(
+        adapter, &prepared.operation, caller_rva, program, reason, sizeof reason);
     if (status != EU4_OK) {
         stop_ex(status == EU4_EXECUTION_ERROR ? StopKind::ExecutionFailed
                                               : StopKind::Boundary,

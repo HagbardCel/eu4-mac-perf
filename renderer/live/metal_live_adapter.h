@@ -258,6 +258,9 @@ Eu4Status eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
                                         uint32_t *program_index,
                                         const Eu4MetalProgram **program,
                                         char *reason, size_t reason_size);
+bool eu4_live_metal_attribute_unbound(const Eu4LiveMetalAdapter *adapter,
+                                      const void *header, uint32_t program_index,
+                                      uint32_t location);
 Eu4Status eu4_live_metal_resolve_texture(
     Eu4LiveMetalAdapter *adapter, uint32_t target_index,
     const void *engine_texture_ptr, uint32_t width, uint32_t height,
@@ -283,6 +286,13 @@ Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
 Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
                                       const Eu4Operation *op, uint64_t caller_rva,
                                       char *reason, size_t reason_size);
+#ifdef __OBJC__
+/* Live draw wrappers already resolved the executable program; pass it so
+ * capture does not rescan every shader variant for each draw. */
+Eu4Status eu4_live_metal_submit_op_at_program(
+    Eu4LiveMetalAdapter *adapter, const Eu4Operation *op, uint64_t caller_rva,
+    const Eu4MetalProgram *program, char *reason, size_t reason_size);
+#endif
 
 /* Submit, verify completion and retain the boundary image. */
 Eu4Status eu4_live_metal_checkpoint_readback(Eu4LiveMetalAdapter *adapter,

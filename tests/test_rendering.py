@@ -2692,6 +2692,51 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
         self.assertEqual(observed(m4, mm4, 2, target=0), bytes([200, 200, 200, 255]) * 16)
         self.assertEqual(observed(m4, mm4, 3, target=0), bytes([10, 20, 30, 255]) * 16)
 
+    def test_target_backed_mixed_minification_mag_filter_refused(self):
+        support.hosts(self)
+        d, doc = support.ordered_fixture(support.scratch(self))
+        vs = (b"#version 120\nattribute vec2 in_POSITION;\n"
+              b"attribute vec2 in_TEXCOORD0;\nvarying vec2 v_uv;\n"
+              b"void main() { v_uv = in_TEXCOORD0;\n"
+              b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        fs = (b"#version 120\nuniform sampler2D MapSampler;\nvarying vec2 v_uv;\n"
+              b"void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n")
+        verts = struct.pack(
+            "<24f", -1.0, -1.0, 0.0, 0.0, 1.0, -1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+            -1.0, -1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 0.0, 1.0)
+        pixels = bytes((10, 20, 30, 255)) * 8
+        for res, body in (("vs", vs), ("fs", fs), ("verts", verts), ("img", pixels)):
+            support.add_resource(d, doc, res, body)
+        doc["programs"] = [{"id": "p", "vertex": {"source": "vs"},
+                            "fragment": {"source": "fs"}}]
+        src_t = support.ordered_target(
+            "src", width=4, height=2, initialization="seed",
+            initial_color={"blob": "img", "layout": "RGBA8", "origin": "lower_left"},
+            color_texture="src-tex")
+        src_t.pop("clear_color", None)
+        doc["targets"] = [src_t, support.ordered_target("out", width=4, height=2)]
+        doc["textures"] = [{"id": "src-tex", "target": 0x0DE1, "base_level": 0,
+                            "max_level": 0, "levels": []}]
+        sampler = dict(support.nearest_sampler(), min_filter=9729, mag_filter=9728,
+                       wrap_s=33071, wrap_t=33071)
+        attrs = [
+            support.attribute("in_POSITION", location=0, buffer="verts",
+                              components=2, stride=16, offset=0),
+            support.attribute("in_TEXCOORD0", location=1, buffer="verts",
+                              components=2, stride=16, offset=8),
+        ]
+        op = support.draw_operation(
+            "out", "p", attributes=attrs, state=support.render_state(),
+            samplers=[{"name": "MapSampler", "unit": 0}],
+            texture_bindings=[{"unit": 0, "texture": "src-tex", "sampler": sampler}])
+        op["state"]["viewport"] = [0, 0, 4, 2]
+        doc["operations"] = [op]
+        doc["output"] = "out"
+        support.write_workload(d, doc)
+        program = support.translate(self, d)
+        support.assert_refusal(self, "metal", d, program, "unsupported",
+                               "matching minification and magnification filters")
+
     def test_target_orientation_and_standalone_nearest_boundaries(self):
         support.hosts(self)
 

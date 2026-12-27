@@ -468,6 +468,36 @@ class ObservationComparisonTests(unittest.TestCase):
         self.assertEqual(mismatched(lambda c: c["clear_witness"]["target"].update(
             role="drawable"))["disposition"], "incomparable")
 
+    def test_unqualified_diagnostic_frames_compare_without_gpu_effect(self):
+        from types import SimpleNamespace
+        from tools.compare import _reviewed_frames
+
+        def frame(mode, origin):
+            return (bytes((0, 0, 255, 255)), {
+                "width": 1, "height": 1, "layout": "BGRA8", "origin": origin,
+                "mode": mode, "acquisition": mode + "-acquisition",
+                "launch_sha256": mode + "-launch", "observation_sha256": None,
+                "request_sha256": None, "prefix_sha256": None,
+                "executable_sha256": "e" * 64, "library_sha256": "l" * 64})
+        frames = {"o": frame("gl", "lower_left"),
+                  "g": frame("gl-live", "lower_left"),
+                  "m": frame("metal-live", "top_left")}
+        with mock.patch("tools.capture.verified_frame",
+                        side_effect=lambda path, role: frames[path.name]):
+            for left, right in (("o", "g"), ("o", "m"), ("g", "m")):
+                with self.subTest(pair=(left, right)):
+                    args = SimpleNamespace(
+                        reference=Path(left), actual=Path(right), width=None,
+                        height=None, reference_layout=None, reference_origin=None,
+                        actual_layout=None, actual_origin=None)
+                    result = _reviewed_frames(args)
+                    self.assertTrue(result["exact"])
+                    self.assertNotIn("gpu_effect", result)
+                    self.assertEqual(result["correspondence"]["execution_boundary"],
+                                     "unestablished")
+                    self.assertEqual(result["correspondence"]["scene_inputs"],
+                                     "unestablished")
+
     def test_gpu_effect_requires_witnesses_not_serialization_identity(self):
         from tools.evidence import sha256_bytes
 

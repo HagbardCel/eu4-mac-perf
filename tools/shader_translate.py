@@ -745,7 +745,8 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
              uniform_block: str | None, inactive_block: str | None,
              fragment_output: str, flipped_samplers: set[str],
              inactive_samplers: set[str],
-             attribute_components: dict[str, int] | None = None) -> str:
+             attribute_components: dict[str, int] | None = None,
+             unused_attributes: set[str] | None = None) -> str:
     output = ["#version 450"]
     stage_mask = EU4_STAGE_FRAGMENT if stage == "fragment" else EU4_STAGE_VERTEX
     if stage == "fragment":
@@ -790,6 +791,11 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                 output.append(
                     f"layout(binding = {binding}) uniform {type_name} {name};")
             elif kind == "attribute":
+                if name not in attributes:
+                    if unused_attributes and name in unused_attributes:
+                        continue
+                    raise TranslationError(
+                        f"attribute {name} is declared but has no captured location")
                 target = (attribute_components or {}).get(name,
                                                            _TYPE_COMPONENTS[type_name])
                 declared = _TYPE_COMPONENTS[type_name]
@@ -1011,6 +1017,7 @@ def translate_program(vertex: bytes, fragment: bytes,
         raise TranslationError(
             "the captured attributes omit active shader input(s): "
             f"{missing_attributes}")
+    unused_attributes = set(declared_attributes) - active_attributes - set(attributes)
     components = dict((name, _TYPE_COMPONENTS[type_name])
                       for type_name, name, _array in vertex_attributes)
     widths = dict(attribute_components or {})
@@ -1097,7 +1104,7 @@ def translate_program(vertex: bytes, fragment: bytes,
                              stage, records, stage_attributes, varyings,
                              samplers, uniform_layout, uniform_block,
                              inactive_block, fragment_output, flipped_samplers,
-                             inactive_samplers, widths)
+                             inactive_samplers, widths, unused_attributes)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"

@@ -359,7 +359,8 @@ void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &s
         @"translation": @{@"attributes": attributes, @"samplers": samplers}}];
 }
 
-void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op) {
+void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op,
+                       const Eu4MetalProgram *resolved = nullptr) {
     if (!a->journal) return;
     auto &j = *a->journal;
     const uint32_t operation_limit =
@@ -376,12 +377,7 @@ void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op) {
     switch (op.kind) {
     case EU4_OP_DRAW: {
         Eu4DrawOperation d = op.value.draw;
-        const Eu4MetalProgram *program = nullptr;
-        for (const ShaderRecord &shader : a->shaders) {
-            if (shader.program_index == d.program) program = shader.program;
-            for (const ShaderProgramVariant &variant : shader.variants)
-                if (variant.program_index == d.program) program = variant.program;
-        }
+        const Eu4MetalProgram *program = resolved;
         std::vector<Eu4Uniform> normalized;
         if (program != nullptr && d.uniforms != nullptr) {
             normalized.assign(d.uniforms, d.uniforms + d.uniform_count);
@@ -1685,6 +1681,19 @@ Eu4Status eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
     return EU4_OK;
 }
 
+bool eu4_live_metal_attribute_unbound(const Eu4LiveMetalAdapter *adapter,
+                                       const void *header, uint32_t program_index,
+                                       uint32_t location) {
+    const ShaderRecord *record = find_shader(adapter, header);
+    if (record == nullptr) return false;
+    const Eu4TranslatedProgram *translated = nullptr;
+    if (record->program_index == program_index) translated = record->translated;
+    for (const ShaderProgramVariant &variant : record->variants) {
+        if (variant.program_index == program_index) translated = variant.translated;
+    }
+    return eu4_translated_program_attribute_unbound(translated, location);
+}
+
 Eu4Status eu4_live_metal_shader_set_attributes(
     Eu4LiveMetalAdapter *adapter, const void *header,
     const struct Eu4ShaderAttributeInput *attributes, size_t attribute_count,
@@ -2077,9 +2086,10 @@ Eu4Status direct_record_submission(Eu4LiveMetalAdapter *adapter,
     return status;
 }
 
-Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
-                                      const Eu4Operation *op, uint64_t caller_rva,
-                                      char *reason, size_t reason_size) {
+static Eu4Status submit_op_at(Eu4LiveMetalAdapter *adapter,
+                              const Eu4Operation *op, uint64_t caller_rva,
+                              const Eu4MetalProgram *program,
+                              char *reason, size_t reason_size) {
     if (adapter != nullptr) (void)capture_timed_out(adapter);
     if (adapter == nullptr || op == nullptr) {
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
@@ -2106,14 +2116,32 @@ Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
         if (status == EU4_EXECUTION_ERROR) adapter->report.terminal_failure = true;
         return status;
     }
-    if (op->kind == EU4_OP_CLEAR) ++adapter->clear_invocations;
-    capture_operation(adapter, *op);
+    if (op->kind == EU4_OP_CLEAR &&
+        adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+        (!adapter->capture.direct_has_caller ||
+         caller_rva == adapter->capture.direct_caller))
+        ++adapter->clear_invocations;
+    capture_operation(adapter, *op, program);
     adapter->report.ops_executed++;
     if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
         !adapter->direct_completed && (direct_start || adapter->direct_active))
         status = direct_record_submission(adapter, *op, caller_rva,
                                           direct_start, reason, reason_size);
     return status;
+}
+
+Eu4Status eu4_live_metal_submit_op_at(Eu4LiveMetalAdapter *adapter,
+                                      const Eu4Operation *op, uint64_t caller_rva,
+                                      char *reason, size_t reason_size) {
+    return submit_op_at(adapter, op, caller_rva, nullptr, reason, reason_size);
+}
+
+Eu4Status eu4_live_metal_submit_op_at_program(Eu4LiveMetalAdapter *adapter,
+                                              const Eu4Operation *op,
+                                              uint64_t caller_rva,
+                                              const Eu4MetalProgram *program,
+                                              char *reason, size_t reason_size) {
+    return submit_op_at(adapter, op, caller_rva, program, reason, reason_size);
 }
 
 Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,

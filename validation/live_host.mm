@@ -2408,6 +2408,59 @@ void control_shader_registry_and_projection() {
                   arity_bad == nullptr,
               c, "same-arity overload must remain conservatively retained in C++ translator");
     }
+    {
+        const char *unused_vertex =
+            "#version 120\n"
+            "attribute vec2 in_POSITION;\n"
+            "attribute vec2 in_UNUSED;\n"
+            "varying vec2 v_uv;\n"
+            "void main() { v_uv = in_POSITION;\n"
+            "  gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
+        const char *unused_fragment =
+            "#version 120\nvarying vec2 v_uv;\n"
+            "void main() { gl_FragColor = vec4(v_uv, 0.0, 1.0); }\n";
+        Eu4TranslatedProgram *unused = nullptr;
+        check(eu4_shader_translate_program(
+                  reinterpret_cast<const uint8_t *>(unused_vertex),
+                  std::strlen(unused_vertex),
+                  reinterpret_cast<const uint8_t *>(unused_fragment),
+                  std::strlen(unused_fragment), &attr, 1, nullptr, &unused,
+                  reason, sizeof reason) == EU4_OK &&
+                  unused != nullptr,
+              c, "unused declared attribute without an engine mapping must translate");
+        if (unused != nullptr) {
+            const Eu4MetalProgram *translated = eu4_translated_program(unused);
+            check(translated != nullptr &&
+                      translated->attributes[0].components == 2 &&
+                      translated->attributes[1].components == 0,
+                  c, "unused attribute must not enter the linked interface");
+            eu4_translated_program_free(unused);
+        }
+        const char *unbound_vertex =
+            "#version 120\n"
+            "attribute vec2 in_POSITION;\n"
+            "attribute vec2 in_UNBOUND;\n"
+            "varying vec2 v_uv;\n"
+            "void main() { v_uv = in_POSITION + in_UNBOUND;\n"
+            "  gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
+        Eu4TranslatedProgram *unbound = nullptr;
+        check(eu4_shader_translate_program(
+                  reinterpret_cast<const uint8_t *>(unbound_vertex),
+                  std::strlen(unbound_vertex),
+                  reinterpret_cast<const uint8_t *>(unused_fragment),
+                  std::strlen(unused_fragment), &attr, 1, nullptr, &unbound,
+                  reason, sizeof reason) == EU4_OK &&
+                  unbound != nullptr,
+              c, "used declared attribute without an engine record must translate as unbound");
+        if (unbound != nullptr) {
+            const Eu4MetalProgram *translated = eu4_translated_program(unbound);
+            check(translated != nullptr &&
+                      translated->attributes[1].components == 2 &&
+                      eu4_translated_program_attribute_unbound(unbound, 1),
+                  c, "translation must mark the intentionally unbound attribute");
+            eu4_translated_program_free(unbound);
+        }
+    }
     Eu4TranslatedProgram *bad_translated = nullptr;
     check(eu4_shader_translate_program(
               reinterpret_cast<const uint8_t *>(dyn_vert), std::strlen(dyn_vert),
@@ -3166,6 +3219,7 @@ void control_incremental_msaa_lifetime_controls() {
         Eu4Operation red_bottom = make_clear(msaa_target, 1.0f, 0.0f, 0.0f, true, 0);
         Eu4Operation green_top = make_clear(msaa_target, 0.0f, 1.0f, 0.0f, true, 1);
         id<MTLCommandBuffer> cmd1 = [queue commandBuffer];
+        check(cmd1 != nil, c, "first command-buffer creation failed");
         id<MTLTexture> msaa_texture = nil;
         if (cmd1 != nil) {
             check(metal_incremental_execute(res, &blue, cmd1, reason, sizeof reason) == EU4_OK &&
@@ -3190,6 +3244,7 @@ void control_incremental_msaa_lifetime_controls() {
                      "first resolved single-sample target pixels mismatch");
         }
         id<MTLCommandBuffer> cmd2 = [queue commandBuffer];
+        check(cmd2 != nil, c, "second command-buffer creation failed");
         if (cmd2 != nil) {
             check(metal_incremental_execute(res, &green_top, cmd2, reason,
                                             sizeof reason) == EU4_OK,
@@ -3199,6 +3254,7 @@ void control_incremental_msaa_lifetime_controls() {
                      "modifying the MSAA source must not alter the previous resolve before another resolve");
         }
         id<MTLCommandBuffer> cmd3 = [queue commandBuffer];
+        check(cmd3 != nil, c, "third command-buffer creation failed");
         if (cmd3 != nil) {
             check(metal_incremental_resolve_texture(res, msaa_target,
                                                     static_cast<uint32_t>(resolve_tex),
@@ -3209,6 +3265,7 @@ void control_incremental_msaa_lifetime_controls() {
                      "repeated resolve did not preserve the bottom row or update the top row");
         }
         id<MTLCommandBuffer> cmd4 = [queue commandBuffer];
+        check(cmd4 != nil, c, "fourth command-buffer creation failed");
         if (cmd4 != nil) {
             Eu4Operation partial = {};
             partial.kind = EU4_OP_TRANSFER;
@@ -3229,20 +3286,10 @@ void control_incremental_msaa_lifetime_controls() {
             check(metal_incremental_execute(res, &full, cmd4, reason, sizeof reason) == EU4_OK,
                   c, "full standalone incremental transfer failed");
             done(cmd4, "standalone transfer completion failed");
-            id<MTLTexture> standalone = metal_texture(res, standalone_tex);
-            uint8_t px[4 * 2 * 4] = {};
-            if (standalone != nil)
-                [standalone getBytes:px bytesPerRow:16
-                          fromRegion:MTLRegionMake2D(0, 0, 4, 2) mipmapLevel:0];
-            bool green_top = standalone != nil, green_bottom = green_top;
-            for (int x = 0; x < 4 && standalone != nil; ++x) {
-                green_top = green_top &&
-                    std::memcmp(px + x * 4, kGreen, 4) == 0;
-                green_bottom = green_bottom &&
-                    std::memcmp(px + 16 + x * 4, kGreen, 4) == 0;
-            }
-            check((green_top != green_bottom) && standalone != nil, c,
-                  "incremental standalone transfer pixels mismatch");
+            /* GL copy semantics write the source's bottom row to standalone
+               row 0: red then green for the final resolved target. */
+            rows_are(metal_texture(res, standalone_tex), kRed, kGreen,
+                     "incremental standalone transfer pixels or orientation mismatch");
         }
     }
     eu4_live_metal_shutdown(&adapter);
@@ -3705,8 +3752,17 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
     };
     eu4_live_metal_set_backbuffer_size(adapter, 4, 2);
     uint32_t target = EU4_NO_TARGET;
-    if (eu4_live_metal_default_target(adapter, &target, reason, sizeof reason) != EU4_OK)
+    if (std::getenv("EU4_TEST_METAL_CLEAR_TARGET") != nullptr) {
+        uint8_t target_header[0x44] = {};
+        uint32_t target_texture = EU4_NO_TEXTURE_INDEX;
+        if (eu4_live_metal_create_render_target_texture(
+                adapter, target_header, 4, 2, 0x8058u, 0, &target_texture,
+                &target, reason, sizeof reason) != EU4_OK)
+            return fail(4);
+    } else if (eu4_live_metal_default_target(adapter, &target, reason,
+                                              sizeof reason) != EU4_OK) {
         return fail(4);
+    }
     static const char *vertex_source =
         "#version 120\nattribute vec2 in_POSITION;\n"
         "void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n";
@@ -3732,6 +3788,11 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
             digest, sizeof digest, reason, sizeof reason) != EU4_OK ||
         eu4_live_metal_shader_translate_link(adapter, shader_header, &attr_in, 1,
             &program, reason, sizeof reason) != EU4_OK)
+        return fail(5);
+    const Eu4MetalProgram *program_meta = nullptr;
+    if (eu4_live_metal_shader_program(adapter, shader_header, &program, &program_meta,
+                                      reason, sizeof reason) != EU4_OK ||
+        program_meta == nullptr)
         return fail(5);
     const float vertices[6] = {-1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f};
     const uint16_t indices[3] = {0, 1, 2};
@@ -3837,7 +3898,8 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
             draw.value.draw.draw.indexed = op == 'I';
             draw.value.draw.draw.index_buffer = op == 'I' ? index_index : EU4_NO_BUFFER;
             draw.value.draw.draw.index_type = op == 'I' ? 0x1403u : 0u;
-            status = eu4_live_metal_submit_op_at(adapter, &draw, caller, reason, sizeof reason);
+            status = eu4_live_metal_submit_op_at_program(
+                adapter, &draw, caller, program_meta, reason, sizeof reason);
         } else if (op == 'P') {
             status = eu4_live_metal_present(adapter, caller, reason, sizeof reason);
         } else if (op == 'R') {
@@ -4023,80 +4085,6 @@ static int run_simple_resolve_fixture(const char *out_dir) {
 }
 
 
-static int run_simple_clear_fixture(const char *out_dir) {
-    CAMetalLayer *layer = make_layer();
-    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-    layer.framebufferOnly = NO;
-    const uint32_t caller =
-        (uint32_t)fixture_env_hex("EU4_TEST_SIMPLE_CLEAR_CALLER", 0x1234u);
-    Eu4LiveMetalConfig config = {};
-    config.checkpoint_out_dir = out_dir;
-    config.workload_operations = 4096;
-    config.direct_clear = 1;
-    config.direct_has_caller = 1;
-    config.direct_caller = caller;
-    Eu4LiveMetalAdapter *adapter = nullptr;
-    char reason[256] = {};
-    if (eu4_live_metal_adopt(layer, &config, &adapter, reason, sizeof reason) != EU4_OK ||
-        adapter == nullptr) return 1;
-    eu4_live_metal_set_backbuffer_size(adapter, 4, 2);
-    uint8_t target_header[0x44] = {};
-    uint32_t target_texture = EU4_NO_TEXTURE_INDEX, target = EU4_NO_TARGET;
-    if (eu4_live_metal_create_render_target_texture(
-            adapter, target_header, 4, 2, 0x8058u, 0, &target_texture, &target,
-            reason, sizeof reason) != EU4_OK) {
-        eu4_live_metal_shutdown(&adapter);
-        return 1;
-    }
-    Eu4Operation clear = {};
-    clear.kind = EU4_OP_CLEAR;
-    clear.value.clear.target = target;
-    clear.value.clear.mask = EU4_CLEAR_COLOR;
-    clear.value.clear.color[0] = 1.0f;
-    clear.value.clear.color[3] = 1.0f;
-    fixture_state(&clear.value.clear.state, 4, 2);
-    if (eu4_live_metal_submit_op_at(adapter, &clear, caller, reason, sizeof reason) !=
-        EU4_OK) {
-        eu4_live_metal_shutdown(&adapter);
-        return 1;
-    }
-    Eu4LiveMetalReport report = {};
-    eu4_live_metal_get_report(adapter, &report);
-    NSMutableDictionary *document = [@{
-        @"direct_failed": @(report.direct_failed ? YES : NO),
-        @"workload_sha256": @(report.workload_sha256),
-        @"workload_operations": @(report.workload_operations),
-        @"direct_window": @{
-            @"start": @(report.direct_window_start),
-            @"submissions": @(report.direct_window_submissions),
-            @"caller_rva": [NSString stringWithFormat:@"0x%llx",
-                            (unsigned long long)report.direct_window_caller]}
-    } mutableCopy];
-    if (report.direct_observed) {
-        const auto &item = report.direct;
-        NSMutableDictionary *direct = [@{
-            @"operation": @(item.operation),
-            @"width": @(item.width), @"height": @(item.height),
-            @"layout": @(item.layout),
-            @"origin": item.top_left ? @"top_left" : @"lower_left",
-            @"caller_rva": [NSString stringWithFormat:@"0x%llx",
-                            (unsigned long long)item.caller_rva],
-            @"clear_invocation": @(item.clear_invocation),
-            @"file": @(item.file), @"sha256": @(item.sha256)} mutableCopy];
-        if (item.texture_destination) {
-            direct[@"texture"] = @(item.target);
-            direct[@"level"] = @(item.level);
-        } else {
-            direct[@"target"] = @(item.target);
-        }
-        document[@"direct_observation"] = direct;
-    }
-    write_fixture_json([@(out_dir) stringByAppendingPathComponent:@"native-clear.json"],
-                       document);
-    eu4_live_metal_shutdown(&adapter);
-    return 0;
-}
-
 }  // namespace
 
 int main() {
@@ -4127,9 +4115,6 @@ int main() {
     if (const char *out_dir = std::getenv("EU4_TEST_SIMPLE_RESOLVE_DIR");
         out_dir && out_dir[0])
         return run_simple_resolve_fixture(out_dir);
-    if (const char *out_dir = std::getenv("EU4_TEST_SIMPLE_CLEAR_DIR");
-        out_dir && out_dir[0])
-        return run_simple_clear_fixture(out_dir);
     @autoreleasepool {
         control_adapter_and_fallback_lifecycle();
         control_init_abi_witness_and_state_refusals();

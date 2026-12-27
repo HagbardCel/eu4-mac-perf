@@ -415,7 +415,7 @@ def _live_pixels(reference, actual):
     expected_bytes, expected = reference
     actual_bytes, observed = actual
     for field in ("width", "height", "format", "kind"):
-        if expected[field] != observed[field]:
+        if expected.get(field) != observed.get(field):
             raise EvidenceError(f"the live observations disagree on {field}")
     return compare_pixels(
         expected_bytes, actual_bytes, width=expected["width"], height=expected["height"],
@@ -478,10 +478,10 @@ def _reviewed_frames(args) -> dict:
         raise EvidenceError("live comparison requires independent acquisitions and launch receipts")
     anchor = expected.get("anchor")
     paired = bool(anchor and all(item[1].get("anchor") == anchor for item in inputs))
-    if (stability or any(item[1].get("anchor") or item[1]["mode"] == "metal-live"
-                         or item[1]["kind"] == "destination" for item in inputs)) and not paired:
+    if any(item[1].get("anchor") is not None for item in inputs) and not paired:
         raise EvidenceError("the acquisitions do not witness the same rendering situation")
-    if stability and (expected["kind"] != "frame" or observed["mode"] not in ("gl-live", "metal-live")):
+    if stability and (expected.get("kind") != "frame" or
+                      observed["mode"] not in ("gl-live", "metal-live")):
         raise EvidenceError("stability comparison needs a reconstructed GL or Metal frame")
     for role, frame in (("reference", expected), ("actual", observed)):
         for field in ("width", "height", "layout", "origin"):

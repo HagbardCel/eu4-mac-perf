@@ -334,6 +334,24 @@ class ShaderTranslationTests(unittest.TestCase):
                          (4, 4))
 
     @requires_compilers
+    def test_unused_declared_attribute_is_removed(self):
+        vertex = (
+            b"#version 120\n"
+            b"attribute vec2 in_POSITION;\n"
+            b"attribute vec2 in_UNUSED;\n"
+            b"varying vec2 v_uv;\n"
+            b"void main() { v_uv = in_POSITION;\n"
+            b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        fragment = (
+            b"#version 120\nvarying vec2 v_uv;\n"
+            b"void main() { gl_FragColor = vec4(v_uv, 0.0, 1.0); }\n")
+        report, output = self.translate(
+            vertex, fragment, locations={"in_POSITION": 0})
+        self.assertEqual(report["attributes"],
+                         {"in_POSITION": {"location": 0, "components": 2}})
+        self.assertNotIn("in_UNUSED", (output / "vertex.glsl").read_text())
+
+    @requires_compilers
     def test_uniform_extent_contract_scopes_array_padding(self):
         declared = (
             b"#version 120\nuniform vec4 Values[6];\nvarying vec2 v_coord;\n"

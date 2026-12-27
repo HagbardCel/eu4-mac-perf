@@ -266,11 +266,16 @@ static bool caller_original_clear(const void *address) {
     uint64_t rva = 0;
     if (caller_rva(address, &rva) && rva >= 0x15ea552 && rva < 0x15ea6b5)
         return true;
+    /* The synthetic fixture exposes a main-image GfxClear entry because it
+     * cannot place code at the pinned EU4 RVA. Never admit that fixture
+     * fallback in reconstructed-GL execution or from another image. */
+    if (g_config.gl_live) return false;
     static void *const symbol =
         [] { return dlsym(RTLD_DEFAULT, "GfxClear"); }();
     Dl_info info = {};
     return symbol != nullptr && dladdr(address, &info) &&
-           info.dli_saddr == symbol;
+           info.dli_saddr == symbol &&
+           (void *)info.dli_fbase == (void *)(uintptr_t)g_config.caller_base;
 }
 
 static bool caller_reconstructed_clear(const void *address) {
@@ -307,23 +312,76 @@ static bool caller_reconstructed_wrapper(const void *address) {
     return false;
 }
 
-static void *logical_engine_caller(void *caller) {
-    if (g_config.caller_base == 0) return caller;
+struct ClearOccurrence {
+    uint64_t caller;
+    uint32_t count;
+};
+static ClearOccurrence g_clear_occurrences[128];
+static size_t g_clear_occurrence_count;
+
+/* Caller-bound occurrence counters; the transaction lock owns the table. */
+static uint32_t next_clear_occurrence(uint64_t caller) {
+    for (size_t i = 0; i < g_clear_occurrence_count; ++i) {
+        if (g_clear_occurrences[i].caller == caller)
+            return ++g_clear_occurrences[i].count;
+    }
+    if (g_clear_occurrence_count >=
+        sizeof(g_clear_occurrences) / sizeof(g_clear_occurrences[0]))
+        return 0;
+    ClearOccurrence &entry = g_clear_occurrences[g_clear_occurrence_count++];
+    entry.caller = caller;
+    entry.count = 1;
+    return entry.count;
+}
+
+/* One stack walk shared by ordinary logical-caller normalization and the
+ * clear-boundary observer. A boundary is recognized only on the stack; no
+ * caller address is manufactured from the capture shape. */
+static void *discover_engine_caller(void *fallback, bool clear,
+                                    bool *original, bool *reconstructed) {
+    if (original != nullptr) *original = false;
+    if (reconstructed != nullptr) *reconstructed = false;
+    if (g_config.caller_base == 0) return fallback;
     void *stack[64];
     const int count = backtrace(stack, 64);
     bool inside = false;
     for (int i = 0; i < count; ++i) {
-        const bool wrapper = caller_pinned_wrapper(stack[i]) ||
-                             caller_reconstructed_wrapper(stack[i]);
+        bool orig = false, recon = false;
+        bool boundary;
+        if (clear) {
+            orig = caller_original_clear(stack[i]);
+            recon = caller_reconstructed_clear(stack[i]);
+            boundary = orig || recon;
+        } else {
+            boundary = caller_pinned_wrapper(stack[i]) ||
+                       caller_reconstructed_wrapper(stack[i]);
+        }
         if (!inside) {
-            inside = wrapper;
+            if (boundary) {
+                inside = true;
+                if (original != nullptr) *original = orig;
+                if (reconstructed != nullptr) *reconstructed = recon;
+            }
             continue;
         }
         uint64_t rva = 0;
-        if (caller_rva(stack[i], &rva) && !caller_pinned_wrapper(stack[i]))
+        if (clear) {
+            if (!orig && !recon && caller_rva(stack[i], &rva) &&
+                !caller_pinned_wrapper(stack[i]) &&
+                !caller_reconstructed_wrapper(stack[i]))
+                return stack[i];
+        } else if (caller_rva(stack[i], &rva) &&
+                   !caller_pinned_wrapper(stack[i])) {
             return stack[i];
+        }
     }
-    return caller;
+    if (original != nullptr) *original = false;
+    if (reconstructed != nullptr) *reconstructed = false;
+    return fallback;
+}
+
+static void *logical_engine_caller(void *caller) {
+    return discover_engine_caller(caller, false, nullptr, nullptr);
 }
 
 /* Recognize the selected `_GfxClear` boundary itself and return the engine
@@ -331,31 +389,7 @@ static void *logical_engine_caller(void *caller) {
  * boundary evidence. */
 static void *clear_engine_caller(void *fallback, bool *original,
                                  bool *reconstructed) {
-    *original = false;
-    *reconstructed = false;
-    if (g_config.caller_base == 0) return fallback;
-    void *stack[64];
-    const int count = backtrace(stack, 64);
-    bool inside = false;
-    for (int i = 0; i < count; ++i) {
-        const bool orig = caller_original_clear(stack[i]);
-        const bool recon = caller_reconstructed_clear(stack[i]);
-        if (!inside) {
-            if (orig || recon) {
-                inside = true;
-                *original = orig;
-                *reconstructed = recon;
-            }
-            continue;
-        }
-        uint64_t rva = 0;
-        if (!orig && !recon && caller_rva(stack[i], &rva) &&
-            !caller_pinned_wrapper(stack[i]) &&
-            !caller_reconstructed_wrapper(stack[i]))
-            return stack[i];
-    }
-    *original = *reconstructed = false;
-    return fallback;
+    return discover_engine_caller(fallback, true, original, reconstructed);
 }
 
 static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
@@ -376,7 +410,6 @@ static int select_submission(const Eu4Draw *draw, bool clear, void *caller) {
 // The original _GfxPresent call to SDL returns at this pinned-image RVA.
 static constexpr uint64_t kPresentSwapReturn = 0x15ea6db;
 static uint32_t g_engine_presentations;
-static uint32_t g_engine_clears;
 static uint32_t g_matching_transfers;
 
 static const void *engine_present_caller() {
@@ -707,17 +740,18 @@ static NSString *record_image(Transaction &tx, const Eu4GlObservation &observati
             @"origin": @"lower_left", @"sha256": text(digest), @"file": file} mutableCopy];
         NSString *destination_texture = event[@"destination_texture"];
         if (phase == 1 && destination_texture != nil) {
-            NSRange dash = [destination_texture rangeOfString:@"-"
-                                                       options:NSBackwardsSearch];
-            if (dash.location == NSNotFound) {
+            NSUInteger texture_index = [tx.acquisition.textures
+                indexOfObjectPassingTest:^BOOL(NSDictionary *item, NSUInteger, BOOL *) {
+                    return [item[@"id"] isEqual:destination_texture];
+                }];
+            if (texture_index == NSNotFound) {
                 tx.failure = @"observation_texture_identity";
                 tx.acquisition.output = nil;
                 tx.images[file] = nil;
                 tx.acquisition.bytes -= size;
                 return nil;
             }
-            record[@"texture"] = @([[destination_texture
-                substringFromIndex:dash.location + 1] integerValue]);
+            record[@"texture"] = @(texture_index);
             record[@"level"] = event[@"native"][@"level"];
         } else {
             NSUInteger target = [tx.acquisition.targets indexOfObjectPassingTest:
@@ -1099,11 +1133,13 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
     if (cap_kind == CAP_CLEAR && g_config.enabled) {
         clear_caller = clear_engine_caller(raw_caller, &clear_original,
                                            &clear_reconstructed);
-        if ((clear_original || clear_reconstructed) &&
-            caller_rva(clear_caller, &clear_caller_rva))
-            clear_invocation = ++g_engine_clears;
+        if (!(clear_original || clear_reconstructed) ||
+            !caller_rva(clear_caller, &clear_caller_rva))
+            clear_caller = nullptr;
     }
     pthread_mutex_lock(&g_transaction_lock);
+    if (clear_caller != nullptr && !g_finished)
+        clear_invocation = next_clear_occurrence(clear_caller_rva);
     if (!g_finished && !g_acquisition && !g_config.frames) {
         @autoreleasepool {
             if (g_config.transfer) {

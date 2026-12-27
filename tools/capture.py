@@ -2490,12 +2490,15 @@ def verified_frame(path: Path, *, role: str) -> tuple[bytes, dict]:
             result["scientific"]["problems"] or "bytes" not in frame):
         raise EvidenceError("image admission failed: " + "; ".join(
             operational["problems"] + result["scientific"]["problems"]))
-    if direct_image and frame.get("kind") == "clear":
-        if (not isinstance(frame.get("anchor"), dict) or
-                not isinstance(frame.get("clear_witness"), dict)):
-            raise EvidenceError("direct observation has an incomplete clear effect")
-    elif direct_image and (mode == "metal-live" or frame.get("anchor") is not None):
-        raise EvidenceError("direct observation has no admitted full-color clear effect")
+    if direct_image:
+        kind = frame.get("kind")
+        if kind == "clear":
+            if (not isinstance(frame.get("anchor"), dict) or
+                    not isinstance(frame.get("clear_witness"), dict)):
+                raise EvidenceError("direct observation has an incomplete clear effect")
+        elif (kind is not None or frame.get("anchor") is not None or
+              frame.get("clear_witness") is not None):
+            raise EvidenceError("direct observation has an unsupported effect witness")
     return frame.pop("bytes"), dict(frame, acquisition=acquisition, mode=mode,
                                     site=request.get("site"))
 

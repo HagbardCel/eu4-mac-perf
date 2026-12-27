@@ -35,6 +35,10 @@ Eu4Status eu4_shader_translate_program(
     Eu4TranslatedProgram **out, char *reason, size_t reason_size);
 
 const Eu4MetalProgram *eu4_translated_program(const Eu4TranslatedProgram *program);
+/* True when the translator assigned a free location because the engine binds
+ * no record for this declared active attribute. */
+bool eu4_translated_program_attribute_unbound(
+    const Eu4TranslatedProgram *program, uint32_t location);
 void eu4_translated_program_set_identity(Eu4TranslatedProgram *program,
                                          const char *vertex_identity,
                                          const char *fragment_identity);
