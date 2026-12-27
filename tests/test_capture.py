@@ -1837,6 +1837,8 @@ class CaptureRoleRoutingTests(unittest.TestCase):
              "C,I,D", 2, 2, True),
             ("after-presentation", {"mode": 4, "count": 3, "caller_rva": 0x1234},
              "C,P,C,D", 3, 3, True),
+            ("late-clear", {"start_clear": 1, "caller_rva": 0x1234},
+             "L,C", 0, 0, True),
             ("clear-resolve-draw", {"start_clear": 1, "submissions": 3, "caller_rva": 0x1234},
              "C,R,D", 0, 2, True),
             ("clear-resolve-final", {"start_clear": 1, "submissions": 2, "caller_rva": 0x1234},

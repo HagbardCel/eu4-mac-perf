@@ -4038,8 +4038,9 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
     for (const char *cursor = sequence ? sequence : ""; *cursor; ++cursor) {
         const char op = *cursor;
         Eu4Status status = EU4_OK;
-        if (op == 'C') {
-            status = eu4_live_metal_submit_op_at(adapter, &clear, caller, reason, sizeof reason);
+        if (op == 'C' || op == 'L') {
+            status = eu4_live_metal_submit_op_at(adapter, &clear,
+                op == 'L' && caller != 1 ? 1 : caller, reason, sizeof reason);
         } else if (op == 'D' || op == 'I') {
             draw.value.draw.draw.indexed = op == 'I';
             draw.value.draw.draw.index_buffer = op == 'I' ? index_index : EU4_NO_BUFFER;

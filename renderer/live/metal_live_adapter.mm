@@ -1894,6 +1894,20 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
         return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
                                "direct observation byte limit");
     }
+    if (op.kind == EU4_OP_CLEAR && adapter->direct_window_count == 1 &&
+        adapter->direct_window_start > 0 && op.value.clear.state.gl_captured &&
+        (op.value.clear.mask & EU4_CLEAR_COLOR) != 0 &&
+        op.value.clear.state.color_mask[0] && op.value.clear.state.color_mask[1] &&
+        op.value.clear.state.color_mask[2] && op.value.clear.state.color_mask[3] &&
+        (!op.value.clear.state.scissor ||
+         (op.value.clear.state.scissor_box[0] <= 0 &&
+          op.value.clear.state.scissor_box[1] <= 0 &&
+          op.value.clear.state.scissor_box[0] + op.value.clear.state.scissor_box[2] >= (int32_t)width &&
+          op.value.clear.state.scissor_box[1] + op.value.clear.state.scissor_box[3] >= (int32_t)height))) {
+        [journal.operations removeObjectsInRange:
+            NSMakeRange(0, adapter->direct_window_start)];
+        adapter->direct_window_start = 0;
+    }
     char file[64];
     const uint32_t operation = (uint32_t)(journal.operations.count - 1);
     std::snprintf(file, sizeof file, "observed-%u-post.bgra", operation);
