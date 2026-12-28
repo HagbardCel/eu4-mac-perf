@@ -2034,6 +2034,7 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         cases = (
             ("full-buffer-over-budget", "D,C", 1, None, {"EU4_TEST_METAL_HISTORY_BYTES": "4000"}, None),
             ("full-texture-over-budget", "D,C", 1, None, {"EU4_TEST_METAL_TEXTURE_BYTES": "4000"}, None),
+            ("full-program-over-budget", "D,C", 1, None, {"EU4_TEST_METAL_PROGRAM_BYTES": "4000"}, None),
             ("target-after-overflow", "D,C", 1, None,
              {"EU4_TEST_METAL_TEXTURE_BYTES": "4000", "EU4_TEST_METAL_CLEAR_TARGET_AFTER_OVERFLOW": "1"}, None),
             ("predecessor-op-limit", "C", 1, None, {"EU4_TEST_METAL_HISTORY_FRAMES": "100000"}, None),

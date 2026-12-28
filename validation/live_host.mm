@@ -3781,6 +3781,14 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
           "void main() { gl_FragColor = UNIFORM0; }\n"
         : "#version 120\nuniform vec4 UNIFORM0[6];\n"
           "void main() { gl_FragColor = UNIFORM0[0] + UNIFORM0[5]; }\n";
+    const uint64_t program_bytes = fixture_env_hex("EU4_TEST_METAL_PROGRAM_BYTES", 0);
+    if (program_bytes > (1u << 20)) return fail(12);
+    std::string vertex_text = vertex_source;
+    std::string fragment_text = fragment_source;
+    if (program_bytes > vertex_text.size())
+        vertex_text.append(program_bytes - vertex_text.size(), ' ');
+    if (program_bytes > fragment_text.size())
+        fragment_text.append(program_bytes - fragment_text.size(), ' ');
     Eu4ShaderAttributeInput attr_in = {};
     std::snprintf(attr_in.name, sizeof attr_in.name, "in_POSITION");
     attr_in.components = 2;
@@ -3790,10 +3798,10 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
     if (eu4_live_metal_reserve_shader(adapter, &sh_slot, reason, sizeof reason) != EU4_OK ||
         eu4_live_metal_publish_shader(adapter, sh_slot, shader_header, reason, sizeof reason) != EU4_OK ||
         eu4_live_metal_shader_add_stage(adapter, shader_header, true,
-            reinterpret_cast<const uint8_t *>(vertex_source), std::strlen(vertex_source),
+            reinterpret_cast<const uint8_t *>(vertex_text.data()), vertex_text.size(),
             digest, sizeof digest, reason, sizeof reason) != EU4_OK ||
         eu4_live_metal_shader_add_stage(adapter, shader_header, false,
-            reinterpret_cast<const uint8_t *>(fragment_source), std::strlen(fragment_source),
+            reinterpret_cast<const uint8_t *>(fragment_text.data()), fragment_text.size(),
             digest, sizeof digest, reason, sizeof reason) != EU4_OK ||
         eu4_live_metal_shader_translate_link(adapter, shader_header, &attr_in, 1,
             &program, reason, sizeof reason) != EU4_OK)
