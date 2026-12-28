@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "adapter_metal_common.h"
+#include "../draw_semantics.h"
 #include "metal/shader_translate.h"
 #include "engine/gfx_draw.hpp"
 #include "process_identity.h"
@@ -308,10 +309,8 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
         return;
     }
     NSString *name = numbered(@"texture", index);
-    if (j.deferred_problem != nil) {
-        [j.texture_ids addObject:name];
-        return;
-    }
+    [j.texture_ids addObject:name];
+    if (j.deferred_problem != nil) return;
     NSMutableArray *levels = [NSMutableArray array];
     for (size_t i = 0; i < texture.level_count; ++i) {
         const auto &level = texture.levels[i];
@@ -334,7 +333,6 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
                                                  level.faces[face]);
                 if (!data) {
                     capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
-                    if (a->journal) [a->journal->texture_ids addObject:name];
                     return;
                 }
                 [faces addObject:@{@"face": @(face), @"data": data}];
@@ -344,14 +342,12 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
             NSString *data = capture_payload(j, numbered(name, i), level.data);
             if (!data) {
                 capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
-                if (a->journal) [a->journal->texture_ids addObject:name];
                 return;
             }
             record[@"data"] = data;
         }
         [levels addObject:record];
     }
-    [j.texture_ids addObject:name];
     [j.textures addObject:@{@"id": name, @"target": @(texture.target),
         @"base_level": @(texture.base_level), @"max_level": @(texture.max_level), @"levels": levels}];
 }
@@ -360,16 +356,17 @@ void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &s
                      const Eu4MetalProgram *program_meta) {
     if (!a->journal) return;
     auto &j = *a->journal;
-    if (index == j.programs.count && j.deferred_problem != nil) {
-        [j.programs addObject:@{@"id": numbered(@"program", index)}];
+    if (index != j.programs.count) {
+        capture_problem(a, @"program identity is outside the capture");
         return;
     }
+    NSString *program_id = numbered(@"program", index);
+    [j.programs addObject:@{@"id": program_id}];
+    if (j.deferred_problem != nil) return;
     NSString *vertex = capture_payload(j, numbered(@"vertex", index), source.vertex);
     NSString *fragment = capture_payload(j, numbered(@"fragment", index), source.fragment);
-    if (!vertex || !fragment || index != j.programs.count) {
+    if (!vertex || !fragment) {
         capture_problem(a, j.projection_error ?: @"program identity is outside the capture");
-        if (a->journal && index == a->journal->programs.count)
-            [a->journal->programs addObject:@{@"id": numbered(@"program", index)}];
         return;
     }
     if (program_meta == nullptr) {
@@ -391,11 +388,10 @@ void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &s
         [samplers addObject:@{@"name": text(sampler.name), @"unit": @(unit),
                               @"flip_v": @(sampler.flip_v ? YES : NO)}];
     }
-    [j.programs addObject:@{@"id": numbered(@"program", index),
+    j.programs[(NSUInteger)index] = @{@"id": program_id,
         @"vertex": @{@"source": vertex}, @"fragment": @{@"source": fragment},
-        @"translation": @{@"attributes": attributes, @"samplers": samplers}}];
+        @"translation": @{@"attributes": attributes, @"samplers": samplers}};
 }
-
 void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op,
                        const Eu4MetalProgram *resolved) {
     if (!a->journal) return;
@@ -1239,13 +1235,12 @@ Eu4Status eu4_live_metal_create_buffer(Eu4LiveMetalAdapter *adapter,
     if (adapter->journal) {
         auto &j = *adapter->journal;
         NSString *id_ = numbered(@"buffer", index);
-        if (index == j.buffer_ids.count && j.deferred_problem != nil) {
-            [j.buffer_ids addObject:id_];
-        } else if (index != j.buffer_ids.count || !capture_payload(j, id_, payload)) {
+        if (index != j.buffer_ids.count)
+            capture_problem(adapter, @"buffer allocation is outside the capture");
+        else if (j.deferred_problem == nil && !capture_payload(j, id_, payload))
             capture_problem(adapter, j.projection_error ?: @"buffer allocation is outside the capture");
-            if (adapter->journal && index == adapter->journal->buffer_ids.count)
-                [adapter->journal->buffer_ids addObject:id_];
-        } else [j.buffer_ids addObject:id_];
+        if (adapter->journal && index == adapter->journal->buffer_ids.count)
+            [adapter->journal->buffer_ids addObject:id_];
     }
     *out_index = index;
     return EU4_OK;
@@ -1981,17 +1976,24 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
     }
     const bool default_clear = op.kind == EU4_OP_CLEAR &&
         target == adapter->default_target;
+    Eu4Target target_definition = {};
+    bool target_present = (NSUInteger)target < journal.targets.count;
+    if (target_present) {
+        NSDictionary *description = journal.targets[(NSUInteger)target];
+        target_definition.width = [description[@"width"] unsignedIntValue];
+        target_definition.height = [description[@"height"] unsignedIntValue];
+        target_definition.depth_bits = [description[@"depth_bits"] unsignedIntValue];
+        target_definition.stencil_bits = [description[@"stencil_bits"] unsignedIntValue];
+        NSArray *color_bits = description[@"color_bits"];
+        for (NSUInteger i = 0; i < 4 && i < color_bits.count; i++)
+            target_definition.color_bits[i] = [color_bits[i] unsignedIntValue];
+    }
     const bool full_color_clear = op.kind == EU4_OP_CLEAR &&
         adapter->direct_window_count == 1 && op.value.clear.state.gl_captured &&
-        (op.value.clear.mask & EU4_CLEAR_COLOR) != 0 &&
-        op.value.clear.state.color_mask[0] && op.value.clear.state.color_mask[1] &&
-        op.value.clear.state.color_mask[2] && op.value.clear.state.color_mask[3] &&
-        (!op.value.clear.state.scissor ||
-         (op.value.clear.state.scissor_box[0] <= 0 &&
-          op.value.clear.state.scissor_box[1] <= 0 &&
-          op.value.clear.state.scissor_box[0] + op.value.clear.state.scissor_box[2] >= (int32_t)width &&
-          op.value.clear.state.scissor_box[1] + op.value.clear.state.scissor_box[3] >= (int32_t)height));
-    if (full_color_clear && (NSUInteger)target < journal.targets.count) {
+        target_present &&
+        (eu4_gfx_effective_clear_aspects(&target_definition,
+                                         &op.value.clear) & EU4_ASPECT_COLOR) != 0;
+    if (full_color_clear) {
         NSDictionary *selected = journal.targets[(NSUInteger)target];
         NSMutableDictionary *minimal = [selected mutableCopy];
         minimal[@"id"] = @"target-0";

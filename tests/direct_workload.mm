@@ -478,20 +478,16 @@ static int run_drawable_capture_control(bool startup_msaa = false, bool engine_p
     if (!drawable) return 4;
     const char *probe_mode = getenv("EU4_TEST_STARTUP_PROBE");
     const bool shared_probe = probe_mode && std::strcmp(probe_mode, "shared-glend") == 0;
-    const bool sameview_noclear_probe = probe_mode && std::strcmp(probe_mode, "sameview-noclear-glend") == 0;
-    const bool sameview_probe = (probe_mode && std::strcmp(probe_mode, "sameview-glend") == 0) || sameview_noclear_probe;
+    const bool noclear_probe = probe_mode && std::strcmp(probe_mode, "noclear-glend") == 0;
+    const bool resource_failure_probe = probe_mode && std::strcmp(probe_mode, "resource-fail") == 0;
     NSOpenGLContext *probe = startup_msaa
         ? [[NSOpenGLContext alloc] initWithFormat:(shared_probe ? format : base_fmt)
                                      shareContext:(shared_probe ? drawable : nil)] : nil;
     if (probe) {
         GLint max_tex = 0;
-        if (sameview_probe) {
-            [window orderBack:nil];
-            [probe setView:window.contentView];
-        }
         [probe makeCurrentContext];
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
-        if (probe_mode && (std::strcmp(probe_mode, "glend") == 0 || shared_probe || sameview_probe)) {
+        if (probe_mode && (std::strcmp(probe_mode, "glend") == 0 || shared_probe || noclear_probe)) {
             GLuint tex = 0;
             uint32_t px = 0xffffffffu;
             glGenTextures(1, &tex);
@@ -503,8 +499,47 @@ static int run_drawable_capture_control(bool startup_msaa = false, bool engine_p
             glVertex2f(0.0f, 1.0f);
             glEnd();
             if (!shared_probe) glDeleteTextures(1, &tex);
+        } else if (resource_failure_probe) {
+            const GLuint program = compile_control_program(
+                "#version 120\nattribute vec2 Position; void main(){gl_Position=vec4(Position,0,1);}",
+                "#version 120\nuniform vec4 ProbeTint; void main(){gl_FragColor=ProbeTint;}");
+            const GLint position = glGetAttribLocation(program, "Position");
+            if (position < 0) return 4;
+            const GLfloat triangle[] = {-1, -1, 3, -1, -1, 3};
+            GLuint texture = 0, target = 0, vertex = 0, depth = 0;
+            glGenTextures(1, &texture);
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 8, 6, 0, GL_RGBA,
+                         GL_UNSIGNED_BYTE, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glGenRenderbuffers(1, &depth);
+            glBindRenderbuffer(GL_RENDERBUFFER, depth);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 8, 6);
+            glGenFramebuffers(1, &target);
+            glBindFramebuffer(GL_FRAMEBUFFER, target);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                   GL_TEXTURE_2D, texture, 0);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                      GL_RENDERBUFFER, depth);
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                return 4;
+            glGenBuffers(1, &vertex);
+            glBindBuffer(GL_ARRAY_BUFFER, vertex);
+            glBufferData(GL_ARRAY_BUFFER, sizeof(triangle), triangle, GL_STATIC_DRAW);
+            glVertexAttribPointer((GLuint)position, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+            glEnableVertexAttribArray((GLuint)position);
+            glUseProgram(program);
+            glViewport(0, 0, 8, 6);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glDisable(GL_BLEND);
+            glUseProgram(0);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
         }
-        if (sameview_probe) [probe clearDrawable];
         [NSOpenGLContext clearCurrentContext];
     }
     [window orderBack:nil];
@@ -516,7 +551,7 @@ static int run_drawable_capture_control(bool startup_msaa = false, bool engine_p
         CGLEnable(drawable.CGLContextObj, kCGLCESurfaceBackingSize)) return 4;
     if (startup_msaa) {
         glViewport(0, 0, 4, 4);
-        if (!sameview_noclear_probe) {
+        if (!noclear_probe) {
             glClearColor(0, 1, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT);
         }

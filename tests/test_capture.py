@@ -393,9 +393,9 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual((failed["status"], failed["reason"], failed["frame_count"]),
                          ("incomplete", "presentation_continuity_unestablished", 1))
 
-        # An isolated startup probe context (distinct CGL share group)
-        # reanchors cleanly; unverified/shared views require a full defining
-        # clear on the new context, and shared-share-group probes fail closed.
+        # A non-empty startup probe in a distinct CGL share group reanchors
+        # only after invalidating the drawable; shared-share-group probes fail
+        # closed and a missing defining clear remains unsupported.
         probe_glend = self.prepare(frames=1, startup=1, max_operations=8)
         self.render(control="startup-msaa", environment={
             **capture.runtime_environment(probe_glend), "EU4_TEST_STARTUP_PROBE": "glend"})
@@ -404,20 +404,12 @@ class CaptureTests(unittest.TestCase):
                          ("complete", "complete", 1))
         self.assertEqual(reanchored.get("skipped_startup_contexts"), 1)
         self.assertEqual(reanchored.get("skipped_startup_probe_submissions"), 1)
+        self.assertTrue(reanchored.get("skipped_startup_drawable_invalidated"))
         self.assertTrue(capture.verify(probe_glend)["ok"])
-
-        sameview_cleared = self.prepare(frames=1, startup=1, max_operations=8)
-        self.render(control="startup-msaa", environment={
-            **capture.runtime_environment(sameview_cleared), "EU4_TEST_STARTUP_PROBE": "sameview-glend"})
-        cleared_report = self.report(sameview_cleared)
-        self.assertEqual((cleared_report["status"], cleared_report["projection"], cleared_report["frame_count"]),
-                         ("complete", "complete", 1))
-        self.assertTrue(cleared_report.get("skipped_startup_drawable_invalidated"))
-        self.assertTrue(capture.verify(sameview_cleared)["ok"])
 
         for mode, expected_status, expected_reason in (
             ("shared-glend", "incomplete", "context_or_thread_changed"),
-            ("sameview-noclear-glend", "unsupported", "drawable_continuity_unrepresented"),
+            ("noclear-glend", "unsupported", "drawable_continuity_unrepresented"),
         ):
             with self.subTest(probe_mode=mode):
                 probe_bad = self.prepare(frames=1, startup=1, max_operations=8)
@@ -427,6 +419,27 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual(rejected["status"], expected_status, rejected)
                 self.assertIn(expected_reason, rejected["reason"], rejected)
                 self.assertFalse(capture.verify(probe_bad)["ok"])
+
+    def test_startup_resource_failure_discards_partial_canonical_state(self):
+        def acquire(probe=None):
+            directory = self.prepare(frames=1, startup=1, max_operations=8)
+            environment = capture.runtime_environment(directory)
+            if probe is not None:
+                environment = {**environment, "EU4_TEST_STARTUP_PROBE": probe}
+            self.render(control="startup-msaa", environment=environment)
+            return directory
+
+        baseline = acquire()
+        failed = acquire("resource-fail")
+        report = self.report(failed)
+        self.assertEqual((report["status"], report["projection"], report["frame_count"]),
+                         ("complete", "complete", 1))
+        self.assertEqual(report.get("skipped_startup_contexts"), 1)
+        self.assertEqual(report.get("skipped_startup_probe_submissions"), 1)
+        self.assertTrue(report.get("skipped_startup_drawable_invalidated"))
+        self.assertTrue(capture.verify(failed)["ok"])
+        self.assertEqual(json.loads((failed / "workload.json").read_text()),
+                         json.loads((baseline / "workload.json").read_text()))
 
     def test_native_unselected_startup_swap_retains_both_requested_engine_frames(self):
         binary = support.direct(self, "x86_64")

@@ -601,8 +601,6 @@ struct Transaction {
     int directory = -1;
     const void *context;
     CGLShareGroupObj share_group = NULL;
-    __weak NSView *view = nil;
-    enum ViewState { VIEW_NONE, VIEW_KNOWN, VIEW_UNKNOWN } view_state = VIEW_NONE;
     uint64_t thread = 0;
     uint64_t start_ms;
     bool forwarding = false;
@@ -618,30 +616,11 @@ static std::atomic<Transaction *> g_acquisition;
 static bool g_finished;
 static uint32_t g_presentations;
 
-static void record_context_view(Transaction &tx, NSOpenGLContext *cocoa) {
-    NSOpenGLContext *resolved = cocoa ?: (NSThread.isMainThread ? [NSOpenGLContext currentContext] : nil);
-    if (!resolved || resolved.CGLContextObj != tx.context) {
-        if (tx.view_state == Transaction::VIEW_NONE)
-            tx.view_state = Transaction::VIEW_UNKNOWN;
-        return;
-    }
-    NSView *view = resolved.view;
-    if (!view) return;
-    if (tx.view_state == Transaction::VIEW_NONE) {
-        tx.view = view;
-        tx.view_state = Transaction::VIEW_KNOWN;
-    } else if (tx.view_state == Transaction::VIEW_KNOWN && tx.view != view) {
-        tx.view_state = Transaction::VIEW_UNKNOWN;
-        tx.view = nil;
-    }
-}
-
-static void start(Transaction &tx, void *caller, NSOpenGLContext *cocoa = nil) {
+static void start(Transaction &tx, void *caller) {
     tx.start_ms = monotonic_ms();
     tx.acquisition.byte_limit = g_config.max_bytes;
     tx.context = CGLGetCurrentContext();
     tx.share_group = tx.context ? CGLGetShareGroup((CGLContextObj)tx.context) : NULL;
-    record_context_view(tx, cocoa);
     pthread_threadid_np(NULL, &tx.thread);
     tx.directory = open(g_config.directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     NSData *request = tx.directory < 0 ? nil : read_relative(tx.directory, @"request.json");
@@ -867,10 +846,9 @@ static void acquisition_deadline(void *) {
     pthread_mutex_unlock(&g_transaction_lock);
 }
 
-static void begin_transaction(void *caller, NSString *boundary,
-                              NSOpenGLContext *cocoa = nil) {
+static void begin_transaction(void *caller, NSString *boundary) {
     g_acquisition = new Transaction{};
-    start(*g_acquisition.load(), caller, cocoa);
+    start(*g_acquisition.load(), caller);
     g_acquisition.load()->report[@"start"] = boundary;
     dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,
         (int64_t)g_config.duration_ms * NSEC_PER_MSEC),
@@ -1049,67 +1027,52 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
 }
 
 static bool reanchor_empty_transaction(Transaction &tx, CGLContextObj current,
-                                       uint64_t thread, NSOpenGLContext *cocoa) {
-    if (!g_config.frames || tx.failure || tx.forwarding || !current || tx.frames != 0)
+                                       uint64_t thread) {
+    if (!g_config.frames || tx.failure || tx.forwarding || !current || tx.frames != 0 ||
+        current == tx.context)
         return false;
-    if (current == tx.context) {
-        record_context_view(tx, cocoa);
+    if (tx.acquisition.operations.count != 0 || tx.artifacts.count != 0)
         return false;
-    }
     const NSUInteger dropped = tx.submissions.count;
-    const bool empty = dropped == 0 && tx.lifecycle.count == 0 &&
-                       tx.acquisition.operations.count == 0 && tx.artifacts.count == 0;
-    if (!empty && (!g_config.startup || tx.acquisition.operations.count != 0 ||
-                   tx.artifacts.count != 0)) {
+    const bool empty = dropped == 0 && tx.lifecycle.count == 0 && !tx.drawable_needs_clear;
+    if (!empty && !g_config.startup)
         return false;
-    }
-    // Reanchor only across distinct CGL share groups (never matched by
-    // submission name). If view isolation is unproven for a non-empty startup
-    // context, invalidate the drawable until a full defining clear occurs.
     const CGLShareGroupObj new_share = CGLGetShareGroup(current);
-    NSOpenGLContext *next_cocoa = cocoa ?: (NSThread.isMainThread ? [NSOpenGLContext currentContext] : nil);
-    const bool next_known = next_cocoa && next_cocoa.CGLContextObj == current;
-    NSView *prev_view = tx.view;
-    NSView *new_view = next_known ? next_cocoa.view : nil;
-    const bool share_distinct = tx.share_group != NULL && new_share != NULL &&
-                                tx.share_group != new_share;
-    if (!share_distinct) return false;
-    const bool view_isolated =
-        empty ||
-        tx.view_state == Transaction::VIEW_NONE ||
-        (tx.view_state == Transaction::VIEW_KNOWN && prev_view != nil &&
-         new_view != nil && prev_view != new_view);
+    if (tx.share_group == NULL || new_share == NULL || tx.share_group == new_share)
+        return false;
     tx.context = current;
     tx.share_group = new_share;
-    tx.view = new_view;
-    tx.view_state = !next_known ? Transaction::VIEW_UNKNOWN :
-                    (new_view ? Transaction::VIEW_KNOWN : Transaction::VIEW_NONE);
     tx.thread = thread;
     if (dropped != 0) {
         [tx.submissions removeAllObjects];
-        tx.unrepresented = nil;
-        tx.projection_valid = true;
         NSUInteger prior = [tx.report[@"skipped_startup_probe_submissions"] unsignedIntegerValue];
         tx.report[@"skipped_startup_probe_submissions"] = @(prior + dropped);
     }
-    if (!view_isolated) {
+    tx.unrepresented = nil;
+    tx.projection_valid = true;
+    tx.metadata_bytes = 0;
+    [tx.lifecycle removeAllObjects];
+    [tx.observations removeAllObjects];
+    [tx.images removeAllObjects];
+    tx.acquisition = Eu4GlAcquisition();
+    tx.acquisition.byte_limit = g_config.max_bytes;
+    if (!empty) {
         tx.drawable_needs_clear = true;
         tx.report[@"skipped_startup_drawable_invalidated"] = @YES;
     }
-    [tx.acquisition.target_defined removeAllObjects];
-    [tx.lifecycle removeAllObjects];
-    [tx.acquisition.generations removeAllObjects];
-    [tx.acquisition.cpu_texture_writes removeAllObjects];
-    [tx.acquisition.opaque_texture_writes removeAllObjects];
-    tx.metadata_bytes = 0;
+    [tx.report removeObjectForKey:@"context"];
+    [tx.report removeObjectForKey:@"context_class"];
+    if (NSThread.isMainThread) {
+        NSOpenGLContext *cocoa = [NSOpenGLContext currentContext];
+        if (cocoa && cocoa.CGLContextObj == current)
+            tx.report[@"context_class"] = NSStringFromClass(cocoa.class);
+    }
     tx.report[@"thread"] = @(tx.thread);
-    if (next_known) tx.report[@"context_class"] = NSStringFromClass(next_cocoa.class);
     tx.report[@"activated_context"] = [NSString stringWithFormat:@"%p", tx.context];
     NSUInteger skipped = [tx.report[@"skipped_startup_contexts"] unsignedIntegerValue];
     tx.report[@"skipped_startup_contexts"] = @(skipped + 1);
     return true;
 }
-
 static void observe_activation(NSOpenGLContext *context, SEL selector) {
     g_current(context, selector);
     CGLContextObj current = CGLGetCurrentContext();
@@ -1120,7 +1083,7 @@ static void observe_activation(NSOpenGLContext *context, SEL selector) {
         Transaction *tx = g_acquisition.load();
         if (!tx && g_config.startup) {
             @autoreleasepool {
-                begin_transaction(nullptr, @"context_activation", context);
+                begin_transaction(nullptr, @"context_activation");
                 g_acquisition.load()->report[@"context_class"] = NSStringFromClass(context.class);
                 g_acquisition.load()->report[@"activated_context"] =
                     [NSString stringWithFormat:@"%p", current];
@@ -1128,7 +1091,7 @@ static void observe_activation(NSOpenGLContext *context, SEL selector) {
         } else if (tx) {
             uint64_t thread = 0;
             pthread_threadid_np(NULL, &thread);
-            @autoreleasepool { reanchor_empty_transaction(*tx, current, thread, context); }
+            @autoreleasepool { reanchor_empty_transaction(*tx, current, thread); }
         }
     }
     pthread_mutex_unlock(&g_transaction_lock);
@@ -1234,7 +1197,7 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
         uint64_t thread = 0;
         pthread_threadid_np(NULL, &thread);
         CGLContextObj current = CGLGetCurrentContext();
-        reanchor_empty_transaction(tx, current, thread, nil);
+        reanchor_empty_transaction(tx, current, thread);
         if (thread != tx.thread || current != tx.context) {
             if (!tx.failure) {
                 tx.status = @"incomplete";
@@ -1557,10 +1520,8 @@ static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_st
             uint64_t thread = 0;
             pthread_threadid_np(NULL, &thread);
             CGLContextObj current = CGLGetCurrentContext();
-            reanchor_empty_transaction(tx, current, thread, nil);
+            reanchor_empty_transaction(tx, current, thread);
             if (thread != tx.thread || current != tx.context) {
-                NSOpenGLContext *next_cocoa = NSThread.isMainThread ? [NSOpenGLContext currentContext] : nil;
-                NSView *next_view = (next_cocoa && next_cocoa.CGLContextObj == current) ? next_cocoa.view : nil;
                 tx.status = @"incomplete";
                 tx.failure = @"resource_context_or_thread_changed";
                 tx.report[@"resource_conflict"] = @{@"thread": @(thread),
@@ -1568,10 +1529,6 @@ static void lifecycle(NSString *kind, GLuint name, NSString *action, bool new_st
                     @"previous_context": [NSString stringWithFormat:@"%p", tx.context],
                     @"share_group_distinct": @(tx.share_group && current &&
                         tx.share_group != CGLGetShareGroup(current)),
-                    @"previous_view_state": @(tx.view_state),
-                    @"previous_view": [NSString stringWithFormat:@"%p", tx.view],
-                    @"new_view": [NSString stringWithFormat:@"%p", next_view],
-                    @"same_view": @(tx.view != nil && tx.view == next_view),
                     @"kind": kind, @"name": @(name), @"action": action};
             } else {
                 if ([kind isEqual:@"texture"] && ![action isEqual:@"delete"] &&
