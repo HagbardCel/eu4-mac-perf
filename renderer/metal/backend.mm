@@ -1042,7 +1042,9 @@ static Eu4Status check_program_workload(const Eu4Workload *workload,
                               "captured uniform %s is not a floating-point "
                               "scalar or vector array", member->name);
         }
-        if (uniform->elements < elements) {
+        if (member->array_length == 0
+                ? uniform->elements != elements
+                : uniform->elements < elements) {
             return set_reason(reason, reason_size, mismatch,
                               "captured uniform %s has %u elements, but the "
                               "program requires %u", member->name,
@@ -1824,7 +1826,7 @@ static bool renderable_texture_format(MTLPixelFormat format) {
 /* Descriptor capabilities are admitted before any native resource or pipeline
  * is created. The depths are retained for texture allocation. */
 static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
-                                            char *reason,
+                                            const Eu4ObservationSchedule *schedule, char *reason,
                                             size_t reason_size) {
     const Eu4Workload *workload = resources->workload;
     resources->texture_depths.assign(workload->texture_count, 0);
@@ -1844,6 +1846,16 @@ static Eu4Status check_texture_capabilities(Eu4MetalResources *resources,
             if (depth > resources->texture_depths[binding->texture_index]) {
                 resources->texture_depths[binding->texture_index] = depth;
             }
+        }
+    }
+    for (size_t i = 0; schedule && i < schedule->count; ++i) {
+        Eu4Observation item = schedule->items[i];
+        Eu4ObservationExtent extent;
+        if (!eu4_observation_resource(workload, &item, &extent))
+            return set_reason(reason, reason_size, EU4_UNSUPPORTED, "observation resource is unsupported");
+        if (extent.target_backing < 0) {
+            int32_t depth = item.level - workload->textures[item.target].base_level;
+            resources->texture_depths[item.target] = std::max(resources->texture_depths[item.target], depth);
         }
     }
     for (size_t i = 0; i < workload->texture_count; i++) {
@@ -3605,15 +3617,13 @@ static bool target_color_copy_compatible(const Eu4Target *src,
            dst->internal_format == src->internal_format;
 }
 
-static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
-                                          const Eu4Workload *workload,
-                                          const Eu4Transfer *transfer, size_t i,
-                                          char *reason, size_t reason_size) {
-    if (transfer->source_target >= resources->targets.size()) {
+static Eu4Status check_standalone_transfer(
+    const Eu4Target *src, const Eu4Texture *destination,
+    const Eu4Transfer *transfer, size_t i, char *reason, size_t reason_size) {
+    if (src == nullptr || destination == nullptr || transfer == nullptr) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                          "operation %zu transfers from a missing target", i);
+                          "standalone transfer inputs are missing");
     }
-    const Eu4Target *src = &current_targets(resources)[transfer->source_target];
     if (src->samples != 1 && src->samples != 4) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "operation %zu source sample count is not supported on Metal", i);
@@ -3623,6 +3633,18 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "operation %zu depth, stencil, scissored or sRGB transfer is not implemented on Metal", i);
     }
+    const Eu4TextureLevel *level = eu4_gfx_texture_level(destination, 0);
+    MTLPixelFormat dst_format = MTLPixelFormatInvalid;
+    if (destination->target != GL_TEXTURE_2D ||
+        destination->base_level != 0 || level == nullptr ||
+        level->compressed ||
+        level->internal_format != src->internal_format ||
+        texture_pixel_format(level, &dst_format, reason, reason_size) != EU4_OK ||
+        !renderable_texture_format(dst_format)) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "operation %zu standalone texture transfer "
+                          "requires a matching renderable 2D colour level", i);
+    }
     const int32_t sw = transfer->src_rect[2] - transfer->src_rect[0];
     const int32_t sh = transfer->src_rect[3] - transfer->src_rect[1];
     const int32_t dw = transfer->dst_rect[2] - transfer->dst_rect[0];
@@ -3631,6 +3653,27 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "operation %zu scaled or flipped transfer is not implemented on Metal", i);
     }
+    if (transfer->src_rect[0] != 0 || transfer->src_rect[1] != 0 ||
+        transfer->dst_rect[0] != 0 || transfer->dst_rect[1] != 0 ||
+        sh != src->height || dh != level->height ||
+        sw > src->width || dw > level->width) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "operation %zu standalone texture transfer requires "
+                          "full source and destination extents for height; only "
+                          "full-height left-edge copies are supported", i);
+    }
+    return EU4_OK;
+}
+
+static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
+                                          const Eu4Workload *workload,
+                                          const Eu4Transfer *transfer, size_t i,
+                                          char *reason, size_t reason_size) {
+    if (transfer->source_target >= resources->targets.size()) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "operation %zu transfers from a missing target", i);
+    }
+    const Eu4Target *src = &current_targets(resources)[transfer->source_target];
     int32_t dst_target_index = -1;
     if (transfer->dst_is_texture) {
         if (transfer->destination_texture >= resources->textures.size()) {
@@ -3647,33 +3690,9 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
                 return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                                   "operation %zu transfers to a missing texture", i);
             }
-            const Eu4Texture *destination =
-                &workload->textures[transfer->destination_texture];
-            const Eu4TextureLevel *level =
-                eu4_gfx_texture_level(destination, 0);
-            MTLPixelFormat dst_format = MTLPixelFormatInvalid;
-            if (destination->target != GL_TEXTURE_2D ||
-                destination->base_level != 0 || level == nullptr ||
-                level->compressed ||
-                level->internal_format != src->internal_format ||
-                texture_pixel_format(level, &dst_format, reason, reason_size) !=
-                    EU4_OK ||
-                !renderable_texture_format(dst_format)) {
-                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "operation %zu standalone texture transfer "
-                                  "requires a matching renderable 2D colour level", i);
-            }
-            if (transfer->src_rect[0] != 0 || transfer->src_rect[1] != 0 ||
-                transfer->src_rect[2] != src->width ||
-                transfer->src_rect[3] != src->height ||
-                transfer->dst_rect[0] != 0 || transfer->dst_rect[1] != 0 ||
-                transfer->dst_rect[2] != level->width ||
-                transfer->dst_rect[3] != level->height) {
-                return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                                  "operation %zu standalone texture transfer "
-                                  "requires full source and destination extents", i);
-            }
-            return EU4_OK;
+            return check_standalone_transfer(
+                src, &workload->textures[transfer->destination_texture],
+                transfer, i, reason, reason_size);
         }
     } else {
         if (transfer->destination_target >= resources->targets.size()) {
@@ -3681,6 +3700,23 @@ static Eu4Status check_transfer_supported(Eu4MetalResources *resources,
                               "operation %zu transfers to a missing target", i);
         }
         dst_target_index = (int32_t)transfer->destination_target;
+    }
+    if (src->samples != 1 && src->samples != 4) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "operation %zu source sample count is not supported on Metal", i);
+    }
+    if (transfer->mask != EU4_CLEAR_COLOR || transfer->scissor ||
+        transfer->framebuffer_srgb) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "operation %zu depth, stencil, scissored or sRGB transfer is not implemented on Metal", i);
+    }
+    const int32_t sw = transfer->src_rect[2] - transfer->src_rect[0];
+    const int32_t sh = transfer->src_rect[3] - transfer->src_rect[1];
+    const int32_t dw = transfer->dst_rect[2] - transfer->dst_rect[0];
+    const int32_t dh = transfer->dst_rect[3] - transfer->dst_rect[1];
+    if (sw <= 0 || sh <= 0 || sw != dw || sh != dh) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "operation %zu scaled or flipped transfer is not implemented on Metal", i);
     }
     const Eu4Target *dst = &current_targets(resources)[dst_target_index];
     if (!target_color_copy_compatible(src, dst)) {
@@ -3727,68 +3763,91 @@ static Eu4Status encode_target_color_copy(
     return EU4_OK;
 }
 
+static Eu4Status encode_target_to_standalone(
+    Eu4MetalResources *resources, uint32_t src_index, uint32_t dst_texture_index,
+    uint32_t width, uint32_t height, bool full, id<MTLCommandBuffer> command,
+    char *reason, size_t reason_size) {
+    Eu4Status status = ensure_target_initialized(resources, src_index, command,
+                                                 reason, reason_size);
+    if (status != EU4_OK) return status;
+    const Eu4Target *source_definition = &current_targets(resources)[src_index];
+    Eu4MetalTargetEntry &source_entry = resources->targets[src_index];
+    if (!source_entry.color_defined) {
+        return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                          "transfer requires defined source colour contents");
+    }
+    id<MTLTexture> source = source_entry.color;
+    if (source_definition->samples > 1) {
+        status = resolve_multisample_target(resources, src_index, command,
+                                            reason, reason_size);
+        if (status != EU4_OK) return status;
+        source = source_entry.resolve;
+    }
+    id<MTLTexture> destination = resources->textures[dst_texture_index].texture;
+    if (destination == nil || destination.textureType != MTLTextureType2D ||
+        destination.sampleCount != 1 || width > destination.width ||
+        height > destination.height) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the standalone transfer destination is unavailable");
+    }
+    uint32_t copy_pipeline = 0;
+    status = ensure_copy_pipeline(resources, destination.pixelFormat,
+                                  &copy_pipeline, reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = ensure_copy_sampler(resources, reason, reason_size);
+    if (status != EU4_OK) return status;
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = destination;
+    pass.colorAttachments[0].level = 0;
+    pass.colorAttachments[0].slice = 0;
+    pass.colorAttachments[0].loadAction = full ? MTLLoadActionDontCare
+                                              : MTLLoadActionLoad;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> encoder =
+        [command renderCommandEncoderWithDescriptor:pass];
+    if (encoder == nil) {
+        return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
+                          "the standalone texture copy encoder could not be created");
+    }
+    [encoder setRenderPipelineState:
+        resources->copy_pipelines[copy_pipeline].state];
+    [encoder setViewport:(MTLViewport){0, 0, (double)width, (double)height,
+                                       0.0, 1.0}];
+    [encoder setScissorRect:(MTLScissorRect){0, 0, width, height}];
+    [encoder setFragmentTexture:source atIndex:0];
+    [encoder setFragmentSamplerState:resources->copy_sampler atIndex:0];
+    const float source_rect[4] = {0.0f, 0.0f,
+        (float)width / (float)source.width,
+        (float)height / (float)source.height};
+    [encoder setFragmentBytes:source_rect length:sizeof source_rect atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0
+                vertexCount:3];
+    [encoder endEncoding];
+    return EU4_OK;
+}
+
 static Eu4Status execute_transfer(Eu4MetalResources *resources,
                                   const Eu4Transfer *transfer,
                                   id<MTLCommandBuffer> command, char *reason,
                                   size_t reason_size) {
     if (transfer->dst_is_texture &&
         resources->textures[transfer->destination_texture].owner_target < 0) {
-        const uint32_t src_index = transfer->source_target;
-        Eu4Status status = ensure_target_initialized(resources, src_index,
-                                                     command, reason, reason_size);
-        if (status != EU4_OK) return status;
-        const Eu4Target *source_definition =
-            &current_targets(resources)[src_index];
-        Eu4MetalTargetEntry &source_entry = resources->targets[src_index];
-        if (!source_entry.color_defined) {
-            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
-                              "transfer requires defined source colour contents");
-        }
-        id<MTLTexture> source = source_entry.color;
-        if (source_definition->samples > 1) {
-            status = resolve_multisample_target(resources, src_index, command,
-                                                reason, reason_size);
-            if (status != EU4_OK) return status;
-            source = source_entry.resolve;
-        }
+        const uint32_t width = (uint32_t)(transfer->dst_rect[2] -
+                                          transfer->dst_rect[0]);
+        const uint32_t height = (uint32_t)(transfer->dst_rect[3] -
+                                           transfer->dst_rect[1]);
         id<MTLTexture> destination =
             resources->textures[transfer->destination_texture].texture;
-        if (destination == nil || destination.textureType != MTLTextureType2D ||
-            destination.sampleCount != 1) {
+        if (destination == nil) {
             return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
                               "the standalone transfer destination is unavailable");
         }
-        uint32_t copy_pipeline = 0;
-        status = ensure_copy_pipeline(resources, destination.pixelFormat,
-                                      &copy_pipeline, reason, reason_size);
-        if (status != EU4_OK) return status;
-        status = ensure_copy_sampler(resources, reason, reason_size);
-        if (status != EU4_OK) return status;
-        MTLRenderPassDescriptor *pass =
-            [MTLRenderPassDescriptor renderPassDescriptor];
-        pass.colorAttachments[0].texture = destination;
-        pass.colorAttachments[0].level = 0;
-        pass.colorAttachments[0].slice = 0;
-        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTLRenderCommandEncoder> encoder =
-            [command renderCommandEncoderWithDescriptor:pass];
-        if (encoder == nil) {
-            return set_reason(reason, reason_size, EU4_EXECUTION_ERROR,
-                              "the standalone texture copy encoder could not be created");
-        }
-        [encoder setRenderPipelineState:
-            resources->copy_pipelines[copy_pipeline].state];
-        [encoder setViewport:(MTLViewport){0, 0, (double)destination.width,
-                                          (double)destination.height, 0.0, 1.0}];
-        [encoder setScissorRect:(MTLScissorRect){0, 0, destination.width,
-                                                 destination.height}];
-        [encoder setFragmentTexture:source atIndex:0];
-        [encoder setFragmentSamplerState:resources->copy_sampler atIndex:0];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0
-                    vertexCount:3];
-        [encoder endEncoding];
-        return EU4_OK;
+        const bool full = eu4_gfx_transfer_covers_extent(
+            transfer->dst_rect, false, NULL, destination.width,
+            destination.height);
+        return encode_target_to_standalone(
+            resources, transfer->source_target, transfer->destination_texture,
+            width, height, full, command, reason, reason_size);
     }
     const uint32_t dst_index = transfer->dst_is_texture
         ? (uint32_t)resources->textures[transfer->destination_texture].owner_target
@@ -3962,10 +4021,10 @@ static Eu4Status check_operations(Eu4MetalResources *resources, char *reason,
     return EU4_OK;
 }
 
-Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
-                        const Eu4MetalProgram *const *programs,
-                        size_t program_count, Eu4MetalResources **out,
-                        char *reason, size_t reason_size) {
+Eu4Status metal_prepare_observed(id<MTLDevice> device, const Eu4Workload *workload,
+                                const Eu4MetalProgram *const *programs, size_t program_count,
+                                const Eu4ObservationSchedule *schedule, Eu4MetalResources **out,
+                                char *reason, size_t reason_size) {
     if (device == nil || workload == NULL || out == NULL) {
         return set_reason(reason, reason_size, EU4_INVALID_INPUT,
                           "no workload or Metal device was supplied");
@@ -4026,7 +4085,7 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
             &current_targets(resources)[i], i, reason, reason_size);
     }
     if (status == EU4_OK) status = check_operations(resources, reason, reason_size);
-    if (status == EU4_OK) status = check_texture_capabilities(resources, reason, reason_size);
+    if (status == EU4_OK) status = check_texture_capabilities(resources, schedule, reason, reason_size);
     if (status == EU4_OK) status = check_sampler_descriptors(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_buffers(resources, reason, reason_size);
     if (status == EU4_OK) status = prepare_targets(resources, reason, reason_size);
@@ -4057,6 +4116,13 @@ Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
     resources->texture_alive.assign(workload->texture_count, 1);
     *out = resources;
     return EU4_OK;
+}
+
+Eu4Status metal_prepare(id<MTLDevice> device, const Eu4Workload *workload,
+                        const Eu4MetalProgram *const *programs, size_t program_count,
+                        Eu4MetalResources **out, char *reason, size_t reason_size) {
+    return metal_prepare_observed(device, workload, programs, program_count, nullptr,
+                                  out, reason, reason_size);
 }
 
 static Eu4Status execute_lifecycle(Eu4MetalResources *resources,
@@ -4518,7 +4584,36 @@ Eu4Status metal_incremental_resolve_texture(
                           "the resolve source and destination alias or are undefined");
     }
     const int32_t owner = resources->textures[texture_index].owner_target;
-    if (owner < 0 || owner >= (int32_t)resources->targets.size() ||
+    if (owner < 0) {
+        if (texture_index >= resources->texture_descriptors.size()) {
+            return set_reason(reason, reason_size, EU4_INVALID_INPUT,
+                              "the resolve destination descriptor is missing");
+        }
+        const Eu4Target *src_def = &current_targets(resources)[target_index];
+        const Eu4Operation synthetic =
+            metal_resolve_operation(target_index, texture_index, width, height);
+        Eu4Status status = check_standalone_transfer(
+            src_def, &resources->texture_descriptors[texture_index],
+            &synthetic.value.transfer, 0, reason, reason_size);
+        if (status != EU4_OK) return status;
+        status = check_incremental_context(resources, reason, reason_size);
+        if (status != EU4_OK) return status;
+        status = check_command_buffer(resources, command, reason, reason_size);
+        if (status != EU4_OK) return status;
+        status = bind_command_buffer(resources, command, reason, reason_size);
+        if (status != EU4_OK) return status;
+        return encode_target_to_standalone(
+            resources, target_index, texture_index, width, height,
+            width == destination.width && height == destination.height,
+            command, reason, reason_size);
+    }
+    if (width == 0 || height == 0 ||
+        width > source.width || width > destination.width ||
+        height != source.height || height != destination.height) {
+        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
+                          "the resolve copy extent is unsupported");
+    }
+    if (owner >= (int32_t)resources->targets.size() ||
         (resources->incremental &&
          ((size_t)owner >= resources->target_alive.size() ||
           !resources->target_alive[owner]))) {
@@ -4532,12 +4627,6 @@ Eu4Status metal_incremental_resolve_texture(
         destination.sampleCount != 1) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
                           "resolve target formats or sample counts are incompatible on Metal");
-    }
-    if (width == 0 || height == 0 ||
-        width > source.width || width > destination.width ||
-        height != source.height || height != destination.height) {
-        return set_reason(reason, reason_size, EU4_UNSUPPORTED,
-                          "the resolve copy extent is unsupported");
     }
     if (source.pixelFormat != destination.pixelFormat) {
         return set_reason(reason, reason_size, EU4_UNSUPPORTED,
@@ -4763,6 +4852,26 @@ id<MTLTexture> metal_target_texture(Eu4MetalResources *resources,
     }
     return target.color;
 }
+
+extern "C" uint32_t metal_texture_format(Eu4MetalResources *resources,
+                                          uint32_t texture_index, bool *target_backed) {
+    if (!resources || texture_index >= resources->texture_descriptors.size()) return 0;
+    const int32_t owner = resources->textures[texture_index].owner_target;
+    *target_backed = owner >= 0;
+    if (*target_backed)
+        return target_available(resources, (uint32_t)owner)
+            ? current_targets(resources)[owner].internal_format : 0;
+    const Eu4TextureLevel *level = eu4_gfx_texture_level(&resources->texture_descriptors[texture_index], 0);
+    return level ? level->internal_format : 0;
+}
+
+bool metal_target_drawable(Eu4MetalResources *resources, uint32_t target_index) {
+    if (resources == nullptr || !resources->incremental ||
+        target_index >= resources->target_descriptors.size())
+        return false;
+    return resources->target_descriptors[target_index].drawable;
+}
+
 
 extern "C" id<MTLTexture> metal_texture(Eu4MetalResources *resources,
                                         uint32_t texture_index) {

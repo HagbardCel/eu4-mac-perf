@@ -473,11 +473,11 @@ projection disposition separately. A verified `prefix` is diagnostic and
 cannot pass complete-workload admission or staging. It carries only reference
 images actually associated with that prefix. An unsupported submission can
 therefore leave a usable canonical prefix with a missing final image.
-Reviewed `eu4_compare` admits individual retained O and G pre-swap images
-using the capture verifier and compares the same authenticated bytes. It
-binds frame geometry, association, digests and operational settlement even
-when replay is unsupported. Report the scope of corresponding observations
-and any consequential effects that still require measurement.
+Reviewed `eu4_compare` admits retained OpenGL pre-swap and Metal
+presentation images through the capture verifier. It checks geometry,
+association, payload digests and operational settlement even when a replay
+workload is unavailable. It reports logical execution correspondence,
+scene and input correspondence, and pixel equality separately.
 Pre-presentation images use the preceding replay operation as their ordered
 comparison position. The launch receipt binds the prepared request and
 records the actual window probe samples and cleanup disposition. While
@@ -499,6 +499,438 @@ protected evidence and independently qualified as
 `offscreen-isolated-capture`. The raw direct-launch acquisition remains at
 `$EU4_EVIDENCE_ROOT/acquisitions/offscreen-20261203T180847Z`; its staged package
 is outside the protected trees and is not admitted.
+
+### OpenGL and Metal live frame acceptance
+
+At `505595fe`, the shared `present_indices: [1, 613]` selector retained
+two 1728 × 1117 images from each of three independent authentic EU4 launches.
+All images had an admitted `_GfxPresent` witness at caller `0x149db0e`.
+The reconstructed OpenGL launch selected the `present` site.
+Every launch passed window isolation, exited with status 0, and had
+verified reaping and settings restoration.
+
+| Presentation | O/G mismatching pixels | O/M mismatching pixels | G/M mismatching pixels |
+| --- | ---: | ---: | ---: |
+| 1 | 0 | 0 | 0 |
+| 613 | 1,677,426 | 1,719,977 | 1,720,212 |
+
+Each pair compared 1,930,176 pixels. The exact startup pairings and the
+later mismatches exercise the verified comparison path. Scene and input
+correspondence remain unestablished, so the later differences cannot be
+attributed to a rendering change. Live transfer readback and replay
+causality were exercised by native controls.
+
+The raw acquisitions are retained under `$EU4_EVIDENCE_ROOT/research/`.
+Reopen `dsh-capture-mafxosc6/acquisition`, `dsh-gl-plurzun1/gl-live`, and
+`dsh-metal-7g04wdkv/metal-live` with `tools.capture verify`. These captures
+serve as diagnostic acceptance evidence for the harness.
+
+### GPU capture symmetry and workload-validation controls
+
+The shared selection admits any increasing engine-presentation indices, not
+only a consecutive window starting at presentation 1. A later window retains
+the predecessor operations from context activation (OpenGL) or adapter
+adoption (Metal); an unselected swap occupies an ordered frame boundary without
+being counted as a requested engine presentation or retaining an image. The
+resulting workload and its live observation manifest bind the same workload
+digest and observation operation indices. Bounded windows are selected at
+engine presentation boundaries; the shared `_GfxResolve` destination is the
+logical transfer observation for both backends.
+
+Metal direct draw/clear requests use one mutually exclusive experiment
+classification across configuration derivation, admission, launch completion
+and verification: presentation, resolve, direct submission window, or ordinary
+observation without selection. A direct request starts at its first matching
+engine-caller submission and retains one consecutive draw/clear submission
+window; only the final window image is observed. `first` excludes indexed
+draws, as in the original-GL selector. Predecessor operations and presentation
+boundaries remain ordered for replay, while a presentation during the active
+window is an incomplete capture. A directly selected default-target clear
+reuses its observation readback for the first-clear checkpoint, implicit
+presentation selection is exclusive to ordinary observation, and the monitored
+Metal launch recognizes direct completion before the trusted GL replay-host
+preflight. The production-config fixture drives request, derived native
+configuration, native parser, selector, execution, report completion, cold
+verification and GL replay for single and multiple submissions, clear followed
+by draw, indexed and non-indexed draws, selection after presentation, and
+resolve; a 100,000-submission request exercises the native window bound without
+the removed fixed-size observation array.
+
+The reviewed framebuffer comparison carries two GPU-effect contracts:
+`presented-frame-pixels` for `_GfxPresent` and `resolve-destination-pixels` for
+`_GfxResolve`. Progression matches the function-effect occurrence and execution
+boundary, then establishes correspondence from semantic inputs rather than
+serialized workload identities. Frames compare their causal operation prefix
+with backend-local identifiers, program variants, translation metadata and
+unused depth/stencil target aspects normalized. Resolve comparisons require the
+captured source and destination extents, formats, samples, regions, source
+content digest and previous destination content where the transfer does not
+completely overwrite it; resulting destination pixels remain an independent
+observation. Pixel equality alone, an unestablished input identity or a
+stable-region match does not carry an effect. Incomparable and unsupported GPU
+comparisons are diagnostic only and cannot block or advance progression;
+corresponding exact and material divergent results enter the existing
+resolution mechanism, including `supersedes`/`reason`. A GPU effect occurrence
+is not treated as an engine function-entry invocation.
+
+A Metal live workload records each program's captured translation identity
+(attribute locations/components and sampler units/orientation). Capture
+admission refuses a missing or inconsistent identity, and the existing offline
+translator verifies its deterministic derivation through the same helper before
+translating; an orientation variant is exercised by the live native workload.
+The workload fixture now retains asymmetric offscreen content sampled through
+that orientation variant, material buffer and texture updates, a consumed
+resolve destination and disjoint observation regions; omission or incorrect
+execution of each staged operation is detectable from the replayed frame. Both
+live workload projections retain `observations.json` through one shared
+manifest constructor; replay comparison checks each replay against that
+manifest, not only against the other replay.
+
+An unselected presentation swap whose native observation fails after populated
+drawable contents no longer discards its boundary or leaves stale continuity:
+capture invalidates the drawable and refuses a complete workload projection,
+while the unselected-swap readback omits the full pre-image when only continuity
+metadata is required. Metal and GL capture windows share a 30 s default and
+the selected-presentation/workload-adoption origin; expiry prevents publication
+and discards the unfinished workload journal independently of the outer launch
+budget. Native controls exercise an unselected observation failure followed by
+partial drawing and a selected presentation, and a Metal window expiring
+between selected presentations.
+
+Semantic input normalization content-addresses immutable resource payloads so
+identical shader sources retained under separate program-variant resources
+correspond, preserves allocation identities for mutable targets, textures and
+buffers, and canonicalizes effective clear and draw state: inactive raster
+parameters are dropped while enabled capability parameters remain, clear
+payloads outside the clear mask are ignored, and unused target depth/stencil
+aspects are omitted. Mutable buffer allocations are derived from the typed
+draw/buffer references in the causal operation prefix only and never merged by
+identical initial contents; tests cover identical-content allocations, updates,
+subsequent draws, retirement/recreation and prefix invariance when a later
+operation reuses an earlier immutable payload as a buffer. Native producer
+controls exercise the Metal shader-variant serialization, inactive/active blend
+and clear-state cases, and actual GL/Metal clear workloads.
+
+Metal live and replay standalone transfers share one validation and execution
+domain: partial-width, full-height left-edge copies into renderable standalone
+2D colour levels are admitted on both paths, while partial-height, scaled and
+format-incompatible transfers remain refused. The one orientation-aware
+shader-copy path is used for target-to-standalone copies independently of
+pixel-format equality; same-format and different-format full/partial overwrites
+are covered, and the live partial workload fixture consumes its destination in
+a later draw that GL and Metal replay both reproduce exactly. Multisampled
+resolve witnesses reuse the existing target-readback preparation (including
+the single-sample target cache resolve) without a duplicate backend path or
+changing target contents; O/G/M acceptance covers a 4× MSAA source on both
+backends, and presentation, single-sample resolve and multisampled resolve run
+as three independent progression investigations. The shared logical draw/clear
+selector domain now reaches native Metal: selected clear/draw operations reuse
+the existing typed submission, target readback, canonical workload journal and
+observation-manifest infrastructure, with one observation path for both
+selectors and no separate Metal evidence framework.
+
+The native acceptance control executes O (original GL), G (reconstructed GL)
+and M (native Metal adapter) independently through the shared test host and
+the normal capture admission. Each mode produces its own frames, partial
+standalone resolve destination and workload; no Metal output is copied from GL.
+Both GPU-effect contracts are admitted through `verified_frame`, compared for
+all O/G, G/M and O/M pairs with semantic frame prefixes and effect-bound resolve
+witnesses, and driven through `scientificProgress` (open, observe O/G, advance
+to Metal, observe G/M and O/M, settle) with the real Python progression proof.
+The partially overwritten asymmetric standalone destination is verified on both
+backends, including preserved contents and orientation normalization; a 4×
+multisampled partial standalone resolve is included in O/G/M acceptance. Full
+overwrites skip the previous-content readback, allocating transfers remain
+diagnostic-observable without previous contents, and a failed optional witness
+does not discard an otherwise useful observation. Metal checks expiry again
+before recording a frame or resolve destination.
+On 2026-12-27 under the operator-bound launch files, the first authentic Metal
+direct-clear capture selected `{"start_clear": 1, "submissions": 1}` at
+`_GfxClear` caller `0xedfbef` and retained the default-target clear and exact
+GL/Metal replays, but the loading-screen stop required owner SIGKILL after the
+termination grace (signal 9), so that acquisition remained diagnostic.
+
+A later clean `cc3e4202` round selected `{"start_clear": 1, "submissions": 1}`
+with `caller_rva: 0x146e986` at the offscreen `_GfxClear` boundary. O
+(`research/dsh-capture-sgxt0ylo/acquisition`), G
+(`research/dsh-gl-aqjk1npv/gl-live`) and M
+(`research/dsh-metal-2g0gmd5v/metal-live`) each admitted with operational
+termination exit 0 and retained `observed-0-post.bgra` (SHA-256
+`7565a5df0e434bdd7f33fc140939d95acc08474b7e316f5d23372eb4fbaa1759`, 629×286).
+The M workload retained one clear operation after trimming unneeded predecessor
+history and replayed exactly through both GL and Metal hosts (0/179,894
+mismatched pixels); O/G/M canonical comparison was also exact (0/179,894).
+This is an operationally admitted authentic direct-clear observation and replay
+through both backends.
+
+A clean `374500d8` round reacquired the same caller-bound direct clear with
+the consolidated minimal workload and single physical image payload: O
+(`research/dsh-capture-7x8mlrv6/acquisition`), G
+(`research/dsh-gl-i9_wsege/gl-live`) and M
+(`research/dsh-metal-veag2p93/metal-live`) each admitted with operational exit
+0. The M workload now contains exactly one target (`target-0`) and its optional
+colour texture (`texture-0`), one clear operation, no resources or programs,
+and only `observed-0-post.bgra` (no duplicate `checkpoint-clear.bgra`). All three
+frames were admitted by `capture.verified_frame()` as full-color `_GfxClear`
+observations with matching caller `0x146e986`, occurrence 1, target description,
+clear parameters and affected channels; `gpu_effect_record()` reports exact
+`clear-target-pixels`. Canonical O/G/M comparison was exact (0/179,894), and the
+M workload replayed exactly through both GL and Metal hosts.
+
+A clean `515a6670` authentic Metal menu-draw capture at `_GfxDraw` caller
+`0x1486ad9` (`research/dsh-metal-rar1odee/metal-live`) retained 13,636
+operations (741 draws, 150 programs, 625 textures) and the selected
+`observed-13635-post.bgra` image. Investigation of its replay refusal found the
+captured `UNIFORM0` array carried a seventh vec4 from the engine constant-buffer
+extent while the GLSL declaration and live Metal executable metadata establish
+six consumed elements. Live capture now normalizes the canonical uniform extent
+to the executable prefix (leaving engine master and retained state unchanged);
+offline translation and the GL backend likewise accept declared-array padding
+and mirror the original generic default for unbound vertex attributes. The
+retained authentic workload now executes through both backends independently:
+GL replay completes and diverges at the top row (684 pixels, maximum channel
+error 6, operation 13635); Metal replay completes and is exact. This reports
+execution success, pixel differences and the remaining renderer discrepancy
+separately.
+
+The shared observation path now records transfer destinations as canonical
+`texture`/`level` observations. GL reuses its destination-observation readback
+for a selected window ending in `glCopyTexSubImage2D`/blit; Metal reads the
+actual destination texture and serializes its texture level. O/G/M
+clear→resolve (`submissions: 2`) controls use partially overwritten destination
+textures of a different extent from the source target and compare replay
+manifests through `compare_observations()` on both backends. The GL replay was
+executed without Metal shader translation.
+
+Retained authentic OpenGL and reconstructed-OpenGL workload captures under
+`research/dsh-capture-ea2z3s2q` and `research/dsh-gl-c87doqm2` (633 draws, 18
+clears, two transfers and two presentations) were verified with their existing
+schedule, translated, and replayed through the Metal backend. Both replays
+completed and comparison against the retained live observations reported
+divergence at the first observed draw (unfinished Metal coverage), not an
+admission or serialization failure. These replays are diagnostic evidence, not
+qualification, and no new live launch or protected-evidence write occurred.
+
+### PR #378 ninth review corrections: admission symmetry and scientific identity
+
+The cold verifier now enforces one canonical observation contract: target
+destinations carry `target`, texture destinations carry matching `texture` and
+`level`, and a transfer source target can no longer substitute for the selected
+destination. Shared target/texture descriptor and extent validation is used by
+both the GL observation manifest and the Metal direct-observation path. GL
+copy-transfer destination continuity is bound to the selected texture level and
+the observed copy destination; selecting a copy observation requires its
+post-transfer continuity witness. Negative controls reject source-target
+substitution, an incorrect destination texture or mip level, and
+descriptor-disagreeing dimensions even when the image size and digest are
+internally consistent.
+
+Intentionally unbound active vertex inputs are represented only by the
+canonical constant-attribute descriptor. Live Metal capture derives the
+unbound declared inputs from the verified engine attribute metadata and records
+the generic default `(0, 0, 0, 1)` at bounded free locations; offline translation
+refuses captured records that omit an active input; and GL replay explicitly
+sets constant attributes and rejects unexplained missing inputs. Excess uniform
+elements are accepted only for declared arrays with executable extents;
+non-array scalar/vector uniforms require exactly one element through native
+Metal capture, offline translation, Metal admission and GL replay. The positive
+six-of-seven-element array case remains covered, while scalar excess and
+incompatible array extents are refused. A sequential two-program control writes
+a non-default generic attribute and a later program reads its explicit default
+at the same location, with identical GL and Metal results. The native
+incremental MSAA/standalone-transfer control is restored in compact form with
+operations across distinct command-buffer lifetimes, repeated resolves,
+preservation of a prior resolve while the multisampled source changes,
+unsupported sample/resolve configurations and standalone-transfer constraints;
+the redundant UV boundary loops remain with the offline translation/replay
+controls.
+
+Clear-effect qualification requires positive execution evidence for the selected
+`_GfxClear` boundary. Each qualifying capture records the boundary
+implementation, observed engine caller and demonstrated clear-invocation
+ordinal; reconstructed-GL qualification also requires the committed clear
+installation slot and reconstructed boundary execution, while original-GL
+qualification requires the original boundary. Caller-bound qualification also
+requires an explicitly selected caller matching the observed boundary. Generic
+GL clear captures remain admissible diagnostic observations without a
+clear-effect anchor. The shared clear witness includes the logical target role
+(`drawable` or `render-target`), without process-local native handles. Negative
+controls with identical pixels reject mismatched function entry, caller,
+invocation and target role.
+
+The O → G → M clear-effect path was exercised through the existing
+`progress.js` `scientificProgress` mechanism and the trusted
+`_gpu_progress_admissible` proof: open the O/G investigation, advance to Metal,
+observe G/M and O/M, and settle with reviewed provenance. That is synthetic
+fixture evidence. The retained authentic clear acquisitions predate the new
+boundary and invocation fields, so they still verify as request-bound
+diagnostic observations but no longer qualify as canonical clear effects. No
+new live acquisition or protected-evidence write was performed in this pass.
+
+The retained authentic Metal menu capture likewise predates canonical constant
+attribute records for its active unbound inputs. Adding those canonical defaults
+to a scratch diagnostic copy still leaves the 684-pixel discrepancy, entirely on
+the canonical bottom row (row 1116; maximum channel error 6). The difference is
+already present after the preceding fullscreen postprocess draw (program-149,
+target-backed linear sampling with clamp wrap and anisotropy 4) and the final
+menu draw (program-7) does not touch that row. Setting anisotropy to 1 leaves
+the 684 pixels unchanged; changing the magnification filter alters the
+difference. This localizes it to a rendering-semantic difference in
+target-backed linear texture sampling at the frame edge, not an attribute-state
+or capture omission; equality was not forced through exclusions or tolerances.
+
+Validation at `f26bbfe0`: the full Python suite passed 366 tests with 4
+explicit skips; both native host architectures passed (arm64 401 checks, x86-64
+405 checks, zero failures); and the DSH plugin suite passed all 32 tests. The
+retained authentic clear and menu acquisitions verify as request-bound
+observations. The retained Metal clear workload replays exactly through both GL
+and Metal (0 differing of 179,894 pixels). Its direct single-clear image is no
+longer admitted as a qualified clear effect because the historical acquisition
+predates the clear-boundary invocation evidence; the retained O/G direct clear
+images remain verified diagnostic frames without a clear-effect anchor. The
+derived menu GL replay still reports 684 differing pixels (maximum channel
+error 6) on canonical bottom row 1116.
+
+### PR #378 tenth review corrections: translator inputs, diagnostic symmetry and authentic progression
+
+Both translators now drop declared-but-unused vertex attribute declarations
+while continuing to refuse an unmapped active input. A shared shader with one
+mapped active attribute and one unused declaration translates through the
+offline and native paths; the omitted-active negative check remains.
+
+Diagnostic admission is symmetric across GL and Metal. `verified_frame()`
+admits an unqualified direct observation only when it carries no effect kind,
+anchor or clear witness, and rejects a partial effect for both engines.
+The live comparator handles missing `kind`/`format` explicitly, compares
+unqualified O/G, O/M and G/M frames without a GPU effect record, and cannot
+advance scientific progression from diagnostic pixel equality. One or two
+sided anchors remain explicitly incomparable or unpaired.
+
+Clear-occurrence counting is per caller and runs under the existing GL
+transaction lock; Metal counts only clear operations attributed to the selected
+direct caller. The observation validator enforces strictly increasing boundary
+invocations per caller rather than a single global sequence, so a frame with
+clears from multiple callers verifies while each caller's own order remains
+monotone. The GL stack-discovery path is one shared walker for ordinary
+logical callers and clear boundaries, and the fixture-only main-image clear
+symbol is disabled for reconstructed-GL execution and for symbols outside the
+pinned main image. The Metal acceptance path now uses the production-config
+sequence fixture and its report serializer.
+
+Fresh authentic O/G/M single-clear captures were acquired at `_GfxClear` caller
+`0x146e986`: O `research/dsh-capture-mazu5k1n/acquisition`, G
+`research/dsh-gl-5htn5zh3/gl-live` and M
+`research/dsh-metal-0wbaoh5o/metal-live`. All three verify with identical
+qualified anchors `{entry: "_GfxClear", caller: "0x146e986", invocation: 1}`
+and identical clear witnesses (logical role `render-target`, 629×286 RGBA8).
+`tools.compare --reviewed-frames c83db44133fd8b52443b276c918434088b1fb1ff`
+reports qualified pixel-exact `clear-target-pixels` for O→G, G→M and O→M.
+The M clear workload replays exactly through GL and Metal (0/179,894 differing
+pixels). The fresh evidence was opened, advanced to Metal, observed for G/M and
+O/M, and settled with reviewed provenance through the existing
+`dsh/plugin/progress.js` implementation and `_gpu_progress_admissible`.
+
+The native translator marks declared active attributes that receive free
+locations as translation-unbound without changing the trusted
+`renderer/metal/backend.h` interface. The live wrapper rejects an attribute
+that lacks both an engine layout record and that provenance, and otherwise
+supplies the canonical constant `(0, 0, 0, 1)`. Fresh authentic Metal menu
+capture `research/dsh-metal-vkp0olfa/metal-live` records those canonical
+constant descriptors for the affected shader (`in_TEXCOORD3/4/5` at locations
+4/5/6 with declared component widths and value `[0,0,0,1]`). Fresh authentic O
+and G menu-frame observations (`research/dsh-capture-n2hzbayv/acquisition`,
+`research/dsh-gl-tbyghv_l/gl-live`) verify after the per-caller ordering fix,
+contain the same vertex shader source identity and record the effective generic
+values `[0,0,0,1]` for those attributes. The fresh unmodified menu workload
+translates and replays exactly through Metal (0 differing pixels); GL replay
+also completes and differs on 712 pixels (maximum channel error 8), the
+localized target-backed boundary-sampling difference left as a rendering
+semantic finding rather than forced equal.
+
+The restored native incremental MSAA control now fails explicitly when a
+command buffer cannot be created, compares every pixel of both standalone rows
+with the existing `rows_are()` helper using the expected red/green orientation,
+and a surviving rendering test covers the target-backed mixed
+minification/magnification refusal.
+
+Validation at `067f9e9e`: the full Python suite passed 370 tests with 4
+explicit skips; the native controls passed arm64 409 checks and x86-64 413 checks with
+zero failures; the DSH plugin suite passed all 32 tests.
+
+### PR #378 eleventh review corrections: symmetric observation admission, selected-caller clear accounting and stability anchors
+
+Direct observation admission now uses one `_admit_observation_frame()` helper
+before optional effect qualification. GL and Metal target and texture-level
+observations all receive verified image bytes, SHA-256, width and height,
+layout and origin, resource format from `_observation_extent()`, operation
+index, canonical target or texture/level identity and workload/prefix
+provenance. `C,D` and `C,R` direct sequences were added for O, G and M and pass
+their actual retained images through `verified_frame()` and the reviewed
+comparison path without mocking observation admission: the O/G pairs are exact
+diagnostics, and every diagnostic pair reports an unestablished execution
+boundary and no GPU effect record.
+
+GL clear-effect occurrence accounting is now limited to an explicitly selected
+`caller_rva`; the 128-entry caller table is removed, the existing transaction
+lock owns one selected-caller counter, and ordinary presentation/draw captures
+perform no clear-boundary discovery. A recognized clear boundary from another
+caller is not selected. A native negative control runs reconstructed GL with
+the original fixture clear instead of the candidate implementation; the
+resulting evidence verifies as an unqualified observation without `kind`,
+`anchor` or clear witness, so it cannot produce a qualified clear effect. The
+fixture symbol fallback remains restricted to the current main image.
+
+Stability comparisons again require matching effect anchors and a reconstructed
+GL or Metal frame. Anchorless comparisons remain available only for
+unqualified diagnostics; a negative control confirms an unanchored stability
+request is refused.
+
+Metal draw submission has one authoritative entry: every draw requires its
+resolved executable program and the older program-less submission-at entry
+point was removed. The native fixture's offscreen and default target extents
+follow its configured backbuffer, and the existing migration instruction
+section lists `clear-target-pixels` alongside the frame and resolve effects.
+
+Fresh authentic evidence was acquired at code revision
+`857b0dcbb011047d8bca9edcffd9c30723ad7424`. Clear captures at `_GfxClear`
+caller `0x146e986`: O `research/dsh-capture-d8dvk23b/acquisition`, G
+`research/dsh-gl-aom5o2ob/gl-live`, M
+`research/dsh-metal-ubpxvymd/metal-live`. All qualify with invocation `1` and
+identical target-role witnesses (629×286 RGBA8, 179,894 pixels); O→G, G→M and
+O→M compare exactly as `clear-target-pixels`, GL and Metal replays each differ
+on zero pixels, and the actual DSH progression opens, advances to Metal,
+observes G/M and O/M, and settles with reviewed provenance.
+
+Fresh authentic menu capture `research/dsh-metal-bva740js/metal-live` retains
+13,636 operations, 741 draws, 150 programs and 625 textures. It records
+canonical constant attributes `(0,0,0,1)` for the affected shader
+(vertex-source SHA-256
+`ada6a2844cabe629a13b64dd30d185bfe56fdd294d9adb44d44f7aca0a86e89c`) at
+`in_TEXCOORD3/4/5` locations 4/5/6 with component widths 2/4/3. Fresh authentic
+O and G menu-frame observations (`research/dsh-capture-12tkgul4/acquisition`,
+`research/dsh-gl-cpm3gkzl/gl-live`) contain the same vertex shader identity and
+record the same `(0,0,0,1)` effective values. The unmodified menu workload
+replays through Metal with 0 differing pixels and through GL with 715 differing
+pixels (maximum channel error 9), the localized target-backed sampling
+difference left open as a rendering investigation.
+
+Validation at `857b0dcb`: the full Python suite passed 370 tests with 4 explicit
+skips; the native controls passed arm64 410 checks and x86-64 414 checks with
+zero failures; the DSH plugin suite passed all 32 tests.
+
+### PR #378 final native fixture alignment
+
+The native `C,D` and `C,R` diagnostic fixtures now use equivalent deterministic
+inputs: the Metal viewport follows the configured backbuffer, the GL draw
+fragment produces the same white result as the Metal uniform draw, and both
+transfer destinations start from zero-initialized storage. The actual retained
+O/G/M observations for both sequences now pass `verified_frame()` and the
+reviewed comparison path with exact pixels for O/G, G/M and O/M, while still
+reporting an unestablished execution boundary and producing no GPU-effect
+record. `AGENTS.migration.md` again states that exact G/M and O/M comparisons
+are required before settlement. These are fixture, test and instruction changes
+only; the retained authentic clear and menu evidence remains admissible
+without another acquisition round.
 
 ### Evidence staging and admission
 

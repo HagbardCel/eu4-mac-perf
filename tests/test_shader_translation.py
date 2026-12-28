@@ -326,8 +326,57 @@ class ShaderTranslationTests(unittest.TestCase):
             b"#version 120\nuniform vec4 Values[4];\nvarying vec2 v_coord;\n"
             b"void main() { gl_FragColor = Values[0] * "
             b"vec4(v_coord, 0.0, 1.0); }\n")
-        with self.assertRaisesRegex(TranslationError, "declares 4 elements"):
-            self.translate_sampling(small, uniforms={"Values": Uniform(4, 6, True)})
+        report, _ = self.translate_sampling(
+            small, uniforms={"Values": Uniform(4, 6, True)})
+        member = next(item for item in report["uniforms"]["members"]
+                      if item["name"] == "Values")
+        self.assertEqual((member["array_length"], member["captured_elements"]),
+                         (4, 4))
+
+    @requires_compilers
+    def test_unused_declared_attribute_is_removed(self):
+        vertex = (
+            b"#version 120\n"
+            b"attribute vec2 in_POSITION;\n"
+            b"attribute vec2 in_UNUSED;\n"
+            b"varying vec2 v_uv;\n"
+            b"void main() { v_uv = in_POSITION;\n"
+            b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        fragment = (
+            b"#version 120\nvarying vec2 v_uv;\n"
+            b"void main() { gl_FragColor = vec4(v_uv, 0.0, 1.0); }\n")
+        report, output = self.translate(
+            vertex, fragment, locations={"in_POSITION": 0})
+        self.assertEqual(report["attributes"],
+                         {"in_POSITION": {"location": 0, "components": 2}})
+        self.assertNotIn("in_UNUSED", (output / "vertex.glsl").read_text())
+
+    @requires_compilers
+    def test_uniform_extent_contract_scopes_array_padding(self):
+        declared = (
+            b"#version 120\nuniform vec4 Values[6];\nvarying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = Values[0] + Values[5] * "
+            b"vec4(v_coord, 0.0, 1.0); }\n")
+        report, _ = self.translate_sampling(
+            declared, uniforms={"Values": Uniform(4, 7, True)})
+        member, = report["uniforms"]["members"]
+        self.assertEqual((member["array_length"], member["captured_elements"]),
+                         (6, 6))
+
+        scalar = (
+            b"#version 120\nuniform vec4 Tint;\nvarying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = Tint * vec4(v_coord, 0.0, 1.0); }\n")
+        with self.assertRaisesRegex(TranslationError, "not an array"):
+            self.translate_sampling(
+                scalar, uniforms={"Tint": Uniform(4, 2, False)})
+
+        accessed = (
+            b"#version 120\nuniform vec4 Values[6];\nvarying vec2 v_coord;\n"
+            b"void main() { gl_FragColor = Values[5] * "
+            b"vec4(v_coord, 0.0, 1.0); }\n")
+        with self.assertRaisesRegex(TranslationError, "not proven within that prefix"):
+            self.translate_sampling(
+                accessed, uniforms={"Values": Uniform(4, 5, True)})
 
     @requires_compilers
     def test_refuses_unsupported_programs(self):
@@ -369,8 +418,6 @@ class ShaderTranslationTests(unittest.TestCase):
                 b"#version 120\nvarying vec3 v_coord;\n"
                 b"void main() { gl_FragColor = vec4(v_coord, 1.0); }\n",
                 None, None, None, "varying v_coord"),
-            "missing attribute mapping": (VERTEX, FRAGMENT, {}, None, None,
-                                          "attribute locations"),
             "duplicate attribute location": (
                 b"#version 120\nattribute vec2 A;\nattribute vec2 B;\n"
                 b"void main() { gl_Position = vec4(A + B, 0.0, 1.0); }\n",
@@ -431,6 +478,12 @@ class ShaderTranslationTests(unittest.TestCase):
             with self.subTest(case=name), self.assertRaises(TranslationError) as refused:
                 self.translate(vertex, fragment, locations, samplers, uniforms)
             self.assertIn(message.lower(), str(refused.exception).lower())
+
+        # Intentionally unbound attributes must be represented in the
+        # canonical constant-attribute descriptors; omitting an active input
+        # is refused instead of assuming inherited GL generic state.
+        with self.assertRaisesRegex(TranslationError, "active shader input"):
+            self.translate(VERTEX, FRAGMENT, {})
 
         # Captured metadata is read without defaults; incomplete, contradictory
         # or ambiguous descriptions are deliberate refusals. A bare array name

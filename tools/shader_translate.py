@@ -484,10 +484,13 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
                 f"uniform {name} is {type_name} in the shader but the captured "
                 f"uniform has {record.components} components")
         expected_elements = max(1, array_length)
-        if record.elements > expected_elements:
+        # A live engine binding may carry vec4 padding beyond a declared array.
+        # The declaration bounds every executable access, so the derived block
+        # reserves the declared extent and packs only the captured prefix.
+        if array_length == 0 and record.elements != 1:
             raise TranslationError(
-                f"uniform {name} declares {expected_elements} elements but the "
-                f"captured array has {record.elements}")
+                f"uniform {name} is not an array but the captured uniform has "
+                f"{record.elements} elements")
         if record.elements < expected_elements:
             indexes, dynamic = accesses.get(name, (set(), True))
             if dynamic or not indexes or max(indexes) >= record.elements:
@@ -495,6 +498,12 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
                     f"uniform {name} declares {expected_elements} elements but "
                     f"the captured array has {record.elements}; its executable "
                     "accesses are not proven within that prefix")
+        if record.elements > expected_elements:
+            indexes, _ = accesses.get(name, (set(), True))
+            if any(index >= expected_elements for index in indexes):
+                raise TranslationError(
+                    f"uniform {name} accesses beyond its declared "
+                    f"{expected_elements}-element extent")
         if record.array_alias and array_length == 0:
             raise TranslationError(
                 f"captured uniform {name}[0] names an array but the shader "
@@ -508,7 +517,7 @@ def _link_uniforms(vertex: list[tuple[str, str, int]],
             "stages": stages,
             "offset": extent,
             "array_length": array_length,
-            "captured_elements": record.elements,
+            "captured_elements": min(record.elements, expected_elements),
         }
         extent += UNIFORM_SLOT * expected_elements
     return layout
@@ -736,7 +745,8 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
              uniform_block: str | None, inactive_block: str | None,
              fragment_output: str, flipped_samplers: set[str],
              inactive_samplers: set[str],
-             attribute_components: dict[str, int] | None = None) -> str:
+             attribute_components: dict[str, int] | None = None,
+             unused_attributes: set[str] | None = None) -> str:
     output = ["#version 450"]
     stage_mask = EU4_STAGE_FRAGMENT if stage == "fragment" else EU4_STAGE_VERTEX
     if stage == "fragment":
@@ -781,6 +791,11 @@ def _rewrite(code: str, stage: str, records: dict[int, tuple],
                 output.append(
                     f"layout(binding = {binding}) uniform {type_name} {name};")
             elif kind == "attribute":
+                if name not in attributes:
+                    if unused_attributes and name in unused_attributes:
+                        continue
+                    raise TranslationError(
+                        f"attribute {name} is declared but has no captured location")
                 target = (attribute_components or {}).get(name,
                                                            _TYPE_COMPONENTS[type_name])
                 declared = _TYPE_COMPONENTS[type_name]
@@ -981,8 +996,28 @@ def translate_program(vertex: bytes, fragment: bytes,
         sampler_types[name] = type_name
     if _FRAGMENT_COLOR.search(fragment_code) is None:
         raise TranslationError("the fragment stage does not write gl_FragColor")
-    attributes = _link_names([name for _type, name, _array in vertex_attributes],
-                             attribute_locations, "attribute locations")
+    declared_attributes = [name for _type, name, _array in vertex_attributes]
+    extra_attributes = sorted(set(attribute_locations) - set(declared_attributes))
+    if extra_attributes:
+        raise TranslationError(
+            f"the captured attribute locations do not match the shader; "
+            f"unexpected {extra_attributes}")
+    if any(type(attribute_locations[name]) is not int or
+           not 0 <= attribute_locations[name] <= MAX_LOCATION
+           for name in attribute_locations):
+        raise TranslationError("an attribute location has an invalid index")
+    if len(set(attribute_locations.values())) != len(attribute_locations):
+        raise TranslationError("two attribute locations share one index")
+    attributes = dict(attribute_locations)
+    active_attributes = {
+        name for name in declared_attributes
+        if name in _referenced_identifiers(vertex_code, vertex_records)}
+    missing_attributes = sorted(active_attributes - set(attributes))
+    if missing_attributes:
+        raise TranslationError(
+            "the captured attributes omit active shader input(s): "
+            f"{missing_attributes}")
+    unused_attributes = set(declared_attributes) - active_attributes - set(attributes)
     components = dict((name, _TYPE_COMPONENTS[type_name])
                       for type_name, name, _array in vertex_attributes)
     widths = dict(attribute_components or {})
@@ -1069,7 +1104,7 @@ def translate_program(vertex: bytes, fragment: bytes,
                              stage, records, stage_attributes, varyings,
                              samplers, uniform_layout, uniform_block,
                              inactive_block, fragment_output, flipped_samplers,
-                             inactive_samplers, widths)
+                             inactive_samplers, widths, unused_attributes)
         source_path = output / f"{stage}.glsl"
         source_path.write_bytes(effective.encode("utf-8"))
         spirv_path = output / f"{stage}.spv"
@@ -1184,6 +1219,82 @@ def _observed_attributes(records: list[dict]) -> dict[str, tuple[int, int]]:
         observed[name] = (location, components)
     return observed
 
+def _recorded_translation(program: dict) -> tuple[dict, dict] | None:
+    """One live Metal program's captured translation identity, or none.
+
+    The workload stores the derived executable interface for programs emitted
+    from a live Metal translation variant. The offline translator verifies its
+    own deterministic derivation against this retained identity; a missing or
+    contradictory identity is refused rather than silently replaced.
+    """
+    translation = program.get("translation")
+    if translation is None:
+        return None
+    if (not isinstance(translation, dict) or
+            set(translation) != {"attributes", "samplers"}):
+        raise TranslationError(
+            "a live Metal program has an incomplete translation identity")
+    if not isinstance(translation["attributes"], list):
+        raise TranslationError(
+            "a live Metal program has an invalid translation attribute list")
+    attributes: dict[str, tuple[int, int]] = {}
+    for item in translation["attributes"]:
+        if (not isinstance(item, dict) or set(item) != {"name", "location", "components"} or
+                not isinstance(item["name"], str) or not item["name"] or
+                item["name"] in attributes or
+                type(item["location"]) is not int or not 0 <= item["location"] <= MAX_LOCATION or
+                type(item["components"]) is not int or not 1 <= item["components"] <= 4):
+            raise TranslationError(
+                "a live Metal program has an invalid translation attribute")
+        attributes[item["name"]] = (item["location"], item["components"])
+    samplers: dict[str, tuple[int, bool]] = {}
+    seen_units: set[int] = set()
+    if not isinstance(translation["samplers"], list):
+        raise TranslationError(
+            "a live Metal program has an invalid translation sampler list")
+    for item in translation["samplers"]:
+        if (not isinstance(item, dict) or set(item) != {"name", "unit", "flip_v"} or
+                not isinstance(item["name"], str) or not item["name"] or
+                item["name"] in samplers or type(item["unit"]) is not int or
+                not 0 <= item["unit"] <= MAX_SAMPLER_UNIT or
+                type(item["flip_v"]) is not bool or item["unit"] in seen_units):
+            raise TranslationError(
+                "a live Metal program has an invalid translation sampler")
+        samplers[item["name"]] = (item["unit"], item["flip_v"])
+        seen_units.add(item["unit"])
+    return attributes, samplers
+
+
+def _validate_recorded_translation(program: dict, interface: tuple, *,
+                                  required: bool = False) -> dict[str, bool]:
+    """Check a captured translation identity against the derived interface.
+
+    Returns the sampler orientation that translation must use. A missing
+    identity is allowed for older captures unless the live contract requires
+    it; any malformed or contradictory identity is refused.
+    """
+    attributes, samplers, _uniforms, flipped = interface
+    recorded = _recorded_translation(program)
+    if recorded is None:
+        if required:
+            raise TranslationError("a live Metal program lacks its translation identity")
+        return flipped
+    recorded_attributes, recorded_samplers = recorded
+    if ({name: location for name, (location, _width) in attributes.items()} !=
+            {name: location for name, (location, _width) in recorded_attributes.items()}):
+        raise TranslationError(
+            "the live Metal program attribute locations disagree with its captured draws")
+    if ({name: unit for name, unit in samplers.items()} !=
+            {name: unit for name, (unit, _flip) in recorded_samplers.items()}):
+        raise TranslationError(
+            "the live Metal program sampler units disagree with its captured draws")
+    recorded_flipped = {name for name, (_unit, flip) in recorded_samplers.items() if flip}
+    if recorded_flipped != flipped:
+        raise TranslationError(
+            "the live Metal program orientation disagrees with its captured target bindings")
+    return recorded_flipped
+
+
 def _program_interface(document: dict, operations: list[dict]) -> tuple:
     """One executable interface shared by every draw using a program."""
     if not operations:
@@ -1272,16 +1383,32 @@ def _prepare(arguments: argparse.Namespace) -> dict:
         if interface is None:
             continue
         attributes, samplers, uniforms, flipped = interface
+        recorded = _recorded_translation(program)
+        flipped = _validate_recorded_translation(program, interface)
         vertex = workload_resource(document, source, program["vertex"]["source"])
         fragment = workload_resource(document, source, program["fragment"]["source"])
         artifact = destination / f"program-{index}"
-        translate_program(
+        report = translate_program(
             vertex, fragment,
             {name: location for name, (location, _width) in attributes.items()},
             samplers, artifact, compilers, uniforms, flipped,
             attribute_components={name: width
                                   for name, (_location, width) in attributes.items()},
             source_context=source_context)
+        if recorded is not None:
+            recorded_attributes, recorded_samplers = recorded
+            expected_attributes = {
+                name: {"location": location, "components": components}
+                for name, (location, components) in recorded_attributes.items()}
+            if report.get("attributes") != expected_attributes:
+                raise TranslationError(
+                    "the live Metal program attribute interface was not reproduced")
+            report_samplers = {
+                item["name"]: (item["unit"], bool(item.get("flip_v", False)))
+                for item in report.get("samplers", [])}
+            if report_samplers != recorded_samplers:
+                raise TranslationError(
+                    "the live Metal program sampler interface was not reproduced")
         entries.append({"program": index,
                         "artifact": f"program-{index}/program.json"})
     index_document = {"format_version": 1, "programs": entries,

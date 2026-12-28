@@ -113,6 +113,7 @@ struct LiveRuntime {
     uint64_t texture_init_invocations = 0;
     NSMutableArray *events = nil;
     NSDictionary *init_witness = nil;
+    Eu4LiveMetalReport final_report = {};
     void *primary_window = nullptr;
     __strong CAMetalLayer *live_layer = nil;
     __strong NSView *live_child = nil;
@@ -242,24 +243,70 @@ bool write_report_locked() {
             @"premature_stop_count" : @(g_rt.premature_stop_count),
             @"events" : g_rt.events != nil ? g_rt.events : [NSMutableArray array],
         } mutableCopy];
-        Eu4LiveMetalReport live = {};
-        eu4_live_metal_get_report(g_rt.init.ctx, &live);
+        Eu4LiveMetalReport live = g_rt.final_report;
+        if (g_rt.init.ctx) eu4_live_metal_get_report(g_rt.init.ctx, &live);
         payload[@"ops_executed"] = @(live.ops_executed);
         payload[@"terminal_failure"] = @(live.terminal_failure);
         payload[@"checkpoint_reached"] = @(live.checkpoint_reached);
         payload[@"checkpoint_image"] = ns_str_or_null(live.checkpoint_image);
         payload[@"checkpoint_image_sha256"] =
             ns_str_or_null(live.checkpoint_image_sha256);
-        payload[@"presented_reached"] = @(live.presented_reached);
-        payload[@"presented_image"] = ns_str_or_null(live.presented_image);
-        payload[@"presented_image_sha256"] =
-            ns_str_or_null(live.presented_image_sha256);
         payload[@"present_count"] = @(live.present_count);
-        payload[@"later_present_reached"] = @(live.later_present_reached);
-        payload[@"later_present_index"] = @(live.later_present_index);
-        payload[@"later_present_image"] = ns_str_or_null(live.later_present_image);
-        payload[@"later_present_image_sha256"] =
-            ns_str_or_null(live.later_present_image_sha256);
+        NSMutableArray *frames = [NSMutableArray arrayWithCapacity:live.frame_count];
+        for (uint32_t i = 0; i < live.frame_count; ++i) {
+            const Eu4LiveMetalFrame &frame = live.frames[i];
+            [frames addObject:@{@"index": @(frame.index), @"width": @(frame.width),
+                @"height": @(frame.height), @"layout": @"BGRA8", @"origin": @"top_left",
+                @"caller_rva": rva_hex_or_null(frame.caller_rva != 0, frame.caller_rva),
+                @"file": @(frame.file), @"sha256": @(frame.sha256)}];
+        }
+        payload[@"presented_frames"] = frames;
+        if (live.direct_observed) {
+            const Eu4LiveMetalDirectObservation &item = live.direct;
+            NSMutableDictionary *direct = [@{
+                @"operation": @(item.operation),
+                @"width": @(item.width), @"height": @(item.height),
+                @"layout": @(item.layout),
+                @"origin": item.top_left ? @"top_left" : @"lower_left",
+                @"caller_rva": rva_hex_or_null(item.caller_rva != 0, item.caller_rva),
+                @"clear_invocation": @(item.clear_invocation),
+                @"file": @(item.file), @"sha256": @(item.sha256)} mutableCopy];
+            if (item.texture_destination) {
+                direct[@"texture"] = @(item.target);
+                direct[@"level"] = @(item.level);
+            } else direct[@"target"] = @(item.target);
+            payload[@"direct_observation"] = direct;
+            payload[@"direct_window"] = @{
+                @"start": @(live.direct_window_start),
+                @"submissions": @(live.direct_window_submissions),
+                @"caller_rva": rva_hex_or_null(live.direct_window_caller != 0,
+                                               live.direct_window_caller)};
+        }
+        payload[@"direct_failed"] = @(live.direct_failed);
+        const auto &dst = live.destination;
+        if (dst.occurrence) {
+            payload[@"destination"] = @{@"caller_rva": @(dst.caller), @"occurrence": @(dst.occurrence),
+                @"function": @"_GfxResolve", @"resource": @"destination", @"phase": @"after",
+                @"texture": @(dst.texture), @"level": @0, @"native": @"metal_incremental_resolve_texture",
+                @"width": @(dst.width), @"height": @(dst.height), @"samples": @(dst.samples),
+                @"format": @(dst.format), @"layout": dst.bgra ? @"BGRA8" : @"RGBA8",
+                @"target_backed": @(dst.target_backed), @"origin": dst.target_backed ? @"top_left" : @"lower_left",
+                @"file": @"destination-post.bgra", @"sha256": @(dst.sha256),
+                @"source_width": @(dst.source_width), @"source_height": @(dst.source_height),
+                @"source_format": @(dst.source_format), @"source_samples": @(dst.source_samples),
+                @"resolve_width": @(dst.resolve_width), @"resolve_height": @(dst.resolve_height),
+                @"source_drawable": @(dst.source_drawable ? YES : NO),
+                @"source_before_sha256": dst.source_before_valid
+                    ? @(dst.source_before_sha256) : [NSNull null],
+                @"destination_before_sha256": dst.destination_before_valid
+                    ? @(dst.destination_before_sha256) : [NSNull null]};
+        }
+        if (live.workload_sha256[0]) {
+            payload[@"workload_sha256"] = @(live.workload_sha256);
+            payload[@"workload_operations"] = @(live.workload_operations);
+        }
+        if (live.workload_problem[0]) payload[@"workload_problem"] = @(live.workload_problem);
+        payload[@"deadline_exceeded"] = @(live.deadline_exceeded ? YES : NO);
         if (g_rt.init_witness != nil) payload[@"init_witness"] = g_rt.init_witness;
         NSData *json = [NSJSONSerialization dataWithJSONObject:payload
                                                        options:NSJSONWritingSortedKeys
@@ -293,6 +340,12 @@ bool append_event_locked(const char *kind, uint64_t rva, const char *symbol, con
 void record_event(const char *kind, uint64_t rva, const char *symbol, const char *reason) {
     pthread_mutex_lock(&g_report_lock);
     @autoreleasepool { (void)append_event_locked(kind, rva, symbol, reason); }
+    pthread_mutex_unlock(&g_report_lock);
+}
+
+void publish_report() {
+    pthread_mutex_lock(&g_report_lock);
+    @autoreleasepool { (void)write_report_locked(); }
     pthread_mutex_unlock(&g_report_lock);
 }
 
@@ -1009,6 +1062,7 @@ void wrapper_shutdown(void *master) {
     pthread_mutex_lock(&g_report_lock);
     g_rt.shutdown_entered = true;
     teardown_state = g_rt.init;
+    eu4_live_metal_get_report(g_rt.init.ctx, &g_rt.final_report);
     g_rt.init = {};
     g_rt.master_state = MasterState::None;
     g_rt.primary_window = nullptr;
@@ -1989,14 +2043,19 @@ void eu4_metal_live_resolve(void *handle, void *header) {
                     "the bound render target identity does not match the adapter", ra);
         }
     }
+    uint64_t caller_rva = 0;
+    eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
+    bool observed = false;
     const Eu4Status status = eu4_live_metal_resolve_texture(
-        adapter, target_index, header, width, height, reason, sizeof reason);
+        adapter, target_index, header, width, height, reason, sizeof reason, caller_rva, &observed);
     if (status != EU4_OK) {
         stop_ex(status == EU4_EXECUTION_ERROR ? StopKind::ExecutionFailed
                                               : StopKind::Boundary,
                 rva, "_GfxResolve",
                 reason[0] ? reason : "resolve was rejected by Metal", ra);
     }
+    if (observed) record_event("destination_observed", rva, "_GfxResolve", "post_transfer_readback");
+    if (eu4_live_metal_take_direct_transition(adapter) && !observed) publish_report();
 }
 
 extern "C" __attribute__((visibility("default")))
@@ -2253,20 +2312,27 @@ void eu4_metal_live_clear(void *handle, uint32_t flags, const float *color) {
     Eu4Operation operation = {};
     operation.kind = EU4_OP_CLEAR;
     operation.value.clear = clear;
-    if (eu4_live_metal_submit_op(adapter, &operation, reason,
-                                 sizeof reason) != EU4_OK) {
+    uint64_t caller_rva = 0;
+    eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
+    Eu4LiveMetalReport before = {};
+    eu4_live_metal_get_report(adapter, &before);
+    if (eu4_live_metal_submit_op_at_program(adapter, &operation, caller_rva,
+                                            nullptr, reason, sizeof reason) != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "canonical clear admission failed", ra);
     }
-    Eu4LiveMetalReport before = {};
-    eu4_live_metal_get_report(adapter, &before);
+    Eu4LiveMetalReport after = {};
+    eu4_live_metal_get_report(adapter, &after);
     const bool write_checkpoint =
+        !eu4_live_metal_direct_capture(adapter) &&
         !before.checkpoint_reached && bound_target == nullptr;
     const Eu4Status submitted =
-        write_checkpoint
-            ? eu4_live_metal_checkpoint_readback(adapter, clear.target, "clear",
-                                                  reason, sizeof reason)
-            : eu4_live_metal_commit_pending(adapter, reason, sizeof reason);
+        write_checkpoint && after.checkpoint_reached
+            ? EU4_OK
+            : write_checkpoint
+                ? eu4_live_metal_checkpoint_readback(adapter, clear.target, "clear",
+                                                      reason, sizeof reason)
+                : eu4_live_metal_commit_pending(adapter, reason, sizeof reason);
     if (submitted != EU4_OK) {
         stop_ex(StopKind::ExecutionFailed, rva, "_GfxClear",
                 reason[0] ? reason : "clear submission failed", ra);
@@ -2276,6 +2342,8 @@ void eu4_metal_live_clear(void *handle, uint32_t flags, const float *color) {
             record_event("checkpoint_committed", rva, "_GfxClear", "payload_verified");
         }
     }
+    if (eu4_live_metal_take_direct_transition(adapter) && !write_checkpoint)
+        publish_report();
     (void)ra;
 }
 
@@ -2366,7 +2434,8 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
     }
 
     GfxVertexLayout layouts[kGfxDrawMaxAttributes] = {};
-    size_t layout_count = 0;
+    Eu4Attribute unbound[kGfxDrawMaxAttributes] = {};
+    size_t layout_count = 0, unbound_count = 0;
     for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX; location++) {
         const Eu4MetalAttribute &required = program->attributes[location];
         if (required.components == 0) continue;
@@ -2377,7 +2446,32 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
                 break;
             }
         }
-        if (record == nullptr || record->components < required.components) {
+        if (record == nullptr) {
+            if (!eu4_live_metal_attribute_unbound(adapter, shader, program_index,
+                                                  location)) {
+                stop_ex(StopKind::Boundary, rva, symbol,
+                        "a program attribute has no engine layout record and no unbound provenance", ra);
+            }
+            /* The translator assigned a free location because the engine binds
+               no record for this declared input. The original GL linker leaves
+               the array disabled there; carry the verified generic default in
+               the canonical constant-attribute representation. */
+            if (layout_count + unbound_count >= kGfxDrawMaxAttributes) {
+                stop_ex(StopKind::Boundary, rva, symbol,
+                        "the program attribute interface exceeds the draw seam capacity", ra);
+            }
+            Eu4Attribute &attribute = unbound[unbound_count++];
+            attribute.location = location;
+            attribute.enabled = false;
+            attribute.constant = true;
+            attribute.components = required.components;
+            attribute.gl_type = 0x1406u;
+            attribute.buffer_index = EU4_NO_BUFFER;
+            attribute.constant_value[3] = 1.0f;
+            std::snprintf(attribute.name, sizeof attribute.name, "%s", required.name);
+            continue;
+        }
+        if (record->components < required.components) {
             stop_ex(StopKind::Boundary, rva, symbol,
                     "a program attribute has no compatible engine layout record", ra);
         }
@@ -2684,8 +2778,21 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
                 reason[0] ? reason : "the canonical draw could not be prepared", ra);
     }
     if (!prepared.has_operation) return;
-    status = eu4_live_metal_submit_op(adapter, &prepared.operation, reason,
-                                      sizeof reason);
+    if (unbound_count != 0) {
+        if (layout_count + unbound_count > kGfxDrawMaxAttributes) {
+            stop_ex(StopKind::Boundary, rva, symbol,
+                    "the combined attribute interface exceeds the draw seam capacity", ra);
+        }
+        for (size_t i = 0; i < unbound_count; i++) {
+            scratch.attributes[layout_count + i] = unbound[i];
+        }
+        prepared.operation.value.draw.attributes = scratch.attributes.data();
+        prepared.operation.value.draw.attribute_count = layout_count + unbound_count;
+    }
+    uint64_t caller_rva = 0;
+    eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
+    status = eu4_live_metal_submit_op_at_program(
+        adapter, &prepared.operation, caller_rva, program, reason, sizeof reason);
     if (status != EU4_OK) {
         stop_ex(status == EU4_EXECUTION_ERROR ? StopKind::ExecutionFailed
                                               : StopKind::Boundary,
@@ -2693,6 +2800,7 @@ void wrapper_draw_common(void *handle, int32_t count_arg, int32_t first_arg,
                 reason[0] ? reason : "the canonical draw was rejected by Metal", ra);
     }
     gfx_draw_commit_state(static_cast<void *const *>(handle), retained, &prepared);
+    if (eu4_live_metal_take_direct_transition(adapter)) publish_report();
 }
 
 void wrapper_draw(void *handle, int32_t count_arg, int32_t first_arg) {
@@ -2851,7 +2959,10 @@ int eu4_metal_live_present(void *handle) {
                 "the master window differs from the active init window", ra);
     }
     char reason[192] = "";
-    const Eu4Status status = eu4_live_metal_present(adapter, reason, sizeof reason);
+    uint64_t caller_rva = 0;
+    eu4_caller_identity(ra, g_identity.image_base, &caller_rva);
+    if (caller_rva < g_text_start || caller_rva >= g_text_end) caller_rva = 0;
+    const Eu4Status status = eu4_live_metal_present(adapter, caller_rva, reason, sizeof reason);
     if (status != EU4_OK) {
         stop_ex(status == EU4_UNSUPPORTED ? StopKind::Boundary
                                           : StopKind::ExecutionFailed,
@@ -2859,6 +2970,7 @@ int eu4_metal_live_present(void *handle) {
                 reason[0] ? reason : "native presentation refused", ra);
     }
     record_event("presented", rva, "_GfxPresent", "drawable_blit_submitted");
+    (void)eu4_live_metal_take_direct_transition(adapter);
     return 1;
 }
 
@@ -3360,8 +3472,78 @@ bool load_request(const char *path) {
         std::memcpy(g_request.checkpoint_out_dir, g_request.report_path, directory_extent);
         g_request.checkpoint_out_dir[directory_extent] = '\0';
         g_request.config.checkpoint_out_dir = g_request.checkpoint_out_dir;
-        const size_t expected = 4 +
-                                (dict[@"prepared_programs_dir"] != nil ? 2 : 0);
+        const bool selected = dict[@"present_indices"] != nil;
+        uint32_t max_bytes = 0;
+        if (selected && !eu4_io_present_indices(
+                dict[@"present_indices"], g_request.config.present_indices,
+                &g_request.config.present_count)) return false;
+        NSDictionary *resolve = [dict[@"effect"] isKindOfClass:NSDictionary.class] ? dict[@"effect"] : nil;
+        if (dict[@"effect"] && (!resolve || selected || !eu4_io_resolve_selection(resolve,
+                &g_request.config.resolve_caller, &g_request.config.resolve_occurrence))) return false;
+        const bool direct_clear = dict[@"start_clear"] != nil;
+        const bool direct_mode = dict[@"mode"] != nil;
+        const bool direct_first = dict[@"first"] != nil;
+        const bool direct_count = dict[@"count"] != nil;
+        const bool direct_caller = dict[@"caller_rva"] != nil;
+        const bool direct_submissions = dict[@"submissions"] != nil;
+        const bool direct = direct_clear || direct_mode || direct_first || direct_count ||
+                            direct_caller || direct_submissions;
+        if (selected && resolve) return false;
+        if (direct_clear) {
+            uint32_t one = 0;
+            if (!eu4_io_field(dict, @"start_clear", &one) || one != 1) return false;
+            g_request.config.direct_clear = 1;
+        }
+        if (direct_mode) {
+            if (!eu4_io_field(dict, @"mode", &g_request.config.direct_mode) ||
+                g_request.config.direct_mode > 0xffff) return false;
+            g_request.config.direct_has_mode = true;
+        }
+        if (direct_first) {
+            if (!eu4_io_field(dict, @"first", &g_request.config.direct_first) ||
+                g_request.config.direct_first > 0x7fffffff) return false;
+            g_request.config.direct_has_first = true;
+        }
+        if (direct_count) {
+            if (!eu4_io_field(dict, @"count", &g_request.config.direct_count) ||
+                !g_request.config.direct_count || g_request.config.direct_count > 0x7fffffff) return false;
+            g_request.config.direct_has_count = true;
+        }
+        if (direct_caller) {
+            id value = dict[@"caller_rva"];
+            if (![value isKindOfClass:NSNumber.class]) return false;
+            double raw = [value doubleValue];
+            if (raw < 1 || raw > 4294967295.0 || raw != floor(raw)) return false;
+            g_request.config.direct_caller = (uint32_t)raw;
+            g_request.config.direct_has_caller = true;
+        }
+        if (direct_submissions) {
+            if (!eu4_io_field(dict, @"submissions", &g_request.config.direct_submissions) ||
+                !g_request.config.direct_submissions || g_request.config.direct_submissions > 100000) return false;
+            g_request.config.direct_has_submissions = true;
+        }
+        if (direct && direct_clear && (direct_mode || direct_first || direct_count)) return false;
+        if (eu4_live_metal_config_experiment(&g_request.config) ==
+            EU4_LIVE_METAL_EXPERIMENT_INVALID)
+            return false;
+        if (dict[@"max_bytes"] && ((!selected && !resolve && !direct) || !eu4_io_field(dict, @"max_bytes", &max_bytes) ||
+                                 !max_bytes || max_bytes > (1u << 31))) return false;
+        g_request.config.max_bytes = max_bytes;
+        if (dict[@"workload_operations"] && ((!selected && !direct) ||
+            !eu4_io_field(dict, @"workload_operations", &g_request.config.workload_operations) ||
+            !g_request.config.workload_operations || g_request.config.workload_operations > 100000))
+            return false;
+        if (direct && !g_request.config.workload_operations) return false;
+        if (dict[@"duration_ms"] && ((!selected && resolve == nil && !direct) ||
+            !eu4_io_field(dict, @"duration_ms", &g_request.config.duration_ms) ||
+            !g_request.config.duration_ms || g_request.config.duration_ms > 120000))
+            return false;
+        const size_t expected = 4 + selected + (resolve != nil) + (dict[@"max_bytes"] != nil) +
+                                (dict[@"workload_operations"] != nil) +
+                                (dict[@"duration_ms"] != nil) +
+                                (dict[@"prepared_programs_dir"] != nil ? 2 : 0) +
+                                direct_clear + direct_mode + direct_first + direct_count +
+                                direct_caller + direct_submissions;
         if (dict.count != expected) return false;
         g_request.valid = true;
         return true;
@@ -3509,11 +3691,46 @@ void eu4_live_test_set_witness(void *master, const void *slot, const void *windo
     pthread_mutex_unlock(&g_report_lock);
 }
 
+bool eu4_live_test_load_request(const char *path) {
+    if (!load_request(path)) return false;
+    std::snprintf(g_identity.executable_sha256, sizeof g_identity.executable_sha256,
+                  "%s", g_request.executable_sha256);
+    std::snprintf(g_identity.library_sha256, sizeof g_identity.library_sha256,
+                  "%s", g_request.library_sha256);
+    g_exec_identity_verified = true;
+    pthread_mutex_lock(&g_report_lock);
+    g_rt = LiveRuntime{};
+    g_rt.master_state = MasterState::Active;
+    g_rt.status = LiveStatus::Initialized;
+    g_rt.init_attempted = g_rt.init_succeeded = g_rt.handoff_verified = true;
+    pthread_mutex_unlock(&g_report_lock);
+    return true;
+}
+void eu4_live_test_get_config(Eu4LiveMetalConfig *out) {
+    if (out != nullptr) *out = g_request.config;
+}
+void eu4_live_test_set_report_adapter(void *adapter) {
+    pthread_mutex_lock(&g_report_lock);
+    g_rt.init.ctx = static_cast<Eu4LiveMetalAdapter *>(adapter);
+    pthread_mutex_unlock(&g_report_lock);
+}
 bool eu4_live_test_write_report(void) {
     pthread_mutex_lock(&g_report_lock);
     bool ok = write_report_locked();
     pthread_mutex_unlock(&g_report_lock);
     return ok;
+}
+
+bool eu4_live_test_complete_direct(void *adapter) {
+    if (adapter != nullptr &&
+        eu4_live_metal_take_direct_transition(
+            static_cast<Eu4LiveMetalAdapter *>(adapter))) {
+        pthread_mutex_lock(&g_report_lock);
+        const bool ok = write_report_locked();
+        pthread_mutex_unlock(&g_report_lock);
+        return ok;
+    }
+    return eu4_live_test_write_report();
 }
 }
 #endif

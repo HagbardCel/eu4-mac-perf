@@ -247,10 +247,9 @@ the next reached frontier.
 `eu4_live_metal_present` (`renderer/live/metal_live_adapter.mm`) now retains
 the first presented default-target image via shared
 `eu4_metal_submit_and_read_digest` as `checkpoint-present.bgra` (1728×1117
-BGRA8, without overwriting on subsequent presentations), published via
-`presented_reached`, `presented_image`, and `presented_image_sha256` in
-`milestone-report.json` (`eu4_metal_live.mm`) and `tools/evidence.py`
-(`METAL_REPORT_FIELDS`), and covered by `validation/live_host.mm::control_native_presentation_refusals`
+BGRA8, without overwriting on subsequent presentations), published in the report's `presented_frames` records in
+`milestone-report.json` (`eu4_metal_live.mm`), and covered by
+`validation/live_host.mm::control_native_presentation_refusals`
 (265 arm64 / 269 x86_64 checks pass).
 
 Live exclusive-Metal capture `dsh-metal-3k842kjl/metal-live` (artifact SHA-256

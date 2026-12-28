@@ -4,6 +4,7 @@
 #include "metal/internal.h"
 
 #include <array>
+#include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
@@ -16,7 +17,10 @@
 #include "engine/gfx_draw.hpp"
 #include "process_identity.h"
 #include "sha256.h"
+#include <memory>
 #include "workload_io.h"
+#include "workload_write.h"
+#include "adapter_io.h"
 
 namespace {
 
@@ -114,6 +118,12 @@ void set_reason(char *reason, size_t size, const char *text) {
 
 }  // namespace
 
+struct MetalWorkloadCapture : Eu4CanonicalCapture {
+    NSMutableArray *buffer_ids = [NSMutableArray array];
+    NSMutableArray *texture_ids = [NSMutableArray array];
+    NSMutableArray *observations = [NSMutableArray array];
+};
+
 struct Eu4LiveMetalAdapter;
 void eu4_live_metal_clear_prepared(Eu4LiveMetalAdapter *adapter);
 
@@ -145,15 +155,20 @@ struct Eu4LiveMetalAdapter {
     uint32_t backbuffer_width = 0;
     uint32_t backbuffer_height = 0;
     char checkpoint_dir[1024] = "";
+    Eu4LiveMetalConfig capture = {};
+    uint64_t captured_bytes = 0;
+    uint32_t clear_invocations = 0;
+    uint64_t capture_started_ms = 0;
+    bool capture_window_started = false;
+    uint32_t resolve_count = 0;
+    Eu4LiveMetalExperiment experiment = EU4_LIVE_METAL_EXPERIMENT_INVALID;
+    bool direct_active = false, direct_completed = false;
+    bool direct_transition = false;
+    uint32_t direct_window_count = 0, direct_window_start = 0;
+    uint64_t direct_window_caller = 0;
     Eu4LiveMetalReport report = {};
+    std::unique_ptr<MetalWorkloadCapture> journal;
 };
-
-#ifdef EU4_LIVE_TESTING
-void eu4_live_test_set_later_present_index(Eu4LiveMetalAdapter *adapter,
-                                           uint32_t index) {
-    if (adapter != nullptr && index > 1) adapter->report.later_present_index = index;
-}
-#endif
 
 namespace {
 
@@ -161,6 +176,29 @@ Eu4Status remember_reason(Eu4Status status, char *reason, size_t reason_size,
                           const char *text) {
     set_reason(reason, reason_size, text);
     return status;
+}
+
+uint32_t canonical_texture_format(id<MTLTexture> texture) {
+    if (texture == nil) return 0;
+    switch (texture.pixelFormat) {
+        case MTLPixelFormatBGRA8Unorm:
+        case MTLPixelFormatRGBA8Unorm:
+            return 0x8058u;
+        case MTLPixelFormatBGRA8Unorm_sRGB:
+        case MTLPixelFormatRGBA8Unorm_sRGB:
+            return 0x8C43u;
+        case MTLPixelFormatR32Float:
+            return 0x822Eu;
+        default:
+            return 0;
+    }
+}
+
+bool image_digest(id<MTLBuffer> buffer, uint32_t width, uint32_t height,
+                  NSString *layout, bool flip_rows, char out[65]) {
+    if (buffer == nil || buffer.contents == NULL || layout == nil) return false;
+    return eu4_sha256_image(buffer.contents, buffer.length, width, height,
+                            [layout isEqual:@"BGRA8"], flip_rows, out);
 }
 
 template <typename Record>
@@ -171,6 +209,293 @@ bool reserve_record(std::vector<Record> &records) noexcept {
     } catch (...) {
         return false;
     }
+}
+
+void capture_problem(Eu4LiveMetalAdapter *a, NSString *problem) {
+    if (a->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+        !a->direct_completed) {
+        a->report.direct_failed = true;
+        a->direct_active = false;
+        a->direct_completed = true;
+        a->direct_transition = true;
+    }
+    if (!a->journal) return;
+    std::snprintf(a->report.workload_problem, sizeof a->report.workload_problem, "%s",
+                  problem.UTF8String);
+    a->journal.reset();
+}
+
+uint64_t steady_ms() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+void start_capture_window(Eu4LiveMetalAdapter *adapter) {
+    if (adapter == nullptr || adapter->capture_window_started) return;
+    adapter->capture_started_ms = steady_ms();
+    adapter->capture_window_started = true;
+}
+
+bool capture_timed_out(Eu4LiveMetalAdapter *adapter) {
+    if (adapter == nullptr || !adapter->capture_window_started ||
+        adapter->capture.duration_ms == 0) return false;
+    if (steady_ms() - adapter->capture_started_ms < adapter->capture.duration_ms)
+        return false;
+    adapter->report.deadline_exceeded = true;
+    if (adapter->journal || adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT)
+        capture_problem(adapter, @"duration_limit");
+    return true;
+}
+
+NSString *capture_payload(MetalWorkloadCapture &journal, NSString *id_, Eu4Bytes bytes) {
+    return retain_resource(journal.resources, journal.payloads, id_, resource_path(id_), bytes,
+                           nil, &journal) ? id_ : nil;
+}
+
+void capture_target(Eu4LiveMetalAdapter *a, uint32_t index, Eu4Target target, int32_t texture) {
+    if (!a->journal) return;
+    auto &j = *a->journal;
+    if (index != j.targets.count || (texture >= 0 && (NSUInteger)texture != j.texture_ids.count)) {
+        capture_problem(a, @"target allocation identity is not contiguous");
+        return;
+    }
+    NSMutableDictionary *definition = target_description(&target);
+    definition[@"id"] = numbered(@"target", index);
+    definition[@"initialization"] = @"undefined";
+    if (texture >= 0) {
+        NSString *name = numbered(@"texture", texture);
+        definition[@"color_texture"] = name;
+        [j.texture_ids addObject:name];
+        [j.textures addObject:@{@"id": name, @"target": @0x0de1, @"base_level": @0,
+                               @"max_level": @0, @"levels": @[]}];
+    }
+    [j.targets addObject:definition];
+}
+
+void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &texture) {
+    if (!a->journal) return;
+    auto &j = *a->journal;
+    const bool cube = texture.target == 0x8513u;
+    if (index != j.texture_ids.count ||
+        (texture.target != 0x0de1u && !cube)) {
+        capture_problem(a, @"texture allocation is outside the canonical capture domain");
+        return;
+    }
+    NSString *name = numbered(@"texture", index);
+    NSMutableArray *levels = [NSMutableArray array];
+    for (size_t i = 0; i < texture.level_count; ++i) {
+        const auto &level = texture.levels[i];
+        NSString *layout = layout_name(level.layout);
+        if (!layout) {
+            capture_problem(a, @"unsupported native texture payload");
+            return;
+        }
+        NSMutableDictionary *record = [@{
+            @"level": @(level.level), @"width": @(level.width),
+            @"height": @(level.height), @"internal_format": @(level.internal_format),
+            @"layout": layout, @"compressed": @(level.compressed ? YES : NO),
+            @"row_stride": @(level.row_stride)} mutableCopy];
+        if (cube) {
+            NSMutableArray *faces = [NSMutableArray array];
+            for (uint32_t face = 0; face < EU4_MAX_CUBE_FACES; ++face) {
+                NSString *identity = [NSString stringWithFormat:@"%@-face%u",
+                                      numbered(name, i), face];
+                NSString *data = capture_payload(j, identity,
+                                                 level.faces[face]);
+                if (!data) {
+                    capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
+                    return;
+                }
+                [faces addObject:@{@"face": @(face), @"data": data}];
+            }
+            record[@"faces"] = faces;
+        } else {
+            NSString *data = capture_payload(j, numbered(name, i), level.data);
+            if (!data) {
+                capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
+                return;
+            }
+            record[@"data"] = data;
+        }
+        [levels addObject:record];
+    }
+    [j.texture_ids addObject:name];
+    [j.textures addObject:@{@"id": name, @"target": @(texture.target),
+        @"base_level": @(texture.base_level), @"max_level": @(texture.max_level), @"levels": levels}];
+}
+
+void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &source,
+                     const Eu4MetalProgram *program_meta) {
+    if (!a->journal) return;
+    auto &j = *a->journal;
+    NSString *vertex = capture_payload(j, numbered(@"vertex", index), source.vertex);
+    NSString *fragment = capture_payload(j, numbered(@"fragment", index), source.fragment);
+    if (!vertex || !fragment || index != j.programs.count) {
+        capture_problem(a, j.projection_error ?: @"program identity is outside the capture");
+        return;
+    }
+    if (program_meta == nullptr) {
+        capture_problem(a, @"program translation inputs were not retained");
+        return;
+    }
+    NSMutableArray *attributes = [NSMutableArray array];
+    for (uint32_t location = 0; location <= EU4_METAL_MAX_BUFFER_INDEX; location++) {
+        const Eu4MetalAttribute &attribute = program_meta->attributes[location];
+        if (attribute.components == 0) continue;
+        [attributes addObject:@{@"name": text(attribute.name),
+                                @"location": @(location),
+                                @"components": @(attribute.components)}];
+    }
+    NSMutableArray *samplers = [NSMutableArray array];
+    for (uint32_t unit = 0; unit <= EU4_METAL_MAX_SAMPLER_INDEX; unit++) {
+        const Eu4MetalSampler &sampler = program_meta->samplers[unit];
+        if (sampler.name[0] == 0) continue;
+        [samplers addObject:@{@"name": text(sampler.name), @"unit": @(unit),
+                              @"flip_v": @(sampler.flip_v ? YES : NO)}];
+    }
+    [j.programs addObject:@{@"id": numbered(@"program", index),
+        @"vertex": @{@"source": vertex}, @"fragment": @{@"source": fragment},
+        @"translation": @{@"attributes": attributes, @"samplers": samplers}}];
+}
+
+void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op,
+                       const Eu4MetalProgram *resolved) {
+    if (!a->journal) return;
+    auto &j = *a->journal;
+    const uint32_t operation_limit =
+        a->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT
+            ? 100000u : a->capture.workload_operations;
+    if (j.operations.count >= operation_limit) {
+        capture_problem(a, a->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT
+                               ? (a->direct_active ? @"selected window operation limit"
+                                                   : @"predecessor operation limit")
+                               : @"operation limit");
+        return;
+    }
+    NSDictionary *record = nil;
+    switch (op.kind) {
+    case EU4_OP_DRAW: {
+        Eu4DrawOperation d = op.value.draw;
+        const Eu4MetalProgram *program = resolved;
+        std::vector<Eu4Uniform> normalized;
+        if (program != nullptr && d.uniforms != nullptr) {
+            normalized.assign(d.uniforms, d.uniforms + d.uniform_count);
+            for (Eu4Uniform &uniform : normalized) {
+                for (size_t i = 0; i < program->uniform_count; ++i) {
+                    const Eu4MetalUniform &member = program->uniforms[i];
+                    if (!eu4_uniform_name_matches(uniform.name, member.name,
+                                                  member.array_length > 0) ||
+                        uniform.rows != member.components || uniform.columns != 1)
+                        continue;
+                    if (member.array_length == 0) {
+                        if (uniform.elements != 1) {
+                            capture_problem(a, @"scalar uniform carries extra elements");
+                            return;
+                        }
+                        break;
+                    }
+                    if (uniform.elements <= member.captured_elements) break;
+                    uniform.elements = member.captured_elements;
+                    uniform.data.size = (size_t)uniform.elements * uniform.rows *
+                                        uniform.columns * sizeof(float);
+                    break;
+                }
+            }
+            d.uniforms = normalized.data();
+        }
+        // The native admission already checked the live descriptors and their indices.
+        NSMutableDictionary *draw = [canonical_draw(&d, j.buffer_ids, j.texture_ids,
+                                                     j.resources, j.payloads, &j) mutableCopy];
+        [draw addEntriesFromDictionary:@{@"kind": @"draw", @"target": numbered(@"target", d.target),
+                                         @"program": numbered(@"program", d.program)}];
+        record = draw;
+        break;
+    }
+    case EU4_OP_CLEAR:
+        record = canonical_clear(op.value.clear, numbered(@"target", op.value.clear.target));
+        break;
+    case EU4_OP_TRANSFER: {
+        const auto &t = op.value.transfer;
+        NSMutableDictionary *transfer = canonical_transfer(t, numbered(@"target", t.source_target));
+        if (t.dst_is_texture) {
+            transfer[@"destination_texture"] = numbered(@"texture", t.destination_texture);
+            transfer[@"destination_level"] = @(t.destination_level);
+        } else transfer[@"destination_target"] = numbered(@"target", t.destination_target);
+        record = transfer;
+        break;
+    }
+    case EU4_OP_BUFFER_UPDATE: {
+        const auto &u = op.value.buffer_update;
+        NSString *data = capture_payload(j, numbered(@"cpu-write", j.operations.count), u.data);
+        if (data) record = @{@"kind": @"buffer_update", @"buffer": numbered(@"buffer", u.buffer),
+                             @"offset": @(u.offset), @"data": data};
+        break;
+    }
+    case EU4_OP_TEXTURE_UPDATE: {
+        const auto &u = op.value.texture_update;
+        NSString *data = capture_payload(j, numbered(@"cpu-write", j.operations.count), u.data);
+        if (data) record = @{@"kind": @"texture_update", @"texture": numbered(@"texture", u.texture),
+                             @"level": @(u.level), @"data": data};
+        break;
+    }
+    case EU4_OP_BUFFER_DESTROY:
+        record = @{@"kind": @"buffer_destroy", @"buffer": numbered(@"buffer", op.value.buffer_destroy.buffer)};
+        break;
+    case EU4_OP_TEXTURE_DESTROY:
+        record = @{@"kind": @"texture_destroy", @"texture": numbered(@"texture", op.value.texture_destroy.texture)};
+        break;
+    case EU4_OP_FRAME:
+        record = @{@"kind": @"frame"};
+        break;
+    default: break;
+    }
+    if (!record) capture_problem(a, j.projection_error ?: @"unrepresented native operation");
+    else [j.operations addObject:record];
+}
+
+void publish_workload(Eu4LiveMetalAdapter *a, uint32_t target) {
+    if (!a->journal) return;
+    auto &j = *a->journal;
+    j.output = numbered(@"target", target);
+    NSData *manifest = [NSJSONSerialization dataWithJSONObject:canonical_workload(j)
+                                    options:NSJSONWritingSortedKeys error:NULL];
+    if (!manifest) {
+        capture_problem(a, @"workload serialization");
+        return;
+    }
+    NSData *observations = eu4_observation_manifest(manifest, j.observations);
+    if (!observations || !eu4_retained_bytes_fit(
+            j.byte_limit, j.bytes, manifest.length + observations.length)) {
+        capture_problem(a, @"workload or observation byte limit");
+        return;
+    }
+    NSString *out = @(a->checkpoint_dir);
+    NSString *blobs = [out stringByAppendingPathComponent:@"blobs"];
+    char reason[128] = {};
+    if (![[NSFileManager defaultManager] createDirectoryAtPath:blobs withIntermediateDirectories:NO
+                                                    attributes:nil error:NULL]) {
+        capture_problem(a, @"cannot create the workload payload directory");
+        return;
+    }
+    for (NSString *path in j.payloads) {
+        NSData *bytes = j.payloads[path];
+        if (write_named(a->checkpoint_dir, path.UTF8String, bytes.bytes, bytes.length,
+                        reason, sizeof reason) != EU4_OK) {
+            capture_problem(a, @(reason));
+            return;
+        }
+    }
+    if (write_named(a->checkpoint_dir, "workload.json", manifest.bytes, manifest.length,
+                    reason, sizeof reason) != EU4_OK ||
+        write_named(a->checkpoint_dir, "observations.json", observations.bytes,
+                    observations.length, reason, sizeof reason) != EU4_OK ||
+        !eu4_sha256_bytes(manifest.bytes, manifest.length, a->report.workload_sha256)) {
+        capture_problem(a, @"cannot retain the canonical workload");
+        return;
+    }
+    a->report.workload_operations = (uint32_t)j.operations.count;
+    a->journal.reset();
 }
 
 Eu4Status create_default_target_locked(Eu4LiveMetalAdapter *adapter,
@@ -186,6 +511,7 @@ Eu4Status create_default_target_locked(Eu4LiveMetalAdapter *adapter,
     target.height = adapter->backbuffer_height;
     target.internal_format = kGLFormatRGBA8;
     target.samples = 1;
+    target.drawable = true;
     target.depth_bits = kBackbufferDepthBits;
     target.stencil_bits = kBackbufferStencilBits;
     for (int i = 0; i < 4; i++) target.color_bits[i] = 8;
@@ -196,10 +522,28 @@ Eu4Status create_default_target_locked(Eu4LiveMetalAdapter *adapter,
         adapter->resources, &target, false, &index, &alias, reason, reason_size);
     if (status != EU4_OK) return status;
     adapter->default_target = index;
+    capture_target(adapter, index, target, -1);
     return EU4_OK;
 }
 
 }  // namespace
+
+Eu4LiveMetalExperiment eu4_live_metal_config_experiment(
+    const Eu4LiveMetalConfig *config) {
+    if (config == nullptr) return EU4_LIVE_METAL_EXPERIMENT_ORDINARY;
+    const bool direct = config->direct_clear || config->direct_has_mode ||
+                        config->direct_has_first || config->direct_has_count ||
+                        config->direct_has_caller || config->direct_has_submissions;
+    const bool resolve = config->resolve_occurrence != 0;
+    const bool presentation = config->present_count != 0;
+    if (static_cast<int>(direct) + static_cast<int>(resolve) +
+            static_cast<int>(presentation) > 1)
+        return EU4_LIVE_METAL_EXPERIMENT_INVALID;
+    if (direct) return EU4_LIVE_METAL_EXPERIMENT_DIRECT;
+    if (resolve) return EU4_LIVE_METAL_EXPERIMENT_RESOLVE;
+    if (presentation) return EU4_LIVE_METAL_EXPERIMENT_PRESENTATION;
+    return EU4_LIVE_METAL_EXPERIMENT_ORDINARY;
+}
 
 Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
                                const Eu4LiveMetalConfig *config,
@@ -241,7 +585,38 @@ Eu4Status eu4_live_metal_adopt(CAMetalLayer *layer,
         std::snprintf(adapter->checkpoint_dir, sizeof adapter->checkpoint_dir,
                       "%s", config->checkpoint_out_dir);
     }
-    adapter->report.later_present_index = EU4_LIVE_METAL_LATER_PRESENT_INDEX;
+    if (config) adapter->capture = *config;
+    adapter->experiment = eu4_live_metal_config_experiment(&adapter->capture);
+    if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_INVALID ||
+        (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+         ((adapter->capture.direct_clear &&
+           (adapter->capture.direct_has_mode || adapter->capture.direct_has_first ||
+            adapter->capture.direct_has_count)) ||
+          (adapter->capture.direct_has_submissions &&
+           (!adapter->capture.direct_submissions ||
+            adapter->capture.direct_submissions > 100000))))) {
+        delete adapter;
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "the Metal capture request mixes or exceeds selectors");
+    }
+    if (!adapter->capture.duration_ms) adapter->capture.duration_ms = 30000;
+    if (adapter->capture.workload_operations &&
+        adapter->experiment != EU4_LIVE_METAL_EXPERIMENT_DIRECT)
+        start_capture_window(adapter);
+    if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_ORDINARY) {
+        adapter->capture.present_indices[0] = 1;
+        adapter->capture.present_count = 1;
+    }
+    if (!adapter->capture.max_bytes) adapter->capture.max_bytes = 256u << 20;
+    if (adapter->capture.workload_operations) {
+        adapter->journal.reset(new (std::nothrow) MetalWorkloadCapture);
+        if (!adapter->journal) {
+            delete adapter;
+            return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                                   "cannot allocate the workload capture");
+        }
+        adapter->journal->byte_limit = adapter->capture.max_bytes;
+    }
     adapter->seed.output_target = EU4_NO_TARGET;
     Eu4Status status = metal_prepare_incremental(device, &adapter->seed, nullptr, 0,
                                                  &adapter->resources, reason, reason_size);
@@ -364,6 +739,7 @@ Eu4Status eu4_live_metal_create_texture(Eu4LiveMetalAdapter *adapter,
     adapter->textures.back().engine_ptr = engine_ptr;
     adapter->textures.back().texture_index = index;
     adapter->textures.back().projected = projected;
+    capture_texture(adapter, index, *texture);
     *out_index = index;
     return EU4_OK;
 }
@@ -425,6 +801,8 @@ Eu4Status eu4_live_metal_destroy_texture(Eu4LiveMetalAdapter *adapter,
             const Eu4Status target_status = metal_incremental_destroy_target(
                 adapter->resources, target_index, reason, reason_size);
             if (target_status != EU4_OK) return target_status;
+            /* The canonical workload keeps target-backed storage alive for
+             * the retained prefix; later operations never reuse its index. */
             adapter->targets.erase(adapter->targets.begin() + (long)t);
             target_backed = true;
             break;
@@ -511,6 +889,7 @@ Eu4Status eu4_live_metal_create_render_target_texture(
     adapter->targets.back().texture_index = static_cast<uint32_t>(created_texture);
     *texture_index = static_cast<uint32_t>(created_texture);
     *target_index = created_target;
+    capture_target(adapter, created_target, target, created_texture);
     return EU4_OK;
 }
 
@@ -630,7 +1009,7 @@ Eu4Status eu4_live_metal_default_target(Eu4LiveMetalAdapter *adapter,
     return EU4_OK;
 }
 
-Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
+Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, uint64_t caller_rva, char *reason,
                                 size_t reason_size) {
     if (adapter == nullptr || adapter->device == nil || adapter->queue == nil ||
         adapter->layer == nil || adapter->resources == nullptr) {
@@ -673,9 +1052,21 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
                                "the default colour texture does not match the drawable");
     }
     if (adapter->command == nil) {
-        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
-                               "no pending Metal submission is associated with the default target");
+        adapter->command = [adapter->queue commandBuffer];
+        if (adapter->command == nil) {
+            adapter->report.terminal_failure = true;
+            return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                                   "no Metal command buffer is available");
+        }
     }
+    const uint32_t ordinal = adapter->report.present_count + 1;
+    const uint32_t next = adapter->report.frame_count;
+    const bool selected_frame = adapter->checkpoint_dir[0] &&
+        next < adapter->capture.present_count &&
+        ordinal == adapter->capture.present_indices[next];
+    if (selected_frame) start_capture_window(adapter);
+    const bool expired = capture_timed_out(adapter);
+    const bool capture = selected_frame && !expired;
     layer.drawableSize = CGSizeMake(adapter->backbuffer_width,
                                     adapter->backbuffer_height);
     id<CAMetalDrawable> drawable = [layer nextDrawable];
@@ -708,24 +1099,17 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
         destinationOrigin:MTLOriginMake(0, 0, 0)];
     [blit endEncoding];
     [adapter->command presentDrawable:drawable];
-    const uint32_t ordinal = adapter->report.present_count + 1;
-    const bool has_checkpoint = adapter->checkpoint_dir[0] != '\0';
-    const bool capture_present = has_checkpoint && !adapter->report.presented_reached;
-    const bool capture_later =
-        has_checkpoint && !adapter->report.later_present_reached &&
-        ordinal > 1 && ordinal == adapter->report.later_present_index;
-    const bool capture = capture_present || capture_later;
-    char digest[65] = {0};
-    char image_name[64] = "";
+    Eu4LiveMetalFrame frame = {ordinal, adapter->backbuffer_width, adapter->backbuffer_height, caller_rva};
+    const uint64_t bytes = uint64_t(frame.width) * frame.height * 4;
     if (capture) {
-        std::snprintf(image_name, sizeof image_name, "%s",
-                      capture_present ? "checkpoint-present.bgra"
-                                      : "checkpoint-present-later.bgra");
+        if (!eu4_retained_bytes_fit(adapter->capture.max_bytes,
+                                    adapter->captured_bytes, bytes))
+            return remember_reason(EU4_UNSUPPORTED, reason, reason_size, "presentation byte limit");
+        if (ordinal == 1) std::strcpy(frame.file, "checkpoint-present.bgra");
+        else std::snprintf(frame.file, sizeof frame.file, "frame-%u-present.bgra", ordinal);
         status = eu4_metal_submit_and_read_digest(
-            adapter->resources, adapter->command, target,
-            adapter->backbuffer_width, adapter->backbuffer_height,
-            adapter->checkpoint_dir, image_name, digest, nullptr,
-            reason, reason_size);
+            adapter->resources, adapter->command, target, frame.width, frame.height,
+            adapter->checkpoint_dir, frame.file, frame.sha256, nullptr, reason, reason_size);
     } else {
         status = eu4_metal_submit_command(adapter->command, reason, reason_size);
         if (status == EU4_OK) {
@@ -738,21 +1122,41 @@ Eu4Status eu4_live_metal_present(Eu4LiveMetalAdapter *adapter, char *reason,
         adapter->report.terminal_failure = true;
         return status;
     }
-    adapter->report.present_count = ordinal;
-    if (capture_present) {
-        adapter->report.presented_reached = true;
-        std::snprintf(adapter->report.presented_image,
-                      sizeof adapter->report.presented_image, "%s", image_name);
-        std::snprintf(adapter->report.presented_image_sha256,
-                      sizeof adapter->report.presented_image_sha256, "%s", digest);
+    bool published_capture = capture;
+    if (published_capture && capture_timed_out(adapter)) {
+        [[NSFileManager defaultManager] removeItemAtPath:
+            [@(adapter->checkpoint_dir) stringByAppendingPathComponent:@(frame.file)]
+            error:NULL];
+        published_capture = false;
     }
-    if (capture_later) {
-        adapter->report.later_present_reached = true;
-        adapter->report.later_present_index = ordinal;
-        std::snprintf(adapter->report.later_present_image,
-                      sizeof adapter->report.later_present_image, "%s", image_name);
-        std::snprintf(adapter->report.later_present_image_sha256,
-                      sizeof adapter->report.later_present_image_sha256, "%s", digest);
+    adapter->report.present_count = ordinal;
+    if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+        adapter->direct_active && !adapter->direct_completed)
+        capture_problem(adapter, @"presentation_continuity_unestablished");
+    Eu4Operation frame_boundary = {};
+    frame_boundary.kind = EU4_OP_FRAME;
+    capture_operation(adapter, frame_boundary, nullptr);
+    if (published_capture) {
+        adapter->captured_bytes += bytes;
+        adapter->report.frames[adapter->report.frame_count++] = frame;
+        if (adapter->journal) {
+            auto &j = *adapter->journal;
+            if (!eu4_retained_bytes_fit(adapter->capture.max_bytes,
+                                        adapter->captured_bytes, j.bytes))
+                capture_problem(adapter, @"the workload and frames exceeded the retained byte limit");
+            else {
+                const NSUInteger last = j.operations.count >= 2
+                    ? j.operations.count - 2 : 0;
+                [j.observations addObject:@{@"operation": @(last),
+                    @"target": @(target), @"width": @(frame.width),
+                    @"height": @(frame.height), @"layout": @"BGRA8",
+                    @"origin": @"top_left", @"sha256": @(frame.sha256),
+                    @"file": @(frame.file)}];
+                j.byte_limit = adapter->capture.max_bytes - adapter->captured_bytes;
+                if (adapter->report.frame_count == adapter->capture.present_count)
+                    publish_workload(adapter, target);
+            }
+        }
     }
     return EU4_OK;
 }
@@ -794,6 +1198,13 @@ Eu4Status eu4_live_metal_create_buffer(Eu4LiveMetalAdapter *adapter,
     adapter->buffers.back().engine_ptr = engine_ptr;
     adapter->buffers.back().buffer_index = index;
     adapter->buffers.back().index_buffer = index_buffer;
+    if (adapter->journal) {
+        auto &j = *adapter->journal;
+        NSString *id_ = numbered(@"buffer", index);
+        if (index != j.buffer_ids.count || !capture_payload(j, id_, payload))
+            capture_problem(adapter, j.projection_error ?: @"buffer allocation is outside the capture");
+        else [j.buffer_ids addObject:id_];
+    }
     *out_index = index;
     return EU4_OK;
 }
@@ -1196,6 +1607,7 @@ Eu4Status eu4_live_metal_shader_link(Eu4LiveMetalAdapter *adapter,
     Eu4Status status = metal_incremental_create_program(
         adapter->resources, &source, program, &index, reason, reason_size);
     if (status != EU4_OK) return status;
+    capture_program(adapter, index, source, program);
     record->linked = true;
     record->program_index = index;
     record->program = program;
@@ -1267,6 +1679,19 @@ Eu4Status eu4_live_metal_shader_program(const Eu4LiveMetalAdapter *adapter,
     *program_index = record->program_index;
     *program = record->program;
     return EU4_OK;
+}
+
+bool eu4_live_metal_attribute_unbound(const Eu4LiveMetalAdapter *adapter,
+                                       const void *header, uint32_t program_index,
+                                       uint32_t location) {
+    const ShaderRecord *record = find_shader(adapter, header);
+    if (record == nullptr) return false;
+    const Eu4TranslatedProgram *translated = nullptr;
+    if (record->program_index == program_index) translated = record->translated;
+    for (const ShaderProgramVariant &variant : record->variants) {
+        if (variant.program_index == program_index) translated = variant.translated;
+    }
+    return eu4_translated_program_attribute_unbound(translated, location);
 }
 
 Eu4Status eu4_live_metal_shader_set_attributes(
@@ -1363,6 +1788,7 @@ Eu4Status eu4_live_metal_shader_oriented_program(
         eu4_translated_program_free(translated);
         return status;
     }
+    capture_program(adapter, index, source, eu4_translated_program(translated));
     try {
         ShaderProgramVariant variant;
         variant.flip_v_mask = flip_v_mask;
@@ -1404,13 +1830,281 @@ eu4_live_metal_retained_uniforms_for_program(Eu4LiveMetalAdapter *adapter,
     return &record->retained_uniforms;
 }
 
-Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
-                                   const Eu4Operation *op, char *reason,
+bool direct_matches_start(const Eu4LiveMetalAdapter *adapter,
+                          const Eu4Operation &op, uint64_t caller_rva) {
+    const Eu4LiveMetalConfig &capture = adapter->capture;
+    if (capture.direct_clear) {
+        if (op.kind != EU4_OP_CLEAR) return false;
+    } else {
+        if (op.kind != EU4_OP_DRAW) return false;
+        const Eu4DrawOperation &draw = op.value.draw;
+        if (capture.direct_has_mode && draw.draw.mode != capture.direct_mode)
+            return false;
+        if (capture.direct_has_first &&
+            (draw.draw.indexed || draw.draw.first != capture.direct_first))
+            return false;
+        if (capture.direct_has_count && draw.draw.count != capture.direct_count)
+            return false;
+    }
+    return !capture.direct_has_caller || caller_rva == capture.direct_caller;
+}
+
+bool direct_submission(const Eu4Operation &op) {
+    return op.kind == EU4_OP_CLEAR || op.kind == EU4_OP_DRAW ||
+           op.kind == EU4_OP_TRANSFER;
+}
+
+Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
+                                     const Eu4Operation &op, uint64_t caller_rva,
+                                     char *reason, size_t reason_size) {
+    if (!adapter->journal) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "direct observation has no retained workload journal");
+    }
+    auto &journal = *adapter->journal;
+    if (journal.operations.count == 0) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "direct observation has no submitted operation");
+    }
+    id<MTLTexture> readable = nil;
+    uint32_t target = EU4_NO_TARGET;
+    uint32_t level = 0;
+    uint32_t output_target = EU4_NO_TARGET;
+    bool top_left = true;
+    bool texture_destination = false;
+    Eu4Status status = EU4_OK;
+    if (op.kind == EU4_OP_CLEAR) {
+        target = output_target = op.value.clear.target;
+        status = metal_prepare_readback(adapter->resources, target,
+                                        adapter->command, &readable,
+                                        reason, reason_size);
+    } else if (op.kind == EU4_OP_DRAW) {
+        target = output_target = op.value.draw.target;
+        status = metal_prepare_readback(adapter->resources, target,
+                                        adapter->command, &readable,
+                                        reason, reason_size);
+    } else if (op.kind == EU4_OP_TRANSFER) {
+        const Eu4Transfer &transfer = op.value.transfer;
+        if (transfer.dst_is_texture) {
+            target = transfer.destination_texture;
+            output_target = transfer.source_target;
+            texture_destination = true;
+            level = transfer.destination_level;
+            readable = metal_texture(adapter->resources, target);
+            bool target_backed = false;
+            if (readable == nil ||
+                !metal_texture_format(adapter->resources, target,
+                                      &target_backed)) {
+                return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                                       "direct transfer destination is unavailable");
+            }
+            top_left = target_backed;
+        } else {
+            target = output_target = transfer.destination_target;
+            status = metal_prepare_readback(adapter->resources, target,
+                                            adapter->command, &readable,
+                                            reason, reason_size);
+        }
+    } else {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "direct observation window ends outside a supported submission");
+    }
+    if (status != EU4_OK) return status;
+    if (readable == nil) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "direct observation readback is unavailable");
+    }
+    const uint32_t width = (uint32_t)(readable.width >> level);
+    const uint32_t height = (uint32_t)(readable.height >> level);
+    id<MTLBuffer> image = nil;
+    NSString *layout = nil;
+    status = eu4_metal_encode_readback(
+        adapter->command, readable, level, width, height, &image, &layout,
+        reason, reason_size);
+    if (status != EU4_OK) return status;
+    status = eu4_metal_submit_command(adapter->command, reason, reason_size);
+    if (status == EU4_OK)
+        status = metal_incremental_complete(adapter->resources, adapter->command,
+                                            reason, reason_size);
+    adapter->command = nil;
+    if (status != EU4_OK) return status;
+    if (capture_timed_out(adapter)) return EU4_OK;
+    const uint64_t bytes = uint64_t(width) * height * 4u;
+    if (!width || !height ||
+        !eu4_retained_bytes_fit(adapter->capture.max_bytes,
+                                adapter->captured_bytes, bytes)) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "direct observation byte limit");
+    }
+    const bool default_clear = op.kind == EU4_OP_CLEAR &&
+        target == adapter->default_target;
+    const bool full_color_clear = op.kind == EU4_OP_CLEAR &&
+        adapter->direct_window_count == 1 && op.value.clear.state.gl_captured &&
+        (op.value.clear.mask & EU4_CLEAR_COLOR) != 0 &&
+        op.value.clear.state.color_mask[0] && op.value.clear.state.color_mask[1] &&
+        op.value.clear.state.color_mask[2] && op.value.clear.state.color_mask[3] &&
+        (!op.value.clear.state.scissor ||
+         (op.value.clear.state.scissor_box[0] <= 0 &&
+          op.value.clear.state.scissor_box[1] <= 0 &&
+          op.value.clear.state.scissor_box[0] + op.value.clear.state.scissor_box[2] >= (int32_t)width &&
+          op.value.clear.state.scissor_box[1] + op.value.clear.state.scissor_box[3] >= (int32_t)height));
+    if (full_color_clear && (NSUInteger)target < journal.targets.count) {
+        NSDictionary *selected = journal.targets[(NSUInteger)target];
+        NSMutableDictionary *minimal = [selected mutableCopy];
+        minimal[@"id"] = @"target-0";
+        NSMutableArray *textures = [NSMutableArray array];
+        NSString *color_texture = minimal[@"color_texture"];
+        if (color_texture != nil) {
+            for (NSDictionary *texture in journal.textures) {
+                if (![[texture objectForKey:@"id"] isEqual:color_texture]) continue;
+                NSMutableDictionary *remapped = [texture mutableCopy];
+                remapped[@"id"] = @"texture-0";
+                [textures addObject:remapped];
+                minimal[@"color_texture"] = @"texture-0";
+                break;
+            }
+            if (textures.count == 0) {
+                capture_problem(adapter, @"retained target colour texture is missing");
+                return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                                       "direct observation target colour texture is missing");
+            }
+        }
+        [journal.targets setArray:@[minimal]];
+        [journal.textures setArray:textures];
+        [journal.programs removeAllObjects];
+        [journal.resources removeAllObjects];
+        [journal.payloads removeAllObjects];
+        [journal.operations setArray:@[canonical_clear(op.value.clear, @"target-0")]];
+        journal.bytes = 0;
+        adapter->direct_window_start = 0;
+        target = output_target = 0;
+    }
+    if (!eu4_retained_bytes_fit(adapter->capture.max_bytes,
+                                adapter->captured_bytes + bytes, journal.bytes)) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               "direct observation byte limit");
+    }
+    char file[64];
+    const uint32_t operation = (uint32_t)(journal.operations.count - 1);
+    std::snprintf(file, sizeof file, "observed-%u-post.bgra", operation);
+    status = write_named(adapter->checkpoint_dir, file, image.contents, (size_t)bytes,
+                         reason, reason_size);
+    if (status != EU4_OK) return status;
+    Eu4LiveMetalDirectObservation observation = {};
+    observation.operation = operation;
+    observation.target = target;
+    observation.level = level;
+    observation.texture_destination = texture_destination;
+    observation.clear_invocation = op.kind == EU4_OP_CLEAR
+        ? adapter->clear_invocations : 0;
+    observation.width = width;
+    observation.height = height;
+    observation.caller_rva = caller_rva;
+    observation.top_left = top_left;
+    std::snprintf(observation.layout, sizeof observation.layout, "%s",
+                  layout.UTF8String);
+    std::snprintf(observation.file, sizeof observation.file, "%s", file);
+    if (!eu4_sha256_bytes(image.contents, (size_t)bytes, observation.sha256)) {
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
+                               "cannot hash the direct observation");
+    }
+    if (default_clear && !adapter->report.checkpoint_reached &&
+        adapter->checkpoint_dir[0] != 0) {
+        adapter->report.checkpoint_reached = true;
+        adapter->report.checkpoint_width = width;
+        adapter->report.checkpoint_height = height;
+        std::snprintf(adapter->report.checkpoint_image,
+                      sizeof adapter->report.checkpoint_image, "%s", file);
+        std::snprintf(adapter->report.checkpoint_image_sha256,
+                      sizeof adapter->report.checkpoint_image_sha256,
+                      "%s", observation.sha256);
+    }
+    adapter->captured_bytes += bytes;
+    adapter->report.direct = observation;
+    adapter->report.direct_observed = true;
+    adapter->report.direct_window_start = adapter->direct_window_start;
+    adapter->report.direct_window_submissions = adapter->direct_window_count;
+    adapter->report.direct_window_caller = adapter->direct_window_caller;
+    NSMutableDictionary *observed = [@{
+        @"operation": @(operation), @"width": @(width), @"height": @(height),
+        @"layout": @(observation.layout),
+        @"origin": top_left ? @"top_left" : @"lower_left",
+        @"sha256": @(observation.sha256), @"file": @(file)} mutableCopy];
+    if (texture_destination) {
+        observed[@"texture"] = @(target);
+        observed[@"level"] = @(level);
+    } else observed[@"target"] = @(target);
+    [journal.observations addObject:observed];
+    journal.byte_limit = adapter->capture.max_bytes - adapter->captured_bytes;
+    publish_workload(adapter, output_target);
+    if (!adapter->report.workload_sha256[0]) {
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               adapter->report.workload_problem[0]
+                                   ? adapter->report.workload_problem
+                                   : "cannot retain the direct workload");
+    }
+    return EU4_OK;
+}
+
+Eu4Status direct_record_submission(Eu4LiveMetalAdapter *adapter,
+                                   const Eu4Operation &op, uint64_t caller_rva,
+                                   bool matched_start, char *reason,
                                    size_t reason_size) {
+    if (adapter->experiment != EU4_LIVE_METAL_EXPERIMENT_DIRECT ||
+        adapter->direct_completed)
+        return EU4_OK;
+    const bool submission = direct_submission(op);
+    if (!adapter->direct_active) {
+        if (!submission || !matched_start) return EU4_OK;
+        adapter->direct_active = true;
+        adapter->direct_window_count = 1;
+        adapter->direct_window_caller = caller_rva;
+        adapter->direct_window_start = adapter->journal
+            ? (uint32_t)(adapter->journal->operations.count - 1) : 0;
+    } else if (submission) {
+        adapter->direct_window_count++;
+    }
+    if (!adapter->journal) {
+        capture_problem(adapter, @"direct observation has no retained workload journal");
+        return EU4_OK;
+    }
+    if (adapter->journal->operations.count - adapter->direct_window_start >
+        adapter->capture.workload_operations) {
+        capture_problem(adapter, @"selected window operation limit");
+        return EU4_OK;
+    }
+    if (!submission) return EU4_OK;
+    const uint32_t wanted = adapter->capture.direct_has_submissions
+        ? adapter->capture.direct_submissions : 1u;
+    if (adapter->direct_window_count != wanted) return EU4_OK;
+    adapter->direct_active = false;
+    adapter->direct_completed = true;
+    const Eu4Status status =
+        capture_direct_observation(adapter, op, caller_rva, reason, reason_size);
+    if (status != EU4_OK) adapter->report.direct_failed = true;
+    adapter->direct_transition = true;
+    return status;
+}
+
+static Eu4Status submit_op_at(Eu4LiveMetalAdapter *adapter,
+                              const Eu4Operation *op, uint64_t caller_rva,
+                              const Eu4MetalProgram *program,
+                              char *reason, size_t reason_size) {
+    if (adapter != nullptr) (void)capture_timed_out(adapter);
     if (adapter == nullptr || op == nullptr) {
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
                                "no operation was supplied");
     }
+    if (op->kind == EU4_OP_DRAW && program == nullptr) {
+        return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
+                               "a draw submission requires its resolved program");
+    }
+    bool direct_start = false;
+    if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+        !adapter->direct_active && !adapter->direct_completed &&
+        direct_submission(*op))
+        direct_start = direct_matches_start(adapter, *op, caller_rva);
+    if (direct_start) start_capture_window(adapter);
     if (adapter->command == nil) {
         adapter->command = [adapter->queue commandBuffer];
         if (adapter->command == nil) {
@@ -1426,14 +2120,40 @@ Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
         if (status == EU4_EXECUTION_ERROR) adapter->report.terminal_failure = true;
         return status;
     }
+    if (op->kind == EU4_OP_CLEAR &&
+        adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+        (!adapter->capture.direct_has_caller ||
+         caller_rva == adapter->capture.direct_caller))
+        ++adapter->clear_invocations;
+    capture_operation(adapter, *op, program);
     adapter->report.ops_executed++;
-    return EU4_OK;
+    if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+        !adapter->direct_completed && (direct_start || adapter->direct_active))
+        status = direct_record_submission(adapter, *op, caller_rva,
+                                          direct_start, reason, reason_size);
+    return status;
+}
+
+Eu4Status eu4_live_metal_submit_op_at_program(Eu4LiveMetalAdapter *adapter,
+                                              const Eu4Operation *op,
+                                              uint64_t caller_rva,
+                                              const Eu4MetalProgram *program,
+                                              char *reason, size_t reason_size) {
+    return submit_op_at(adapter, op, caller_rva, program, reason, reason_size);
+}
+
+Eu4Status eu4_live_metal_submit_op(Eu4LiveMetalAdapter *adapter,
+                                   const Eu4Operation *op, char *reason,
+                                   size_t reason_size) {
+    return eu4_live_metal_submit_op_at_program(adapter, op, 0, nullptr, reason,
+                                              reason_size);
 }
 
 Eu4Status eu4_live_metal_resolve_texture(
     Eu4LiveMetalAdapter *adapter, uint32_t target_index,
     const void *engine_texture_ptr, uint32_t width, uint32_t height,
-    char *reason, size_t reason_size) {
+    char *reason, size_t reason_size, uint64_t caller_rva, bool *observed) {
+    if (observed) *observed = false;
     if (adapter == nullptr || engine_texture_ptr == nullptr) {
         return remember_reason(EU4_INVALID_INPUT, reason, reason_size,
                                "the resolve inputs are incomplete");
@@ -1444,6 +2164,12 @@ Eu4Status eu4_live_metal_resolve_texture(
         return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
                                "the resolve texture is not registered");
     }
+    const bool matched = adapter->capture.resolve_occurrence != 0 &&
+        caller_rva == adapter->capture.resolve_caller;
+    const bool selected = matched &&
+        adapter->resolve_count + 1 == adapter->capture.resolve_occurrence;
+    if (selected) start_capture_window(adapter);
+    const bool expired = capture_timed_out(adapter);
     if (adapter->command == nil) {
         adapter->command = [adapter->queue commandBuffer];
         if (adapter->command == nil) {
@@ -1452,15 +2178,108 @@ Eu4Status eu4_live_metal_resolve_texture(
                                    "no Metal command buffer is available");
         }
     }
-    const Eu4Status status = metal_incremental_resolve_texture(
+    id<MTLTexture> source_texture = nil;
+    id<MTLTexture> destination_texture = nil;
+    id<MTLBuffer> source_before = nil;
+    id<MTLBuffer> destination_before = nil;
+    NSString *source_layout = nil;
+    NSString *destination_layout = nil;
+    if (selected && !expired) {
+        source_texture = metal_target_texture(adapter->resources, target_index);
+        destination_texture = metal_texture(adapter->resources, texture_index);
+        if (source_texture != nil) {
+            id<MTLTexture> readable = nil;
+            if (metal_prepare_readback(
+                    adapter->resources, target_index, adapter->command,
+                    &readable, reason, reason_size) == EU4_OK &&
+                readable != nil)
+                (void)eu4_metal_encode_readback(
+                    adapter->command, readable, 0,
+                    (uint32_t)source_texture.width,
+                    (uint32_t)source_texture.height, &source_before,
+                    &source_layout, reason, reason_size);
+        }
+        // Fully overwritten destinations have no consequential previous
+        // contents, so avoid a second full readback and GPU synchronization.
+        const bool overwritten = destination_texture != nil &&
+            width == destination_texture.width && height == destination_texture.height;
+        if (!overwritten && destination_texture != nil &&
+            destination_texture.sampleCount == 1)
+            (void)eu4_metal_encode_readback(adapter->command, destination_texture, 0,
+                (uint32_t)destination_texture.width,
+                (uint32_t)destination_texture.height, &destination_before,
+                &destination_layout, reason, reason_size);
+    }
+    Eu4Status status = metal_incremental_resolve_texture(
         adapter->resources, target_index, texture_index, width, height,
         adapter->command, reason, reason_size);
     if (status != EU4_OK) {
         if (status == EU4_EXECUTION_ERROR) adapter->report.terminal_failure = true;
         return status;
     }
+    const Eu4Operation operation =
+        metal_resolve_operation(target_index, texture_index, width, height);
+    if (adapter->journal) capture_operation(adapter, operation, nullptr);
     adapter->report.ops_executed++;
-    return EU4_OK;
+    if (adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+        !adapter->direct_completed && adapter->direct_active) {
+        status = direct_record_submission(adapter, operation, caller_rva, false,
+                                          reason, reason_size);
+        if (status != EU4_OK) return status;
+    }
+    if (!matched) return EU4_OK;
+    adapter->resolve_count++;
+    if (!selected || expired || capture_timed_out(adapter)) return EU4_OK;
+
+    id<MTLTexture> texture = metal_texture(adapter->resources, texture_index);
+    bool target_backed = false;
+    uint32_t format = metal_texture_format(adapter->resources, texture_index, &target_backed);
+    uint64_t size = texture.width * texture.height * 4u;
+    if (!format || !size || !eu4_retained_bytes_fit(adapter->capture.max_bytes,
+                                                    adapter->captured_bytes, size))
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size, "resolve observation extent is unsupported");
+    id<MTLBuffer> image = nil;
+    NSString *layout = nil;
+    status = eu4_metal_encode_readback(adapter->command, texture, 0,
+        (uint32_t)texture.width, (uint32_t)texture.height, &image, &layout, reason, reason_size);
+    if (status == EU4_OK) status = eu4_metal_submit_command(adapter->command, reason, reason_size);
+    if (status == EU4_OK) {
+        status = metal_incremental_complete(adapter->resources, adapter->command, reason, reason_size);
+        adapter->command = nil;
+    }
+    if (status != EU4_OK) return status;
+    Eu4LiveMetalDestination destination = {(uint32_t)caller_rva, adapter->resolve_count, texture_index,
+        (uint32_t)texture.width, (uint32_t)texture.height, format,
+        (uint32_t)texture.sampleCount, [layout isEqual:@"BGRA8"] != NO, target_backed};
+    destination.resolve_width = width;
+    destination.resolve_height = height;
+    if (!eu4_sha256_bytes(image.contents, size, destination.sha256))
+        return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size, "cannot hash the resolve destination");
+    if (source_texture != nil) {
+        destination.source_width = (uint32_t)source_texture.width;
+        destination.source_height = (uint32_t)source_texture.height;
+        destination.source_format = canonical_texture_format(source_texture);
+        destination.source_samples = (uint32_t)source_texture.sampleCount;
+        destination.source_drawable = adapter->default_target == target_index ||
+            metal_target_drawable(adapter->resources, target_index);
+    }
+    if (source_before != nil && destination.source_format != 0)
+        destination.source_before_valid = image_digest(
+            source_before, destination.source_width, destination.source_height,
+            source_layout, false, destination.source_before_sha256);
+    if (destination_before != nil && format != 0)
+        destination.destination_before_valid = image_digest(
+            destination_before, destination.width, destination.height,
+            destination_layout, !target_backed, destination.destination_before_sha256);
+    if (capture_timed_out(adapter)) return EU4_OK;
+    status = write_named(adapter->checkpoint_dir, "destination-post.bgra",
+                         image.contents, size, reason, reason_size);
+    if (status == EU4_OK) {
+        adapter->captured_bytes += size;
+        adapter->report.destination = destination;
+        if (observed) *observed = true;
+    }
+    return status;
 }
 
 Eu4Status eu4_live_metal_destroy_buffer(Eu4LiveMetalAdapter *adapter,
@@ -1545,6 +2364,17 @@ Eu4Status eu4_live_metal_commit_pending(Eu4LiveMetalAdapter *adapter,
     if (status != EU4_OK) adapter->report.terminal_failure = true;
     else adapter->command = nil;
     return status;
+}
+
+bool eu4_live_metal_direct_capture(const Eu4LiveMetalAdapter *adapter) {
+    return adapter != nullptr &&
+           adapter->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT;
+}
+
+bool eu4_live_metal_take_direct_transition(Eu4LiveMetalAdapter *adapter) {
+    if (adapter == nullptr || !adapter->direct_transition) return false;
+    adapter->direct_transition = false;
+    return true;
 }
 
 void eu4_live_metal_get_report(const Eu4LiveMetalAdapter *adapter,

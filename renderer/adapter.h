@@ -25,50 +25,6 @@ typedef struct {
     char version[256];
 } Eu4GlIdentity;
 
-/* The one admission rule for an optional observation schedule. The schedule is
- * strictly increasing so a caller cannot observe an operation twice or request
- * an operation/target outside the workload. */
-static inline Eu4Status eu4_observation_schedule_check(
-    const Eu4Workload *workload, const Eu4ObservationSchedule *schedule,
-    char *reason, size_t reason_size) {
-    if (schedule == NULL || schedule->count == 0) return EU4_OK;
-    if (schedule->items == NULL) {
-        snprintf(reason, reason_size, "an observation schedule has no items");
-        return EU4_INVALID_INPUT;
-    }
-    size_t operations = workload->operation_count;
-    size_t targets = workload->target_count;
-    for (size_t i = 0; i < schedule->count; i++) {
-        const Eu4Observation *observation = &schedule->items[i];
-        if (observation->operation >= operations ||
-            observation->target >= targets) {
-            snprintf(reason, reason_size,
-                     "observation %zu names an operation or target outside the workload",
-                     i);
-            return EU4_INVALID_INPUT;
-        }
-        if (workload->operations[observation->operation].kind == EU4_OP_FRAME) {
-            snprintf(reason, reason_size,
-                     "observation %zu is scheduled at a frame boundary; observe "
-                     "the preceding or following operation", i);
-            return EU4_UNSUPPORTED;
-        }
-        if (i > 0) {
-            const Eu4Observation *previous = &schedule->items[i - 1];
-            if (observation->operation < previous->operation ||
-                (observation->operation == previous->operation &&
-                 observation->target <= previous->target)) {
-                snprintf(reason, reason_size,
-                         "observation %zu is not in strictly increasing "
-                         "(operation, target) order", i);
-                return EU4_INVALID_INPUT;
-            }
-        }
-    }
-    return eu4_workload_check_observations(workload, schedule, reason,
-                                           reason_size);
-}
-
 /* Create the legacy CGL context both development replay and the native test
  * control use. The returned handles are owned by the caller. */
 Eu4Status eu4_gl_context_open(void **context, void **pixel_format, char *reason,

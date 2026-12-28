@@ -2374,6 +2374,42 @@ static Eu4Status validate_initial(const Eu4Workload *workload, bool seed,
     return EU4_OK;
 }
 
+bool eu4_observation_resource(const Eu4Workload *workload, Eu4Observation *request,
+                              Eu4ObservationExtent *extent) {
+    if (request->operation >= workload->operation_count) return false;
+    if (request->kind == EU4_OBSERVE_DESTINATION) {
+        const Eu4Operation *op = &workload->operations[request->operation];
+        if (op->kind != EU4_OP_TRANSFER || !(op->value.transfer.mask & EU4_CLEAR_COLOR)) return false;
+        const Eu4Transfer &t = op->value.transfer;
+        request->kind = t.dst_is_texture ? EU4_OBSERVE_TEXTURE : EU4_OBSERVE_TARGET;
+        request->target = t.dst_is_texture ? t.destination_texture : t.destination_target;
+        request->level = t.dst_is_texture ? t.destination_level : 0;
+    }
+    int32_t target = -1;
+    if (request->kind == EU4_OBSERVE_TARGET) {
+        if (request->target >= workload->target_count || request->level) return false;
+        target = (int32_t)request->target;
+    } else if (request->kind == EU4_OBSERVE_TEXTURE && request->target < workload->texture_count) {
+        const Eu4Texture *texture = &workload->textures[request->target];
+        if (texture->target != GL_TEXTURE_2D || request->level < texture->base_level) return false;
+        if (texture->level_count) {
+            const Eu4TextureLevel *level = eu4_gfx_texture_level(texture, request->level);
+            if (!level || level->compressed || (level->internal_format != GL_RGBA8 &&
+                    level->internal_format != GL_RGB8 && level->internal_format != GL_SRGB8_ALPHA8))
+                return false;
+            *extent = {level->width, level->height, -1};
+            return true;
+        }
+        if (request->level) return false;
+        for (size_t i = 0; i < workload->target_count; ++i)
+            if (workload->targets[i].color_texture == (int32_t)request->target) target = (int32_t)i;
+        if (target < 0) return false;
+    } else return false;
+    const Eu4Target &definition = workload->targets[target];
+    *extent = {definition.width, definition.height, target};
+    return true;
+}
+
 static Eu4Status validate_ordered_with_observations(
     const Eu4Workload *workload, const Eu4ObservationSchedule *schedule,
     char *reason, size_t reason_size) {
@@ -2537,11 +2573,6 @@ static Eu4Status validate_ordered_with_observations(
                               @"operation %zu presents a target with undefined colour contents", i);
                 break;
             }
-            if (i + 1 < workload->operation_count) {
-                for (size_t t = 0; t < workload->target_count; t++) {
-                    if (workload->targets[t].drawable) target_defined[t] = 0u;
-                }
-            }
         } else if (operation->kind == EU4_OP_BUFFER_UPDATE) {
             const Eu4BufferUpdate *update = &operation->value.buffer_update;
             if (update->data.size > 0 && indexed[update->buffer]) {
@@ -2575,19 +2606,27 @@ static Eu4Status validate_ordered_with_observations(
             texture_alive[operation->value.texture_recreate.texture] = 1;
         }
         while (next_obs < obs_count && schedule->items[next_obs].operation == i) {
-            const uint32_t observed_target = schedule->items[next_obs].target;
-            if (observed_target >= workload->target_count ||
-                !(target_defined[observed_target] & EU4_ASPECT_COLOR)) {
-                result = fail(reason, reason_size,
-                              @"observation %zu reads target %u with undefined colour contents",
-                              next_obs, observed_target);
+            Eu4Observation item = schedule->items[next_obs];
+            Eu4ObservationExtent extent;
+            if (!eu4_observation_resource(workload, &item, &extent) ||
+                (item.kind == EU4_OBSERVE_TEXTURE && !texture_alive[item.target])) {
+                result = fail(reason, reason_size, @"observation %zu requires an available resource", next_obs);
+                break;
+            }
+            if (extent.target_backing >= 0 && !(target_defined[extent.target_backing] & EU4_ASPECT_COLOR)) {
+                result = fail(reason, reason_size, @"observation %zu has undefined colour contents", next_obs);
                 break;
             }
             next_obs++;
         }
         if (result != EU4_OK) break;
+        // A frame observation sees the presented contents before drawable reuse.
+        if (operation->kind == EU4_OP_FRAME && i + 1 < workload->operation_count) {
+            for (size_t t = 0; t < workload->target_count; t++)
+                if (workload->targets[t].drawable) target_defined[t] = 0u;
+        }
     }
-    if (result == EU4_OK &&
+    if (result == EU4_OK && (!schedule || !schedule->bounded) &&
         !(target_defined[workload->output_target] & EU4_ASPECT_COLOR)) {
         result = fail(reason, reason_size,
                       @"ordered workload output target has undefined colour contents");
@@ -2611,9 +2650,23 @@ static Eu4Status validate_ordered(const Eu4Workload *workload, char *reason,
 Eu4Status eu4_workload_check_observations(
     const Eu4Workload *workload, const Eu4ObservationSchedule *schedule,
     char *reason, size_t reason_size) {
-    if (schedule == NULL || schedule->count == 0) return EU4_OK;
-    if (workload == NULL || schedule->items == NULL) {
+    if (!schedule || (!schedule->count && !schedule->bounded)) return EU4_OK;
+    if (!workload || !workload->operations || (schedule->count && !schedule->items)) {
         return fail(reason, reason_size, @"observation schedule is missing");
+    }
+    Eu4Observation prev = {};
+    for (size_t i = 0; i < schedule->count; i++) {
+        Eu4Observation item = schedule->items[i];
+        Eu4ObservationExtent extent;
+        if (!eu4_observation_resource(workload, &item, &extent))
+            return fail(reason, reason_size, @"observation %zu names an unsupported resource or operation", i);
+        if (i > 0 && (item.operation < prev.operation ||
+            (item.operation == prev.operation &&
+             (item.kind < prev.kind || (item.kind == prev.kind &&
+                (item.target < prev.target || (item.target == prev.target && item.level <= prev.level)))))))
+            return fail(reason, reason_size,
+                        @"observation %zu is not in strictly increasing (operation, resource, level) order", i);
+        prev = item;
     }
     return validate_ordered_with_observations(workload, schedule, reason,
                                               reason_size);

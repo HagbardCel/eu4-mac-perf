@@ -747,6 +747,35 @@ class RenderingTests(unittest.TestCase):
         support.write_workload(directory, document)
         return directory
 
+    def test_scalar_uniform_excess_elements_are_refused(self):
+        support.host(self, "gl")
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad",
+                             support.quad_geometry())
+        support.add_resource(
+            directory, document, "uniform",
+            struct.pack("<4f", 1.0, 0.0, 0.0, 1.0) * 2)
+        support.add_resource(
+            directory, document, "scalar-vertex",
+            b"#version 120\nattribute vec2 in_POSITION;\n"
+            b"void main() { gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        support.add_resource(
+            directory, document, "scalar-fragment",
+            b"#version 120\nuniform vec4 Tint;\n"
+            b"void main() { gl_FragColor = Tint; }\n")
+        document["programs"] = [{"id": "p", "vertex": {"source": "scalar-vertex"},
+                                 "fragment": {"source": "scalar-fragment"}}]
+        document["targets"] = [support.ordered_target("output")]
+        document["output"] = "output"
+        document["operations"] = [support.draw_operation(
+            "output", "p", attributes=[support.attribute(buffer="quad")],
+            uniforms=[{"name": "Tint", "type": "float", "components": 4,
+                       "elements": 2, "buffer": "uniform"}])]
+        support.write_workload(directory, document)
+        refused = replay("gl", directory, support.scratch(self))
+        self.assertEqual(refused["execution"], "unsupported", refused)
+        self.assertIn("disagrees with the linked interface", refused["reason"])
+
     def test_translated_normalized_and_constant_attributes(self):
         vertex = (
             b"#version 120\nattribute vec2 in_POSITION;\n"
@@ -1441,6 +1470,62 @@ vertex vout vertex_main(vin in [[stage_in]],
         for backend, origin, out, _, _ in self.backend_runs(directory, program):
             self.assertEqual(self.result_pixels(out, origin), reference, backend)
 
+    def test_sequential_constant_and_default_attribute_locations(self):
+        support.hosts(self)
+        directory, document = support.ordered_fixture(support.scratch(self))
+        support.add_resource(directory, document, "quad",
+                             support.quad_geometry())
+        support.add_resource(
+            directory, document, "tint-vertex",
+            b"#version 120\nattribute vec2 in_POSITION;\n"
+            b"attribute vec4 in_TINT;\nvarying vec4 v_tint;\n"
+            b"void main() { v_tint = in_TINT;\n"
+            b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        support.add_resource(
+            directory, document, "tint-fragment",
+            b"#version 120\nvarying vec4 v_tint;\n"
+            b"void main() { gl_FragColor = v_tint; }\n")
+        document["programs"] = [
+            {"id": "nondefault", "vertex": {"source": "tint-vertex"},
+             "fragment": {"source": "tint-fragment"}},
+            {"id": "default", "vertex": {"source": "tint-vertex"},
+             "fragment": {"source": "tint-fragment"}}]
+        document["targets"] = [support.ordered_target("output")]
+        document["output"] = "output"
+        position = support.attribute(buffer="quad")
+
+        def constant(name, value):
+            return {"location": 1, "name": name, "enabled": False,
+                    "components": 4, "constant_value": value}
+
+        def draw(program, attributes, box):
+            return support.draw_operation(
+                "output", program, attributes=attributes,
+                state=support.render_state(scissor=box))
+
+        document["operations"] = [
+            draw("nondefault", [position,
+                                constant("in_TINT", [1.0, 0.0, 0.0, 1.0])],
+                 [0, 0, 2, 4]),
+            draw("default", [position,
+                             constant("in_TINT", [0.0, 0.0, 0.0, 1.0])],
+                 [2, 0, 2, 4])]
+        support.write_workload(directory, document)
+        program = support.translate(self, directory)
+        red = bytes([255, 0, 0, 255])
+        black = bytes([0, 0, 0, 255])
+        expected = b"".join((red * 2 + black * 2) for _ in range(4))
+        self.assert_backend_exact(directory, program, expected)
+
+        omitted = support.scratch(self) / "omitted"
+        shutil.copytree(directory, omitted)
+        broken = json.loads((omitted / "workload.json").read_text())
+        broken["operations"][1]["attributes"] = [position]
+        support.write_workload(omitted, broken)
+        refused = replay("gl", omitted, support.scratch(self))
+        self.assertEqual(refused["execution"], "unsupported", refused)
+        self.assertIn("active but was not captured", refused["reason"].lower())
+
     def test_persistent_multi_frame_execution(self):
         support.hosts(self)
         directory, document = support.ordered_fixture(support.scratch(self))
@@ -1474,29 +1559,14 @@ vertex vout vertex_main(vin in [[stage_in]],
                     else [clear, draw, {"kind": "frame"}])
                 document["output"] = "t"
                 program = support.translated(self, directory, document)
-                for backend, origin, out, report, _ in self.backend_runs(
-                        directory, program):
-                    self.assertEqual(self.result_pixels(out, origin), expected,
-                                     backend)
+                for backend, origin, out, report, manifest in self.backend_runs(
+                        directory, program, [(1 if split else 2, 0)]):
+                    self.assertEqual(self.result_pixels(out, origin), expected, backend)
+                    record, = manifest["observations"]
+                    presented = self.canonical((out / record["file"]).read_bytes(), origin)
+                    self.assertEqual(presented, bytes([255, 0, 0, 255]) * 16 if split else expected, backend)
                     if backend == "metal":
-                        self.assertEqual(report["gpu"]["submissions"],
-                                         submissions)
-        # Observation before and after an interior frame boundary is ordered;
-        # an observation scheduled at the boundary itself is refused consistently.
-        document["operations"] = [clear, {"kind": "frame"}, draw]
-        program = support.translated(self, directory, document)
-        for backend, artifact in (("gl", None), ("metal", program)):
-            with self.subTest(observations=backend):
-                _, _, manifest = support.replay_run(
-                    self, backend, directory, program=artifact,
-                    observations=[(0, 0), (2, 0)])
-                self.assertEqual(len(manifest["observations"]), 2)
-                refused = replay(
-                    backend, directory, support.scratch(self),
-                    program=artifact, observations=[(0, 0), (1, 0), (2, 0)])
-                self.assertFalse(refused["ok"], refused)
-                self.assertEqual(refused["execution"], "unsupported", refused)
-                self.assertIn("frame boundary", refused["reason"].lower())
+                        self.assertEqual(report["gpu"]["submissions"], submissions)
 
     def test_ordered_vertex_bindings_are_draw_local(self):
         support.host(self, "metal")
@@ -2443,8 +2513,9 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                                  (backend, bad_sched, refused))
                 self.assertIn("undefined colour contents", refused["reason"])
             out, _, manifest = support.replay_run(self, backend, obs_dir,
-                                                  observations=[(0, 0), (1, 1), (3, 1), (4, 0)])
-            for op_idx, tgt_idx, expect in ((0, 0, red), (1, 1, green), (3, 1, blue), (4, 0, yellow)):
+                                                  observations=[(0, 0), (1, 1), (2, 0), (3, 1), (4, 0), (5, 0)])
+            for op_idx, tgt_idx, expect in ((0, 0, red), (1, 1, green), (2, 0, red),
+                                            (3, 1, blue), (4, 0, yellow), (5, 0, yellow)):
                 self.assertEqual(observed(out, manifest, op_idx, target=tgt_idx), expect * 16, (backend, op_idx))
             obs_runs[backend] = (out, manifest)
         cmp_obs = compare_observations(obs_runs["gl"][1], obs_runs["metal"][1],
@@ -2503,13 +2574,56 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
                 texture_bindings=[{"unit": 0, "texture": "copy-dst", "sampler": support.nearest_sampler()}]),
         ]
         doc2["output"] = "out"
+        doc2["targets"][1]["initialization"] = "undefined"
+        doc2["targets"][1].pop("clear_color")
+        doc2["operations"].insert(2, {
+            "kind": "clear", "target": "out", "mask": 0x4000,
+            "color": [0.0, 0.0, 0.0, 1.0], "depth": 1.0, "stencil": 0,
+            "state": support.render_state(),
+        })
+        mutation = bytes((0, 255, 0, 255)) * 16
+        support.add_resource(d2, doc2, "tex-green", mutation)
+        mip = bytes((34, 34, 34, 255)) * 4
+        support.add_resource(d2, doc2, "tex-mip", mip)
+        doc2["textures"][0]["max_level"] = 1
+        doc2["textures"][0]["levels"].append(
+            {"level": 1, "width": 2, "height": 2, "internal_format": 0x8058,
+             "compressed": False, "layout": "RGBA8", "row_stride": 8, "data": "tex-mip"})
+        doc2["operations"].append(
+            {"kind": "texture_update", "texture": "copy-dst", "level": 0, "data": "tex-green"})
         p2 = support.translated(self, d2, doc2)
-        g2, _, mg2 = support.replay_run(self, "gl", d2, observations=[(2, 1)])
-        m2, _, mm2 = support.replay_run(self, "metal", d2, program=p2, observations=[(2, 1)])
-        self.assertEqual(
-            compare_observations(mg2, mm2, reference_dir=g2, candidate_dir=m2,
-                                 first_operation=0, operation_count=3)["status"],
-            "exact")
+        runs, prefixes = {}, {}
+        for backend in ("gl", "metal"):
+            with self.subTest(backend=backend):
+                program = p2 if backend == "metal" else None
+                schedule = [(1, "destination"), (3, 1), (4, "texture", 0, 0), (4, "texture", 0, 1)]
+                out, _, manifest = support.replay_run(
+                    self, backend, d2, program, observations=schedule)
+                runs[backend] = (out, manifest)
+                rows = manifest["observations"]
+                self.assertEqual([(r["operation"], r.get("texture"), r.get("level")) for r in rows],
+                                 [(1, 0, 0), (3, None, None), (4, 0, 0), (4, 0, 1)])
+                copied = (out / rows[0]["file"]).read_bytes()
+                self.assertEqual(len(copied), 64)
+                self.assertNotEqual(copied, mutation)
+                self.assertEqual((out / rows[2]["file"]).read_bytes(), mutation)
+                self.assertEqual((out / rows[3]["file"]).read_bytes(), mip)
+                prefix, _, partial = support.replay_run(
+                    self, backend, d2, program, observations=schedule[:1], stop_after=1)
+                prefixes[backend] = (prefix, partial)
+                self.assertEqual(partial["stop_after"], 1)
+                self.assertFalse((prefix / "result.bgra").exists())
+                self.assertEqual((prefix / partial["observations"][0]["file"]).read_bytes(), copied)
+                refusal = replay(backend, d2, support.scratch(self), program=program,
+                                 observations=[(3, "texture", 0, 0), (3, "texture", 0, 1)], stop_after=1)
+                self.assertEqual(refusal["execution"], "invalid_input")
+        for results, count in ((runs, 5), (prefixes, 2)):
+            gl_out, gl_manifest = results["gl"]
+            metal_out, metal_manifest = results["metal"]
+            result = compare_observations(gl_manifest, metal_manifest,
+                                          reference_dir=gl_out, candidate_dir=metal_out,
+                                          first_operation=0, operation_count=count)
+            self.assertEqual(result["status"], "exact", result)
 
         # C3 negative: partial standalone texture transfer refuses cleanly with EU4_UNSUPPORTED.
         d3, doc3 = support.ordered_fixture(support.scratch(self))
@@ -2577,6 +2691,51 @@ class OrderedTextureAndAttributeTests(unittest.TestCase):
         self.assertEqual(observed(m4, mm4, 0, target=0), bytes([64, 64, 64, 255]) * 16)
         self.assertEqual(observed(m4, mm4, 2, target=0), bytes([200, 200, 200, 255]) * 16)
         self.assertEqual(observed(m4, mm4, 3, target=0), bytes([10, 20, 30, 255]) * 16)
+
+    def test_target_backed_mixed_minification_mag_filter_refused(self):
+        support.hosts(self)
+        d, doc = support.ordered_fixture(support.scratch(self))
+        vs = (b"#version 120\nattribute vec2 in_POSITION;\n"
+              b"attribute vec2 in_TEXCOORD0;\nvarying vec2 v_uv;\n"
+              b"void main() { v_uv = in_TEXCOORD0;\n"
+              b" gl_Position = vec4(in_POSITION, 0.0, 1.0); }\n")
+        fs = (b"#version 120\nuniform sampler2D MapSampler;\nvarying vec2 v_uv;\n"
+              b"void main() { gl_FragColor = texture2D(MapSampler, v_uv); }\n")
+        verts = struct.pack(
+            "<24f", -1.0, -1.0, 0.0, 0.0, 1.0, -1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+            -1.0, -1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 0.0, 1.0)
+        pixels = bytes((10, 20, 30, 255)) * 8
+        for res, body in (("vs", vs), ("fs", fs), ("verts", verts), ("img", pixels)):
+            support.add_resource(d, doc, res, body)
+        doc["programs"] = [{"id": "p", "vertex": {"source": "vs"},
+                            "fragment": {"source": "fs"}}]
+        src_t = support.ordered_target(
+            "src", width=4, height=2, initialization="seed",
+            initial_color={"blob": "img", "layout": "RGBA8", "origin": "lower_left"},
+            color_texture="src-tex")
+        src_t.pop("clear_color", None)
+        doc["targets"] = [src_t, support.ordered_target("out", width=4, height=2)]
+        doc["textures"] = [{"id": "src-tex", "target": 0x0DE1, "base_level": 0,
+                            "max_level": 0, "levels": []}]
+        sampler = dict(support.nearest_sampler(), min_filter=9729, mag_filter=9728,
+                       wrap_s=33071, wrap_t=33071)
+        attrs = [
+            support.attribute("in_POSITION", location=0, buffer="verts",
+                              components=2, stride=16, offset=0),
+            support.attribute("in_TEXCOORD0", location=1, buffer="verts",
+                              components=2, stride=16, offset=8),
+        ]
+        op = support.draw_operation(
+            "out", "p", attributes=attrs, state=support.render_state(),
+            samplers=[{"name": "MapSampler", "unit": 0}],
+            texture_bindings=[{"unit": 0, "texture": "src-tex", "sampler": sampler}])
+        op["state"]["viewport"] = [0, 0, 4, 2]
+        doc["operations"] = [op]
+        doc["output"] = "out"
+        support.write_workload(d, doc)
+        program = support.translate(self, d)
+        support.assert_refusal(self, "metal", d, program, "unsupported",
+                               "matching minification and magnification filters")
 
     def test_target_orientation_and_standalone_nearest_boundaries(self):
         support.hosts(self)

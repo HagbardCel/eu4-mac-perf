@@ -101,7 +101,8 @@ vertex CopyOut eu4_copy_vertex(uint vertex_id [[vertex_id]]) {
 
 fragment float4 eu4_copy_fragment(CopyOut in [[stage_in]],
                                   texture2d<float> source [[texture(0)]],
-                                  sampler sourceSampler [[sampler(0)]]) {
-    return source.sample(sourceSampler, in.uv);
+                                  sampler sourceSampler [[sampler(0)]],
+                                  constant float4 &source_rect [[buffer(0)]]) {
+    return source.sample(sourceSampler, source_rect.xy + in.uv * source_rect.zw);
 }
 )MSL";

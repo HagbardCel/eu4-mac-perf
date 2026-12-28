@@ -40,6 +40,13 @@ Eu4Status eu4_metal_load_program_file(const char *root, const char *relative,
 Eu4Status eu4_metal_submit_command(id<MTLCommandBuffer> command, char *reason,
                                    size_t reason_size);
 
+/* Encode the read in the producing command before any subsequent writes. */
+Eu4Status eu4_metal_encode_readback(id<MTLCommandBuffer> command,
+                                   id<MTLTexture> texture, NSUInteger level,
+                                   uint32_t width, uint32_t height,
+                                   id<MTLBuffer> *buffer_out, NSString **layout,
+                                   char *reason, size_t reason_size);
+
 /* Read the declared target directly and write `out_dir/filename` as BGRA8
  * top-left rows. `digest` may be NULL; otherwise it receives the SHA-256 of the
  * retained bytes. */

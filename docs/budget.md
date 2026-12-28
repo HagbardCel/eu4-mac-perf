@@ -10,18 +10,511 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator approved a permanent harness ceiling of
-**63,060 LOC** (raised +60 from 63,000 LOC on 2026-12-24 for Window 10 tooling
-fixes T1–T3; prior +3,220 from 59,780 to 63,000 LOC covered PR #376 `c245449a`
-→ `af34bcb6`; +8,670 cumulative from B0).
-The allowance history below records earlier increases. Only measured harness
-savings free capacity for other work.
-Preserve historical records. Report any breach and resolve it before further
-growth. Promotion and merge require compliance with the approved ceiling.
+**Harness limits.** The active ceiling is **70,601 LOC**, ratcheted to the
+final measured PR #378 corrective census. The operator approved an extension
+to at most **70,650 LOC** for completing PR #378 (6,084 LOC above the previous
+64,566 LOC ceiling); the measured implementation required 6,035 LOC above that
+ceiling. Earlier approved increases remain: 1,506 LOC from 63,060 for PR #378,
+including Window 10 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
+(`c245449a` → `af34bcb6`). Only measured harness savings free capacity for
+other work. Preserve historical records. Report any breach and resolve it
+before further growth. Promotion and merge require compliance with the
+approved ceiling.
 
 The [temporary overlap terms](#approved-source-allowance-and-reconciliation) allow up to 500 LOC in aggregate for an identified replacement with a retirement test. Track peak and outstanding excess across checkpoints, sessions and PRs without renewal. Reconcile on retirement, normally by session close. Obtain prior operator approval to exceed the allowance or overlap. Report the required increase, peak, outstanding overlap and retirement condition. Never compress formatting or weaken independent controls to fit.
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
+
+### PR #378 initial GPU observations proposal
+
+The comparison and capture extensions share the existing verified evidence
+paths. The GL observer reuses attachment inspection and readback to observe
+the transfer destination before the next submission. The Metal adapter
+uses its existing presentation readback with a request-bound index and
+replaces the test-only index setter. The Python comparator uses its existing
+canonical pixel decoder for full-frame comparison and O-only masks. Native
+graphics APIs supply synchronous readback. The existing receipt and report
+verify placement, process, payload and presentation identities. The controls
+exercise independent O runs, missing or tampered frame evidence, and known
+copy and resolve outputs.
+
+| Role / Responsibility | Added from `695df550` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness — GL observation and capture admission | 465 | 81 | +384 |
+| Harness — Comparison and process capture | 102 | 12 | +90 |
+| Harness — Live Metal presentation | 42 | 22 | +20 |
+| Harness — DSH tool routing | 25 | 11 | +14 |
+| Harness — Native host, Python and DSH controls | 229 | 34 | +195 |
+| **Harness total** | **863** | **160** | **+703** |
+| **Migration total** | **0** | **0** | **0** |
+
+At `8d5653a0`, the proposal measured **63,759 harness LOC** (+9,369 from
+B0), **14,356 migration LOC** and **78,115 LOC total**. Temporary overlap
+was zero. The review requires a parity revision before deciding on a new
+baseline.
+
+### PR #378 parity revision budget estimate
+
+The interim audit and consolidation reduce the proposal by 42 LOC
+(88 added and 130 removed), including 39 enabling LOC and three test LOC.
+The interim census is **63,717 harness LOC** (+661 from `695df550`),
+**14,356 migration LOC** and **78,073 LOC total**. The draft remains above
+the approved ceiling by 657 LOC. Temporary overlap is zero.
+
+The immediate need is to run the same GPU experiment on O, G and M through
+one selection and comparison contract. Continue using the existing launch
+owner and artifact admission. In replay, extend the shared schedule and
+native host. Consolidate Metal's ordered and live readback primitives.
+Move backend-independent workload serialization out of the GL projection
+and record Metal's existing typed lifecycle and operations. Native GL
+state reconstruction and Metal execution remain with their current owners.
+
+The estimate is incremental from `8d5653a0`. It includes replacing the
+single-index Metal selector, retiring GL-specific transfer identities as
+comparison keys, and consolidating replay admission and image retention.
+
+| Responsibility | Estimated added | Estimated removed | Estimated net |
+| --- | ---: | ---: | ---: |
+| Shared selection and live boundary witnesses | 380 | 260 | +120 |
+| Native live destination readback | 470 | 190 | +280 |
+| Shared replay scheduling and readback | 540 | 240 | +300 |
+| Canonical workload and lifecycle retention | 1,000 | 350 | +650 |
+| Comparison, admission and provenance | 220 | 120 | +100 |
+| Shared native and evidence controls | 480 | 200 | +280 |
+| **Total** | **3,090** | **1,360** | **+1,730** |
+
+This projects **65,489 harness LOC** (+2,433 from `695df550`) and zero
+migration LOC. The proposed provisional ceiling is **65,600 LOC** pending
+explicit approval and reconciliation against the measured diff. The most
+uncertain item is replayable Metal capture. Incremental submission
+descriptors borrow data and the backend owns runtime resource state.
+Capture must retain payloads before those lifetimes end and prove the
+dependency closure before publishing a workload.
+
+Metal and OpenGL native readback APIs, the existing loader and the shared
+replay host cover the required observation primitives. An external
+API-specific frame debugger can inspect a trace but cannot provide the
+common canonical workload or join the application's admission and
+settlement path. The revision is scoped to the existing rendering domain
+and the existing experiment lifecycle.
+
+Verification uses parameterized native GL/Metal replay and capture controls,
+negative payload and identity checks, launch isolation and restoration
+regressions, and one admitted authentic O/G/M comparison at an existing
+engine boundary.
+
+### PR #378 parity revision measurement
+
+The operator approved the measured **64,566 LOC** ceiling and the updated
+synthetic fixture host hash after development under the proposed 65,600 LOC
+working ceiling. There is no temporary overlap or migration growth.
+PR review is required before merge.
+
+| Role | Added from `695df550` | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Harness enabling | 1,922 | 742 | +1,180 |
+| Harness tests and native controls | 419 | 89 | +330 |
+| **Harness total** | **2,341** | **831** | **+1,510** |
+| Migration | 0 | 0 | 0 |
+
+The measured total is **78,922 LOC** including **14,356 migration LOC**.
+Harness growth is **+807** against reviewed head `8d5653a0` and **+10,176**
+against B0. The draft uses 1,034 LOC less than the proposed working ceiling.
+The addition covers live Metal resource and operation retention, receipt
+admission, shared prefix and texture observations, and controls for order
+and payload integrity. Shared resource serialization replaces its GL-only
+implementation. OpenGL and Metal readback each share the native pixel
+transfer primitive between live and replay use. The common selector retires
+the fixed Metal later-frame policy.
+
+### PR #378 review corrections: capture symmetry and GPU-effect evidence (B01–B07)
+
+The reviewed head `fd442b2e` measured 64,566 harness LOC. The working-tree
+corrections add the shared validity/completeness checks for GPU-effect
+progression, live workload observation manifests, preserved swap boundaries,
+later presentation windows, Metal translation identity, replay-bound admission
+and capture-duration/Metal-host preflight, with their controls. The working
+tree measures **65,809 harness LOC** (80,165 total including 14,356 migration
+LOC), a net **+1,243** against the reviewed head: gross **+1,398 / −155**.
+Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition (`tools/capture.py`, `tools/capture/gl_interpose.mm`) | 199 | 103 | +96 |
+| Agent routing (`dsh/plugin/tools.js`) | 10 | 0 | +10 |
+| Live Metal (`renderer/live/metal_live_adapter.mm`, report fields) | 77 | 12 | +65 |
+| Qualification/comparison and native workload control | 540 | 19 | +521 |
+| Shader translation identity | 77 | 1 | +76 |
+| Shared comparison and process capture | 56 | 12 | +44 |
+| Tests and integrated controls | 439 | 8 | +431 |
+| **Total** | **1,398** | **155** | **+1,243** |
+
+The retired scalar `present_index` selector, the Metal single-presentation
+configuration branch and the `later_present_index` report alias account for the
+savings; retained historical evidence readers still recognize the old fields.
+The measured working tree therefore needs an approved harness allowance
+increase to **65,809 LOC** before promotion or merge. The existing 64,566 LOC
+ceiling remains binding, and no approval is claimed here.
+
+### PR #378 second review corrections: GPU correspondence, diagnostics and continuity
+
+The reviewed head `1c1d79ab` measured **65,809 harness LOC** (80,165 total
+including 14,356 migration LOC). The working-tree corrections separate frame
+and resolve input correspondence from serialized workload identities, keep GPU
+diagnostics out of progression, reject empty comparator domains, preserve
+unselected-swap continuity on observation failure, strengthen the Metal
+workload fixture, align capture-window duration semantics, and consolidate
+translation and observation-manifest validation. The working tree measures
+**66,957 harness LOC** (81,313 total), a net **+1,148** against the reviewed
+head: gross **+1,384 / −236**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture*`, `gl_observation.*`, `gl_interpose.mm`) | 366 | 32 | +334 |
+| Agent routing (`dsh/plugin/progress.js`, `tools.js`, integration test) | 48 | 13 | +35 |
+| Live Metal adapter and report (`renderer/live/`, `renderer/workload_write.h`) | 126 | 31 | +95 |
+| Shared comparator and evidence (`tools/compare.py`, `tools/evidence.py`, `sha256.h`) | 54 | 23 | +31 |
+| Shader translation identity (`tools/shader_translate.py`) | 31 | 15 | +16 |
+| Qualification and native controls (`validation/`, integration controls) | 234 | 99 | +135 |
+| Tests and native fixtures (`tests/`) | 525 | 23 | +502 |
+| **Total** | **1,384** | **236** | **+1,148** |
+
+The retired `presented_reached`, `presented_image`, `presented_image_sha256`
+and later-present legacy report readers account for the live/evidence
+reductions; live reports retain the ordered `presented_frames` records.
+The working tree therefore exceeds the approved 64,566 LOC ceiling by
+**2,391 LOC** and the reviewed `1c1d79ab` head by **1,148 LOC**. The existing
+64,566 LOC ceiling remains binding; no increase is claimed or approved here.
+Authentic Metal workload capture with GL/Metal replay remains outstanding and
+is not credited by the native fixture controls.
+
+### PR #378 third review corrections: native O/G/M acceptance, semantic inputs and witnesses
+
+The reviewed head `d3c717f2` measured **66,957 harness LOC** (81,313 total
+including 14,356 migration LOC). The working-tree corrections normalize
+effective backend-produced semantic inputs (content-addressed immutable
+payloads, clear/draw capability state and unused target aspects), fix partial
+standalone resolve orientation, make previous-destination witnesses optional
+for allocating/fully overwriting transfers, check Metal expiry again before
+publication, expose the current observation fields in `eu4_inspect`, and add a
+real native O/G/M acceptance path through `verified_frame`, both GPU contracts
+and `scientificProgress`. The working tree measures **67,844 harness LOC**
+(82,200 total), a net **+887** against the reviewed head: gross
+**+1,135 / −248**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture*`) | 169 | 18 | +151 |
+| Build (`CMakeLists.txt`) | 4 | 0 | +4 |
+| Live Metal adapter (`renderer/live/`) | 16 | 3 | +13 |
+| Metal backend (`renderer/metal/`) | 108 | 55 | +53 |
+| Native host fixtures and controls (`validation/live_host.mm`) | 404 | 3 | +401 |
+| Shared comparator (`validation/function_compare.py`) | 10 | 2 | +8 |
+| Shared comparison and evidence (`tools/compare.py`, `tools/evidence.py`) | 8 | 4 | +4 |
+| Tests and fixtures (`tests/`) | 416 | 163 | +253 |
+| **Total** | **1,135** | **248** | **+887** |
+
+The working tree exceeds the approved 64,566 LOC ceiling by **3,278 LOC**
+and the reviewed `d3c717f2` head by **887 LOC**. The existing 64,566 LOC
+ceiling remains binding; no increase is claimed or approved here. Authentic
+live-EU4 Metal workload capture with GL/Metal replay and native Metal live
+draw/clear selectors remain outstanding.
+
+### PR #378 fourth review corrections: mutable buffers, Metal transfer symmetry and MSAA witness
+
+The reviewed head `28ec1e62` measured **67,844 harness LOC** (82,200 total
+including 14,356 migration LOC). The working-tree corrections preserve mutable
+buffer allocation identity separately from content-addressed immutable
+payloads, unify live and replay Metal standalone-transfer validation, use the
+orientation-aware shader copy for every target-to-standalone transfer, add
+multisample target readback to the live resolve witness, extend the native
+O/G/M acceptance path to partial standalone and multisampled resolves, and
+update evidence/budget attribution. The working tree measures **68,241 harness
+LOC** (82,597 total), a net **+397** against the reviewed head: gross
+**+564 / −167**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture*`, `tools/compare.py`) | 34 | 1 | +33 |
+| Live Metal adapter and native fixtures (`renderer/live/`, `validation/live_host.mm`) | 154 | 16 | +138 |
+| Metal backend and shader copy (`renderer/metal/`) | 136 | 58 | +78 |
+| Shared evidence (`tools/evidence.py`) | 0 | 0 | 0 |
+| Tests and fixtures (`tests/`) | 240 | 92 | +148 |
+| **Total** | **564** | **167** | **+397** |
+
+The combined prior-row attribution is corrected by splitting `validation/live_host.mm`
+(+401) from `validation/function_compare.py` (+8) in the preceding section.
+The working tree exceeds the approved 64,566 LOC ceiling by **3,675 LOC** and
+the reviewed `28ec1e62` head by **397 LOC**. The existing 64,566 LOC ceiling
+remains binding; no increase is claimed or approved here. Native Metal live
+draw/clear selectors and authentic live-EU4 Metal workload capture with
+GL/Metal replay remain outstanding.
+
+### PR #378 fifth review corrections: causal prefix and readback reuse
+
+The reviewed head `c46456fc` measured **68,241 harness LOC** (82,597 total
+including 14,356 migration LOC). The working tree confines mutable-buffer
+classification to the causal operation prefix, reuses the existing Metal target
+readback preparation instead of the duplicate backend helper, and runs
+presentation, single-sample resolve and multisampled resolve as three
+independent progression investigations. It measures **68,209 harness LOC**
+(82,565 total), a net **−32** against the reviewed head: gross
+**+39 / −71**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture.py`) | 3 | 3 | 0 |
+| Live Metal adapter (`renderer/live/`) | 11 | 8 | +3 |
+| Metal backend and readback (`renderer/metal/`) | 0 | 55 | −55 |
+| Tests and fixtures (`tests/`) | 25 | 5 | +20 |
+| **Total** | **39** | **71** | **−32** |
+
+The working tree exceeds the approved 64,566 LOC ceiling by **3,643 LOC**.
+Native Metal live draw/clear selectors and authentic live-EU4 Metal workload
+capture with GL/Metal replay remain outstanding. The existing ceiling remains
+binding and no increase is claimed.
+
+### PR #378 remaining work: direct Metal draw/clear capture and verification
+
+The reviewed head `80398a0f` measured **68,209 harness LOC** (82,565 total
+including 14,356 migration LOC). The working tree implements shared logical
+Metal draw/clear selection through native typed submission, target readback,
+workload journaling and observation verification, adds the native direct-clear
+admission control and extends the Metal direct workload verifier. It measures
+**68,636 harness LOC** (82,992 total), a net **+427** against the reviewed head:
+gross **+474 / −47**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture.py`) | 109 | 33 | +76 |
+| Live Metal adapter and wrapper (`renderer/live/`) | 202 | 12 | +190 |
+| Shared launch/config derivation (`tools/original_process.py`) | 5 | 0 | +5 |
+| Native fixtures and verification (`validation/`) | 107 | 0 | +107 |
+| Tests (`tests/`) | 51 | 2 | +49 |
+| **Total** | **474** | **47** | **+427** |
+
+The working tree exceeds the approved 64,566 LOC ceiling by **4,070 LOC**.
+Authentic live-EU4 Metal capture and GL/Metal replay (U05) remain unrun because
+no admitted live session/operator launch binding was available; no authentic
+capture is claimed. The existing ceiling remains binding and no increase is
+claimed.
+
+### PR #378 sixth review corrections: direct window symmetry, checkpoint and launch integration
+
+The reviewed head `02d29fad` measured **68,636 harness LOC** (82,992 total
+including 14,356 migration LOC). The working tree replaces the fixed Metal
+direct-observation array with one final-window observation, applies one
+mutually exclusive experiment classification to configuration derivation,
+admission, completion and verification, matches the GL consecutive-window and
+caller-boundary semantics natively, reuses clear readback for the checkpoint,
+limits implicit presentation to ordinary observation, integrates direct
+completion and rejection diagnostics into the monitored launch and cold
+verification, and adds the trusted GL replay-host preflight for direct
+workloads. It also removes the invalid parallel resolve/direct fixture and the
+superseded adapter-only direct clear control, and adds the production-config
+acceptance pipeline.
+
+It measures **69,069 harness LOC** (83,425 total), a net **+433** against the
+reviewed head: gross **+700 / −267**. Temporary overlap is zero.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture.py`, `tools/capture/gl_interpose.mm`) | 117 | 72 | +45 |
+| Shared launch/config derivation (`tools/original_process.py`) | 52 | 11 | +41 |
+| Live Metal adapter and wrapper (`renderer/live/`) | 185 | 42 | +143 |
+| Native fixtures and verification (`validation/live_host.mm`) | 195 | 107 | +88 |
+| Tests (`tests/test_capture.py`) | 151 | 35 | +116 |
+| **Total** | **700** | **267** | **+433** |
+
+The working tree exceeds the approved 64,566 LOC ceiling by **4,503 LOC**.
+The existing ceiling remains binding; no increase is claimed or approved here.
+
+### PR #378 seventh review corrections: caller symmetry, transfer windows and capture lifecycle
+
+The reviewed head `3545b7ba` measured **69,069 harness LOC** (83,425 total
+including 14,356 informational migration LOC). The working tree separates raw
+native GL callers from logical engine callers for original and reconstructed
+wrappers, preserves original resolve boundaries, counts resolve transfers in
+Metal direct windows, publishes terminal direct reports from the live wrappers,
+guards retained-byte accounting before subtraction, supports compressed, cube
+and retired target-backed resources in live capture, trims predecessor history
+for full direct clears, and extends the native O/G/M and production-config
+controls.
+
+It measures **69,489 harness LOC** (83,845 total), a net **+420** against the
+reviewed head: gross **+547 / −127**. The working tree exceeds the approved
+64,566 LOC ceiling by **4,923 LOC**. The existing ceiling remains binding; no
+increase is claimed or approved here.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition and capture (`tools/capture.py`, `tools/capture/gl_interpose.mm`) | 95 | 67 | +28 |
+| Shared launch/config derivation (`tools/original_process.py`) | 2 | 0 | +2 |
+| Shared workload accounting (`renderer/workload_write.h`) | 8 | 1 | +7 |
+| Live Metal adapter and wrapper (`renderer/live/`) | 191 | 40 | +151 |
+| Native fixtures and verification (`validation/live_host.mm`) | 111 | 4 | +107 |
+| Tests (`tests/test_capture.py`) | 140 | 15 | +125 |
+| **Total** | **547** | **127** | **+420** |
+
+Authentic evidence in this iteration admits an operationally settled O/G/M
+caller-bound direct clear with exact GL/Metal replay, and an admitted Metal
+menu draw capture whose full replay is refused by the existing uniform-array
+interface check. No budget exception is claimed.
+
+### PR #378 eighth review corrections: transfer destinations and replay/consolidation pass
+
+The reviewed head `58f83d9f` measured **69,489 harness LOC** (83,845 total
+including 14,356 informational migration LOC). This pass adds canonical
+texture/level transfer-destination observations on both capture engines,
+normalizes captured uniform arrays against the live executable metadata and
+mirrors generic default vertex attributes in offline translation/GL replay,
+admits full-color `_GfxClear` observations into the existing GPU-effect
+progression contract, aligns selected-window operation limits, removes
+duplicate direct lifecycle/checkpoint behavior, and consolidates overlapping
+native controls into the surviving Python rendering coverage.
+
+It measures **69,367 harness LOC** (83,723 total), a net **−122** against the
+reviewed head: gross **+709 / −831**. The working tree still exceeds the
+approved 64,566 LOC ceiling by **4,801 LOC**. The existing ceiling remains
+binding; no increase is claimed or approved here.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition, capture and replay interfaces (`tools/capture.py`, `tools/capture/gl_interpose.mm`, `tools/shader_translate.py`) | 312 | 95 | +217 |
+| GPU-effect/comparison contract (`validation/function_compare.py`) | 48 | 1 | +47 |
+| Live Metal adapter/wrapper and GL replay backend | 131 | 61 | +70 |
+| Tests (`tests/test_capture.py`, `tests/test_compare.py`, `tests/direct_workload.mm`, `tests/test_shader_translation.py`) | 166 | 41 | +125 |
+| Native fixtures and verification (`validation/live_host.mm`) | 52 | 633 | −581 |
+| **Total** | **709** | **831** | **−122** |
+
+The consolidation removes superseded native incremental/MSAA/resolve host
+controls duplicated by the surviving Python MSAA, transfer and resolve suites,
+the partial predecessor-operation trimming implementation, duplicate direct
+checkpoint publication, arbitrary ancestor caller scans, duplicate window-limit
+checks and fixture-specific completion report writes. The reacquired
+`374500d8` authentic O/G/M clear evidence and the independent authentic menu
+workload replays through both backends are recorded in `docs/evidence.md`.
+
+### PR #378 ninth review corrections: canonical identity, lifetime controls and uniform extent
+
+The reviewed head `b6e606eb` measured **69,367 harness LOC** (83,723 total
+including 14,356 informational migration LOC). This pass removes the obsolete
+transfer source-target observation fallback, shares descriptor/extent validation,
+binds GL copy destination continuity, requires canonical constant attributes
+for unbound active inputs and strict non-array uniform extents, requires
+positive clear-boundary execution, caller, invocation and target-role evidence
+for clear-effect qualification, orders Metal retained-byte checks after minimal
+workload projection with explicit missing-colour-texture refusal, and restores
+compact native incremental MSAA lifetime coverage.
+
+It measures **70,322 harness LOC** (84,678 total), a net **+955** against the
+reviewed head: gross **+1,136 / −181**. Temporary overlap is zero. The working
+tree exceeds the approved 64,566 LOC ceiling by **5,756 LOC**. The existing
+ceiling remains binding; no increase is claimed or approved here. The growth is
+review-required correctness, scientific and regression coverage; no migration
+implementation changed.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition, capture and shader translation (`tools/capture.py`, `tools/capture/gl_interpose.mm`, `tools/capture/gl_observation.*`, `tools/shader_translate.py`) | 309 | 97 | +212 |
+| GPU-effect/comparison contract (`validation/function_compare.py`) | 1 | 0 | +1 |
+| Live Metal adapter/wrapper and GL/Metal backends (`renderer/live/`, `renderer/gl/backend.c`, `renderer/metal/`) | 93 | 53 | +40 |
+| Tests (`tests/test_*.py`, `tests/direct_workload.mm`) | 376 | 22 | +354 |
+| Native fixtures and verification (`validation/live_host.mm`) | 357 | 9 | +348 |
+| **Total** | **1,136** | **181** | **+955** |
+
+The measured working tree therefore needs an approved harness allowance
+increase to **70,322 LOC** before promotion or merge; that approval remains
+outstanding.
+
+### PR #378 tenth review corrections: translator inputs, diagnostic identity and authentic evidence
+
+The reviewed head `c0df3a86` measured **70,322 harness LOC** (84,678 total
+including 14,356 informational migration LOC). This pass drops unused
+attribute declarations in both translators, makes diagnostic observation
+admission symmetric and comparator-safe, makes clear occurrence counting
+thread-safe and caller-bound, consolidates the GL stack walkers, moves the
+unbound-attribute provenance outside the trusted interface, removes the
+separate Metal clear fixture, strengthens the restored native lifetime
+controls, and adds the missing target-backed mixed-filter control.
+
+It measures **70,527 harness LOC** (84,883 total), a net **+205** against the
+reviewed head: gross **+412 / −207**. Temporary overlap is zero. The working
+tree exceeds the approved 64,566 LOC ceiling by **5,961 LOC**. The existing
+ceiling remains binding; no increase is claimed or approved here.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition, capture and shader translation (`tools/capture.py`, `tools/capture/gl_interpose.mm`, `tools/shader_translate.py`) | 112 | 61 | +51 |
+| GPU-effect/comparison contract (`tools/compare.py`) | 4 | 4 | 0 |
+| Live Metal wrapper and translator (`renderer/live/`, `renderer/metal/shader_translate.*`) | 82 | 18 | +64 |
+| Tests (`tests/test_*.py`) | 133 | 31 | +102 |
+| Native fixtures and verification (`validation/live_host.mm`) | 78 | 93 | −15 |
+| DSH tool description (`dsh/plugin/tools.js`) | 3 | 0 | +3 |
+| **Total** | **412** | **207** | **+205** |
+
+The consolidation removed the separate native clear report serializer, the
+duplicate stack walkers, the repeated shader-variant scan on captured draws and
+the parsed resource-ID suffix lookup; the restored native lifetime tests reuse
+the shared row helper and fixture setup. The fresh authenticated O/G/M clear
+progression and unmodified menu replay are recorded in `docs/evidence.md`.
+
+### PR #378 eleventh review corrections: observation metadata, clear accounting and stability anchors
+
+The reviewed head `57ddfcd7` measured **70,527 harness LOC** (84,883 total
+including 14,356 informational migration LOC). This pass shares direct
+observation metadata admission, scopes GL clear accounting to the selected
+caller and removes the fixed table, restores the G original-clear negative
+control, requires matching anchors for stability comparisons, makes Metal draw
+submission require its resolved program, removes the older program-less entry
+point and extends the native C,D/C,R admission controls.
+
+It measures **70,611 harness LOC** (84,967 total), a net **+84** against the
+reviewed head: gross **+188 / −104**. Temporary overlap is zero. The working
+tree exceeds the approved 64,566 LOC ceiling by **6,045 LOC**. The existing
+ceiling remains binding; no increase is claimed or approved here.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Acquisition, capture and translation (`tools/capture.py`, `tools/capture/gl_interpose.mm`) | 74 | 73 | +1 |
+| Scientific comparison (`tools/compare.py`) | 2 | 2 | 0 |
+| Live Metal wrapper and adapter (`renderer/live/`) | 11 | 15 | −4 |
+| Tests (`tests/test_capture.py`, `tests/test_compare.py`) | 74 | 5 | +69 |
+| Native fixtures and verification (`validation/live_host.mm`) | 27 | 9 | +18 |
+| **Total** | **188** | **104** | **+84** |
+
+Production code is effectively flat (+15 net across capture, comparison, live
+Metal and native fixtures); the increase is the requested real O/G/M draw and
+transfer admission coverage plus the restored negative controls. Consolidation
+removed the clear-caller table, the older Metal submission entry point and the
+duplicated direct-observation metadata paths. The final authentic clear and
+menu evidence is recorded in `docs/evidence.md`.
+
+### PR #378 final fixture alignment and approved allowance
+
+The operator reviewed head `b5d52a10` and approved a harness LOC extension to a
+maximum of **70,650 LOC** for completing PR #378, an extension of **6,084 LOC**
+over the previous 64,566 LOC ceiling, with 39 LOC reserved for the final
+corrective fixtures. The final corrections align the native `C,D` and `C,R`
+diagnostic fixtures (configured backbuffer viewport, equivalent white draw
+output and zero-initialized transfer destinations), assert exact O/G, G/M and
+O/M diagnostic pixels while retaining no GPU-effect record, and restore the
+explicit exact G/M/O/M requirement before settlement in `AGENTS.migration.md`.
+They change no production capture, replay or comparison implementation.
+
+The reviewed head measured **70,611 harness LOC** (84,967 total including
+14,356 informational migration LOC). The final corrections measure **70,601
+harness LOC** (84,957 total): a net **−10** (gross **+3 / −13**) from **−1**
+test LOC and **−9** native-fixture/verification LOC. Temporary overlap is zero.
+The measured implementation requires **6,035 LOC** above the previous ceiling,
+within the authorized maximum of 70,650 LOC. The permanent ceiling is ratcheted
+to **70,601 LOC**. The historical budget records above remain preserved.
+
+| Responsibility | Added | Removed | Net |
+| --- | ---: | ---: | ---: |
+| Tests (`tests/test_capture.py`) | 1 | 2 | −1 |
+| Native fixtures and verification (`validation/live_host.mm`) | 2 | 11 | −9 |
+| **Total** | **3** | **13** | **−10** |
 
 ### Post-Window-10 review fixes: incremental MSAA/transfer & UV controls (PR #377, 2026-12-24)
 
@@ -1142,6 +1635,7 @@ The [migration rules](../AGENTS.md#7-source-budget) apply independently of the h
 
 ### Historical allowance records (harness-development budget; not migration gates)
 
+
 ## Approved source allowance and reconciliation
 
 **Historical ceilings.** The reviewed baseline `e251536e` was **51,490 maintained LOC including tests**. The December 16 and 17 increases to 51,740 and 54,448 LOC are recorded below. The [current role-separated ceiling](#current-policy-role-separated-cumulative-source-budget-2026-12-18) governs new work. The architectural target remains **29,500 LOC**.
@@ -1435,7 +1929,7 @@ groups = {
     "engine": lambda p: p.startswith("renderer/engine/")
         or p == "renderer/__init__.py",
     "workload": lambda p: p in ("renderer/workload.h", "renderer/workload.mm",
-                                "renderer/workload_io.h",
+                                "renderer/workload_io.h", "renderer/workload_write.h",
                                 "tools/workload_view.py"),
     "gl": lambda p: p.startswith("renderer/gl/"),
     "metal": lambda p: p.startswith("renderer/metal/"),

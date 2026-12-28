@@ -2,10 +2,16 @@
 
 ## Migration orientation
 
-- **Continuation.** Window 11 expired at candidate `04c77db`. It settled 11
-  reviewed and two provisional CPU scopes and retained an exact first-splash
-  comparison. Production `caps[10]` stays disabled pending live offscreen MSAA
-  and GPU destination evidence (deferred `bd6aa271`). [Window 11 dossier](knowledge/gfx/textures/_GfxResolve.md#window-11-default-drawable-msaa-experiment)
+- **Checkpoint** Window 11 expired at candidate `04c77db`. It settled 11
+  reviewed and two provisional CPU scopes.
+- **Open question** Do O and cumulative G produce equal resolve destinations
+  at `_GfxResolve` caller `0xed7926`? The offscreen MSAA capability is deferred
+  as `bd6aa271`.
+- **Latest comparison** Window 11 matched resolve arguments and header
+  preservation at invocations 1 and 2. GPU destination contents remain open.
+- **Dossier and evidence** Read the [Window 11 resolve section](knowledge/gfx/textures/_GfxResolve.md#window-11-default-drawable-msaa-experiment).
+  Pair fresh O/G destination observations with the shared logical resolve selector. Retain the cumulative framebuffer check.
+
 - **Integrated renderer (`redevelopment`, Windows 1–10 + C1–C5 + V1/T1/T3 + PR #376):**
   Exclusive Metal covers `_GfxInit`, dynamic GLSL 1.20→MSL (`flip_v` incl. Allman
   `\)\s*([;{])`, `sampler2D` params, arity-aware overload pruning), 6-slot/64-vec4 uniforms, 4 vertex
