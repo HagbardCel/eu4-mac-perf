@@ -472,14 +472,26 @@ static int run_drawable_capture_control(bool startup_msaa = false, bool engine_p
         NSOpenGLPFAMultisample, NSOpenGLPFASampleBuffers, 1, NSOpenGLPFASamples, 4, 0,
     };
     NSOpenGLPixelFormat *base_fmt = [[NSOpenGLPixelFormat alloc] initWithAttributes:base_attrs];
+    NSOpenGLPixelFormat *format = startup_msaa
+        ? [[NSOpenGLPixelFormat alloc] initWithAttributes:msaa_attrs] : base_fmt;
+    NSOpenGLContext *drawable = [[NSOpenGLContext alloc] initWithFormat:format shareContext:nil];
+    if (!drawable) return 4;
+    const char *probe_mode = getenv("EU4_TEST_STARTUP_PROBE");
+    const bool shared_probe = probe_mode && std::strcmp(probe_mode, "shared-glend") == 0;
+    const bool sameview_noclear_probe = probe_mode && std::strcmp(probe_mode, "sameview-noclear-glend") == 0;
+    const bool sameview_probe = (probe_mode && std::strcmp(probe_mode, "sameview-glend") == 0) || sameview_noclear_probe;
     NSOpenGLContext *probe = startup_msaa
-        ? [[NSOpenGLContext alloc] initWithFormat:base_fmt shareContext:nil] : nil;
+        ? [[NSOpenGLContext alloc] initWithFormat:(shared_probe ? format : base_fmt)
+                                     shareContext:(shared_probe ? drawable : nil)] : nil;
     if (probe) {
         GLint max_tex = 0;
+        if (sameview_probe) {
+            [window orderBack:nil];
+            [probe setView:window.contentView];
+        }
         [probe makeCurrentContext];
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
-        const char *probe_mode = getenv("EU4_TEST_STARTUP_PROBE");
-        if (probe_mode && std::strcmp(probe_mode, "glend") == 0) {
+        if (probe_mode && (std::strcmp(probe_mode, "glend") == 0 || shared_probe || sameview_probe)) {
             GLuint tex = 0;
             uint32_t px = 0xffffffffu;
             glGenTextures(1, &tex);
@@ -490,17 +502,11 @@ static int run_drawable_capture_control(bool startup_msaa = false, bool engine_p
             glVertex2f(1.0f, 0.0f);
             glVertex2f(0.0f, 1.0f);
             glEnd();
-            glDeleteTextures(1, &tex);
-        } else if (probe_mode && std::strcmp(probe_mode, "clear") == 0) {
-            glClearColor(1, 0, 0, 1);
-            glClear(GL_COLOR_BUFFER_BIT);
+            if (!shared_probe) glDeleteTextures(1, &tex);
         }
+        if (sameview_probe) [probe clearDrawable];
         [NSOpenGLContext clearCurrentContext];
     }
-    NSOpenGLPixelFormat *format = startup_msaa
-        ? [[NSOpenGLPixelFormat alloc] initWithAttributes:msaa_attrs] : base_fmt;
-    NSOpenGLContext *drawable = [[NSOpenGLContext alloc] initWithFormat:format shareContext:nil];
-    if (!drawable) return 4;
     [window orderBack:nil];
     [drawable setView:window.contentView];
     [drawable makeCurrentContext];
@@ -510,8 +516,10 @@ static int run_drawable_capture_control(bool startup_msaa = false, bool engine_p
         CGLEnable(drawable.CGLContextObj, kCGLCESurfaceBackingSize)) return 4;
     if (startup_msaa) {
         glViewport(0, 0, 4, 4);
-        glClearColor(0, 1, 0, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
+        if (!sameview_noclear_probe) {
+            glClearColor(0, 1, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
         [drawable flushBuffer];
         if (probe) {
             [probe makeCurrentContext];
