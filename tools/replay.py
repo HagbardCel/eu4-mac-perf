@@ -28,6 +28,7 @@ HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
 class ReplayUnavailable(EvidenceError): pass
 
 _OBSERVATION = re.compile(r"([0-9]+):(?:([0-9]+)|texture:([0-9]+):([0-9]+)|(destination))")
+_EXECUTION_EXIT_CODES = {"completed": 0, "invalid_input": 2, "unsupported": 3, "failed": 4}
 _MAX_UNSCHEDULED_GL_DRAWS = 16
 _MAX_INLINE_STDOUT_BYTES = 128_000
 _MAX_INLINE_STDERR_BYTES = 16_000
@@ -165,10 +166,18 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
         report = json.loads(report_path.read_text())
     except (OSError, ValueError) as error:
         raise ReplayUnavailable(f"the replay host execution report is invalid: {error}") from error
-    if not isinstance(report, dict) or report.get("execution") not in (
-            "completed", "unsupported", "invalid_input", "failed") \
-            or not isinstance(report.get("reason"), str):
+    execution = report.get("execution") if isinstance(report, dict) else None
+    if execution not in _EXECUTION_EXIT_CODES or not isinstance(report.get("reason"), str):
         raise ReplayUnavailable("the replay host execution report is unrecognizable")
+    if completed.returncode < 0:
+        raise ReplayUnavailable(
+            f"the replay host terminated by signal {-completed.returncode} after reporting {execution}")
+    if completed.returncode != _EXECUTION_EXIT_CODES[execution]:
+        raise ReplayUnavailable(
+            f"the replay host exit code {completed.returncode} disagrees with execution status {execution}")
+    if execution == "failed" and (capture_admission or workload_admission):
+        detail = report["reason"] or completed.stderr.strip() or "execution failed"
+        raise ReplayUnavailable(f"the replay host failed during admission: {detail}")
     report["exit_code"] = completed.returncode
     _store_stream(report, "stdout", completed.stdout, out_dir,
                   "observations.jsonl", _MAX_INLINE_STDOUT_BYTES)

@@ -836,7 +836,7 @@ class CaptureTests(unittest.TestCase):
         support.write_workload(variant, workload)
         for source, resource_count in [(directory, 1), (variant, 2)]:
             output, result, _ = support.replay_run(self, "gl", source)
-            post = json.loads(result["stdout"].splitlines()[-1])["rendering"]
+            post = json.loads(support.replay_stdout(result).splitlines()[-1])["rendering"]
             self.assertEqual(len(post["textures"]), resource_count)
             self.assertEqual(len({b["texture"] for b in post["texture_bindings"]}), resource_count)
             self.assertEqual((output / "result.bgra").read_bytes(),

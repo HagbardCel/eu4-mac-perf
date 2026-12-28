@@ -238,13 +238,14 @@ class RenderingTests(unittest.TestCase):
             "operations": [{"kind": "draw", "target": "t0"} for _ in range(17)],
         }))
         out_big = support.scratch(self, prefix="replay-big-")
-        non_ascii_stdout = json.dumps({"phase": "post", "note": "\U0001f600" * 25000}) + "\n"
+        non_ascii_stdout = json.dumps({"phase": "post", "note": "\U0001f600" * 25000}, ensure_ascii=False) + "\n"
         big_stderr = "E" * 20000
 
-        def fake_run(command, *, timeout):
+        def fake_run(command, *, timeout, exit_code=0, execution="completed", reason="",
+                     stdout=non_ascii_stdout, stderr=big_stderr):
             dest = Path(command[command.index("--out") + 1])
-            (dest / "execution.json").write_text('{"execution":"completed","reason":""}')
-            return subprocess.CompletedProcess(command, 0, non_ascii_stdout, big_stderr)
+            (dest / "execution.json").write_text(json.dumps({"execution": execution, "reason": reason}))
+            return subprocess.CompletedProcess(command, exit_code, stdout, stderr)
 
         with mock.patch("tools.replay.artifacts.source", return_value={"head": "0" * 40}):
             with mock.patch("tools.replay.process.run") as host_run:
@@ -255,6 +256,31 @@ class RenderingTests(unittest.TestCase):
                     [str(fake_host)], 2, "", "unknown mode\n")):
                 with self.assertRaisesRegex(ReplayUnavailable, r"exit 2: unknown mode"):
                     replay("gl", fixture, support.scratch(self), binary=fake_host)
+            for code, status, kw, pattern in (
+                (-9, "completed", {}, r"signal 9"),
+                (-9, "invalid_input", {}, r"signal 9"),
+                (127, "completed", {}, r"exit code 127 disagrees"),
+                (0, "unsupported", {}, r"exit code 0 disagrees"),
+                (4, "failed", {"workload_admission": True}, r"failed during admission"),
+                (4, "failed", {"capture_admission": True}, r"failed during admission"),
+            ):
+                with self.subTest(exit_code=code, execution=status, kw=kw):
+                    with mock.patch("tools.replay.process.run", side_effect=lambda cmd, *, timeout,
+                                    c=code, s=status: fake_run(cmd, timeout=timeout, exit_code=c,
+                                                               execution=s, reason="boom", stdout="", stderr="")):
+                        with self.assertRaisesRegex(ReplayUnavailable, pattern):
+                            replay("gl", fixture, support.scratch(self), binary=fake_host, **kw)
+            for code, status, kw in (
+                (4, "failed", {}),
+                (2, "invalid_input", {"workload_admission": True}),
+                (3, "unsupported", {"workload_admission": True}),
+            ):
+                with self.subTest(ordinary=status, kw=kw):
+                    with mock.patch("tools.replay.process.run", side_effect=lambda cmd, *, timeout,
+                                    c=code, s=status: fake_run(cmd, timeout=timeout, exit_code=c,
+                                                               execution=s, reason="domain", stdout="", stderr="")):
+                        res = replay("gl", fixture, support.scratch(self), binary=fake_host, **kw)
+                    self.assertEqual((res["ok"], res["execution"], res["exit_code"]), (False, status, code))
             with mock.patch("tools.replay.process.run", side_effect=fake_run):
                 report = replay("gl", bulk, out_big, binary=fake_host, observations=[(16, 0)])
         self.assertTrue(report["ok"] and report["stdout_truncated"] and report["stderr_truncated"])
