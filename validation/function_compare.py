@@ -3822,8 +3822,19 @@ def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[s
         candidate_contract = sha256_bytes(admitted_output_file(contract, workspace).read_bytes())
     except (EvidenceError, OSError):
         candidate_contract = None
-    libraries = {mode: sha256_bytes(path.read_bytes()) for mode, value in plan["libraries"].items()
-                 if value and (path := Path(value)).is_file() and path.resolve() == path and artifacts.build_current(path)}
+    def _library_state(mode: str, value: object) -> tuple[str | None, str | None]:
+        if not value:
+            return None, f"{mode} library binding is missing"
+        path = Path(str(value))
+        if not path.is_file():
+            return None, f"{mode} library is missing"
+        if path.resolve() != path:
+            return None, f"{mode} library path is not canonical"
+        if not artifacts.build_current(path):
+            return None, f"{mode} library build is stale"
+        return sha256_bytes(path.read_bytes()), None
+
+    library_state = {mode: _library_state(mode, value) for mode, value in plan["libraries"].items()}
 
     def admit_pair(items: list[dict], entry: str | None = None) -> list[dict] | None:
         if len(items) != 2 or tuple(item["mode"] for item in items) not in ALLOWED_PAIRS:
@@ -3861,20 +3872,29 @@ def progress_proof(plan: dict, rejected: dict[str, str] | None = None) -> list[s
             if admitted is None:
                 note(rid, "observation identity or acquisition no longer admitted")
                 continue
-            mismatch = next((
-                f"{item['mode']} " + (
-                    "library SHA differs from current build" if libraries.get(item["mode"]) != item["library_sha256"]
-                    else "request library SHA mismatch" if (got["request"].get("library") or {}).get("sha256") != item["library_sha256"]
-                    else "observation build_current is false")
-                for got, item in zip(admitted, items)
-                if item["mode"] != "gl" and (
-                    libraries.get(item["mode"]) != item["library_sha256"]
-                    or (got["request"].get("library") or {}).get("sha256") != item["library_sha256"]
-                    or (got["source"] or {}).get("build_current") is not True)), None)
-            if mismatch:
-                note(rid, mismatch)
+            def _obs_problem() -> str | None:
+                for got, item in zip(admitted, items):
+                    mode = item["mode"]
+                    if mode == "gl":
+                        continue
+                    current_sha, lib_err = library_state.get(mode, (None, f"{mode} library binding is missing"))
+                    if lib_err:
+                        return lib_err
+                    if current_sha != item["library_sha256"]:
+                        return f"{mode} library SHA differs from current build"
+                    if (got["request"].get("library") or {}).get("sha256") != item["library_sha256"]:
+                        return f"{mode} request library SHA mismatch"
+                    if (got["source"] or {}).get("build_current") is not True:
+                        return f"{mode} observation recorded against non-current build"
+                return None
+
+            if problem := _obs_problem():
+                note(rid, problem)
                 continue
             if not record["reviewed"]:
+                if not record.get("controls"):
+                    note(rid, "provisional negative control is missing")
+                    continue
                 control = json.loads(admitted_output_file(Path(record["controls"]), workspace).read_bytes())
                 if (control["disposition"] != "divergent" or not control.get("findings")
                         or control["identity"]["contract_sha256"] != record["contract"]

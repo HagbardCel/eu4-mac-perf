@@ -10,10 +10,12 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The active ceiling is **70,757 LOC**, ratcheted to the
-measured Window 12 harness remediation census (operator-approved extension up
-to **70,760 LOC** over the previous **70,601 LOC** PR #378 ceiling; measured
-+156 net harness LOC). Earlier approved increases remain: 6,035 LOC for PR #378
+**Harness limits.** The active approved ceiling is **70,760 LOC** (operator
+approved up to 70,760 LOC over the previous **70,601 LOC** PR #378 ceiling for
+PR #379). The PR #379 review-corrected branch currently measures **70,852 LOC**
+(+92 LOC above the approved 70,760 LOC ceiling); the 70,760 LOC ceiling remains
+binding until the operator approves an extension to **70,852 LOC** before merge.
+Earlier approved increases remain: 6,035 LOC for PR #378
 (64,566 → 70,601), 1,506 LOC from 63,060 for PR #378 including Window 10
 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
 (`c245449a` → `af34bcb6`). Only measured harness savings free capacity for
@@ -25,49 +27,56 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 
 **Growth justification.** Justify net enabling and test growth. Over 200 net enabling LOC or 500 net total harness LOC, individually or cumulatively, requires written justification within the allowance. These thresholds grant no extra capacity and require no repeated approval on their own. Follow the [shared approval procedure](../AGENTS.md#8-growth-approval) for protected changes and exceptions.
 
-### Window 12 harness remediation: replay bounding, host preflight and proof diagnostics (2026-12-28)
+### Window 12 harness remediation (PR #379, review-corrected 2026-12-28)
 
-Operator-approved harness remediation pass (ceiling raised **70,601 → 70,760 LOC**,
-ratcheted to measured **70,757 LOC**; **+156 net harness LOC**, **0** migration
-LOC, **0** temporary overlap) addressing issues diagnosed from autonomous Window 12
-(`session-6a236ab3`, candidate `d34240e`):
+Addresses the issues diagnosed from autonomous Window 12 (`session-6a236ab3`,
+candidate `d34240e`) plus PR #379 review findings F1–F5 (**+251 net harness
+LOC** from `ae386616`, **0** migration LOC, **0** temporary overlap):
 
-- **Replay output bounding & unscheduled dump cleanup (`tools/replay.py`):**
-  Spills raw host `stdout` > 128 KiB to `observations.jsonl` with a bounded
-  preview in `report["stdout"]` (preventing `dsh/plugin/tools.js` 512 KB
-  response-limit operational aborts on multi-draw GL replays), prunes
-  unscheduled per-draw `observed-*-{restore,post}.bgra` dumps when > 32 files
-  are emitted without `--observe` (reclaiming 9.7 GB per multi-draw GL replay
-  without altering `validation/host.mm` or `TYPED_FIXTURE_SOURCES`), and
-  surfaces host exit code and stderr in `ReplayUnavailable` when
-  `execution.json` is absent.
-- **Integration host preflight & capture classification (`dsh/run.py`, `tools/capture.py`):**
-  Verifies `ROOT/.build/arm64/eu4-gl-host` exists, is build-current, and accepts
-  `--mode validate-workload` before launching a live session, and classifies
-  `ReplayUnavailable` during Metal workload verification as an operational
-  problem rather than a vague scientific problem.
-- **Proof-rejection & path diagnostics (`validation/function_compare.py`, `dsh/plugin/{progress,tools}.js`):**
-  Returns concise `rejected` reasons from `progress_proof` and attaches
-  `inapplicable` to rejected exact results in `eu4_progress`, clarifies
-  directory-vs-file errors for `evidence:` paths, and documents `observations`
-  and `program.json` usage in `eu4_replay`.
+- **F1 & F4 — Pre-execution GL observation guard & serialized-byte stream bounding (`tools/replay.py`, `tests/support.py`):**
+  Refuses unscheduled multi-draw GL replay (`> 16` draws without `observations`)
+  before invoking the native host with a correctable request error suggesting
+  explicit observation boundaries (retiring post-execution dump pruning while
+  leaving `validation/host.mm` and `TYPED_FIXTURE_SOURCES` untouched). Bounds
+  `stdout` (128 KiB) and `stderr` (16 KiB) by actual JSON-serialized UTF-8 byte
+  length, spills oversized streams to `observations.jsonl` / `stderr.txt` with
+  exact UTF-8 `*_bytes` and bounded `*_preview`, sets `stdout`/`stderr` to `""`
+  when spilled so JSONL consumers never read torn lines, updates `replay_posts`
+  and rendering tests to read spilled output via `replay_stdout()`, and surfaces
+  host exit code and stderr when `execution.json` is absent.
+- **F2 & F3 — Positive integration host preflight & symmetric operational classification (`dsh/run.py`, `tools/capture.py`):**
+  Verifies `ROOT/.build/arm64/eu4-gl-host` exists, is Ninja `build_current`,
+  and passes `validate-workload` against `tests/fixtures/tiny-gl` via canonical
+  `tools.replay.replay()` before launching a live session. Classifies
+  `ReplayUnavailable` consistently as an operational failure across original
+  GL, reconstructed GL, and Metal capture verification.
+- **F5 — Accurate proof-rejection & path diagnostics (`validation/function_compare.py`, `dsh/plugin/{progress,tools}.js`):**
+  Evaluates each library/observation/control predicate once and distinguishes
+  missing library, stale build, SHA mismatch, non-current observation build,
+  contract/revision change, and missing/invalid negative control in `rejected`
+  and `eu4_progress` (`inapplicable`). Clarifies directory-vs-file errors for
+  `evidence:` paths and documents `observations` and `program.json` in
+  `eu4_replay`.
 
 | Role / Responsibility | Added from `ae386616` | Removed | Net |
 | --- | ---: | ---: | ---: |
-| Harness — Replay bounding & dump cleanup (`tools/replay.py`) | 25 | 4 | +21 |
-| Harness — Capture operational classification (`tools/capture.py`) | 3 | 1 | +2 |
-| Harness — Live launcher host preflight (`dsh/run.py`) | 16 | 1 | +15 |
-| Harness — Progress proof diagnostics (`validation/function_compare.py`) | 34 | 11 | +23 |
+| Harness — Replay observation guard & byte-bounded streams (`tools/replay.py`) | 48 | 3 | +45 |
+| Harness — Symmetric GL/Metal capture operational classification (`tools/capture.py`) | 5 | 1 | +4 |
+| Harness — Positive live launcher host preflight (`dsh/run.py`) | 19 | 1 | +18 |
+| Harness — Distinct proof-rejection diagnostics (`validation/function_compare.py`) | 56 | 13 | +43 |
 | Harness — DSH progress/tool diagnostics (`dsh/plugin/{progress,tools}.js`) | 23 | 12 | +11 |
-| Harness — Unit & integration controls (`tests/test_{rendering,capture,launcher,trace}.py`, `dsh/plugin/tests/integration.test.js`) | 87 | 3 | +84 |
-| **Total Harness (ΔH)** | **188** | **32** | **+156** |
+| Harness — Spilled-stream consumer & parameterized controls (`tests/support.py`, `tests/test_{rendering,capture,launcher,trace}.py`, `dsh/plugin/tests/integration.test.js`) | 141 | 11 | +130 |
+| **Total Harness (ΔH)** | **292** | **41** | **+251** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **70,757 LOC** (`H_t`; **+156** net from `ae386616`, cumulative
-**+16,367** from B0 `54,390`, ratcheted within approved **70,760 LOC** max;
-temporary overlap **0**), migration **14,356 LOC** (`M_t`, informational),
-total **85,113 LOC** (`C_t`). Documentation updates (`AGENTS.migration.md`,
-`dsh/README.md`, `docs/budget.md`) are outside the census.
+Harness **70,852 LOC** (`H_t`; **+251** net from `ae386616`, **+95** net from
+reviewed head `96de2c6f`, cumulative **+16,462** from B0 `54,390`; temporary
+overlap **0**), migration **14,356 LOC** (`M_t`, informational), total
+**85,208 LOC** (`C_t`). The branch exceeds the previously approved **70,760
+LOC** ceiling by **92 LOC**; the existing 70,760 LOC ceiling remains binding
+and operator approval to **70,852 LOC** is required before merge. Documentation
+updates (`AGENTS.migration.md`, `dsh/README.md`, `docs/budget.md`) are outside
+the census.
 
 ### PR #378 initial GPU observations proposal
 

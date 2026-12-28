@@ -28,8 +28,46 @@ HOSTS = {"gl": REPO_ROOT / ".build/arm64/eu4-gl-host",
 class ReplayUnavailable(EvidenceError): pass
 
 _OBSERVATION = re.compile(r"([0-9]+):(?:([0-9]+)|texture:([0-9]+):([0-9]+)|(destination))")
-_UNSCHEDULED_OBSERVED = re.compile(r"observed-[0-9]+-(?:restore|post)\.bgra")
-_MAX_INLINE_STDOUT, _MAX_UNSCHEDULED_OBSERVED, _UINT32_MAX = 128_000, 32, 2**32 - 1
+_MAX_UNSCHEDULED_GL_DRAWS = 16
+_MAX_INLINE_STDOUT_BYTES = 128_000
+_MAX_INLINE_STDERR_BYTES = 16_000
+_PREVIEW_CHARS = 340  # <= 4,082 JSON-serialized bytes even for astral Unicode
+_UINT32_MAX = 2**32 - 1
+
+
+def _store_stream(report: dict, key: str, text: str, out_dir: Path,
+                  filename: str, limit: int) -> None:
+    if len(json.dumps(text).encode("utf-8")) > limit:
+        path = out_dir / filename
+        path.write_text(text, encoding="utf-8")
+        report.update({key: "", f"{key}_preview": text[:_PREVIEW_CHARS],
+                       f"{key}_file": str(path),
+                       f"{key}_bytes": len(text.encode("utf-8")),
+                       f"{key}_truncated": True})
+    else:
+        report[key] = text
+
+
+def _check_unscheduled_gl_draws(workload_path: Path, stop_after: int | None) -> None:
+    try:
+        doc = json.loads(workload_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    ops = doc.get("operations") if isinstance(doc, dict) else None
+    if not isinstance(ops, list):
+        return
+    if type(stop_after) is int and stop_after >= 0:
+        ops = ops[:stop_after + 1]
+    draws = [(i, op) for i, op in enumerate(ops) if isinstance(op, dict) and op.get("kind") == "draw"]
+    if len(draws) <= _MAX_UNSCHEDULED_GL_DRAWS:
+        return
+    last_op, last_draw = draws[-1]
+    targets = doc.get("targets") if isinstance(doc.get("targets"), list) else []
+    target_idx = next((i for i, t in enumerate(targets)
+                       if isinstance(t, dict) and t.get("id") == last_draw.get("target")), 0)
+    raise EvidenceError(
+        f"OpenGL replay of {len(draws)} draws without observations exceeds the unscheduled limit "
+        f"({_MAX_UNSCHEDULED_GL_DRAWS}); pass observations (e.g. ['{last_op}:{target_idx}'])")
 
 
 def parse_observation(value: str) -> tuple:
@@ -90,6 +128,8 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             (out_dir / "execution.json").write_text(
                 json.dumps(report, indent=2, sort_keys=True))
             return report
+        if backend == "gl" and not (observations or capture_admission or workload_admission):
+            _check_unscheduled_gl_draws(prepared.path / "workload.json", stop_after)
         command = [str(binary), "--input", str(prepared.path),
                    "--out", str(out_dir), "--mode", mode]
         if program is not None:
@@ -104,13 +144,6 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             completed = process.run(command, timeout=timeout)
         except OSError as error:
             raise ReplayUnavailable(f"host invocation failed: {error}") from error
-        pruned_observed = 0
-        if backend == "gl" and not (observations or capture_admission or workload_admission):
-            unscheduled = [p for p in out_dir.iterdir() if p.is_file() and _UNSCHEDULED_OBSERVED.fullmatch(p.name)]
-            if len(unscheduled) > _MAX_UNSCHEDULED_OBSERVED:
-                for p in unscheduled:
-                    p.unlink(missing_ok=True)
-                pruned_observed = len(unscheduled)
         manifest_path = out_dir / "observations.json"
         if manifest_path.is_file():
             try:
@@ -137,19 +170,10 @@ def replay(backend: str, input_dir: Path, out_dir: Path,
             or not isinstance(report.get("reason"), str):
         raise ReplayUnavailable("the replay host execution report is unrecognizable")
     report["exit_code"] = completed.returncode
-    if len(completed.stdout) > _MAX_INLINE_STDOUT:
-        stdout_path = out_dir / "observations.jsonl"
-        stdout_path.write_text(completed.stdout, encoding="utf-8")
-        report["stdout"] = completed.stdout[:4096]
-        report["stdout_file"] = str(stdout_path)
-        report["stdout_bytes"] = len(completed.stdout)
-        report["stdout_truncated"] = True
-    else:
-        report["stdout"] = completed.stdout
-    if pruned_observed:
-        report["pruned_unscheduled_observations"] = pruned_observed
-    stderr = completed.stderr.strip()
-    report["stderr"] = stderr[:8192] if len(stderr) > 8192 else stderr
+    _store_stream(report, "stdout", completed.stdout, out_dir,
+                  "observations.jsonl", _MAX_INLINE_STDOUT_BYTES)
+    _store_stream(report, "stderr", completed.stderr.strip(), out_dir,
+                  "stderr.txt", _MAX_INLINE_STDERR_BYTES)
     report["ok"] = completed.returncode == 0 and report.get("execution") == "completed"
     report.update(provenance)
     if stop_after is not None:

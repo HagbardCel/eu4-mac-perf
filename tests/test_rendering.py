@@ -19,7 +19,7 @@ from tests import support
 from tests.support import (FILL_COLOUR_FRAGMENT, SAMPLE_FRAGMENT, SAMPLE_VERTEX)
 from tools.compare import (canonical_pixels, compare_observations,
                            compare_pixels)
-from tools.evidence import root, sha256_bytes, sha256_file, workload_record
+from tools.evidence import EvidenceError, root, sha256_bytes, sha256_file, workload_record
 from tools.replay import ReplayUnavailable, replay
 
 def image_rows(*rows: list[tuple[int, ...]], repeat: int = 1) -> bytes:
@@ -133,7 +133,7 @@ class RenderingTests(unittest.TestCase):
         def execute(input_dir, out):
             report = replay("gl", input_dir, out)
             self.assertEqual(report["exit_code"], 0, report)
-            rows = [json.loads(line) for line in report["stdout"].splitlines()
+            rows = [json.loads(line) for line in support.replay_stdout(report).splitlines()
                     if line.strip()]
             post = [row for row in rows
                     if row["phase"] == "post" and row["transition"] == 0]
@@ -228,34 +228,42 @@ class RenderingTests(unittest.TestCase):
             with self.assertRaises(unittest.SkipTest):
                 self._require_sprite()
 
-    def test_replay_bounds_stdout_prunes_unscheduled_dumps_and_reports_stderr(self):
+    def test_replay_refuses_unscheduled_bulk_gl_and_bounds_serialized_streams(self):
         fixture = support.FIXTURES / "tiny-gl"
         fake_host = support.scratch(self, prefix="fake-host-") / "eu4-gl-host"
         fake_host.write_bytes(b"host")
+        bulk = support.scratch(self, prefix="bulk-gl-")
+        (bulk / "workload.json").write_text(json.dumps({
+            "format_version": 1, "targets": [{"id": "t0"}],
+            "operations": [{"kind": "draw", "target": "t0"} for _ in range(17)],
+        }))
         out_big = support.scratch(self, prefix="replay-big-")
-        big_stdout = '{"phase":"post"}\n' * 10000
+        non_ascii_stdout = json.dumps({"phase": "post", "note": "\U0001f600" * 25000}) + "\n"
+        big_stderr = "E" * 20000
 
         def fake_run(command, *, timeout):
             dest = Path(command[command.index("--out") + 1])
             (dest / "execution.json").write_text('{"execution":"completed","reason":""}')
-            (dest / "result.bgra").write_bytes(b"\0" * 16)
-            for idx in range(20):
-                for phase in ("restore", "post"):
-                    (dest / f"observed-{idx}-{phase}.bgra").write_bytes(b"\0" * 16)
-            return subprocess.CompletedProcess(command, 0, big_stdout, "")
+            return subprocess.CompletedProcess(command, 0, non_ascii_stdout, big_stderr)
 
         with mock.patch("tools.replay.artifacts.source", return_value={"head": "0" * 40}):
+            with mock.patch("tools.replay.process.run") as host_run:
+                with self.assertRaisesRegex(EvidenceError, r"17 draws without observations.*16:0"):
+                    replay("gl", bulk, support.scratch(self), binary=fake_host)
+                host_run.assert_not_called()
             with mock.patch("tools.replay.process.run", return_value=subprocess.CompletedProcess(
                     [str(fake_host)], 2, "", "unknown mode\n")):
                 with self.assertRaisesRegex(ReplayUnavailable, r"exit 2: unknown mode"):
                     replay("gl", fixture, support.scratch(self), binary=fake_host)
             with mock.patch("tools.replay.process.run", side_effect=fake_run):
-                report = replay("gl", fixture, out_big, binary=fake_host)
-        self.assertEqual((report["ok"], report["stdout_truncated"], report["stdout_bytes"],
-                          report["pruned_unscheduled_observations"]), (True, True, len(big_stdout), 40))
-        self.assertLessEqual(len(report["stdout"]), 4096)
-        self.assertEqual(Path(report["stdout_file"]).read_text(), big_stdout)
-        self.assertTrue((out_big / "result.bgra").is_file() and not list(out_big.glob("observed-*.bgra")))
+                report = replay("gl", bulk, out_big, binary=fake_host, observations=[(16, 0)])
+        self.assertTrue(report["ok"] and report["stdout_truncated"] and report["stderr_truncated"])
+        self.assertEqual((report["stdout"], report["stderr"]), ("", ""))
+        self.assertEqual(report["stdout_bytes"], len(non_ascii_stdout.encode("utf-8")))
+        self.assertEqual(report["stderr_bytes"], len(big_stderr.encode("utf-8")))
+        self.assertLess(len(json.dumps(report).encode("utf-8")), 32_768)
+        self.assertEqual(support.replay_stdout(report), non_ascii_stdout)
+        self.assertEqual(Path(report["stderr_file"]).read_text(encoding="utf-8"), big_stderr)
 
     def test_corrupted_sampled_texture_is_detected(self):
         support.host(self, "metal")

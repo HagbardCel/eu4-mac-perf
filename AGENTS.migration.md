@@ -12,10 +12,10 @@ Drive authentic EU4 on macOS to a faithful, efficient native Metal renderer whil
 
 - Batch 3–6 independent reads/searches/comparisons per step (≤ 400 lines, 24 KiB each). Use native `read`/`grep`/`glob` for workspace files; reserve `bash` for builds, tests, read-only Git, evidence inspection, hashes, table decoding and binary inspection.
 - [Build both Release architectures](README.md#build). Run both `eu4-live-host` controls and focused tests, including `tests.test_trace` for contract changes. Retry x86-64 once after a Rosetta/CA SIGSEGV if arm64 passes.
-- For multi-draw GL `eu4_replay`, pass `observations` (e.g. `["<last-op>:0"]`) to avoid per-draw dumps. Prefer numeric `eu4_compare` over multi-image `read_image` loops unless visual inspection diagnoses a spatial artifact.
-- For a Metal-only refactor of a settled function, verify 1–2 representative authentic invocations plus `eu4-live-host` GPU controls rather than many sequential single-invocation CPU trace triangles.
-- Use `eu4_inspect` for retained evidence. Pair O/G/M with `present_indices` and independent O runs for stability ([examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability)).
-- Resolve interior callsites before decompiling. Omit `out` for routine research/reviewed compares. Record verified tables/offsets in the dossier.
+- For multi-draw GL `eu4_replay`, pass `observations` (e.g. `["<last-op>:0"]`); unscheduled multi-draw GL replay is refused. Prefer numeric `eu4_compare` over multi-image `read_image` loops unless diagnosing a spatial artifact.
+- For a Metal-only refactor of a settled function, cover every affected material effect and O/G/M requirement with representative authentic invocations plus `eu4-live-host` GPU controls instead of redundant duplicate-effect traces.
+- Use `eu4_inspect` for retained evidence; pair O/G/M with `present_indices` and independent O runs for stability ([examples](dsh/README.md#ordinary-o--g--m-workflow-and-live-tool-usability)).
+- Resolve interior callsites before decompiling; omit `out` for routine research/reviewed compares; log verified tables/offsets in dossiers.
 
 ## Investigate, choose the boundary, continue
 

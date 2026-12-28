@@ -294,6 +294,14 @@ or resume, automate the browser or add a supervisor.
    `.build/.sandbox-*`, and any `.build/` negative-control path still referenced
    by `controls` in the active launch record); never delete retained evidence
    under `$EU4_EVIDENCE_ROOT/research/`.
+   When a harness update changes the reviewed comparator revision or contract
+   SHA (invalidating proof applicability for a settled or active investigation
+   such as `_GfxInitializeTexture`), resume that investigation on the next
+   window without restarting it, discarding retained acquisitions, or reseeding
+   the candidate: re-evaluate retained authentic acquisitions with the updated
+   reviewed comparator wherever their binary identities and provenance remain
+   applicable, repeat live acquisitions only where necessary, and reconcile
+   `docs/status.md` with the recovered native scientific state.
 3. Launch on the settled head (or its reconciled descendant) with a newly
    authorized window. A fresh DSH session is required because the owner guard
    rejects prior user messages. Native history remains available for inspection.

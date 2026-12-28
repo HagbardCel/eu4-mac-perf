@@ -555,6 +555,8 @@ def _verify(directory: Path | str, *, current: bool = False, frame: dict | None 
                     "frames" in selection or observation.get("artifacts")):
                 _verify_diagnostic(directory, observation, observation.get("artifacts", []),
                                    selection.get("max_bytes", 256 * 2**20))
+        except ReplayUnavailable as error:
+            operational.append(f"GL capture verification host unavailable: {error}")
         except CAPTURE_RECORD_ERRORS as error:
             scientific.append(f"malformed acquisition record: {type(error).__name__}: {error}")
     process = observation.get("process") if isinstance(observation, dict) and \
