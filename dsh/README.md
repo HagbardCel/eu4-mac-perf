@@ -419,9 +419,12 @@ association (no separate `tools.capture prepare` step required):
 {"mode": "metal-live", "prepared_association": "evidence:e3b-consolidated-association"}
 ```
 
-The prepared request flow remains available. Use
+Normal Metal acquisitions use the direct `mode` interface. Use
 `{"mode":"metal-live","selection":{"present_indices":[1,613]}}`
 to retain both selected presentations, adding the association where applicable.
+The prepared request flow remains available for original and reconstructed GL;
+normal Metal captures must use the direct request interface, while a prepared
+Metal request is admitted only with `explore` as an exploratory diagnostic.
 Use the same selection with `gl` or `gl-live`. The report lists each retained
 image, extent, layout, caller and engine presentation index. An ordinal and
 caller identify the observed execution boundary. Establish the scene and
@@ -672,8 +675,9 @@ supporting negative `offset` for tail slicing), a retained `gl-capture`
 (`dsh-capture-*` or `dsh-capture-*/acquisition`), or a `prepared-association`
 (`association.json` and paged confined `program.json` summaries) from declared
 metadata without reading workload or shader payload bodies; individual capture
-inspections also include a bounded declared `workload` summary (`declared: true`,
-never read during broad discovery; omitted safely if oversized or invalid);
+inspections also include a declared `workload` summary bounded to 8 MiB
+(`declared: true`, never read during broad discovery; omitted safely if
+oversized or invalid);
 other directories return a correctable exit-2 request refusal. With no input it
 enumerates admitted evidence; under autonomous confinement (`EU4_AGENT_EVIDENCE`)
 it suppresses inaccessible protected collections and orders `research` entries
@@ -831,7 +835,7 @@ cleanly before observing the requested boundary preserves `stopping_reason` and
 returns `operational.ok: true`, `ok: false`, and `scientific.status: "incomplete"`
 instead of terminating the session. Missing isolation/libraries, crashes,
 nonzero exits, cancellation, uncertain reaping, failed restoration, and
-present-but-malformed observations remain strictly rejected.
+present-but-malformed or non-regular observations remain strictly rejected.
 
 Scientific transitions are independent of Git checkpoints. The launch record
 carries the active question and its parents. Progression re-admits retained
@@ -848,9 +852,11 @@ source-to-binary association recorded as unverified.
 Discrepancies reopen when the evidence that resolved them loses applicability.
 Necessary dependencies keep their effect obligations attached to the parent
 until settlement. If a dependency loses applicability, revisit it using its
-original scope. Normal Metal traces and captures must match the active `stage: "metal"`
-investigation's scope (entry RVA and caller when specified) and recheck active
-O/G evidence. Pass `explore` with a concrete diagnostic question concerning
+original scope. Normal Metal traces and captures must use the direct `mode`
+interface and match the active `stage: "metal"` investigation's scope (entry
+RVA and caller when specified) and recheck active O/G evidence. Prepared
+requests remain available for O/G; a prepared Metal request is admitted only
+with `explore`. Pass `explore` with a concrete diagnostic question concerning
 existing Metal behavior; exploratory observations cannot record exact Metal
 comparisons or bypass scientific progression requirements.
 

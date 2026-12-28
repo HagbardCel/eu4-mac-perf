@@ -270,6 +270,28 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual([entry["path"] for entry in result["research"]["entries"]],
                          ["research/dsh-trace-zzzzzzzz", "research/dsh-trace-aaaaaaaa"])
 
+    def test_capture_workload_metadata_uses_separate_eight_mib_bound(self):
+        root = support.scratch(self, prefix="evidence-workload-bound-")
+        capture_dir = root / "research/dsh-metal-workload"
+        write(capture_dir / "metal-live/request.json", {"mode": "metal-live"})
+        write(capture_dir / "metal-live/milestone-report.json", {"status": "initialized"})
+        workload = json.loads((support.FIXTURES / "tiny-gl/workload.json").read_text())
+        def write_workload(padding):
+            workload["padding"] = "x" * padding
+            (capture_dir / "metal-live/workload.json").write_text(json.dumps(workload))
+        with mock.patch.dict(os.environ, {"EU4_EVIDENCE_ROOT": str(root)}):
+            write_workload(evidence.RECEIPT_MAX_BYTES)
+            self.assertGreater(
+                (capture_dir / "metal-live/workload.json").stat().st_size,
+                evidence.RECEIPT_MAX_BYTES)
+            admitted = evidence.inspect_metal_capture(capture_dir)
+            self.assertEqual((admitted["workload"]["declared"], admitted["workload"]["operations"]),
+                             (True, 1))
+            write_workload(evidence.WORKLOAD_METADATA_BYTES)
+            omitted = evidence.inspect_metal_capture(capture_dir)
+            self.assertTrue(omitted["workload"]["declared"])
+            self.assertIn("omitted", omitted["workload"])
+
     def test_gl_live_and_pre_observation_capture_inspection(self):
         root = support.scratch(self, prefix="evidence-gl-live-")
         gl_live = root / "research/dsh-gl-7b5q8dv0"

@@ -25,6 +25,7 @@ DISCOVERY_LIMIT = 40
 TRACE_METADATA_BYTES = 64 * 1024
 TRACE_OBSERVATION_BYTES = 256 * 1024
 RECEIPT_MAX_BYTES = 4 * 1024 * 1024
+WORKLOAD_METADATA_BYTES = 8 * 1024 * 1024
 
 
 class EvidenceError(RuntimeError):
@@ -260,7 +261,7 @@ METAL_REPORT_FIELDS = (
 
 
 def _optional_workload_summary(raw_dir: Path, root_dir: Path,
-                               max_bytes: int = RECEIPT_MAX_BYTES) -> dict | None:
+                               max_bytes: int = WORKLOAD_METADATA_BYTES) -> dict | None:
     """Bounded declared workload summary for one individual capture inspection."""
     if not _has_entry(raw_dir, "workload.json"):
         return None

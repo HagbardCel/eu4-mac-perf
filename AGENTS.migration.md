@@ -38,7 +38,7 @@ Mixed functions cover replaced portions; related functions can share a capabilit
 4. For G-only work, close O/G-verified scopes via `eu4_progress settle` with `og_only: true` (`correspondence: "og"`; log M obligations in dossiers/`docs/status.md`, since only the latest root settlement persists). Otherwise verify exclusive M dispatch (`live-seams.md` first), compare G/M and O/M, and call `settle` directly with `dossier` (no second `advance`). Never hardcode MSL by shader digest.
 5. After consequential edits, call `advance` with `changed`+`reason`, re-compare, then `advance` with ID alone.
 
-Normal Metal acquisitions must match active `stage: "metal"` scope; `explore` is for existing-Metal diagnostics only—never to bypass O/G prerequisites or settlement.
+Normal Metal acquisitions use direct `mode` and must match active `stage: "metal"` scope; `explore` is for existing-Metal or prepared-Metal diagnostics only—never bypass O/G prerequisites or settlement.
 
 ### GPU effect scope
 

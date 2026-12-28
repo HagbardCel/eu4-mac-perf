@@ -773,7 +773,8 @@ async function invoke(ctx, config, definition, args, exec) {
   if (definition === progressTool && args.action === 'status') {
     return science.progress(args)
   }
-  const normalMetal = science && !exploration && (args.mode === 'metal-live' || (definition.name === 'eu4_capture' && args.mode === undefined))
+  const normalMetal = science && !exploration &&
+    (definition.name === 'eu4_trace' || definition.name === 'eu4_capture') && args.mode === 'metal-live'
   if (definition === progressTool || normalMetal) {
     const records = science.records(definition === progressTool ? args.action : 'admit')
     const proof = await evaluateProof(ctx, config, records, exec)
@@ -785,6 +786,8 @@ async function invoke(ctx, config, definition, args, exec) {
     config = { ...config, scientificMetal: allowed.ok }
   }
   if (exploration) config = { ...config, scientificMetal: true }
+  else if (science && definition.name === 'eu4_capture' && args.mode === undefined)
+    config = { ...config, scientificMetal: false }
   const reviewedFrames = definition.name === 'eu4_compare' && typeof args.actual === 'string'
     && args.actual.startsWith('evidence:')
   if (definition.name === 'eu4_compare' && !reviewedFrames &&

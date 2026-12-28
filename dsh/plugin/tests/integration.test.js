@@ -2186,6 +2186,8 @@ test('eu4_progress status, og_only settlement, nested dependency obligations, an
     }
     if (spec.argv.includes('tools.capture') || spec.argv.includes('tools.trace'))
       return settledWorker({ ok: true, operational: { ok: true, settled: true, problems: [] } }, { exitCode: 0, signal: null })()
+    if (spec.argv.includes('tools.evidence'))
+      return settledWorker({ diagnostic: true, evidence_root: '/e', inspector_source: { head: COMMIT } }, { exitCode: 0, signal: null })()
     return settledWorker(withScope(resolveResult('gl', 'gl-live', { effects: ['clear-target-pixels', 'resolve-header-preservation'] }), '0x15ea552', '0x146e986'), { exitCode: 0, signal: null })()
   }
   const h = sessionHarness(t, { integrationCommit: COMMIT, worker, live: { capture: captureFixture({ exe: ['/exe', 'e'], library: ['/obs', 'o'] },
@@ -2198,6 +2200,13 @@ test('eu4_progress status, og_only settlement, nested dependency obligations, an
     scope: { ...resolveScope, entry: '0x15ea552', caller: '0x146e986' } })).active.id
   for (const name of ['dsh-trace-original', 'dsh-trace-candidat']) fs.mkdirSync(path.join(h.root, 'evidence', 'research', name), { recursive: true })
   await exec('eu4_live_compare', { reference: 'evidence:dsh-trace-original', candidate: 'evidence:dsh-trace-candidat', reviewed: true })
+  // During O/G, read-only Metal evidence discovery stays available without the proof worker; normal Metal execution is refused.
+  proofCalls = 0
+  const inspected = await exec('eu4_inspect', { kind: 'metal-capture', mode: 'metal-live' })
+  assert.deepEqual([inspected.diagnostic, proofCalls], [true, 0])
+  await assert.rejects(exec('eu4_capture', { mode: 'metal-live',
+    selection: { start_clear: 1, caller_rva: 0x146e986 } }), /O\/G/)
+  assert.equal(proofCalls, 1)
   assert.equal((await exec('eu4_progress', { action: 'advance', id: gId })).active.stage, 'metal')
   // Matching vs unrelated normal Metal admission; exploratory diagnostics stay permitted.
   assert.equal((await exec('eu4_trace', { mode: 'metal-live', function: '_GfxClear', rva: '0x015ea552', caller_rva: '0x146e986', replacement: 'sym' })).ok, true)
@@ -2210,6 +2219,12 @@ test('eu4_progress status, og_only settlement, nested dependency obligations, an
   ]) await assert.rejects(exec(tool, args), pat)
   assert.equal((await exec('eu4_trace', { mode: 'metal-live', function: '_GfxDraw', rva: '0x15ea789', replacement: 'sym', explore: 'diagnose draw' })).ok, true)
   assert.equal((await exec('eu4_capture', { mode: 'metal-live', selection: { start_clear: 1, caller_rva: 0x999 }, explore: 'diagnose clear' })).ok, true)
+  // Prepared normal Metal cannot reuse active investigation scope authorization; exploration stays available.
+  proofCalls = 0
+  await exec('eu4_capture', { request: 'prepared' })
+  assert.deepEqual([JSON.parse(h.spawned.at(-1).argv.at(-1)).scientificMetal, proofCalls], [false, 0])
+  await exec('eu4_capture', { request: 'prepared', explore: 'diagnose prepared metal' })
+  assert.deepEqual([JSON.parse(h.spawned.at(-1).argv.at(-1)).scientificMetal, proofCalls], [true, 0])
   const settledOg = await exec('eu4_progress', { action: 'settle', id: gId, og_only: true, dossier: 'docs/clear.md' })
   assert.deepEqual([settledOg.ok, settledOg.settlement.correspondence, settledOg.settlement.metal_correspondence], [true, 'og', 'unestablished'])
   proofCalls = 0

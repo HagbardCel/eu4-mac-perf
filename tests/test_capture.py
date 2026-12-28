@@ -1641,6 +1641,8 @@ class CaptureTests(unittest.TestCase):
             "uncertain_reaping": (None, True, True, False, None),
             "failed_restoration": (None, True, True, False, None),
             "malformed_observation": (None, True, True, False, "{bad"),
+            "non_regular_observation": (None, True, True, False, None),
+            "unsettled_deadline": (None, True, True, False, None),
             "identity_inconsistent_observation": (None, True, True, False, bad_id),
         }
         positive = {"deadline_sigterm", "deadline_exit0", "deadline_owner_sigkill", "clean_exit0"}
@@ -1679,13 +1681,21 @@ class CaptureTests(unittest.TestCase):
                         receipt = original_process.run_capture(
                             request, out, executable=exe, library=lib, candidate=cand, duration=30,
                             lease_fds=(1,), cancelled=(lambda: True) if is_cancel else None)
+                    if name == "non_regular_observation":
+                        (out / "observation.json").mkdir()
                     if name == "uncertain_reaping":
                         receipt["cleanup"]["reaped"] = False
                         (out / "launch-receipt.json").write_text(json.dumps(receipt))
-                    restored = name != "failed_restoration"
-                    (out / "display-restoration.json").write_text(json.dumps(
-                        {"restored": restored, "primary": {"restored": restored}, "cancelled": False}))
-                    verdict = capture.verify(out)
+                    if name != "unsettled_deadline":
+                        restored = name != "failed_restoration"
+                        (out / "display-restoration.json").write_text(json.dumps(
+                            {"restored": restored, "primary": {"restored": restored}, "cancelled": False}))
+                    if name == "unsettled_deadline":
+                        with mock.patch.object(capture, "target", return_value={
+                                **json.loads(target.read_text()), "sha256": "0" * 64}):
+                            verdict = capture.verify(out)
+                    else:
+                        verdict = capture.verify(out)
                     self.assertFalse(verdict["ok"], verdict)
                     if name in positive:
                         expected = "exited" if name in ("clean_exit0", "deadline_exit0") else "deadline"
@@ -1696,9 +1706,16 @@ class CaptureTests(unittest.TestCase):
                         self.assertTrue(any("boundary was not reached" in p for p in verdict["scientific"]["problems"]))
                     else:
                         self.assertFalse(any("boundary was not reached" in p for p in verdict["scientific"]["problems"]))
-                        if name == "malformed_observation":
-                            self.assertEqual(verdict["scientific"]["status"], "missing", verdict)
+                        if name in ("malformed_observation", "non_regular_observation"):
+                            self.assertEqual((verdict["operational"]["ok"], verdict["operational"]["settled"],
+                                              verdict["scientific"]["status"]),
+                                             (True, True, "missing"), verdict)
                             self.assertTrue(any("unreadable" in p for p in verdict["scientific"]["problems"]))
+                        elif name == "unsettled_deadline":
+                            self.assertEqual((verdict["operational"]["ok"], verdict["operational"]["settled"],
+                                              verdict["scientific"]["status"]),
+                                             (mode == "gl", False, "missing"), verdict)
+                            self.assertTrue(any("observation is missing" in p for p in verdict["scientific"]["problems"]))
                         else:
                             self.assertFalse(verdict["operational"]["ok"], verdict)
                         if name in ("deadline_no_isolation", "deadline_no_loaded"):
@@ -2003,12 +2020,9 @@ class CaptureRoleRoutingTests(unittest.TestCase):
         for selectors in ({"present_indices": [1], "intent": "workload"},
                           {"start_clear": 1, "submissions": 2}):
             with self.subTest(selectors=selectors):
-                request_dir = support.scratch(self, prefix="metal-workload-request-")
-                capture.prepare(request_dir, executable=fixture.exe, library=fixture.observer,
-                                metal=True, **selectors)
                 with self.patched(fixture), \
                         mock.patch.object(capture, "replay_executable", return_value=missing):
-                    result = capture._acquire(request_dir, fixture.operator)
+                    result = capture._acquire_direct(fixture.operator, "metal-live", selection=selectors)
                 self.assertFalse(result["ok"])
                 self.assertTrue(result["operational"]["settled"])
                 self.assertIn("trusted GL host", " ".join(all_problems(result)))
@@ -3481,10 +3495,28 @@ class CaptureRoleRoutingTests(unittest.TestCase):
 
     def test_scientific_constraint_refuses_prepared_metal_before_launch(self):
         fixture = self.fixture(gl_live=True)
-        (fixture.request_dir / "request.json").write_text('{"mode":"metal-live"}')
-        result = capture._acquire(fixture.request_dir, {**fixture.operator, "scientificMetal": False})
-        assert_refused(self, result, "exploratory question")
+        request_dir = support.scratch(self, prefix="metal-prepared-")
+        capture.prepare(request_dir, executable=fixture.exe, library=fixture.observer,
+                        metal=True, **{"function": "_GfxResolve", "caller_rva": 0xed7926,
+                                      "occurrence": 1, "resource": "destination",
+                                      "phase": "after"})
+        with self.patched(fixture), mock.patch.object(
+                original_process, "run_metal_live",
+                side_effect=AssertionError("prepared Metal must not launch")):
+            result = capture._acquire(request_dir, {**fixture.operator, "scientificMetal": False})
+        assert_refused(self, result, "direct request interface")
+        self.assertIn("exploratory question", " ".join(all_problems(result)))
+        self.assertTrue(result["request_error"])
         self.assertIsNone(result["acquisition"])
+        launched = []
+        def launch(*_args, **_kwargs):
+            launched.append(True)
+            raise RuntimeError("admission reached the launch")
+        with self.patched(fixture), mock.patch.object(
+                original_process, "run_metal_live", side_effect=launch):
+            with self.assertRaisesRegex(RuntimeError, "admission reached the launch"):
+                capture._acquire(request_dir, {**fixture.operator, "scientificMetal": True})
+        self.assertEqual(launched, [True])
 
     def test_direct_cleanup_mutation_is_refused_on_fresh_and_reopened_verify(self):
         _result, seen = self.run_acquire(self.fixture(gl_live=True))

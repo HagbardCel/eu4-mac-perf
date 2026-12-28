@@ -10,14 +10,16 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The operator-approved Window 15 provisional ceiling is
-**71,480 LOC** (measured **71,473 LOC**, **7 below** the ceiling; **+297**
-over PR #383's `71,176 LOC` at `7f0cbb80` and Window 13 PR 2's **71,181 LOC**
-ceiling). Reconcile the final ceiling to the exact justified growth before
-merge. The final PR #382 head carries corrected PR #381 (`74575700`,
-71,180 LOC, 1 below the ceiling), the reviewed PR #380 consolidation
-(`76c3dc41`, 70,401 LOC), and the capture changes (70,733 LOC, 448 below the
-ceiling). Every promoted revision is below the approved ceiling.
+**Harness limits.** The Window 15 ceiling is reconciled to the exact justified
+correction census: **71,547 LOC** (measured **71,547 LOC**, **0 below** the
+ceiling; **+371** over PR #383's `71,176 LOC` at `7f0cbb80` and Window 13 PR
+2's **71,181 LOC** ceiling). The PR #384 review accepted the minimal necessary
+extension for the four localized corrections with no discretionary capacity;
+the earlier provisional **71,480 LOC** measured **71,473 LOC** (**+297**)
+before those corrections. The final PR #382 head carries corrected PR #381
+(`74575700`, 71,180 LOC, 1 below the ceiling), the reviewed PR #380
+consolidation (`76c3dc41`, 70,401 LOC), and the capture changes (70,733 LOC,
+448 below the ceiling). Every promoted revision is below the approved ceiling.
 Earlier approved increases remain: +289 LOC for PR #379 (70,601 → 70,890),
 6,035 LOC for PR #378 (64,566 → 70,601), 1,506 LOC from 63,060 for PR #378
 including Window 10 tooling fixes T1–T3, and 3,220 LOC from 59,780 for PR #376
@@ -33,64 +35,81 @@ The [temporary overlap terms](#approved-source-allowance-and-reconciliation) all
 ### Window 15 harness, progression & ergonomics remediation (`redevelopment`, 2026-12-28)
 
 Addresses the issues diagnosed from autonomous Window 15 (`session-b01cee50`,
-candidate `93422ee → 048c0fd`; integration base `7f0cbb80`; **+297 net harness
-LOC**, **0** migration LOC, **0** temporary overlap, **7 LOC below** the
-conditionally approved provisional **71,480 LOC** ceiling):
+candidate `93422ee → 048c0fd`; integration base `7f0cbb80`; **+371 net harness
+LOC** including **+74** for the PR #384 review corrections, **0** migration
+LOC, **0** temporary overlap, at the reconciled **71,547 LOC** ceiling):
 
 - **GL capture deadline scientific classification (`tools/original_process.py`, `tools/capture.py`):**
   Preserves `stopping_reason` (`"deadline"`/`"exited"`) and `failure=None` when
   `run_capture()` finishes without observation under verified isolation, loaded
   libraries, and clean exit (never cancelled). In `_verify()`, marks genuinely
   absent observations (`observation_absent == True`) under clean
-  `"deadline"`/`"exited"` with no operational errors as `scientific.status = "incomplete"`
-  (`operational.ok = True`, `ok = False`), while keeping present-but-malformed or
-  identity-inconsistent observations distinct and keeping missing isolation/libraries,
+  `"deadline"`/`"exited"`, no operational errors, and verified settlement as
+  `scientific.status = "incomplete"` (`operational.ok = True`, `ok = False`).
+  Existing but non-regular `observation.json` artifacts are rejected through
+  `admitted_output_file()` rather than classified as absent; present-but-malformed
+  or identity-inconsistent observations remain distinct, and missing isolation/libraries,
   crashes, nonzero exits, cancellation, uncertain reaping, and restoration
-  failures strictly operational. Retained `dsh-capture-pw2npv52` is untouched.
+  failures remain strictly operational. Retained `dsh-capture-pw2npv52` is untouched.
 - **General `og_only` settlement, read-only `status` & scope-matched Metal admission (`dsh/plugin/{progress,tools,session}.js`):**
   Extends `covered()` to distinguish O/G-only from full O/G/M correspondence and
   `reviewed` provenance, adds `og_only: true` on `settle` (`correspondence: "og"`,
   `metal_correspondence: "unestablished"`; nested `og_only` dependencies retain
   full O/G/M obligations for parent settlement), reconciles `reopenIfInvalid()`
   against each settlement's correspondence level, adds zero-mutation/no-proof-worker
-  `action: "status"`, scope-matches normal `eu4_trace`/`eu4_capture` `metal-live`
-  admission to the active `stage: "metal"` investigation (`explore` retained for
-  concrete existing-Metal diagnostics), and refuses `update_goal(complete)` when
-  the latest root settlement is `correspondence: "og"` (without affecting O/G
-  settlement, checkpoints, expiry, or opening subsequent investigations).
+  `action: "status"`, scope-matches scientific Metal admission only for direct
+  `eu4_trace`/`eu4_capture` `metal-live` requests against the active
+  `stage: "metal"` investigation (read-only `eu4_inspect` discovery is exempt;
+  `explore` retained for concrete existing-Metal diagnostics), and refuses
+  `update_goal(complete)` when the latest root settlement is
+  `correspondence: "og"` (without affecting O/G settlement, checkpoints,
+  expiry, or opening subsequent investigations).
+- **Prepared Metal admission boundary (`tools/capture.py`, `dsh/plugin/tools.js`):**
+  Normal Metal captures require the direct `mode`/selection request interface;
+  prepared request directories remain available for O/G, direct
+  `prepared_association` is retained, and prepared Metal execution is admitted
+  only through the exploratory diagnostic route. Autonomous prepared captures
+  carry explicit `scientificMetal: false` unless `explore` intervenes, and the
+  trusted acquisition layer refuses that denial before launch, so an unrelated
+  prepared Metal target cannot reuse the active investigation's scope.
 - **Bounded `eu4_inspect` direct-Metal & declared workload metadata (`tools/evidence.py`):**
   Exposes `direct_observation`, `direct_window`, and `direct_failed` in
   `METAL_REPORT_FIELDS`, consolidates `_format_workload_summary()`, and attaches
-  bounded admitted `workload` summaries (`declared: True`, safe `omitted` fallback)
-  to individual `inspect_metal_capture`/`inspect_gl_capture` calls only (never
-  during `inventory()` discovery).
+  admitted `workload` summaries (`declared: True`, safe `omitted` fallback) to
+  individual `inspect_metal_capture`/`inspect_gl_capture` calls only (never
+  during `inventory()` discovery). Workload metadata uses its own 8 MiB bound
+  while retaining all file admission checks and the oversized-file fallback.
 - **Parameterized positive & negative controls (`tests/test_{capture,evidence}.py`, `dsh/plugin/tests/integration.test.js`):**
-  Covers 26 table-driven `gl`/`gl-live` incomplete-vs-operational scenarios,
-  `direct_*` and bounded/invalid/symlinked/oversized `workload.json` inspection,
-  `inventory()` isolation, `eu4_progress status`, `og_only` settlement/reopen/checkpoint/`update_goal(complete)`
-  refusal, nested dependency full transition, scope-matched normal Metal admission,
-  and exploratory diagnostic boundaries.
+  Covers 30 table-driven `gl`/`gl-live` incomplete-vs-operational scenarios
+  (including non-regular observation artifacts and unsettled deadlines),
+  `direct_*` and bounded/invalid/symlinked/oversized `workload.json` inspection
+  across the 4 MiB receipt and 8 MiB workload bounds, `inventory()` isolation,
+  `eu4_progress status`, `og_only` settlement/reopen/checkpoint/`update_goal(complete)`
+  refusal, nested dependency full transition, scope-matched normal Metal admission
+  and read-only Metal evidence discovery during O/G, prepared Metal direct-interface
+  and exploratory boundaries, and exploratory diagnostic boundaries.
 
 | Role / Responsibility | Added from `7f0cbb80` | Removed | Net |
 | --- | ---: | ---: | ---: |
-| Harness — GL capture deadline scientific classification (`tools/original_process.py`, `tools/capture.py`) | 13 | 2 | +11 |
-| Harness — `eu4_progress` `og_only`/`status`, scope-matched admission & `update_goal(complete)` check (`dsh/plugin/{progress,tools,session}.js`) | 74 | 16 | +58 |
-| Harness — `eu4_inspect` direct fields & bounded declared workload summary (`tools/evidence.py`) | 27 | 15 | +12 |
-| Harness — Parameterized positive & negative controls (`tests/test_{capture,evidence}.py`, `dsh/plugin/tests/integration.test.js`) | 218 | 2 | +216 |
-| **Total Harness (ΔH)** | **332** | **35** | **+297** |
+| Harness — GL capture deadline classification & non-regular observation handling (`tools/original_process.py`, `tools/capture.py`) | 15 | 3 | +12 |
+| Harness — `eu4_progress` `og_only`/`status`, scope-matched admission, prepared-Metal capture boundary & `update_goal(complete)` check (`dsh/plugin/{progress,tools,session}.js`) | 78 | 17 | +61 |
+| Harness — `eu4_inspect` direct fields & bounded declared workload summary (`tools/evidence.py`) | 28 | 15 | +13 |
+| Harness — Parameterized positive & negative controls (`tests/test_{capture,evidence}.py`, `dsh/plugin/tests/integration.test.js`) | 294 | 9 | +285 |
+| **Total Harness (ΔH)** | **415** | **44** | **+371** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **71,473 LOC** (`H_t`; **+297** from `7f0cbb80` `71,176`, **7** below
-the provisional `71,480` ceiling, cumulative **+17,083** from B0 `54,390`;
+Harness **71,547 LOC** (`H_t`; **+371** from `7f0cbb80` `71,176`, at the
+reconciled `71,547` ceiling, cumulative **+17,157** from B0 `54,390`;
 temporary overlap **0**), migration **14,356 LOC** (`M_t`, informational), total
-**85,829 LOC** (`C_t`). Documentation (`AGENTS.migration.md` at 11,923 bytes ≤
+**85,903 LOC** (`C_t`). Documentation (`AGENTS.migration.md` at 11,960 bytes ≤
 12 KiB rendered, `dsh/README.md`, `docs/budget.md`) is outside the census.
 Zero `TRUSTED_ABI` files modified.
 
 Verification (integration checkout):
 - **Builds:** both Release architectures current (`ninja: no work to do.`).
-- **Python suite:** `python3.14 -m unittest discover -s tests` passed **371 tests (367 passed, 4 skipped GHIDRA/JAVA-dependent, 0 failures, 0 errors, 249.1 s)**.
-- **DSH integration suite:** `node --test dsh/plugin/tests/integration.test.js` passed **34/34** (including 12 KiB instruction-loader check and new `og_only`/checkpoint/`status`/admission test).
+- **Python suite:** `python3.14 -m unittest discover -s tests` passed **372 tests (368 passed, 4 skipped GHIDRA/JAVA-dependent, 0 failures, 0 errors, 250.8 s)**.
+- **Extended controls:** the parameterized capture control covers **30 scenarios** (including non-regular observation artifacts and unsettled deadlines); the trusted acquisition refuses denied prepared Metal before launch while exploration remains permitted.
+- **DSH integration suite:** `node --test dsh/plugin/tests/integration.test.js` passed **34/34** (including 12 KiB instruction-loader check, read-only Metal evidence discovery during O/G, and prepared-Metal admission controls).
 
 ### Window 14 harness, adapter and ergonomics remediation (PR #383, `harness/window14-remediation`, 2026-12-28)
 
