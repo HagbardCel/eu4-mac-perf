@@ -3170,7 +3170,8 @@ def _gpu_clear_witness_valid(witness: object) -> bool:
     if (not isinstance(target, dict) or
             target.get("role") not in ("drawable", "render-target") or
             any(type(target.get(key)) is not int or target[key] <= 0
-                for key in ("width", "height", "internal_format", "samples")) or
+                for key in ("width", "height", "internal_format")) or
+            type(target.get("samples")) is not int or target["samples"] not in (1, 4) or
             type(target.get("srgb")) is not bool or
             not isinstance(target.get("color_bits"), list) or
             len(target["color_bits"]) != 4 or

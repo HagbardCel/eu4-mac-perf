@@ -718,7 +718,7 @@ const wrapupMessage = kind => ({ role: 'user', source: { kind: 'tool-goal', form
 
 function sessionHarness(t, { seconds = 900, failSettlement = false, goal, terminals = [],
   repo = repository(t), stopPath = path.join(repo.root, 'stopped'), lockRef = false,
-  live, worker, agentPresets, spillRoot, integrationCommit, science } = {}) {
+  live, worker, agentPresets, spillRoot, integrationCommit, science, validatorDrift } = {}) {
   const evidence = path.join(repo.root, 'evidence')
   fs.mkdirSync(evidence, { recursive: true })
   if (lockRef) fs.writeFileSync(path.resolve(repo.gitDir, '../../refs/heads/candidate.lock'), '')
@@ -729,6 +729,7 @@ function sessionHarness(t, { seconds = 900, failSettlement = false, goal, termin
     validator: { path: VALIDATOR, commit: COMMIT },
     envelope: { minutes: 30, deadline: '2026-12-16T12:00:00Z', live: false, ceiling: 54448 },
     locations: { evidence, home: repo.root, sessions: path.join(repo.root, 'sessions') },
+    ...(science ? { science } : {}),
     disposition: 'awaiting_submission' }
   fs.writeFileSync(recordPath, JSON.stringify(launchFacts, null, 2) + '\n')
   let currentGoal = goal
@@ -797,7 +798,8 @@ function sessionHarness(t, { seconds = 900, failSettlement = false, goal, termin
     qualifierEnvironment: { PATH: '/usr/bin:/bin', HOME: repo.root, TMPDIR: repo.root },
     ...(live ? { live } : {}),
     native: { workspace: repo.workspace, branch: 'candidate', gitDir: repo.gitDir, head: repo.head,
-      deadline: String(Date.now() / 1000 + seconds), stopPath, integrationCommit, science } })
+      deadline: String(Date.now() / 1000 + seconds), stopPath, integrationCommit, science,
+      ...(validatorDrift ? { validatorDrift } : {}) } })
   return { ...repo, repo, api, handlers, guards, spawned, jobs, policy, runtime: services.subprocess, mounted,
     sessions, pluginFlush: () => pluginFlush,
     launch: () => JSON.parse(fs.readFileSync(recordPath, 'utf8')),
@@ -2029,4 +2031,63 @@ test('pinned DSH instruction loader renders only AGENTS.migration.md without tru
   assert.ok(Buffer.byteLength(actual.text, 'utf8') <= 12 * 1024)
   assert.ok(actual.text.includes(fs.readFileSync(path.join(INFRA, 'AGENTS.migration.md'), 'utf8').trim()))
   assert.doesNotMatch(actual.text, /# EU4 workbench development|## 7\. Source budget/)
+})
+
+test('settlement reconciliation selects exact records, runs on transitions only, and fails operationally', async t => {
+  let validA = true, failProof = false, proofCalls = 0
+  const settledA = () => ({ version: 2, questions: [], settlement: {
+    id: 'q-a', question: 'Settle A', scope: resolveScope, stage: 'metal', effects: resolveQuestion.effects,
+    results: [['r-og', 'gl/gl-live', ['o', 'g']], ['r-gm', 'gl-live/metal-live', ['g', 'm']],
+      ['r-om', 'gl/metal-live', ['o', 'm']]].map(([id, pair, keys]) => ({
+      id, question: 'q-a', pair, reviewed: true, disposition: 'exact', input_differences: {},
+      effects: resolveQuestion.effects, keys, observations: [] })),
+  } })
+  const makeWorker = () => spec => {
+    const idx = spec.argv.indexOf('--progress')
+    if (idx < 0) return settledWorker({}, { exitCode: 0, signal: null })()
+    proofCalls += 1
+    if (failProof) return settledWorker({}, { exitCode: 1, signal: 'SIGKILL' })()
+    const plan = JSON.parse(spec.argv[idx + 1])
+    return settledWorker({ disposition: 'exact',
+      applicable: plan.records.filter(r => r.question === 'q-a' && validA).map(r => r.id),
+      rejected: validA ? {} : Object.fromEntries(plan.records.map(r => [r.id, 'comparator changed'])) },
+    { exitCode: 0, signal: null })()
+  }
+  const start = (extra = {}) => {
+    const h = sessionHarness(t, { integrationCommit: COMMIT, science: settledA(), worker: makeWorker(), ...extra })
+    return { h, flow: flowFor(h) }
+  }
+  // 1) Startup with valid A checks once across steps; launch-time validatorDrift surfaces.
+  validA = true; failProof = false; proofCalls = 0
+  const s1 = start({ validatorDrift: { commit: '173b0e75' + '0'.repeat(32), integration: ['renderer/metal/backend.h'], candidate: [] } })
+  const msg1 = (await s1.flow.admit(1)).messages[0].content[0].text
+  assert.match(msg1, /earliest material gap.*At launch, bound validator 173b0e75/)
+  assert.equal((await s1.flow.admit(1)).messages?.length ?? 0, 0)
+  assert.deepEqual([proofCalls, s1.h.launch().science.settlement.id], [1, 'q-a'])
+  // 2) Defer B when A stays valid keeps A settled (evaluates A's records, not B's).
+  proofCalls = 0
+  const exec = (name, args) => s1.h.mounted.get(name).execute(args, { agent: s1.flow.agent })
+  const b1 = await exec('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0xabc' } })
+  assert.equal(proofCalls, 1)
+  proofCalls = 0
+  const d1 = await exec('eu4_progress', { action: 'defer', id: b1.active.id, reason: 'gap', dossier: 'docs/x.md' })
+  assert.deepEqual([d1.ok, d1.active, proofCalls, s1.h.launch().science.settlement.id], [true, null, 1, 'q-a'])
+  // 3) Open B while A is valid; then A becomes invalid; defer B reopens A immediately to stage 'og'.
+  validA = true
+  const b2 = await exec('eu4_progress', { ...resolveQuestion, scope: { ...resolveScope, entry: '0xdef' } })
+  validA = false; proofCalls = 0
+  const d2 = await exec('eu4_progress', { action: 'defer', id: b2.active.id, reason: 'gap', dossier: 'docs/x.md' })
+  assert.deepEqual([d2.ok, d2.active.id, d2.active.stage, proofCalls, s1.h.launch().science.settlement],
+    [true, 'q-a', 'og', 1, undefined])
+  // 4) Startup with invalid A reopens A on Step 1.
+  validA = false; proofCalls = 0
+  const s2 = start()
+  assert.match((await s2.flow.admit(1)).messages[0].content[0].text, /q-a, stage og/)
+  assert.equal(proofCalls, 1)
+  // 5) Proof worker failure during startup fails operationally without reopening A.
+  validA = false; failProof = true; proofCalls = 0
+  const s3 = start()
+  assert.deepEqual([(await s3.flow.admit(1)).kind, s3.h.launch().disposition, s3.h.launch().science.settlement.id],
+    ['reject', 'operational-error', 'q-a'])
+  s1.h.finishWriters(); s2.h.finishWriters(); s3.h.finishWriters()
 })

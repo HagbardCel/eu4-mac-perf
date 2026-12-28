@@ -3441,7 +3441,7 @@ bool load_request(const char *path) {
         id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSDictionary *dict = [obj isKindOfClass:NSDictionary.class] ? obj : nil;
         char schema[32] = "";
-        if (dict == nil || dict.count < 4 || dict.count > 9 ||
+        if (dict == nil || dict.count < 4 ||
             !eu4_io_name(dict, @"schema", schema, sizeof schema) ||
             std::strcmp(schema, "eu4-metal-live/v1") != 0 ||
             !eu4_io_name(dict, @"report_path", g_request.report_path, sizeof g_request.report_path) ||

@@ -278,7 +278,7 @@ def _capture_dirs(directory: Path, subdirs: tuple[str, ...],
 
 
 def _metal_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
-    return _capture_dirs(directory, ("metal-live",), ("milestone-report.json", "metal-live-config.json"))
+    return _capture_dirs(directory, ("metal-live",), ("milestone-report.json", "metal-live-config.json", "request.json"))
 
 
 def _gl_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
@@ -286,14 +286,77 @@ def _gl_capture_dirs(directory: Path) -> tuple[Path, Path] | None:
                          ("observation.json", "launch-receipt.json", "request.json"))
 
 
+def _selection_meta(request: dict | None) -> dict | None:
+    if not isinstance(request, dict):
+        return None
+    meta = {k: request[k] for k in ("mode", "site", "function", "caller_rva") if k in request}
+    selection = request.get("selection")
+    if isinstance(selection, dict):
+        meta["selection"] = {k: selection[k] for k in (
+            "function", "caller_rva", "start_clear", "present_indices", "submissions", "occurrence")
+            if k in selection}
+    return meta or None
+
+
+def _normalize_rva(value: object) -> str | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = value if isinstance(value, int) else (
+            int(value.strip(), 16 if value.strip().lower().startswith("0x") else 10)
+            if isinstance(value, str) else -1)
+    except ValueError:
+        return None
+    return f"0x{parsed:x}" if parsed >= 0 else None
+
+
+def _request_meta(directory: Path) -> tuple[str | None, dict | None]:
+    if directory.is_symlink() or not directory.is_dir():
+        return None, None
+    try:
+        if (directory / "acquisition.json").is_file():
+            _, mode, req = _trace_header(directory)
+            return "trace", {"mode": mode, **{k: req.get(k) for k in ("function", "caller_rva", "rva")}}
+        for entry_kind, dirs_fn, extra in (("metal-capture", _metal_capture_dirs, ("mode", "selection")),
+                                           ("gl-capture", _gl_capture_dirs, ("mode", "site", "selection"))):
+            if (pair := dirs_fn(directory)) is not None:
+                root_dir, raw_dir = pair
+                req = (_optional_fields(raw_dir / "request.json", root_dir, extra)
+                       or _optional_fields(root_dir / "submitted-request.json", root_dir, extra))
+                mode = ((req or {}).get("mode") or ("metal-live" if entry_kind == "metal-capture"
+                        else "gl-live" if raw_dir.name == "gl-live" else "gl"))
+                return entry_kind, {"mode": mode, **(req or {})}
+    except (EvidenceError, OSError, ValueError, RecursionError):
+        return None, None
+    return None, None
+
+
+def _prefix_matches(name: str, kind: str | None, mode: str | None) -> bool:
+    prefixes = {"trace": ("dsh-trace-",), "metal-capture": ("dsh-metal-",),
+                "gl-capture": ("dsh-gl-", "dsh-capture-")}
+    mode_prefixes = {"metal-live": ("dsh-metal-", "dsh-trace-"),
+                     "gl-live": ("dsh-gl-", "dsh-trace-"), "gl": ("dsh-capture-", "dsh-trace-")}
+    return ((kind is None or name.startswith(prefixes[kind]))
+            and (mode is None or name.startswith(mode_prefixes[mode])))
+
+
 def _capture_summary(directory: Path, dirs_fn, filename: str, keys: tuple[str, ...], extra: dict) -> dict | None:
     try:
         pair = dirs_fn(directory)
-        data = None if pair is None else _optional_fields(
-            pair[1] / filename, pair[0], keys, max_bytes=TRACE_OBSERVATION_BYTES)
+        if pair is None:
+            return None
+        root_dir, raw_dir = pair
+        observed = _optional_fields(raw_dir / filename, root_dir, keys, max_bytes=TRACE_OBSERVATION_BYTES)
+        req_doc = _optional_fields(raw_dir / "request.json", root_dir, ("mode", "site", "selection"))
+        if req_doc is None and root_dir != raw_dir:
+            req_doc = _optional_fields(root_dir / "submitted-request.json", root_dir, ("mode", "site", "selection"))
     except (EvidenceError, OSError, ValueError, RecursionError):
         return None
-    return None if data is None else {"acquisition": str(directory), **extra, **data}
+    if observed is None and req_doc is None:
+        return None
+    requested = _selection_meta(req_doc)
+    return {"acquisition": str(directory), **extra, **(observed or {}),
+            "requested": requested, "observed": observed}
 
 
 def _metal_capture_summary(directory: Path) -> dict | None:
@@ -363,7 +426,7 @@ def inspect_gl_capture(directory: Path | str, *, limit: int = DISCOVERY_LIMIT,
     req_raw, req = (_admitted_json(raw_dir / "request.json", root_dir)
                     if _has_entry(raw_dir, "request.json") else (None, {}))
     receipt = _optional_receipt(
-        raw_dir, root_dir, ("ok", "pid", "stopping_reason", "isolated", "loaded", "audio_driver", "problems"))
+        raw_dir, root_dir, ("ok", "pid", "stopping_reason", "isolated", "loaded", "audio_driver", "cleanup", "problems"))
     if obs_raw is None and req_raw is None and receipt is None:
         raise EvidenceError("GL capture has no observation, request or launch receipt")
     admission = (_optional_fields(root_dir / "artifact-admission.json", root_dir, ("mode", "source", "library"))
@@ -432,16 +495,21 @@ def inspect_prepared_association(directory: Path | str, *, limit: int = DISCOVER
     }
 
 
-def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
-    """Enumerate declared evidence metadata, bounded and pageable.
-
-    The listing reads declared metadata only; retained trace summaries use
-    acquisition/request/lifecycle metadata and never observation payload bodies.
-    A collection that is absent is reported as
-    such rather than as an empty verified collection. Import records remain
-    declared metadata; their tier and reference members are not independently
-    re-verified here.
-    """
+def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0,
+              kind: str | None = None, mode: str | None = None,
+              function: str | None = None, caller_rva: str | None = None) -> dict:
+    """Enumerate declared evidence metadata; filter via prefix/request before paging."""
+    if kind is not None and kind not in ("trace", "gl-capture", "metal-capture"):
+        raise ValueError(f"unsupported kind filter {kind!r}")
+    if mode is not None and mode not in ("gl", "gl-live", "metal-live"):
+        raise ValueError(f"unsupported mode filter {mode!r}")
+    norm_caller = None if caller_rva is None else _normalize_rva(caller_rva)
+    if caller_rva is not None and norm_caller is None:
+        raise ValueError(f"invalid caller_rva filter {caller_rva!r}")
+    fn_query = function.strip().lower() if isinstance(function, str) and function.strip() else None
+    if function is not None and fn_query is None:
+        raise ValueError("function filter must be non-empty")
+    filtered = any(v is not None for v in (kind, mode, fn_query, norm_caller))
     evidence = root()
     binding = os.environ.get("EU4_AGENT_EVIDENCE")
 
@@ -508,6 +576,23 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
             except OSError:
                 return (0.0, entry.name)
         research_entries.sort(key=_mtime_key)
+    if filtered:
+        need_meta = fn_query is not None or norm_caller is not None or (
+            mode is not None and kind in (None, "trace"))
+        def _matches(entry: Path) -> bool:
+            if not _prefix_matches(entry.name, kind, mode):
+                return False
+            if not need_meta:
+                return True
+            ekind, meta = _request_meta(entry)
+            if ekind is None or meta is None or (kind and ekind != kind) or (mode and meta.get("mode") != mode):
+                return False
+            sel = meta.get("selection") if isinstance(meta.get("selection"), dict) else {}
+            found_fn = meta.get("function") or sel.get("function")
+            if fn_query and (not isinstance(found_fn, str) or found_fn.lower() != fn_query):
+                return False
+            return norm_caller is None or _normalize_rva(meta.get("caller_rva") or sel.get("caller_rva")) == norm_caller
+        research_entries = [entry for entry in research_entries if _matches(entry)]
     diagnostics = [
         {"path": str(entry.relative_to(evidence)),
          "kind": ("symlink" if entry.is_symlink() else
@@ -540,7 +625,10 @@ def inventory(*, limit: int = DISCOVERY_LIMIT, offset: int = 0) -> dict:
         "research": research_page,
         "qualification": page(requests),
         "limits": {"payloads_read": False, "trace_metadata_read": True,
-                   "listing_limit": limit, "offset": offset},
+                   "listing_limit": limit, "offset": offset,
+                   **({"filters": {k: v for k, v in (
+                       ("kind", kind), ("mode", mode), ("function", function),
+                       ("caller_rva", norm_caller)) if v is not None}} if filtered else {})},
     }
 
 
@@ -660,18 +748,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--operation", type=int)
     parser.add_argument("--resource")
     parser.add_argument("--program")
+    parser.add_argument("--kind")
+    parser.add_argument("--mode")
+    parser.add_argument("--function")
+    parser.add_argument("--caller-rva")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--offset", type=int, default=0)
     arguments = parser.parse_args(argv)
     from tools import candidate as artifacts
     source = artifacts.source(str(Path(__file__).resolve().parent.parent))
+    retained_source = False
     try:
         if arguments.input is None:
             if any(value is not None for value in
                    (arguments.operation, arguments.resource, arguments.program)):
                 raise ValueError("inspection selectors require input")
+            retained_source = bool(os.environ.get("EU4_AGENT_EVIDENCE"))
             result = inventory(limit=DISCOVERY_LIMIT if arguments.limit is None else arguments.limit,
-                               offset=arguments.offset)
+                               offset=arguments.offset, kind=arguments.kind, mode=arguments.mode,
+                               function=arguments.function, caller_rva=arguments.caller_rva)
         elif not (arguments.input / "workload.json").exists() and (
                 (arguments.input / "acquisition.json").exists()
                 or (arguments.input / "acquisition.json").is_symlink()
@@ -680,8 +775,10 @@ def main(argv: list[str] | None = None) -> int:
                 or (arguments.input / "association.json").exists()
                 or (arguments.input / "association.json").is_symlink()):
             if any(value is not None for value in
-                   (arguments.operation, arguments.resource, arguments.program)):
-                raise ValueError("workload selectors apply only to workloads")
+                   (arguments.operation, arguments.resource, arguments.program,
+                    arguments.kind, arguments.mode, arguments.function, arguments.caller_rva)):
+                raise ValueError("workload selectors and discovery filters do not apply here")
+            retained_source = True
             limit = DISCOVERY_LIMIT if arguments.limit is None else arguments.limit
             if ((arguments.input / "acquisition.json").exists()
                     or (arguments.input / "acquisition.json").is_symlink()):
@@ -693,13 +790,17 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 result = inspect_prepared_association(arguments.input, limit=limit, offset=arguments.offset)
         else:
+            if any(value is not None for value in
+                   (arguments.kind, arguments.mode, arguments.function, arguments.caller_rva)):
+                raise ValueError("discovery filters apply only when input is omitted")
             from tools.workload_view import MAX_REFERENCES, inspect as inspect_workload
             result = inspect_workload(
                 arguments.input, operation=arguments.operation,
                 resource=arguments.resource, program=arguments.program,
                 limit=MAX_REFERENCES if arguments.limit is None else arguments.limit,
                 offset=arguments.offset)
-        payload = json.dumps({**result, "diagnostic": True, "source": source},
+        source_key = "inspector_source" if retained_source else "source"
+        payload = json.dumps({**result, "diagnostic": True, source_key: source},
                              indent=2, sort_keys=True)
         # ASCII JSON and the trailing newline must fit the DSH worker's stdout buffer.
         if len(payload) >= 512_000:

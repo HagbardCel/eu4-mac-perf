@@ -503,6 +503,11 @@ def _reviewed_frames(args) -> dict:
         result["gpu_effect"] = evidence
         if evidence.get("input_correspondence") == "matched":
             result["correspondence"]["scene_inputs"] = "matched"
+    elif expected.get("clear_witness_rejection") or observed.get("clear_witness_rejection"):
+        result["clear_witness_rejection"] = {
+            "reference": expected.get("clear_witness_rejection"),
+            "actual": observed.get("clear_witness_rejection"),
+        }
     if stability:
         full_images = [dict(_live_pixels(reference, item), observation=item[1])
                        for item in (*originals, held)]

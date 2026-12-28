@@ -539,3 +539,19 @@ assert (ws / ".build/.sandbox-tmp") not in sibling.parents
                 LAUNCHER.verify_validator_abi(validator, candidate, "a" * 40)
             self.assertIn("drifts from integration checkout", buf.getvalue())
             self.assertIn("abi.h", buf.getvalue())
+            self.assertEqual((drift := LAUNCHER.verify_validator_abi(validator, candidate, "a" * 40))["integration"], ["abi.h"])
+            self.assertEqual(drift["candidate"], ["abi.h"])
+
+    def test_sandbox_worker_prepends_operator_python_bin(self):
+        root = support.scratch(self).resolve()
+        workspace, py_bin = root / "ws", root / "py-bin"
+        workspace.mkdir()
+        py_bin.mkdir()
+        captured = {}
+        with mock.patch.object(LAUNCHER.os, "execve", side_effect=lambda *a: captured.update(argv=a[1], env=a[2])):
+            LAUNCHER.sandbox_worker(str(workspace), "(version 3)",
+                json.dumps({"PYTHON_BIN": str(py_bin), "CC": "/usr/bin/clang", "GIT": "/usr/bin/git"}),
+                [*LAUNCHER.RUNNER_ARGS, "--tmpfs", "/tmp", "--bind", str(workspace), str(workspace), "--", "/bin/true"])
+        self.assertEqual(captured["env"]["PATH"].split(":")[0], str(py_bin))
+        with self.assertRaisesRegex(SystemExit, "candidate-controlled"):
+            LAUNCHER.protect(workspace / "py", workspace, set(), overlap=False)

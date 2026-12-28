@@ -3738,3 +3738,73 @@ class PreparedReferenceResolverTests(unittest.TestCase):
                          [signal.SIGTERM, signal.SIGKILL])
         self.assertEqual((cleanup["terminated_by_owner"], cleanup["sigkill"], cleanup["signal"], outcome),
                          (True, True, 9, "terminated"), (cleanup, problems))
+
+    def test_metal_config_accepts_full_key_sets_and_rejects_extra_key(self):
+        host = support.build("x86_64") / "eu4-live-host"
+        if not host.is_file():
+            self.skipTest("native x86_64 live host is not built")
+        raw = support.scratch(self, prefix="metal-config-keys-")
+        base = {"schema": "eu4-metal-live/v1", "report_path": str(raw / "milestone-report.json"),
+                "executable_sha256": "a" * 64, "library_sha256": "b" * 64,
+                "max_bytes": 2**31, "duration_ms": 120000, "workload_operations": 4096}
+        cases = (
+            ("direct-clear-10", {**base, "start_clear": 1, "caller_rva": 0x150d6eb, "submissions": 1}, "C", 0),
+            ("direct-draw-14", {**base, "mode": 4, "first": 0, "count": 3, "caller_rva": 0x1234,
+                                "submissions": 1, "prepared_programs_dir": str(raw),
+                                "prepared_association_sha256": "c" * 64}, "D", 0),
+            ("extra-key-11", {**base, "start_clear": 1, "caller_rva": 0x150d6eb, "submissions": 1,
+                              "unexpected": 1}, "C", 2),
+        )
+        for name, config, sequence, expected in cases:
+            with self.subTest(case=name):
+                path = raw / f"{name}.json"
+                path.write_text(json.dumps(config))
+                env = dict(os.environ, EU4_TEST_METAL_CONFIG=str(path), EU4_TEST_METAL_SEQUENCE=sequence,
+                           EU4_TEST_METAL_CLEAR_TARGET="1", EU4_TEST_METAL_CALLER="0x150d6eb")
+                done = subprocess.run([str(host)], env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(done.returncode, expected, done.stderr)
+
+    def test_clear_witness_samples_stderr_preview_and_metal_artifacts(self):
+        def workload(samples=4, scissor_enabled=False, box=None, color_mask=None):
+            return {
+                "targets": [{"id": "t0", "drawable": True, "width": 4, "height": 2,
+                             "internal_format": 0x8058, "samples": samples, "srgb": False,
+                             "depth_bits": 32, "stencil_bits": 8, "color_bits": [8, 8, 8, 8]}],
+                "operations": [{"kind": "clear", "target": "t0", "mask": 0x4500,
+                                "color": [0, 0, 0, 1], "depth": 1.0, "stencil": 0,
+                                "state": {"color_mask": color_mask or [1, 1, 1, 1],
+                                          "depth": {"write": True},
+                                          "scissor": {"enabled": scissor_enabled, "box": box or [0, 0, 4, 2]}}}],
+            }
+        w4, r4 = capture._clear_effect_witness_detail(workload(4), 0, 0)
+        self.assertEqual((r4, w4["target"]["samples"]), (None, 4))
+        for bad, reason in ((workload(2), "unsupported_sample_count:2"),
+                            (workload(4, scissor_enabled=True, box=[0, 0, 2, 2]), "color_not_fully_cleared"),
+                            (workload(4, color_mask=[1, 1, 1, 0]), "color_not_fully_cleared")):
+            self.assertEqual(capture._clear_effect_witness_detail(bad, 0, 0), (None, reason))
+        raw = support.scratch(self, prefix="stderr-preview-")
+        (raw / "game.stderr").write_text("line1\n  eu4_metal_live: invalid live request\n")
+        self.assertEqual(capture._stderr_preview(raw), "line1 eu4_metal_live: invalid live request")
+        link_dir = support.scratch(self, prefix="stderr-symlink-")
+        (link_dir / "game.stderr").symlink_to(raw / "game.stderr")
+        self.assertIsNone(capture._stderr_preview(link_dir))
+        # Direct Metal workload capture counts the verified observation artifact.
+        metal_dir = support.scratch(self, prefix="metal-artifact-count-")
+        req = {"format": 1, "mode": "metal-live", "executable": {"path": "/e", "sha256": "a" * 64},
+               "library": {"path": "/l", "sha256": "b" * 64},
+               "selection": {"start_clear": 1, "caller_rva": 0x150d6eb, "submissions": 1}}
+        (metal_dir / "request.json").write_text(json.dumps(req))
+        (metal_dir / "metal-live-config.json").write_text(json.dumps(
+            original_process._metal_live_config(metal_dir / "milestone-report.json", req)))
+        (metal_dir / "milestone-report.json").write_text(json.dumps({"status": "initialized", "handoff_verified": True}))
+        (metal_dir / "display-restoration.json").write_text(json.dumps({"restored": True, "cancelled": False}))
+        (metal_dir / "launch-receipt.json").write_text(json.dumps({"pid": 1}))
+        with (mock.patch.object(original_process, "evaluate_metal_observation",
+                                return_value={"ok": True, "operational": {"process_outcome": "exited", "problems": []},
+                                              "scientific": {"status": "complete", "problems": []}, "observed": {}}),
+              mock.patch.object(original_process, "direct_launch_state", return_value="terminated"),
+              mock.patch.object(capture, "_verify_metal_workload", return_value=str(metal_dir)),
+              mock.patch.object(capture, "_restoration_state", return_value=(True, [])),
+              mock.patch.object(capture, "_digest_binding")):
+            verified = capture._verify_metal(metal_dir, req, "r", [])
+        self.assertEqual((verified["ok"], verified["artifacts"]), (True, 1), verified)
