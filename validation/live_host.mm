@@ -3899,9 +3899,17 @@ static int run_metal_config_fixture(const char *config_path, const char *sequenc
     for (const char *cursor = sequence ? sequence : ""; *cursor; ++cursor) {
         const char op = *cursor;
         Eu4Status status = EU4_OK;
-        if (op == 'C' || op == 'L') {
+        if (op == 'C' || op == 'L' || op == 'S') {
+            Eu4Operation selected_clear = clear;
+            if (op == 'S') {
+                selected_clear.value.clear.state.scissor = true;
+                selected_clear.value.clear.state.scissor_box[0] = 0;
+                selected_clear.value.clear.state.scissor_box[1] = 0;
+                selected_clear.value.clear.state.scissor_box[2] = 1;
+                selected_clear.value.clear.state.scissor_box[3] = 1;
+            }
             status = eu4_live_metal_submit_op_at_program(
-                adapter, &clear, op == 'L' && caller != 1 ? 1 : caller, nullptr,
+                adapter, &selected_clear, op == 'L' && caller != 1 ? 1 : caller, nullptr,
                 reason, sizeof reason);
         } else if (op == 'D' || op == 'I') {
             draw.value.draw.draw.indexed = op == 'I';

@@ -122,6 +122,7 @@ struct MetalWorkloadCapture : Eu4CanonicalCapture {
     NSMutableArray *buffer_ids = [NSMutableArray array];
     NSMutableArray *texture_ids = [NSMutableArray array];
     NSMutableArray *observations = [NSMutableArray array];
+    NSString *deferred_problem = nil;
 };
 
 struct Eu4LiveMetalAdapter;
@@ -248,6 +249,24 @@ bool capture_timed_out(Eu4LiveMetalAdapter *adapter) {
     return true;
 }
 
+bool direct_single_clear_pending(const Eu4LiveMetalAdapter *a) {
+    return a->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT &&
+           a->capture.direct_clear &&
+           (!a->capture.direct_has_submissions || a->capture.direct_submissions == 1) &&
+           !a->direct_active && !a->direct_completed;
+}
+
+void defer_single_clear_problem(MetalWorkloadCapture &j, NSString *problem) {
+    if (!j.deferred_problem) {
+        j.deferred_problem = problem;
+        [j.payloads removeAllObjects];
+        [j.resources removeAllObjects];
+        [j.operations removeAllObjects];
+        j.bytes = 0;
+    }
+    j.projection_error = nil;
+}
+
 NSString *capture_payload(MetalWorkloadCapture &journal, NSString *id_, Eu4Bytes bytes) {
     return retain_resource(journal.resources, journal.payloads, id_, resource_path(id_), bytes,
                            nil, &journal) ? id_ : nil;
@@ -283,6 +302,10 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
         return;
     }
     NSString *name = numbered(@"texture", index);
+    if (direct_single_clear_pending(a) && j.deferred_problem != nil) {
+        [j.texture_ids addObject:name];
+        return;
+    }
     NSMutableArray *levels = [NSMutableArray array];
     for (size_t i = 0; i < texture.level_count; ++i) {
         const auto &level = texture.levels[i];
@@ -304,6 +327,12 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
                 NSString *data = capture_payload(j, identity,
                                                  level.faces[face]);
                 if (!data) {
+                    if (direct_single_clear_pending(a) &&
+                        [j.projection_error isEqual:@"byte_limit"]) {
+                        defer_single_clear_problem(j, @"byte_limit");
+                        [j.texture_ids addObject:name];
+                        return;
+                    }
                     capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
                     return;
                 }
@@ -313,6 +342,12 @@ void capture_texture(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Texture &t
         } else {
             NSString *data = capture_payload(j, numbered(name, i), level.data);
             if (!data) {
+                if (direct_single_clear_pending(a) &&
+                    [j.projection_error isEqual:@"byte_limit"]) {
+                    defer_single_clear_problem(j, @"byte_limit");
+                    [j.texture_ids addObject:name];
+                    return;
+                }
                 capture_problem(a, j.projection_error ?: @"unsupported native texture payload");
                 return;
             }
@@ -329,9 +364,19 @@ void capture_program(Eu4LiveMetalAdapter *a, uint32_t index, const Eu4Program &s
                      const Eu4MetalProgram *program_meta) {
     if (!a->journal) return;
     auto &j = *a->journal;
+    if (direct_single_clear_pending(a) && index == j.programs.count && j.deferred_problem != nil) {
+        [j.programs addObject:@{@"id": numbered(@"program", index)}];
+        return;
+    }
     NSString *vertex = capture_payload(j, numbered(@"vertex", index), source.vertex);
     NSString *fragment = capture_payload(j, numbered(@"fragment", index), source.fragment);
     if (!vertex || !fragment || index != j.programs.count) {
+        if (direct_single_clear_pending(a) && index == j.programs.count &&
+            [j.projection_error isEqual:@"byte_limit"]) {
+            defer_single_clear_problem(j, @"byte_limit");
+            [j.programs addObject:@{@"id": numbered(@"program", index)}];
+            return;
+        }
         capture_problem(a, j.projection_error ?: @"program identity is outside the capture");
         return;
     }
@@ -363,10 +408,15 @@ void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op,
                        const Eu4MetalProgram *resolved) {
     if (!a->journal) return;
     auto &j = *a->journal;
+    if (direct_single_clear_pending(a) && j.deferred_problem != nil) return;
     const uint32_t operation_limit =
         a->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT
             ? 100000u : a->capture.workload_operations;
     if (j.operations.count >= operation_limit) {
+        if (direct_single_clear_pending(a)) {
+            defer_single_clear_problem(j, @"predecessor operation limit");
+            return;
+        }
         capture_problem(a, a->experiment == EU4_LIVE_METAL_EXPERIMENT_DIRECT
                                ? (a->direct_active ? @"selected window operation limit"
                                                    : @"predecessor operation limit")
@@ -450,8 +500,14 @@ void capture_operation(Eu4LiveMetalAdapter *a, const Eu4Operation &op,
         break;
     default: break;
     }
-    if (!record) capture_problem(a, j.projection_error ?: @"unrepresented native operation");
-    else [j.operations addObject:record];
+    if (!record) {
+        if (direct_single_clear_pending(a) &&
+            [j.projection_error isEqual:@"byte_limit"]) {
+            defer_single_clear_problem(j, @"byte_limit");
+            return;
+        }
+        capture_problem(a, j.projection_error ?: @"unrepresented native operation");
+    } else [j.operations addObject:record];
 }
 
 void publish_workload(Eu4LiveMetalAdapter *a, uint32_t target) {
@@ -1201,9 +1257,18 @@ Eu4Status eu4_live_metal_create_buffer(Eu4LiveMetalAdapter *adapter,
     if (adapter->journal) {
         auto &j = *adapter->journal;
         NSString *id_ = numbered(@"buffer", index);
-        if (index != j.buffer_ids.count || !capture_payload(j, id_, payload))
-            capture_problem(adapter, j.projection_error ?: @"buffer allocation is outside the capture");
-        else [j.buffer_ids addObject:id_];
+        if (direct_single_clear_pending(adapter) && index == j.buffer_ids.count &&
+            j.deferred_problem != nil) {
+            [j.buffer_ids addObject:id_];
+        } else if (index != j.buffer_ids.count || !capture_payload(j, id_, payload)) {
+            if (direct_single_clear_pending(adapter) && index == j.buffer_ids.count &&
+                [j.projection_error isEqual:@"byte_limit"]) {
+                defer_single_clear_problem(j, @"byte_limit");
+                [j.buffer_ids addObject:id_];
+            } else {
+                capture_problem(adapter, j.projection_error ?: @"buffer allocation is outside the capture");
+            }
+        } else [j.buffer_ids addObject:id_];
     }
     *out_index = index;
     return EU4_OK;
@@ -1862,7 +1927,8 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
                                "direct observation has no retained workload journal");
     }
     auto &journal = *adapter->journal;
-    if (journal.operations.count == 0) {
+    if (journal.operations.count == 0 &&
+        !(op.kind == EU4_OP_CLEAR && journal.deferred_problem != nil)) {
         return remember_reason(EU4_EXECUTION_ERROR, reason, reason_size,
                                "direct observation has no submitted operation");
     }
@@ -1976,8 +2042,15 @@ Eu4Status capture_direct_observation(Eu4LiveMetalAdapter *adapter,
         [journal.payloads removeAllObjects];
         [journal.operations setArray:@[canonical_clear(op.value.clear, @"target-0")]];
         journal.bytes = 0;
+        journal.deferred_problem = nil;
         adapter->direct_window_start = 0;
         target = output_target = 0;
+    }
+    if (journal.deferred_problem != nil) {
+        NSString *problem = journal.deferred_problem;
+        capture_problem(adapter, problem);
+        return remember_reason(EU4_UNSUPPORTED, reason, reason_size,
+                               problem.UTF8String);
     }
     if (!eu4_retained_bytes_fit(adapter->capture.max_bytes,
                                 adapter->captured_bytes + bytes, journal.bytes)) {
@@ -2059,7 +2132,7 @@ Eu4Status direct_record_submission(Eu4LiveMetalAdapter *adapter,
         adapter->direct_active = true;
         adapter->direct_window_count = 1;
         adapter->direct_window_caller = caller_rva;
-        adapter->direct_window_start = adapter->journal
+        adapter->direct_window_start = (adapter->journal && adapter->journal->operations.count > 0)
             ? (uint32_t)(adapter->journal->operations.count - 1) : 0;
     } else if (submission) {
         adapter->direct_window_count++;

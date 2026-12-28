@@ -1027,11 +1027,29 @@ static void observe_present(NSOpenGLContext *context, SEL selector) {
 static bool reanchor_empty_transaction(Transaction &tx, CGLContextObj current,
                                        uint64_t thread, NSOpenGLContext *cocoa) {
     if (!g_config.frames || tx.failure || tx.forwarding || !current ||
-        tx.submissions.count != 0 || tx.frames != 0 || current == tx.context) {
+        tx.frames != 0 || current == tx.context) {
         return false;
+    }
+    const NSUInteger dropped = tx.submissions.count;
+    if (dropped != 0) {
+        if (!g_config.startup || tx.acquisition.operations.count != 0 ||
+            tx.artifacts.count != 0) {
+            return false;
+        }
+        for (NSDictionary *event in tx.submissions) {
+            if (![event[@"kind"] isEqual:@"glEnd"]) return false;
+        }
     }
     tx.context = current;
     tx.thread = thread;
+    if (dropped != 0) {
+        [tx.submissions removeAllObjects];
+        tx.unrepresented = nil;
+        tx.projection_valid = true;
+        tx.drawable_needs_clear = false;
+        NSUInteger prior = [tx.report[@"skipped_startup_probe_submissions"] unsignedIntegerValue];
+        tx.report[@"skipped_startup_probe_submissions"] = @(prior + dropped);
+    }
     [tx.lifecycle removeAllObjects];
     [tx.acquisition.generations removeAllObjects];
     [tx.acquisition.cpu_texture_writes removeAllObjects];
@@ -1174,6 +1192,7 @@ static void capture_submission(CaptureSubmissionKind cap_kind, const Eu4Draw *dr
             if (!tx.failure) {
                 tx.status = @"incomplete";
                 tx.failure = @"context_or_thread_changed";
+                if (!tx.forwarding) close_transaction();
             }
             pthread_mutex_unlock(&g_transaction_lock);
             g_recursing = 0;

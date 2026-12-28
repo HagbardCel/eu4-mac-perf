@@ -478,6 +478,23 @@ static int run_drawable_capture_control(bool startup_msaa = false, bool engine_p
         GLint max_tex = 0;
         [probe makeCurrentContext];
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+        const char *probe_mode = getenv("EU4_TEST_STARTUP_PROBE");
+        if (probe_mode && std::strcmp(probe_mode, "glend") == 0) {
+            GLuint tex = 0;
+            uint32_t px = 0xffffffffu;
+            glGenTextures(1, &tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &px);
+            glBegin(GL_TRIANGLES);
+            glVertex2f(0.0f, 0.0f);
+            glVertex2f(1.0f, 0.0f);
+            glVertex2f(0.0f, 1.0f);
+            glEnd();
+            glDeleteTextures(1, &tex);
+        } else if (probe_mode && std::strcmp(probe_mode, "clear") == 0) {
+            glClearColor(1, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
         [NSOpenGLContext clearCurrentContext];
     }
     NSOpenGLPixelFormat *format = startup_msaa
