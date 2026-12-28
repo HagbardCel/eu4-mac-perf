@@ -10,10 +10,10 @@ This section holds the binding harness rules for [AGENTS.md §§7–8](../AGENTS
 - Migration account `M_t = Σ ΔM_i` is informational. Migration additions and deletions never affect harness capacity.
 - Total census `C_t = H_t + M_t` records both roles for architectural oversight.
 
-**Harness limits.** The active approved ceiling is **71,050 LOC** (operator
-approved working ceiling for Window 13 remediation over the previous **70,890 LOC**
-PR #379 ceiling; measured PR 1 head is **71,014 LOC**, 36 LOC below ceiling,
-ratcheting on merge). Earlier approved increases remain: +289 LOC for PR #379
+**Harness limits.** The active approved ceiling is **71,014 LOC** (operator
+approved +124 LOC over the previous **70,890 LOC** PR #379 ceiling, ratcheted
+from the 71,050 LOC working ceiling to exact measured PR 1 head **71,014 LOC**).
+Earlier approved increases remain: +289 LOC for PR #379
 (70,601 → 70,890), 6,035 LOC for PR #378 (64,566 → 70,601), 1,506 LOC from
 63,060 for PR #378 including Window 10 tooling fixes T1–T3, and 3,220 LOC from
 59,780 for PR #376 (`c245449a` → `af34bcb6`). Only measured harness savings
@@ -63,12 +63,12 @@ from `2d68989d`, **0** migration LOC, **0** temporary overlap):
 | **Total Harness (ΔH)** | **142** | **18** | **+124** |
 | **Total Migration (ΔM, informational)** | **0** | **0** | **0** |
 
-Harness **71,014 LOC** (`H_t`; **+124** net from `2d68989d`, **36 below** the
-approved **71,050 LOC** working ceiling; cumulative **+16,624** from B0
-`54,390`; temporary overlap **0**), migration **14,356 LOC** (`M_t`,
-informational), total **85,370 LOC** (`C_t`). Documentation updates
-(`AGENTS.migration.md`, `dsh/README.md`, `docs/budget.md`) are outside the
-census.
+Harness **71,014 LOC** (`H_t`; **+124** net from `2d68989d`, cumulative
+**+16,624** from B0 `54,390`; temporary overlap **0**), migration **14,356 LOC**
+(`M_t`, informational), total **85,370 LOC** (`C_t`). Operator approved the
+final **71,014 LOC** harness ceiling (within the **71,050 LOC** working
+ceiling) for Window 13 PR 1. Documentation updates (`AGENTS.migration.md`,
+`dsh/README.md`, `docs/budget.md`) are outside the census.
 
 ### Window 12 harness remediation (PR #379, review-corrected 2026-12-28)
 
